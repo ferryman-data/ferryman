@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 import pytest
+import sqlalchemy as sa
 
 from dataroute.worker.executor import RunExecutor
 from dataroute.connectors.base import SourceSchema, WriteResult
@@ -13,6 +14,7 @@ from dataroute.enums import (
 from dataroute.records import Record
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.pipeline import Pipeline
+from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.destination_config import DestinationConfig
 
@@ -46,6 +48,10 @@ def _make_full_pipeline(session, tenant):
         worker_id="batch-worker-0",
     )
     session.add(run)
+    session.commit()
+
+    claim = RunClaim(run_id=run.id, worker_id="batch-worker-0")
+    session.add(claim)
     session.commit()
     return p, run, sc, dc
 
@@ -93,6 +99,9 @@ def test_executor_succeeds(session, tenant):
     session.refresh(pipeline)
     assert pipeline.active_run_id is None
 
+    claim = session.scalar(sa.select(RunClaim).where(RunClaim.run_id == run.id))
+    assert claim is None
+
 
 def test_executor_fails_on_source_error(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
@@ -120,6 +129,9 @@ def test_executor_fails_on_source_error(session, tenant):
 
     session.refresh(pipeline)
     assert pipeline.active_run_id is None
+
+    claim = session.scalar(sa.select(RunClaim).where(RunClaim.run_id == run.id))
+    assert claim is None
 
 
 def test_executor_computes_hashes_in_flight(session, tenant):
@@ -154,3 +166,41 @@ def test_executor_computes_hashes_in_flight(session, tenant):
     assert len(written_records) == 1
     assert written_records[0].record_key != "PLACEHOLDER_KEY"
     assert written_records[0].content_hash != "PLACEHOLDER_HASH"
+
+
+def test_executor_batches_large_extraction(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+
+    # 3 records with batch_size=2 — exercises the full-batch path
+    records = [
+        Record(
+            stream="users", data={"id": i, "name": f"User{i}"},
+            extracted_at=datetime.now(timezone.utc),
+            record_key=f"k{i}", content_hash=f"h{i}",
+        )
+        for i in range(1, 4)
+    ]
+    fake_src = _make_fake_source(records=records)
+    fake_dst = MagicMock()
+    fake_dst.merge_to_final.return_value = WriteResult(3, 0, 300)
+
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    executor = RunExecutor(
+        session=session, registry=registry,
+        worker_id="batch-worker-0", batch_size=2,
+    )
+    executor.execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED
+    assert run.records_extracted == 3
+
+    # Two write_staging calls: one full batch (2 records), one tail batch (1 record)
+    assert fake_dst.write_staging.call_count == 2
+    first_batch_records = list(fake_dst.write_staging.call_args_list[0].args[1])
+    second_batch_records = list(fake_dst.write_staging.call_args_list[1].args[1])
+    assert len(first_batch_records) == 2, "Full batch must deliver 2 records, not 0"
+    assert len(second_batch_records) == 1

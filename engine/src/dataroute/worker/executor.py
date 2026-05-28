@@ -65,7 +65,7 @@ class RunExecutor:
 
                 if len(batch) >= self._batch_size:
                     destination.write_staging(staging_table, iter(batch))
-                    batch.clear()
+                    batch = []
 
             if batch:
                 destination.write_staging(staging_table, iter(batch))
@@ -99,10 +99,20 @@ class RunExecutor:
             self._session.commit()
 
         finally:
-            source.close()
-            destination.close()
-            self._clear_active_run(pipeline, run)
-            self._delete_claim(run_id)
+            try:
+                source.close()
+            except Exception:
+                pass
+            try:
+                destination.close()
+            except Exception:
+                pass
+            try:
+                self._session.rollback()
+                self._clear_active_run(pipeline, run)
+                self._delete_claim(run_id)
+            except Exception:
+                pass
 
     def _clear_active_run(self, pipeline: Pipeline, run: PipelineRun) -> None:
         self._session.execute(
