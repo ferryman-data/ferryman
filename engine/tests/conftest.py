@@ -9,6 +9,7 @@ from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
+from dataroute.db.models.run_claim import RunClaim
 
 
 @pytest.fixture(scope="function")

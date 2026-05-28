@@ -152,3 +152,31 @@ def test_pipeline_run_scheduled_for_unique(session, tenant, source_config, dest_
     with pytest.raises(Exception):
         _make_run(session, p, id=uuid.uuid4(), scheduled_for=scheduled)
         session.flush()
+
+
+from dataroute.db.models.run_claim import RunClaim
+
+
+def test_run_claim_insert(session, tenant, source_config, dest_config):
+    p = _make_pipeline(session, tenant, source_config, dest_config, name="pipe-claim")
+    r = _make_run(session, p)
+    claim = RunClaim(
+        run_id=r.id,
+        worker_id="batch-worker-0",
+        claimed_at=datetime.now(timezone.utc),
+    )
+    session.add(claim)
+    session.commit()
+    session.refresh(claim)
+    assert claim.worker_id == "batch-worker-0"
+
+
+def test_run_claim_unique_violation(session, tenant, source_config, dest_config):
+    p = _make_pipeline(session, tenant, source_config, dest_config, name="pipe-claim2")
+    r = _make_run(session, p)
+    session.add(RunClaim(run_id=r.id, worker_id="worker-0", claimed_at=datetime.now(timezone.utc)))
+    session.commit()
+
+    with pytest.raises(Exception):
+        session.add(RunClaim(run_id=r.id, worker_id="worker-1", claimed_at=datetime.now(timezone.utc)))
+        session.flush()
