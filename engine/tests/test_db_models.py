@@ -111,3 +111,44 @@ def test_pipeline_active_run_id_atomic_update(session, tenant, source_config, de
     )
     session.commit()
     assert result2.rowcount == 0
+
+
+import pytest
+from datetime import datetime, timezone
+from dataroute.db.models.pipeline_run import PipelineRun
+from dataroute.enums import RunStatus
+
+
+def _make_run(session, pipeline, **kwargs):
+    defaults = dict(
+        id=uuid.uuid4(),
+        tenant_id=pipeline.tenant_id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.QUEUED,
+        queued_at=datetime.now(timezone.utc),
+    )
+    defaults.update(kwargs)
+    r = PipelineRun(**defaults)
+    session.add(r)
+    session.commit()
+    session.refresh(r)
+    return r
+
+
+def test_pipeline_run_create(session, tenant, source_config, dest_config):
+    p = _make_pipeline(session, tenant, source_config, dest_config, name="run-create-test")
+    r = _make_run(session, p)
+    assert r.status == RunStatus.QUEUED
+    assert r.attempt == 1
+    assert r.records_extracted == 0
+    assert r.checkpoint_data is None
+
+
+def test_pipeline_run_scheduled_for_unique(session, tenant, source_config, dest_config):
+    p = _make_pipeline(session, tenant, source_config, dest_config, name="pipe-unique")
+    scheduled = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+    _make_run(session, p, scheduled_for=scheduled)
+
+    with pytest.raises(Exception):
+        _make_run(session, p, id=uuid.uuid4(), scheduled_for=scheduled)
+        session.flush()
