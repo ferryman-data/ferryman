@@ -1,6 +1,7 @@
 from dataroute.enums import (
     ReadStrategy, WriteMode, DeleteStrategy,
     ScheduleType, PipelineStatus, RunStatus,
+    TERMINAL_RUN_STATUSES, ACTIVE_RUN_STATUSES,
 )
 
 
@@ -17,9 +18,16 @@ def test_run_status_is_string():
 
 
 def test_terminal_statuses():
-    terminal = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
-    assert RunStatus.QUEUED not in terminal
-    assert RunStatus.SUCCEEDED in terminal
+    assert TERMINAL_RUN_STATUSES == frozenset({RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED})
+    assert RunStatus.QUEUED not in TERMINAL_RUN_STATUSES
+
+
+def test_active_statuses():
+    assert ACTIVE_RUN_STATUSES == frozenset({
+        RunStatus.QUEUED, RunStatus.CLAIMED, RunStatus.RUNNING,
+        RunStatus.STAGED, RunStatus.MERGING,
+    })
+    assert RunStatus.SUCCEEDED not in ACTIVE_RUN_STATUSES
 
 
 def test_write_mode_values():
