@@ -1,0 +1,75 @@
+import uuid
+from datetime import datetime, timezone
+
+import sqlalchemy as sa
+import pytest
+
+from dataroute.worker.cleanup import startup_cleanup
+from dataroute.db.models.run_claim import RunClaim
+from dataroute.db.models.pipeline_run import PipelineRun
+from dataroute.enums import RunStatus
+from tests.test_db_models import _make_pipeline
+
+
+def _make_run(session, pipeline, status=RunStatus.RUNNING):
+    r = PipelineRun(
+        id=uuid.uuid4(),
+        tenant_id=pipeline.tenant_id,
+        pipeline_id=pipeline.id,
+        status=status,
+        queued_at=datetime.now(timezone.utc),
+        worker_id="batch-worker-0",
+    )
+    session.add(r)
+    session.flush()
+    return r
+
+
+def test_startup_cleanup_deletes_own_claim(session, tenant, source_config, dest_config):
+    p = _make_pipeline(session, tenant, source_config, dest_config, name="cleanup-test-1")
+    r = _make_run(session, p)
+    claim = RunClaim(
+        run_id=r.id,
+        worker_id="batch-worker-0",
+        claimed_at=datetime.now(timezone.utc),
+    )
+    session.add(claim)
+    session.commit()
+
+    startup_cleanup(session, worker_id="batch-worker-0")
+
+    remaining = session.scalar(
+        sa.select(sa.func.count()).select_from(RunClaim).where(RunClaim.worker_id == "batch-worker-0")
+    )
+    assert remaining == 0
+
+
+def test_startup_cleanup_resets_own_runs_to_queued(session, tenant, source_config, dest_config):
+    p = _make_pipeline(session, tenant, source_config, dest_config, name="cleanup-test-2")
+    r = _make_run(session, p, status=RunStatus.RUNNING)
+    session.commit()
+
+    startup_cleanup(session, worker_id="batch-worker-0")
+    session.refresh(r)
+
+    assert r.status == RunStatus.QUEUED
+    assert r.worker_id is None
+
+
+def test_startup_cleanup_does_not_touch_other_workers(session, tenant, source_config, dest_config):
+    p = _make_pipeline(session, tenant, source_config, dest_config, name="cleanup-test-3")
+    r = PipelineRun(
+        id=uuid.uuid4(),
+        tenant_id=p.tenant_id,
+        pipeline_id=p.id,
+        status=RunStatus.RUNNING,
+        queued_at=datetime.now(timezone.utc),
+        worker_id="batch-worker-1",
+    )
+    session.add(r)
+    session.commit()
+
+    startup_cleanup(session, worker_id="batch-worker-0")
+    session.refresh(r)
+
+    assert r.status == RunStatus.RUNNING  # untouched
