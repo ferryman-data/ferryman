@@ -5,6 +5,8 @@ from sqlalchemy.orm import Session
 
 from dataroute.db.base import Base
 from dataroute.db.models.tenant import Tenant
+from dataroute.db.models.source_config import SourceConfig
+from dataroute.db.models.destination_config import DestinationConfig
 
 
 @pytest.fixture(scope="function")
@@ -28,3 +30,33 @@ def tenant(session) -> Tenant:
     session.commit()
     session.refresh(t)
     return t
+
+
+@pytest.fixture
+def source_config(session, tenant) -> SourceConfig:
+    sc = SourceConfig(
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="Test Source",
+        connector="postgres",
+        config={"host": "localhost"},
+    )
+    session.add(sc)
+    session.commit()
+    session.refresh(sc)
+    return sc
+
+
+@pytest.fixture
+def dest_config(session, tenant) -> DestinationConfig:
+    dc = DestinationConfig(
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="Test Dest",
+        connector="postgres",
+        config={"host": "localhost"},
+    )
+    session.add(dc)
+    session.commit()
+    session.refresh(dc)
+    return dc
