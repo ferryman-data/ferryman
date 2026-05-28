@@ -1,0 +1,74 @@
+import uuid
+from datetime import datetime, timezone
+from unittest.mock import MagicMock, patch
+import pytest
+
+from dataroute.worker.service import BatchWorker
+from dataroute.worker.signals import ShutdownFlag
+from dataroute.db.models.pipeline_run import PipelineRun
+from dataroute.db.models.run_claim import RunClaim
+from dataroute.db.models.pipeline import Pipeline
+from dataroute.enums import RunStatus, ReadStrategy, WriteMode, DeleteStrategy, ScheduleType, PipelineStatus
+from dataroute.db.models.source_config import SourceConfig
+from dataroute.db.models.destination_config import DestinationConfig
+
+
+def _seed_queued_run(session, tenant):
+    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="s", connector="fake", config={})
+    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="d", connector="fake", config={})
+    session.add_all([sc, dc])
+    session.flush()
+    p = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="svc-test",
+        source_config_id=sc.id, destination_config_id=dc.id,
+        stream="tbl", read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(p)
+    session.flush()
+    run = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id,
+        status=RunStatus.QUEUED, queued_at=datetime.now(timezone.utc),
+    )
+    session.add(run)
+    session.commit()
+    return p, run
+
+
+def test_worker_claims_queued_run(session, tenant):
+    pipeline, run = _seed_queued_run(session, tenant)
+    flag = ShutdownFlag()
+
+    executor = MagicMock()
+    worker = BatchWorker(
+        session=session,
+        executor=executor,
+        worker_id="batch-worker-0",
+        poll_interval_seconds=0,
+        shutdown_flag=flag,
+    )
+
+    flag.set()  # stop after one iteration
+    worker.run_once()
+
+    import sqlalchemy as sa
+    claim = session.scalar(
+        sa.select(RunClaim).where(RunClaim.run_id == run.id)
+    )
+    assert claim is not None
+    assert claim.worker_id == "batch-worker-0"
+    executor.execute.assert_called_once_with(run.id)
+
+
+def test_worker_skips_when_no_runs(session, tenant):
+    flag = ShutdownFlag()
+    executor = MagicMock()
+    worker = BatchWorker(
+        session=session, executor=executor,
+        worker_id="batch-worker-0", poll_interval_seconds=0,
+        shutdown_flag=flag,
+    )
+    worker.run_once()
+    executor.execute.assert_not_called()
