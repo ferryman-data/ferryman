@@ -1,0 +1,58 @@
+import enum
+
+
+class ReadStrategy(str, enum.Enum):
+    FULL_LOAD = "FULL_LOAD"
+    INCREMENTAL = "INCREMENTAL"
+    CDC = "CDC"
+    CHANGE_TRACKING = "CHANGE_TRACKING"
+
+
+class WriteMode(str, enum.Enum):
+    APPEND = "APPEND"
+    MERGE = "MERGE"
+    REPLACE = "REPLACE"
+
+
+class DeleteStrategy(str, enum.Enum):
+    HARD_DELETE = "HARD_DELETE"
+    SOFT_DELETE = "SOFT_DELETE"
+    IGNORE = "IGNORE"
+
+
+class ScheduleType(str, enum.Enum):
+    SLA_DRIVEN = "SLA_DRIVEN"
+    FIXED_INTERVAL = "FIXED_INTERVAL"
+    MANUAL = "MANUAL"
+
+
+class PipelineStatus(str, enum.Enum):
+    ACTIVE = "ACTIVE"
+    PAUSED = "PAUSED"
+    DISABLED = "DISABLED"
+
+
+class RunStatus(str, enum.Enum):
+    QUEUED = "QUEUED"
+    CLAIMED = "CLAIMED"
+    RUNNING = "RUNNING"
+    STAGED = "STAGED"
+    MERGING = "MERGING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+
+TERMINAL_RUN_STATUSES = frozenset({
+    RunStatus.SUCCEEDED,
+    RunStatus.FAILED,
+    RunStatus.CANCELLED,
+})
+
+ACTIVE_RUN_STATUSES = frozenset({
+    RunStatus.QUEUED,
+    RunStatus.CLAIMED,
+    RunStatus.RUNNING,
+    RunStatus.STAGED,
+    RunStatus.MERGING,
+})
