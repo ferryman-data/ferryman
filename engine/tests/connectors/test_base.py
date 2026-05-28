@@ -1,0 +1,101 @@
+import pytest
+from datetime import datetime, timezone
+from typing import Iterator
+
+from dataroute.connectors.base import BaseSource, BaseDestination, SourceSchema, WriteResult
+from dataroute.enums import ReadStrategy, WriteMode, DeleteStrategy
+from dataroute.records import Record
+
+
+class ConcreteSource(BaseSource):
+    name = "test_source"
+    version = "1.0.0"
+    supported_strategies = [ReadStrategy.FULL_LOAD]
+    config_schema = {"type": "object", "properties": {"host": {"type": "string"}}}
+
+    def connect(self, config: dict) -> None:
+        pass
+
+    def discover(self) -> SourceSchema:
+        return SourceSchema(stream="users", columns={"id": "integer", "name": "varchar"})
+
+    def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
+        yield Record(
+            stream=stream,
+            data={"id": 1, "name": "Alice"},
+            extracted_at=datetime.now(timezone.utc),
+            record_key="abc",
+            content_hash="def",
+        )
+
+    def close(self) -> None:
+        pass
+
+
+class ConcreteDestination(BaseDestination):
+    name = "test_dest"
+    version = "1.0.0"
+    supported_write_modes = [WriteMode.MERGE]
+    config_schema = {"type": "object", "properties": {"host": {"type": "string"}}}
+
+    def connect(self, config: dict) -> None:
+        pass
+
+    def prepare_staging_table(self, pipeline_id: str, stream: str, current_schema: SourceSchema) -> None:
+        pass
+
+    def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
+        pass
+
+    def merge_to_final(self, staging_table, stream, primary_key_columns, write_mode, delete_strategy) -> WriteResult:
+        return WriteResult(records_written=1, records_skipped=0, bytes_written=100)
+
+    def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int:
+        return 0
+
+    def close(self) -> None:
+        pass
+
+
+def test_base_source_cannot_be_instantiated():
+    with pytest.raises(TypeError):
+        BaseSource()
+
+
+def test_base_destination_cannot_be_instantiated():
+    with pytest.raises(TypeError):
+        BaseDestination()
+
+
+def test_concrete_source_extract():
+    src = ConcreteSource()
+    records = list(src.extract("users", None))
+    assert len(records) == 1
+    assert records[0].data == {"id": 1, "name": "Alice"}
+
+
+def test_source_schema_fields():
+    schema = SourceSchema(stream="orders", columns={"id": "integer", "total": "numeric"})
+    assert schema.stream == "orders"
+    assert "id" in schema.columns
+
+
+def test_write_result_fields():
+    wr = WriteResult(records_written=10, records_skipped=2, bytes_written=500)
+    assert wr.records_written == 10
+    assert wr.records_skipped == 2
+
+
+def test_secret_fields_from_schema():
+    schema = {
+        "properties": {
+            "host": {"type": "string"},
+            "password": {"type": "string", "x-secret": True},
+        }
+    }
+    src = ConcreteSource()
+    src.config_schema = schema
+    secret_fields = [
+        k for k, v in schema["properties"].items() if v.get("x-secret")
+    ]
+    assert secret_fields == ["password"]

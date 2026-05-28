@@ -1,0 +1,74 @@
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import Iterator
+
+from dataroute.enums import DeleteStrategy, WriteMode
+from dataroute.records import Record
+
+
+@dataclass
+class SourceSchema:
+    stream: str
+    columns: dict[str, str]  # column_name -> type string
+
+
+@dataclass
+class WriteResult:
+    records_written: int
+    records_skipped: int
+    bytes_written: int
+
+
+class BaseSource(ABC):
+    name: str
+    version: str
+    supports_batch: bool = True
+    supports_streaming: bool = False  # reserved for future
+    supported_strategies: list
+    config_schema: dict
+
+    @abstractmethod
+    def connect(self, config: dict) -> None: ...
+
+    @abstractmethod
+    def discover(self) -> SourceSchema: ...
+
+    @abstractmethod
+    def extract(self, stream: str, state: dict | None) -> Iterator[Record]: ...
+
+    @abstractmethod
+    def close(self) -> None: ...
+
+
+class BaseDestination(ABC):
+    name: str
+    version: str
+    supported_write_modes: list
+    config_schema: dict
+
+    @abstractmethod
+    def connect(self, config: dict) -> None: ...
+
+    @abstractmethod
+    def prepare_staging_table(
+        self, pipeline_id: str, stream: str, current_schema: SourceSchema
+    ) -> None: ...
+
+    @abstractmethod
+    def write_staging(self, staging_table: str, records: Iterator[Record]) -> None: ...
+
+    @abstractmethod
+    def merge_to_final(
+        self,
+        staging_table: str,
+        stream: str,
+        primary_key_columns: list[str],
+        write_mode: WriteMode,
+        delete_strategy: DeleteStrategy,
+    ) -> WriteResult: ...
+
+    @abstractmethod
+    def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int: ...
+
+    @abstractmethod
+    def close(self) -> None: ...
