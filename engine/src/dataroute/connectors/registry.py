@@ -50,6 +50,7 @@ class ConnectorRegistry:
                         and issubclass(attr, base_cls)
                         and attr is not base_cls
                         and hasattr(attr, "name")
+                        and not getattr(attr, "__abstractmethods__", None)
                     ):
                         register(attr)
 
