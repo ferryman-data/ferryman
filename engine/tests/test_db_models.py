@@ -48,3 +48,66 @@ def test_destination_config_create(session, tenant):
     session.commit()
     session.refresh(dc)
     assert dc.connector == "snowflake"
+
+
+import sqlalchemy as sa
+from dataroute.db.models.pipeline import Pipeline
+from dataroute.enums import (
+    ReadStrategy, WriteMode, DeleteStrategy, ScheduleType, PipelineStatus
+)
+
+
+def _make_pipeline(session, tenant, source_config, dest_config, **kwargs):
+    defaults = dict(
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="test-pipeline",
+        source_config_id=source_config.id,
+        destination_config_id=dest_config.id,
+        stream="public.users",
+        read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.SOFT_DELETE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
+    )
+    defaults.update(kwargs)
+    p = Pipeline(**defaults)
+    session.add(p)
+    session.commit()
+    session.refresh(p)
+    return p
+
+
+def test_pipeline_create(session, tenant, source_config, dest_config):
+    p = _make_pipeline(session, tenant, source_config, dest_config)
+    assert p.name == "test-pipeline"
+    assert p.read_strategy == ReadStrategy.FULL_LOAD
+    assert p.primary_key_columns == ["id"]
+    assert p.active_run_id is None
+    assert p.max_retries == 3
+    assert p.retry_delay_seconds == 60
+
+
+def test_pipeline_active_run_id_atomic_update(session, tenant, source_config, dest_config):
+    p = _make_pipeline(session, tenant, source_config, dest_config, name="atomic-test")
+    fake_run_id = uuid.uuid4()
+
+    # Claim: active_run_id is NULL, should succeed
+    result = session.execute(
+        sa.update(Pipeline)
+        .where(Pipeline.id == p.id, Pipeline.active_run_id.is_(None))
+        .values(active_run_id=fake_run_id)
+    )
+    session.commit()
+    assert result.rowcount == 1
+
+    # Second claim attempt: active_run_id is not NULL, should affect 0 rows
+    result2 = session.execute(
+        sa.update(Pipeline)
+        .where(Pipeline.id == p.id, Pipeline.active_run_id.is_(None))
+        .values(active_run_id=uuid.uuid4())
+    )
+    session.commit()
+    assert result2.rowcount == 0
