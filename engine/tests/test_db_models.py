@@ -1,5 +1,23 @@
 import uuid
+from datetime import datetime, timezone
+
+import pytest
+import sqlalchemy as sa
+
+from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.pipeline import Pipeline
+from dataroute.db.models.pipeline_run import PipelineRun
+from dataroute.db.models.run_claim import RunClaim
+from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.tenant import Tenant
+from dataroute.enums import (
+    DeleteStrategy,
+    PipelineStatus,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    WriteMode,
+)
 
 
 def test_tenant_create(session):
@@ -14,10 +32,6 @@ def test_tenant_create(session):
 def test_tenant_fixture(tenant):
     assert tenant.name == "default"
     assert tenant.id is not None
-
-
-from dataroute.db.models.source_config import SourceConfig
-from dataroute.db.models.destination_config import DestinationConfig
 
 
 def test_source_config_create(session, tenant):
@@ -48,13 +62,6 @@ def test_destination_config_create(session, tenant):
     session.commit()
     session.refresh(dc)
     assert dc.connector == "snowflake"
-
-
-import sqlalchemy as sa
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.enums import (
-    ReadStrategy, WriteMode, DeleteStrategy, ScheduleType, PipelineStatus
-)
 
 
 def _make_pipeline(session, tenant, source_config, dest_config, **kwargs):
@@ -113,12 +120,6 @@ def test_pipeline_active_run_id_atomic_update(session, tenant, source_config, de
     assert result2.rowcount == 0
 
 
-import pytest
-from datetime import datetime, timezone
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.enums import RunStatus
-
-
 def _make_run(session, pipeline, **kwargs):
     defaults = dict(
         id=uuid.uuid4(),
@@ -151,10 +152,6 @@ def test_pipeline_run_scheduled_for_unique(session, tenant, source_config, dest_
 
     with pytest.raises(Exception):
         _make_run(session, p, id=uuid.uuid4(), scheduled_for=scheduled)
-        session.flush()
-
-
-from dataroute.db.models.run_claim import RunClaim
 
 
 def test_run_claim_insert(session, tenant, source_config, dest_config):
