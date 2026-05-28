@@ -6,5 +6,5 @@ def build_engine(db_url: str) -> Engine:
     return create_engine(db_url)
 
 
-def build_session_factory(engine: Engine):
+def build_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(bind=engine, class_=Session)

@@ -18,4 +18,5 @@ class Tenant(Base):
         sa.DateTime(timezone=True),
         nullable=False,
         default=lambda: datetime.now(timezone.utc),
+        server_default=sa.func.now(),
     )
