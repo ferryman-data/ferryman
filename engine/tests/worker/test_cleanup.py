@@ -56,6 +56,26 @@ def test_startup_cleanup_resets_own_runs_to_queued(session, tenant, source_confi
     assert r.worker_id is None
 
 
+def test_startup_cleanup_clears_active_run_id(session, tenant, source_config, dest_config):
+    from dataroute.db.models.pipeline import Pipeline
+    import sqlalchemy as sa
+
+    p = _make_pipeline(session, tenant, source_config, dest_config, name="cleanup-test-4")
+    r = _make_run(session, p, status=RunStatus.RUNNING)
+    # Set pipeline.active_run_id to simulate a claimed+running state
+    session.execute(
+        sa.update(Pipeline)
+        .where(Pipeline.id == p.id)
+        .values(active_run_id=r.id)
+    )
+    session.commit()
+
+    startup_cleanup(session, worker_id="batch-worker-0")
+    session.refresh(p)
+
+    assert p.active_run_id is None
+
+
 def test_startup_cleanup_does_not_touch_other_workers(session, tenant, source_config, dest_config):
     p = _make_pipeline(session, tenant, source_config, dest_config, name="cleanup-test-3")
     r = PipelineRun(

@@ -15,7 +15,13 @@ def test_shutdown_flag_set():
 
 
 def test_signal_handler_sets_flag():
-    flag = ShutdownFlag()
-    install_signal_handler(flag)
-    os.kill(os.getpid(), signal.SIGTERM)
-    assert flag.is_set()
+    original_sigterm = signal.getsignal(signal.SIGTERM)
+    original_sigint = signal.getsignal(signal.SIGINT)
+    try:
+        flag = ShutdownFlag()
+        install_signal_handler(flag)
+        os.kill(os.getpid(), signal.SIGTERM)
+        assert flag.is_set()
+    finally:
+        signal.signal(signal.SIGTERM, original_sigterm)
+        signal.signal(signal.SIGINT, original_sigint)
