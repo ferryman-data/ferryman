@@ -6,7 +6,6 @@ Create Date: 2026-05-28
 """
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 revision = "0001"
 down_revision = None
@@ -17,52 +16,52 @@ depends_on = None
 def upgrade() -> None:
     op.create_table(
         "tenants",
-        sa.Column("id", UUID(as_uuid=True), primary_key=True),
+        sa.Column("id", sa.Uuid, primary_key=True),
         sa.Column("name", sa.String(255), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     )
 
     op.create_table(
         "source_configs",
-        sa.Column("id", UUID(as_uuid=True), primary_key=True),
-        sa.Column("tenant_id", UUID(as_uuid=True), sa.ForeignKey("tenants.id"), nullable=False),
+        sa.Column("id", sa.Uuid, primary_key=True),
+        sa.Column("tenant_id", sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False),
         sa.Column("name", sa.String(255), nullable=False),
         sa.Column("connector", sa.String(100), nullable=False),
-        sa.Column("config", JSONB, nullable=False),
+        sa.Column("config", sa.JSON, nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
     )
 
     op.create_table(
         "destination_configs",
-        sa.Column("id", UUID(as_uuid=True), primary_key=True),
-        sa.Column("tenant_id", UUID(as_uuid=True), sa.ForeignKey("tenants.id"), nullable=False),
+        sa.Column("id", sa.Uuid, primary_key=True),
+        sa.Column("tenant_id", sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False),
         sa.Column("name", sa.String(255), nullable=False),
         sa.Column("connector", sa.String(100), nullable=False),
-        sa.Column("config", JSONB, nullable=False),
+        sa.Column("config", sa.JSON, nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
     )
 
     op.create_table(
         "pipelines",
-        sa.Column("id", UUID(as_uuid=True), primary_key=True),
-        sa.Column("tenant_id", UUID(as_uuid=True), sa.ForeignKey("tenants.id"), nullable=False),
+        sa.Column("id", sa.Uuid, primary_key=True),
+        sa.Column("tenant_id", sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False),
         sa.Column("name", sa.String(255), nullable=False),
         sa.Column("description", sa.Text, nullable=True),
-        sa.Column("source_config_id", UUID(as_uuid=True), sa.ForeignKey("source_configs.id"), nullable=False),
-        sa.Column("destination_config_id", UUID(as_uuid=True), sa.ForeignKey("destination_configs.id"), nullable=False),
+        sa.Column("source_config_id", sa.Uuid, sa.ForeignKey("source_configs.id"), nullable=False),
+        sa.Column("destination_config_id", sa.Uuid, sa.ForeignKey("destination_configs.id"), nullable=False),
         sa.Column("stream", sa.String(255), nullable=False),
         sa.Column("read_strategy", sa.String(50), nullable=False),
-        sa.Column("primary_key_columns", JSONB, nullable=False),
+        sa.Column("primary_key_columns", sa.JSON, nullable=False),
         sa.Column("write_mode", sa.String(50), nullable=False),
         sa.Column("delete_strategy", sa.String(50), nullable=False),
         sa.Column("schedule_type", sa.String(50), nullable=False),
-        sa.Column("schedule_config", JSONB, nullable=True),
+        sa.Column("schedule_config", sa.JSON, nullable=True),
         sa.Column("max_retries", sa.Integer, nullable=False, server_default="3"),
         sa.Column("retry_delay_seconds", sa.Integer, nullable=False, server_default="60"),
         sa.Column("status", sa.String(50), nullable=False),
-        sa.Column("active_run_id", UUID(as_uuid=True), nullable=True),
+        sa.Column("active_run_id", sa.Uuid, nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("tenant_id", "name", name="uix_pipeline_tenant_name"),
@@ -70,9 +69,9 @@ def upgrade() -> None:
 
     op.create_table(
         "pipeline_runs",
-        sa.Column("id", UUID(as_uuid=True), primary_key=True),
-        sa.Column("tenant_id", UUID(as_uuid=True), sa.ForeignKey("tenants.id"), nullable=False),
-        sa.Column("pipeline_id", UUID(as_uuid=True), sa.ForeignKey("pipelines.id"), nullable=False),
+        sa.Column("id", sa.Uuid, primary_key=True),
+        sa.Column("tenant_id", sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False),
+        sa.Column("pipeline_id", sa.Uuid, sa.ForeignKey("pipelines.id"), nullable=False),
         sa.Column("status", sa.String(50), nullable=False),
         sa.Column("worker_id", sa.String(255), nullable=True),
         sa.Column("attempt", sa.Integer, nullable=False, server_default="1"),
@@ -85,7 +84,7 @@ def upgrade() -> None:
         sa.Column("records_written", sa.BigInteger, nullable=False, server_default="0"),
         sa.Column("records_skipped", sa.BigInteger, nullable=False, server_default="0"),
         sa.Column("error_message", sa.Text, nullable=True),
-        sa.Column("checkpoint_data", JSONB, nullable=True),
+        sa.Column("checkpoint_data", sa.JSON, nullable=True),
     )
     op.create_index(
         "uix_pipeline_run_scheduled",
@@ -97,18 +96,9 @@ def upgrade() -> None:
 
     op.create_table(
         "run_claims",
-        sa.Column("run_id", UUID(as_uuid=True), sa.ForeignKey("pipeline_runs.id"), primary_key=True),
+        sa.Column("run_id", sa.Uuid, sa.ForeignKey("pipeline_runs.id"), primary_key=True),
         sa.Column("worker_id", sa.String(255), nullable=False),
         sa.Column("claimed_at", sa.DateTime(timezone=True), nullable=False),
-    )
-
-    op.create_foreign_key(
-        "fk_pipeline_active_run",
-        "pipelines",
-        "pipeline_runs",
-        ["active_run_id"],
-        ["id"],
-        ondelete="SET NULL",
     )
 
     op.execute(
@@ -118,7 +108,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_constraint("fk_pipeline_active_run", "pipelines", type_="foreignkey")
     op.drop_table("run_claims")
     op.drop_index("uix_pipeline_run_scheduled", table_name="pipeline_runs")
     op.drop_table("pipeline_runs")
