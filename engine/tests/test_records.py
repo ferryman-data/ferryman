@@ -15,7 +15,7 @@ def test_record_key_single_pk():
     data = {"id": 1, "name": "Alice", "age": 30}
     key = compute_record_key(data, ["id"])
     expected = hashlib.sha256(
-        json.dumps({"id": 1}, sort_keys=True, default=str).encode()
+        json.dumps({"id": 1}, sort_keys=True).encode()
     ).hexdigest()
     assert key == expected
 
@@ -25,7 +25,7 @@ def test_record_key_composite_pk_sorted():
     key = compute_record_key(data, ["id", "tenant_id"])
     # PK columns sorted: id, tenant_id
     expected = hashlib.sha256(
-        json.dumps({"id": 1, "tenant_id": "abc"}, sort_keys=True, default=str).encode()
+        json.dumps({"id": 1, "tenant_id": "abc"}, sort_keys=True).encode()
     ).hexdigest()
     assert key == expected
 
@@ -101,6 +101,15 @@ def test_normalize_date():
 
 def test_normalize_string_passthrough():
     assert normalize_value("hello") == "hello"
+
+
+def test_record_key_with_datetime_pk():
+    dt_aware = datetime(2024, 1, 1, 12, 0, 0, tzinfo=timezone(timedelta(hours=5)))
+    dt_utc = datetime(2024, 1, 1, 7, 0, 0, tzinfo=timezone.utc)
+    # Same point in time, different timezone representations — should produce the same key
+    key1 = compute_record_key({"id": dt_aware}, ["id"])
+    key2 = compute_record_key({"id": dt_utc}, ["id"])
+    assert key1 == key2
 
 
 def test_record_dataclass_fields():

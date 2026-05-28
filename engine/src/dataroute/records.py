@@ -14,7 +14,7 @@ class Record:
     content_hash: str
 
 
-def normalize_value(v):
+def normalize_value(v: object) -> object:
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, int):
@@ -33,9 +33,9 @@ def normalize_value(v):
 
 
 def compute_record_key(data: dict, pk_columns: list[str]) -> str:
-    canonical = {k: data[k] for k in sorted(pk_columns)}
+    canonical = {k: normalize_value(data[k]) for k in sorted(pk_columns)}
     return hashlib.sha256(
-        json.dumps(canonical, sort_keys=True, default=str).encode()
+        json.dumps(canonical, sort_keys=True).encode()
     ).hexdigest()
 
 
