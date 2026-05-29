@@ -101,6 +101,11 @@ def test_scheduler_retries_failed_run(session, tenant):
     )
     assert retry_run is not None
     assert retry_run.attempt == 2
+    queued_count = session.scalar(
+        sa.select(sa.func.count()).select_from(PipelineRun)
+        .where(PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED)
+    )
+    assert queued_count == 1
 
 
 def test_scheduler_sweeps_stale_claims(session, tenant):

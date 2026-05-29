@@ -107,7 +107,7 @@ class SchedulerService:
 
         for run in failed_runs:
             pipeline = self._session.get(Pipeline, run.pipeline_id)
-            if pipeline is None or run.attempt >= pipeline.max_retries:
+            if pipeline is None or run.attempt > pipeline.max_retries:
                 continue
 
             has_active = self._session.scalar(
@@ -127,15 +127,16 @@ class SchedulerService:
         self, pipeline: Pipeline, scheduled_for: datetime, attempt: int
     ) -> None:
         try:
-            run = PipelineRun(
-                tenant_id=pipeline.tenant_id,
-                pipeline_id=pipeline.id,
-                status=RunStatus.QUEUED,
-                attempt=attempt,
-                scheduled_for=scheduled_for,
-                queued_at=datetime.now(timezone.utc),
-            )
-            self._session.add(run)
+            with self._session.begin_nested():
+                run = PipelineRun(
+                    tenant_id=pipeline.tenant_id,
+                    pipeline_id=pipeline.id,
+                    status=RunStatus.QUEUED,
+                    attempt=attempt,
+                    scheduled_for=scheduled_for,
+                    queued_at=datetime.now(timezone.utc),
+                )
+                self._session.add(run)
             self._session.commit()
         except IntegrityError:
-            self._session.rollback()
+            pass
