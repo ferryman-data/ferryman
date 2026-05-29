@@ -40,25 +40,27 @@ class BatchWorker:
             self._executor.execute(run_id)
 
     def _try_claim_next_run(self) -> uuid.UUID | None:
-        candidates = self._session.scalars(
-            sa.select(PipelineRun)
+        candidate_ids = self._session.scalars(
+            sa.select(PipelineRun.id)
             .where(PipelineRun.status == RunStatus.QUEUED)
             .order_by(PipelineRun.queued_at.asc())
             .limit(10)
         ).all()
 
-        for run in candidates:
-            claimed = self._attempt_claim(run)
-            if claimed:
-                return run.id
+        for run_id in candidate_ids:
+            if self._attempt_claim(run_id):
+                return run_id
 
         return None
 
-    def _attempt_claim(self, run: PipelineRun) -> bool:
+    def _attempt_claim(self, run_id: uuid.UUID) -> bool:
         try:
+            run = self._session.get(PipelineRun, run_id)
+            if run is None:
+                return False
             self._session.add(
                 RunClaim(
-                    run_id=run.id,
+                    run_id=run_id,
                     worker_id=self._worker_id,
                     claimed_at=datetime.now(timezone.utc),
                 )
@@ -67,7 +69,7 @@ class BatchWorker:
 
             self._session.execute(
                 sa.update(PipelineRun)
-                .where(PipelineRun.id == run.id)
+                .where(PipelineRun.id == run_id)
                 .values(status=RunStatus.CLAIMED, worker_id=self._worker_id)
             )
             self._session.commit()

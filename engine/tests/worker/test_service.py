@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 import pytest
+import sqlalchemy as sa
 
 from dataroute.worker.service import BatchWorker
 from dataroute.worker.signals import ShutdownFlag
@@ -53,13 +54,15 @@ def test_worker_claims_queued_run(session, tenant):
     flag.set()  # stop after one iteration
     worker.run_once()
 
-    import sqlalchemy as sa
     claim = session.scalar(
         sa.select(RunClaim).where(RunClaim.run_id == run.id)
     )
     assert claim is not None
     assert claim.worker_id == "batch-worker-0"
     executor.execute.assert_called_once_with(run.id)
+    session.refresh(run)
+    assert run.status == RunStatus.CLAIMED
+    assert run.worker_id == "batch-worker-0"
 
 
 def test_worker_skips_when_no_runs(session, tenant):
