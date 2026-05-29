@@ -14,6 +14,19 @@ from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.destination_config import DestinationConfig
 
 
+class _OneShotFlag:
+    """is_set() returns False on the first call, True afterwards — runs one loop iteration."""
+    def __init__(self) -> None:
+        self._calls = 0
+
+    def is_set(self) -> bool:
+        self._calls += 1
+        return self._calls > 1
+
+    def set(self) -> None:
+        pass
+
+
 def _seed_queued_run(session, tenant):
     sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="s", connector="fake", config={})
     dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="d", connector="fake", config={})
@@ -65,6 +78,22 @@ def test_worker_claims_queued_run(session, tenant):
     assert run.worker_id == "batch-worker-0"
 
 
+def test_worker_run_loop_processes_one_iteration(session, tenant):
+    pipeline, run = _seed_queued_run(session, tenant)
+    executor = MagicMock()
+    worker = BatchWorker(
+        session=session, executor=executor,
+        worker_id="batch-worker-0", poll_interval_seconds=0,
+        shutdown_flag=_OneShotFlag(),
+    )
+
+    worker.run()
+
+    executor.execute.assert_called_once_with(run.id)
+    session.refresh(run)
+    assert run.status == RunStatus.CLAIMED
+
+
 def test_worker_skips_when_no_runs(session, tenant):
     flag = ShutdownFlag()
     executor = MagicMock()
@@ -75,6 +104,28 @@ def test_worker_skips_when_no_runs(session, tenant):
     )
     worker.run_once()
     executor.execute.assert_not_called()
+
+
+def test_worker_does_not_reclaim_terminal_run(session, tenant):
+    # A run that already completed (claim row deleted) must not be re-claimable.
+    pipeline, run = _seed_queued_run(session, tenant)
+    run.status = RunStatus.SUCCEEDED
+    session.commit()
+
+    flag = ShutdownFlag()
+    worker = BatchWorker(
+        session=session, executor=MagicMock(),
+        worker_id="batch-worker-1", poll_interval_seconds=0,
+        shutdown_flag=flag,
+    )
+
+    claimed = worker._attempt_claim(run.id)
+
+    assert claimed is False
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED
+    assert run.worker_id is None
+    assert session.get(RunClaim, run.id) is None
 
 
 def test_worker_does_not_claim_future_scheduled_run(session, tenant):

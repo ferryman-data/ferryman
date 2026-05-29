@@ -3,7 +3,7 @@ from sqlalchemy.orm import sessionmaker, Session
 
 
 def build_engine(db_url: str) -> Engine:
-    return create_engine(db_url)
+    return create_engine(db_url, pool_pre_ping=True)
 
 
 def build_session_factory(engine: Engine) -> sessionmaker[Session]:

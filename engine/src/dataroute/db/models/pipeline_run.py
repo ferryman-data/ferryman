@@ -1,6 +1,5 @@
 import uuid
 from datetime import datetime, timezone
-from typing import Optional
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
@@ -20,31 +19,32 @@ class PipelineRun(Base):
         sa.Uuid, sa.ForeignKey("pipelines.id"), nullable=False
     )
     status: Mapped[RunStatus] = mapped_column(
-        sa.Enum(RunStatus, name="run_status"), nullable=False
+        sa.Enum(RunStatus, name="run_status", native_enum=False, length=50),
+        nullable=False,
     )
-    worker_id: Mapped[Optional[str]] = mapped_column(sa.String(255), nullable=True)
+    worker_id: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
     attempt: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=1)
-    scheduled_for: Mapped[Optional[datetime]] = mapped_column(
+    scheduled_for: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True), nullable=True
     )
     queued_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), nullable=False,
         default=lambda: datetime.now(timezone.utc),
     )
-    started_at: Mapped[Optional[datetime]] = mapped_column(
+    started_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True), nullable=True
     )
-    staged_at: Mapped[Optional[datetime]] = mapped_column(
+    staged_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True), nullable=True
     )
-    completed_at: Mapped[Optional[datetime]] = mapped_column(
+    completed_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True), nullable=True
     )
     records_extracted: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, default=0)
     records_written: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, default=0)
     records_skipped: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, default=0)
-    error_message: Mapped[Optional[str]] = mapped_column(sa.Text, nullable=True)
-    checkpoint_data: Mapped[Optional[dict]] = mapped_column(sa.JSON, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    checkpoint_data: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
 
     __table_args__ = (
         # Partial unique index: prevents duplicate scheduled runs per pipeline.

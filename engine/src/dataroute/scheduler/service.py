@@ -25,6 +25,7 @@ class SchedulerService:
     def run(self, interval_seconds: int = 10, shutdown: ShutdownFlag | None = None) -> None:
         while not (shutdown is not None and shutdown.is_set()):
             self.tick()
+            self._session.expire_all()
             if not (shutdown is not None and shutdown.is_set()):
                 time.sleep(interval_seconds)
 
@@ -74,9 +75,6 @@ class SchedulerService:
 
             if scheduled_for is None:
                 continue
-            # Normalize to UTC if SQLite returned a naive datetime
-            if scheduled_for.tzinfo is None:
-                scheduled_for = scheduled_for.replace(tzinfo=timezone.utc)
             if scheduled_for > datetime.now(timezone.utc):
                 continue
 
@@ -108,8 +106,12 @@ class SchedulerService:
         ).all()
 
         for run in failed_runs:
+            if not self._is_latest_run(run):
+                continue
             pipeline = self._session.get(Pipeline, run.pipeline_id)
-            if pipeline is None or run.attempt > pipeline.max_retries:
+            if pipeline is None or pipeline.status != PipelineStatus.ACTIVE:
+                continue
+            if run.attempt > pipeline.max_retries:
                 continue
 
             has_active = self._session.scalar(
@@ -124,6 +126,15 @@ class SchedulerService:
             delay = pipeline.retry_delay_seconds * (2 ** (run.attempt - 1))
             scheduled_for = datetime.now(timezone.utc) + timedelta(seconds=delay)
             self._try_insert_run(pipeline, scheduled_for=scheduled_for, attempt=run.attempt + 1)
+
+    def _is_latest_run(self, run: PipelineRun) -> bool:
+        latest_id = self._session.scalar(
+            sa.select(PipelineRun.id)
+            .where(PipelineRun.pipeline_id == run.pipeline_id)
+            .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
+            .limit(1)
+        )
+        return latest_id == run.id
 
     def _try_insert_run(
         self, pipeline: Pipeline, scheduled_for: datetime, attempt: int

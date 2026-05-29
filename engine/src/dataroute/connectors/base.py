@@ -51,7 +51,7 @@ class BaseDestination(ABC):
 
     @abstractmethod
     def prepare_staging_table(
-        self, pipeline_id: str, stream: str, current_schema: SourceSchema
+        self, staging_table: str, stream: str, current_schema: SourceSchema
     ) -> None: ...
 
     @abstractmethod

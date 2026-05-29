@@ -39,6 +39,32 @@ def _make_pipeline(session, tenant, schedule_type=ScheduleType.SLA_DRIVEN, name=
     return p
 
 
+class _OneShotFlag:
+    """is_set() returns False on the first call, True afterwards — runs one loop iteration."""
+    def __init__(self) -> None:
+        self._calls = 0
+
+    def is_set(self) -> bool:
+        self._calls += 1
+        return self._calls > 1
+
+    def set(self) -> None:
+        pass
+
+
+def test_scheduler_run_loop_ticks_once(session, tenant):
+    pipeline = _make_pipeline(session, tenant, name="run-loop")
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+
+    svc.run(interval_seconds=0, shutdown=_OneShotFlag())
+
+    count = session.scalar(
+        sa.select(sa.func.count()).select_from(PipelineRun)
+        .where(PipelineRun.pipeline_id == pipeline.id)
+    )
+    assert count == 1
+
+
 def test_scheduler_queues_run_for_active_pipeline(session, tenant):
     pipeline = _make_pipeline(session, tenant)
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
@@ -106,6 +132,92 @@ def test_scheduler_retries_failed_run(session, tenant):
         .where(PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED)
     )
     assert queued_count == 1
+
+
+def test_scheduler_does_not_re_retry_after_successful_retry(session, tenant):
+    # A FAILED run must not keep spawning retries once a later run exists.
+    pipeline = _make_pipeline(
+        session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="retry-once"
+    )
+    failed_run = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.FAILED, attempt=1,
+        queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        completed_at=datetime.now(timezone.utc) - timedelta(minutes=5),
+    )
+    session.add(failed_run)
+    session.commit()
+
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    svc.tick()
+
+    retry = session.scalar(
+        sa.select(PipelineRun).where(
+            PipelineRun.pipeline_id == pipeline.id,
+            PipelineRun.status == RunStatus.QUEUED,
+        )
+    )
+    assert retry is not None
+    assert retry.attempt == 2
+
+    # The retry succeeds.
+    retry.status = RunStatus.SUCCEEDED
+    retry.started_at = datetime.now(timezone.utc)
+    retry.completed_at = datetime.now(timezone.utc)
+    session.commit()
+
+    svc.tick()
+
+    total = session.scalar(
+        sa.select(sa.func.count()).select_from(PipelineRun)
+        .where(PipelineRun.pipeline_id == pipeline.id)
+    )
+    assert total == 2, "Original FAILED run must not spawn another retry after success"
+
+
+def test_is_latest_run_breaks_ties_deterministically(session, tenant):
+    pipeline = _make_pipeline(
+        session, tenant, schedule_type=ScheduleType.MANUAL, name="tie-break"
+    )
+    ts = datetime.now(timezone.utc)
+    low = PipelineRun(
+        id=uuid.UUID(int=1), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.FAILED, attempt=1, queued_at=ts,
+    )
+    high = PipelineRun(
+        id=uuid.UUID(int=2), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.FAILED, attempt=1, queued_at=ts,
+    )
+    session.add_all([low, high])
+    session.commit()
+
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    assert svc._is_latest_run(high) is True
+    assert svc._is_latest_run(low) is False
+
+
+def test_scheduler_does_not_retry_paused_pipeline(session, tenant):
+    pipeline = _make_pipeline(
+        session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="paused-no-retry"
+    )
+    pipeline.status = PipelineStatus.PAUSED
+    failed_run = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.FAILED, attempt=1,
+        queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        completed_at=datetime.now(timezone.utc) - timedelta(minutes=5),
+    )
+    session.add(failed_run)
+    session.commit()
+
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    svc.tick()
+
+    queued = session.scalar(
+        sa.select(sa.func.count()).select_from(PipelineRun)
+        .where(PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED)
+    )
+    assert queued == 0, "paused pipeline must not be retried"
 
 
 def test_scheduler_sweeps_stale_claims(session, tenant):

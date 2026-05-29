@@ -71,6 +71,20 @@ def test_sla_driven_sla_breached_starts_immediately():
     assert result <= datetime.now(timezone.utc)
 
 
+def test_sla_driven_accepts_naive_datetimes():
+    # SQLite returns naive datetimes; the evaluator must not raise comparing them to now.
+    naive_now = datetime.now(timezone.utc).replace(tzinfo=None)
+    result = next_run_time(
+        schedule_type=ScheduleType.SLA_DRIVEN,
+        schedule_config={"sla_seconds": 3600, "min_interval_seconds": 60},
+        last_run_queued_at=naive_now - timedelta(seconds=60),
+        last_run_completed_at=naive_now,
+        last_run_duration_seconds=60,
+    )
+    assert result is not None
+    assert result.tzinfo is not None
+
+
 def test_sla_driven_min_interval_floor():
     queued = _dt(-10)
     result = next_run_time(

@@ -20,6 +20,16 @@ from dataroute.enums import (
 )
 
 
+def test_enum_columns_are_non_native_varchar():
+    # Models must not declare native PG enum types; the migration uses String.
+    assert Pipeline.__table__.c.status.type.native_enum is False
+    assert Pipeline.__table__.c.read_strategy.type.native_enum is False
+    assert Pipeline.__table__.c.write_mode.type.native_enum is False
+    assert Pipeline.__table__.c.delete_strategy.type.native_enum is False
+    assert Pipeline.__table__.c.schedule_type.type.native_enum is False
+    assert PipelineRun.__table__.c.status.type.native_enum is False
+
+
 def test_tenant_create(session):
     t = Tenant(id=uuid.uuid4(), name="acme")
     session.add(t)

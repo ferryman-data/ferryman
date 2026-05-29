@@ -83,7 +83,7 @@
 **Connectors:** Abstract base classes in `engine/src/dataroute/connectors/base.py`. Concrete sources go in `connectors/sources/`, destinations in `connectors/destinations/`. Registry (`connectors/registry.py`) auto-discovers them; filter out abstract subclasses via `getattr(attr, "__abstractmethods__", None)`.
 
 **Concurrency model:**
-- Worker claim: insert `RunClaim(run_id PK)` → `IntegrityError` = already claimed → `rollback()` and skip. Use `session.begin_nested()` (savepoint) inside `_try_claim_next_run` to avoid poisoning the outer session.
+- Worker claim: `_try_claim_next_run` selects QUEUED candidates, then `_attempt_claim` inserts `RunClaim(run_id PK)`, flushes, updates the run to CLAIMED, and `commit()`s — each attempt is its own transaction. `IntegrityError` = already claimed → `rollback()` and try the next candidate. (Savepoints via `session.begin_nested()` are used by the scheduler's `_try_insert_run`, not here.)
 - Scheduler dedup: partial unique index on `(pipeline_id, scheduled_for WHERE scheduled_for IS NOT NULL)`. Use `IntegrityError` + rollback in `_try_insert_run`.
 - `Pipeline.active_run_id` — column exists, clear-sites exist, but nothing sets it in v1. Known gap; single-scheduler deployment makes it safe for now.
 

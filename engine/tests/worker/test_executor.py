@@ -5,7 +5,9 @@ from unittest.mock import MagicMock
 import pytest
 import sqlalchemy as sa
 
-from dataroute.worker.executor import RunExecutor
+from datetime import timedelta
+
+from dataroute.worker.executor import RunExecutor, staging_table_name
 from dataroute.connectors.base import SourceSchema, WriteResult
 from dataroute.enums import (
     RunStatus, ReadStrategy, WriteMode, DeleteStrategy,
@@ -131,6 +133,108 @@ def test_executor_fails_on_source_error(session, tenant):
     assert pipeline.active_run_id is None
 
     claim = session.scalar(sa.select(RunClaim).where(RunClaim.run_id == run.id))
+    assert claim is None
+
+
+def test_staging_table_name_is_deterministic_and_dash_free():
+    pid = uuid.UUID("12345678-1234-1234-1234-1234567890ab")
+    name = staging_table_name(pid)
+    assert name == "_dr_staging_123456781234123412341234567890ab"
+    assert "-" not in name
+    assert staging_table_name(str(pid)) == name
+
+
+def test_executor_heartbeats_claim_during_extraction(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+
+    claim = session.get(RunClaim, run.id)
+    stale = datetime.now(timezone.utc) - timedelta(seconds=700)
+    claim.claimed_at = stale
+    session.commit()
+
+    captured = []
+
+    def capture_write(staging_table, records):
+        list(records)
+        c = session.get(RunClaim, run.id)
+        captured.append(c.claimed_at)
+
+    fake_dst = MagicMock()
+    fake_dst.write_staging.side_effect = capture_write
+    fake_dst.merge_to_final.return_value = WriteResult(2, 0, 100)
+
+    records = [
+        Record(
+            stream="users", data={"id": i, "name": f"User{i}"},
+            extracted_at=datetime.now(timezone.utc),
+            record_key=f"k{i}", content_hash=f"h{i}",
+        )
+        for i in range(1, 3)
+    ]
+    fake_src = _make_fake_source(records=records)
+
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    executor = RunExecutor(
+        session=session, registry=registry,
+        worker_id="batch-worker-0", batch_size=1,
+    )
+    executor.execute(run.id)
+
+    assert captured, "write_staging must have been called"
+    refreshed = captured[0]
+    if refreshed.tzinfo is None:
+        refreshed = refreshed.replace(tzinfo=timezone.utc)
+    assert refreshed > stale, "claim heartbeat must refresh claimed_at during extraction"
+
+
+def test_executor_fails_on_unknown_connector(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+
+    registry = MagicMock()
+    registry.get_source.side_effect = KeyError("Source connector not found: fake")
+
+    executor = RunExecutor(
+        session=session, registry=registry,
+        worker_id="batch-worker-0", batch_size=100,
+    )
+    executor.execute(run.id)  # must not raise
+
+    session.refresh(run)
+    assert run.status == RunStatus.FAILED
+    assert run.error_message
+    assert run.completed_at is not None
+
+    claim = session.scalar(sa.select(RunClaim).where(RunClaim.run_id == run.id))
+    assert claim is None
+
+
+def test_executor_fails_when_pipeline_missing(session, tenant):
+    run = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=uuid.uuid4(),
+        status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
+        worker_id="batch-worker-0",
+    )
+    session.add(run)
+    session.commit()
+    claim = RunClaim(run_id=run.id, worker_id="batch-worker-0")
+    session.add(claim)
+    session.commit()
+
+    registry = MagicMock()
+    executor = RunExecutor(
+        session=session, registry=registry,
+        worker_id="batch-worker-0", batch_size=100,
+    )
+    executor.execute(run.id)  # must not raise
+
+    session.refresh(run)
+    assert run.status == RunStatus.FAILED
+    assert run.error_message
+
+    claim = session.get(RunClaim, run.id)
     assert claim is None
 
 

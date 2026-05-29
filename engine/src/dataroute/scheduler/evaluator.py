@@ -1,17 +1,26 @@
 from datetime import datetime, timedelta, timezone
-from typing import Optional
 
 from dataroute.enums import ScheduleType
 
 
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def next_run_time(
     schedule_type: ScheduleType,
-    schedule_config: Optional[dict],
-    last_run_queued_at: Optional[datetime],
-    last_run_completed_at: Optional[datetime],
-    last_run_duration_seconds: Optional[int],
-) -> Optional[datetime]:
+    schedule_config: dict | None,
+    last_run_queued_at: datetime | None,
+    last_run_completed_at: datetime | None,
+    last_run_duration_seconds: int | None,
+) -> datetime | None:
     now = datetime.now(timezone.utc)
+    last_run_queued_at = _as_utc(last_run_queued_at)
+    last_run_completed_at = _as_utc(last_run_completed_at)
 
     if schedule_type == ScheduleType.MANUAL:
         return None

@@ -18,7 +18,7 @@ def upgrade() -> None:
         "tenants",
         sa.Column("id", sa.Uuid, primary_key=True),
         sa.Column("name", sa.String(255), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     )
 
     op.create_table(
@@ -28,8 +28,8 @@ def upgrade() -> None:
         sa.Column("name", sa.String(255), nullable=False),
         sa.Column("connector", sa.String(100), nullable=False),
         sa.Column("config", sa.JSON, nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     )
 
     op.create_table(
@@ -39,8 +39,8 @@ def upgrade() -> None:
         sa.Column("name", sa.String(255), nullable=False),
         sa.Column("connector", sa.String(100), nullable=False),
         sa.Column("config", sa.JSON, nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     )
 
     op.create_table(
@@ -62,8 +62,8 @@ def upgrade() -> None:
         sa.Column("retry_delay_seconds", sa.Integer, nullable=False, server_default="60"),
         sa.Column("status", sa.String(50), nullable=False),
         sa.Column("active_run_id", sa.Uuid, nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.UniqueConstraint("tenant_id", "name", name="uix_pipeline_tenant_name"),
     )
 
@@ -98,12 +98,13 @@ def upgrade() -> None:
         "run_claims",
         sa.Column("run_id", sa.Uuid, sa.ForeignKey("pipeline_runs.id"), primary_key=True),
         sa.Column("worker_id", sa.String(255), nullable=False),
-        sa.Column("claimed_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("claimed_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     )
 
     op.execute(
         "INSERT INTO tenants (id, name, created_at) "
-        "VALUES (gen_random_uuid(), 'default', now())"
+        "SELECT gen_random_uuid(), 'default', now() "
+        "WHERE NOT EXISTS (SELECT 1 FROM tenants WHERE name = 'default')"
     )
 
 

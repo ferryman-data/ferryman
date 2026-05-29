@@ -31,6 +31,7 @@ class BatchWorker:
     def run(self) -> None:
         while not self._shutdown.is_set():
             self.run_once()
+            self._session.expire_all()
             if not self._shutdown.is_set():
                 time.sleep(self._poll_interval)
 
@@ -62,9 +63,15 @@ class BatchWorker:
 
     def _attempt_claim(self, run_id: uuid.UUID) -> bool:
         try:
-            run = self._session.get(PipelineRun, run_id)
-            if run is None:
+            result = self._session.execute(
+                sa.update(PipelineRun)
+                .where(PipelineRun.id == run_id, PipelineRun.status == RunStatus.QUEUED)
+                .values(status=RunStatus.CLAIMED, worker_id=self._worker_id)
+            )
+            if result.rowcount != 1:
+                self._session.rollback()
                 return False
+
             self._session.add(
                 RunClaim(
                     run_id=run_id,
@@ -74,11 +81,6 @@ class BatchWorker:
             )
             self._session.flush()
 
-            self._session.execute(
-                sa.update(PipelineRun)
-                .where(PipelineRun.id == run_id)
-                .values(status=RunStatus.CLAIMED, worker_id=self._worker_id)
-            )
             self._session.commit()
             return True
         except IntegrityError:
