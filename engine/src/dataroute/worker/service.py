@@ -40,9 +40,16 @@ class BatchWorker:
             self._executor.execute(run_id)
 
     def _try_claim_next_run(self) -> uuid.UUID | None:
+        now = datetime.now(timezone.utc)
         candidate_ids = self._session.scalars(
             sa.select(PipelineRun.id)
-            .where(PipelineRun.status == RunStatus.QUEUED)
+            .where(
+                PipelineRun.status == RunStatus.QUEUED,
+                sa.or_(
+                    PipelineRun.scheduled_for.is_(None),
+                    PipelineRun.scheduled_for <= now,
+                ),
+            )
             .order_by(PipelineRun.queued_at.asc())
             .limit(10)
         ).all()

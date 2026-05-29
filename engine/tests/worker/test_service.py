@@ -75,3 +75,21 @@ def test_worker_skips_when_no_runs(session, tenant):
     )
     worker.run_once()
     executor.execute.assert_not_called()
+
+
+def test_worker_does_not_claim_future_scheduled_run(session, tenant):
+    from datetime import timedelta
+    pipeline, run = _seed_queued_run(session, tenant)
+    # Set scheduled_for to 1 hour in the future
+    run.scheduled_for = datetime.now(timezone.utc) + timedelta(hours=1)
+    session.commit()
+
+    flag = ShutdownFlag()
+    executor = MagicMock()
+    worker = BatchWorker(
+        session=session, executor=executor,
+        worker_id="batch-worker-0", poll_interval_seconds=0,
+        shutdown_flag=flag,
+    )
+    worker.run_once()
+    executor.execute.assert_not_called()

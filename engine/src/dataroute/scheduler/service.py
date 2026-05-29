@@ -10,6 +10,7 @@ from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus, ScheduleType
 from dataroute.scheduler.evaluator import next_run_time
+from dataroute.worker.signals import ShutdownFlag
 
 
 class SchedulerService:
@@ -21,10 +22,11 @@ class SchedulerService:
         self._session = session
         self._stale_threshold = stale_claim_threshold_seconds
 
-    def run(self, interval_seconds: int = 10) -> None:
-        while True:
+    def run(self, interval_seconds: int = 10, shutdown: ShutdownFlag | None = None) -> None:
+        while not (shutdown is not None and shutdown.is_set()):
             self.tick()
-            time.sleep(interval_seconds)
+            if not (shutdown is not None and shutdown.is_set()):
+                time.sleep(interval_seconds)
 
     def tick(self) -> None:
         self._enqueue_scheduled_runs()
