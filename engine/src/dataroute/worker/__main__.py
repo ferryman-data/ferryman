@@ -1,0 +1,47 @@
+import logging
+
+from dataroute.config import Settings
+from dataroute.connectors.registry import get_registry
+from dataroute.db.session import build_engine, build_session_factory
+from dataroute.worker.cleanup import startup_cleanup
+from dataroute.worker.executor import RunExecutor
+from dataroute.worker.service import BatchWorker
+from dataroute.worker.signals import ShutdownFlag, install_signal_handler
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger(__name__)
+
+
+def main() -> None:
+    settings = Settings()
+    engine = build_engine(settings.db_url)
+    Session = build_session_factory(engine)
+    registry = get_registry()
+    shutdown = ShutdownFlag()
+    install_signal_handler(shutdown)
+
+    with Session() as session:
+        log.info("Running startup cleanup for worker_id=%s", settings.worker_id)
+        startup_cleanup(session, worker_id=settings.worker_id)
+
+        executor = RunExecutor(
+            session=session,
+            registry=registry,
+            worker_id=settings.worker_id,
+            batch_size=settings.batch_size,
+        )
+        worker = BatchWorker(
+            session=session,
+            executor=executor,
+            worker_id=settings.worker_id,
+            poll_interval_seconds=settings.worker_poll_interval_seconds,
+            shutdown_flag=shutdown,
+        )
+        log.info("Worker started. worker_id=%s", settings.worker_id)
+        worker.run()
+
+    log.info("Worker shut down cleanly.")
+
+
+if __name__ == "__main__":
+    main()
