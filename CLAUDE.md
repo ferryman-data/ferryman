@@ -61,47 +61,81 @@
 
 ## Project-Specific Configuration
 
-<!-- SETUP INSTRUCTION FOR CLAUDE:
-If any subsection below still contains only placeholder comments (no real content),
-do NOT proceed with the user's first task. Instead, stop and ask the following questions
-one at a time, waiting for answers before moving on:
-
-1. TECH STACK: "What is the full tech stack for this project? Include framework, language,
-   styling approach, database, ORM, and any major libraries."
-
-2. ESTABLISHED PATTERNS: "What structural patterns are already in place or required?
-   (e.g., where do API routes live, how is data access organized, what component model
-   is used?) If nothing is established yet, say so and I'll propose a baseline."
-
-3. KEY CONSTRAINTS: "What is explicitly off-limits? (e.g., no class components, no
-   external state managers, no CSS-in-JS, specific bundle size limits, etc.)"
-
-4. TESTING REQUIREMENTS: "What is the testing policy? (e.g., required coverage,
-   test framework, what must be tested vs. what can be skipped)"
-
-5. COMMANDS: "What commands are used to run the dev server, build, test, and lint?"
-
-Once all answers are collected, update this CLAUDE.md with the real values, then
-confirm to the user that setup is complete before proceeding with any tasks.
--->
-
 ### Tech Stack
-<!-- e.g., Next.js 14, TypeScript, Tailwind CSS, Postgres, Prisma -->
+
+- **Language:** Python 3.12 (pinned via `engine/.python-version`)
+- **Package manager:** `uv` — use `uv run`, `uv add`, `uv sync`. Never `pip`.
+- **ORM:** SQLAlchemy 2.0 — use `session.scalars(sa.select(...))`, not legacy `session.query(...)`
+- **Migrations:** Alembic (`engine/alembic/`) — dialect-agnostic types (`sa.JSON`, `sa.Uuid`), not PostgreSQL-specific (`JSONB`, `UUID(as_uuid=True)`)
+- **Config:** pydantic-settings with `DATAROUTE_` env prefix (`engine/src/dataroute/config.py`)
+- **Testing:** pytest + pytest-mock + pytest-cov
+- **Database:** PostgreSQL in production; SQLite in-memory for tests (via `Base.metadata.create_all`, NOT Alembic)
+- **Containerization:** Docker with uv (`ghcr.io/astral-sh/uv:latest`), `Dockerfile.worker` and `Dockerfile.scheduler`
 
 ### Established Patterns
-<!-- e.g., Server components by default, client components only when needed -->
-<!-- e.g., All API routes in /app/api, all DB access through /lib/db -->
+
+**Project layout:** `engine/` is the Python package root. Source lives in `engine/src/dataroute/`, tests in `engine/tests/`. Use `src/` layout (`hatchling` build backend).
+
+**DB models:** All in `engine/src/dataroute/db/models/`. Use `mapped_column` with explicit `sa.*` types. Timestamps need both `default=lambda: datetime.now(timezone.utc)` (application) and `server_default=sa.func.now()` (DB-level). No FK from `pipelines.active_run_id` → `pipeline_runs` (circular dependency — left as plain UUID with no DB constraint).
+
+**Enums:** All project enums in `engine/src/dataroute/enums.py` as `str, enum.Enum` so values serialize as strings. Include `TERMINAL_RUN_STATUSES` and `ACTIVE_RUN_STATUSES` frozensets there.
+
+**Connectors:** Abstract base classes in `engine/src/dataroute/connectors/base.py`. Concrete sources go in `connectors/sources/`, destinations in `connectors/destinations/`. Registry (`connectors/registry.py`) auto-discovers them; filter out abstract subclasses via `getattr(attr, "__abstractmethods__", None)`.
+
+**Concurrency model:**
+- Worker claim: insert `RunClaim(run_id PK)` → `IntegrityError` = already claimed → `rollback()` and skip. Use `session.begin_nested()` (savepoint) inside `_try_claim_next_run` to avoid poisoning the outer session.
+- Scheduler dedup: partial unique index on `(pipeline_id, scheduled_for WHERE scheduled_for IS NOT NULL)`. Use `IntegrityError` + rollback in `_try_insert_run`.
+- `Pipeline.active_run_id` — column exists, clear-sites exist, but nothing sets it in v1. Known gap; single-scheduler deployment makes it safe for now.
+
+**Two-phase execution:** QUEUED → CLAIMED → RUNNING → STAGED → MERGING → SUCCEEDED. Terminal: SUCCEEDED, FAILED, CANCELLED. The worker writes all extracted records to a staging table before MERGE — never delete from final table during extraction phase.
+
+**Hashing:** `compute_record_key` (SHA-256 of sorted PK values via `normalize_value`) and `compute_content_hash` (SHA-256 of sorted non-PK, non-null values). Both in `records.py`. `normalize_value` handles bool → "true"/"false" BEFORE int check.
+
+**Type hints:** Use `X | None` not `Optional[X]`. Use `uuid.UUID | None` not `Optional[uuid.UUID]`.
+
+**Comments:** Write no comments unless explaining a non-obvious invariant. No docstrings.
 
 ### Key Constraints
-<!-- e.g., No external state management library, no CSS-in-JS -->
+
+- No Celery, Redis, or external message brokers — DB-backed queue only.
+- No `pip`, `poetry`, `virtualenv` — `uv` only.
+- No cron expressions — schedule types are `SLA_DRIVEN`, `FIXED_INTERVAL`, `MANUAL`.
+- SQLite-compatibility required for tests — use dialect-agnostic types in models and migrations. SQLite returns naive datetimes from `DateTime(timezone=True)` columns; normalize when comparing with `datetime.now(timezone.utc)`.
+- No `batch.clear()` after `iter(batch)` — creates an empty iterator. Use `batch = []` to start a new list.
+- Tests use `Base.metadata.create_all(engine)` with SQLite in-memory, never Alembic migrations.
 
 ### Testing Requirements
-<!-- e.g., All new functions must have unit tests, use Vitest -->
+
+- Every new module must have a corresponding test file.
+- Tests use SQLite in-memory fixtures defined in `engine/tests/conftest.py` (`db_engine`, `session`, `tenant`, `source_config`, `dest_config`).
+- Connector tests use concrete subclass implementations, not mocks of the ABC.
+- Worker/scheduler tests mock only external boundaries (connectors, time). DB operations use the real SQLite session.
+- All tests must pass before any commit: `uv run pytest tests/ -q`.
 
 ### Commands
+
 ```bash
-# dev server
-# build
 # test
-# lint
+cd engine && uv run pytest tests/ -q
+cd engine && uv run pytest tests/ -v --tb=short   # verbose
+
+# install dependencies
+cd engine && uv sync
+
+# add a dependency
+cd engine && uv add <package>
+
+# run entry points (requires DB)
+cd engine && uv run dataroute-worker
+cd engine && uv run dataroute-scheduler
+
+# generate migration SQL (no DB needed)
+cd engine && uv run alembic upgrade head --sql
+
+# apply migrations (requires DB)
+cd engine && DATAROUTE_DB_URL=postgresql://... uv run alembic upgrade head
+
+# docker build
+cd engine && docker build -f Dockerfile.worker -t dataroute-worker:dev .
+cd engine && docker build -f Dockerfile.scheduler -t dataroute-scheduler:dev .
 ```
