@@ -201,21 +201,9 @@ class PostgresDestination(BaseDestination):
 
     def _reconcile_final(self, cur, schema, table, source_schema, existing, pk_cols):
         final_ident = sql.Identifier(schema, table)
-        if pk_cols and not self._has_unique_on(cur, schema, table, pk_cols):
-            try:
-                cur.execute(
-                    sql.SQL("CREATE UNIQUE INDEX {} ON {} ({})").format(
-                        sql.Identifier(f"{table}_dr_uk"),
-                        final_ident,
-                        sql.SQL(", ").join(sql.Identifier(c) for c in pk_cols),
-                    )
-                )
-            except errors.UniqueViolation:
-                raise PipelineConfigError(
-                    f"Final table {schema}.{table} has duplicate primary keys; "
-                    f"cannot create the unique index required for MERGE/CDC"
-                )
 
+        # Reconcile columns first, so a PK column the existing table lacks is added
+        # before the unique index below references it.
         for name, src_type in source_schema.columns.items():
             target = _ddl_type(src_type)
             if name not in existing:
@@ -240,6 +228,21 @@ class PostgresDestination(BaseDestination):
                         f"Incompatible type change for {schema}.{table}.{name}: "
                         f"{existing[name]} -> {target} (not a safe widening)"
                     )
+
+        if pk_cols and not self._has_unique_on(cur, schema, table, pk_cols):
+            try:
+                cur.execute(
+                    sql.SQL("CREATE UNIQUE INDEX {} ON {} ({})").format(
+                        sql.Identifier(f"{table}_dr_uk"),
+                        final_ident,
+                        sql.SQL(", ").join(sql.Identifier(c) for c in pk_cols),
+                    )
+                )
+            except errors.UniqueViolation:
+                raise PipelineConfigError(
+                    f"Final table {schema}.{table} has duplicate primary keys; "
+                    f"cannot create the unique index required for MERGE/CDC"
+                )
 
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
         records = list(records)
