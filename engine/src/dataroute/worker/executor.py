@@ -57,7 +57,7 @@ class RunExecutor:
             source.connect(source_cfg.config)
             destination.connect(dest_cfg.config)
 
-            schema = source.discover()
+            schema = source.discover(pipeline.stream)
             destination.prepare_staging_table(staging_table, pipeline.stream, schema)
             destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids())
 

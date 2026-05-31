@@ -16,8 +16,8 @@ class ConcreteSource(BaseSource):
     def connect(self, config: dict) -> None:
         pass
 
-    def discover(self) -> SourceSchema:
-        return SourceSchema(stream="users", columns={"id": "integer", "name": "varchar"})
+    def discover(self, stream: str) -> SourceSchema:
+        return SourceSchema(stream=stream, columns={"id": "integer", "name": "varchar"})
 
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
         yield Record(

@@ -23,6 +23,20 @@ both registered under `name = "postgres"` and auto-discovered by
 
 These cuts are deliberate. Each is called out again inline where relevant.
 
+## Prerequisite contract fix
+
+`BaseSource.discover(self) -> SourceSchema` takes no stream argument, but the
+executor calls `source.discover()` and uses the result for `pipeline.stream`. A
+real source connects to a database with many tables and cannot know which one to
+reflect. Before implementing the connector, change the contract:
+
+- `connectors/base.py`: `discover(self, stream: str) -> SourceSchema`
+- `worker/executor.py`: call `source.discover(pipeline.stream)`
+- `tests/connectors/test_base.py`: update the concrete test source signature
+
+`stream` is the dataset/table name (Airbyte/Singer sense), not a streaming-vs-batch
+flag — batch vs. streaming is tracked by `supports_batch` / `supports_streaming`.
+
 ## Driver
 
 Use `psycopg2` directly (already a dependency via `psycopg2-binary`). The connector
@@ -58,7 +72,7 @@ Class attrs: `version`, `supported_strategies = [ReadStrategy.FULL_LOAD]`,
   retained for qualifying stream names. Config values are used literally. The
   `kv:`-prefix secret convention seen in model tests has no resolver in the engine;
   **secret resolution is out of scope** and noted as a known gap.
-- **`discover() -> SourceSchema`** — query `information_schema.columns` for the
+- **`discover(stream) -> SourceSchema`** — query `information_schema.columns` for the
   stream's table, ordered by `ordinal_position`. Return
   `SourceSchema(stream, columns={column_name: data_type})` where `data_type` is the
   Postgres canonical type string.
