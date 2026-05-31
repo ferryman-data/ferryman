@@ -27,7 +27,7 @@ class FakeDestination(BaseDestination):
     config_schema = {}
 
     def connect(self, config): pass
-    def prepare_staging_table(self, pid, stream, schema): pass
+    def prepare_staging_table(self, pid, stream, schema, pk): pass
     def write_staging(self, table, records): pass
     def merge_to_final(self, table, stream, pks, wm, ds): return WriteResult(0, 0, 0)
     def apply_changes(self, table, stream, pks, ds): return WriteResult(0, 0, 0)

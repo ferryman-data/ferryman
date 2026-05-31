@@ -1,35 +1,77 @@
+import re
 from typing import Iterator
 
 import psycopg2
-from psycopg2 import extras, sql
+from psycopg2 import errors, extras, sql
 
 from dataroute.connectors.base import BaseDestination, SourceSchema, WriteResult
 from dataroute.enums import DeleteStrategy, WriteMode
+from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 
-_META_COLUMNS = ("_dr_record_key", "_dr_content_hash", "_dr_extracted_at")
+_STAGING_META = ("_dr_record_key", "_dr_content_hash", "_dr_extracted_at")
 _STAGING_PREFIX = "_dr_staging_"
 
-_TYPE_MAP = {
-    "integer": "integer",
-    "bigint": "bigint",
-    "smallint": "smallint",
-    "boolean": "boolean",
-    "numeric": "numeric",
-    "double precision": "double precision",
-    "real": "real",
-    "text": "text",
-    "date": "date",
-    "timestamp with time zone": "timestamp with time zone",
-    "timestamp without time zone": "timestamp without time zone",
-    "jsonb": "jsonb",
-    "json": "json",
-    "uuid": "uuid",
+_BUILTIN_BASE = {
+    "smallint", "integer", "bigint", "numeric", "decimal", "real", "double precision",
+    "boolean", "text", "character varying", "character", "bpchar", "date",
+    "time", "time with time zone", "time without time zone",
+    "timestamp", "timestamp with time zone", "timestamp without time zone",
+    "uuid", "json", "jsonb", "bytea", "inet", "cidr", "macaddr", "interval",
 }
 
 
-def _ddl_type(data_type: str) -> str:
-    return _TYPE_MAP.get(data_type, "text")
+def _base_type(type_str: str) -> str:
+    base = type_str.strip()
+    if base.endswith("[]"):
+        base = base[:-2].strip()
+    paren = base.find("(")
+    if paren != -1:
+        base = base[:paren]
+    return base.strip().lower()
+
+
+def _ddl_type(type_str: str) -> str:
+    # Built-in types (and arrays of them) are emitted verbatim, preserving
+    # length/precision. Anything else (enum/domain/composite/custom) is stored as text.
+    return type_str if _base_type(type_str) in _BUILTIN_BASE else "text"
+
+
+def _params(type_str: str):
+    m = re.search(r"\(([^)]*)\)", type_str)
+    if not m:
+        return ()
+    return tuple(int(x) for x in m.group(1).split(","))
+
+
+def _is_widening(current: str, target: str) -> bool:
+    cb, tb = _base_type(current), _base_type(target)
+    char = ("character", "bpchar", "character varying")
+    if tb == "text" and cb in char:
+        return True
+    if cb in char and tb in char:
+        cl = (_params(current) or [None])[0]
+        tl = (_params(target) or [None])[0]
+        if tl is None:
+            return True
+        if cl is None:
+            return False
+        return tl >= cl
+    int_rank = {"smallint": 1, "integer": 2, "bigint": 3}
+    if cb in int_rank and tb in int_rank:
+        return int_rank[tb] > int_rank[cb]
+    if cb in int_rank and tb in ("numeric", "decimal"):
+        return True
+    if cb in ("numeric", "decimal") and tb in ("numeric", "decimal"):
+        cp, tp = _params(current), _params(target)
+        if not tp:
+            return True
+        if not cp:
+            return False
+        return tp[0] >= cp[0] and (len(tp) < 2 or len(cp) < 2 or tp[1] >= cp[1])
+    if cb == "real" and tb == "double precision":
+        return True
+    return False
 
 
 class PostgresDestination(BaseDestination):
@@ -75,25 +117,57 @@ class PostgresDestination(BaseDestination):
     def _staging_ident(self, staging_table: str):
         return sql.Identifier(self._schema, staging_table)
 
-    def _column_defs(self, schema: SourceSchema):
-        defs = [
+    def _business_defs(self, schema: SourceSchema):
+        return [
             sql.SQL("{} {}").format(sql.Identifier(name), sql.SQL(_ddl_type(dtype)))
             for name, dtype in schema.columns.items()
         ]
-        defs.append(sql.SQL("_dr_record_key text"))
-        defs.append(sql.SQL("_dr_content_hash text"))
-        defs.append(sql.SQL("_dr_extracted_at timestamptz"))
-        return defs
+
+    def _final_columns(self, cur, schema: str, table: str) -> dict[str, str]:
+        cur.execute(
+            "SELECT a.attname, format_type(a.atttypid, a.atttypmod) "
+            "FROM pg_attribute a "
+            "JOIN pg_class c ON c.oid = a.attrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = %s AND c.relname = %s AND a.attnum > 0 AND NOT a.attisdropped "
+            "ORDER BY a.attnum",
+            (schema, table),
+        )
+        return {name: dtype for name, dtype in cur.fetchall()}
+
+    def _has_unique_on(self, cur, schema: str, table: str, pk_cols: list[str]) -> bool:
+        cur.execute(
+            "SELECT array_agg(a.attname) "
+            "FROM pg_index i "
+            "JOIN pg_class c ON c.oid = i.indrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY(i.indkey) "
+            "WHERE n.nspname = %s AND c.relname = %s AND i.indisunique "
+            "GROUP BY i.indexrelid",
+            (schema, table),
+        )
+        target = sorted(pk_cols)
+        return any(sorted(cols) == target for (cols,) in cur.fetchall())
 
     def prepare_staging_table(
-        self, staging_table: str, stream: str, current_schema: SourceSchema
+        self,
+        staging_table: str,
+        stream: str,
+        current_schema: SourceSchema,
+        primary_key_columns: list[str],
     ) -> None:
         final_schema, final_table = self._split_stream(stream)
-        base_defs = self._column_defs(current_schema)
-        staging_defs = base_defs + [
+        final_ident = sql.Identifier(final_schema, final_table)
+        business_defs = self._business_defs(current_schema)
+        staging_defs = business_defs + [
+            sql.SQL("_dr_record_key text"),
+            sql.SQL("_dr_content_hash text"),
+            sql.SQL("_dr_extracted_at timestamptz"),
             sql.SQL("_dr_operation text"),
             sql.SQL("_dr_seq bigint GENERATED ALWAYS AS IDENTITY"),
         ]
+        pk_idents = sql.SQL(", ").join(sql.Identifier(c) for c in primary_key_columns)
+
         with self._conn.cursor() as cur:
             cur.execute(
                 sql.SQL("DROP TABLE IF EXISTS {}").format(self._staging_ident(staging_table))
@@ -103,25 +177,70 @@ class PostgresDestination(BaseDestination):
                     self._staging_ident(staging_table), sql.SQL(", ").join(staging_defs)
                 )
             )
-            cur.execute(
-                sql.SQL(
-                    "CREATE TABLE IF NOT EXISTS {} ({}, UNIQUE (_dr_record_key))"
-                ).format(
-                    sql.Identifier(final_schema, final_table),
-                    sql.SQL(", ").join(base_defs),
+
+            existing = self._final_columns(cur, final_schema, final_table)
+            if not existing:
+                pk_clause = (
+                    sql.SQL(", PRIMARY KEY ({})").format(pk_idents)
+                    if primary_key_columns
+                    else sql.SQL("")
                 )
-            )
+                cur.execute(
+                    sql.SQL("CREATE TABLE {} ({}{})").format(
+                        final_ident, sql.SQL(", ").join(business_defs), pk_clause
+                    )
+                )
+            else:
+                self._reconcile_final(
+                    cur, final_schema, final_table, current_schema, existing, primary_key_columns
+                )
         self._conn.commit()
+
+    def _reconcile_final(self, cur, schema, table, source_schema, existing, pk_cols):
+        final_ident = sql.Identifier(schema, table)
+        if pk_cols and not self._has_unique_on(cur, schema, table, pk_cols):
+            try:
+                cur.execute(
+                    sql.SQL("CREATE UNIQUE INDEX {} ON {} ({})").format(
+                        sql.Identifier(f"{table}_dr_uk"),
+                        final_ident,
+                        sql.SQL(", ").join(sql.Identifier(c) for c in pk_cols),
+                    )
+                )
+            except errors.UniqueViolation:
+                raise PipelineConfigError(
+                    f"Final table {schema}.{table} has duplicate primary keys; "
+                    f"cannot create the unique index required for MERGE/CDC"
+                )
+
+        for name, src_type in source_schema.columns.items():
+            target = _ddl_type(src_type)
+            if name not in existing:
+                cur.execute(
+                    sql.SQL("ALTER TABLE {} ADD COLUMN {} {}").format(
+                        final_ident, sql.Identifier(name), sql.SQL(target)
+                    )
+                )
+            elif existing[name] != target:
+                if _is_widening(existing[name], target):
+                    cur.execute(
+                        sql.SQL("ALTER TABLE {} ALTER COLUMN {} TYPE {}").format(
+                            final_ident, sql.Identifier(name), sql.SQL(target)
+                        )
+                    )
+                else:
+                    raise PipelineConfigError(
+                        f"Incompatible type change for {schema}.{table}.{name}: "
+                        f"{existing[name]} -> {target} (not a safe widening)"
+                    )
 
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
         records = list(records)
         if not records:
             return
         with self._conn.cursor() as cur:
-            # Authoritative column set from the staging table — records may carry
-            # different keys (e.g. a CDC DELETE event has only the PK).
             data_cols = self._data_columns(cur, self._schema, staging_table)
-            all_cols = data_cols + list(_META_COLUMNS) + ["_dr_operation"]
+            all_cols = data_cols + list(_STAGING_META) + ["_dr_operation"]
             rows = [
                 [r.data.get(c) for c in data_cols]
                 + [r.record_key, r.content_hash, r.extracted_at,
@@ -144,6 +263,15 @@ class PostgresDestination(BaseDestination):
         )
         return [name for (name,) in cur.fetchall() if not name.startswith("_dr_")]
 
+    def _pk_match(self, pk_cols, left, right):
+        # "<left>.c = <right>.c AND ..." for the pk columns
+        return sql.SQL(" AND ").join(
+            sql.SQL("{l}.{c} = {r}.{c}").format(
+                l=left, r=right, c=sql.Identifier(c)
+            )
+            for c in pk_cols
+        )
+
     def merge_to_final(
         self,
         staging_table: str,
@@ -158,11 +286,11 @@ class PostgresDestination(BaseDestination):
         final_schema, final_table = self._split_stream(stream)
         final_ident = sql.Identifier(final_schema, final_table)
         staging_ident = self._staging_ident(staging_table)
+        pk = primary_key_columns
 
         with self._conn.cursor() as cur:
             data_cols = self._data_columns(cur, self._schema, staging_table)
-            all_cols = data_cols + list(_META_COLUMNS)
-            col_list = sql.SQL(", ").join(sql.Identifier(c) for c in all_cols)
+            col_list = sql.SQL(", ").join(sql.Identifier(c) for c in data_cols)
 
             cur.execute(sql.SQL("SELECT count(*) FROM {}").format(staging_ident))
             staged = cur.fetchone()[0]
@@ -171,16 +299,23 @@ class PostgresDestination(BaseDestination):
                 cur.execute(sql.SQL("TRUNCATE {}").format(final_ident))
 
             if write_mode == WriteMode.MERGE:
-                update_cols = data_cols + ["_dr_content_hash", "_dr_extracted_at"]
+                update_cols = [c for c in data_cols if c not in pk]
                 set_clause = sql.SQL(", ").join(
-                    sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c))
-                    for c in update_cols
+                    sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols
                 )
-                statement = sql.SQL(
-                    "INSERT INTO {final} ({cols}) SELECT {cols} FROM {staging} "
-                    "ON CONFLICT (_dr_record_key) DO UPDATE SET {set_clause} "
-                    "WHERE {final}._dr_content_hash <> EXCLUDED._dr_content_hash"
-                ).format(final=final_ident, cols=col_list, staging=staging_ident, set_clause=set_clause)
+                conflict = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
+                if update_cols:
+                    statement = sql.SQL(
+                        "INSERT INTO {final} ({cols}) SELECT {cols} FROM {staging} "
+                        "ON CONFLICT ({conflict}) DO UPDATE SET {set_clause}"
+                    ).format(final=final_ident, cols=col_list, staging=staging_ident,
+                             conflict=conflict, set_clause=set_clause)
+                else:
+                    statement = sql.SQL(
+                        "INSERT INTO {final} ({cols}) SELECT {cols} FROM {staging} "
+                        "ON CONFLICT ({conflict}) DO NOTHING"
+                    ).format(final=final_ident, cols=col_list, staging=staging_ident,
+                             conflict=conflict)
             else:
                 statement = sql.SQL(
                     "INSERT INTO {final} ({cols}) SELECT {cols} FROM {staging}"
@@ -192,17 +327,16 @@ class PostgresDestination(BaseDestination):
             if delete_strategy == DeleteStrategy.HARD_DELETE:
                 cur.execute(
                     sql.SQL(
-                        "DELETE FROM {final} WHERE _dr_record_key NOT IN "
-                        "(SELECT _dr_record_key FROM {staging})"
-                    ).format(final=final_ident, staging=staging_ident)
+                        "DELETE FROM {final} f WHERE NOT EXISTS "
+                        "(SELECT 1 FROM {staging} s WHERE {match})"
+                    ).format(
+                        final=final_ident, staging=staging_ident,
+                        match=self._pk_match(pk, sql.SQL("f"), sql.SQL("s")),
+                    )
                 )
 
         self._conn.commit()
-        return WriteResult(
-            records_written=written,
-            records_skipped=staged - written,
-            bytes_written=0,
-        )
+        return WriteResult(records_written=written, records_skipped=staged - written, bytes_written=0)
 
     def apply_changes(
         self,
@@ -217,15 +351,12 @@ class PostgresDestination(BaseDestination):
         final_schema, final_table = self._split_stream(stream)
         final_ident = sql.Identifier(final_schema, final_table)
         staging_ident = self._staging_ident(staging_table)
+        pk = primary_key_columns
 
         with self._conn.cursor() as cur:
             data_cols = self._data_columns(cur, self._schema, staging_table)
-            all_cols = data_cols + list(_META_COLUMNS)
-            col_list = sql.SQL(", ").join(sql.Identifier(c) for c in all_cols)
+            col_list = sql.SQL(", ").join(sql.Identifier(c) for c in data_cols)
 
-            # For HARD_DELETE we collapse all events (latest per key may be a DELETE).
-            # For IGNORE we collapse only non-DELETE events, so a prior insert/update
-            # survives a later ignored delete.
             collapse_filter = (
                 sql.SQL("")
                 if delete_strategy == DeleteStrategy.HARD_DELETE
@@ -239,21 +370,30 @@ class PostgresDestination(BaseDestination):
             if delete_strategy == DeleteStrategy.HARD_DELETE:
                 cur.execute(
                     sql.SQL(
-                        "DELETE FROM {final} WHERE _dr_record_key IN "
-                        "(SELECT _dr_record_key FROM ({latest}) l WHERE _dr_operation = 'DELETE')"
-                    ).format(final=final_ident, latest=latest)
+                        "DELETE FROM {final} f WHERE EXISTS "
+                        "(SELECT 1 FROM ({latest}) l WHERE l._dr_operation = 'DELETE' AND {match})"
+                    ).format(
+                        final=final_ident, latest=latest,
+                        match=self._pk_match(pk, sql.SQL("f"), sql.SQL("l")),
+                    )
                 )
 
-            update_cols = data_cols + ["_dr_content_hash", "_dr_extracted_at"]
-            set_clause = sql.SQL(", ").join(
-                sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols
-            )
+            update_cols = [c for c in data_cols if c not in pk]
+            conflict = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
+            if update_cols:
+                set_clause = sql.SQL(", ").join(
+                    sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols
+                )
+                conflict_action = sql.SQL("DO UPDATE SET {}").format(set_clause)
+            else:
+                conflict_action = sql.SQL("DO NOTHING")
             cur.execute(
                 sql.SQL(
                     "INSERT INTO {final} ({cols}) "
-                    "SELECT {cols} FROM ({latest}) l WHERE _dr_operation IS DISTINCT FROM 'DELETE' "
-                    "ON CONFLICT (_dr_record_key) DO UPDATE SET {set_clause}"
-                ).format(final=final_ident, cols=col_list, latest=latest, set_clause=set_clause)
+                    "SELECT {cols} FROM ({latest}) l WHERE l._dr_operation IS DISTINCT FROM 'DELETE' "
+                    "ON CONFLICT ({conflict}) {action}"
+                ).format(final=final_ident, cols=col_list, latest=latest,
+                         conflict=conflict, action=conflict_action)
             )
             written = cur.rowcount
 

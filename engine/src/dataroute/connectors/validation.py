@@ -23,6 +23,12 @@ def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestina
         raise PipelineConfigError(
             f"CDC pipelines require write_mode MERGE, got {pipeline.write_mode.value}"
         )
+    # MERGE and CDC upsert on the business primary key, so it must be defined.
+    if (pipeline.write_mode == WriteMode.MERGE or pipeline.read_strategy == ReadStrategy.CDC) \
+            and not pipeline.primary_key_columns:
+        raise PipelineConfigError(
+            "MERGE / CDC pipelines require non-empty primary_key_columns"
+        )
     # REPLACE replaces the whole table with the staged set, so it needs a complete
     # snapshot — only FULL_LOAD provides one. With a partial set (INCREMENTAL) it
     # would discard every unchanged row.

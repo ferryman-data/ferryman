@@ -75,7 +75,9 @@ class RunExecutor:
             destination.connect(resolve_config(dest_cfg.config, self._secret_resolver))
 
             schema = source.discover(pipeline.stream)
-            destination.prepare_staging_table(staging_table, pipeline.stream, schema)
+            destination.prepare_staging_table(
+                staging_table, pipeline.stream, schema, pipeline.primary_key_columns
+            )
             destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids())
 
             run.status = RunStatus.RUNNING

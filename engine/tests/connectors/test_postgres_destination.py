@@ -6,31 +6,29 @@ import pytest
 from dataroute.connectors.base import SourceSchema
 from dataroute.connectors.destinations.postgres import PostgresDestination
 from dataroute.enums import DeleteStrategy, Operation, WriteMode
+from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 
 SCHEMA = SourceSchema(stream="users", columns={"id": "integer", "name": "text"})
 STAGING = "_dr_staging_testpipeline"
+PK = ["id"]
 
 
-def _rec(rid, name, key, content_hash):
+def _rec(rid, name, key, content_hash, operation=None):
     return Record(
-        stream="users",
-        data={"id": rid, "name": name},
+        stream="users", data={"id": rid, "name": name},
         extracted_at=datetime.now(timezone.utc),
-        record_key=key,
-        content_hash=content_hash,
+        record_key=key, content_hash=content_hash, operation=operation,
     )
 
 
-def _rec_op(rid, name, key, content_hash, operation):
-    return Record(
-        stream="users",
-        data={"id": rid, "name": name},
-        extracted_at=datetime.now(timezone.utc),
-        record_key=key,
-        content_hash=content_hash,
-        operation=operation,
-    )
+def _exec(config, *statements):
+    conn = psycopg2.connect(**config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        for stmt in statements:
+            cur.execute(stmt)
+    conn.close()
 
 
 def _rows(config, sql):
@@ -42,10 +40,26 @@ def _rows(config, sql):
     return rows
 
 
-def _prepared_dest(pg_config, records):
+def _cols(config, table):
+    return {r[0] for r in _rows(
+        config,
+        f"SELECT column_name FROM information_schema.columns WHERE table_name = '{table}'",
+    )}
+
+
+def _col_type(config, table, col):
+    return _rows(
+        config,
+        "SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
+        "JOIN pg_class c ON c.oid = a.attrelid "
+        f"WHERE c.relname = '{table}' AND a.attname = '{col}'",
+    )[0][0]
+
+
+def _prepared_dest(pg_config, records, schema=SCHEMA, pk=PK):
     dest = PostgresDestination()
     dest.connect(pg_config)
-    dest.prepare_staging_table(STAGING, "users", SCHEMA)
+    dest.prepare_staging_table(STAGING, "users", schema, pk)
     dest.write_staging(STAGING, iter(records))
     return dest
 
@@ -58,31 +72,22 @@ def test_prepare_creates_staging_and_final(pg_config):
     dest = PostgresDestination()
     dest.connect(pg_config)
     try:
-        dest.prepare_staging_table(STAGING, "users", SCHEMA)
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
     finally:
         dest.close()
 
-    staging_cols = {
-        r[0] for r in _rows(
-            pg_config,
-            f"SELECT column_name FROM information_schema.columns "
-            f"WHERE table_name = '{STAGING}'",
-        )
-    }
-    assert {"id", "name", "_dr_record_key", "_dr_content_hash", "_dr_extracted_at"} <= staging_cols
-    final_cols = {
-        r[0] for r in _rows(
-            pg_config,
-            "SELECT column_name FROM information_schema.columns WHERE table_name = 'users'",
-        )
-    }
-    assert {"id", "name", "_dr_record_key", "_dr_content_hash"} <= final_cols
+    staging_cols = _cols(pg_config, STAGING)
+    assert {"id", "name", "_dr_record_key", "_dr_content_hash", "_dr_extracted_at",
+            "_dr_operation", "_dr_seq"} <= staging_cols
+    final_cols = _cols(pg_config, "users")
+    assert {"id", "name"} <= final_cols
+    assert "_dr_record_key" not in final_cols  # no metadata pollution in the final table
 
 
 def test_append_writes_all(pg_config):
     dest = _prepared_dest(pg_config, [_rec(1, "Alice", "k1", "h1"), _rec(2, "Bob", "k2", "h2")])
     try:
-        result = dest.merge_to_final(STAGING, "users", ["id"], WriteMode.APPEND, DeleteStrategy.IGNORE)
+        result = dest.merge_to_final(STAGING, "users", PK, WriteMode.APPEND, DeleteStrategy.IGNORE)
     finally:
         dest.close()
     assert result.records_written == 2
@@ -91,140 +96,216 @@ def test_append_writes_all(pg_config):
 
 def test_replace_overwrites(pg_config):
     dest = _prepared_dest(pg_config, [_rec(1, "Alice", "k1", "h1")])
-    dest.merge_to_final(STAGING, "users", ["id"], WriteMode.REPLACE, DeleteStrategy.IGNORE)
-    # Second run: prepare gives fresh staging, then load different rows.
-    dest.prepare_staging_table(STAGING, "users", SCHEMA)
+    dest.merge_to_final(STAGING, "users", PK, WriteMode.REPLACE, DeleteStrategy.IGNORE)
+    dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
     dest.write_staging(STAGING, iter([_rec(2, "Bob", "k2", "h2")]))
     try:
-        dest.merge_to_final(STAGING, "users", ["id"], WriteMode.REPLACE, DeleteStrategy.IGNORE)
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.REPLACE, DeleteStrategy.IGNORE)
     finally:
         dest.close()
-    names = {r[0] for r in _rows(pg_config, "SELECT name FROM users")}
-    assert names == {"Bob"}
+    assert {r[0] for r in _rows(pg_config, "SELECT name FROM users")} == {"Bob"}
 
 
-def test_merge_upserts_and_counts(pg_config):
+def test_merge_upserts_on_pk(pg_config):
     dest = _prepared_dest(pg_config, [_rec(1, "Alice", "k1", "h1"), _rec(2, "Bob", "k2", "h2")])
-    r1 = dest.merge_to_final(STAGING, "users", ["id"], WriteMode.MERGE, DeleteStrategy.IGNORE)
+    r1 = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
     assert r1.records_written == 2
 
-    # Second run: fresh staging. k1 changes (new hash), k2 unchanged, k3 new.
-    dest.prepare_staging_table(STAGING, "users", SCHEMA)
+    dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
     dest.write_staging(STAGING, iter([
         _rec(1, "Alicia", "k1", "h1b"),
-        _rec(2, "Bob", "k2", "h2"),
         _rec(3, "Cara", "k3", "h3"),
     ]))
     try:
-        r2 = dest.merge_to_final(STAGING, "users", ["id"], WriteMode.MERGE, DeleteStrategy.IGNORE)
+        r2 = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
     finally:
         dest.close()
-    assert r2.records_written == 2  # k1 updated + k3 inserted
-    assert r2.records_skipped == 1  # k2 unchanged
-    by_key = dict(_rows(pg_config, "SELECT _dr_record_key, name FROM users"))
-    assert by_key == {"k1": "Alicia", "k2": "Bob", "k3": "Cara"}
+    assert r2.records_written == 2  # id 1 updated + id 3 inserted
+    by_id = dict(_rows(pg_config, "SELECT id, name FROM users"))
+    assert by_id == {1: "Alicia", 2: "Bob", 3: "Cara"}
 
 
 def test_hard_delete_removes_absent_keys(pg_config):
     dest = _prepared_dest(pg_config, [_rec(1, "Alice", "k1", "h1"), _rec(2, "Bob", "k2", "h2")])
-    dest.merge_to_final(STAGING, "users", ["id"], WriteMode.MERGE, DeleteStrategy.IGNORE)
-    # Second run: fresh staging with only k1 present.
-    dest.prepare_staging_table(STAGING, "users", SCHEMA)
+    dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
     dest.write_staging(STAGING, iter([_rec(1, "Alice", "k1", "h1")]))
     try:
-        dest.merge_to_final(STAGING, "users", ["id"], WriteMode.MERGE, DeleteStrategy.HARD_DELETE)
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.HARD_DELETE)
     finally:
         dest.close()
-    keys = {r[0] for r in _rows(pg_config, "SELECT _dr_record_key FROM users")}
-    assert keys == {"k1"}
+    assert {r[0] for r in _rows(pg_config, "SELECT id FROM users")} == {1}
 
 
 def test_soft_delete_not_implemented(pg_config):
     dest = _prepared_dest(pg_config, [_rec(1, "Alice", "k1", "h1")])
     try:
         with pytest.raises(NotImplementedError):
-            dest.merge_to_final(STAGING, "users", ["id"], WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+            dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
     finally:
         dest.close()
 
 
-def test_staging_has_operation_and_seq_final_does_not(pg_config):
+def test_staging_has_metadata_final_does_not(pg_config):
     dest = PostgresDestination()
     dest.connect(pg_config)
     try:
-        dest.prepare_staging_table(STAGING, "users", SCHEMA)
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
     finally:
         dest.close()
-    staging_cols = {r[0] for r in _rows(
-        pg_config,
-        f"SELECT column_name FROM information_schema.columns WHERE table_name = '{STAGING}'",
-    )}
-    final_cols = {r[0] for r in _rows(
-        pg_config,
-        "SELECT column_name FROM information_schema.columns WHERE table_name = 'users'",
-    )}
+    staging_cols = _cols(pg_config, STAGING)
+    final_cols = _cols(pg_config, "users")
     assert {"_dr_operation", "_dr_seq"} <= staging_cols
-    assert "_dr_operation" not in final_cols
-    assert "_dr_seq" not in final_cols
+    assert not any(c.startswith("_dr_") for c in final_cols)
 
 
 def test_apply_changes_upserts_and_deletes(pg_config):
     dest = _prepared_dest(pg_config, [
-        _rec_op(1, "Alice", "k1", "h1", Operation.INSERT),
-        _rec_op(2, "Bob", "k2", "h2", Operation.INSERT),
-        _rec_op(1, "Alicia", "k1", "h1b", Operation.UPDATE),
-        _rec_op(2, "Bob", "k2", "h2", Operation.DELETE),
+        _rec(1, "Alice", "k1", "h1", Operation.INSERT),
+        _rec(2, "Bob", "k2", "h2", Operation.INSERT),
+        _rec(1, "Alicia", "k1", "h1b", Operation.UPDATE),
+        _rec(2, "Bob", "k2", "h2", Operation.DELETE),
     ])
     try:
-        dest.apply_changes(STAGING, "users", ["id"], DeleteStrategy.HARD_DELETE)
+        dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
     finally:
         dest.close()
-    rows = dict(_rows(pg_config, "SELECT _dr_record_key, name FROM users"))
-    assert rows == {"k1": "Alicia"}
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "Alicia"}
 
 
 def test_apply_changes_collapses_delete_then_insert(pg_config):
     dest = _prepared_dest(pg_config, [
-        _rec_op(1, "Old", "k1", "h0", Operation.DELETE),
-        _rec_op(1, "New", "k1", "h1", Operation.INSERT),
+        _rec(1, "Old", "k1", "h0", Operation.DELETE),
+        _rec(1, "New", "k1", "h1", Operation.INSERT),
     ])
     try:
-        dest.apply_changes(STAGING, "users", ["id"], DeleteStrategy.HARD_DELETE)
+        dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
     finally:
         dest.close()
-    rows = dict(_rows(pg_config, "SELECT _dr_record_key, name FROM users"))
-    assert rows == {"k1": "New"}
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "New"}
 
 
 def test_apply_changes_ignore_skips_deletes(pg_config):
     dest = _prepared_dest(pg_config, [
-        _rec_op(1, "Alice", "k1", "h1", Operation.INSERT),
-        _rec_op(1, "Alice", "k1", "h1", Operation.DELETE),
+        _rec(1, "Alice", "k1", "h1", Operation.INSERT),
+        _rec(1, "Alice", "k1", "h1", Operation.DELETE),
     ])
     try:
-        dest.apply_changes(STAGING, "users", ["id"], DeleteStrategy.IGNORE)
+        dest.apply_changes(STAGING, "users", PK, DeleteStrategy.IGNORE)
     finally:
         dest.close()
-    rows = dict(_rows(pg_config, "SELECT _dr_record_key, name FROM users"))
-    assert rows == {"k1": "Alice"}
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "Alice"}
 
 
 def test_apply_changes_soft_delete_not_implemented(pg_config):
-    dest = _prepared_dest(pg_config, [_rec_op(1, "Alice", "k1", "h1", Operation.INSERT)])
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice", "k1", "h1", Operation.INSERT)])
     try:
         with pytest.raises(NotImplementedError):
-            dest.apply_changes(STAGING, "users", ["id"], DeleteStrategy.SOFT_DELETE)
+            dest.apply_changes(STAGING, "users", PK, DeleteStrategy.SOFT_DELETE)
     finally:
         dest.close()
+
+
+def test_writes_to_existing_table(pg_config):
+    # A pre-existing table with no _dr_ columns and its own PK.
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)",
+          "INSERT INTO users VALUES (1, 'Old')")
+    dest = _prepared_dest(pg_config, [_rec(1, "New", "k1", "h1"), _rec(2, "Bob", "k2", "h2")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "New", 2: "Bob"}
+    assert not any(c.startswith("_dr_") for c in _cols(pg_config, "users"))
+
+
+def test_schema_evolution_adds_column(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "email": "text"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+    assert "email" in _cols(pg_config, "users")
+
+
+def test_schema_evolution_widens_type(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name varchar(10))")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": "character varying(50)"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+    assert _col_type(pg_config, "users", "name") == "character varying(50)"
+
+
+def test_schema_evolution_incompatible_raises(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": "integer"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="Incompatible type change"):
+            dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+
+
+def test_schema_evolution_keeps_dropped_column(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text, legacy text)")
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    finally:
+        dest.close()
+    assert "legacy" in _cols(pg_config, "users")
+
+
+def test_composite_pk_merge(pg_config):
+    schema = SourceSchema(stream="events", columns={"a": "integer", "b": "integer", "v": "text"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    dest.prepare_staging_table(STAGING, "events", schema, ["a", "b"])
+    dest.write_staging(STAGING, iter([
+        Record(stream="events", data={"a": 1, "b": 1, "v": "x"},
+               extracted_at=datetime.now(timezone.utc), record_key="k1", content_hash="h1"),
+    ]))
+    dest.merge_to_final(STAGING, "events", ["a", "b"], WriteMode.MERGE, DeleteStrategy.IGNORE)
+    # Re-upsert the same composite key with a new value.
+    dest.prepare_staging_table(STAGING, "events", schema, ["a", "b"])
+    dest.write_staging(STAGING, iter([
+        Record(stream="events", data={"a": 1, "b": 1, "v": "y"},
+               extracted_at=datetime.now(timezone.utc), record_key="k1", content_hash="h2"),
+    ]))
+    try:
+        dest.merge_to_final(STAGING, "events", ["a", "b"], WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT a, b, v FROM events") == [(1, 1, "y")]
+
+
+def test_custom_type_falls_back_to_text(pg_config):
+    schema = SourceSchema(stream="users", columns={"id": "integer", "status": "some_enum_type"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+    assert _col_type(pg_config, "users", "status") == "text"
 
 
 def test_cleanup_stale_staging_tables(pg_config):
     dest = PostgresDestination()
     dest.connect(pg_config)
     try:
-        dest.prepare_staging_table("_dr_staging_aaaa", "users", SCHEMA)
-        dest.prepare_staging_table("_dr_staging_bbbb", "users", SCHEMA)
-        # 'aaaa' active (dashes stripped form), 'bbbb' not.
+        dest.prepare_staging_table("_dr_staging_aaaa", "users", SCHEMA, PK)
+        dest.prepare_staging_table("_dr_staging_bbbb", "users", SCHEMA, PK)
         dropped = dest.cleanup_stale_staging_tables(["aa-aa"])
     finally:
         dest.close()

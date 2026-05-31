@@ -8,9 +8,10 @@ from dataroute.errors import PipelineConfigError
 from dataroute.enums import DeleteStrategy, ReadStrategy, WriteMode
 
 
-def _pipeline(read_strategy, write_mode, delete_strategy):
+def _pipeline(read_strategy, write_mode, delete_strategy, primary_key_columns=("id",)):
     return SimpleNamespace(
-        read_strategy=read_strategy, write_mode=write_mode, delete_strategy=delete_strategy
+        read_strategy=read_strategy, write_mode=write_mode, delete_strategy=delete_strategy,
+        primary_key_columns=list(primary_key_columns),
     )
 
 

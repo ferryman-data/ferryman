@@ -42,7 +42,7 @@ class ConcreteDestination(BaseDestination):
     def connect(self, config: dict) -> None:
         pass
 
-    def prepare_staging_table(self, staging_table: str, stream: str, current_schema: SourceSchema) -> None:
+    def prepare_staging_table(self, staging_table: str, stream: str, current_schema: SourceSchema, primary_key_columns: list[str]) -> None:
         pass
 
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:

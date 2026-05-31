@@ -74,6 +74,18 @@ never advanced and **WAL was never released** (unbounded disk growth). Moved fee
 after `start_replication`; added a slot-advance regression test (verified it fails the
 buggy ordering).
 
+## 12. Destination table management (`a347bf2` spec, this commit)
+Reworked the destination so it works on real targets (review items #1–#3):
+upsert on the **business primary key** (composite `ON CONFLICT`), final table holds
+only business columns + a unique-on-PK constraint (**no `_dr_` columns** — works with
+pre-existing user tables); staging keeps its `_dr_` instrumentation. **Schema
+mirroring** in `prepare_staging_table`: add new columns, widen compatible type changes,
+**hard-error (`CONFIG_ERROR`) on incompatible/narrowing**, never drop. `discover` now
+returns full DDL types via `format_type` (length/precision/arrays preserved);
+custom/enum types are created as `text`. MERGE/CDC require non-empty
+`primary_key_columns`. Dropped the content-hash skip-unchanged optimization. Revises
+the earlier `_dr_record_key`-in-final design; CLAUDE.md updated.
+
 ## Current capabilities
 
 - **Strategies:** FULL_LOAD, INCREMENTAL, CDC (all Postgres→Postgres, end-to-end).
