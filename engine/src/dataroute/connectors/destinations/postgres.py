@@ -65,10 +65,13 @@ def _is_widening(current: str, target: str) -> bool:
     if cb in ("numeric", "decimal") and tb in ("numeric", "decimal"):
         cp, tp = _params(current), _params(target)
         if not tp:
-            return True
+            return True  # unbounded target holds anything
         if not cp:
-            return False
-        return tp[0] >= cp[0] and (len(tp) < 2 or len(cp) < 2 or tp[1] >= cp[1])
+            return False  # bounded target can't be guaranteed to hold an unbounded source
+        cp_s = cp[1] if len(cp) > 1 else 0
+        tp_s = tp[1] if len(tp) > 1 else 0
+        # Safe iff neither integer-digit capacity (p - s) nor scale shrinks.
+        return (tp[0] - tp_s) >= (cp[0] - cp_s) and tp_s >= cp_s
     if cb == "real" and tb == "double precision":
         return True
     return False
@@ -228,6 +231,10 @@ class PostgresDestination(BaseDestination):
                             final_ident, sql.Identifier(name), sql.SQL(target)
                         )
                     )
+                elif _is_widening(target, existing[name]):
+                    # Destination column is already wider than the source — it can hold
+                    # the source's values; leave it as-is.
+                    pass
                 else:
                     raise PipelineConfigError(
                         f"Incompatible type change for {schema}.{table}.{name}: "

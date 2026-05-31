@@ -243,6 +243,19 @@ def test_schema_evolution_widens_type(pg_config):
     assert _col_type(pg_config, "users", "name") == "character varying(50)"
 
 
+def test_schema_evolution_existing_wider_is_noop(pg_config):
+    # Destination column is already wider than the source: must not error or change it.
+    _exec(pg_config, "CREATE TABLE users (id bigint PRIMARY KEY, name text)")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": "text"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, PK)  # must not raise
+    finally:
+        dest.close()
+    assert _col_type(pg_config, "users", "id") == "bigint"
+
+
 def test_schema_evolution_incompatible_raises(pg_config):
     _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)")
     schema = SourceSchema(stream="users", columns={"id": "integer", "val": "integer"})
