@@ -362,6 +362,7 @@ def test_executor_cdc_calls_apply_changes(session, tenant):
         Record(stream="users", data={"id": 2, "name": "B"}, extracted_at=datetime.now(timezone.utc),
                record_key="", content_hash="", operation=Operation.DELETE),
     ])
+    fake_src.checkpoint.return_value = None
     fake_dst = _make_fake_dst()
     fake_dst.apply_changes.return_value = WriteResult(1, 0, 0)
 
@@ -377,6 +378,48 @@ def test_executor_cdc_calls_apply_changes(session, tenant):
     fake_dst.apply_changes.assert_called_once()
     fake_dst.merge_to_final.assert_not_called()
     assert fake_dst.apply_changes.call_args.args[3] == DeleteStrategy.HARD_DELETE
+
+
+def test_executor_cdc_loads_and_persists_lsn_checkpoint(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    pipeline.read_strategy = ReadStrategy.CDC
+    pipeline.write_mode = WriteMode.MERGE
+    pipeline.delete_strategy = DeleteStrategy.HARD_DELETE
+    session.commit()
+
+    prior = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        checkpoint_data={"lsn": 100},
+    )
+    session.add(prior)
+    session.commit()
+
+    fake_src = MagicMock()
+    fake_src.supported_strategies = [ReadStrategy.CDC]
+    fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer"})
+    fake_src.extract.return_value = iter([
+        Record(stream="users", data={"id": 1, "name": "A"}, extracted_at=datetime.now(timezone.utc),
+               record_key="", content_hash="", operation=Operation.INSERT),
+    ])
+    fake_src.checkpoint.return_value = {"lsn": 200}
+    fake_dst = _make_fake_dst()
+    fake_dst.apply_changes.return_value = WriteResult(1, 0, 0)
+
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    state = fake_src.extract.call_args.args[1]
+    assert state["lsn"] == 100
+    assert state["slot"] == f"dr_slot_{pipeline.id.hex}"
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED
+    assert run.checkpoint_data == {"lsn": 200}
 
 
 def test_executor_fails_fast_on_unsupported_capability(session, tenant):

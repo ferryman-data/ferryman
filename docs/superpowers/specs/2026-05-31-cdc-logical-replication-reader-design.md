@@ -24,8 +24,18 @@ checkpointing. After this, CDC is the first strategy that propagates **deletes**
 
 ## Mechanism
 
-psycopg2 logical replication with the **wal2json** output plugin (clean JSON;
-avoids hand-decoding the `pgoutput` binary protocol).
+psycopg2 logical replication.
+
+> **Implementation note (deviation from the wal2json decision):** `debezium/postgres:16`
+> does **not** ship wal2json (Debezium moved to `pgoutput`), and there's no reliable
+> stock image that does. Rather than hand-decode the `pgoutput` binary protocol or
+> build a custom image, v1 uses the built-in **`test_decoding`** plugin — present in
+> the stock `postgres` image, requiring only `wal_level=logical`. Tests therefore run
+> on `postgres:16-alpine` started with `-c wal_level=logical` (no debezium image).
+> `test_decoding` emits text, so `_parse_change` parses its line format and coerces
+> integer columns to int (so `record_key` matches other strategies; other types ride
+> on Postgres literal coercion at insert). The parser is the only plugin-specific
+> piece — production can swap to wal2json/pgoutput by replacing it.
 
 - A **replication connection**:
   `psycopg2.connect(..., connection_factory=psycopg2.extras.LogicalReplicationConnection)`.

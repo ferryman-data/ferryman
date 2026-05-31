@@ -117,19 +117,21 @@ class PostgresDestination(BaseDestination):
         records = list(records)
         if not records:
             return
-        data_cols = list(records[0].data.keys())
-        all_cols = data_cols + list(_META_COLUMNS) + ["_dr_operation"]
-        rows = [
-            [r.data[c] for c in data_cols]
-            + [r.record_key, r.content_hash, r.extracted_at,
-               r.operation.value if r.operation is not None else None]
-            for r in records
-        ]
-        insert = sql.SQL("INSERT INTO {} ({}) VALUES %s").format(
-            self._staging_ident(staging_table),
-            sql.SQL(", ").join(sql.Identifier(c) for c in all_cols),
-        )
         with self._conn.cursor() as cur:
+            # Authoritative column set from the staging table — records may carry
+            # different keys (e.g. a CDC DELETE event has only the PK).
+            data_cols = self._data_columns(cur, self._schema, staging_table)
+            all_cols = data_cols + list(_META_COLUMNS) + ["_dr_operation"]
+            rows = [
+                [r.data.get(c) for c in data_cols]
+                + [r.record_key, r.content_hash, r.extracted_at,
+                   r.operation.value if r.operation is not None else None]
+                for r in records
+            ]
+            insert = sql.SQL("INSERT INTO {} ({}) VALUES %s").format(
+                self._staging_ident(staging_table),
+                sql.SQL(", ").join(sql.Identifier(c) for c in all_cols),
+            )
             extras.execute_values(cur, insert.as_string(cur), rows)
         self._conn.commit()
 

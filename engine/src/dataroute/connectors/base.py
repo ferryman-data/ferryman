@@ -36,6 +36,9 @@ class BaseSource(ABC):
     @abstractmethod
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]: ...
 
+    def checkpoint(self) -> dict | None:
+        return None
+
     @abstractmethod
     def close(self) -> None: ...
 

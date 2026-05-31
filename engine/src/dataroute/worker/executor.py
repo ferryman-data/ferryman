@@ -133,7 +133,11 @@ class RunExecutor:
             run.completed_at = datetime.now(timezone.utc)
             run.records_written = result.records_written
             run.records_skipped = result.records_skipped
-            if cursor_column is not None:
+            if pipeline.read_strategy == ReadStrategy.CDC:
+                cp = source.checkpoint()
+                if cp is not None:
+                    run.checkpoint_data = cp
+            elif cursor_column is not None:
                 new_value = (
                     _serialize_cursor(max_cursor)
                     if max_cursor is not None
@@ -181,6 +185,15 @@ class RunExecutor:
                 pass
 
     def _build_extract_state(self, pipeline: Pipeline, run_id: uuid.UUID):
+        if pipeline.read_strategy == ReadStrategy.CDC:
+            prior = self._load_checkpoint(pipeline.id, run_id)
+            state = {
+                "slot": f"dr_slot_{pipeline.id.hex}",
+                "lsn": prior.get("lsn") if prior else None,
+                "table": pipeline.stream,
+            }
+            return state, None, None
+
         if pipeline.read_strategy != ReadStrategy.INCREMENTAL:
             return None, None, None
 
@@ -198,8 +211,8 @@ class RunExecutor:
         }
         return state, cursor_column, prior_value
 
-    def _load_cursor_value(self, pipeline_id: uuid.UUID, run_id: uuid.UUID):
-        checkpoint = self._session.scalar(
+    def _load_checkpoint(self, pipeline_id: uuid.UUID, run_id: uuid.UUID) -> dict | None:
+        return self._session.scalar(
             sa.select(PipelineRun.checkpoint_data)
             .where(
                 PipelineRun.pipeline_id == pipeline_id,
@@ -209,6 +222,9 @@ class RunExecutor:
             .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
             .limit(1)
         )
+
+    def _load_cursor_value(self, pipeline_id: uuid.UUID, run_id: uuid.UUID):
+        checkpoint = self._load_checkpoint(pipeline_id, run_id)
         if checkpoint is None:
             return None
         return checkpoint.get("cursor_value")
