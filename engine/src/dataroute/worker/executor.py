@@ -6,7 +6,8 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dataroute.connectors.registry import ConnectorRegistry
-from dataroute.connectors.validation import PipelineConfigError, validate_capabilities
+from dataroute.connectors.validation import validate_capabilities
+from dataroute.errors import PipelineConfigError
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
@@ -14,6 +15,7 @@ from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.enums import ACTIVE_RUN_STATUSES, ReadStrategy, RunStatus, WriteMode
 from dataroute.records import Record, compute_content_hash, compute_record_key
+from dataroute.secrets import EnvSecretResolver, SecretResolver, resolve_config
 
 
 def staging_table_name(pipeline_id: uuid.UUID | str) -> str:
@@ -33,11 +35,13 @@ class RunExecutor:
         registry: ConnectorRegistry,
         worker_id: str,
         batch_size: int = 1000,
+        secret_resolver: SecretResolver | None = None,
     ) -> None:
         self._session = session
         self._registry = registry
         self._worker_id = worker_id
         self._batch_size = batch_size
+        self._secret_resolver = secret_resolver or EnvSecretResolver()
 
     def execute(self, run_id: uuid.UUID) -> None:
         run = self._session.get(PipelineRun, run_id)
@@ -64,8 +68,8 @@ class RunExecutor:
             validate_capabilities(pipeline, source, destination)
             staging_table = staging_table_name(pipeline.id)
 
-            source.connect(source_cfg.config)
-            destination.connect(dest_cfg.config)
+            source.connect(resolve_config(source_cfg.config, self._secret_resolver))
+            destination.connect(resolve_config(dest_cfg.config, self._secret_resolver))
 
             schema = source.discover(pipeline.stream)
             destination.prepare_staging_table(staging_table, pipeline.stream, schema)

@@ -1,8 +1,5 @@
 from dataroute.connectors.base import BaseDestination, BaseSource
-
-
-class PipelineConfigError(Exception):
-    """Raised when a pipeline is misconfigured and cannot run; non-retryable."""
+from dataroute.errors import PipelineConfigError
 
 
 def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestination) -> None:

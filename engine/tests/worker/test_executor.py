@@ -369,6 +369,45 @@ def test_executor_fails_fast_on_unsupported_capability(session, tenant):
     assert claim is None
 
 
+def test_executor_resolves_secret_references(session, tenant, monkeypatch):
+    monkeypatch.setenv("DATAROUTE_SECRET_DB_PASSWORD", "s3cret")
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    sc.config = {"host": "localhost", "password": "kv:db-password"}
+    session.commit()
+
+    fake_src = _make_fake_source()
+    fake_dst = _make_fake_dst(WriteResult(1, 0, 100))
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    fake_src.connect.assert_called_once_with({"host": "localhost", "password": "s3cret"})
+
+
+def test_executor_missing_secret_is_config_error(session, tenant, monkeypatch):
+    monkeypatch.delenv("DATAROUTE_SECRET_DB_PASSWORD", raising=False)
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    sc.config = {"password": "kv:db-password"}
+    session.commit()
+
+    fake_src = _make_fake_source()
+    fake_dst = _make_fake_dst(WriteResult(1, 0, 100))
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.CONFIG_ERROR
+    fake_src.connect.assert_not_called()
+    assert session.scalar(sa.select(RunClaim).where(RunClaim.run_id == run.id)) is None
+
+
 def test_executor_fails_on_unknown_connector(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
 

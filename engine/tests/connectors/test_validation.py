@@ -3,7 +3,8 @@ from types import SimpleNamespace
 import pytest
 
 from dataroute.connectors.destinations.postgres import PostgresDestination
-from dataroute.connectors.validation import PipelineConfigError, validate_capabilities
+from dataroute.connectors.validation import validate_capabilities
+from dataroute.errors import PipelineConfigError
 from dataroute.enums import DeleteStrategy, ReadStrategy, WriteMode
 
 
