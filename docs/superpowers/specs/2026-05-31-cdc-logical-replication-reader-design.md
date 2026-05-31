@@ -158,6 +158,20 @@ existing snapshot/incremental `SELECT` path. `supported_strategies` becomes
 - `engine/tests/connectors/test_postgres_e2e.py` — CDC end-to-end
 - `engine/tests/worker/test_executor.py` — CDC checkpoint load/persist (SQLite, mock)
 
+## Known limitations (review findings, accepted for v1)
+
+- **`test_decoding` parser:** handles scalar columns; column names requiring quoting
+  (spaces/uppercase) and `numeric`/`Decimal` **primary keys** are not coerced to match
+  other strategies' `record_key` (integer PKs and text/uuid PKs do match). Swapping to
+  wal2json removes these.
+- **Transaction atomicity:** drain stops at `upto_lsn`, which can split a transaction
+  across two runs. The destination has no cross-row atomicity guarantee anyway, and
+  reprocessing is idempotent under `apply_changes`, so this is at-least-once, not lost
+  data — but a run is not a transactional boundary.
+- **Single slot per pipeline:** a CDC pipeline must not run concurrently with itself
+  (Postgres rejects a second consumer of an active slot). The run-claim mechanism
+  enforces one run per pipeline at a time.
+
 ## Open / deferred
 
 - Initial snapshot + consistent handoff (Debezium-style) for backfilling pre-existing

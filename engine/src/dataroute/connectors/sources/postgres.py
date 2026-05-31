@@ -160,9 +160,12 @@ class PostgresSource(BaseSource):
                 rcur.create_replication_slot(
                     slot, slot_type=REPLICATION_LOGICAL, output_plugin="test_decoding"
                 )
-            if prior_lsn is not None:
-                rcur.send_feedback(flush_lsn=prior_lsn)
             rcur.start_replication(slot_name=slot, decode=True, start_lsn=prior_lsn or 0)
+            # Confirm everything through the last applied LSN AFTER the stream is
+            # started, so the slot's confirmed_flush advances and WAL ≤ prior_lsn is
+            # released. (Sent before start_replication it silently does nothing.)
+            if prior_lsn is not None:
+                rcur.send_feedback(flush_lsn=prior_lsn, force=True)
             while True:
                 msg = rcur.read_message()
                 if msg is None:

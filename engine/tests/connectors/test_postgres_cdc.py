@@ -58,6 +58,33 @@ def test_cdc_captures_insert_update_delete(cdc_pg_config):
     assert cp2["lsn"] >= cp1["lsn"]
 
 
+def _confirmed_flush(config, slot):
+    conn = psycopg2.connect(**config)
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT confirmed_flush_lsn FROM pg_replication_slots WHERE slot_name = %s",
+            (slot,),
+        )
+        row = cur.fetchone()
+    conn.close()
+    return row[0] if row else None
+
+
+def test_cdc_feedback_advances_slot(cdc_pg_config):
+    from dataroute.connectors.sources.postgres import _lsn_to_int
+
+    _exec(cdc_pg_config, "CREATE TABLE public.users (id int PRIMARY KEY, name text)")
+    _, cp1 = _drain(cdc_pg_config, {"slot": SLOT})  # create slot
+    _exec(cdc_pg_config, "INSERT INTO public.users VALUES (1, 'Alice')")
+    _, cp2 = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp1["lsn"]})
+    # Resume run sends feedback(cp2); the slot's confirmed_flush must advance to it.
+    _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp2["lsn"]})
+
+    confirmed = _confirmed_flush(cdc_pg_config, SLOT)
+    assert confirmed is not None
+    assert _lsn_to_int(confirmed) >= cp2["lsn"]
+
+
 def test_cdc_resume_consumes_only_new_changes(cdc_pg_config):
     _exec(cdc_pg_config, "CREATE TABLE public.users (id int PRIMARY KEY, name text)")
     _drain(cdc_pg_config, {"slot": SLOT})  # create slot
