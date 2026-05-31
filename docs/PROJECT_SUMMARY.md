@@ -84,7 +84,11 @@ mirroring** in `prepare_staging_table`: add new columns, widen compatible type c
 returns full DDL types via `format_type` (length/precision/arrays preserved);
 custom/enum types are created as `text`. MERGE/CDC require non-empty
 `primary_key_columns`. Dropped the content-hash skip-unchanged optimization. Revises
-the earlier `_dr_record_key`-in-final design; CLAUDE.md updated.
+the earlier `_dr_record_key`-in-final design; CLAUDE.md updated. A **non-empty primary
+key is now required for every pipeline** (all modes) and **all write modes dedup on it**
+— MERGE/CDC `ON CONFLICT DO UPDATE`, APPEND/REPLACE `ON CONFLICT DO NOTHING` — so a
+retry, a `>=` incremental boundary, or a reset watermark never produces a duplicate
+row (closes the earlier "APPEND isn't idempotent" gap).
 
 ## Current capabilities
 

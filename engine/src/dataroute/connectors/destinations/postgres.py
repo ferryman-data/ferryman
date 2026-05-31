@@ -308,30 +308,24 @@ class PostgresDestination(BaseDestination):
             if write_mode == WriteMode.REPLACE:
                 cur.execute(sql.SQL("TRUNCATE {}").format(final_ident))
 
-            if write_mode == WriteMode.MERGE:
-                update_cols = [c for c in data_cols if c not in pk]
+            conflict = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
+            update_cols = [c for c in data_cols if c not in pk]
+            if write_mode == WriteMode.MERGE and update_cols:
                 set_clause = sql.SQL(", ").join(
                     sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols
                 )
-                conflict = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
-                if update_cols:
-                    statement = sql.SQL(
-                        "INSERT INTO {final} ({cols}) SELECT {cols} FROM {staging} "
-                        "ON CONFLICT ({conflict}) DO UPDATE SET {set_clause}"
-                    ).format(final=final_ident, cols=col_list, staging=staging_ident,
-                             conflict=conflict, set_clause=set_clause)
-                else:
-                    statement = sql.SQL(
-                        "INSERT INTO {final} ({cols}) SELECT {cols} FROM {staging} "
-                        "ON CONFLICT ({conflict}) DO NOTHING"
-                    ).format(final=final_ident, cols=col_list, staging=staging_ident,
-                             conflict=conflict)
+                action = sql.SQL("DO UPDATE SET {}").format(set_clause)
             else:
-                statement = sql.SQL(
-                    "INSERT INTO {final} ({cols}) SELECT {cols} FROM {staging}"
-                ).format(final=final_ident, cols=col_list, staging=staging_ident)
-
-            cur.execute(statement)
+                # APPEND / REPLACE (and MERGE of an all-PK table) dedup on the PK so a
+                # reprocessed event or a reset watermark never produces a duplicate row.
+                action = sql.SQL("DO NOTHING")
+            cur.execute(
+                sql.SQL(
+                    "INSERT INTO {final} ({cols}) SELECT {cols} FROM {staging} "
+                    "ON CONFLICT ({conflict}) {action}"
+                ).format(final=final_ident, cols=col_list, staging=staging_ident,
+                         conflict=conflict, action=action)
+            )
             written = cur.rowcount
 
             if delete_strategy == DeleteStrategy.HARD_DELETE:

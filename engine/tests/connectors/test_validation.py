@@ -60,6 +60,16 @@ def test_unsupported_delete_strategy_raises():
         )
 
 
+def test_primary_key_required_for_all_modes():
+    with pytest.raises(PipelineConfigError, match="primary_key"):
+        validate_capabilities(
+            _pipeline(ReadStrategy.FULL_LOAD, WriteMode.APPEND, DeleteStrategy.IGNORE,
+                      primary_key_columns=[]),
+            _source([ReadStrategy.FULL_LOAD]),
+            _dest([WriteMode.APPEND], [DeleteStrategy.IGNORE]),
+        )
+
+
 def test_cdc_requires_merge_write_mode():
     with pytest.raises(PipelineConfigError, match="CDC"):
         validate_capabilities(

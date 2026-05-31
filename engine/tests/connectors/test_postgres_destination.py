@@ -94,6 +94,21 @@ def test_append_writes_all(pg_config):
     assert _rows(pg_config, "SELECT count(*) FROM users")[0][0] == 2
 
 
+def test_append_dedups_on_pk(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice", "k1", "h1")])
+    dest.merge_to_final(STAGING, "users", PK, WriteMode.APPEND, DeleteStrategy.IGNORE)
+    # Reprocess the same event (id 1) plus a new one — id 1 must not duplicate.
+    dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    dest.write_staging(STAGING, iter([_rec(1, "Alice", "k1", "h1"), _rec(2, "Bob", "k2", "h2")]))
+    try:
+        result = dest.merge_to_final(STAGING, "users", PK, WriteMode.APPEND, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert result.records_written == 1  # only id 2 inserted
+    assert {r[0] for r in _rows(pg_config, "SELECT id FROM users")} == {1, 2}
+    assert _rows(pg_config, "SELECT count(*) FROM users")[0][0] == 2
+
+
 def test_replace_overwrites(pg_config):
     dest = _prepared_dest(pg_config, [_rec(1, "Alice", "k1", "h1")])
     dest.merge_to_final(STAGING, "users", PK, WriteMode.REPLACE, DeleteStrategy.IGNORE)
