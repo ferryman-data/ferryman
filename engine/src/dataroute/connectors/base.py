@@ -44,6 +44,7 @@ class BaseDestination(ABC):
     name: str
     version: str
     supported_write_modes: list
+    supported_delete_strategies: list
     config_schema: dict
 
     @abstractmethod

@@ -6,6 +6,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dataroute.connectors.registry import ConnectorRegistry
+from dataroute.connectors.validation import validate_capabilities
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
@@ -58,6 +59,7 @@ class RunExecutor:
 
             source = self._registry.get_source(source_cfg.connector)
             destination = self._registry.get_destination(dest_cfg.connector)
+            validate_capabilities(pipeline, source, destination)
             staging_table = staging_table_name(pipeline.id)
 
             source.connect(source_cfg.config)

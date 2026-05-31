@@ -36,6 +36,7 @@ class ConcreteDestination(BaseDestination):
     name = "test_dest"
     version = "1.0.0"
     supported_write_modes = [WriteMode.MERGE]
+    supported_delete_strategies = [DeleteStrategy.IGNORE]
     config_schema = {"type": "object", "properties": {"host": {"type": "string"}}}
 
     def connect(self, config: dict) -> None:

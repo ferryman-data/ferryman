@@ -36,6 +36,7 @@ class PostgresDestination(BaseDestination):
     name = "postgres"
     version = "1.0.0"
     supported_write_modes = [WriteMode.APPEND, WriteMode.MERGE, WriteMode.REPLACE]
+    supported_delete_strategies = [DeleteStrategy.IGNORE, DeleteStrategy.HARD_DELETE]
     config_schema = {
         "type": "object",
         "properties": {

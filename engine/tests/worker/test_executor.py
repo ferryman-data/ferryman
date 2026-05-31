@@ -101,13 +101,13 @@ def _ts_rec(rid, name, ts):
 
 def _inc_registry(records, write_result=None):
     fake_src = MagicMock()
+    fake_src.supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
     fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer"})
     if isinstance(records, Exception):
         fake_src.extract.side_effect = records
     else:
         fake_src.extract.return_value = iter(records)
-    fake_dst = MagicMock()
-    fake_dst.merge_to_final.return_value = write_result or WriteResult(0, 0, 0)
+    fake_dst = _make_fake_dst(write_result or WriteResult(0, 0, 0))
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -116,6 +116,7 @@ def _inc_registry(records, write_result=None):
 
 def _make_fake_source(records=None):
     src = MagicMock()
+    src.supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
     src.discover.return_value = SourceSchema(
         stream="users", columns={"id": "integer", "name": "varchar"}
     )
@@ -129,14 +130,22 @@ def _make_fake_source(records=None):
     return src
 
 
+def _make_fake_dst(write_result=None):
+    dst = MagicMock()
+    dst.supported_write_modes = [WriteMode.APPEND, WriteMode.MERGE, WriteMode.REPLACE]
+    dst.supported_delete_strategies = [
+        DeleteStrategy.IGNORE, DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE,
+    ]
+    if write_result is not None:
+        dst.merge_to_final.return_value = write_result
+    return dst
+
+
 def test_executor_succeeds(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
 
     fake_src = _make_fake_source()
-    fake_dst = MagicMock()
-    fake_dst.merge_to_final.return_value = WriteResult(
-        records_written=1, records_skipped=0, bytes_written=100
-    )
+    fake_dst = _make_fake_dst(WriteResult(records_written=1, records_skipped=0, bytes_written=100))
 
     registry = MagicMock()
     registry.get_source.return_value = fake_src
@@ -165,6 +174,7 @@ def test_executor_fails_on_source_error(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
 
     fake_src = MagicMock()
+    fake_src.supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
     fake_src.discover.return_value = SourceSchema(
         stream="users", columns={"id": "integer"}
     )
@@ -172,7 +182,7 @@ def test_executor_fails_on_source_error(session, tenant):
 
     registry = MagicMock()
     registry.get_source.return_value = fake_src
-    registry.get_destination.return_value = MagicMock()
+    registry.get_destination.return_value = _make_fake_dst()
 
     executor = RunExecutor(
         session=session, registry=registry,
@@ -215,9 +225,8 @@ def test_executor_heartbeats_claim_during_extraction(session, tenant):
         c = session.get(RunClaim, run.id)
         captured.append(c.claimed_at)
 
-    fake_dst = MagicMock()
+    fake_dst = _make_fake_dst(WriteResult(2, 0, 100))
     fake_dst.write_staging.side_effect = capture_write
-    fake_dst.merge_to_final.return_value = WriteResult(2, 0, 100)
 
     records = [
         Record(
@@ -335,6 +344,31 @@ def test_incremental_missing_cursor_column_fails(session, tenant):
     assert "cursor_column" in run.error_message
 
 
+def test_executor_fails_fast_on_unsupported_capability(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)  # delete_strategy=SOFT_DELETE
+    fake_src = MagicMock()
+    fake_src.supported_strategies = [ReadStrategy.FULL_LOAD]
+    fake_dst = MagicMock()
+    fake_dst.supported_write_modes = [WriteMode.MERGE]
+    fake_dst.supported_delete_strategies = [DeleteStrategy.IGNORE]  # excludes SOFT_DELETE
+
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.FAILED
+    assert "delete_strategy" in run.error_message
+    fake_src.connect.assert_not_called()
+    fake_dst.connect.assert_not_called()
+
+    claim = session.scalar(sa.select(RunClaim).where(RunClaim.run_id == run.id))
+    assert claim is None
+
+
 def test_executor_fails_on_unknown_connector(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
 
@@ -395,8 +429,7 @@ def test_executor_computes_hashes_in_flight(session, tenant):
         content_hash="PLACEHOLDER_HASH",
     )
     fake_src = _make_fake_source(records=[raw_record])
-    fake_dst = MagicMock()
-    fake_dst.merge_to_final.return_value = WriteResult(1, 0, 100)
+    fake_dst = _make_fake_dst(WriteResult(1, 0, 100))
 
     registry = MagicMock()
     registry.get_source.return_value = fake_src
@@ -430,8 +463,7 @@ def test_executor_batches_large_extraction(session, tenant):
         for i in range(1, 4)
     ]
     fake_src = _make_fake_source(records=records)
-    fake_dst = MagicMock()
-    fake_dst.merge_to_final.return_value = WriteResult(3, 0, 300)
+    fake_dst = _make_fake_dst(WriteResult(3, 0, 300))
 
     registry = MagicMock()
     registry.get_source.return_value = fake_src
