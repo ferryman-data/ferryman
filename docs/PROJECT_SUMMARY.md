@@ -1,0 +1,97 @@
+# DataRoute Engine — Project Summary
+
+Running summary of the work in this development arc. Started at commit `737863a`
+(75 tests, an unrunnable scaffold); current at `32ef815` with **152 tests passing**,
+17 commits. The engine is now a working Postgres→Postgres ELT engine supporting
+FULL_LOAD, INCREMENTAL, and CDC end-to-end.
+
+Design specs for each feature live in `docs/superpowers/specs/`.
+
+## 1. Harsh code review + fixes (`7cb3246`)
+Reviewed `engine/`; found 11 issues + 5 follow-ups, fixed all (TDD): infinite retries,
+executor crash / leaked claims, model↔migration enum drift, missing `server_default`,
+no claim heartbeat, single long-lived session, duplicated staging naming,
+`Optional`→`X | None`, evaluator naive/aware datetime crash, stale docs, non-idempotent
+tenant seed; plus worker re-claiming terminal runs and retries on paused pipelines.
+
+## 2. Housekeeping (`de4f15c`, `c097bfa`)
+`.gitignore` for superpowers artifacts; IDE module config; fast-forwarded onto `main`.
+
+## 3. Postgres connectors (`996e396` spec, `8585804`)
+First concrete connectors: `PostgresSource` (FULL_LOAD via server-side cursor) and
+`PostgresDestination` (staging + `merge_to_final` for APPEND/MERGE/REPLACE,
+IGNORE/HARD_DELETE, stale-staging cleanup). Fixed a contract gap: `discover(stream)`.
+Tested against real Postgres via testcontainers.
+
+## 4. Incremental extraction (`950f29f` spec, `7996ad0`)
+`read_strategy = INCREMENTAL`: cursor column in `Pipeline.read_config`, watermark in
+`checkpoint_data`, boundary derived from `write_mode` (`>=` MERGE/REPLACE, `>` APPEND),
+persisted only on success.
+
+## 5. Capability validation (`3d43a2e`)
+Pre-flight `validate_capabilities` rejecting unsupported read_strategy / write_mode /
+delete_strategy before connecting; added `supported_delete_strategies` to destinations.
+
+## 6. CONFIG_ERROR terminal state (`d39d1e1`)
+Non-retryable `RunStatus.CONFIG_ERROR` via a `PipelineConfigError` exception;
+misconfiguration fails terminally instead of burning retries.
+
+## 7. Secret resolution (`7c4ed32` spec, `93bcae0`)
+`kv:<key>` config references → `DATAROUTE_SECRET_<KEY>` env vars via `EnvSecretResolver`,
+resolved in the executor before `connect()`, never persisted. Moved `PipelineConfigError`
+to `dataroute/errors.py`.
+
+## 8. CDC Spec 1 — change-event plumbing (`b711376` spec, `feb1806`)
+Core-model support for inserts/updates/deletes: `Operation` enum, `Record.operation`,
+staging `_dr_operation` + identity `_dr_seq`, a separate `apply_changes` destination
+path (collapse last-per-key by `_dr_seq`, then upsert/delete), executor CDC branch,
+CDC ⇒ MERGE validation. Plumbing only — not yet runnable end-to-end.
+
+## 9. Second harsh review — data-loss fix (`531d807`)
+Caught two unguarded data-loss combinations: **`INCREMENTAL + HARD_DELETE`** (deletes
+every unchanged row each run) and **`INCREMENTAL + REPLACE`** (truncates the table to
+the last batch) — a test had even blessed the bad combo. Added matrix validation
+(REPLACE → FULL_LOAD; HARD_DELETE → FULL_LOAD or CDC). Also: cursor-column check moved
+before `connect()`; deterministic checkpoint tiebreak; a **migration test against real
+Postgres** (`alembic upgrade head`); and a full CLAUDE.md refresh (terminal/retryable
+contract, at-least-once / APPEND-not-idempotent caveat, the strategy/mode matrix
+invariants, connector data conventions, testcontainers reality).
+
+## 10. CDC Spec 2 — logical-replication reader (`a957f3f` spec, `84fc48c`)
+`PostgresSource` reads Postgres logical replication and emits op-tagged records — **CDC
+propagates deletes end-to-end** (the first strategy that does). Per-pipeline replication
+slot `dr_slot_<hex>` (created if missing, never auto-dropped), batch drain-and-stop to
+`pg_current_wal_lsn()`, LSN checkpoint via a new `BaseSource.checkpoint()`. **Deviation
+from the spec's wal2json decision:** no stock image ships wal2json, so v1 uses the
+built-in `test_decoding` plugin (stock `postgres` image + `wal_level=logical`); the
+text parser is the only plugin-specific piece. Fixed `write_staging` to handle PK-only
+DELETE rows (columns default to NULL).
+
+## 11. CDC review fix (`32ef815`)
+Caught a self-inflicted bug: `send_feedback(flush_lsn=prior)` was sent *before*
+`start_replication`, which psycopg2 silently no-ops, so the slot's `confirmed_flush`
+never advanced and **WAL was never released** (unbounded disk growth). Moved feedback
+after `start_replication`; added a slot-advance regression test (verified it fails the
+buggy ordering).
+
+## Current capabilities
+
+- **Strategies:** FULL_LOAD, INCREMENTAL, CDC (all Postgres→Postgres, end-to-end).
+- **Write modes:** APPEND, MERGE, REPLACE; delete strategies IGNORE, HARD_DELETE
+  (SOFT_DELETE rejected pre-flight).
+- **Safety:** capability + strategy/mode matrix validation; `CONFIG_ERROR` (terminal,
+  non-retryable) vs `FAILED` (retryable); at-least-once delivery with idempotent MERGE/
+  CDC applies (APPEND is not idempotent — documented).
+- **Secrets:** `kv:` references resolved from env, never persisted.
+- **Testing:** control-plane logic on SQLite; connectors/migrations/CDC on real Postgres
+  via testcontainers (Docker required — they skip without it).
+
+## Deferred / known gaps
+
+- CDC initial-snapshot bootstrap (backfill pre-existing rows).
+- CDC + APPEND immutable event-log output.
+- Production-grade CDC parsing — swap `test_decoding` for wal2json/pgoutput.
+- Multi-column incremental cursors.
+- Remote secret backends (Vault, cloud KV).
+- `test_decoding` parser edges: quoted identifiers, numeric PKs (record_key match).
+- `Pipeline.active_run_id` is never set (documented v1 gap; single-scheduler-safe).
