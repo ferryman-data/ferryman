@@ -11,12 +11,18 @@ from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.destination_config import DestinationConfig
-from dataroute.enums import ACTIVE_RUN_STATUSES, RunStatus
+from dataroute.enums import ACTIVE_RUN_STATUSES, ReadStrategy, RunStatus, WriteMode
 from dataroute.records import Record, compute_content_hash, compute_record_key
 
 
 def staging_table_name(pipeline_id: uuid.UUID | str) -> str:
     return f"_dr_staging_{str(pipeline_id).replace('-', '')}"
+
+
+def _serialize_cursor(value: object) -> object:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return value
 
 
 class RunExecutor:
@@ -61,6 +67,8 @@ class RunExecutor:
             destination.prepare_staging_table(staging_table, pipeline.stream, schema)
             destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids())
 
+            state, cursor_column, prior_cursor_value = self._build_extract_state(pipeline, run_id)
+
             run.status = RunStatus.RUNNING
             run.started_at = datetime.now(timezone.utc)
             self._session.commit()
@@ -68,10 +76,15 @@ class RunExecutor:
             records_extracted = 0
             batch: list[Record] = []
             pk_cols = pipeline.primary_key_columns
+            max_cursor = None
 
-            for raw_record in source.extract(pipeline.stream, None):
+            for raw_record in source.extract(pipeline.stream, state):
                 raw_record.record_key = compute_record_key(raw_record.data, pk_cols)
                 raw_record.content_hash = compute_content_hash(raw_record.data, pk_cols)
+                if cursor_column is not None:
+                    value = raw_record.data.get(cursor_column)
+                    if value is not None and (max_cursor is None or value > max_cursor):
+                        max_cursor = value
                 batch.append(raw_record)
                 records_extracted += 1
 
@@ -103,6 +116,16 @@ class RunExecutor:
             run.completed_at = datetime.now(timezone.utc)
             run.records_written = result.records_written
             run.records_skipped = result.records_skipped
+            if cursor_column is not None:
+                new_value = (
+                    _serialize_cursor(max_cursor)
+                    if max_cursor is not None
+                    else prior_cursor_value
+                )
+                run.checkpoint_data = {
+                    "cursor_column": cursor_column,
+                    "cursor_value": new_value,
+                }
             self._session.commit()
 
         except Exception:
@@ -131,6 +154,39 @@ class RunExecutor:
                 self._delete_claim(run_id)
             except Exception:
                 pass
+
+    def _build_extract_state(self, pipeline: Pipeline, run_id: uuid.UUID):
+        if pipeline.read_strategy != ReadStrategy.INCREMENTAL:
+            return None, None, None
+
+        cursor_column = (pipeline.read_config or {}).get("cursor_column")
+        if not cursor_column:
+            raise RuntimeError(
+                "read_config.cursor_column is required for INCREMENTAL pipelines"
+            )
+
+        prior_value = self._load_cursor_value(pipeline.id, run_id)
+        state = {
+            "cursor_column": cursor_column,
+            "cursor_value": prior_value,
+            "inclusive": pipeline.write_mode != WriteMode.APPEND,
+        }
+        return state, cursor_column, prior_value
+
+    def _load_cursor_value(self, pipeline_id: uuid.UUID, run_id: uuid.UUID):
+        checkpoint = self._session.scalar(
+            sa.select(PipelineRun.checkpoint_data)
+            .where(
+                PipelineRun.pipeline_id == pipeline_id,
+                PipelineRun.id != run_id,
+                PipelineRun.checkpoint_data.is_not(None),
+            )
+            .order_by(PipelineRun.queued_at.desc())
+            .limit(1)
+        )
+        if checkpoint is None:
+            return None
+        return checkpoint.get("cursor_value")
 
     def _clear_active_run(self, pipeline: Pipeline, run: PipelineRun) -> None:
         self._session.execute(

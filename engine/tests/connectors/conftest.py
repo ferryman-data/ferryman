@@ -30,10 +30,16 @@ def pg_config(_pg_container):
         "user": _pg_container.username,
         "password": _pg_container.password,
     }
-    # Reset the public schema so each test starts clean.
+    # Drop every user schema so each test starts with a clean database.
     conn = psycopg2.connect(**config)
     conn.autocommit = True
     with conn.cursor() as cur:
-        cur.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+        cur.execute(
+            "SELECT nspname FROM pg_namespace "
+            "WHERE nspname NOT LIKE 'pg_%' AND nspname <> 'information_schema'"
+        )
+        for (schema,) in cur.fetchall():
+            cur.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        cur.execute("CREATE SCHEMA public")
     conn.close()
     return config

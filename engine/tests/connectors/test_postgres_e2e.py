@@ -74,3 +74,70 @@ def test_full_load_merge_end_to_end(pg_config, session, tenant):
         names = [r[0] for r in cur.fetchall()]
     check.close()
     assert names == ["Alice", "Bob"]
+
+
+def test_incremental_two_run_merge_end_to_end(pg_config, session, tenant):
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text, updated_at timestamptz)")
+        cur.execute("INSERT INTO src.items VALUES "
+                    "(1, 'a', '2026-01-01T00:00:00+00'), (2, 'b', '2026-01-02T00:00:00+00')")
+
+    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+                      config={**pg_config, "schema": "src"})
+    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+                           config={**pg_config, "schema": "dst"})
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="inc-e2e",
+        source_config_id=sc.id, destination_config_id=dc.id,
+        stream="items", read_strategy=ReadStrategy.INCREMENTAL,
+        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        read_config={"cursor_column": "updated_at"},
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+
+    registry = ConnectorRegistry()
+    registry.register_source(PostgresSource)
+    registry.register_destination(PostgresDestination)
+    executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
+
+    def _run():
+        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+                          status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc), worker_id="w0")
+        session.add(run)
+        session.commit()
+        session.add(RunClaim(run_id=run.id, worker_id="w0"))
+        session.commit()
+        executor.execute(run.id)
+        session.refresh(run)
+        return run
+
+    run1 = _run()
+    assert run1.status == RunStatus.SUCCEEDED, run1.error_message
+    assert run1.records_extracted == 2
+    assert run1.checkpoint_data["cursor_value"] == "2026-01-02T00:00:00+00:00"
+
+    # New row arrives after the first run's watermark.
+    with src.cursor() as cur:
+        cur.execute("INSERT INTO src.items VALUES (3, 'c', '2026-01-03T00:00:00+00')")
+    src.close()
+
+    run2 = _run()
+    assert run2.status == RunStatus.SUCCEEDED, run2.error_message
+    # Inclusive boundary re-reads row 2 and the new row 3.
+    assert run2.records_extracted == 2
+    assert run2.checkpoint_data["cursor_value"] == "2026-01-03T00:00:00+00:00"
+
+    check = psycopg2.connect(**pg_config)
+    with check.cursor() as cur:
+        cur.execute("SELECT id, name FROM dst.items ORDER BY id")
+        rows = cur.fetchall()
+    check.close()
+    assert rows == [(1, "a"), (2, "b"), (3, "c")]

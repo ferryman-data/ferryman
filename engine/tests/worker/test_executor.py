@@ -58,6 +58,62 @@ def _make_full_pipeline(session, tenant):
     return p, run, sc, dc
 
 
+def _make_incremental_pipeline(session, tenant, write_mode=WriteMode.MERGE, read_config=None):
+    sc = SourceConfig(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="isrc",
+        connector="fake", config={"host": "localhost"},
+    )
+    dc = DestinationConfig(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="idst",
+        connector="fake", config={"host": "localhost"},
+    )
+    session.add_all([sc, dc])
+    session.flush()
+    p = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="inc-test",
+        source_config_id=sc.id, destination_config_id=dc.id,
+        stream="users", read_strategy=ReadStrategy.INCREMENTAL,
+        primary_key_columns=["id"], write_mode=write_mode,
+        delete_strategy=DeleteStrategy.IGNORE,
+        read_config={"cursor_column": "updated_at"} if read_config is None else read_config,
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(p)
+    session.flush()
+    run = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id,
+        status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
+        worker_id="batch-worker-0",
+    )
+    session.add(run)
+    session.commit()
+    session.add(RunClaim(run_id=run.id, worker_id="batch-worker-0"))
+    session.commit()
+    return p, run, sc, dc
+
+
+def _ts_rec(rid, name, ts):
+    return Record(
+        stream="users", data={"id": rid, "name": name, "updated_at": ts},
+        extracted_at=datetime.now(timezone.utc), record_key="", content_hash="",
+    )
+
+
+def _inc_registry(records, write_result=None):
+    fake_src = MagicMock()
+    fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer"})
+    if isinstance(records, Exception):
+        fake_src.extract.side_effect = records
+    else:
+        fake_src.extract.return_value = iter(records)
+    fake_dst = MagicMock()
+    fake_dst.merge_to_final.return_value = write_result or WriteResult(0, 0, 0)
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+    return registry, fake_src, fake_dst
+
+
 def _make_fake_source(records=None):
     src = MagicMock()
     src.discover.return_value = SourceSchema(
@@ -188,6 +244,95 @@ def test_executor_heartbeats_claim_during_extraction(session, tenant):
     if refreshed.tzinfo is None:
         refreshed = refreshed.replace(tzinfo=timezone.utc)
     assert refreshed > stale, "claim heartbeat must refresh claimed_at during extraction"
+
+
+def test_incremental_first_run_no_cursor_then_writes_checkpoint(session, tenant):
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
+    t1 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    t2 = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    registry, fake_src, _ = _inc_registry(
+        [_ts_rec(1, "Alice", t1), _ts_rec(2, "Bob", t2)], WriteResult(2, 0, 0)
+    )
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    state = fake_src.extract.call_args.args[1]
+    assert state["cursor_column"] == "updated_at"
+    assert state["cursor_value"] is None
+    assert state["inclusive"] is True
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED
+    assert run.checkpoint_data == {"cursor_column": "updated_at", "cursor_value": t2.isoformat()}
+
+
+def test_incremental_second_run_loads_prior_checkpoint(session, tenant):
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
+    t_prev = datetime(2026, 1, 5, tzinfo=timezone.utc)
+    prior = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        checkpoint_data={"cursor_column": "updated_at", "cursor_value": t_prev.isoformat()},
+    )
+    session.add(prior)
+    session.commit()
+
+    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0, 0))
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    state = fake_src.extract.call_args.args[1]
+    assert state["cursor_value"] == t_prev.isoformat()
+
+
+def test_incremental_append_uses_exclusive_boundary(session, tenant):
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant, write_mode=WriteMode.APPEND)
+    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0, 0))
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+    assert fake_src.extract.call_args.args[1]["inclusive"] is False
+
+
+def test_incremental_zero_rows_carries_watermark_forward(session, tenant):
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
+    t_prev = datetime(2026, 1, 5, tzinfo=timezone.utc)
+    prior = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        checkpoint_data={"cursor_column": "updated_at", "cursor_value": t_prev.isoformat()},
+    )
+    session.add(prior)
+    session.commit()
+
+    registry, _, _ = _inc_registry([], WriteResult(0, 0, 0))
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED
+    assert run.checkpoint_data["cursor_value"] == t_prev.isoformat()
+
+
+def test_incremental_failed_run_does_not_write_checkpoint(session, tenant):
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
+    registry, _, _ = _inc_registry(RuntimeError("boom"))
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.FAILED
+    assert run.checkpoint_data is None
+
+
+def test_incremental_missing_cursor_column_fails(session, tenant):
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant, read_config={})
+    registry, _, _ = _inc_registry([], WriteResult(0, 0, 0))
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.FAILED
+    assert "cursor_column" in run.error_message
 
 
 def test_executor_fails_on_unknown_connector(session, tenant):

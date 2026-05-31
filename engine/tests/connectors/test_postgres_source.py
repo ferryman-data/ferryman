@@ -2,6 +2,7 @@ import psycopg2
 import pytest
 
 from dataroute.connectors.sources.postgres import PostgresSource
+from dataroute.enums import ReadStrategy
 
 
 def _exec(config, sql):
@@ -57,3 +58,48 @@ def test_extract_yields_all_rows(pg_config):
     assert by_id == {1: "Alice", 2: "Bob"}
     assert all(r.stream == "users" for r in rows)
     assert all(r.extracted_at is not None for r in rows)
+
+
+def test_source_supports_incremental():
+    assert ReadStrategy.INCREMENTAL in PostgresSource.supported_strategies
+
+
+def _extract_vs(pg_config, state):
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        rows = list(src.extract("events", state))
+    finally:
+        src.close()
+    return sorted(r.data["v"] for r in rows)
+
+
+def test_extract_incremental_inclusive(pg_config):
+    _exec(pg_config, "CREATE TABLE events (id int PRIMARY KEY, v int)")
+    _exec(pg_config, "INSERT INTO events VALUES (1, 10), (2, 20), (3, 30)")
+    state = {"cursor_column": "v", "cursor_value": 20, "inclusive": True}
+    assert _extract_vs(pg_config, state) == [20, 30]
+
+
+def test_extract_incremental_exclusive(pg_config):
+    _exec(pg_config, "CREATE TABLE events (id int PRIMARY KEY, v int)")
+    _exec(pg_config, "INSERT INTO events VALUES (1, 10), (2, 20), (3, 30)")
+    state = {"cursor_column": "v", "cursor_value": 20, "inclusive": False}
+    assert _extract_vs(pg_config, state) == [30]
+
+
+def test_extract_incremental_no_value_returns_all(pg_config):
+    _exec(pg_config, "CREATE TABLE events (id int PRIMARY KEY, v int)")
+    _exec(pg_config, "INSERT INTO events VALUES (1, 10), (2, 20), (3, 30)")
+    state = {"cursor_column": "v", "cursor_value": None, "inclusive": True}
+    assert _extract_vs(pg_config, state) == [10, 20, 30]
+
+
+def test_extract_incremental_timestamp_cursor(pg_config):
+    _exec(pg_config, "CREATE TABLE events (id int PRIMARY KEY, v int, updated_at timestamptz)")
+    _exec(pg_config, "INSERT INTO events VALUES "
+                     "(1, 10, '2026-01-01T00:00:00+00'), "
+                     "(2, 20, '2026-01-02T00:00:00+00'), "
+                     "(3, 30, '2026-01-03T00:00:00+00')")
+    state = {"cursor_column": "updated_at", "cursor_value": "2026-01-02T00:00:00+00:00", "inclusive": False}
+    assert _extract_vs(pg_config, state) == [30]

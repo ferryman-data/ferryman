@@ -35,6 +35,7 @@ class Pipeline(Base):
         nullable=False,
     )
     primary_key_columns: Mapped[list] = mapped_column(sa.JSON, nullable=False)
+    read_config: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
     write_mode: Mapped[WriteMode] = mapped_column(
         sa.Enum(WriteMode, name="write_mode", native_enum=False, length=50),
         nullable=False,

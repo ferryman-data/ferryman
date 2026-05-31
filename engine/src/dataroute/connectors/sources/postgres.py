@@ -14,7 +14,7 @@ _EXTRACT_ITERSIZE = 1000
 class PostgresSource(BaseSource):
     name = "postgres"
     version = "1.0.0"
-    supported_strategies = [ReadStrategy.FULL_LOAD]
+    supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
     config_schema = {
         "type": "object",
         "properties": {
@@ -64,14 +64,21 @@ class PostgresSource(BaseSource):
 
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
         schema_name, table = self._split_stream(stream)
+        query = sql.SQL("SELECT * FROM {}.{}").format(
+            sql.Identifier(schema_name), sql.Identifier(table)
+        )
+        params: list = []
+        if state and state.get("cursor_value") is not None:
+            operator = sql.SQL(">=") if state.get("inclusive") else sql.SQL(">")
+            query = query + sql.SQL(" WHERE {} {} %s").format(
+                sql.Identifier(state["cursor_column"]), operator
+            )
+            params.append(state["cursor_value"])
+
         cur = self._conn.cursor(name="dr_extract")
         cur.itersize = _EXTRACT_ITERSIZE
         try:
-            cur.execute(
-                sql.SQL("SELECT * FROM {}.{}").format(
-                    sql.Identifier(schema_name), sql.Identifier(table)
-                )
-            )
+            cur.execute(query, params or None)
             col_names = None
             for row in cur:
                 if col_names is None:
