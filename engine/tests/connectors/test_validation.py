@@ -26,9 +26,9 @@ def _dest(write_modes, delete_strategies):
 
 def test_valid_combination_passes():
     validate_capabilities(
-        _pipeline(ReadStrategy.INCREMENTAL, WriteMode.MERGE, DeleteStrategy.HARD_DELETE),
+        _pipeline(ReadStrategy.INCREMENTAL, WriteMode.MERGE, DeleteStrategy.IGNORE),
         _source([ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]),
-        _dest([WriteMode.MERGE], [DeleteStrategy.HARD_DELETE]),
+        _dest([WriteMode.MERGE], [DeleteStrategy.IGNORE]),
     )
 
 
@@ -69,6 +69,48 @@ def test_cdc_requires_merge_write_mode():
 
 
 def test_cdc_with_merge_passes():
+    validate_capabilities(
+        _pipeline(ReadStrategy.CDC, WriteMode.MERGE, DeleteStrategy.HARD_DELETE),
+        _source([ReadStrategy.CDC]),
+        _dest([WriteMode.MERGE], [DeleteStrategy.HARD_DELETE]),
+    )
+
+
+def test_replace_requires_full_load():
+    with pytest.raises(PipelineConfigError, match="REPLACE"):
+        validate_capabilities(
+            _pipeline(ReadStrategy.INCREMENTAL, WriteMode.REPLACE, DeleteStrategy.IGNORE),
+            _source([ReadStrategy.INCREMENTAL]),
+            _dest([WriteMode.REPLACE], [DeleteStrategy.IGNORE]),
+        )
+
+
+def test_replace_with_full_load_passes():
+    validate_capabilities(
+        _pipeline(ReadStrategy.FULL_LOAD, WriteMode.REPLACE, DeleteStrategy.IGNORE),
+        _source([ReadStrategy.FULL_LOAD]),
+        _dest([WriteMode.REPLACE], [DeleteStrategy.IGNORE]),
+    )
+
+
+def test_hard_delete_rejected_for_incremental():
+    with pytest.raises(PipelineConfigError, match="HARD_DELETE"):
+        validate_capabilities(
+            _pipeline(ReadStrategy.INCREMENTAL, WriteMode.MERGE, DeleteStrategy.HARD_DELETE),
+            _source([ReadStrategy.INCREMENTAL]),
+            _dest([WriteMode.MERGE], [DeleteStrategy.HARD_DELETE]),
+        )
+
+
+def test_hard_delete_allowed_for_full_load():
+    validate_capabilities(
+        _pipeline(ReadStrategy.FULL_LOAD, WriteMode.MERGE, DeleteStrategy.HARD_DELETE),
+        _source([ReadStrategy.FULL_LOAD]),
+        _dest([WriteMode.MERGE], [DeleteStrategy.HARD_DELETE]),
+    )
+
+
+def test_hard_delete_allowed_for_cdc():
     validate_capabilities(
         _pipeline(ReadStrategy.CDC, WriteMode.MERGE, DeleteStrategy.HARD_DELETE),
         _source([ReadStrategy.CDC]),

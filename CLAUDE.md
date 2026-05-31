@@ -68,8 +68,8 @@
 - **ORM:** SQLAlchemy 2.0 — use `session.scalars(sa.select(...))`, not legacy `session.query(...)`
 - **Migrations:** Alembic (`engine/alembic/`) — dialect-agnostic types (`sa.JSON`, `sa.Uuid`), not PostgreSQL-specific (`JSONB`, `UUID(as_uuid=True)`)
 - **Config:** pydantic-settings with `DATAROUTE_` env prefix (`engine/src/dataroute/config.py`)
-- **Testing:** pytest + pytest-mock + pytest-cov
-- **Database:** PostgreSQL in production; SQLite in-memory for tests (via `Base.metadata.create_all`, NOT Alembic)
+- **Testing:** pytest + pytest-mock + pytest-cov; `testcontainers` for connector/migration tests (real Postgres)
+- **Database:** PostgreSQL in production. Control-plane logic is tested on SQLite in-memory (via `Base.metadata.create_all`, NOT Alembic). Connector and migration tests run against **real Postgres via testcontainers** (Docker required) — they `pytest.skip` if Docker is unavailable, so a full green run requires Docker.
 - **Containerization:** Docker with uv (`ghcr.io/astral-sh/uv:latest`), `Dockerfile.worker` and `Dockerfile.scheduler`
 
 ### Established Patterns
@@ -78,16 +78,36 @@
 
 **DB models:** All in `engine/src/dataroute/db/models/`. Use `mapped_column` with explicit `sa.*` types. Timestamps need both `default=lambda: datetime.now(timezone.utc)` (application) and `server_default=sa.func.now()` (DB-level). No FK from `pipelines.active_run_id` → `pipeline_runs` (circular dependency — left as plain UUID with no DB constraint).
 
-**Enums:** All project enums in `engine/src/dataroute/enums.py` as `str, enum.Enum` so values serialize as strings. Include `TERMINAL_RUN_STATUSES` and `ACTIVE_RUN_STATUSES` frozensets there.
+**Enums:** All project enums in `engine/src/dataroute/enums.py` as `str, enum.Enum` so values serialize as strings (`ReadStrategy`, `WriteMode`, `DeleteStrategy`, `ScheduleType`, `PipelineStatus`, `RunStatus`, `Operation`). Include `TERMINAL_RUN_STATUSES` (SUCCEEDED, FAILED, CANCELLED, CONFIG_ERROR) and `ACTIVE_RUN_STATUSES` frozensets there. Adding a `RunStatus` value needs **no migration** — it's a `VARCHAR(50)` column (`native_enum=False`).
 
-**Connectors:** Abstract base classes in `engine/src/dataroute/connectors/base.py`. Concrete sources go in `connectors/sources/`, destinations in `connectors/destinations/`. Registry (`connectors/registry.py`) auto-discovers them; filter out abstract subclasses via `getattr(attr, "__abstractmethods__", None)`.
+**Shared exceptions:** `engine/src/dataroute/errors.py` holds domain exceptions (`PipelineConfigError`). Keep cross-cutting exceptions here, not buried in a connector module.
+
+**Connectors:** Abstract base classes in `engine/src/dataroute/connectors/base.py`. Concrete sources go in `connectors/sources/`, destinations in `connectors/destinations/` (`PostgresSource`/`PostgresDestination` are the reference impls). Registry (`connectors/registry.py`) auto-discovers them; filter out abstract subclasses via `getattr(attr, "__abstractmethods__", None)`.
+- **Source contract:** `connect(config)`, `discover(stream) -> SourceSchema` (takes the stream — a source has many tables), `extract(stream, state) -> Iterator[Record]`, `close()`. `extract` leaves `record_key`/`content_hash` empty; the executor computes them.
+- **Destination contract:** `prepare_staging_table`, `write_staging`, `merge_to_final` (snapshot), `apply_changes` (CDC), `cleanup_stale_staging_tables`, `close()`.
+- **Capability declaration:** sources set `supported_strategies`; destinations set `supported_write_modes` and `supported_delete_strategies`. `connectors/validation.py:validate_capabilities` enforces the pipeline config against these (and the matrix above) pre-flight, raising `PipelineConfigError`.
+- **Metadata columns** (`_dr_` prefix, so a column is "data" iff it does NOT start with `_dr_`): staging and final carry `_dr_record_key`, `_dr_content_hash`, `_dr_extracted_at`; final has `UNIQUE(_dr_record_key)` (the upsert conflict key). Staging additionally has `_dr_operation` and an identity `_dr_seq` (server-assigned change order for CDC); final does not. Staging table name = `staging_table_name(pipeline_id)` = `_dr_staging_<hex-no-dashes>`.
+- **Secrets:** config values of the form `kv:<key>` are resolved by the executor (via `dataroute/secrets.py`) to `DATAROUTE_SECRET_<KEY uppercased, non-alnum→_>` env vars **before** `connect()`. Connectors receive plain values; resolved config is never persisted. A missing secret → `PipelineConfigError` → `CONFIG_ERROR`.
+
+**Records & operations:** `Record.operation: Operation | None` (`enums.Operation` = INSERT/UPDATE/DELETE). `None` for snapshot strategies; set per event by a CDC source. DELETE events carry the PK in `data`, so `record_key` still resolves.
+
+**Incremental (`read_strategy == INCREMENTAL`):** cursor column lives in `Pipeline.read_config` JSON (`{"cursor_column": ...}`), symmetric with `schedule_config`. The executor loads the prior high-water mark from the last successful run's `checkpoint_data`, passes it to `extract` as `state`, and persists the new max (`{"cursor_column", "cursor_value"}`) on success only. Boundary operator is derived from `write_mode`: `>=` for MERGE/REPLACE (idempotent re-read), `>` for APPEND. Cursor values serialize to JSON (datetime → isoformat).
 
 **Concurrency model:**
-- Worker claim: `_try_claim_next_run` selects QUEUED candidates, then `_attempt_claim` inserts `RunClaim(run_id PK)`, flushes, updates the run to CLAIMED, and `commit()`s — each attempt is its own transaction. `IntegrityError` = already claimed → `rollback()` and try the next candidate. (Savepoints via `session.begin_nested()` are used by the scheduler's `_try_insert_run`, not here.)
+- Worker claim: `_try_claim_next_run` selects QUEUED candidates; `_attempt_claim` runs a **status-guarded** `UPDATE pipeline_runs SET status=CLAIMED WHERE id=:id AND status=QUEUED` and treats `rowcount != 1` as "lost the claim" (rollback, try next) — this is the real gate and prevents re-claiming a terminal run whose `RunClaim` row was already deleted. It then inserts `RunClaim(run_id PK)` (cross-worker gate; `IntegrityError` → rollback/skip) and commits. Each attempt is its own transaction. (Savepoints via `session.begin_nested()` are used by the scheduler's `_try_insert_run`, not here.)
 - Scheduler dedup: partial unique index on `(pipeline_id, scheduled_for WHERE scheduled_for IS NOT NULL)`. Use `IntegrityError` + rollback in `_try_insert_run`.
 - `Pipeline.active_run_id` — column exists, clear-sites exist, but nothing sets it in v1. Known gap; single-scheduler deployment makes it safe for now.
 
-**Two-phase execution:** QUEUED → CLAIMED → RUNNING → STAGED → MERGING → SUCCEEDED. Terminal: SUCCEEDED, FAILED, CANCELLED. The worker writes all extracted records to a staging table before MERGE — never delete from final table during extraction phase.
+**Two-phase execution:** QUEUED → CLAIMED → RUNNING → STAGED → MERGING → SUCCEEDED. Terminal: SUCCEEDED, FAILED, CANCELLED, **CONFIG_ERROR**. The worker writes all extracted records to a staging table before applying — never delete from final table during extraction phase. For snapshot strategies the apply step is `destination.merge_to_final`; for `CDC` it is `destination.apply_changes` (the executor branches on `read_strategy`).
+
+**Failure classification (executor):** raise `PipelineConfigError` (from `dataroute/errors.py`) for any pre-flight misconfiguration → run ends `CONFIG_ERROR` (**terminal, never retried** — the scheduler only retries `FAILED`). Any other exception → `FAILED` (retryable up to `max_retries`). Config checks (capability validation, `cursor_column` presence) must run **before** `connect()` so a bad pipeline fails without opening connections or creating staging tables.
+
+**Delivery semantics:** at-least-once. The destination commits on its own psycopg2 connection, separate from the control-plane session, so a crash between the destination commit and the `SUCCEEDED` commit causes a retry that re-applies. `MERGE`/CDC are idempotent (keyed on `_dr_record_key`); **`APPEND` is not** — retries can duplicate. Don't assume exactly-once.
+
+**Strategy × write-mode × delete-strategy matrix (enforced in `validate_capabilities`):** these combinations are invalid because they assume a complete snapshot that a partial read can't provide — adding a new combo means checking this:
+- `write_mode == REPLACE` requires `read_strategy == FULL_LOAD` (REPLACE truncates then loads the staged set).
+- `delete_strategy == HARD_DELETE` requires `FULL_LOAD` (snapshot delete-detection: delete rows absent from staging) or `CDC` (explicit delete events). **Never `INCREMENTAL`** — it would delete every unchanged row.
+- `read_strategy == CDC` requires `write_mode == MERGE`.
 
 **Hashing:** `compute_record_key` (SHA-256 of sorted PK values via `normalize_value`) and `compute_content_hash` (SHA-256 of sorted non-PK, non-null values). Both in `records.py`. `normalize_value` handles bool → "true"/"false" BEFORE int check.
 
@@ -102,15 +122,16 @@
 - No cron expressions — schedule types are `SLA_DRIVEN`, `FIXED_INTERVAL`, `MANUAL`.
 - SQLite-compatibility required for tests — use dialect-agnostic types in models and migrations. SQLite returns naive datetimes from `DateTime(timezone=True)` columns; normalize when comparing with `datetime.now(timezone.utc)`.
 - No `batch.clear()` after `iter(batch)` — creates an empty iterator. Use `batch = []` to start a new list.
-- Tests use `Base.metadata.create_all(engine)` with SQLite in-memory, never Alembic migrations.
+- Control-plane/unit tests use `Base.metadata.create_all(engine)` with SQLite in-memory, not Alembic. The one exception is the dedicated migration test, which runs Alembic against real Postgres on purpose.
 
 ### Testing Requirements
 
 - Every new module must have a corresponding test file.
 - Tests use SQLite in-memory fixtures defined in `engine/tests/conftest.py` (`db_engine`, `session`, `tenant`, `source_config`, `dest_config`).
-- Connector tests use concrete subclass implementations, not mocks of the ABC.
-- Worker/scheduler tests mock only external boundaries (connectors, time). DB operations use the real SQLite session.
-- All tests must pass before any commit: `uv run pytest tests/ -q`.
+- Connector tests use concrete subclass implementations, not mocks of the ABC, and run against real Postgres via the `pg_config` testcontainers fixture (`engine/tests/connectors/conftest.py`); they skip without Docker.
+- Worker/scheduler tests mock only external boundaries (connectors, time) and use the real SQLite session; when the executor calls `validate_capabilities`, mock connectors must set `supported_strategies` / `supported_write_modes` / `supported_delete_strategies` (helpers `_make_fake_source` / `_make_fake_dst`).
+- A migration test (`tests/connectors/test_migrations.py`) runs `alembic upgrade head` against real Postgres to catch model↔migration drift — SQLite `create_all` does not exercise the migrations.
+- All tests must pass before any commit (Docker running): `uv run pytest tests/ -q`.
 
 ### Commands
 

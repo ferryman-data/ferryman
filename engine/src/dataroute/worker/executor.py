@@ -66,6 +66,9 @@ class RunExecutor:
             source = self._registry.get_source(source_cfg.connector)
             destination = self._registry.get_destination(dest_cfg.connector)
             validate_capabilities(pipeline, source, destination)
+            # Resolve all config-level state before touching external systems, so a
+            # misconfiguration fails fast without opening connections or creating tables.
+            state, cursor_column, prior_cursor_value = self._build_extract_state(pipeline, run_id)
             staging_table = staging_table_name(pipeline.id)
 
             source.connect(resolve_config(source_cfg.config, self._secret_resolver))
@@ -74,8 +77,6 @@ class RunExecutor:
             schema = source.discover(pipeline.stream)
             destination.prepare_staging_table(staging_table, pipeline.stream, schema)
             destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids())
-
-            state, cursor_column, prior_cursor_value = self._build_extract_state(pipeline, run_id)
 
             run.status = RunStatus.RUNNING
             run.started_at = datetime.now(timezone.utc)
@@ -205,7 +206,7 @@ class RunExecutor:
                 PipelineRun.id != run_id,
                 PipelineRun.checkpoint_data.is_not(None),
             )
-            .order_by(PipelineRun.queued_at.desc())
+            .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
             .limit(1)
         )
         if checkpoint is None:

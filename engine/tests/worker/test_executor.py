@@ -335,13 +335,15 @@ def test_incremental_failed_run_does_not_write_checkpoint(session, tenant):
 
 def test_incremental_missing_cursor_column_fails(session, tenant):
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant, read_config={})
-    registry, _, _ = _inc_registry([], WriteResult(0, 0, 0))
+    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0, 0))
     executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
     executor.execute(run.id)
 
     session.refresh(run)
     assert run.status == RunStatus.CONFIG_ERROR
     assert "cursor_column" in run.error_message
+    # The check is pre-flight: no connection opened.
+    fake_src.connect.assert_not_called()
 
 
 def test_executor_cdc_calls_apply_changes(session, tenant):
