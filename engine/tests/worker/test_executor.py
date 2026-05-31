@@ -340,7 +340,7 @@ def test_incremental_missing_cursor_column_fails(session, tenant):
     executor.execute(run.id)
 
     session.refresh(run)
-    assert run.status == RunStatus.FAILED
+    assert run.status == RunStatus.CONFIG_ERROR
     assert "cursor_column" in run.error_message
 
 
@@ -360,7 +360,7 @@ def test_executor_fails_fast_on_unsupported_capability(session, tenant):
     executor.execute(run.id)
 
     session.refresh(run)
-    assert run.status == RunStatus.FAILED
+    assert run.status == RunStatus.CONFIG_ERROR
     assert "delete_strategy" in run.error_message
     fake_src.connect.assert_not_called()
     fake_dst.connect.assert_not_called()
@@ -410,7 +410,7 @@ def test_executor_fails_when_pipeline_missing(session, tenant):
     executor.execute(run.id)  # must not raise
 
     session.refresh(run)
-    assert run.status == RunStatus.FAILED
+    assert run.status == RunStatus.CONFIG_ERROR
     assert run.error_message
 
     claim = session.get(RunClaim, run.id)

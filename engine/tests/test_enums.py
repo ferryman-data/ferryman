@@ -18,8 +18,16 @@ def test_run_status_is_string():
 
 
 def test_terminal_statuses():
-    assert TERMINAL_RUN_STATUSES == frozenset({RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED})
+    assert TERMINAL_RUN_STATUSES == frozenset({
+        RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.CONFIG_ERROR,
+    })
     assert RunStatus.QUEUED not in TERMINAL_RUN_STATUSES
+
+
+def test_config_error_is_terminal_and_not_active():
+    assert RunStatus.CONFIG_ERROR == "CONFIG_ERROR"
+    assert RunStatus.CONFIG_ERROR in TERMINAL_RUN_STATUSES
+    assert RunStatus.CONFIG_ERROR not in ACTIVE_RUN_STATUSES
 
 
 def test_active_statuses():

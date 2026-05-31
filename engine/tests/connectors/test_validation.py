@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from dataroute.connectors.destinations.postgres import PostgresDestination
-from dataroute.connectors.validation import validate_capabilities
+from dataroute.connectors.validation import PipelineConfigError, validate_capabilities
 from dataroute.enums import DeleteStrategy, ReadStrategy, WriteMode
 
 
@@ -32,7 +32,7 @@ def test_valid_combination_passes():
 
 
 def test_unsupported_read_strategy_raises():
-    with pytest.raises(ValueError, match="read_strategy"):
+    with pytest.raises(PipelineConfigError, match="read_strategy"):
         validate_capabilities(
             _pipeline(ReadStrategy.CDC, WriteMode.MERGE, DeleteStrategy.IGNORE),
             _source([ReadStrategy.FULL_LOAD]),
@@ -41,7 +41,7 @@ def test_unsupported_read_strategy_raises():
 
 
 def test_unsupported_write_mode_raises():
-    with pytest.raises(ValueError, match="write_mode"):
+    with pytest.raises(PipelineConfigError, match="write_mode"):
         validate_capabilities(
             _pipeline(ReadStrategy.FULL_LOAD, WriteMode.REPLACE, DeleteStrategy.IGNORE),
             _source([ReadStrategy.FULL_LOAD]),
@@ -50,7 +50,7 @@ def test_unsupported_write_mode_raises():
 
 
 def test_unsupported_delete_strategy_raises():
-    with pytest.raises(ValueError, match="delete_strategy"):
+    with pytest.raises(PipelineConfigError, match="delete_strategy"):
         validate_capabilities(
             _pipeline(ReadStrategy.FULL_LOAD, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
             _source([ReadStrategy.FULL_LOAD]),

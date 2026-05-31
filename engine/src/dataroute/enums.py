@@ -41,12 +41,14 @@ class RunStatus(str, enum.Enum):
     SUCCEEDED = "SUCCEEDED"
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
+    CONFIG_ERROR = "CONFIG_ERROR"
 
 
 TERMINAL_RUN_STATUSES = frozenset({
     RunStatus.SUCCEEDED,
     RunStatus.FAILED,
     RunStatus.CANCELLED,
+    RunStatus.CONFIG_ERROR,
 })
 
 ACTIVE_RUN_STATUSES = frozenset({

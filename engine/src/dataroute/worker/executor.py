@@ -6,7 +6,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dataroute.connectors.registry import ConnectorRegistry
-from dataroute.connectors.validation import validate_capabilities
+from dataroute.connectors.validation import PipelineConfigError, validate_capabilities
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
@@ -51,11 +51,13 @@ class RunExecutor:
 
         try:
             if pipeline is None:
-                raise RuntimeError(f"Pipeline {run.pipeline_id} not found for run {run_id}")
+                raise PipelineConfigError(f"Pipeline {run.pipeline_id} not found for run {run_id}")
             source_cfg = self._session.get(SourceConfig, pipeline.source_config_id)
             dest_cfg = self._session.get(DestinationConfig, pipeline.destination_config_id)
             if source_cfg is None or dest_cfg is None:
-                raise RuntimeError(f"Source or destination config missing for pipeline {pipeline.id}")
+                raise PipelineConfigError(
+                    f"Source or destination config missing for pipeline {pipeline.id}"
+                )
 
             source = self._registry.get_source(source_cfg.connector)
             destination = self._registry.get_destination(dest_cfg.connector)
@@ -130,6 +132,14 @@ class RunExecutor:
                 }
             self._session.commit()
 
+        except PipelineConfigError:
+            message = traceback.format_exc()
+            self._session.rollback()
+            run.status = RunStatus.CONFIG_ERROR
+            run.error_message = message
+            run.completed_at = datetime.now(timezone.utc)
+            self._session.commit()
+
         except Exception:
             message = traceback.format_exc()
             self._session.rollback()
@@ -163,7 +173,7 @@ class RunExecutor:
 
         cursor_column = (pipeline.read_config or {}).get("cursor_column")
         if not cursor_column:
-            raise RuntimeError(
+            raise PipelineConfigError(
                 "read_config.cursor_column is required for INCREMENTAL pipelines"
             )
 

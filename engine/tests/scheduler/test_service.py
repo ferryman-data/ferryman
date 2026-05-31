@@ -196,6 +196,29 @@ def test_is_latest_run_breaks_ties_deterministically(session, tenant):
     assert svc._is_latest_run(low) is False
 
 
+def test_scheduler_does_not_retry_config_error_run(session, tenant):
+    pipeline = _make_pipeline(
+        session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="config-error-no-retry"
+    )
+    bad_run = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.CONFIG_ERROR, attempt=1,
+        queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        completed_at=datetime.now(timezone.utc) - timedelta(minutes=5),
+    )
+    session.add(bad_run)
+    session.commit()
+
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    svc.tick()
+
+    queued = session.scalar(
+        sa.select(sa.func.count()).select_from(PipelineRun)
+        .where(PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED)
+    )
+    assert queued == 0, "CONFIG_ERROR runs must never be retried"
+
+
 def test_scheduler_does_not_retry_paused_pipeline(session, tenant):
     pipeline = _make_pipeline(
         session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="paused-no-retry"
