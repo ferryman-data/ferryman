@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
+from dataroute.enums import Operation
+
 
 @dataclass
 class Record:
@@ -12,6 +14,7 @@ class Record:
     extracted_at: datetime
     record_key: str
     content_hash: str
+    operation: Operation | None = None
 
 
 def normalize_value(v: object) -> object:

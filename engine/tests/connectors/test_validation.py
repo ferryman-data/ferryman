@@ -59,6 +59,23 @@ def test_unsupported_delete_strategy_raises():
         )
 
 
+def test_cdc_requires_merge_write_mode():
+    with pytest.raises(PipelineConfigError, match="CDC"):
+        validate_capabilities(
+            _pipeline(ReadStrategy.CDC, WriteMode.APPEND, DeleteStrategy.IGNORE),
+            _source([ReadStrategy.CDC]),
+            _dest([WriteMode.APPEND], [DeleteStrategy.IGNORE]),
+        )
+
+
+def test_cdc_with_merge_passes():
+    validate_capabilities(
+        _pipeline(ReadStrategy.CDC, WriteMode.MERGE, DeleteStrategy.HARD_DELETE),
+        _source([ReadStrategy.CDC]),
+        _dest([WriteMode.MERGE], [DeleteStrategy.HARD_DELETE]),
+    )
+
+
 def test_postgres_destination_declares_delete_strategies():
     assert PostgresDestination.supported_delete_strategies == [
         DeleteStrategy.IGNORE,

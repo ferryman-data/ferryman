@@ -30,6 +30,7 @@ class FakeDestination(BaseDestination):
     def prepare_staging_table(self, pid, stream, schema): pass
     def write_staging(self, table, records): pass
     def merge_to_final(self, table, stream, pks, wm, ds): return WriteResult(0, 0, 0)
+    def apply_changes(self, table, stream, pks, ds): return WriteResult(0, 0, 0)
     def cleanup_stale_staging_tables(self, ids): return 0
     def close(self): pass
 

@@ -1,6 +1,12 @@
 import enum
 
 
+class Operation(str, enum.Enum):
+    INSERT = "INSERT"
+    UPDATE = "UPDATE"
+    DELETE = "DELETE"
+
+
 class ReadStrategy(str, enum.Enum):
     FULL_LOAD = "FULL_LOAD"
     INCREMENTAL = "INCREMENTAL"

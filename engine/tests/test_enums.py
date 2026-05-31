@@ -1,8 +1,14 @@
 from dataroute.enums import (
     ReadStrategy, WriteMode, DeleteStrategy,
-    ScheduleType, PipelineStatus, RunStatus,
+    ScheduleType, PipelineStatus, RunStatus, Operation,
     TERMINAL_RUN_STATUSES, ACTIVE_RUN_STATUSES,
 )
+
+
+def test_operation_values():
+    assert Operation.INSERT == "INSERT"
+    assert Operation.UPDATE == "UPDATE"
+    assert Operation.DELETE == "DELETE"
 
 
 def test_read_strategy_values():

@@ -11,6 +11,14 @@ from dataroute.records import (
 )
 
 
+def test_record_operation_defaults_none():
+    r = Record(
+        stream="s", data={"id": 1}, extracted_at=datetime.now(timezone.utc),
+        record_key="k", content_hash="h",
+    )
+    assert r.operation is None
+
+
 def test_record_key_single_pk():
     data = {"id": 1, "name": "Alice", "age": 30}
     key = compute_record_key(data, ["id"])

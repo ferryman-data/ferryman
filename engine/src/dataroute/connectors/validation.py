@@ -1,4 +1,5 @@
 from dataroute.connectors.base import BaseDestination, BaseSource
+from dataroute.enums import ReadStrategy, WriteMode
 from dataroute.errors import PipelineConfigError
 
 
@@ -17,4 +18,8 @@ def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestina
         raise PipelineConfigError(
             f"Destination does not support delete_strategy {pipeline.delete_strategy.value}; "
             f"supports {[d.value for d in destination.supported_delete_strategies]}"
+        )
+    if pipeline.read_strategy == ReadStrategy.CDC and pipeline.write_mode != WriteMode.MERGE:
+        raise PipelineConfigError(
+            f"CDC pipelines require write_mode MERGE, got {pipeline.write_mode.value}"
         )

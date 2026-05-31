@@ -69,6 +69,15 @@ class BaseDestination(ABC):
     ) -> WriteResult: ...
 
     @abstractmethod
+    def apply_changes(
+        self,
+        staging_table: str,
+        stream: str,
+        primary_key_columns: list[str],
+        delete_strategy: DeleteStrategy,
+    ) -> WriteResult: ...
+
+    @abstractmethod
     def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int: ...
 
     @abstractmethod

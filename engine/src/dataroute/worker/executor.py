@@ -112,13 +112,21 @@ class RunExecutor:
             run.status = RunStatus.MERGING
             self._session.commit()
 
-            result = destination.merge_to_final(
-                staging_table=staging_table,
-                stream=pipeline.stream,
-                primary_key_columns=pk_cols,
-                write_mode=pipeline.write_mode,
-                delete_strategy=pipeline.delete_strategy,
-            )
+            if pipeline.read_strategy == ReadStrategy.CDC:
+                result = destination.apply_changes(
+                    staging_table,
+                    pipeline.stream,
+                    pk_cols,
+                    pipeline.delete_strategy,
+                )
+            else:
+                result = destination.merge_to_final(
+                    staging_table=staging_table,
+                    stream=pipeline.stream,
+                    primary_key_columns=pk_cols,
+                    write_mode=pipeline.write_mode,
+                    delete_strategy=pipeline.delete_strategy,
+                )
 
             run.status = RunStatus.SUCCEEDED
             run.completed_at = datetime.now(timezone.utc)

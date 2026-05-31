@@ -5,7 +5,7 @@ import pytest
 
 from dataroute.connectors.base import SourceSchema
 from dataroute.connectors.destinations.postgres import PostgresDestination
-from dataroute.enums import DeleteStrategy, WriteMode
+from dataroute.enums import DeleteStrategy, Operation, WriteMode
 from dataroute.records import Record
 
 SCHEMA = SourceSchema(stream="users", columns={"id": "integer", "name": "text"})
@@ -19,6 +19,17 @@ def _rec(rid, name, key, content_hash):
         extracted_at=datetime.now(timezone.utc),
         record_key=key,
         content_hash=content_hash,
+    )
+
+
+def _rec_op(rid, name, key, content_hash, operation):
+    return Record(
+        stream="users",
+        data={"id": rid, "name": name},
+        extracted_at=datetime.now(timezone.utc),
+        record_key=key,
+        content_hash=content_hash,
+        operation=operation,
     )
 
 
@@ -133,6 +144,76 @@ def test_soft_delete_not_implemented(pg_config):
     try:
         with pytest.raises(NotImplementedError):
             dest.merge_to_final(STAGING, "users", ["id"], WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+    finally:
+        dest.close()
+
+
+def test_staging_has_operation_and_seq_final_does_not(pg_config):
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA)
+    finally:
+        dest.close()
+    staging_cols = {r[0] for r in _rows(
+        pg_config,
+        f"SELECT column_name FROM information_schema.columns WHERE table_name = '{STAGING}'",
+    )}
+    final_cols = {r[0] for r in _rows(
+        pg_config,
+        "SELECT column_name FROM information_schema.columns WHERE table_name = 'users'",
+    )}
+    assert {"_dr_operation", "_dr_seq"} <= staging_cols
+    assert "_dr_operation" not in final_cols
+    assert "_dr_seq" not in final_cols
+
+
+def test_apply_changes_upserts_and_deletes(pg_config):
+    dest = _prepared_dest(pg_config, [
+        _rec_op(1, "Alice", "k1", "h1", Operation.INSERT),
+        _rec_op(2, "Bob", "k2", "h2", Operation.INSERT),
+        _rec_op(1, "Alicia", "k1", "h1b", Operation.UPDATE),
+        _rec_op(2, "Bob", "k2", "h2", Operation.DELETE),
+    ])
+    try:
+        dest.apply_changes(STAGING, "users", ["id"], DeleteStrategy.HARD_DELETE)
+    finally:
+        dest.close()
+    rows = dict(_rows(pg_config, "SELECT _dr_record_key, name FROM users"))
+    assert rows == {"k1": "Alicia"}
+
+
+def test_apply_changes_collapses_delete_then_insert(pg_config):
+    dest = _prepared_dest(pg_config, [
+        _rec_op(1, "Old", "k1", "h0", Operation.DELETE),
+        _rec_op(1, "New", "k1", "h1", Operation.INSERT),
+    ])
+    try:
+        dest.apply_changes(STAGING, "users", ["id"], DeleteStrategy.HARD_DELETE)
+    finally:
+        dest.close()
+    rows = dict(_rows(pg_config, "SELECT _dr_record_key, name FROM users"))
+    assert rows == {"k1": "New"}
+
+
+def test_apply_changes_ignore_skips_deletes(pg_config):
+    dest = _prepared_dest(pg_config, [
+        _rec_op(1, "Alice", "k1", "h1", Operation.INSERT),
+        _rec_op(1, "Alice", "k1", "h1", Operation.DELETE),
+    ])
+    try:
+        dest.apply_changes(STAGING, "users", ["id"], DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    rows = dict(_rows(pg_config, "SELECT _dr_record_key, name FROM users"))
+    assert rows == {"k1": "Alice"}
+
+
+def test_apply_changes_soft_delete_not_implemented(pg_config):
+    dest = _prepared_dest(pg_config, [_rec_op(1, "Alice", "k1", "h1", Operation.INSERT)])
+    try:
+        with pytest.raises(NotImplementedError):
+            dest.apply_changes(STAGING, "users", ["id"], DeleteStrategy.SOFT_DELETE)
     finally:
         dest.close()
 

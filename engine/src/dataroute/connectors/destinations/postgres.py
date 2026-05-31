@@ -89,14 +89,18 @@ class PostgresDestination(BaseDestination):
         self, staging_table: str, stream: str, current_schema: SourceSchema
     ) -> None:
         final_schema, final_table = self._split_stream(stream)
-        col_defs = self._column_defs(current_schema)
+        base_defs = self._column_defs(current_schema)
+        staging_defs = base_defs + [
+            sql.SQL("_dr_operation text"),
+            sql.SQL("_dr_seq bigint GENERATED ALWAYS AS IDENTITY"),
+        ]
         with self._conn.cursor() as cur:
             cur.execute(
                 sql.SQL("DROP TABLE IF EXISTS {}").format(self._staging_ident(staging_table))
             )
             cur.execute(
                 sql.SQL("CREATE TABLE {} ({})").format(
-                    self._staging_ident(staging_table), sql.SQL(", ").join(col_defs)
+                    self._staging_ident(staging_table), sql.SQL(", ").join(staging_defs)
                 )
             )
             cur.execute(
@@ -104,7 +108,7 @@ class PostgresDestination(BaseDestination):
                     "CREATE TABLE IF NOT EXISTS {} ({}, UNIQUE (_dr_record_key))"
                 ).format(
                     sql.Identifier(final_schema, final_table),
-                    sql.SQL(", ").join(col_defs),
+                    sql.SQL(", ").join(base_defs),
                 )
             )
         self._conn.commit()
@@ -114,9 +118,11 @@ class PostgresDestination(BaseDestination):
         if not records:
             return
         data_cols = list(records[0].data.keys())
-        all_cols = data_cols + list(_META_COLUMNS)
+        all_cols = data_cols + list(_META_COLUMNS) + ["_dr_operation"]
         rows = [
-            [r.data[c] for c in data_cols] + [r.record_key, r.content_hash, r.extracted_at]
+            [r.data[c] for c in data_cols]
+            + [r.record_key, r.content_hash, r.extracted_at,
+               r.operation.value if r.operation is not None else None]
             for r in records
         ]
         insert = sql.SQL("INSERT INTO {} ({}) VALUES %s").format(
@@ -134,7 +140,7 @@ class PostgresDestination(BaseDestination):
             "ORDER BY ordinal_position",
             (schema, table),
         )
-        return [name for (name,) in cur.fetchall() if name not in _META_COLUMNS]
+        return [name for (name,) in cur.fetchall() if not name.startswith("_dr_")]
 
     def merge_to_final(
         self,
@@ -195,6 +201,62 @@ class PostgresDestination(BaseDestination):
             records_skipped=staged - written,
             bytes_written=0,
         )
+
+    def apply_changes(
+        self,
+        staging_table: str,
+        stream: str,
+        primary_key_columns: list[str],
+        delete_strategy: DeleteStrategy,
+    ) -> WriteResult:
+        if delete_strategy == DeleteStrategy.SOFT_DELETE:
+            raise NotImplementedError("SOFT_DELETE is not supported in v1")
+
+        final_schema, final_table = self._split_stream(stream)
+        final_ident = sql.Identifier(final_schema, final_table)
+        staging_ident = self._staging_ident(staging_table)
+
+        with self._conn.cursor() as cur:
+            data_cols = self._data_columns(cur, self._schema, staging_table)
+            all_cols = data_cols + list(_META_COLUMNS)
+            col_list = sql.SQL(", ").join(sql.Identifier(c) for c in all_cols)
+
+            # For HARD_DELETE we collapse all events (latest per key may be a DELETE).
+            # For IGNORE we collapse only non-DELETE events, so a prior insert/update
+            # survives a later ignored delete.
+            collapse_filter = (
+                sql.SQL("")
+                if delete_strategy == DeleteStrategy.HARD_DELETE
+                else sql.SQL("WHERE _dr_operation IS DISTINCT FROM 'DELETE'")
+            )
+            latest = sql.SQL(
+                "SELECT DISTINCT ON (_dr_record_key) {cols}, _dr_operation FROM {staging} "
+                "{filter} ORDER BY _dr_record_key, _dr_seq DESC"
+            ).format(cols=col_list, staging=staging_ident, filter=collapse_filter)
+
+            if delete_strategy == DeleteStrategy.HARD_DELETE:
+                cur.execute(
+                    sql.SQL(
+                        "DELETE FROM {final} WHERE _dr_record_key IN "
+                        "(SELECT _dr_record_key FROM ({latest}) l WHERE _dr_operation = 'DELETE')"
+                    ).format(final=final_ident, latest=latest)
+                )
+
+            update_cols = data_cols + ["_dr_content_hash", "_dr_extracted_at"]
+            set_clause = sql.SQL(", ").join(
+                sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols
+            )
+            cur.execute(
+                sql.SQL(
+                    "INSERT INTO {final} ({cols}) "
+                    "SELECT {cols} FROM ({latest}) l WHERE _dr_operation IS DISTINCT FROM 'DELETE' "
+                    "ON CONFLICT (_dr_record_key) DO UPDATE SET {set_clause}"
+                ).format(final=final_ident, cols=col_list, latest=latest, set_clause=set_clause)
+            )
+            written = cur.rowcount
+
+        self._conn.commit()
+        return WriteResult(records_written=written, records_skipped=0, bytes_written=0)
 
     def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int:
         active = {pid.replace("-", "") for pid in active_pipeline_ids}
