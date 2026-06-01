@@ -117,6 +117,18 @@ class AzureSqlSource(BaseSource):
             return schema, table
         return self._schema, stream
 
+    def list_streams(self) -> list[str]:
+        cur = self._conn.cursor()
+        cur.execute(
+            "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES "
+            "WHERE TABLE_SCHEMA = ? AND TABLE_TYPE IN ('BASE TABLE', 'VIEW') "
+            "ORDER BY TABLE_NAME",
+            self._schema,
+        )
+        streams = [name for (name,) in cur.fetchall()]
+        cur.close()
+        return streams
+
     def discover(self, stream: str) -> SourceSchema:
         schema_name, table = self._split_stream(stream)
         cur = self._conn.cursor()

@@ -187,3 +187,16 @@ def test_discover_captures_not_null(pg_config):
     assert "id" in schema.not_null     # PK is implicitly NOT NULL
     assert "name" in schema.not_null
     assert "bio" not in schema.not_null
+
+
+def test_list_streams_returns_tables_and_views(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY)")
+    _exec(pg_config, "CREATE TABLE orders (id int PRIMARY KEY)")
+    _exec(pg_config, "CREATE VIEW v_active AS SELECT id FROM users")
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        streams = src.list_streams()
+    finally:
+        src.close()
+    assert streams == ["orders", "users", "v_active"]  # sorted, tables + views

@@ -219,3 +219,20 @@ def test_has_unique_key(mssql_config):
         assert src.has_unique_key("dbo.missing", ["id"]) is None
     finally:
         src.close()
+
+
+def test_list_streams(mssql_config):
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.aa",
+        "DROP TABLE IF EXISTS dbo.bb",
+        "CREATE TABLE dbo.aa (id int)",
+        "CREATE TABLE dbo.bb (id int)",
+    )
+    src = AzureSqlSource()
+    src.connect(mssql_config)
+    try:
+        streams = src.list_streams()
+    finally:
+        src.close()
+    assert {"aa", "bb"} <= set(streams)

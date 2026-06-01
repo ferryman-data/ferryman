@@ -40,6 +40,11 @@ class BaseSource(ABC):
     def checkpoint(self) -> dict | None:
         return None
 
+    def list_streams(self) -> list[str]:
+        # Enumerate the tables/views the source can read (for the UI table picker).
+        # Default empty — callers fall back to manual stream entry.
+        return []
+
     def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
         # True: a declared unique key proves `columns` is unique at the source.
         # False: definitely no covering unique key. None: can't determine (default).

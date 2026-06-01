@@ -68,6 +68,18 @@ class PostgresSource(BaseSource):
             return schema, table
         return self._schema, stream
 
+    def list_streams(self) -> list[str]:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = %s AND table_type IN ('BASE TABLE', 'VIEW') "
+                "ORDER BY table_name",
+                (self._schema,),
+            )
+            streams = [name for (name,) in cur.fetchall()]
+        self._conn.rollback()
+        return streams
+
     def discover(self, stream: str) -> SourceSchema:
         schema_name, table = self._split_stream(stream)
         with self._conn.cursor() as cur:
