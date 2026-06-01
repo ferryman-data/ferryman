@@ -1,6 +1,23 @@
+import jsonschema
+
 from dataroute.connectors.base import BaseDestination, BaseSource, SourceSchema
 from dataroute.enums import DeleteStrategy, ReadStrategy, WriteMode
 from dataroute.errors import PipelineConfigError
+
+
+def validate_connector_config(connector, config: dict) -> None:
+    # Validate the resolved config against the connector's declared JSON Schema so a
+    # misconfiguration is terminal (CONFIG_ERROR) instead of a retryable connect failure.
+    schema = getattr(connector, "config_schema", None)
+    if not isinstance(schema, dict) or not schema:
+        return
+    try:
+        jsonschema.validate(instance=config, schema=schema)
+    except jsonschema.ValidationError as exc:
+        where = ".".join(str(p) for p in exc.absolute_path) or "<root>"
+        raise PipelineConfigError(
+            f"{connector.name} config invalid: {exc.message} (at {where})"
+        ) from exc
 
 
 def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestination) -> None:

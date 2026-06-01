@@ -164,6 +164,18 @@ array/jsonb/bytea types (not `text`) and that values round-trip (array elements 
 comma/`"`, plus a fully-NULL row). The COPY round-trip tests (§13) hand-fed the schema;
 this proves the discovered path end-to-end now that arrays survive `discover` (§15).
 
+## 17. Connector config-schema validation (this commit)
+`config_schema` was declared on both connectors but never validated — a missing/misspelled
+config key surfaced as a connect-time exception → `FAILED` (retryable, burning
+`max_retries`) instead of terminal `CONFIG_ERROR`. Added `validate_connector_config`
+(`jsonschema`, new runtime dep): validates the **resolved** config against the connector's
+`config_schema` right before `connect()`, raising `PipelineConfigError` → `CONFIG_ERROR`.
+A connector with no/empty schema (or a test mock) is skipped via an `isinstance(schema,
+dict)` guard. The executor now splits resolve → validate → connect for both source and
+destination. Tests: valid passes, missing-required raises, wrong-type raises, no-schema
+no-op, the real `PostgresSource` schema, and an executor integration test (invalid config
+→ `CONFIG_ERROR`, `connect` not called).
+
 ## Current capabilities
 
 - **Strategies:** FULL_LOAD, INCREMENTAL, CDC (all Postgres→Postgres, end-to-end).

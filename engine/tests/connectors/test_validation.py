@@ -169,3 +169,50 @@ def test_source_pk_unique_passes():
 def test_source_pk_unknown_uniqueness_passes():
     # None = view/foreign table: can't structurally verify, trust the config
     validate_source_primary_key(_pk_pipeline(["id"]), _src_pk(None), _SRC_SCHEMA)
+
+
+# --- connector config-schema validation ---
+
+from dataroute.connectors.sources.postgres import PostgresSource  # noqa: E402
+from dataroute.connectors.validation import validate_connector_config  # noqa: E402
+
+
+def _connector(schema, name="fake"):
+    return SimpleNamespace(name=name, config_schema=schema)
+
+
+_PG_SCHEMA = {
+    "type": "object",
+    "properties": {"host": {"type": "string"}, "port": {"type": "integer"},
+                   "dbname": {"type": "string"}, "user": {"type": "string"}},
+    "required": ["host", "dbname", "user"],
+}
+
+
+def test_connector_config_valid_passes():
+    validate_connector_config(
+        _connector(_PG_SCHEMA), {"host": "h", "dbname": "d", "user": "u", "port": 5432}
+    )
+
+
+def test_connector_config_missing_required_raises():
+    with pytest.raises(PipelineConfigError, match="fake config invalid"):
+        validate_connector_config(_connector(_PG_SCHEMA), {"host": "h", "user": "u"})
+
+
+def test_connector_config_wrong_type_raises():
+    with pytest.raises(PipelineConfigError, match="invalid"):
+        validate_connector_config(
+            _connector(_PG_SCHEMA), {"host": "h", "dbname": "d", "user": "u", "port": "nope"}
+        )
+
+
+def test_connector_config_no_schema_is_noop():
+    validate_connector_config(_connector(None), {"anything": 1})
+    validate_connector_config(_connector({}), {"anything": 1})
+
+
+def test_connector_config_real_postgres_schema():
+    validate_connector_config(PostgresSource(), {"host": "h", "dbname": "d", "user": "u"})
+    with pytest.raises(PipelineConfigError):
+        validate_connector_config(PostgresSource(), {"host": "h"})  # missing dbname/user

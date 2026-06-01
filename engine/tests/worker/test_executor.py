@@ -624,3 +624,27 @@ def test_executor_config_error_when_pk_column_absent(session, tenant):
     assert run.status == RunStatus.CONFIG_ERROR
     assert "do not exist" in run.error_message
     fake_dst.prepare_staging_table.assert_not_called()
+
+
+def test_executor_config_error_on_invalid_connector_config(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)  # sc.config = {"host": "localhost"}
+    fake_src = _make_fake_source()
+    fake_src.name = "fake"
+    fake_src.config_schema = {
+        "type": "object",
+        "properties": {"host": {"type": "string"}, "dbname": {"type": "string"}},
+        "required": ["host", "dbname"],
+    }
+    fake_dst = _make_fake_dst(WriteResult(1, 0, 100))
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "config invalid" in run.error_message
+    fake_src.connect.assert_not_called()
+    assert session.scalar(sa.select(RunClaim).where(RunClaim.run_id == run.id)) is None
