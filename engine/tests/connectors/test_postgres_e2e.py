@@ -209,3 +209,85 @@ def test_cdc_end_to_end(cdc_pg_config, session, tenant):
 
     src.close()
     assert run3.checkpoint_data["lsn"] >= run2.checkpoint_data["lsn"]
+
+
+def test_array_types_through_discover_end_to_end(pg_config, session, tenant):
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute(
+            "CREATE TABLE src.things (id int PRIMARY KEY, tags text[], nums int[], "
+            "doc jsonb, blob bytea)"
+        )
+        cur.execute(
+            "INSERT INTO src.things VALUES "
+            "(1, ARRAY['a,b', 'x\"y'], ARRAY[1,2,3], '{\"k\": [1, 2]}', '\\x00ff'), "
+            "(2, NULL, NULL, NULL, NULL)"
+        )
+    src.close()
+
+    sc = SourceConfig(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+        config={**pg_config, "schema": "src"},
+    )
+    dc = DestinationConfig(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+        config={**pg_config, "schema": "dst"},
+    )
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="e2e-arrays",
+        source_config_id=sc.id, destination_config_id=dc.id,
+        stream="things", read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+    run = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc), worker_id="w0",
+    )
+    session.add(run)
+    session.commit()
+    session.add(RunClaim(run_id=run.id, worker_id="w0"))
+    session.commit()
+
+    registry = ConnectorRegistry()
+    registry.register_source(PostgresSource)
+    registry.register_destination(PostgresDestination)
+    executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
+    executor.execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+
+    check = psycopg2.connect(**pg_config)
+    with check.cursor() as cur:
+        # discover -> prepare must build real array/jsonb/bytea columns, not text.
+        cur.execute(
+            "SELECT a.attname, format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
+            "JOIN pg_class c ON c.oid = a.attrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'dst' AND c.relname = 'things' AND a.attnum > 0"
+        )
+        types = dict(cur.fetchall())
+        cur.execute("SELECT id, tags, nums, doc, blob FROM dst.things ORDER BY id")
+        rows = cur.fetchall()
+    check.close()
+
+    assert types["tags"] == "text[]"
+    assert types["nums"] == "integer[]"
+    assert types["doc"] == "jsonb"
+    assert types["blob"] == "bytea"
+
+    rid, tags, nums, doc, blob = rows[0]
+    assert rid == 1
+    assert tags == ["a,b", 'x"y']
+    assert nums == [1, 2, 3]
+    assert doc == {"k": [1, 2]}
+    assert bytes(blob) == b"\x00\xff"
+    assert rows[1] == (2, None, None, None, None)
