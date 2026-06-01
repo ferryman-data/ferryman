@@ -265,7 +265,9 @@ class PostgresDestination(BaseDestination):
             existing = self._final_columns(cur, final_schema, final_table)
             if not existing:
                 final_defs = self._business_defs(current_schema, current_schema.not_null) + [
-                    sql.SQL("{} timestamptz").format(sql.Identifier(_CURATED_TS)),
+                    sql.SQL("{} timestamptz NOT NULL DEFAULT now()").format(
+                        sql.Identifier(_CURATED_TS)
+                    ),
                 ]
                 pk_clause = (
                     sql.SQL(", PRIMARY KEY ({})").format(pk_idents)

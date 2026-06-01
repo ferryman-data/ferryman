@@ -190,7 +190,7 @@ never reached the curated/final table. Per request, the final table now always c
 `_extracted_at timestamptz` (the UTC read time, sourced from staging's `_dr_extracted_at`)
 for downstream consumers. It is deliberately **not** `_dr_`-prefixed (it's exposed), so a
 source column named `_extracted_at` is rejected (`PipelineConfigError` at the top of
-`prepare_staging_table`). Create adds it; pre-existing final tables get it added (nullable).
+`prepare_staging_table`). Fresh creates make it `NOT NULL DEFAULT now()` (DataRoute always supplies it explicitly; the default only backstops non-DataRoute inserts); pre-existing final tables get it added nullable (historical rows have no value).
 `merge_to_final`/`apply_changes` insert it with the business columns; **MERGE/CDC refresh it
 on upsert** (so MERGE is now always `DO UPDATE`, even for an all-PK table), **APPEND/REPLACE
 keep the first write's value** (`DO NOTHING`). This reverses the earlier "final holds only

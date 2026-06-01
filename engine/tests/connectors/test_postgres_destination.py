@@ -650,3 +650,31 @@ def test_cdc_apply_populates_extracted_at(pg_config):
     finally:
         dest.close()
     assert _rows(pg_config, "SELECT _extracted_at FROM users WHERE id = 1")[0][0] == ts
+
+
+def test_fresh_create_extracted_at_not_null_with_default(pg_config):
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    finally:
+        dest.close()
+    assert _not_null(pg_config, "users", "_extracted_at") is True
+    default = _rows(
+        pg_config,
+        "SELECT column_default FROM information_schema.columns "
+        "WHERE table_name = 'users' AND column_name = '_extracted_at'",
+    )[0][0]
+    assert default is not None and "now()" in default
+
+
+def test_preexisting_extracted_at_stays_nullable(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)")
+    _exec(pg_config, "INSERT INTO users VALUES (1, 'a')")
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    finally:
+        dest.close()
+    assert _not_null(pg_config, "users", "_extracted_at") is False
