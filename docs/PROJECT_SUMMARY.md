@@ -88,7 +88,10 @@ the earlier `_dr_record_key`-in-final design; CLAUDE.md updated. A **non-empty p
 key is now required for every pipeline** (all modes) and **all write modes dedup on it**
 — MERGE/CDC `ON CONFLICT DO UPDATE`, APPEND/REPLACE `ON CONFLICT DO NOTHING` — so a
 retry, a `>=` incremental boundary, or a reset watermark never produces a duplicate
-row (closes the earlier "APPEND isn't idempotent" gap).
+row (closes the earlier "APPEND isn't idempotent" gap). Within a single batch,
+duplicate PKs are also collapsed (most-recent by `_dr_seq` wins) via a shared
+`_latest_per_key` used by both `merge_to_final` and `apply_changes` — fixing the
+latent "ON CONFLICT cannot affect row a second time" error MERGE hit on a coarse PK.
 
 ## Current capabilities
 

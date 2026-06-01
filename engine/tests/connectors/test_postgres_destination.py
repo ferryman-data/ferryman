@@ -140,6 +140,20 @@ def test_merge_upserts_on_pk(pg_config):
     assert by_id == {1: "Alicia", 2: "Bob", 3: "Cara"}
 
 
+def test_merge_dedups_in_batch_most_recent_wins(pg_config):
+    # Two rows with the same PK in one batch would previously error
+    # ("cannot affect row a second time"); now they collapse to the last by _dr_seq.
+    dest = _prepared_dest(pg_config, [
+        _rec(1, "First", "k1", "h1"),
+        _rec(1, "Second", "k1", "h2"),
+    ])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "Second"}
+
+
 def test_hard_delete_removes_absent_keys(pg_config):
     dest = _prepared_dest(pg_config, [_rec(1, "Alice", "k1", "h1"), _rec(2, "Bob", "k2", "h2")])
     dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)

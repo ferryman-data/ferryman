@@ -282,6 +282,15 @@ class PostgresDestination(BaseDestination):
             for c in pk_cols
         )
 
+    def _latest_per_key(self, staging_ident, select_sql, key_cols, where_sql=None):
+        # One row per PK, most-recent-by-_dr_seq wins — dedups in-batch duplicate keys.
+        keys = sql.SQL(", ").join(sql.Identifier(c) for c in key_cols)
+        return sql.SQL(
+            "SELECT DISTINCT ON ({keys}) {select} FROM {staging} {where} "
+            "ORDER BY {keys}, _dr_seq DESC"
+        ).format(keys=keys, select=select_sql, staging=staging_ident,
+                 where=where_sql or sql.SQL(""))
+
     def merge_to_final(
         self,
         staging_table: str,
@@ -319,11 +328,12 @@ class PostgresDestination(BaseDestination):
                 # APPEND / REPLACE (and MERGE of an all-PK table) dedup on the PK so a
                 # reprocessed event or a reset watermark never produces a duplicate row.
                 action = sql.SQL("DO NOTHING")
+            latest = self._latest_per_key(staging_ident, col_list, pk)
             cur.execute(
                 sql.SQL(
-                    "INSERT INTO {final} ({cols}) SELECT {cols} FROM {staging} "
+                    "INSERT INTO {final} ({cols}) SELECT {cols} FROM ({latest}) s "
                     "ON CONFLICT ({conflict}) {action}"
-                ).format(final=final_ident, cols=col_list, staging=staging_ident,
+                ).format(final=final_ident, cols=col_list, latest=latest,
                          conflict=conflict, action=action)
             )
             written = cur.rowcount
@@ -362,14 +372,16 @@ class PostgresDestination(BaseDestination):
             col_list = sql.SQL(", ").join(sql.Identifier(c) for c in data_cols)
 
             collapse_filter = (
-                sql.SQL("")
+                None
                 if delete_strategy == DeleteStrategy.HARD_DELETE
                 else sql.SQL("WHERE _dr_operation IS DISTINCT FROM 'DELETE'")
             )
-            latest = sql.SQL(
-                "SELECT DISTINCT ON (_dr_record_key) {cols}, _dr_operation FROM {staging} "
-                "{filter} ORDER BY _dr_record_key, _dr_seq DESC"
-            ).format(cols=col_list, staging=staging_ident, filter=collapse_filter)
+            latest = self._latest_per_key(
+                staging_ident,
+                sql.SQL("{cols}, _dr_operation").format(cols=col_list),
+                pk,
+                collapse_filter,
+            )
 
             if delete_strategy == DeleteStrategy.HARD_DELETE:
                 cur.execute(
