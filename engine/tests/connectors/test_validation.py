@@ -134,3 +134,38 @@ def test_postgres_destination_declares_delete_strategies():
         DeleteStrategy.IGNORE,
         DeleteStrategy.HARD_DELETE,
     ]
+
+
+# --- source-side primary-key validation ---
+
+from dataroute.connectors.base import SourceSchema  # noqa: E402
+from dataroute.connectors.validation import validate_source_primary_key  # noqa: E402
+
+_SRC_SCHEMA = SourceSchema(stream="public.users", columns={"id": "integer", "region": "text"})
+
+
+def _src_pk(unique):
+    return SimpleNamespace(has_unique_key=lambda stream, cols: unique)
+
+
+def _pk_pipeline(pk):
+    return SimpleNamespace(primary_key_columns=list(pk), stream="public.users")
+
+
+def test_source_pk_missing_column_raises():
+    with pytest.raises(PipelineConfigError, match="do not exist"):
+        validate_source_primary_key(_pk_pipeline(["nope"]), _src_pk(True), _SRC_SCHEMA)
+
+
+def test_source_pk_not_unique_raises():
+    with pytest.raises(PipelineConfigError, match="unique"):
+        validate_source_primary_key(_pk_pipeline(["id"]), _src_pk(False), _SRC_SCHEMA)
+
+
+def test_source_pk_unique_passes():
+    validate_source_primary_key(_pk_pipeline(["id"]), _src_pk(True), _SRC_SCHEMA)
+
+
+def test_source_pk_unknown_uniqueness_passes():
+    # None = view/foreign table: can't structurally verify, trust the config
+    validate_source_primary_key(_pk_pipeline(["id"]), _src_pk(None), _SRC_SCHEMA)

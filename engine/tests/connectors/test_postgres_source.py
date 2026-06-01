@@ -103,3 +103,60 @@ def test_extract_incremental_timestamp_cursor(pg_config):
                      "(3, 30, '2026-01-03T00:00:00+00')")
     state = {"cursor_column": "updated_at", "cursor_value": "2026-01-02T00:00:00+00:00", "inclusive": False}
     assert _extract_vs(pg_config, state) == [30]
+
+
+def _has_uk(pg_config, stream, cols):
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        return src.has_unique_key(stream, cols)
+    finally:
+        src.close()
+
+
+def test_has_unique_key_primary_key(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)")
+    assert _has_uk(pg_config, "users", ["id"]) is True
+
+
+def test_has_unique_key_composite_pk(pg_config):
+    _exec(pg_config, "CREATE TABLE events (a int, b int, v int, PRIMARY KEY (a, b))")
+    assert _has_uk(pg_config, "events", ["a", "b"]) is True
+
+
+def test_has_unique_key_unique_constraint(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int, email text UNIQUE)")
+    assert _has_uk(pg_config, "users", ["email"]) is True
+
+
+def test_has_unique_key_subset_covers_superset(pg_config):
+    # unique on id alone proves (id, region) is unique too
+    _exec(pg_config, "CREATE TABLE users (id int UNIQUE, region text)")
+    assert _has_uk(pg_config, "users", ["id", "region"]) is True
+
+
+def test_has_unique_key_none_when_no_key(pg_config):
+    _exec(pg_config, "CREATE TABLE logs (id int, msg text)")
+    assert _has_uk(pg_config, "logs", ["id"]) is False
+
+
+def test_has_unique_key_ignores_partial_unique_index(pg_config):
+    _exec(pg_config, "CREATE TABLE t (id int, active boolean)")
+    _exec(pg_config, "CREATE UNIQUE INDEX t_partial ON t (id) WHERE active")
+    assert _has_uk(pg_config, "t", ["id"]) is False
+
+
+def test_has_unique_key_ignores_expression_unique_index(pg_config):
+    _exec(pg_config, "CREATE TABLE t (id int, name text)")
+    _exec(pg_config, "CREATE UNIQUE INDEX t_lower ON t (lower(name))")
+    assert _has_uk(pg_config, "t", ["name"]) is False
+
+
+def test_has_unique_key_view_returns_none(pg_config):
+    _exec(pg_config, "CREATE TABLE base (id int PRIMARY KEY, v int)")
+    _exec(pg_config, "CREATE VIEW v_users AS SELECT id, v FROM base")
+    assert _has_uk(pg_config, "v_users", ["id"]) is None
+
+
+def test_has_unique_key_missing_relation_returns_none(pg_config):
+    assert _has_uk(pg_config, "does_not_exist", ["id"]) is None

@@ -115,6 +115,25 @@ tests for `bytea`, nested `jsonb`, `int[]`, `text[]` (elements with comma/`"`/`\
 an all-NULL row, and a merge-to-final on a `bytea`+`jsonb` table — the exotic types had
 **no prior round-trip coverage**, so this both adds COPY and closes that gap.
 
+## 14. Source primary-key discovery + validation (this commit)
+A second, source-aware pre-flight check, `validate_source_primary_key`, run by the
+executor after `discover()` and before `prepare_staging_table` (still pre-flight — no
+tables/data yet; the one config check that needs the live source). It verifies every
+configured PK column exists in the discovered schema, then calls a new
+`BaseSource.has_unique_key(stream, cols)` (default `None`). `PostgresSource` implements
+it structurally: query `pg_index` for a **non-partial, non-expression** unique index
+whose columns are a **subset** of the PK (a unique key on a subset proves the PK is
+unique). Tri-state: `True` → ok; `False` (base table with no covering unique key) →
+`PipelineConfigError`/`CONFIG_ERROR`, because dedup-on-PK would otherwise silently
+collapse distinct rows on FULL_LOAD; `None` (view/matview/foreign table/missing — can't
+structurally verify) → trust the config and proceed (keeps view sources usable). A data
+scan (`GROUP BY pk HAVING count > 1`) was rejected as a per-run gate (full aggregate
+every run). Tests: validation unit (missing column, not-unique, unique, unknown),
+real-Postgres `has_unique_key` (PK, composite PK, UNIQUE constraint, subset-covers-
+superset, no-key, partial index ignored, expression index ignored, view → None, missing
+→ None), and executor integration (not-unique and absent-column both → CONFIG_ERROR
+before staging).
+
 ## Current capabilities
 
 - **Strategies:** FULL_LOAD, INCREMENTAL, CDC (all Postgres→Postgres, end-to-end).

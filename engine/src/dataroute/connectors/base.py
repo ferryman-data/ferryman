@@ -39,6 +39,11 @@ class BaseSource(ABC):
     def checkpoint(self) -> dict | None:
         return None
 
+    def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
+        # True: a declared unique key proves `columns` is unique at the source.
+        # False: definitely no covering unique key. None: can't determine (default).
+        return None
+
     @abstractmethod
     def close(self) -> None: ...
 

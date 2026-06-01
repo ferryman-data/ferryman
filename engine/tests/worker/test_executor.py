@@ -587,3 +587,40 @@ def test_executor_batches_large_extraction(session, tenant):
     second_batch_records = list(fake_dst.write_staging.call_args_list[1].args[1])
     assert len(first_batch_records) == 2, "Full batch must deliver 2 records, not 0"
     assert len(second_batch_records) == 1
+
+
+def test_executor_config_error_when_source_pk_not_unique(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    fake_src = _make_fake_source()
+    fake_src.has_unique_key.return_value = False
+    fake_dst = _make_fake_dst(WriteResult(1, 0, 100))
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "unique" in run.error_message
+    fake_dst.prepare_staging_table.assert_not_called()
+    assert session.scalar(sa.select(RunClaim).where(RunClaim.run_id == run.id)) is None
+
+
+def test_executor_config_error_when_pk_column_absent(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    fake_src = _make_fake_source()
+    fake_src.discover.return_value = SourceSchema(stream="users", columns={"name": "varchar"})
+    fake_dst = _make_fake_dst(WriteResult(1, 0, 100))
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "do not exist" in run.error_message
+    fake_dst.prepare_staging_table.assert_not_called()

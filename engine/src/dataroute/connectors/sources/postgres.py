@@ -180,6 +180,39 @@ class PostgresSource(BaseSource):
             operation=_OP_MAP[action],
         )
 
+    def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
+        schema_name, table = self._split_stream(stream)
+        target = set(columns)
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT c.relkind FROM pg_class c "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = %s AND c.relname = %s",
+                (schema_name, table),
+            )
+            row = cur.fetchone()
+            if row is None or row[0] not in ("r", "p"):
+                # missing / view / matview / foreign table — can't structurally verify.
+                self._conn.rollback()
+                return None
+            # Plain unique indexes only: indpred excludes partial, indexprs excludes
+            # expression indexes (neither guarantees whole-column uniqueness).
+            cur.execute(
+                "SELECT array_agg(a.attname) "
+                "FROM pg_index i "
+                "JOIN pg_class c ON c.oid = i.indrelid "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY(i.indkey) "
+                "WHERE n.nspname = %s AND c.relname = %s "
+                "AND i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL "
+                "GROUP BY i.indexrelid",
+                (schema_name, table),
+            )
+            found = [cols for (cols,) in cur.fetchall()]
+        self._conn.rollback()
+        # A unique key on a subset of `columns` proves `columns` is unique.
+        return any(set(cols) <= target for cols in found)
+
     def checkpoint(self) -> dict | None:
         if self._last_lsn is None:
             return None

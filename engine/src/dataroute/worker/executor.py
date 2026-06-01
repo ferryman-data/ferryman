@@ -6,7 +6,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dataroute.connectors.registry import ConnectorRegistry
-from dataroute.connectors.validation import validate_capabilities
+from dataroute.connectors.validation import validate_capabilities, validate_source_primary_key
 from dataroute.errors import PipelineConfigError
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
@@ -75,6 +75,7 @@ class RunExecutor:
             destination.connect(resolve_config(dest_cfg.config, self._secret_resolver))
 
             schema = source.discover(pipeline.stream)
+            validate_source_primary_key(pipeline, source, schema)
             destination.prepare_staging_table(
                 staging_table, pipeline.stream, schema, pipeline.primary_key_columns
             )

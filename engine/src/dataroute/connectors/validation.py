@@ -1,4 +1,4 @@
-from dataroute.connectors.base import BaseDestination, BaseSource
+from dataroute.connectors.base import BaseDestination, BaseSource, SourceSchema
 from dataroute.enums import DeleteStrategy, ReadStrategy, WriteMode
 from dataroute.errors import PipelineConfigError
 
@@ -45,4 +45,24 @@ def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestina
         raise PipelineConfigError(
             f"delete_strategy HARD_DELETE requires read_strategy FULL_LOAD or CDC, "
             f"got {pipeline.read_strategy.value}"
+        )
+
+
+def validate_source_primary_key(pipeline, source: BaseSource, schema: SourceSchema) -> None:
+    # Runs after connect()/discover() (unlike validate_capabilities) because it needs the
+    # live source. Still pre-flight: no staging table or data yet. Raises
+    # PipelineConfigError -> terminal CONFIG_ERROR.
+    pk = pipeline.primary_key_columns
+    missing = [c for c in pk if c not in schema.columns]
+    if missing:
+        raise PipelineConfigError(
+            f"primary_key_columns {missing} do not exist in source {pipeline.stream} "
+            f"(columns: {sorted(schema.columns)})"
+        )
+    # None => can't structurally verify (view/foreign table); trust the config.
+    if source.has_unique_key(pipeline.stream, pk) is False:
+        raise PipelineConfigError(
+            f"Source {pipeline.stream} has no unique key covering primary_key_columns "
+            f"{pk}; dedup-on-PK would silently collapse distinct rows. Declare a "
+            f"PRIMARY KEY/UNIQUE constraint or correct primary_key_columns."
         )
