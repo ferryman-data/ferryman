@@ -93,3 +93,47 @@ def cdc_pg_config(_cdc_container):
     # Replication slots persist server-side; drop leftovers or they leak across tests.
     _reset_database(config, drop_slots=True)
     return config
+
+
+_MSSQL_PASSWORD = "DataRoute!Pass123"
+
+
+@pytest.fixture(scope="session")
+def _mssql_container():
+    # Integration tests for the Azure SQL source run against a real SQL Server container
+    # (T-SQL/wire-compatible with Azure SQL). They skip unless pyodbc + its ODBC driver
+    # AND Docker are available — that heavy setup lives in the worker image / CI, not on
+    # every dev machine.
+    try:
+        import pyodbc  # noqa: F401
+    except Exception as exc:  # ImportError or missing native libodbc
+        pytest.skip(f"pyodbc / ODBC driver unavailable: {exc}")
+    try:
+        from testcontainers.mssql import SqlServerContainer
+    except ImportError:
+        pytest.skip("testcontainers mssql module not installed")
+    try:
+        container = SqlServerContainer(
+            "mcr.microsoft.com/mssql/server:2022-latest", password=_MSSQL_PASSWORD
+        )
+        container.start()
+    except Exception as exc:
+        pytest.skip(f"SQL Server container unavailable (is Docker running?): {exc}")
+    try:
+        yield container
+    finally:
+        container.stop()
+
+
+@pytest.fixture
+def mssql_config(_mssql_container):
+    c = _mssql_container
+    return {
+        "server": c.get_container_host_ip(),
+        "port": int(c.get_exposed_port(1433)),
+        "database": "tempdb",
+        "user": "sa",
+        "password": _MSSQL_PASSWORD,
+        "encrypt": "no",
+        "trust_server_certificate": "yes",
+    }

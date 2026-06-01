@@ -255,6 +255,23 @@ source-level (pre-existing rows snapshotted as INSERTs on run 1, only the new ch
 run 2) and a real-PG e2e (run 1 backfills pre-existing rows into the destination, run 2
 streams a new change). Removes the "seed with FULL_LOAD" requirement.
 
+## 23. Azure SQL / SQL Server source connector (this commit)
+First non-Postgres connector: `AzureSqlSource` (`name="azuresql"`), source-only,
+FULL_LOAD + INCREMENTAL, SQL auth over TLS via `pyodbc` + ODBC Driver 18. Surfaced the
+implicit contract that `SourceSchema` type strings are **Postgres-dialect** (consumed by
+the destination's `_ddl_type`, else → `text`), so `discover` translates SQL Server types
+to canonical Postgres names (`_sqlserver_to_pg_type`). `has_unique_key` mirrors the
+Postgres source (sys.indexes, subset-covers, view/missing → None) so the PK pre-flight
+covers it; NOT NULL + type fidelity flow downstream unchanged. INCREMENTAL falls out of
+the generic executor cursor handling. `pyodbc` is an **optional** dep (`[azuresql]`)
+installed in the worker image (msodbcsql18 + unixODBC added to `Dockerfile.worker`);
+imported **lazily** in `connect()` so registry autodiscovery works on hosts without the
+native driver. Tests: pure-logic units (type mapping incl. case-insensitivity/`max`→text,
+connection-string builder with defaults, bracket-escaping extract-query builder) run
+everywhere; real-SQL-Server integration tests (`mssql_config` testcontainer fixture)
+`pytest.skip` without pyodbc+Docker — they run in the worker image / CI, **not** verified
+in the macOS dev env.
+
 ## Deferred / known gaps
 
 - CDC + APPEND immutable event-log output.

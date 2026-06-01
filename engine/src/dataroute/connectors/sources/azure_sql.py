@@ -1,0 +1,198 @@
+from datetime import datetime, timezone
+from typing import Iterator
+
+from dataroute.connectors.base import BaseSource, SourceSchema
+from dataroute.enums import ReadStrategy
+from dataroute.records import Record
+
+_FETCH_SIZE = 1000
+_DEFAULT_DRIVER = "ODBC Driver 18 for SQL Server"
+
+
+def _qi(ident: str) -> str:
+    # T-SQL bracket-quote: escape a literal ] as ]].
+    return "[" + ident.replace("]", "]]") + "]"
+
+
+def _sqlserver_to_pg_type(data_type, char_len, precision, scale) -> str:
+    # SourceSchema type strings are consumed by the Postgres destination's _ddl_type,
+    # which only recognizes Postgres type names (else -> text). So translate SQL Server
+    # types to canonical Postgres types (`character varying`, not `varchar`, etc.).
+    t = data_type.lower()
+    if t in ("int",):
+        return "integer"
+    if t in ("bigint", "smallint"):
+        return t
+    if t == "tinyint":
+        return "smallint"  # SQL Server tinyint is 1-byte unsigned (0-255)
+    if t == "bit":
+        return "boolean"
+    if t in ("decimal", "numeric"):
+        if precision is None:
+            return "numeric"
+        return f"numeric({precision},{scale or 0})"
+    if t == "money":
+        return "numeric(19,4)"
+    if t == "smallmoney":
+        return "numeric(10,4)"
+    if t == "float":
+        return "double precision"
+    if t == "real":
+        return "real"
+    if t in ("varchar", "nvarchar"):
+        return "text" if char_len in (None, -1) else f"character varying({char_len})"
+    if t in ("char", "nchar"):
+        return f"character({char_len})" if char_len not in (None, -1) else "character"
+    if t in ("text", "ntext"):
+        return "text"
+    if t == "date":
+        return "date"
+    if t in ("datetime", "datetime2", "smalldatetime"):
+        return "timestamp"
+    if t == "datetimeoffset":
+        return "timestamp with time zone"
+    if t == "time":
+        return "time"
+    if t == "uniqueidentifier":
+        return "uuid"
+    if t in ("binary", "varbinary", "image"):
+        return "bytea"
+    return "text"
+
+
+def _build_connection_string(config: dict) -> str:
+    parts = [
+        f"DRIVER={{{config.get('odbc_driver', _DEFAULT_DRIVER)}}}",
+        f"SERVER={config['server']},{config.get('port', 1433)}",
+        f"DATABASE={config['database']}",
+        f"UID={config['user']}",
+        f"PWD={config.get('password', '')}",
+        f"Encrypt={config.get('encrypt', 'yes')}",
+        f"TrustServerCertificate={config.get('trust_server_certificate', 'no')}",
+    ]
+    return ";".join(parts) + ";"
+
+
+def _build_extract_query(schema: str, table: str, cursor_column, inclusive: bool) -> str:
+    query = f"SELECT * FROM {_qi(schema)}.{_qi(table)}"
+    if cursor_column:
+        operator = ">=" if inclusive else ">"
+        query += f" WHERE {_qi(cursor_column)} {operator} ?"
+    return query
+
+
+class AzureSqlSource(BaseSource):
+    name = "azuresql"
+    version = "1.0.0"
+    supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
+    config_schema = {
+        "type": "object",
+        "properties": {
+            "server": {"type": "string"},
+            "port": {"type": "integer"},
+            "database": {"type": "string"},
+            "user": {"type": "string"},
+            "password": {"type": "string", "x-secret": True},
+            "encrypt": {"type": "string"},
+            "trust_server_certificate": {"type": "string"},
+            "odbc_driver": {"type": "string"},
+            "schema": {"type": "string"},
+        },
+        "required": ["server", "database", "user"],
+    }
+
+    def __init__(self) -> None:
+        self._conn = None
+        self._schema = "dbo"
+
+    def connect(self, config: dict) -> None:
+        import pyodbc  # lazy: the native driver lives in the worker image, not every host
+
+        self._schema = config.get("schema", "dbo")
+        self._conn = pyodbc.connect(_build_connection_string(config))
+
+    def _split_stream(self, stream: str) -> tuple[str, str]:
+        if "." in stream:
+            schema, table = stream.split(".", 1)
+            return schema, table
+        return self._schema, stream
+
+    def discover(self, stream: str) -> SourceSchema:
+        schema_name, table = self._split_stream(stream)
+        cur = self._conn.cursor()
+        cur.execute(
+            "SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, "
+            "NUMERIC_PRECISION, NUMERIC_SCALE, IS_NULLABLE "
+            "FROM INFORMATION_SCHEMA.COLUMNS "
+            "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
+            schema_name,
+            table,
+        )
+        rows = cur.fetchall()
+        cur.close()
+        columns = {
+            name: _sqlserver_to_pg_type(dtype, char_len, precision, scale)
+            for name, dtype, char_len, precision, scale, _ in rows
+        }
+        not_null = {name for name, _, _, _, _, nullable in rows if nullable == "NO"}
+        return SourceSchema(stream=stream, columns=columns, not_null=not_null)
+
+    def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
+        schema_name, table = self._split_stream(stream)
+        cursor_column = None
+        params: list = []
+        if state and state.get("cursor_value") is not None:
+            cursor_column = state["cursor_column"]
+            params.append(state["cursor_value"])
+        query = _build_extract_query(
+            schema_name, table, cursor_column, bool(state and state.get("inclusive"))
+        )
+        cur = self._conn.cursor()
+        try:
+            cur.execute(query, *params)
+            col_names = [d[0] for d in cur.description]
+            while True:
+                rows = cur.fetchmany(_FETCH_SIZE)
+                if not rows:
+                    break
+                for row in rows:
+                    yield Record(
+                        stream=stream,
+                        data=dict(zip(col_names, row)),
+                        extracted_at=datetime.now(timezone.utc),
+                    )
+        finally:
+            cur.close()
+
+    def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
+        schema_name, table = self._split_stream(stream)
+        target = set(columns)
+        cur = self._conn.cursor()
+        cur.execute(
+            "SELECT TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES "
+            "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+            schema_name,
+            table,
+        )
+        row = cur.fetchone()
+        if row is None or row[0] != "BASE TABLE":
+            cur.close()
+            return None  # view/missing — can't structurally verify
+        # Non-filtered unique indexes (covers PK + UNIQUE constraints/indexes).
+        cur.execute(
+            "SELECT i.index_id, c.name FROM sys.indexes i "
+            "JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id "
+            "JOIN sys.columns c ON c.object_id = i.object_id AND c.column_id = ic.column_id "
+            "WHERE i.object_id = OBJECT_ID(?) AND i.is_unique = 1 AND i.has_filter = 0",
+            f"{schema_name}.{table}",
+        )
+        by_index: dict = {}
+        for index_id, col in cur.fetchall():
+            by_index.setdefault(index_id, set()).add(col)
+        cur.close()
+        return any(cols <= target for cols in by_index.values())
+
+    def close(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
