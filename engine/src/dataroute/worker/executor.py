@@ -92,6 +92,7 @@ class RunExecutor:
                 staging_table, pipeline.stream, schema, pipeline.primary_key_columns
             )
             destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids())
+            source.cleanup_stale_slots(self._get_cdc_pipeline_id_hexes())
 
             run.status = RunStatus.RUNNING
             run.started_at = datetime.now(timezone.utc)
@@ -271,3 +272,11 @@ class RunExecutor:
             ).distinct()
         ).all()
         return [str(pid) for pid in rows]
+
+    def _get_cdc_pipeline_id_hexes(self) -> list[str]:
+        # Slots are named dr_slot_<pipeline.id.hex>; a slot is kept only while its
+        # pipeline still exists and is CDC (a paused CDC pipeline keeps its slot).
+        rows = self._session.scalars(
+            sa.select(Pipeline.id).where(Pipeline.read_strategy == ReadStrategy.CDC)
+        ).all()
+        return [pid.hex for pid in rows]

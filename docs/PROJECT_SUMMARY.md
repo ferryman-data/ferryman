@@ -212,6 +212,21 @@ Two contained gaps from the inventory:
 (Streaming COPY — buffering the whole batch in a `StringIO` — was left deferred: batches are already
 bounded at `batch_size`, so the memory win is marginal.)
 
+## 21. CDC slot cleanup + streaming COPY (this commit)
+- **CDC slot auto-cleanup (#6):** replication slots were never dropped (WAL/disk hazard).
+  Added `BaseSource.cleanup_stale_slots(valid_pipeline_id_hexes)` (default no-op);
+  `PostgresSource` drops **inactive** `dr_slot_*` slots whose hex is no longer an existing
+  CDC pipeline. The executor calls it every run with the hexes of all CDC pipelines (so a
+  deleted/no-longer-CDC pipeline's slot is reclaimed; a paused-but-existing CDC pipeline
+  keeps its slot, and the currently-running pipeline's slot is never dropped). Opportunistic
+  like staging cleanup — only runs when some pipeline runs against that DB; the last CDC
+  pipeline on a DB still needs a manual drop. Tests: real-PG cleanup (drops unknown, keeps
+  valid), executor calls it on a run.
+- **Streaming COPY (#8):** `write_staging` no longer buffers the whole batch in a `StringIO`;
+  `_CopyLineReader` adapts a lazy line generator to the `read(size)` interface `copy_expert`
+  pulls from. Pure refactor (identical bytes); existing COPY correctness tests are the guard,
+  plus a 5000-row large-batch test exercising multi-chunk reads.
+
 ## Current capabilities
 
 - **Strategies:** FULL_LOAD, INCREMENTAL, CDC (all Postgres→Postgres, end-to-end).

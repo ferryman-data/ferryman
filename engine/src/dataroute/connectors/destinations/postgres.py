@@ -1,4 +1,4 @@
-import io
+import itertools
 import json
 import re
 import uuid
@@ -88,6 +88,27 @@ def _is_widening(current: str, target: str) -> bool:
     if cb == "real" and tb == "double precision":
         return True
     return False
+
+
+class _CopyLineReader:
+    # Adapts an iterator of COPY text lines into the read(size) interface copy_expert
+    # pulls from, so a batch is serialized lazily instead of buffered whole.
+    def __init__(self, lines):
+        self._lines = lines
+        self._buf = ""
+
+    def read(self, size=-1):
+        if size is None or size < 0:
+            chunk = self._buf + "".join(self._lines)
+            self._buf = ""
+            return chunk
+        while len(self._buf) < size:
+            try:
+                self._buf += next(self._lines)
+            except StopIteration:
+                break
+        chunk, self._buf = self._buf[:size], self._buf[size:]
+        return chunk
 
 
 def _escape(s: str) -> str:
@@ -380,27 +401,29 @@ class PostgresDestination(BaseDestination):
                 )
 
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
-        records = list(records)
-        if not records:
+        records = iter(records)
+        first = next(records, None)
+        if first is None:
             return
+        records = itertools.chain([first], records)
         with self._conn.cursor() as cur:
             kinds = self._column_kinds(cur, self._schema, staging_table)
             data_cols = [c for c in kinds if not c.startswith("_dr_")]
             all_cols = data_cols + list(_STAGING_META) + ["_dr_operation"]
-            buf = io.StringIO()
-            for r in records:
-                fields = [_copy_field(r.data.get(c), kinds[c]) for c in data_cols]
-                fields.append(_copy_field(r.extracted_at, "scalar"))
-                op = r.operation.value if r.operation is not None else None
-                fields.append(_copy_field(op, "scalar"))
-                buf.write("\t".join(fields))
-                buf.write("\n")
-            buf.seek(0)
+
+            def _lines():
+                for r in records:
+                    fields = [_copy_field(r.data.get(c), kinds[c]) for c in data_cols]
+                    fields.append(_copy_field(r.extracted_at, "scalar"))
+                    op = r.operation.value if r.operation is not None else None
+                    fields.append(_copy_field(op, "scalar"))
+                    yield "\t".join(fields) + "\n"
+
             copy_sql = sql.SQL("COPY {} ({}) FROM STDIN").format(
                 self._staging_ident(staging_table),
                 sql.SQL(", ").join(sql.Identifier(c) for c in all_cols),
             )
-            cur.copy_expert(copy_sql.as_string(cur), buf)
+            cur.copy_expert(copy_sql.as_string(cur), _CopyLineReader(_lines()))
         self._conn.commit()
 
     def _column_kinds(self, cur, schema: str, table: str) -> dict[str, str]:

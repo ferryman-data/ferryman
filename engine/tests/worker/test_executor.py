@@ -666,3 +666,19 @@ def test_executor_config_error_when_source_table_missing(session, tenant):
     assert run.status == RunStatus.CONFIG_ERROR
     assert "not found" in run.error_message
     fake_dst.prepare_staging_table.assert_not_called()
+
+
+def test_executor_cleans_stale_slots(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    fake_src = _make_fake_source()
+    fake_dst = _make_fake_dst(WriteResult(1, 0, 100))
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    fake_src.cleanup_stale_slots.assert_called_once()

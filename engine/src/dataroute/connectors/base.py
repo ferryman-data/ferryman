@@ -45,6 +45,11 @@ class BaseSource(ABC):
         # False: definitely no covering unique key. None: can't determine (default).
         return None
 
+    def cleanup_stale_slots(self, valid_pipeline_id_hexes: list[str]) -> int:
+        # Drop CDC replication slots no longer owned by an existing CDC pipeline so they
+        # stop retaining WAL. Default no-op (most sources have no slots).
+        return 0
+
     @abstractmethod
     def close(self) -> None: ...
 

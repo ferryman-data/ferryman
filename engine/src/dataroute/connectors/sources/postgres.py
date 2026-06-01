@@ -221,6 +221,33 @@ class PostgresSource(BaseSource):
         # A unique key on a subset of `columns` proves `columns` is unique.
         return any(set(cols) <= target for cols in found)
 
+    def cleanup_stale_slots(self, valid_pipeline_id_hexes: list[str]) -> int:
+        valid = set(valid_pipeline_id_hexes)
+        with self._conn.cursor() as cur:
+            # LIKE '_' is a wildcard, so this is a coarse prefilter; startswith is exact.
+            # Only inactive slots are droppable (an active slot has a live consumer).
+            cur.execute(
+                "SELECT slot_name FROM pg_replication_slots "
+                "WHERE slot_name LIKE 'dr_slot_%' AND NOT active"
+            )
+            stale = [
+                s
+                for (s,) in cur.fetchall()
+                if s.startswith("dr_slot_") and s[len("dr_slot_"):] not in valid
+            ]
+        self._conn.rollback()
+        dropped = 0
+        for slot in stale:
+            try:
+                with self._conn.cursor() as cur:
+                    cur.execute("SELECT pg_drop_replication_slot(%s)", (slot,))
+                self._conn.commit()
+                dropped += 1
+            except Exception:
+                # Raced to active, or insufficient privilege — skip; retried next run.
+                self._conn.rollback()
+        return dropped
+
     def checkpoint(self) -> dict | None:
         if self._last_lsn is None:
             return None

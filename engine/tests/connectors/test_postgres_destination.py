@@ -695,3 +695,17 @@ def test_copy_roundtrip_bytea_array(pg_config):
         dest.close()
     blobs = _rows(pg_config, f"SELECT blobs FROM {STAGING} WHERE id = 1")[0][0]
     assert [bytes(b) if b is not None else None for b in blobs] == [b"hi", b"\x00\xff", None]
+
+
+def test_copy_streams_large_batch(pg_config):
+    n = 5000
+    recs = [_rec(i, f"name{i}") for i in range(n)]
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(STAGING, iter(recs))
+    finally:
+        dest.close()
+    assert _rows(pg_config, f"SELECT count(*) FROM {STAGING}")[0][0] == n
+    assert _rows(pg_config, f"SELECT name FROM {STAGING} WHERE id = 4999")[0][0] == "name4999"

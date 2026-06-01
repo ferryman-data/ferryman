@@ -138,3 +138,28 @@ def test_cdc_only_streams_configured_table(cdc_pg_config):
     )
     recs, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp1["lsn"]})
     assert [(r.data["id"], r.operation) for r in recs] == [(1, Operation.INSERT)]
+
+
+def _slot_names(config):
+    conn = psycopg2.connect(**config)
+    with conn.cursor() as cur:
+        cur.execute("SELECT slot_name FROM pg_replication_slots WHERE slot_name LIKE 'dr_slot_%'")
+        names = sorted(s for (s,) in cur.fetchall())
+    conn.close()
+    return names
+
+
+def test_cleanup_stale_slots_drops_only_unknown(cdc_pg_config):
+    _exec(
+        cdc_pg_config,
+        "SELECT pg_create_logical_replication_slot('dr_slot_keepme', 'wal2json')",
+        "SELECT pg_create_logical_replication_slot('dr_slot_dropme', 'wal2json')",
+    )
+    src = PostgresSource()
+    src.connect(cdc_pg_config)
+    try:
+        dropped = src.cleanup_stale_slots(["keepme"])
+    finally:
+        src.close()
+    assert dropped == 1
+    assert _slot_names(cdc_pg_config) == ["dr_slot_keepme"]
