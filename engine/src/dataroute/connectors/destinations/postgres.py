@@ -45,6 +45,10 @@ def _params(type_str: str):
 
 
 def _is_widening(current: str, target: str) -> bool:
+    # Array type changes aren't auto-widened (no implicit element cast); an unchanged
+    # array type is already handled by the equality check before this is called.
+    if current.strip().endswith("[]") or target.strip().endswith("[]"):
+        return False
     cb, tb = _base_type(current), _base_type(target)
     char = ("character", "bpchar", "character varying")
     if tb == "text" and cb in char:

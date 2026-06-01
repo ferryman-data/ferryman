@@ -31,6 +31,12 @@ def test_float_family():
     assert not _is_widening("double precision", "real")
 
 
+def test_array_type_change_is_not_widening():
+    assert not _is_widening("integer[]", "bigint[]")
+    assert not _is_widening("integer", "integer[]")
+    assert not _is_widening("text[]", "text")
+
+
 def test_cross_family_is_not_widening():
     assert not _is_widening("text", "integer")
     assert not _is_widening("integer", "text")
