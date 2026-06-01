@@ -154,6 +154,16 @@ mirrored (useless/misleading in a sink). Tests: real-PG discover fidelity + not_
 capture; create-mirrors, staging-stays-nullable, added-column-nullable, tighten-clean,
 tighten-with-NULLs-raises, loosen.
 
+## 16. Array-through-discover end-to-end test (this commit)
+Closes the coverage gap from §13/§15: an executor-level e2e test
+(`test_array_types_through_discover_end_to_end`) runs a FULL_LOAD MERGE on a source
+table with `text[]`/`int[]`/`jsonb`/`bytea` columns through the **real**
+`PostgresSource.discover` (`format_type`) → `prepare_staging_table` → COPY →
+`merge_to_final`, then asserts the destination final table is built with real
+array/jsonb/bytea types (not `text`) and that values round-trip (array elements with
+comma/`"`, plus a fully-NULL row). The COPY round-trip tests (§13) hand-fed the schema;
+this proves the discovered path end-to-end now that arrays survive `discover` (§15).
+
 ## Current capabilities
 
 - **Strategies:** FULL_LOAD, INCREMENTAL, CDC (all Postgres→Postgres, end-to-end).
