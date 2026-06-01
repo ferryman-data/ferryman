@@ -60,18 +60,26 @@ def pg_config(_pg_container):
 
 @pytest.fixture(scope="session")
 def _cdc_container():
-    try:
-        from testcontainers.postgres import PostgresContainer
-    except ImportError:
-        pytest.skip("testcontainers not installed")
+    from pathlib import Path
 
     try:
-        container = PostgresContainer("postgres:16-alpine").with_command(
+        import docker
+        from testcontainers.postgres import PostgresContainer
+    except ImportError:
+        pytest.skip("testcontainers/docker not installed")
+
+    tag = "dataroute-pg-wal2json:16"
+    dockerfile_dir = Path(__file__).resolve().parents[1] / "wal2json"
+    try:
+        # Build a wal2json-capable Postgres image (no stock image ships the plugin).
+        # Docker layer-caches it, so this is a one-time cost.
+        docker.from_env().images.build(path=str(dockerfile_dir), tag=tag, rm=True)
+        container = PostgresContainer(tag).with_command(
             "postgres -c wal_level=logical -c max_wal_senders=10 -c max_replication_slots=10"
         )
         container.start()
     except Exception as exc:
-        pytest.skip(f"CDC Postgres container unavailable (is Docker running?): {exc}")
+        pytest.skip(f"CDC wal2json container unavailable (is Docker running?): {exc}")
 
     try:
         yield container

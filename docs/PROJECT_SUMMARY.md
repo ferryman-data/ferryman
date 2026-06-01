@@ -62,10 +62,12 @@ invariants, connector data conventions, testcontainers reality).
 propagates deletes end-to-end** (the first strategy that does). Per-pipeline replication
 slot `dr_slot_<hex>` (created if missing, never auto-dropped), batch drain-and-stop to
 `pg_current_wal_lsn()`, LSN checkpoint via a new `BaseSource.checkpoint()`. **Deviation
-from the spec's wal2json decision:** no stock image ships wal2json, so v1 uses the
-built-in `test_decoding` plugin (stock `postgres` image + `wal_level=logical`); the
-text parser is the only plugin-specific piece. Fixed `write_staging` to handle PK-only
-DELETE rows (columns default to NULL).
+from the spec's wal2json decision:** no stock image ships wal2json, so it first used
+the built-in `test_decoding` plugin — **later swapped to `wal2json`** (format-version 2;
+tests build a `postgres:16 + postgresql-16-wal2json` image, `engine/tests/wal2json/
+Dockerfile`). wal2json gives one JSON change per message with native-typed values, so
+`_parse_change` is a small `json.loads` — no text parsing or integer coercion. Fixed
+`write_staging` to handle PK-only DELETE rows (columns default to NULL).
 
 ## 11. CDC review fix (`32ef815`)
 Caught a self-inflicted bug: `send_feedback(flush_lsn=prior)` was sent *before*
@@ -115,8 +117,7 @@ Added hypothesis property tests for the `_is_widening` matrix.
 
 - CDC initial-snapshot bootstrap (backfill pre-existing rows).
 - CDC + APPEND immutable event-log output.
-- Production-grade CDC parsing — swap `test_decoding` for wal2json/pgoutput.
+- CDC initial-snapshot bootstrap; `pgoutput` as an alternative to wal2json.
 - Multi-column incremental cursors.
 - Remote secret backends (Vault, cloud KV).
-- `test_decoding` parser edges: quoted identifiers, numeric PKs (record_key match).
 - `Pipeline.active_run_id` is never set (documented v1 gap; single-scheduler-safe).

@@ -26,16 +26,14 @@ checkpointing. After this, CDC is the first strategy that propagates **deletes**
 
 psycopg2 logical replication.
 
-> **Implementation note (deviation from the wal2json decision):** `debezium/postgres:16`
-> does **not** ship wal2json (Debezium moved to `pgoutput`), and there's no reliable
-> stock image that does. Rather than hand-decode the `pgoutput` binary protocol or
-> build a custom image, v1 uses the built-in **`test_decoding`** plugin — present in
-> the stock `postgres` image, requiring only `wal_level=logical`. Tests therefore run
-> on `postgres:16-alpine` started with `-c wal_level=logical` (no debezium image).
-> `test_decoding` emits text, so `_parse_change` parses its line format and coerces
-> integer columns to int (so `record_key` matches other strategies; other types ride
-> on Postgres literal coercion at insert). The parser is the only plugin-specific
-> piece — production can swap to wal2json/pgoutput by replacing it.
+> **Implementation note:** initially shipped with the built-in `test_decoding` plugin
+> because no stock image ships wal2json; later swapped to **`wal2json`** (format-version
+> 2) for production-grade parsing. No stock image has wal2json, so tests build a
+> `postgres:16 + postgresql-16-wal2json` image (`engine/tests/wal2json/Dockerfile`,
+> built once via the Docker layer cache) started with `-c wal_level=logical`. wal2json
+> emits one JSON change object per message, so `_parse_change` is a small `json.loads`
+> with native-typed values — no text parsing or integer coercion. The plugin must be
+> installed on the production source DB (an operator prerequisite, like `wal_level`).
 
 - A **replication connection**:
   `psycopg2.connect(..., connection_factory=psycopg2.extras.LogicalReplicationConnection)`.

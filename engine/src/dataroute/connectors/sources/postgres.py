@@ -1,4 +1,4 @@
-import re
+import json
 import select
 from datetime import datetime, timezone
 from typing import Iterator
@@ -13,32 +13,13 @@ from dataroute.records import Record
 
 _EXTRACT_ITERSIZE = 1000
 _CDC_POLL_TIMEOUT = 1.0
-
-# test_decoding output: "table <schema>.<table>: <OP>: col[type]:value col[type]:value"
-_CHANGE_RE = re.compile(
-    r'^table (?P<schema>[^.]+)\.(?P<table>.+?): (?P<op>INSERT|UPDATE|DELETE): (?P<cols>.*)$'
-)
-_COL_RE = re.compile(
-    r"(?P<name>[^\[ ]+)\[(?P<type>[^\]]+)\]:(?P<val>'(?:[^']|'')*'|[^ ]+)"
-)
-_OP_MAP = {"INSERT": Operation.INSERT, "UPDATE": Operation.UPDATE, "DELETE": Operation.DELETE}
+# wal2json (format-version 2) emits one JSON change object per message.
+_OP_MAP = {"I": Operation.INSERT, "U": Operation.UPDATE, "D": Operation.DELETE}
 
 
 def _lsn_to_int(lsn: str) -> int:
     hi, lo = lsn.split("/")
     return (int(hi, 16) << 32) + int(lo, 16)
-
-
-def _parse_value(type_name: str, raw: str):
-    if raw == "null":
-        return None
-    if raw.startswith("'"):
-        return raw[1:-1].replace("''", "'")
-    # Coerce integer types to native ints so Record.data is clean; other types ride on
-    # Postgres literal coercion at insert time.
-    if "int" in type_name:
-        return int(raw)
-    return raw
 
 
 class PostgresSource(BaseSource):
@@ -156,9 +137,12 @@ class PostgresSource(BaseSource):
             rcur = repl.cursor()
             if not slot_exists:
                 rcur.create_replication_slot(
-                    slot, slot_type=REPLICATION_LOGICAL, output_plugin="test_decoding"
+                    slot, slot_type=REPLICATION_LOGICAL, output_plugin="wal2json"
                 )
-            rcur.start_replication(slot_name=slot, decode=True, start_lsn=prior_lsn or 0)
+            rcur.start_replication(
+                slot_name=slot, decode=True, start_lsn=prior_lsn or 0,
+                options={"format-version": "2"},
+            )
             # Confirm everything through the last applied LSN AFTER the stream is
             # started, so the slot's confirmed_flush advances and WAL ≤ prior_lsn is
             # released. (Sent before start_replication it silently does nothing.)
@@ -180,20 +164,20 @@ class PostgresSource(BaseSource):
             repl.close()
 
     def _parse_change(self, payload, stream, schema_name, table) -> Record | None:
-        match = _CHANGE_RE.match(payload)
-        if match is None:  # BEGIN / COMMIT / other
+        obj = json.loads(payload)
+        action = obj.get("action")
+        if action not in _OP_MAP:  # B / C / M wrappers
             return None
-        if match.group("schema") != schema_name or match.group("table") != table:
+        if obj.get("schema") != schema_name or obj.get("table") != table:
             return None
-        data = {
-            m.group("name"): _parse_value(m.group("type"), m.group("val"))
-            for m in _COL_RE.finditer(match.group("cols"))
-        }
+        # DELETE carries the old key in "identity"; I/U carry new values in "columns".
+        cols = obj.get("identity") if action == "D" else obj.get("columns")
+        data = {c["name"]: c["value"] for c in (cols or [])}
         return Record(
             stream=stream,
             data=data,
             extracted_at=datetime.now(timezone.utc),
-            operation=_OP_MAP[match.group("op")],
+            operation=_OP_MAP[action],
         )
 
     def checkpoint(self) -> dict | None:
