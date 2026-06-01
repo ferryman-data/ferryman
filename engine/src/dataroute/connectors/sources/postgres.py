@@ -145,9 +145,11 @@ class PostgresSource(BaseSource):
                 rcur.create_replication_slot(
                     slot, slot_type=REPLICATION_LOGICAL, output_plugin="wal2json"
                 )
+            # Server-side table filter: wal2json only decodes the configured table,
+            # not every table's WAL. _parse_change still filters as a correctness backstop.
             rcur.start_replication(
                 slot_name=slot, decode=True, start_lsn=prior_lsn or 0,
-                options={"format-version": "2"},
+                options={"format-version": "2", "add-tables": f"{schema_name}.{table}"},
             )
             # Confirm everything through the last applied LSN AFTER the stream is
             # started, so the slot's confirmed_flush advances and WAL ≤ prior_lsn is

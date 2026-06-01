@@ -176,6 +176,14 @@ destination. Tests: valid passes, missing-required raises, wrong-type raises, no
 no-op, the real `PostgresSource` schema, and an executor integration test (invalid config
 → `CONFIG_ERROR`, `connect` not called).
 
+## 18. CDC server-side table filter (this commit)
+`_extract_cdc` previously decoded every table's WAL and filtered in Python; `start_replication`
+now passes wal2json's `add-tables=<schema>.<table>`, so the server only decodes the configured
+table — meaningful savings on busy multi-table sources. The `_parse_change` schema/table filter
+is kept as a correctness backstop. Tests: a mock-based TDD driver asserting the `add-tables`
+option is passed (no Docker), and a real two-table CDC test (`cdc_pg_config`) proving an insert
+into a non-configured table is not streamed.
+
 ## Current capabilities
 
 - **Strategies:** FULL_LOAD, INCREMENTAL, CDC (all Postgres→Postgres, end-to-end).

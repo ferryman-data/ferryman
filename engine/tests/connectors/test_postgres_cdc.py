@@ -97,3 +97,44 @@ def test_cdc_resume_consumes_only_new_changes(cdc_pg_config):
 
     ids3 = [r.data["id"] for r in recs3]
     assert ids3 == [2]  # only the change after cp2
+
+
+def test_cdc_passes_add_tables_to_wal2json(monkeypatch):
+    import dataroute.connectors.sources.postgres as pgmod
+    from unittest.mock import MagicMock
+
+    src = PostgresSource()
+    src._config = {"host": "h", "dbname": "d", "user": "u"}
+    src._schema = "public"
+
+    normal = MagicMock()
+    ncur = normal.cursor.return_value.__enter__.return_value
+    ncur.fetchone.side_effect = [("0/16B3748",), (1,)]  # current_wal_lsn, slot exists
+    src._conn = normal
+
+    repl = MagicMock()
+    rcur = repl.cursor.return_value
+    rcur.read_message.return_value = None
+    monkeypatch.setattr(pgmod.psycopg2, "connect", lambda **kw: repl)
+    monkeypatch.setattr(pgmod.select, "select", lambda *a, **k: ([], [], []))
+
+    list(src.extract("orders", {"slot": "dr_slot_x", "lsn": None}))
+
+    _, kwargs = rcur.start_replication.call_args
+    assert kwargs["options"]["add-tables"] == "public.orders"
+
+
+def test_cdc_only_streams_configured_table(cdc_pg_config):
+    _exec(
+        cdc_pg_config,
+        "CREATE TABLE public.users (id int PRIMARY KEY, name text)",
+        "CREATE TABLE public.other (id int PRIMARY KEY, v text)",
+    )
+    _, cp1 = _drain(cdc_pg_config, {"slot": SLOT})
+    _exec(
+        cdc_pg_config,
+        "INSERT INTO public.users VALUES (1, 'Alice')",
+        "INSERT INTO public.other VALUES (9, 'ignored')",
+    )
+    recs, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp1["lsn"]})
+    assert [(r.data["id"], r.operation) for r in recs] == [(1, Operation.INSERT)]
