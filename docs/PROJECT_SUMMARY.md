@@ -92,6 +92,12 @@ row (closes the earlier "APPEND isn't idempotent" gap). Within a single batch,
 duplicate PKs are also collapsed (most-recent by `_dr_seq` wins) via a shared
 `_latest_per_key` used by both `merge_to_final` and `apply_changes` — fixing the
 latent "ON CONFLICT cannot affect row a second time" error MERGE hit on a coarse PK.
+A later review found the row-hashing (`record_key`/`content_hash`) was dead after the
+PK rewrite — written to staging, never read — and `compute_content_hash` crashed on
+`bytea`/binary columns (`json.dumps` of `bytes`), failing any table with one. Removed
+the hashing entirely (`records.py` is now just the `Record` dataclass; staging keeps
+`_dr_extracted_at`/`_dr_operation`/`_dr_seq`), fixing the crash and dropping dead work.
+Added hypothesis property tests for the `_is_widening` matrix.
 
 ## Current capabilities
 

@@ -95,7 +95,7 @@ def _make_incremental_pipeline(session, tenant, write_mode=WriteMode.MERGE, read
 def _ts_rec(rid, name, ts):
     return Record(
         stream="users", data={"id": rid, "name": name, "updated_at": ts},
-        extracted_at=datetime.now(timezone.utc), record_key="", content_hash="",
+        extracted_at=datetime.now(timezone.utc),
     )
 
 
@@ -124,7 +124,6 @@ def _make_fake_source(records=None):
         Record(
             stream="users", data={"id": 1, "name": "Alice"},
             extracted_at=datetime.now(timezone.utc),
-            record_key="k1", content_hash="h1",
         ),
     ])
     return src
@@ -232,7 +231,6 @@ def test_executor_heartbeats_claim_during_extraction(session, tenant):
         Record(
             stream="users", data={"id": i, "name": f"User{i}"},
             extracted_at=datetime.now(timezone.utc),
-            record_key=f"k{i}", content_hash=f"h{i}",
         )
         for i in range(1, 3)
     ]
@@ -358,9 +356,9 @@ def test_executor_cdc_calls_apply_changes(session, tenant):
     fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer"})
     fake_src.extract.return_value = iter([
         Record(stream="users", data={"id": 1, "name": "A"}, extracted_at=datetime.now(timezone.utc),
-               record_key="", content_hash="", operation=Operation.INSERT),
+               operation=Operation.INSERT),
         Record(stream="users", data={"id": 2, "name": "B"}, extracted_at=datetime.now(timezone.utc),
-               record_key="", content_hash="", operation=Operation.DELETE),
+               operation=Operation.DELETE),
     ])
     fake_src.checkpoint.return_value = None
     fake_dst = _make_fake_dst()
@@ -400,7 +398,7 @@ def test_executor_cdc_loads_and_persists_lsn_checkpoint(session, tenant):
     fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer"})
     fake_src.extract.return_value = iter([
         Record(stream="users", data={"id": 1, "name": "A"}, extracted_at=datetime.now(timezone.utc),
-               record_key="", content_hash="", operation=Operation.INSERT),
+               operation=Operation.INSERT),
     ])
     fake_src.checkpoint.return_value = {"lsn": 200}
     fake_dst = _make_fake_dst()
@@ -420,6 +418,27 @@ def test_executor_cdc_loads_and_persists_lsn_checkpoint(session, tenant):
     session.refresh(run)
     assert run.status == RunStatus.SUCCEEDED
     assert run.checkpoint_data == {"lsn": 200}
+
+
+def test_executor_handles_binary_column_values(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    fake_src = MagicMock()
+    fake_src.supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
+    fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer", "blob": "bytea"})
+    fake_src.extract.return_value = iter([
+        Record(stream="users", data={"id": 1, "blob": b"\x00\x01\x02"},
+               extracted_at=datetime.now(timezone.utc)),
+    ])
+    fake_dst = _make_fake_dst(WriteResult(1, 0, 0))
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
 
 
 def test_executor_fails_fast_on_unsupported_capability(session, tenant):
@@ -534,39 +553,6 @@ def test_executor_fails_when_pipeline_missing(session, tenant):
     assert claim is None
 
 
-def test_executor_computes_hashes_in_flight(session, tenant):
-    """Verify record_key and content_hash are computed in the executor, not passed through."""
-    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
-
-    # Source returns a record with placeholder hashes
-    raw_record = Record(
-        stream="users", data={"id": 1, "name": "Alice"},
-        extracted_at=datetime.now(timezone.utc),
-        record_key="PLACEHOLDER_KEY",
-        content_hash="PLACEHOLDER_HASH",
-    )
-    fake_src = _make_fake_source(records=[raw_record])
-    fake_dst = _make_fake_dst(WriteResult(1, 0, 100))
-
-    registry = MagicMock()
-    registry.get_source.return_value = fake_src
-    registry.get_destination.return_value = fake_dst
-
-    executor = RunExecutor(
-        session=session, registry=registry,
-        worker_id="batch-worker-0", batch_size=100,
-    )
-    executor.execute(run.id)
-
-    # Verify write_staging was called with a record that has a real hash, not the placeholder
-    calls = fake_dst.write_staging.call_args_list
-    assert len(calls) == 1
-    written_records = list(calls[0].args[1])
-    assert len(written_records) == 1
-    assert written_records[0].record_key != "PLACEHOLDER_KEY"
-    assert written_records[0].content_hash != "PLACEHOLDER_HASH"
-
-
 def test_executor_batches_large_extraction(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
 
@@ -575,7 +561,6 @@ def test_executor_batches_large_extraction(session, tenant):
         Record(
             stream="users", data={"id": i, "name": f"User{i}"},
             extracted_at=datetime.now(timezone.utc),
-            record_key=f"k{i}", content_hash=f"h{i}",
         )
         for i in range(1, 4)
     ]

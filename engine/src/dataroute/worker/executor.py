@@ -14,7 +14,7 @@ from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.enums import ACTIVE_RUN_STATUSES, ReadStrategy, RunStatus, WriteMode
-from dataroute.records import Record, compute_content_hash, compute_record_key
+from dataroute.records import Record
 from dataroute.secrets import EnvSecretResolver, SecretResolver, resolve_config
 
 
@@ -90,8 +90,6 @@ class RunExecutor:
             max_cursor = None
 
             for raw_record in source.extract(pipeline.stream, state):
-                raw_record.record_key = compute_record_key(raw_record.data, pk_cols)
-                raw_record.content_hash = compute_content_hash(raw_record.data, pk_cols)
                 if cursor_column is not None:
                     value = raw_record.data.get(cursor_column)
                     if value is not None and (max_cursor is None or value > max_cursor):

@@ -34,8 +34,8 @@ def _parse_value(type_name: str, raw: str):
         return None
     if raw.startswith("'"):
         return raw[1:-1].replace("''", "'")
-    # Coerce integer types so record_key (hash of PK values) matches other strategies;
-    # other types ride on Postgres literal coercion at insert time.
+    # Coerce integer types to native ints so Record.data is clean; other types ride on
+    # Postgres literal coercion at insert time.
     if "int" in type_name:
         return int(raw)
     return raw
@@ -131,8 +131,6 @@ class PostgresSource(BaseSource):
                     stream=stream,
                     data=dict(zip(col_names, row)),
                     extracted_at=datetime.now(timezone.utc),
-                    record_key="",
-                    content_hash="",
                 )
         finally:
             cur.close()
@@ -195,8 +193,6 @@ class PostgresSource(BaseSource):
             stream=stream,
             data=data,
             extracted_at=datetime.now(timezone.utc),
-            record_key="",
-            content_hash="",
             operation=_OP_MAP[match.group("op")],
         )
 

@@ -14,11 +14,11 @@ STAGING = "_dr_staging_testpipeline"
 PK = ["id"]
 
 
-def _rec(rid, name, key, content_hash, operation=None):
+def _rec(rid, name, key=None, content_hash=None, operation=None):
+    # key/content_hash kept as positional no-ops so existing call sites still read clearly.
     return Record(
         stream="users", data={"id": rid, "name": name},
-        extracted_at=datetime.now(timezone.utc),
-        record_key=key, content_hash=content_hash, operation=operation,
+        extracted_at=datetime.now(timezone.utc), operation=operation,
     )
 
 
@@ -77,8 +77,7 @@ def test_prepare_creates_staging_and_final(pg_config):
         dest.close()
 
     staging_cols = _cols(pg_config, STAGING)
-    assert {"id", "name", "_dr_record_key", "_dr_content_hash", "_dr_extracted_at",
-            "_dr_operation", "_dr_seq"} <= staging_cols
+    assert {"id", "name", "_dr_extracted_at", "_dr_operation", "_dr_seq"} <= staging_cols
     final_cols = _cols(pg_config, "users")
     assert {"id", "name"} <= final_cols
     assert "_dr_record_key" not in final_cols  # no metadata pollution in the final table
@@ -329,14 +328,14 @@ def test_composite_pk_merge(pg_config):
     dest.prepare_staging_table(STAGING, "events", schema, ["a", "b"])
     dest.write_staging(STAGING, iter([
         Record(stream="events", data={"a": 1, "b": 1, "v": "x"},
-               extracted_at=datetime.now(timezone.utc), record_key="k1", content_hash="h1"),
+               extracted_at=datetime.now(timezone.utc)),
     ]))
     dest.merge_to_final(STAGING, "events", ["a", "b"], WriteMode.MERGE, DeleteStrategy.IGNORE)
     # Re-upsert the same composite key with a new value.
     dest.prepare_staging_table(STAGING, "events", schema, ["a", "b"])
     dest.write_staging(STAGING, iter([
         Record(stream="events", data={"a": 1, "b": 1, "v": "y"},
-               extracted_at=datetime.now(timezone.utc), record_key="k1", content_hash="h2"),
+               extracted_at=datetime.now(timezone.utc)),
     ]))
     try:
         dest.merge_to_final(STAGING, "events", ["a", "b"], WriteMode.MERGE, DeleteStrategy.IGNORE)

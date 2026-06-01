@@ -9,7 +9,7 @@ from dataroute.enums import DeleteStrategy, WriteMode
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 
-_STAGING_META = ("_dr_record_key", "_dr_content_hash", "_dr_extracted_at")
+_STAGING_META = ("_dr_extracted_at",)
 _STAGING_PREFIX = "_dr_staging_"
 
 _BUILTIN_BASE = {
@@ -167,8 +167,6 @@ class PostgresDestination(BaseDestination):
         final_ident = sql.Identifier(final_schema, final_table)
         business_defs = self._business_defs(current_schema)
         staging_defs = business_defs + [
-            sql.SQL("_dr_record_key text"),
-            sql.SQL("_dr_content_hash text"),
             sql.SQL("_dr_extracted_at timestamptz"),
             sql.SQL("_dr_operation text"),
             sql.SQL("_dr_seq bigint GENERATED ALWAYS AS IDENTITY"),
@@ -257,8 +255,7 @@ class PostgresDestination(BaseDestination):
             all_cols = data_cols + list(_STAGING_META) + ["_dr_operation"]
             rows = [
                 [r.data.get(c) for c in data_cols]
-                + [r.record_key, r.content_hash, r.extracted_at,
-                   r.operation.value if r.operation is not None else None]
+                + [r.extracted_at, r.operation.value if r.operation is not None else None]
                 for r in records
             ]
             insert = sql.SQL("INSERT INTO {} ({}) VALUES %s").format(

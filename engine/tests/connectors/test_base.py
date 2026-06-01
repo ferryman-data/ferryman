@@ -24,8 +24,6 @@ class ConcreteSource(BaseSource):
             stream=stream,
             data={"id": 1, "name": "Alice"},
             extracted_at=datetime.now(timezone.utc),
-            record_key="abc",
-            content_hash="def",
         )
 
     def close(self) -> None:
