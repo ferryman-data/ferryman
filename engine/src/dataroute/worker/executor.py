@@ -83,6 +83,10 @@ class RunExecutor:
             destination.connect(resolved_dest)
 
             schema = source.discover(pipeline.stream)
+            if not schema.columns:
+                raise PipelineConfigError(
+                    f"source stream {pipeline.stream!r} not found or has no columns"
+                )
             validate_source_primary_key(pipeline, source, schema)
             destination.prepare_staging_table(
                 staging_table, pipeline.stream, schema, pipeline.primary_key_columns

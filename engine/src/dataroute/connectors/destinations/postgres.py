@@ -101,6 +101,14 @@ def _escape(s: str) -> str:
     )
 
 
+def _array_element_text(el) -> str:
+    if isinstance(el, (bytes, memoryview)):
+        return "\\x" + bytes(el).hex()
+    if isinstance(el, (datetime, date, time)):
+        return el.isoformat()
+    return str(el)
+
+
 def _array_literal(value) -> str:
     parts = []
     for el in value:
@@ -113,7 +121,7 @@ def _array_literal(value) -> str:
         elif isinstance(el, (int, float, Decimal)):
             parts.append(str(el))
         else:
-            s = str(el).replace("\\", "\\\\").replace('"', '\\"')
+            s = _array_element_text(el).replace("\\", "\\\\").replace('"', '\\"')
             parts.append(f'"{s}"')
     return "{" + ",".join(parts) + "}"
 

@@ -678,3 +678,20 @@ def test_preexisting_extracted_at_stays_nullable(pg_config):
     finally:
         dest.close()
     assert _not_null(pg_config, "users", "_extracted_at") is False
+
+
+def test_copy_roundtrip_bytea_array(pg_config):
+    schema = SourceSchema(stream="b", columns={"id": "integer", "blobs": "bytea[]"})
+    rec = Record(
+        stream="b", data={"id": 1, "blobs": [b"hi", b"\x00\xff", None]},
+        extracted_at=datetime.now(timezone.utc),
+    )
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "b", schema, ["id"])
+        dest.write_staging(STAGING, iter([rec]))
+    finally:
+        dest.close()
+    blobs = _rows(pg_config, f"SELECT blobs FROM {STAGING} WHERE id = 1")[0][0]
+    assert [bytes(b) if b is not None else None for b in blobs] == [b"hi", b"\x00\xff", None]

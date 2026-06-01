@@ -74,3 +74,13 @@ def test_array_null_element():
 
 def test_container_on_scalar_column_falls_back_to_json():
     assert _copy_field({"a": 1}, "scalar") == '{"a": 1}'
+
+
+def test_datetime_array_element():
+    dt = datetime(2024, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    assert _copy_field([dt], "array") == '{"2024-01-02T03:04:05+00:00"}'
+
+
+def test_uuid_array_element():
+    u = uuid.UUID("12345678-1234-5678-1234-567812345678")
+    assert _copy_field([u], "array") == '{"12345678-1234-5678-1234-567812345678"}'

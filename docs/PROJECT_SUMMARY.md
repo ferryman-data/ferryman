@@ -198,6 +198,20 @@ business columns" stance for exactly one curated column. Tests: column created, 
 populates, MERGE refreshes on re-extract, APPEND keeps first, pre-existing table gets the
 column, source-collision rejected, CDC apply populates.
 
+## 20. Low-effort connector fixes (this commit)
+Two contained gaps from the inventory:
+- **Missing source table → clear error:** a non-existent/typo'd `stream` made `discover` return
+  empty columns, surfacing as the confusing "primary_key_columns do not exist." The executor now
+  checks for an empty discovered schema right after `discover()` → `CONFIG_ERROR` (`"not found"`).
+- **Exotic array element types:** COPY array serialization fell back to `str()` for non-numeric
+  elements, silently corrupting `bytea[]` (Python `bytes` → `b'...'` repr). Added `_array_element_text`
+  (`bytes`→`\x<hex>`, datetime/date/time→isoformat, else `str`) so `bytea[]`/`timestamptz[]`/`uuid[]`
+  round-trip. Tests: datetime/uuid element unit tests, a real-Postgres `bytea[]` round-trip (incl. a
+  NULL element), and an executor missing-table test.
+
+(Streaming COPY — buffering the whole batch in a `StringIO` — was left deferred: batches are already
+bounded at `batch_size`, so the memory win is marginal.)
+
 ## Current capabilities
 
 - **Strategies:** FULL_LOAD, INCREMENTAL, CDC (all Postgres→Postgres, end-to-end).
