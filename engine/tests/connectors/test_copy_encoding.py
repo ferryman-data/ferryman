@@ -1,0 +1,76 @@
+import uuid
+from datetime import date, datetime, time, timezone
+from decimal import Decimal
+
+from dataroute.connectors.destinations.postgres import _copy_field
+
+
+def test_none_is_null_token():
+    assert _copy_field(None, "scalar") == "\\N"
+
+
+def test_bool():
+    assert _copy_field(True, "scalar") == "t"
+    assert _copy_field(False, "scalar") == "f"
+
+
+def test_numbers():
+    assert _copy_field(42, "scalar") == "42"
+    assert _copy_field(Decimal("1.50"), "scalar") == "1.50"
+
+
+def test_str_is_passed_through():
+    assert _copy_field("hello", "scalar") == "hello"
+
+
+def test_str_special_chars_escaped():
+    assert _copy_field("a\tb\nc\\d", "scalar") == "a\\tb\\nc\\\\d"
+
+
+def test_datetime_isoformat():
+    dt = datetime(2024, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    assert _copy_field(dt, "scalar") == "2024-01-02T03:04:05+00:00"
+    assert _copy_field(date(2024, 1, 2), "scalar") == "2024-01-02"
+    assert _copy_field(time(3, 4, 5), "scalar") == "03:04:05"
+
+
+def test_uuid():
+    u = uuid.UUID("12345678-1234-5678-1234-567812345678")
+    assert _copy_field(u, "scalar") == "12345678-1234-5678-1234-567812345678"
+
+
+def test_bytes_hex_escaped():
+    # b"hi" -> \x6869 -> backslash escaped -> \\x6869
+    assert _copy_field(b"hi", "scalar") == "\\\\x6869"
+    assert _copy_field(memoryview(b"hi"), "scalar") == "\\\\x6869"
+
+
+def test_json_object():
+    assert _copy_field({"a": 1}, "json") == '{"a": 1}'
+
+
+def test_json_array_value():
+    # a list bound for a json column serializes as JSON, not an array literal
+    assert _copy_field([1, 2, 3], "json") == "[1, 2, 3]"
+
+
+def test_int_array_literal():
+    assert _copy_field([1, 2, 3], "array") == "{1,2,3}"
+
+
+def test_text_array_quotes_elements():
+    assert _copy_field(["a", "b"], "array") == '{"a","b"}'
+
+
+def test_text_array_with_comma_and_quote_and_backslash():
+    # internal: "a,b" -> "a,b" ; 'x"y' -> "x\"y" ; 'p\\q' -> "p\\q"
+    # then the whole literal is field-escaped (backslashes doubled)
+    assert _copy_field(["a,b", 'x"y', "p\\q"], "array") == '{"a,b","x\\\\"y","p\\\\\\\\q"}'
+
+
+def test_array_null_element():
+    assert _copy_field([1, None, 3], "array") == "{1,NULL,3}"
+
+
+def test_container_on_scalar_column_falls_back_to_json():
+    assert _copy_field({"a": 1}, "scalar") == '{"a": 1}'

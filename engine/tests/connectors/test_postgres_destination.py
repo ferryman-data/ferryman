@@ -372,3 +372,85 @@ def test_cleanup_stale_staging_tables(pg_config):
         )
     }
     assert remaining == {"_dr_staging_aaaa"}
+
+
+TYPED_SCHEMA = SourceSchema(
+    stream="typed",
+    columns={
+        "id": "integer",
+        "blob": "bytea",
+        "doc": "jsonb",
+        "tags": "text[]",
+        "nums": "integer[]",
+    },
+)
+
+
+def _typed_rec(rid, blob, doc, tags, nums):
+    return Record(
+        stream="typed",
+        data={"id": rid, "blob": blob, "doc": doc, "tags": tags, "nums": nums},
+        extracted_at=datetime.now(timezone.utc),
+    )
+
+
+def test_copy_roundtrip_exotic_types(pg_config):
+    row1 = _typed_rec(
+        1,
+        b"\x00\xffhi",
+        {"k": [1, 2, {"n": None}]},
+        ["a,b", 'x"y', "p\\q", None],
+        [1, 2, 3],
+    )
+    row2 = _typed_rec(2, None, None, None, None)
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "typed", TYPED_SCHEMA, ["id"])
+        dest.write_staging(STAGING, iter([row1, row2]))
+    finally:
+        dest.close()
+
+    rows = _rows(
+        pg_config,
+        f"SELECT id, blob, doc, tags, nums FROM {STAGING} ORDER BY id",
+    )
+    rid, blob, doc, tags, nums = rows[0]
+    assert rid == 1
+    assert bytes(blob) == b"\x00\xffhi"
+    assert doc == {"k": [1, 2, {"n": None}]}
+    assert tags == ["a,b", 'x"y', "p\\q", None]
+    assert nums == [1, 2, 3]
+    assert rows[1] == (2, None, None, None, None)
+
+
+def test_copy_roundtrip_merges_to_final(pg_config):
+    row = _typed_rec(1, b"hi", {"a": 1}, ["x", "y"], [9])
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "typed", TYPED_SCHEMA, ["id"])
+        dest.write_staging(STAGING, iter([row]))
+        dest.merge_to_final(STAGING, "typed", ["id"], WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+
+    rows = _rows(pg_config, "SELECT id, blob, doc, tags, nums FROM typed")
+    rid, blob, doc, tags, nums = rows[0]
+    assert (rid, bytes(blob), doc, tags, nums) == (1, b"hi", {"a": 1}, ["x", "y"], [9])
+
+
+def test_copy_distinguishes_empty_string_from_null(pg_config):
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": "text"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, PK)
+        dest.write_staging(STAGING, iter([
+            Record(stream="users", data={"id": 1, "name": ""}, extracted_at=datetime.now(timezone.utc)),
+            Record(stream="users", data={"id": 2, "name": None}, extracted_at=datetime.now(timezone.utc)),
+        ]))
+    finally:
+        dest.close()
+    rows = _rows(pg_config, f"SELECT id, name FROM {STAGING} ORDER BY id")
+    assert rows == [(1, ""), (2, None)]

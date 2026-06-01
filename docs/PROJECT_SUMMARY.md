@@ -1,9 +1,9 @@
 # DataRoute Engine — Project Summary
 
 Running summary of the work in this development arc. Started at commit `737863a`
-(75 tests, an unrunnable scaffold); current at `32ef815` with **152 tests passing**,
-17 commits. The engine is now a working Postgres→Postgres ELT engine supporting
-FULL_LOAD, INCREMENTAL, and CDC end-to-end.
+(75 tests, an unrunnable scaffold); current with **576 tests passing**. The engine is
+now a working Postgres→Postgres ELT engine supporting FULL_LOAD, INCREMENTAL, and CDC
+end-to-end.
 
 Design specs for each feature live in `docs/superpowers/specs/`.
 
@@ -100,6 +100,20 @@ PK rewrite — written to staging, never read — and `compute_content_hash` cra
 the hashing entirely (`records.py` is now just the `Record` dataclass; staging keeps
 `_dr_extracted_at`/`_dr_operation`/`_dr_seq`), fixing the crash and dropping dead work.
 Added hypothesis property tests for the `_is_widening` matrix.
+
+## 13. COPY-based staging bulk load (this commit)
+Replaced `write_staging`'s `execute_values` with `COPY … FROM STDIN` (text format) for
+throughput. COPY ships text, bypassing psycopg2's value adapters, so `_copy_field`
+hand-serializes every value to Postgres text: `bytes`→`\x<hex>`, `dict`/json-column
+`list`→`json.dumps`, array-column `list`→a `{…}` array literal (recursive, with
+element quoting/escaping and `NULL` elements), datetimes→isoformat, then a single
+text-format field escape. A Python `list` is ambiguous (array vs json), so
+`write_staging` reads each column's `information_schema.data_type` and classifies it
+`array`/`json`/`scalar` before serializing. Empty-string ≠ NULL is preserved (`\N` is
+the only null token). Added 15 pure-serializer unit tests and real-Postgres round-trip
+tests for `bytea`, nested `jsonb`, `int[]`, `text[]` (elements with comma/`"`/`\`/NULL),
+an all-NULL row, and a merge-to-final on a `bytea`+`jsonb` table — the exotic types had
+**no prior round-trip coverage**, so this both adds COPY and closes that gap.
 
 ## Current capabilities
 

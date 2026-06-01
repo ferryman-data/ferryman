@@ -1,8 +1,13 @@
+import io
+import json
 import re
+import uuid
+from datetime import date, datetime, time
+from decimal import Decimal
 from typing import Iterator
 
 import psycopg2
-from psycopg2 import errors, extras, sql
+from psycopg2 import errors, sql
 
 from dataroute.connectors.base import BaseDestination, SourceSchema, WriteResult
 from dataroute.enums import DeleteStrategy, WriteMode
@@ -79,6 +84,56 @@ def _is_widening(current: str, target: str) -> bool:
     if cb == "real" and tb == "double precision":
         return True
     return False
+
+
+def _escape(s: str) -> str:
+    # COPY text-format field escaping. Backslash first so the escapes we add aren't
+    # re-escaped.
+    return (
+        s.replace("\\", "\\\\")
+        .replace("\t", "\\t")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+    )
+
+
+def _array_literal(value) -> str:
+    parts = []
+    for el in value:
+        if el is None:
+            parts.append("NULL")
+        elif isinstance(el, (list, tuple)):
+            parts.append(_array_literal(el))
+        elif isinstance(el, bool):
+            parts.append("true" if el else "false")
+        elif isinstance(el, (int, float, Decimal)):
+            parts.append(str(el))
+        else:
+            s = str(el).replace("\\", "\\\\").replace('"', '\\"')
+            parts.append(f'"{s}"')
+    return "{" + ",".join(parts) + "}"
+
+
+def _copy_field(value, kind: str) -> str:
+    # Serialize one value to a COPY text-format field. `kind` (array/json/scalar) only
+    # disambiguates Python list/dict — every other type is driven by its Python type.
+    if value is None:
+        return "\\N"
+    if isinstance(value, bool):
+        return "t" if value else "f"
+    if isinstance(value, (bytes, memoryview)):
+        return _escape("\\x" + bytes(value).hex())
+    if kind == "json":
+        return _escape(json.dumps(value, default=str))
+    if kind == "array" and isinstance(value, (list, tuple)):
+        return _escape(_array_literal(value))
+    if isinstance(value, (datetime, date, time)):
+        return _escape(value.isoformat())
+    if isinstance(value, uuid.UUID):
+        return _escape(str(value))
+    if isinstance(value, (dict, list)):
+        return _escape(json.dumps(value, default=str))
+    return _escape(str(value))
 
 
 class PostgresDestination(BaseDestination):
@@ -251,19 +306,40 @@ class PostgresDestination(BaseDestination):
         if not records:
             return
         with self._conn.cursor() as cur:
-            data_cols = self._data_columns(cur, self._schema, staging_table)
+            kinds = self._column_kinds(cur, self._schema, staging_table)
+            data_cols = [c for c in kinds if not c.startswith("_dr_")]
             all_cols = data_cols + list(_STAGING_META) + ["_dr_operation"]
-            rows = [
-                [r.data.get(c) for c in data_cols]
-                + [r.extracted_at, r.operation.value if r.operation is not None else None]
-                for r in records
-            ]
-            insert = sql.SQL("INSERT INTO {} ({}) VALUES %s").format(
+            buf = io.StringIO()
+            for r in records:
+                fields = [_copy_field(r.data.get(c), kinds[c]) for c in data_cols]
+                fields.append(_copy_field(r.extracted_at, "scalar"))
+                op = r.operation.value if r.operation is not None else None
+                fields.append(_copy_field(op, "scalar"))
+                buf.write("\t".join(fields))
+                buf.write("\n")
+            buf.seek(0)
+            copy_sql = sql.SQL("COPY {} ({}) FROM STDIN").format(
                 self._staging_ident(staging_table),
                 sql.SQL(", ").join(sql.Identifier(c) for c in all_cols),
             )
-            extras.execute_values(cur, insert.as_string(cur), rows)
+            cur.copy_expert(copy_sql.as_string(cur), buf)
         self._conn.commit()
+
+    def _column_kinds(self, cur, schema: str, table: str) -> dict[str, str]:
+        cur.execute(
+            "SELECT column_name, data_type FROM information_schema.columns "
+            "WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position",
+            (schema, table),
+        )
+        kinds = {}
+        for name, data_type in cur.fetchall():
+            if data_type == "ARRAY":
+                kinds[name] = "array"
+            elif data_type in ("json", "jsonb"):
+                kinds[name] = "json"
+            else:
+                kinds[name] = "scalar"
+        return kinds
 
     def _data_columns(self, cur, schema: str, table: str) -> list[str]:
         cur.execute(
