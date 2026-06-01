@@ -184,6 +184,20 @@ is kept as a correctness backstop. Tests: a mock-based TDD driver asserting the 
 option is passed (no Docker), and a real two-table CDC test (`cdc_pg_config`) proving an insert
 into a non-configured table is not streamed.
 
+## 19. Curated `_extracted_at` in the final table (this commit)
+`_dr_extracted_at` was a staging-only column dropped at merge — the extraction timestamp
+never reached the curated/final table. Per request, the final table now always carries
+`_extracted_at timestamptz` (the UTC read time, sourced from staging's `_dr_extracted_at`)
+for downstream consumers. It is deliberately **not** `_dr_`-prefixed (it's exposed), so a
+source column named `_extracted_at` is rejected (`PipelineConfigError` at the top of
+`prepare_staging_table`). Create adds it; pre-existing final tables get it added (nullable).
+`merge_to_final`/`apply_changes` insert it with the business columns; **MERGE/CDC refresh it
+on upsert** (so MERGE is now always `DO UPDATE`, even for an all-PK table), **APPEND/REPLACE
+keep the first write's value** (`DO NOTHING`). This reverses the earlier "final holds only
+business columns" stance for exactly one curated column. Tests: column created, merge
+populates, MERGE refreshes on re-extract, APPEND keeps first, pre-existing table gets the
+column, source-collision rejected, CDC apply populates.
+
 ## Current capabilities
 
 - **Strategies:** FULL_LOAD, INCREMENTAL, CDC (all Postgres→Postgres, end-to-end).

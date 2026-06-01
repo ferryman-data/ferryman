@@ -16,6 +16,10 @@ from dataroute.records import Record
 
 _STAGING_META = ("_dr_extracted_at",)
 _STAGING_PREFIX = "_dr_staging_"
+# Curated metadata column propagated into the final table (the extraction timestamp,
+# sourced from staging's _dr_extracted_at). Exposed to downstream consumers, so it does
+# NOT use the _dr_ prefix — which is why a source column of this name is rejected.
+_CURATED_TS = "_extracted_at"
 
 _BUILTIN_BASE = {
     "smallint", "integer", "bigint", "numeric", "decimal", "real", "double precision",
@@ -232,6 +236,11 @@ class PostgresDestination(BaseDestination):
         current_schema: SourceSchema,
         primary_key_columns: list[str],
     ) -> None:
+        if _CURATED_TS in current_schema.columns:
+            raise PipelineConfigError(
+                f"source has a column named {_CURATED_TS}, which collides with the curated "
+                f"extraction-timestamp column DataRoute writes to the final table"
+            )
         final_schema, final_table = self._split_stream(stream)
         final_ident = sql.Identifier(final_schema, final_table)
         # Staging stays fully nullable — CDC DELETE rows stage PK-only with the rest NULL.
@@ -255,7 +264,9 @@ class PostgresDestination(BaseDestination):
 
             existing = self._final_columns(cur, final_schema, final_table)
             if not existing:
-                final_defs = self._business_defs(current_schema, current_schema.not_null)
+                final_defs = self._business_defs(current_schema, current_schema.not_null) + [
+                    sql.SQL("{} timestamptz").format(sql.Identifier(_CURATED_TS)),
+                ]
                 pk_clause = (
                     sql.SQL(", PRIMARY KEY ({})").format(pk_idents)
                     if primary_key_columns
@@ -274,6 +285,15 @@ class PostgresDestination(BaseDestination):
 
     def _reconcile_final(self, cur, schema, table, source_schema, existing, pk_cols):
         final_ident = sql.Identifier(schema, table)
+
+        # Curated extraction-timestamp column — add to a pre-existing table if absent
+        # (nullable; historical rows have no value).
+        if _CURATED_TS not in existing:
+            cur.execute(
+                sql.SQL("ALTER TABLE {} ADD COLUMN {} timestamptz").format(
+                    final_ident, sql.Identifier(_CURATED_TS)
+                )
+            )
 
         # Reconcile columns first, so a PK column the existing table lacks is added
         # before the unique index below references it.
@@ -442,23 +462,31 @@ class PostgresDestination(BaseDestination):
             if write_mode == WriteMode.REPLACE:
                 cur.execute(sql.SQL("TRUNCATE {}").format(final_ident))
 
+            ts_col = sql.Identifier(_CURATED_TS)
+            insert_cols = sql.SQL("{}, {}").format(col_list, ts_col)
+            select_inner = sql.SQL("{}, _dr_extracted_at AS {}").format(col_list, ts_col)
+
             conflict = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
             update_cols = [c for c in data_cols if c not in pk]
-            if write_mode == WriteMode.MERGE and update_cols:
-                set_clause = sql.SQL(", ").join(
+            if write_mode == WriteMode.MERGE:
+                # MERGE always refreshes _extracted_at (data freshness), even for an
+                # all-PK table where there are no business columns to update.
+                set_parts = [
                     sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols
-                )
-                action = sql.SQL("DO UPDATE SET {}").format(set_clause)
+                ]
+                set_parts.append(sql.SQL("{0} = EXCLUDED.{0}").format(ts_col))
+                action = sql.SQL("DO UPDATE SET {}").format(sql.SQL(", ").join(set_parts))
             else:
-                # APPEND / REPLACE (and MERGE of an all-PK table) dedup on the PK so a
-                # reprocessed event or a reset watermark never produces a duplicate row.
+                # APPEND / REPLACE dedup on the PK so a reprocessed event or a reset
+                # watermark never produces a duplicate row; the first write's
+                # _extracted_at is kept.
                 action = sql.SQL("DO NOTHING")
-            latest = self._latest_per_key(staging_ident, col_list, pk)
+            latest = self._latest_per_key(staging_ident, select_inner, pk)
             cur.execute(
                 sql.SQL(
                     "INSERT INTO {final} ({cols}) SELECT {cols} FROM ({latest}) s "
                     "ON CONFLICT ({conflict}) {action}"
-                ).format(final=final_ident, cols=col_list, latest=latest,
+                ).format(final=final_ident, cols=insert_cols, latest=latest,
                          conflict=conflict, action=action)
             )
             written = cur.rowcount
@@ -496,6 +524,8 @@ class PostgresDestination(BaseDestination):
             data_cols = self._data_columns(cur, self._schema, staging_table)
             col_list = sql.SQL(", ").join(sql.Identifier(c) for c in data_cols)
 
+            ts_col = sql.Identifier(_CURATED_TS)
+            insert_cols = sql.SQL("{}, {}").format(col_list, ts_col)
             collapse_filter = (
                 None
                 if delete_strategy == DeleteStrategy.HARD_DELETE
@@ -503,7 +533,9 @@ class PostgresDestination(BaseDestination):
             )
             latest = self._latest_per_key(
                 staging_ident,
-                sql.SQL("{cols}, _dr_operation").format(cols=col_list),
+                sql.SQL("{cols}, _dr_extracted_at AS {ts}, _dr_operation").format(
+                    cols=col_list, ts=ts_col
+                ),
                 pk,
                 collapse_filter,
             )
@@ -521,19 +553,18 @@ class PostgresDestination(BaseDestination):
 
             update_cols = [c for c in data_cols if c not in pk]
             conflict = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
-            if update_cols:
-                set_clause = sql.SQL(", ").join(
-                    sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols
-                )
-                conflict_action = sql.SQL("DO UPDATE SET {}").format(set_clause)
-            else:
-                conflict_action = sql.SQL("DO NOTHING")
+            # Always DO UPDATE — at minimum to refresh _extracted_at on a re-applied key.
+            set_parts = [
+                sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols
+            ]
+            set_parts.append(sql.SQL("{0} = EXCLUDED.{0}").format(ts_col))
+            conflict_action = sql.SQL("DO UPDATE SET {}").format(sql.SQL(", ").join(set_parts))
             cur.execute(
                 sql.SQL(
                     "INSERT INTO {final} ({cols}) "
                     "SELECT {cols} FROM ({latest}) l WHERE l._dr_operation IS DISTINCT FROM 'DELETE' "
                     "ON CONFLICT ({conflict}) {action}"
-                ).format(final=final_ident, cols=col_list, latest=latest,
+                ).format(final=final_ident, cols=insert_cols, latest=latest,
                          conflict=conflict, action=conflict_action)
             )
             written = cur.rowcount

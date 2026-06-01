@@ -551,3 +551,102 @@ def test_loosen_not_null_when_source_nullable(pg_config):
     finally:
         dest.close()
     assert _not_null(pg_config, "users", "name") is False
+
+
+def _ts_rec(rid, name, ts, operation=None):
+    return Record(stream="users", data={"id": rid, "name": name}, extracted_at=ts, operation=operation)
+
+
+def test_final_has_curated_extracted_at_column(pg_config):
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    finally:
+        dest.close()
+    assert _col_type(pg_config, "users", "_extracted_at") == "timestamp with time zone"
+
+
+def test_merge_populates_extracted_at(pg_config):
+    ts = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(STAGING, iter([_ts_rec(1, "Alice", ts)]))
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT _extracted_at FROM users WHERE id = 1")[0][0] == ts
+
+
+def test_merge_refreshes_extracted_at_on_upsert(pg_config):
+    ts1 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    ts2 = datetime(2026, 2, 2, tzinfo=timezone.utc)
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(STAGING, iter([_ts_rec(1, "Alice", ts1)]))
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(STAGING, iter([_ts_rec(1, "Alicia", ts2)]))
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT _extracted_at FROM users WHERE id = 1")[0][0] == ts2
+
+
+def test_append_keeps_first_extracted_at(pg_config):
+    ts1 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    ts2 = datetime(2026, 2, 2, tzinfo=timezone.utc)
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(STAGING, iter([_ts_rec(1, "Alice", ts1)]))
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.APPEND, DeleteStrategy.IGNORE)
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(STAGING, iter([_ts_rec(1, "Alicia", ts2)]))
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.APPEND, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT _extracted_at FROM users WHERE id = 1")[0][0] == ts1
+
+
+def test_preexisting_table_gets_extracted_at_column(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)")
+    _exec(pg_config, "INSERT INTO users VALUES (1, 'a')")
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    finally:
+        dest.close()
+    assert _col_type(pg_config, "users", "_extracted_at") == "timestamp with time zone"
+
+
+def test_source_column_named_extracted_at_raises(pg_config):
+    schema = SourceSchema(
+        stream="users", columns={"id": "integer", "_extracted_at": "timestamp with time zone"}
+    )
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="_extracted_at"):
+            dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+
+
+def test_cdc_apply_populates_extracted_at(pg_config):
+    ts = datetime(2026, 3, 3, tzinfo=timezone.utc)
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(STAGING, iter([_ts_rec(1, "Alice", ts, Operation.INSERT)]))
+        dest.apply_changes(STAGING, "users", PK, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT _extracted_at FROM users WHERE id = 1")[0][0] == ts
