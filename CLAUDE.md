@@ -147,6 +147,20 @@
 cd engine && uv run pytest tests/ -q
 cd engine && uv run pytest tests/ -v --tb=short   # verbose
 
+# azuresql integration tests need pyodbc + the ODBC driver, which aren't on the dev Mac
+# (they pytest.skip there). Run them inside the driver-equipped worker image, with the
+# Docker socket mounted so testcontainers can spawn SQL Server as a sibling. Verified
+# passing against mcr.microsoft.com/mssql/server:2022-latest (45 passed).
+cd engine && docker build -f Dockerfile.worker -t dataroute-worker:dev .
+docker run --rm \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v "$PWD/engine":/app -w /app \
+  -e UV_PROJECT_ENVIRONMENT=/opt/venv \
+  -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal \
+  -e TESTCONTAINERS_RYUK_DISABLED=true \
+  dataroute-worker:dev \
+  uv run --extra azuresql pytest tests/connectors/test_azure_sql.py -v
+
 # install dependencies
 cd engine && uv sync
 

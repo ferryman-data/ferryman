@@ -269,8 +269,14 @@ imported **lazily** in `connect()` so registry autodiscovery works on hosts with
 native driver. Tests: pure-logic units (type mapping incl. case-insensitivity/`max`→text,
 connection-string builder with defaults, bracket-escaping extract-query builder) run
 everywhere; real-SQL-Server integration tests (`mssql_config` testcontainer fixture)
-`pytest.skip` without pyodbc+Docker — they run in the worker image / CI, **not** verified
-in the macOS dev env.
+`pytest.skip` on a host without pyodbc+Docker. **Verified against a real
+`mcr.microsoft.com/mssql/server:2022-latest` container** by running pytest inside the
+driver-equipped worker image (Docker socket mounted so testcontainers spawns SQL Server
+as a sibling, reached via `host.docker.internal`): **45 passed** — confirming the type
+mapping against live `INFORMATION_SCHEMA`, full/incremental `extract`, and `has_unique_key`.
+The repeatable command is in CLAUDE.md (Commands). Also verified the worker image builds
+on arm64 with msodbcsql18 + unixODBC and `pyodbc.drivers()` lists "ODBC Driver 18 for SQL
+Server".
 
 ## Deferred / known gaps
 
