@@ -454,3 +454,100 @@ def test_copy_distinguishes_empty_string_from_null(pg_config):
         dest.close()
     rows = _rows(pg_config, f"SELECT id, name FROM {STAGING} ORDER BY id")
     assert rows == [(1, ""), (2, None)]
+
+
+def _not_null(config, table, col):
+    return _rows(
+        config,
+        "SELECT a.attnotnull FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
+        f"WHERE c.relname = '{table}' AND a.attname = '{col}'",
+    )[0][0]
+
+
+def test_create_mirrors_not_null(pg_config):
+    schema = SourceSchema(
+        stream="users", columns={"id": "integer", "name": "text", "bio": "text"},
+        not_null={"id", "name"},
+    )
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, ["id"])
+    finally:
+        dest.close()
+    assert _not_null(pg_config, "users", "name") is True
+    assert _not_null(pg_config, "users", "bio") is False
+
+
+def test_staging_is_nullable_even_when_source_not_null(pg_config):
+    # staging must allow NULL (CDC DELETE rows stage PK-only, other columns NULL)
+    schema = SourceSchema(
+        stream="users", columns={"id": "integer", "name": "text"}, not_null={"id", "name"},
+    )
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, ["id"])
+    finally:
+        dest.close()
+    assert _not_null(pg_config, STAGING, "name") is False
+
+
+def test_added_column_is_nullable_despite_source_not_null(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)")
+    _exec(pg_config, "INSERT INTO users VALUES (1, 'a')")  # populated
+    schema = SourceSchema(
+        stream="users", columns={"id": "integer", "name": "text", "email": "text"},
+        not_null={"id", "name", "email"},
+    )
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, ["id"])  # must not raise
+    finally:
+        dest.close()
+    assert _not_null(pg_config, "users", "email") is False
+
+
+def test_tighten_not_null_when_final_clean(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)")  # name nullable
+    _exec(pg_config, "INSERT INTO users VALUES (1, 'a')")  # no NULLs in name
+    schema = SourceSchema(
+        stream="users", columns={"id": "integer", "name": "text"}, not_null={"id", "name"},
+    )
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, ["id"])
+    finally:
+        dest.close()
+    assert _not_null(pg_config, "users", "name") is True
+
+
+def test_tighten_not_null_with_existing_nulls_raises(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)")
+    _exec(pg_config, "INSERT INTO users VALUES (1, NULL)")  # existing NULL
+    schema = SourceSchema(
+        stream="users", columns={"id": "integer", "name": "text"}, not_null={"id", "name"},
+    )
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="NOT NULL"):
+            dest.prepare_staging_table(STAGING, "users", schema, ["id"])
+    finally:
+        dest.close()
+
+
+def test_loosen_not_null_when_source_nullable(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text NOT NULL)")
+    schema = SourceSchema(
+        stream="users", columns={"id": "integer", "name": "text"}, not_null={"id"},  # name loosened
+    )
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, ["id"])
+    finally:
+        dest.close()
+    assert _not_null(pg_config, "users", "name") is False

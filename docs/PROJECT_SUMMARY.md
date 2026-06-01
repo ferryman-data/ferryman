@@ -134,6 +134,26 @@ superset, no-key, partial index ignored, expression index ignored, view → None
 → None), and executor integration (not-unique and absent-column both → CONFIG_ERROR
 before staging).
 
+## 15. NOT-NULL mirroring + discover type-fidelity fix (this commit)
+Found drift while implementing: `discover` used `information_schema.columns.data_type`,
+which returns coarse types — `character varying` (no length), `numeric` (no precision),
+and **`ARRAY`** for any array column (so array columns were created as `text` in
+staging/final). CLAUDE.md claimed `format_type` "preserved length/precision/arrays"; it
+didn't, and nothing exercised the path (COPY round-trip tests hand-fed the schema). Fixed
+`discover` to a single `pg_attribute` query returning `format_type` + `attnotnull`, so
+`varchar(10)`/`numeric(10,2)`/`integer[]` are preserved and both sides now compare
+`format_type` like-for-like. `SourceSchema` gained `not_null: set[str]` (kept `columns`
+shape, so the ~20 tests building `SourceSchema(columns=…)` still work).
+
+NOT-NULL mirroring (final table only — staging stays nullable for CDC DELETE PK-only
+rows): create emits `NOT NULL` for source-not-null columns; on reconcile, added columns
+stay nullable (existing rows have no value), a tightened column gets `SET NOT NULL` after
+a `WHERE col IS NULL LIMIT 1` pre-check (existing NULLs → `CONFIG_ERROR`), a loosened
+column gets `DROP NOT NULL`; PK columns skipped. Defaults and CHECK deliberately not
+mirrored (useless/misleading in a sink). Tests: real-PG discover fidelity + not_null
+capture; create-mirrors, staging-stays-nullable, added-column-nullable, tighten-clean,
+tighten-with-NULLs-raises, loosen.
+
 ## Current capabilities
 
 - **Strategies:** FULL_LOAD, INCREMENTAL, CDC (all Postgres→Postgres, end-to-end).

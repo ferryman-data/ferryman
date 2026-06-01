@@ -72,13 +72,19 @@ class PostgresSource(BaseSource):
         schema_name, table = self._split_stream(stream)
         with self._conn.cursor() as cur:
             cur.execute(
-                "SELECT column_name, data_type FROM information_schema.columns "
-                "WHERE table_schema = %s AND table_name = %s "
-                "ORDER BY ordinal_position",
+                "SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull "
+                "FROM pg_attribute a "
+                "JOIN pg_class c ON c.oid = a.attrelid "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = %s AND c.relname = %s "
+                "AND a.attnum > 0 AND NOT a.attisdropped "
+                "ORDER BY a.attnum",
                 (schema_name, table),
             )
-            columns = {name: dtype for name, dtype in cur.fetchall()}
-        return SourceSchema(stream=stream, columns=columns)
+            rows = cur.fetchall()
+        columns = {name: dtype for name, dtype, _ in rows}
+        not_null = {name for name, _, notnull in rows if notnull}
+        return SourceSchema(stream=stream, columns=columns, not_null=not_null)
 
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
         if state and "slot" in state:

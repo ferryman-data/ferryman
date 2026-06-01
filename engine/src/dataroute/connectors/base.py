@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Iterator
 
 from dataroute.enums import DeleteStrategy, WriteMode
@@ -9,7 +9,8 @@ from dataroute.records import Record
 @dataclass
 class SourceSchema:
     stream: str
-    columns: dict[str, str]  # column_name -> type string
+    columns: dict[str, str]  # column_name -> full DDL type (format_type)
+    not_null: set[str] = field(default_factory=set)  # columns the source marks NOT NULL
 
 
 @dataclass

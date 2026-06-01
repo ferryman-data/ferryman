@@ -179,11 +179,25 @@ class PostgresDestination(BaseDestination):
     def _staging_ident(self, staging_table: str):
         return sql.Identifier(self._schema, staging_table)
 
-    def _business_defs(self, schema: SourceSchema):
-        return [
-            sql.SQL("{} {}").format(sql.Identifier(name), sql.SQL(_ddl_type(dtype)))
-            for name, dtype in schema.columns.items()
-        ]
+    def _business_defs(self, schema: SourceSchema, not_null=frozenset()):
+        defs = []
+        for name, dtype in schema.columns.items():
+            nn = sql.SQL(" NOT NULL") if name in not_null else sql.SQL("")
+            defs.append(
+                sql.SQL("{} {}{}").format(sql.Identifier(name), sql.SQL(_ddl_type(dtype)), nn)
+            )
+        return defs
+
+    def _final_not_null(self, cur, schema: str, table: str) -> set[str]:
+        cur.execute(
+            "SELECT a.attname FROM pg_attribute a "
+            "JOIN pg_class c ON c.oid = a.attrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = %s AND c.relname = %s "
+            "AND a.attnum > 0 AND NOT a.attisdropped AND a.attnotnull",
+            (schema, table),
+        )
+        return {name for (name,) in cur.fetchall()}
 
     def _final_columns(self, cur, schema: str, table: str) -> dict[str, str]:
         cur.execute(
@@ -220,8 +234,9 @@ class PostgresDestination(BaseDestination):
     ) -> None:
         final_schema, final_table = self._split_stream(stream)
         final_ident = sql.Identifier(final_schema, final_table)
-        business_defs = self._business_defs(current_schema)
-        staging_defs = business_defs + [
+        # Staging stays fully nullable — CDC DELETE rows stage PK-only with the rest NULL.
+        # NOT NULL is mirrored only onto the final table.
+        staging_defs = self._business_defs(current_schema) + [
             sql.SQL("_dr_extracted_at timestamptz"),
             sql.SQL("_dr_operation text"),
             sql.SQL("_dr_seq bigint GENERATED ALWAYS AS IDENTITY"),
@@ -240,6 +255,7 @@ class PostgresDestination(BaseDestination):
 
             existing = self._final_columns(cur, final_schema, final_table)
             if not existing:
+                final_defs = self._business_defs(current_schema, current_schema.not_null)
                 pk_clause = (
                     sql.SQL(", PRIMARY KEY ({})").format(pk_idents)
                     if primary_key_columns
@@ -247,7 +263,7 @@ class PostgresDestination(BaseDestination):
                 )
                 cur.execute(
                     sql.SQL("CREATE TABLE {} ({}{})").format(
-                        final_ident, sql.SQL(", ").join(business_defs), pk_clause
+                        final_ident, sql.SQL(", ").join(final_defs), pk_clause
                     )
                 )
             else:
@@ -285,6 +301,38 @@ class PostgresDestination(BaseDestination):
                         f"Incompatible type change for {schema}.{table}.{name}: "
                         f"{existing[name]} -> {target} (not a safe widening)"
                     )
+
+        # Mirror NOT NULL on columns present in both. PK columns are skipped — their
+        # nullability is owned by the key. Added columns stay nullable (existing rows
+        # have no value), so they're excluded via `name in existing`.
+        existing_nn = self._final_not_null(cur, schema, table)
+        for name in source_schema.columns:
+            if name in pk_cols or name not in existing:
+                continue
+            src_nn = name in source_schema.not_null
+            dst_nn = name in existing_nn
+            if src_nn and not dst_nn:
+                cur.execute(
+                    sql.SQL("SELECT 1 FROM {} WHERE {} IS NULL LIMIT 1").format(
+                        final_ident, sql.Identifier(name)
+                    )
+                )
+                if cur.fetchone() is not None:
+                    raise PipelineConfigError(
+                        f"Cannot set {schema}.{table}.{name} NOT NULL to match source: "
+                        f"the final table already contains NULLs (manual intervention required)"
+                    )
+                cur.execute(
+                    sql.SQL("ALTER TABLE {} ALTER COLUMN {} SET NOT NULL").format(
+                        final_ident, sql.Identifier(name)
+                    )
+                )
+            elif dst_nn and not src_nn:
+                cur.execute(
+                    sql.SQL("ALTER TABLE {} ALTER COLUMN {} DROP NOT NULL").format(
+                        final_ident, sql.Identifier(name)
+                    )
+                )
 
         if pk_cols and not self._has_unique_on(cur, schema, table, pk_cols):
             try:

@@ -160,3 +160,30 @@ def test_has_unique_key_view_returns_none(pg_config):
 
 def test_has_unique_key_missing_relation_returns_none(pg_config):
     assert _has_uk(pg_config, "does_not_exist", ["id"]) is None
+
+
+def test_discover_preserves_type_fidelity(pg_config):
+    _exec(pg_config, "CREATE TABLE t (id int PRIMARY KEY, name varchar(10), "
+                     "price numeric(10,2), tags int[])")
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        cols = src.discover("t").columns
+    finally:
+        src.close()
+    assert cols["name"] == "character varying(10)"
+    assert cols["price"] == "numeric(10,2)"
+    assert cols["tags"] == "integer[]"
+
+
+def test_discover_captures_not_null(pg_config):
+    _exec(pg_config, "CREATE TABLE t (id int PRIMARY KEY, name text NOT NULL, bio text)")
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        schema = src.discover("t")
+    finally:
+        src.close()
+    assert "id" in schema.not_null     # PK is implicitly NOT NULL
+    assert "name" in schema.not_null
+    assert "bio" not in schema.not_null
