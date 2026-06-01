@@ -1,7 +1,9 @@
 import os
 import re
+import uuid
 from typing import Protocol
 
+from dataroute.db.models.secret import Secret
 from dataroute.errors import PipelineConfigError
 
 _KV_PREFIX = "kv:"
@@ -25,6 +27,28 @@ class EnvSecretResolver:
             raise PipelineConfigError(
                 f"Secret reference '{_KV_PREFIX}{key}' is unresolved: env var {var} is not set"
             )
+
+
+class DbSecretResolver:
+    # Resolves kv:<secret-id-hex> against the encrypted `secrets` table. `fernet` is a
+    # cryptography.fernet.Fernet built from the deployment's secret key.
+    def __init__(self, session, fernet) -> None:
+        self._session = session
+        self._fernet = fernet
+
+    def resolve(self, key: str) -> str:
+        try:
+            secret_id = uuid.UUID(key)
+        except ValueError:
+            raise PipelineConfigError(
+                f"Secret reference '{_KV_PREFIX}{key}' is not a valid secret id"
+            )
+        secret = self._session.get(Secret, secret_id)
+        if secret is None:
+            raise PipelineConfigError(
+                f"Secret reference '{_KV_PREFIX}{key}' is unresolved: no secret with that id"
+            )
+        return self._fernet.decrypt(secret.ciphertext).decode()
 
 
 def resolve_config(config: dict, resolver: SecretResolver) -> dict:

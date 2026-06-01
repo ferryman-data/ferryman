@@ -46,3 +46,45 @@ def test_missing_secret_raises(monkeypatch):
     monkeypatch.delenv("DATAROUTE_SECRET_MISSING", raising=False)
     with pytest.raises(PipelineConfigError, match="DATAROUTE_SECRET_MISSING"):
         resolve_config({"p": "kv:missing"}, EnvSecretResolver())
+
+
+# --- DbSecretResolver (encrypted secrets table) ---
+
+import uuid  # noqa: E402
+
+from cryptography.fernet import Fernet  # noqa: E402
+
+from dataroute.db.models.secret import Secret  # noqa: E402
+from dataroute.secrets import DbSecretResolver  # noqa: E402
+
+
+def _store(session, tenant, fernet, plaintext):
+    secret = Secret(tenant_id=tenant.id, name="cred", ciphertext=fernet.encrypt(plaintext.encode()))
+    session.add(secret)
+    session.commit()
+    return secret
+
+
+def test_db_resolver_resolves(session, tenant):
+    f = Fernet(Fernet.generate_key())
+    secret = _store(session, tenant, f, "s3cret")
+    assert DbSecretResolver(session, f).resolve(secret.id.hex) == "s3cret"
+
+
+def test_db_resolver_via_resolve_config(session, tenant):
+    f = Fernet(Fernet.generate_key())
+    secret = _store(session, tenant, f, "pw")
+    out = resolve_config({"host": "h", "password": f"kv:{secret.id.hex}"}, DbSecretResolver(session, f))
+    assert out == {"host": "h", "password": "pw"}
+
+
+def test_db_resolver_missing_secret_raises(session):
+    f = Fernet(Fernet.generate_key())
+    with pytest.raises(PipelineConfigError, match="unresolved"):
+        DbSecretResolver(session, f).resolve(uuid.uuid4().hex)
+
+
+def test_db_resolver_invalid_key_raises(session):
+    f = Fernet(Fernet.generate_key())
+    with pytest.raises(PipelineConfigError, match="valid secret id"):
+        DbSecretResolver(session, f).resolve("not-a-uuid")

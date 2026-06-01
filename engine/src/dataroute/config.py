@@ -9,5 +9,8 @@ class Settings(BaseSettings):
     worker_poll_interval_seconds: int = 5
     scheduler_interval_seconds: int = 10
     stale_claim_threshold_seconds: int = 600  # 10 minutes
+    # Fernet key for the encrypted `secrets` table (DbSecretResolver). env-var for v1;
+    # swap to KMS later. None until the API/secret store is wired (Phase 2).
+    secret_key: str | None = None
 
     model_config = {"env_prefix": "DATAROUTE_"}
