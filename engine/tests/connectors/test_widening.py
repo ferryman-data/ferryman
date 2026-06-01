@@ -1,3 +1,9 @@
+import itertools
+
+import pytest
+from hypothesis import assume, given
+from hypothesis import strategies as st
+
 from dataroute.connectors.destinations.postgres import _is_widening
 
 
@@ -42,3 +48,52 @@ def test_cross_family_is_not_widening():
     assert not _is_widening("integer", "text")
     assert not _is_widening("timestamp without time zone", "date")
     assert not _is_widening("boolean", "integer")
+
+
+# --- Property tests -------------------------------------------------------
+
+_TYPES = [
+    "smallint", "integer", "bigint",
+    "numeric", "numeric(10,2)", "numeric(12,4)",
+    "real", "double precision",
+    "character varying(10)", "character varying(50)", "character varying", "text",
+    "character(5)", "boolean", "date", "timestamp with time zone",
+    "uuid", "jsonb", "integer[]", "text[]",
+]
+
+
+@pytest.mark.parametrize("a,b", itertools.product(_TYPES, _TYPES))
+def test_widening_is_boolean_and_antisymmetric(a, b):
+    # Always returns a bool, and a strict widening is one-directional: distinct
+    # types can never be a safe widening of each other in both directions.
+    assert isinstance(_is_widening(a, b), bool)
+    if a != b:
+        assert not (_is_widening(a, b) and _is_widening(b, a))
+
+
+@given(n=st.integers(min_value=1, max_value=10_000_000),
+       m=st.integers(min_value=1, max_value=10_000_000))
+def test_varchar_widens_iff_length_grows(n, m):
+    a, b = f"character varying({n})", f"character varying({m})"
+    assert _is_widening(a, b) is (m >= n)
+
+
+@given(cp=st.integers(1, 100), cs=st.integers(0, 100),
+       tp=st.integers(1, 100), ts=st.integers(0, 100))
+def test_numeric_widens_iff_capacity_and_scale_do_not_shrink(cp, cs, tp, ts):
+    assume(cs <= cp and ts <= tp)
+    a, b = f"numeric({cp},{cs})", f"numeric({tp},{ts})"
+    expected = (tp - ts) >= (cp - cs) and ts >= cs
+    assert _is_widening(a, b) is expected
+
+
+@given(lo=st.integers(0, 2), hi=st.integers(0, 2))
+def test_integer_family_widens_up_only_property(lo, hi):
+    ranks = ["smallint", "integer", "bigint"]
+    assert _is_widening(ranks[lo], ranks[hi]) is (hi > lo)
+
+
+@given(t=st.sampled_from(_TYPES), arr=st.sampled_from(["integer[]", "text[]", "numeric(10,2)[]"]))
+def test_array_types_never_widen(t, arr):
+    assert _is_widening(arr, t) is False
+    assert _is_widening(t, arr) is False
