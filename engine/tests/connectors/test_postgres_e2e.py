@@ -291,3 +291,64 @@ def test_array_types_through_discover_end_to_end(pg_config, session, tenant):
     assert doc == {"k": [1, 2]}
     assert bytes(blob) == b"\x00\xff"
     assert rows[1] == (2, None, None, None, None)
+
+
+def test_cdc_bootstrap_backfills_existing_rows_end_to_end(cdc_pg_config, session, tenant):
+    src = psycopg2.connect(**cdc_pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
+        cur.execute("INSERT INTO src.items VALUES (1, 'a'), (2, 'b')")  # pre-existing
+
+    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+                      config={**cdc_pg_config, "schema": "src"})
+    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+                           config={**cdc_pg_config, "schema": "dst"})
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="cdc-bootstrap",
+        source_config_id=sc.id, destination_config_id=dc.id,
+        stream="items", read_strategy=ReadStrategy.CDC,
+        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+
+    registry = ConnectorRegistry()
+    registry.register_source(PostgresSource)
+    registry.register_destination(PostgresDestination)
+    executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
+
+    def _run():
+        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+                          status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc), worker_id="w0")
+        session.add(run)
+        session.commit()
+        session.add(RunClaim(run_id=run.id, worker_id="w0"))
+        session.commit()
+        executor.execute(run.id)
+        session.refresh(run)
+        return run
+
+    def _dst_rows():
+        check = psycopg2.connect(**cdc_pg_config)
+        with check.cursor() as cur:
+            cur.execute("SELECT id, name FROM dst.items ORDER BY id")
+            rows = cur.fetchall()
+        check.close()
+        return rows
+
+    run1 = _run()  # bootstrap: backfills the pre-existing rows
+    assert run1.status == RunStatus.SUCCEEDED, run1.error_message
+    assert _dst_rows() == [(1, "a"), (2, "b")]
+
+    with src.cursor() as cur:
+        cur.execute("INSERT INTO src.items VALUES (3, 'c')")
+    run2 = _run()  # streams the new change only
+    assert run2.status == RunStatus.SUCCEEDED, run2.error_message
+    assert _dst_rows() == [(1, "a"), (2, "b"), (3, "c")]
+    src.close()

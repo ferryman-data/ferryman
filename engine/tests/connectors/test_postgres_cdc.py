@@ -109,7 +109,7 @@ def test_cdc_passes_add_tables_to_wal2json(monkeypatch):
 
     normal = MagicMock()
     ncur = normal.cursor.return_value.__enter__.return_value
-    ncur.fetchone.side_effect = [("0/16B3748",), (1,)]  # current_wal_lsn, slot exists
+    ncur.fetchone.side_effect = [(1,), ("0/16B3748",)]  # slot exists, then current_wal_lsn
     src._conn = normal
 
     repl = MagicMock()
@@ -118,7 +118,8 @@ def test_cdc_passes_add_tables_to_wal2json(monkeypatch):
     monkeypatch.setattr(pgmod.psycopg2, "connect", lambda **kw: repl)
     monkeypatch.setattr(pgmod.select, "select", lambda *a, **k: ([], [], []))
 
-    list(src.extract("orders", {"slot": "dr_slot_x", "lsn": None}))
+    # prior lsn set => streaming path only (no bootstrap snapshot, which needs a real cursor)
+    list(src.extract("orders", {"slot": "dr_slot_x", "lsn": 12345}))
 
     _, kwargs = rcur.start_replication.call_args
     assert kwargs["options"]["add-tables"] == "public.orders"
@@ -163,3 +164,22 @@ def test_cleanup_stale_slots_drops_only_unknown(cdc_pg_config):
         src.close()
     assert dropped == 1
     assert _slot_names(cdc_pg_config) == ["dr_slot_keepme"]
+
+
+def test_cdc_bootstrap_snapshots_preexisting_rows(cdc_pg_config):
+    _exec(
+        cdc_pg_config,
+        "CREATE TABLE public.users (id int PRIMARY KEY, name text)",
+        "INSERT INTO public.users VALUES (1, 'Alice'), (2, 'Bob')",
+    )
+    # First run (no prior lsn) bootstraps: snapshots pre-existing rows as INSERTs.
+    recs1, cp1 = _drain(cdc_pg_config, {"slot": SLOT})
+    assert sorted((r.data["id"], r.operation) for r in recs1) == [
+        (1, Operation.INSERT), (2, Operation.INSERT)
+    ]
+    assert cp1["lsn"] is not None
+
+    # Subsequent run (prior lsn) streams only the new change, no re-snapshot.
+    _exec(cdc_pg_config, "INSERT INTO public.users VALUES (3, 'Carol')")
+    recs2, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp1["lsn"]})
+    assert [(r.data["id"], r.operation) for r in recs2] == [(3, Operation.INSERT)]

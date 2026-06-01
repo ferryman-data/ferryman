@@ -92,20 +92,8 @@ class PostgresSource(BaseSource):
         else:
             yield from self._extract_query(stream, state)
 
-    def _extract_query(self, stream: str, state: dict | None) -> Iterator[Record]:
-        schema_name, table = self._split_stream(stream)
-        query = sql.SQL("SELECT * FROM {}.{}").format(
-            sql.Identifier(schema_name), sql.Identifier(table)
-        )
-        params: list = []
-        if state and state.get("cursor_value") is not None:
-            operator = sql.SQL(">=") if state.get("inclusive") else sql.SQL(">")
-            query = query + sql.SQL(" WHERE {} {} %s").format(
-                sql.Identifier(state["cursor_column"]), operator
-            )
-            params.append(state["cursor_value"])
-
-        cur = self._conn.cursor(name="dr_extract")
+    def _yield_rows(self, stream, query, params, operation, cursor_name) -> Iterator[Record]:
+        cur = self._conn.cursor(name=cursor_name)
         cur.itersize = _EXTRACT_ITERSIZE
         try:
             cur.execute(query, params or None)
@@ -118,9 +106,32 @@ class PostgresSource(BaseSource):
                     stream=stream,
                     data=dict(zip(col_names, row)),
                     extracted_at=datetime.now(timezone.utc),
+                    operation=operation,
                 )
         finally:
             cur.close()
+
+    def _extract_query(self, stream: str, state: dict | None) -> Iterator[Record]:
+        schema_name, table = self._split_stream(stream)
+        query = sql.SQL("SELECT * FROM {}.{}").format(
+            sql.Identifier(schema_name), sql.Identifier(table)
+        )
+        params: list = []
+        if state and state.get("cursor_value") is not None:
+            operator = sql.SQL(">=") if state.get("inclusive") else sql.SQL(">")
+            query = query + sql.SQL(" WHERE {} {} %s").format(
+                sql.Identifier(state["cursor_column"]), operator
+            )
+            params.append(state["cursor_value"])
+        yield from self._yield_rows(stream, query, params, None, "dr_extract")
+
+    def _snapshot(self, stream: str) -> Iterator[Record]:
+        schema_name, table = self._split_stream(stream)
+        query = sql.SQL("SELECT * FROM {}.{}").format(
+            sql.Identifier(schema_name), sql.Identifier(table)
+        )
+        # Tagged INSERT so apply_changes upserts the pre-existing rows on the PK.
+        yield from self._yield_rows(stream, query, [], Operation.INSERT, "dr_cdc_snapshot")
 
     def _extract_cdc(self, stream: str, state: dict) -> Iterator[Record]:
         schema_name, table = self._split_stream(stream)
@@ -128,8 +139,6 @@ class PostgresSource(BaseSource):
         prior_lsn = state.get("lsn")
 
         with self._conn.cursor() as cur:
-            cur.execute("SELECT pg_current_wal_lsn()")
-            upto = _lsn_to_int(cur.fetchone()[0])
             cur.execute(
                 "SELECT 1 FROM pg_replication_slots WHERE slot_name = %s", (slot,)
             )
@@ -145,6 +154,17 @@ class PostgresSource(BaseSource):
                 rcur.create_replication_slot(
                     slot, slot_type=REPLICATION_LOGICAL, output_plugin="wal2json"
                 )
+            # Bootstrap: no prior checkpoint => snapshot the pre-existing rows (op=INSERT)
+            # before streaming. Taken after slot creation, so as-of >= the slot's
+            # consistent point; the [consistent_point, snapshot] overlap with the stream
+            # is replayed but idempotent on the PK. Keyed off prior_lsn (not slot
+            # existence), so a bootstrap that failed before applying re-snapshots on retry.
+            if prior_lsn is None:
+                yield from self._snapshot(stream)
+            with self._conn.cursor() as cur:
+                cur.execute("SELECT pg_current_wal_lsn()")
+                upto = _lsn_to_int(cur.fetchone()[0])
+            self._conn.rollback()
             # Server-side table filter: wal2json only decodes the configured table,
             # not every table's WAL. _parse_change still filters as a correctness backstop.
             rcur.start_replication(

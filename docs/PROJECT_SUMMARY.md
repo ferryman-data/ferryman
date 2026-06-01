@@ -239,11 +239,27 @@ bounded at `batch_size`, so the memory win is marginal.)
 - **Testing:** control-plane logic on SQLite; connectors/migrations/CDC on real Postgres
   via testcontainers (Docker required — they skip without it).
 
+## 22. CDC initial-snapshot bootstrap (this commit)
+A new CDC pipeline captured only changes after slot creation — pre-existing rows were
+never backfilled (you had to seed with a separate FULL_LOAD run, with a consistency gap).
+Now the first CDC run (detected by `state["lsn"] is None`) snapshots the pre-existing rows
+(`SELECT *`, tagged `operation=INSERT`) before streaming, via a refactored shared
+`_yield_rows` helper (used by both `_extract_query` and the new `_snapshot`). The snapshot
+is taken after slot creation (as-of ≥ the slot's consistent point) and streaming replays
+from the consistent point; the overlap is applied twice but is idempotent on the PK
+(DataRoute's core guarantee), so no exported-snapshot/`SET TRANSACTION SNAPSHOT` plumbing
+is needed. Keyed off `lsn is None` (not slot existence) so a bootstrap that fails before
+applying re-snapshots on retry. The executor is unchanged — snapshot rows stage first
+(lower `_dr_seq`), streamed changes win the collapse, one `apply_changes`. Tests:
+source-level (pre-existing rows snapshotted as INSERTs on run 1, only the new change on
+run 2) and a real-PG e2e (run 1 backfills pre-existing rows into the destination, run 2
+streams a new change). Removes the "seed with FULL_LOAD" requirement.
+
 ## Deferred / known gaps
 
-- CDC initial-snapshot bootstrap (backfill pre-existing rows).
 - CDC + APPEND immutable event-log output.
-- CDC initial-snapshot bootstrap; `pgoutput` as an alternative to wal2json.
+- `pgoutput` as an alternative to wal2json.
+- CDC bootstrap re-snapshots on every failed retry (no partial-snapshot resume).
 - Multi-column incremental cursors.
 - Remote secret backends (Vault, cloud KV).
 - `Pipeline.active_run_id` is never set (documented v1 gap; single-scheduler-safe).
