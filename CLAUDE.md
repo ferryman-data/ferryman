@@ -180,6 +180,13 @@ cd engine && DATAROUTE_DB_URL=postgresql://... uv run alembic upgrade head
 # docker build
 cd engine && docker build -f Dockerfile.worker -t dataroute-worker:dev .
 cd engine && docker build -f Dockerfile.scheduler -t dataroute-scheduler:dev .
+cd engine && docker build -f Dockerfile.api -t dataroute-api:dev .   # FastAPI + ODBC drivers; serves :8000
+
+# run the API locally (needs a DB; set the env)
+docker run -p 8000:8000 \
+  -e DATAROUTE_DB_URL=postgresql://... \
+  -e DATAROUTE_API_SESSION_SECRET=... -e DATAROUTE_SECRET_KEY=<fernet-key> \
+  dataroute-api:dev
 ```
 
 ---
@@ -208,8 +215,8 @@ login routes slot in without touching the rest). Secrets = **encrypted DB table*
   `schema` + secret-store write path) ✅ · 2e pipelines (CRUD + `/pipelines/validate`) +
   worker `DbSecretResolver` wiring ✅ · 2f runs (`GET /runs`, `/pipelines/{id}/runs`,
   `/runs/{id}`; tenant-scoped, filter by pipeline/status, queued_at desc) ✅.
-- **Phase 3 — React SPA:** not started. Also pending: `Dockerfile.api` (FastAPI + uvicorn +
-  connector drivers) and a `dataroute-api` deploy; connection edit (PATCH) was deferred.
+- **Phase 3 — React SPA:** not started. (`Dockerfile.api` exists — FastAPI + uvicorn + ODBC
+  drivers, serves `:8000`, build verified on arm64. Connection edit (PATCH) still deferred.)
 
 **API conventions:**
 - Package `dataroute.api`: `app.py` `create_app(engine=None, session_secret=None)` (pass an
