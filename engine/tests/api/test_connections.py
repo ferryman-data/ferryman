@@ -1,0 +1,74 @@
+import uuid
+
+from cryptography.fernet import Fernet
+from sqlalchemy.orm import Session
+
+from dataroute.secrets import DbSecretResolver
+
+_PG = {
+    "name": "prod-pg",
+    "role": "source",
+    "connector": "postgres",
+    "config": {"host": "h", "dbname": "d", "user": "u", "password": "s3cret"},
+}
+
+
+def _login(client, user):
+    client.post("/auth/login", json={"email": user.email, "password": user.password})
+
+
+def test_connections_require_auth(client):
+    assert client.get("/connections").status_code == 401
+    assert client.post("/connections", json=_PG).status_code == 401
+
+
+def test_create_connection_encrypts_secret(client, user):
+    _login(client, user)
+    r = client.post("/connections", json=_PG)
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["role"] == "source"
+    assert body["connector"] == "postgres"
+    # the x-secret field is replaced with a kv: ref; no plaintext anywhere in the response
+    assert body["config"]["password"].startswith("kv:")
+    assert "s3cret" not in r.text
+    # non-secret fields untouched
+    assert body["config"]["host"] == "h"
+
+
+def test_created_secret_decrypts_via_db_resolver(client, user, api_engine, fernet_key):
+    _login(client, user)
+    body = client.post("/connections", json=_PG).json()
+    kv_ref = body["config"]["password"][len("kv:"):]
+    with Session(api_engine) as s:
+        assert DbSecretResolver(s, Fernet(fernet_key.encode())).resolve(kv_ref) == "s3cret"
+
+
+def test_list_and_get_connection(client, user):
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    listed = client.get("/connections").json()
+    assert any(c["id"] == created["id"] for c in listed)
+    one = client.get(f"/connections/{created['id']}")
+    assert one.status_code == 200
+    assert one.json()["name"] == "prod-pg"
+
+
+def test_create_connection_invalid_config_rejected(client, user):
+    _login(client, user)
+    bad = {**_PG, "config": {"host": "h"}}  # missing required dbname/user
+    r = client.post("/connections", json=bad)
+    assert r.status_code == 400
+    assert "invalid" in r.text.lower()
+
+
+def test_delete_connection(client, user):
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    assert client.delete(f"/connections/{created['id']}").status_code == 204
+    assert client.get(f"/connections/{created['id']}").status_code == 404
+
+
+def test_get_missing_connection_404(client, user):
+    _login(client, user)
+    assert client.get(f"/connections/{uuid.uuid4()}").status_code == 404

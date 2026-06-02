@@ -47,5 +47,14 @@ def user(api_engine, tenant):
 
 
 @pytest.fixture
-def client(api_engine):
-    return TestClient(create_app(engine=api_engine, session_secret="test-secret"))
+def fernet_key():
+    from cryptography.fernet import Fernet
+
+    return Fernet.generate_key().decode()
+
+
+@pytest.fixture
+def client(api_engine, fernet_key):
+    return TestClient(
+        create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key)
+    )
