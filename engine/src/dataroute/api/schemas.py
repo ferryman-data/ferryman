@@ -70,3 +70,20 @@ class PipelineOut(BaseModel):
     schedule_type: str
     schedule_config: dict | None
     status: str
+
+
+class RunOut(BaseModel):
+    id: str
+    pipeline_id: str
+    status: str
+    attempt: int
+    worker_id: str | None
+    queued_at: str | None
+    started_at: str | None
+    staged_at: str | None
+    completed_at: str | None
+    records_extracted: int
+    records_written: int
+    records_skipped: int
+    error_message: str | None
+    checkpoint_data: dict | None

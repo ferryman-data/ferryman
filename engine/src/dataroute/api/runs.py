@@ -1,0 +1,60 @@
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from dataroute.db.models.pipeline import Pipeline
+from dataroute.db.models.pipeline_run import PipelineRun
+from dataroute.enums import RunStatus
+
+_DEFAULT_LIMIT = 50
+_MAX_LIMIT = 200
+
+
+def _iso(dt):
+    return dt.isoformat() if dt is not None else None
+
+
+def _serialize(r) -> dict:
+    return {
+        "id": str(r.id),
+        "pipeline_id": str(r.pipeline_id),
+        "status": r.status.value,
+        "attempt": r.attempt,
+        "worker_id": r.worker_id,
+        "queued_at": _iso(r.queued_at),
+        "started_at": _iso(r.started_at),
+        "staged_at": _iso(r.staged_at),
+        "completed_at": _iso(r.completed_at),
+        "records_extracted": r.records_extracted,
+        "records_written": r.records_written,
+        "records_skipped": r.records_skipped,
+        "error_message": r.error_message,
+        "checkpoint_data": r.checkpoint_data,
+    }
+
+
+def list_runs(session, tenant_id, pipeline_id=None, status=None, limit=_DEFAULT_LIMIT) -> list[dict]:
+    limit = max(1, min(limit, _MAX_LIMIT))
+    stmt = select(PipelineRun).where(PipelineRun.tenant_id == tenant_id)
+    if pipeline_id is not None:
+        stmt = stmt.where(PipelineRun.pipeline_id == pipeline_id)
+    if status is not None:
+        try:
+            stmt = stmt.where(PipelineRun.status == RunStatus(status))
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid status: {status}")
+    stmt = stmt.order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc()).limit(limit)
+    return [_serialize(r) for r in session.scalars(stmt)]
+
+
+def list_pipeline_runs(session, tenant_id, pipeline_id, limit=_DEFAULT_LIMIT) -> list[dict]:
+    pipeline = session.get(Pipeline, pipeline_id)
+    if pipeline is None or pipeline.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Pipeline not found")
+    return list_runs(session, tenant_id, pipeline_id=pipeline_id, limit=limit)
+
+
+def get_run(session, tenant_id, run_id) -> dict:
+    run = session.get(PipelineRun, run_id)
+    if run is None or run.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return _serialize(run)

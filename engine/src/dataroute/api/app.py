@@ -7,6 +7,7 @@ from dataroute.api.routes.auth import router as auth_router
 from dataroute.api.routes.catalog import router as catalog_router
 from dataroute.api.routes.connections import router as connections_router
 from dataroute.api.routes.pipelines import router as pipelines_router
+from dataroute.api.routes.runs import router as runs_router
 from dataroute.config import Settings
 from dataroute.db.session import build_engine, build_session_factory
 
@@ -31,6 +32,7 @@ def create_app(
     app.include_router(catalog_router)
     app.include_router(connections_router)
     app.include_router(pipelines_router)
+    app.include_router(runs_router)
 
     @app.get("/health")
     def health() -> dict:

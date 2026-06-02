@@ -202,12 +202,14 @@ login routes slot in without touching the rest). Secrets = **encrypted DB table*
 **Phase plan & status** (build in small TDD-committed slices):
 - **Phase 1 — engine additions: DONE.** `BaseSource.list_streams()` (Postgres + Azure SQL);
   `secrets` table + `DbSecretResolver` (migration `0003`).
-- **Phase 2 — FastAPI service (`dataroute.api`):** 2a skeleton+`/health` ✅ · 2b auth
+- **Phase 2 — FastAPI service (`dataroute.api`): DONE.** 2a skeleton+`/health` ✅ · 2b auth
   (`users` table `0004`, argon2, sessions, `/auth/login|logout`, `/me`) ✅ · 2c catalog
-  (`/catalog/connectors`, `/catalog/options`) ✅ · **2d connections (CRUD + `test`/`streams`/
-  `schema` + secret-store write path) — NEXT** · 2e pipelines (CRUD + `/pipelines/validate`
-  reusing `validate_capabilities`) · 2f runs (list/detail).
-- **Phase 3 — React SPA:** not started.
+  (`/catalog/connectors`, `/catalog/options`) ✅ · 2d connections (CRUD + `test`/`streams`/
+  `schema` + secret-store write path) ✅ · 2e pipelines (CRUD + `/pipelines/validate`) +
+  worker `DbSecretResolver` wiring ✅ · 2f runs (`GET /runs`, `/pipelines/{id}/runs`,
+  `/runs/{id}`; tenant-scoped, filter by pipeline/status, queued_at desc) ✅.
+- **Phase 3 — React SPA:** not started. Also pending: `Dockerfile.api` (FastAPI + uvicorn +
+  connector drivers) and a `dataroute-api` deploy; connection edit (PATCH) was deferred.
 
 **API conventions:**
 - Package `dataroute.api`: `app.py` `create_app(engine=None, session_secret=None)` (pass an
