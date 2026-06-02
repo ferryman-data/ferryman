@@ -37,6 +37,65 @@ export interface TestResult {
   error: string | null
 }
 
+export interface EnumOption {
+  value: string
+  description: string
+}
+
+export interface MatrixConstraints {
+  read_strategy_forces_write_mode: Record<string, string>
+  write_mode_requires_read_strategy: Record<string, string[]>
+  delete_strategy_requires_read_strategy: Record<string, string[]>
+  primary_key_required: boolean
+}
+
+export interface CatalogOptions {
+  read_strategies: EnumOption[]
+  write_modes: EnumOption[]
+  delete_strategies: EnumOption[]
+  schedule_types: EnumOption[]
+  constraints: MatrixConstraints
+}
+
+export interface StreamSchema {
+  stream: string
+  columns: Record<string, string>
+  not_null: string[]
+}
+
+export interface Pipeline {
+  id: string
+  name: string
+  source_connection_id: string
+  destination_connection_id: string
+  stream: string
+  read_strategy: string
+  write_mode: string
+  delete_strategy: string
+  primary_key_columns: string[]
+  schedule_type: string
+  status: string
+}
+
+export interface PipelineCreate {
+  name: string
+  source_connection_id: string
+  destination_connection_id: string
+  stream: string
+  read_strategy: string
+  write_mode: string
+  delete_strategy: string
+  primary_key_columns: string[]
+  read_config?: Record<string, unknown> | null
+  schedule_type: string
+  schedule_config?: Record<string, unknown> | null
+}
+
+export interface ValidateResult {
+  valid: boolean
+  errors: string[]
+}
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -82,4 +141,15 @@ export const api = {
   }) => request<Connection>('POST', '/connections', body),
   deleteConnection: (id: string) => request<void>('DELETE', `/connections/${id}`),
   testConnection: (id: string) => request<TestResult>('POST', `/connections/${id}/test`),
+
+  catalogOptions: () => request<CatalogOptions>('GET', '/catalog/options'),
+  listStreams: (connId: string) =>
+    request<{ streams: string[] }>('GET', `/connections/${connId}/streams`),
+  streamSchema: (connId: string, stream: string) =>
+    request<StreamSchema>('GET', `/connections/${connId}/streams/${encodeURIComponent(stream)}/schema`),
+
+  listPipelines: () => request<Pipeline[]>('GET', '/pipelines'),
+  validatePipeline: (body: Record<string, unknown>) =>
+    request<ValidateResult>('POST', '/pipelines/validate', body),
+  createPipeline: (body: PipelineCreate) => request<Pipeline>('POST', '/pipelines', body),
 }
