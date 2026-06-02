@@ -181,3 +181,54 @@ cd engine && DATAROUTE_DB_URL=postgresql://... uv run alembic upgrade head
 cd engine && docker build -f Dockerfile.worker -t dataroute-worker:dev .
 cd engine && docker build -f Dockerfile.scheduler -t dataroute-scheduler:dev .
 ```
+
+---
+
+## API + Web UX (in progress)
+
+Building the first external interface: a **FastAPI** service + a **React SPA** for
+self-service pipeline authoring, connection management, and run monitoring. Full design:
+`docs/superpowers/specs/2026-06-01-dataroute-api-and-ux-design.md`.
+
+**Settled decisions:** mixed technical/non-technical internal users → guided wizard with
+guardrails + ⓘ tooltips, but **admin/technical density** (sidebar nav, dense tables), not
+dumbed-down. Sidebar IA: **Overview · Pipelines · Connections · Runs**. 6-step authoring
+wizard (Source&table → Read strategy → Destination&target → Write behavior → Schedule →
+Review) where each step **constrains the next via the strategy/mode matrix**; invalid
+options are **disabled-with-reason** (not hidden). Auth = **app login + tenant isolation**,
+no RBAC; **OAuth/SSO is a later add** (the `current_user` dep is mechanism-agnostic, so new
+login routes slot in without touching the rest). Secrets = **encrypted DB table** (Fernet).
+
+**Phase plan & status** (build in small TDD-committed slices):
+- **Phase 1 — engine additions: DONE.** `BaseSource.list_streams()` (Postgres + Azure SQL);
+  `secrets` table + `DbSecretResolver` (migration `0003`).
+- **Phase 2 — FastAPI service (`dataroute.api`):** 2a skeleton+`/health` ✅ · 2b auth
+  (`users` table `0004`, argon2, sessions, `/auth/login|logout`, `/me`) ✅ · 2c catalog
+  (`/catalog/connectors`, `/catalog/options`) ✅ · **2d connections (CRUD + `test`/`streams`/
+  `schema` + secret-store write path) — NEXT** · 2e pipelines (CRUD + `/pipelines/validate`
+  reusing `validate_capabilities`) · 2f runs (list/detail).
+- **Phase 3 — React SPA:** not started.
+
+**API conventions:**
+- Package `dataroute.api`: `app.py` `create_app(engine=None, session_secret=None)` (pass an
+  engine for tests); `routes/` (one router per resource, included in `create_app`);
+  `deps.py` (`get_session` yields from `app.state.session_factory`; `current_user` reads
+  `request.session["user_id"]`, 401 otherwise, **tenant_id comes from the user, never the
+  client**); `security.py` (argon2 hash/verify); `schemas.py` (Pydantic, `from_attributes`);
+  `catalog.py` (tooltip copy + matrix constraints — **the single source of truth** for the
+  wizard; mirror `connectors/validation.py`). Entry point `dataroute-api`.
+- **Sessions:** Starlette `SessionMiddleware`, signed cookie, key `Settings.api_session_secret`
+  (dev default — MUST override in prod). `Settings.secret_key` is the Fernet key for secrets.
+- **Deps:** `fastapi`, `uvicorn[standard]`, `argon2-cffi`, `itsdangerous` are the **`[api]`
+  optional extra** (prod / API image) **and** the dev group (so `uv run pytest` has them);
+  `httpx` (dev) for `TestClient`.
+- **API tests** (`tests/api/`): `conftest.py` builds a SQLite **StaticPool** engine
+  (`check_same_thread=False`) + `create_app(engine=...)` + `TestClient`; fixtures `tenant`,
+  `user` (argon2-hashed), `client`. Auth-required endpoints assert 401 without login.
+- **New models** `User`, `Secret` — register every new model in **both** `alembic/env.py` and
+  `tests/conftest.py` (for `create_all`). Migrations are hand-written, sequential
+  (`0003`, `0004`).
+- **Worker-side secret wiring is still pending:** the worker default is `EnvSecretResolver`;
+  switching it to `DbSecretResolver` and the connection-create write path land in 2d+.
+- **The API image needs the connector drivers** (psycopg2, pyodbc/msodbcsql18) because
+  `test`/`streams`/`schema` run real `connect()`/`discover()` (a `Dockerfile.api` is pending).
