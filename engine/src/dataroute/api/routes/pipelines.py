@@ -1,0 +1,37 @@
+import uuid
+
+from fastapi import APIRouter, Depends, Response
+
+from dataroute.api import pipelines as svc
+from dataroute.api.deps import current_user, get_session
+from dataroute.api.schemas import PipelineCreate, PipelineOut, PipelineValidateRequest
+
+router = APIRouter()
+
+
+@router.post("/pipelines", response_model=PipelineOut, status_code=201)
+def create(body: PipelineCreate, user=Depends(current_user), db=Depends(get_session)):
+    return svc.create_pipeline(db, user.tenant_id, body)
+
+
+@router.post("/pipelines/validate")
+def validate(
+    body: PipelineValidateRequest, user=Depends(current_user), db=Depends(get_session)
+) -> dict:
+    return svc.validate_pipeline(db, user.tenant_id, body)
+
+
+@router.get("/pipelines", response_model=list[PipelineOut])
+def list_pipelines(user=Depends(current_user), db=Depends(get_session)):
+    return svc.list_pipelines(db, user.tenant_id)
+
+
+@router.get("/pipelines/{pipeline_id}", response_model=PipelineOut)
+def get_pipeline(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
+    return svc.get_pipeline(db, user.tenant_id, pipeline_id)
+
+
+@router.delete("/pipelines/{pipeline_id}", status_code=204)
+def delete_pipeline(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
+    svc.delete_pipeline(db, user.tenant_id, pipeline_id)
+    return Response(status_code=204)

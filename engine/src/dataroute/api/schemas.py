@@ -29,3 +29,44 @@ class ConnectionOut(BaseModel):
     role: str
     connector: str
     config: dict  # x-secret values are kv: references, never plaintext
+
+
+class PipelineValidateRequest(BaseModel):
+    source_connection_id: uuid.UUID
+    destination_connection_id: uuid.UUID
+    read_strategy: str
+    write_mode: str
+    delete_strategy: str
+    primary_key_columns: list[str]
+
+
+class PipelineCreate(BaseModel):
+    name: str
+    description: str | None = None
+    source_connection_id: uuid.UUID
+    destination_connection_id: uuid.UUID
+    stream: str
+    read_strategy: str
+    write_mode: str
+    delete_strategy: str
+    primary_key_columns: list[str]
+    read_config: dict | None = None
+    schedule_type: str
+    schedule_config: dict | None = None
+
+
+class PipelineOut(BaseModel):
+    id: str
+    name: str
+    description: str | None
+    source_connection_id: str
+    destination_connection_id: str
+    stream: str
+    read_strategy: str
+    write_mode: str
+    delete_strategy: str
+    primary_key_columns: list[str]
+    read_config: dict | None
+    schedule_type: str
+    schedule_config: dict | None
+    status: str

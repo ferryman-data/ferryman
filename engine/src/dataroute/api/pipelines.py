@@ -1,0 +1,160 @@
+import uuid
+from types import SimpleNamespace
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from dataroute.connectors.registry import get_registry
+from dataroute.connectors.validation import validate_capabilities
+from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.pipeline import Pipeline
+from dataroute.db.models.source_config import SourceConfig
+from dataroute.enums import (
+    DeleteStrategy,
+    PipelineStatus,
+    ReadStrategy,
+    ScheduleType,
+    WriteMode,
+)
+from dataroute.errors import PipelineConfigError
+
+
+def _config_row(session, model, tenant_id, cid, label):
+    row = session.get(model, cid)
+    if row is None or row.tenant_id != tenant_id:
+        raise HTTPException(status_code=400, detail=f"{label} connection not found")
+    return row
+
+
+def _connectors(session, tenant_id, source_id, dest_id):
+    sc = _config_row(session, SourceConfig, tenant_id, source_id, "source")
+    dc = _config_row(session, DestinationConfig, tenant_id, dest_id, "destination")
+    registry = get_registry()
+    try:
+        src = registry.get_source(sc.connector)
+    except KeyError:
+        raise HTTPException(status_code=400, detail=f"Unknown source connector: {sc.connector}")
+    try:
+        dst = registry.get_destination(dc.connector)
+    except KeyError:
+        raise HTTPException(status_code=400, detail=f"Unknown destination connector: {dc.connector}")
+    return src, dst
+
+
+def _enums(read_strategy, write_mode, delete_strategy, schedule_type=None):
+    try:
+        out = [
+            ReadStrategy(read_strategy),
+            WriteMode(write_mode),
+            DeleteStrategy(delete_strategy),
+        ]
+        if schedule_type is not None:
+            out.append(ScheduleType(schedule_type))
+        return out
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid value: {exc}")
+
+
+def _serialize(p) -> dict:
+    return {
+        "id": str(p.id),
+        "name": p.name,
+        "description": p.description,
+        "source_connection_id": str(p.source_config_id),
+        "destination_connection_id": str(p.destination_config_id),
+        "stream": p.stream,
+        "read_strategy": p.read_strategy.value,
+        "write_mode": p.write_mode.value,
+        "delete_strategy": p.delete_strategy.value,
+        "primary_key_columns": p.primary_key_columns,
+        "read_config": p.read_config,
+        "schedule_type": p.schedule_type.value,
+        "schedule_config": p.schedule_config,
+        "status": p.status.value,
+    }
+
+
+def validate_pipeline(session, tenant_id, payload) -> dict:
+    src, dst = _connectors(
+        session, tenant_id, payload.source_connection_id, payload.destination_connection_id
+    )
+    read_strategy, write_mode, delete_strategy = _enums(
+        payload.read_strategy, payload.write_mode, payload.delete_strategy
+    )
+    spec = SimpleNamespace(
+        read_strategy=read_strategy,
+        write_mode=write_mode,
+        delete_strategy=delete_strategy,
+        primary_key_columns=payload.primary_key_columns,
+    )
+    try:
+        validate_capabilities(spec, src, dst)
+    except PipelineConfigError as exc:
+        return {"valid": False, "errors": [str(exc)]}
+    return {"valid": True, "errors": []}
+
+
+def create_pipeline(session, tenant_id, payload) -> dict:
+    src, dst = _connectors(
+        session, tenant_id, payload.source_connection_id, payload.destination_connection_id
+    )
+    read_strategy, write_mode, delete_strategy, schedule_type = _enums(
+        payload.read_strategy, payload.write_mode, payload.delete_strategy, payload.schedule_type
+    )
+    spec = SimpleNamespace(
+        read_strategy=read_strategy,
+        write_mode=write_mode,
+        delete_strategy=delete_strategy,
+        primary_key_columns=payload.primary_key_columns,
+    )
+    try:
+        validate_capabilities(spec, src, dst)
+    except PipelineConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    row = Pipeline(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        name=payload.name,
+        description=payload.description,
+        source_config_id=payload.source_connection_id,
+        destination_config_id=payload.destination_connection_id,
+        stream=payload.stream,
+        read_strategy=read_strategy,
+        primary_key_columns=payload.primary_key_columns,
+        read_config=payload.read_config,
+        write_mode=write_mode,
+        delete_strategy=delete_strategy,
+        schedule_type=schedule_type,
+        schedule_config=payload.schedule_config,
+        status=PipelineStatus.ACTIVE,
+    )
+    session.add(row)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="A pipeline with this name already exists")
+    session.refresh(row)
+    return _serialize(row)
+
+
+def list_pipelines(session, tenant_id) -> list[dict]:
+    rows = session.scalars(select(Pipeline).where(Pipeline.tenant_id == tenant_id))
+    return [_serialize(p) for p in rows]
+
+
+def get_pipeline(session, tenant_id, pipeline_id) -> dict:
+    row = session.get(Pipeline, pipeline_id)
+    if row is None or row.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Pipeline not found")
+    return _serialize(row)
+
+
+def delete_pipeline(session, tenant_id, pipeline_id) -> None:
+    row = session.get(Pipeline, pipeline_id)
+    if row is None or row.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Pipeline not found")
+    session.delete(row)
+    session.commit()
