@@ -1,0 +1,71 @@
+from dataroute.enums import DeleteStrategy, ReadStrategy, ScheduleType, WriteMode
+
+# Human descriptions (tooltip copy) live in the API layer, not the engine core.
+_DESCRIPTIONS = {
+    "read_strategy": {
+        "FULL_LOAD": "Reads the entire table every run. Simplest; required for REPLACE and snapshot deletes.",
+        "INCREMENTAL": "Reads only rows newer than the last run, by a cursor column. Efficient for append/update-heavy tables.",
+        "CDC": "Streams inserts, updates and deletes from the database log. Auto-snapshots existing rows on the first run.",
+        "CHANGE_TRACKING": "SQL Server change tracking. Not yet implemented (no connector supports it).",
+    },
+    "write_mode": {
+        "APPEND": "Insert new rows; rows whose primary key already exists are skipped (no updates).",
+        "MERGE": "Upsert on the primary key — insert new rows, update existing ones.",
+        "REPLACE": "Replace the whole destination table with the latest full snapshot.",
+    },
+    "delete_strategy": {
+        "IGNORE": "Deletes at the source are not propagated to the destination.",
+        "HARD_DELETE": "Rows deleted (or absent) at the source are deleted from the destination.",
+        "SOFT_DELETE": "Not supported in v1.",
+    },
+    "schedule_type": {
+        "FIXED_INTERVAL": "Run on a fixed cadence (every N minutes/hours).",
+        "SLA_DRIVEN": "Run as needed to meet a freshness SLA.",
+        "MANUAL": "Run only when triggered manually.",
+    },
+}
+
+# Structured form of the strategy/mode matrix (mirrors connectors/validation.py) so the
+# wizard can disable-with-reason client-side; the server re-validates authoritatively.
+_CONSTRAINTS = {
+    "read_strategy_forces_write_mode": {"CDC": "MERGE"},
+    "write_mode_requires_read_strategy": {"REPLACE": ["FULL_LOAD"]},
+    "delete_strategy_requires_read_strategy": {"HARD_DELETE": ["FULL_LOAD", "CDC"]},
+    "primary_key_required": True,
+}
+
+
+def _options(enum_cls, key):
+    return [{"value": m.value, "description": _DESCRIPTIONS[key].get(m.value, "")} for m in enum_cls]
+
+
+def build_options() -> dict:
+    return {
+        "read_strategies": _options(ReadStrategy, "read_strategy"),
+        "write_modes": _options(WriteMode, "write_mode"),
+        "delete_strategies": _options(DeleteStrategy, "delete_strategy"),
+        "schedule_types": _options(ScheduleType, "schedule_type"),
+        "constraints": _CONSTRAINTS,
+    }
+
+
+def build_connectors(registry) -> list[dict]:
+    out = []
+    for name in registry.list_sources():
+        src = registry.get_source(name)
+        out.append({
+            "name": name,
+            "role": "source",
+            "config_schema": src.config_schema,
+            "supported_strategies": [s.value for s in src.supported_strategies],
+        })
+    for name in registry.list_destinations():
+        dst = registry.get_destination(name)
+        out.append({
+            "name": name,
+            "role": "destination",
+            "config_schema": dst.config_schema,
+            "supported_write_modes": [w.value for w in dst.supported_write_modes],
+            "supported_delete_strategies": [d.value for d in dst.supported_delete_strategies],
+        })
+    return out
