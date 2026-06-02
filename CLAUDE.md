@@ -217,8 +217,13 @@ login routes slot in without touching the rest). Secrets = **encrypted DB table*
   `/runs/{id}`; tenant-scoped, filter by pipeline/status, queued_at desc) ✅.
 - **Phase 3 — React SPA (`web/`, Vite + React 19 + TS):** 3a app shell + auth ✅ (sidebar IA
   Overview/Pipelines/Connections/Runs, session-cookie login via `/me`, `src/api/client.ts`
-  fetch wrapper with `credentials:'include'`, vitest). **3b connections — next** · 3c the
-  catalog-driven wizard (live matrix) · 3d run monitoring.
+  fetch wrapper with `credentials:'include'`, vitest) · 3b connections ✅ (list + create form
+  rendered from `config_schema`, `x-secret`→password, per-row Test/Delete) · **3c the
+  catalog-driven authoring wizard (live strategy/mode matrix, disable-with-reason) — NEXT** ·
+  3d run monitoring (Overview, Pipelines list, pipeline detail + runs, global Runs).
+  - **Not yet integration-verified:** the SPA is built + component/unit-tested but has not been
+    run live against the API in a browser (no SPA↔API↔DB round-trip yet). Do an integration
+    pass before calling Phase 3 done.
   - **Dev:** `cd web && npm run dev` (Vite :5173 **proxies** API path-prefixes → `:8000`, so
     cookies are same-origin, no CORS). `npm run build`, `npm test` (vitest). `node_modules`/
     `dist` gitignored. Note: tsconfig has `erasableSyntaxOnly` (no TS param-properties).
