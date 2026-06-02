@@ -4,6 +4,39 @@ export interface User {
   tenant_id: string
 }
 
+export interface JsonSchemaProp {
+  type?: string
+  'x-secret'?: boolean
+}
+
+export interface JsonSchema {
+  type?: string
+  properties?: Record<string, JsonSchemaProp>
+  required?: string[]
+}
+
+export interface ConnectorCatalogEntry {
+  name: string
+  role: 'source' | 'destination'
+  config_schema: JsonSchema
+  supported_strategies?: string[]
+  supported_write_modes?: string[]
+  supported_delete_strategies?: string[]
+}
+
+export interface Connection {
+  id: string
+  name: string
+  role: string
+  connector: string
+  config: Record<string, unknown>
+}
+
+export interface TestResult {
+  ok: boolean
+  error: string | null
+}
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -37,4 +70,16 @@ export const api = {
     request<User>('POST', '/auth/login', { email, password }),
   logout: () => request<void>('POST', '/auth/logout'),
   me: () => request<User>('GET', '/me'),
+
+  catalogConnectors: () => request<ConnectorCatalogEntry[]>('GET', '/catalog/connectors'),
+
+  listConnections: () => request<Connection[]>('GET', '/connections'),
+  createConnection: (body: {
+    name: string
+    role: string
+    connector: string
+    config: Record<string, unknown>
+  }) => request<Connection>('POST', '/connections', body),
+  deleteConnection: (id: string) => request<void>('DELETE', `/connections/${id}`),
+  testConnection: (id: string) => request<TestResult>('POST', `/connections/${id}/test`),
 }
