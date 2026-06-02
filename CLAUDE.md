@@ -222,9 +222,14 @@ login routes slot in without touching the rest). Secrets = **encrypted DB table*
   disable-with-reason, auto-correct; `/pipelines/validate` at review) · 3d run monitoring ✅
   (`components/RunsTable` triage pills + expandable errors, `lib/runs.ts` tested helpers;
   Overview tiles + recent, global Runs, `/pipelines/:id` detail). build + 13 vitest tests green.
-  - **STILL PENDING: live integration pass** — the SPA is built + unit/component-tested but has
-    NOT been run in a browser against the API (no real SPA↔API↔DB round-trip). Also: SPA
-    static-serving/deploy story, connection edit (PATCH), `uv run` CMD hardening.
+  - **API↔DB integration: VERIFIED.** The full SPA request flow (login → catalog → create
+    connections → test → streams → schema → validate → create pipeline → list) was run via
+    HTTP against the live `dataroute-api` container + real Postgres: secrets encrypt at rest
+    (`kv:` ref, Fernet token in `secrets`), `test`/`streams`/`schema` resolve+connect to real
+    PG, the matrix is enforced server-side. Found+fixed a real bug (model FK registration).
+    **Still unverified: the browser UI itself** (React rendering, Vite proxy, cookie behavior
+    in a browser) — needs a manual/headless-browser pass. Also deferred: SPA static-serving/
+    deploy, connection edit (PATCH), `uv run` CMD hardening.
   - **Dev:** `cd web && npm run dev` (Vite :5173 **proxies** API path-prefixes → `:8000`, so
     cookies are same-origin, no CORS). `npm run build`, `npm test` (vitest). `node_modules`/
     `dist` gitignored. Note: tsconfig has `erasableSyntaxOnly` (no TS param-properties).
@@ -247,9 +252,11 @@ login routes slot in without touching the rest). Secrets = **encrypted DB table*
 - **API tests** (`tests/api/`): `conftest.py` builds a SQLite **StaticPool** engine
   (`check_same_thread=False`) + `create_app(engine=...)` + `TestClient`; fixtures `tenant`,
   `user` (argon2-hashed), `client`. Auth-required endpoints assert 401 without login.
-- **New models** `User`, `Secret` — register every new model in **both** `alembic/env.py` and
-  `tests/conftest.py` (for `create_all`). Migrations are hand-written, sequential
-  (`0003`, `0004`).
+- **New models** `User`, `Secret` — add every new model to **`db/models/__init__.py`** (it
+  imports all models so any DB-touching process — API/worker/scheduler — gets the full mapper
+  registry and FKs resolve; missing this 500s with `NoReferencedTableError`), and to
+  `alembic/env.py` + `tests/conftest.py` (for `create_all`). Migrations are hand-written,
+  sequential (`0003`, `0004`).
 - **Secret resolution is end-to-end:** the API connection-create write path encrypts
   `x-secret` fields into the `secrets` table (`kv:<uuid-hex>` ref); the **worker** builds a
   `ChainedSecretResolver(DbSecretResolver, EnvSecretResolver)` when `Settings.secret_key` is
