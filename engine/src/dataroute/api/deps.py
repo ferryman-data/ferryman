@@ -1,0 +1,28 @@
+import uuid
+
+from fastapi import Depends, HTTPException, Request
+from sqlalchemy.orm import Session
+
+from dataroute.db.models.user import User
+
+
+def get_session(request: Request) -> Session:
+    factory = request.app.state.session_factory
+    db = factory()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def current_user(request: Request, db: Session = Depends(get_session)) -> User:
+    # Mechanism-agnostic: reads the session set by whatever login route ran (local now,
+    # OAuth/SSO later). tenant_id is taken from the user, never the client.
+    user_id = request.session.get("user_id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    user = db.get(User, uuid.UUID(user_id))
+    if user is None:
+        request.session.clear()
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return user

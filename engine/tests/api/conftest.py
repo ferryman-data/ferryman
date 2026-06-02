@@ -1,0 +1,51 @@
+import uuid
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from dataroute.api.app import create_app
+from dataroute.api.security import hash_password
+from dataroute.db.base import Base
+from dataroute.db.models.tenant import Tenant
+from dataroute.db.models.user import User
+
+
+@pytest.fixture
+def api_engine():
+    # StaticPool + shared in-memory DB so every request-scoped session sees the same data.
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def tenant(api_engine):
+    with Session(api_engine) as s:
+        t = Tenant(id=uuid.uuid4(), name="acme")
+        s.add(t)
+        s.commit()
+        return SimpleNamespace(id=t.id, name="acme")
+
+
+@pytest.fixture
+def user(api_engine, tenant):
+    with Session(api_engine) as s:
+        u = User(
+            id=uuid.uuid4(), tenant_id=tenant.id, email="a@b.com",
+            password_hash=hash_password("pw"),
+        )
+        s.add(u)
+        s.commit()
+        return SimpleNamespace(id=u.id, email="a@b.com", tenant_id=tenant.id, password="pw")
+
+
+@pytest.fixture
+def client(api_engine):
+    return TestClient(create_app(engine=api_engine, session_secret="test-secret"))

@@ -1,8 +1,23 @@
 from fastapi import FastAPI
+from sqlalchemy import Engine
+from starlette.middleware.sessions import SessionMiddleware
+
+from dataroute.api.routes.auth import router as auth_router
+from dataroute.config import Settings
+from dataroute.db.session import build_engine, build_session_factory
 
 
-def create_app() -> FastAPI:
+def create_app(engine: Engine | None = None, session_secret: str | None = None) -> FastAPI:
+    settings = Settings()
+    if engine is None:
+        engine = build_engine(settings.db_url)
+
     app = FastAPI(title="DataRoute API", version="0.1.0")
+    app.state.session_factory = build_session_factory(engine)
+    app.add_middleware(
+        SessionMiddleware, secret_key=session_secret or settings.api_session_secret
+    )
+    app.include_router(auth_router)
 
     @app.get("/health")
     def health() -> dict:
