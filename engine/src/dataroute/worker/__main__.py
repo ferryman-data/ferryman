@@ -3,6 +3,7 @@ import logging
 from dataroute.config import Settings
 from dataroute.connectors.registry import get_registry
 from dataroute.db.session import build_engine, build_session_factory
+from dataroute.secrets import build_secret_resolver
 from dataroute.worker.cleanup import startup_cleanup
 from dataroute.worker.executor import RunExecutor
 from dataroute.worker.service import BatchWorker
@@ -29,6 +30,7 @@ def main() -> None:
             registry=registry,
             worker_id=settings.worker_id,
             batch_size=settings.batch_size,
+            secret_resolver=build_secret_resolver(session, settings.secret_key),
         )
         worker = BatchWorker(
             session=session,

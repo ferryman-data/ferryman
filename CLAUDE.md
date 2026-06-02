@@ -228,7 +228,10 @@ login routes slot in without touching the rest). Secrets = **encrypted DB table*
 - **New models** `User`, `Secret` — register every new model in **both** `alembic/env.py` and
   `tests/conftest.py` (for `create_all`). Migrations are hand-written, sequential
   (`0003`, `0004`).
-- **Worker-side secret wiring is still pending:** the worker default is `EnvSecretResolver`;
-  switching it to `DbSecretResolver` and the connection-create write path land in 2d+.
+- **Secret resolution is end-to-end:** the API connection-create write path encrypts
+  `x-secret` fields into the `secrets` table (`kv:<uuid-hex>` ref); the **worker** builds a
+  `ChainedSecretResolver(DbSecretResolver, EnvSecretResolver)` when `Settings.secret_key` is
+  set (`build_secret_resolver`), so uuid refs resolve from the DB and legacy `kv:<name>` refs
+  fall back to env.
 - **The API image needs the connector drivers** (psycopg2, pyodbc/msodbcsql18) because
   `test`/`streams`/`schema` run real `connect()`/`discover()` (a `Dockerfile.api` is pending).

@@ -51,6 +51,35 @@ class DbSecretResolver:
         return self._fernet.decrypt(secret.ciphertext).decode()
 
 
+class ChainedSecretResolver:
+    # Tries each resolver in order, returning the first success. Lets API-created
+    # kv:<uuid-hex> refs resolve via the DB while legacy kv:<name> refs fall back to env.
+    def __init__(self, *resolvers: SecretResolver) -> None:
+        self._resolvers = resolvers
+
+    def resolve(self, key: str) -> str:
+        last_error = None
+        for resolver in self._resolvers:
+            try:
+                return resolver.resolve(key)
+            except PipelineConfigError as exc:
+                last_error = exc
+        raise last_error or PipelineConfigError(
+            f"Secret reference '{_KV_PREFIX}{key}' is unresolved"
+        )
+
+
+def build_secret_resolver(session, secret_key: str | None) -> SecretResolver:
+    # DbSecretResolver (if a key is configured) with an env fallback; else env only.
+    if secret_key:
+        from cryptography.fernet import Fernet
+
+        return ChainedSecretResolver(
+            DbSecretResolver(session, Fernet(secret_key)), EnvSecretResolver()
+        )
+    return EnvSecretResolver()
+
+
 def resolve_config(config: dict, resolver: SecretResolver) -> dict:
     return _resolve(config, resolver)
 

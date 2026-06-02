@@ -88,3 +88,30 @@ def test_db_resolver_invalid_key_raises(session):
     f = Fernet(Fernet.generate_key())
     with pytest.raises(PipelineConfigError, match="valid secret id"):
         DbSecretResolver(session, f).resolve("not-a-uuid")
+
+
+# --- ChainedSecretResolver + build_secret_resolver (worker wiring) ---
+
+from dataroute.secrets import ChainedSecretResolver, build_secret_resolver  # noqa: E402
+
+
+def test_chained_resolver_db_then_env(session, tenant, monkeypatch):
+    f = Fernet(Fernet.generate_key())
+    secret = _store(session, tenant, f, "fromdb")
+    monkeypatch.setenv("DATAROUTE_SECRET_DB_PASSWORD", "fromenv")
+    chained = ChainedSecretResolver(DbSecretResolver(session, f), EnvSecretResolver())
+    assert chained.resolve(secret.id.hex) == "fromdb"   # uuid ref -> db
+    assert chained.resolve("db-password") == "fromenv"  # name ref -> db fails -> env
+
+
+def test_chained_resolver_unresolved_raises(session):
+    f = Fernet(Fernet.generate_key())
+    chained = ChainedSecretResolver(DbSecretResolver(session, f), EnvSecretResolver())
+    with pytest.raises(PipelineConfigError):
+        chained.resolve("not-a-uuid-and-no-env")
+
+
+def test_build_secret_resolver(session):
+    assert isinstance(build_secret_resolver(session, None), EnvSecretResolver)
+    key = Fernet.generate_key().decode()
+    assert isinstance(build_secret_resolver(session, key), ChainedSecretResolver)
