@@ -72,3 +72,55 @@ def test_delete_connection(client, user):
 def test_get_missing_connection_404(client, user):
     _login(client, user)
     assert client.get(f"/connections/{uuid.uuid4()}").status_code == 404
+
+
+# --- 2d-2: live endpoints (test / streams / schema) ---
+
+
+def test_test_endpoint_reports_failure(client, user):
+    # exercises the full path incl. secret resolution: stored kv password is decrypted,
+    # then the connect to an unreachable host fails -> ok:false (not a 500).
+    _login(client, user)
+    down = {
+        "name": "down", "role": "source", "connector": "postgres",
+        "config": {"host": "127.0.0.1", "port": 1, "dbname": "d", "user": "u", "password": "pw"},
+    }
+    created = client.post("/connections", json=down).json()
+    r = client.post(f"/connections/{created['id']}/test")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is False
+    assert body["error"]
+
+
+def test_streams_is_source_only(client, user):
+    _login(client, user)
+    dest = {
+        "name": "wh", "role": "destination", "connector": "postgres",
+        "config": {"host": "h", "dbname": "d", "user": "u", "password": "pw"},
+    }
+    created = client.post("/connections", json=dest).json()
+    assert client.get(f"/connections/{created['id']}/streams").status_code == 400
+
+
+def test_streams_and_schema_live(client, user, live_pg):
+    import psycopg2
+
+    conn = psycopg2.connect(**live_pg)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("CREATE TABLE widgets (id int PRIMARY KEY, name text NOT NULL)")
+    conn.close()
+
+    _login(client, user)
+    created = client.post(
+        "/connections",
+        json={"name": "live", "role": "source", "connector": "postgres", "config": dict(live_pg)},
+    ).json()
+
+    streams = client.get(f"/connections/{created['id']}/streams").json()
+    assert "widgets" in streams["streams"]
+
+    sch = client.get(f"/connections/{created['id']}/streams/widgets/schema").json()
+    assert sch["columns"]["id"] == "integer"
+    assert "name" in sch["not_null"]

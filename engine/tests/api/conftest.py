@@ -53,6 +53,43 @@ def fernet_key():
     return Fernet.generate_key().decode()
 
 
+@pytest.fixture(scope="session")
+def _api_pg_container():
+    try:
+        from testcontainers.postgres import PostgresContainer
+    except ImportError:
+        pytest.skip("testcontainers not installed")
+    try:
+        container = PostgresContainer("postgres:16-alpine")
+        container.start()
+    except Exception as exc:
+        pytest.skip(f"Postgres container unavailable (is Docker running?): {exc}")
+    try:
+        yield container
+    finally:
+        container.stop()
+
+
+@pytest.fixture
+def live_pg(_api_pg_container):
+    import psycopg2
+
+    c = _api_pg_container
+    cfg = {
+        "host": c.get_container_host_ip(),
+        "port": int(c.get_exposed_port(5432)),
+        "dbname": c.dbname,
+        "user": c.username,
+        "password": c.password,
+    }
+    conn = psycopg2.connect(**cfg)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+    conn.close()
+    return cfg
+
+
 @pytest.fixture
 def client(api_engine, fernet_key):
     return TestClient(

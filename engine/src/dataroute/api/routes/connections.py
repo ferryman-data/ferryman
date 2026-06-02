@@ -33,3 +33,34 @@ def get_connection(conn_id: uuid.UUID, user=Depends(current_user), db=Depends(ge
 def delete_connection(conn_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
     svc.delete_connection(db, user.tenant_id, conn_id)
     return Response(status_code=204)
+
+
+@router.post("/connections/{conn_id}/test")
+def test_connection(
+    conn_id: uuid.UUID,
+    user=Depends(current_user),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+) -> dict:
+    return svc.test_connection(db, fernet, user.tenant_id, conn_id)
+
+
+@router.get("/connections/{conn_id}/streams")
+def streams(
+    conn_id: uuid.UUID,
+    user=Depends(current_user),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+) -> dict:
+    return {"streams": svc.list_streams_for(db, fernet, user.tenant_id, conn_id)}
+
+
+@router.get("/connections/{conn_id}/streams/{stream}/schema")
+def stream_schema(
+    conn_id: uuid.UUID,
+    stream: str,
+    user=Depends(current_user),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+) -> dict:
+    return svc.get_stream_schema(db, fernet, user.tenant_id, conn_id, stream)

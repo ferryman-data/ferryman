@@ -9,6 +9,7 @@ from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.secret import Secret
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.errors import PipelineConfigError
+from dataroute.secrets import DbSecretResolver, resolve_config
 
 _MODELS = {"source": SourceConfig, "destination": DestinationConfig}
 
@@ -94,3 +95,66 @@ def delete_connection(session, tenant_id, conn_id) -> None:
             session.commit()
             return
     raise HTTPException(status_code=404, detail="Connection not found")
+
+
+def test_connection(session, fernet, tenant_id, conn_id) -> dict:
+    info = get_connection(session, tenant_id, conn_id)
+    resolved = resolve_config(info["config"], DbSecretResolver(session, fernet))
+    registry = get_registry()
+    connector = (
+        registry.get_source(info["connector"])
+        if info["role"] == "source"
+        else registry.get_destination(info["connector"])
+    )
+    try:
+        connector.connect(resolved)
+        connector.close()
+        return {"ok": True, "error": None}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _connected_source(session, fernet, info):
+    if info["role"] != "source":
+        raise HTTPException(status_code=400, detail="Only source connections support this")
+    resolved = resolve_config(info["config"], DbSecretResolver(session, fernet))
+    src = get_registry().get_source(info["connector"])
+    src.connect(resolved)
+    return src
+
+
+def list_streams_for(session, fernet, tenant_id, conn_id) -> list[str]:
+    info = get_connection(session, tenant_id, conn_id)
+    src = None
+    try:
+        src = _connected_source(session, fernet, info)
+        return src.list_streams()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not list streams: {exc}")
+    finally:
+        if src is not None:
+            try:
+                src.close()
+            except Exception:
+                pass
+
+
+def get_stream_schema(session, fernet, tenant_id, conn_id, stream) -> dict:
+    info = get_connection(session, tenant_id, conn_id)
+    src = None
+    try:
+        src = _connected_source(session, fernet, info)
+        schema = src.discover(stream)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not read schema: {exc}")
+    finally:
+        if src is not None:
+            try:
+                src.close()
+            except Exception:
+                pass
+    return {"stream": schema.stream, "columns": schema.columns, "not_null": sorted(schema.not_null)}
