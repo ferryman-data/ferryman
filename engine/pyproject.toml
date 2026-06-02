@@ -17,10 +17,16 @@ dependencies = [
 # image, not the base/dev env. The azure_sql connector imports pyodbc lazily so the
 # module (and registry autodiscovery) loads fine without it.
 azuresql = ["pyodbc>=5.0"]
+api = [
+    "argon2-cffi>=25.1.0",
+    "fastapi>=0.136.3",
+    "uvicorn[standard]>=0.48.0",
+]
 
 [project.scripts]
 dataroute-worker = "dataroute.worker.__main__:main"
 dataroute-scheduler = "dataroute.scheduler.__main__:main"
+dataroute-api = "dataroute.api.__main__:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -31,11 +37,15 @@ packages = ["src/dataroute"]
 
 [dependency-groups]
 dev = [
+    "argon2-cffi>=25.1.0",
+    "fastapi>=0.136.3",
+    "httpx>=0.28.1",
     "hypothesis>=6.155.1",
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "pytest-mock>=3.12",
     "testcontainers>=4.14.2",
+    "uvicorn[standard]>=0.48.0",
 ]
 
 [tool.pytest.ini_options]
