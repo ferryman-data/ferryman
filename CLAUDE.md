@@ -215,8 +215,15 @@ login routes slot in without touching the rest). Secrets = **encrypted DB table*
   `schema` + secret-store write path) ✅ · 2e pipelines (CRUD + `/pipelines/validate`) +
   worker `DbSecretResolver` wiring ✅ · 2f runs (`GET /runs`, `/pipelines/{id}/runs`,
   `/runs/{id}`; tenant-scoped, filter by pipeline/status, queued_at desc) ✅.
-- **Phase 3 — React SPA:** not started. (`Dockerfile.api` exists — FastAPI + uvicorn + ODBC
-  drivers, serves `:8000`, build verified on arm64. Connection edit (PATCH) still deferred.)
+- **Phase 3 — React SPA (`web/`, Vite + React 19 + TS):** 3a app shell + auth ✅ (sidebar IA
+  Overview/Pipelines/Connections/Runs, session-cookie login via `/me`, `src/api/client.ts`
+  fetch wrapper with `credentials:'include'`, vitest). **3b connections — next** · 3c the
+  catalog-driven wizard (live matrix) · 3d run monitoring.
+  - **Dev:** `cd web && npm run dev` (Vite :5173 **proxies** API path-prefixes → `:8000`, so
+    cookies are same-origin, no CORS). `npm run build`, `npm test` (vitest). `node_modules`/
+    `dist` gitignored. Note: tsconfig has `erasableSyntaxOnly` (no TS param-properties).
+  - (`Dockerfile.api` exists — serves `:8000`, verified on arm64. Connection edit PATCH and a
+    SPA static-serving/deploy story are still deferred.)
 
 **API conventions:**
 - Package `dataroute.api`: `app.py` `create_app(engine=None, session_secret=None)` (pass an

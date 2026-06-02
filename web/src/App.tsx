@@ -1,0 +1,32 @@
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { useAuth } from './auth/AuthContext'
+import Login from './auth/Login'
+import Layout from './components/Layout'
+import Overview from './pages/Overview'
+import Pipelines from './pages/Pipelines'
+import Connections from './pages/Connections'
+import Runs from './pages/Runs'
+
+export default function App() {
+  const { user, loading } = useAuth()
+
+  if (loading) return <div className="loading">Loading…</div>
+  if (!user)
+    return (
+      <Routes>
+        <Route path="*" element={<Login />} />
+      </Routes>
+    )
+
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route path="/" element={<Overview />} />
+        <Route path="/pipelines" element={<Pipelines />} />
+        <Route path="/connections" element={<Connections />} />
+        <Route path="/runs" element={<Runs />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  )
+}
