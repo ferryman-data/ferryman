@@ -215,15 +215,16 @@ login routes slot in without touching the rest). Secrets = **encrypted DB table*
   `schema` + secret-store write path) ✅ · 2e pipelines (CRUD + `/pipelines/validate`) +
   worker `DbSecretResolver` wiring ✅ · 2f runs (`GET /runs`, `/pipelines/{id}/runs`,
   `/runs/{id}`; tenant-scoped, filter by pipeline/status, queued_at desc) ✅.
-- **Phase 3 — React SPA (`web/`, Vite + React 19 + TS):** 3a app shell + auth ✅ (sidebar IA
-  Overview/Pipelines/Connections/Runs, session-cookie login via `/me`, `src/api/client.ts`
-  fetch wrapper with `credentials:'include'`, vitest) · 3b connections ✅ (list + create form
-  rendered from `config_schema`, `x-secret`→password, per-row Test/Delete) · **3c the
-  catalog-driven authoring wizard (live strategy/mode matrix, disable-with-reason) — NEXT** ·
-  3d run monitoring (Overview, Pipelines list, pipeline detail + runs, global Runs).
-  - **Not yet integration-verified:** the SPA is built + component/unit-tested but has not been
-    run live against the API in a browser (no SPA↔API↔DB round-trip yet). Do an integration
-    pass before calling Phase 3 done.
+- **Phase 3 — React SPA (`web/`, Vite + React 19 + TS): UI DONE.** 3a app shell + auth ✅ · 3b
+  connections ✅ (form from `config_schema`, `x-secret`→password, Test/Delete) · 3c catalog-
+  driven authoring wizard ✅ (`wizard/matrix.ts` mirrors `connectors/validation.py`; read
+  strategy gated by source connector, write/delete gated by destination + live matrix,
+  disable-with-reason, auto-correct; `/pipelines/validate` at review) · 3d run monitoring ✅
+  (`components/RunsTable` triage pills + expandable errors, `lib/runs.ts` tested helpers;
+  Overview tiles + recent, global Runs, `/pipelines/:id` detail). build + 13 vitest tests green.
+  - **STILL PENDING: live integration pass** — the SPA is built + unit/component-tested but has
+    NOT been run in a browser against the API (no real SPA↔API↔DB round-trip). Also: SPA
+    static-serving/deploy story, connection edit (PATCH), `uv run` CMD hardening.
   - **Dev:** `cd web && npm run dev` (Vite :5173 **proxies** API path-prefixes → `:8000`, so
     cookies are same-origin, no CORS). `npm run build`, `npm test` (vitest). `node_modules`/
     `dist` gitignored. Note: tsconfig has `erasableSyntaxOnly` (no TS param-properties).
