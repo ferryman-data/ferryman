@@ -96,6 +96,23 @@ export interface ValidateResult {
   errors: string[]
 }
 
+export interface Run {
+  id: string
+  pipeline_id: string
+  status: string
+  attempt: number
+  worker_id: string | null
+  queued_at: string | null
+  started_at: string | null
+  staged_at: string | null
+  completed_at: string | null
+  records_extracted: number
+  records_written: number
+  records_skipped: number
+  error_message: string | null
+  checkpoint_data: Record<string, unknown> | null
+}
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -149,7 +166,18 @@ export const api = {
     request<StreamSchema>('GET', `/connections/${connId}/streams/${encodeURIComponent(stream)}/schema`),
 
   listPipelines: () => request<Pipeline[]>('GET', '/pipelines'),
+  getPipeline: (id: string) => request<Pipeline>('GET', `/pipelines/${id}`),
   validatePipeline: (body: Record<string, unknown>) =>
     request<ValidateResult>('POST', '/pipelines/validate', body),
   createPipeline: (body: PipelineCreate) => request<Pipeline>('POST', '/pipelines', body),
+
+  listRuns: (params?: { pipeline_id?: string; status?: string; limit?: number }) => {
+    const q = new URLSearchParams()
+    if (params?.pipeline_id) q.set('pipeline_id', params.pipeline_id)
+    if (params?.status) q.set('status', params.status)
+    if (params?.limit) q.set('limit', String(params.limit))
+    const qs = q.toString()
+    return request<Run[]>('GET', `/runs${qs ? `?${qs}` : ''}`)
+  },
+  pipelineRuns: (id: string) => request<Run[]>('GET', `/pipelines/${id}/runs`),
 }

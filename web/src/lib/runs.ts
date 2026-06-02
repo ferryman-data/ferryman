@@ -1,0 +1,31 @@
+import type { Run } from '../api/client'
+
+// FAILED is retryable; CONFIG_ERROR is terminal — distinct colors aid triage.
+export function statusClass(status: string): string {
+  switch (status) {
+    case 'SUCCEEDED':
+      return 'pill ok'
+    case 'FAILED':
+      return 'pill fail'
+    case 'CONFIG_ERROR':
+      return 'pill config'
+    case 'CANCELLED':
+      return 'pill cancelled'
+    default:
+      return 'pill running' // QUEUED / CLAIMED / RUNNING / STAGED / MERGING
+  }
+}
+
+export function isRetryable(status: string): boolean {
+  return status === 'FAILED'
+}
+
+export function formatDuration(run: Run): string {
+  if (!run.started_at) return '—'
+  const end = run.completed_at ?? new Date().toISOString()
+  const ms = new Date(end).getTime() - new Date(run.started_at).getTime()
+  if (!Number.isFinite(ms) || ms < 0) return '—'
+  const s = Math.round(ms / 1000)
+  if (s < 60) return `${s}s`
+  return `${Math.floor(s / 60)}m ${s % 60}s`
+}

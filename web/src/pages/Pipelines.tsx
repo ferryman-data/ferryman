@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
 import Wizard from '../wizard/Wizard'
 
@@ -50,7 +51,11 @@ export default function Pipelines() {
         <tbody>
           {pipelines.map((p) => (
             <tr key={p.id}>
-              <td className="mono">{p.name}</td>
+              <td className="mono">
+                <Link to={`/pipelines/${p.id}`} className="link">
+                  {p.name}
+                </Link>
+              </td>
               <td className="mono">{p.stream}</td>
               <td>{p.read_strategy}</td>
               <td>{p.write_mode}</td>

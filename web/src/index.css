@@ -296,3 +296,77 @@ table.grid th {
   opacity: 0.5;
   cursor: default;
 }
+
+/* Run monitoring */
+.num {
+  text-align: right;
+}
+table.grid tr.clickable {
+  cursor: pointer;
+}
+table.grid tr.clickable:hover {
+  background: var(--panel-2);
+}
+.pill {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.pill.ok {
+  background: rgba(95, 217, 127, 0.15);
+  color: #5fd97f;
+}
+.pill.fail {
+  background: rgba(255, 107, 107, 0.15);
+  color: var(--danger);
+}
+.pill.config {
+  background: rgba(201, 139, 255, 0.15);
+  color: #c98bff;
+}
+.pill.running {
+  background: rgba(79, 157, 255, 0.15);
+  color: var(--accent);
+}
+.pill.cancelled {
+  background: var(--panel-2);
+  color: var(--muted);
+}
+.err-detail {
+  margin: 0;
+  padding: 10px;
+  background: #141418;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+  overflow: auto;
+}
+.tiles {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.tile {
+  flex: 1;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.tile .big {
+  font-size: 1.6rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.tile .big.ok {
+  color: #5fd97f;
+}
+.tile .big.fail {
+  color: var(--danger);
+}
