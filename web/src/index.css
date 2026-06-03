@@ -15,6 +15,8 @@
   --warn: #fbbf24;
   --danger: #f87171;
   --purple: #c084fc;
+  --accent-soft: rgba(91, 157, 255, 0.14);
+  --code-bg: #0c0e12;
   --r: 8px;
   --r-lg: 12px;
   --r-pill: 999px;
@@ -29,6 +31,31 @@
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+:root[data-theme='light'] {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f1f3f7;
+  --surface-3: #e7eaf0;
+  --border: #e4e8ef;
+  --border-strong: #cfd5e0;
+  --text: #161a22;
+  --text-2: #4b5363;
+  --muted: #8b93a4;
+  --accent: #2f6df0;
+  --accent-2: #1f5ad6;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(47, 109, 240, 0.1);
+  --code-bg: #f1f3f7;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 10px 24px rgba(16, 24, 40, 0.08);
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.08);
+}
+
+html,
+body {
+  background: var(--bg);
+  transition: background var(--t), color var(--t);
 }
 
 * {
@@ -222,9 +249,9 @@ select:hover {
   color: var(--text);
 }
 .nav-item.active {
-  color: var(--text);
-  background: rgba(91, 157, 255, 0.14);
-  box-shadow: inset 2px 0 0 var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
 }
 .sidebar-footer {
   margin-top: auto;
@@ -272,21 +299,21 @@ table.grid {
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   overflow: hidden;
-  font-size: 0.9rem;
+  font-size: 0.82rem;
 }
 table.grid th {
   text-align: left;
-  padding: 10px 14px;
+  padding: 7px 12px;
   background: var(--surface-2);
   color: var(--muted);
   font-weight: 600;
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   border-bottom: 1px solid var(--border);
 }
 table.grid td {
-  padding: 11px 14px;
+  padding: 5px 12px;
   border-bottom: 1px solid var(--border);
 }
 table.grid tbody tr:last-child td {
@@ -375,7 +402,7 @@ table.grid tr.clickable {
 .err-detail {
   margin: 0;
   padding: 12px;
-  background: #0c0e12;
+  background: var(--code-bg);
   border: 1px solid var(--border);
   border-radius: var(--r);
   font-size: 0.78rem;
@@ -467,7 +494,7 @@ table.grid tr.clickable {
 }
 .opt:has(input:checked) {
   border-color: var(--accent);
-  background: rgba(91, 157, 255, 0.08);
+  background: var(--accent-soft);
 }
 .opt.disabled {
   opacity: 0.55;
@@ -499,7 +526,7 @@ table.grid tr.clickable {
 }
 .chip:has(input:checked) {
   border-color: var(--accent);
-  background: rgba(91, 157, 255, 0.1);
+  background: var(--accent-soft);
 }
 .chip input {
   accent-color: var(--accent);

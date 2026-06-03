@@ -4,6 +4,9 @@ import { BrowserRouter } from 'react-router-dom'
 import './index.css'
 import App from './App.tsx'
 import { AuthProvider } from './auth/AuthContext'
+import { applyTheme, getTheme } from './theme'
+
+applyTheme(getTheme()) // set theme before first paint (no flash)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
