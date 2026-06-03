@@ -1,0 +1,82 @@
+# Local/dev stack to view & validate the UX. NOT production config — the secret key and
+# passwords below are dev-only. Open the SPA at http://localhost:5180 and sign in with
+# admin@dataroute.dev / password123. A source/destination connection can point at host
+# "db" port 5432 (db/user/password: dataroute/postgres/pg) using a schema you create.
+x-engine-env: &engine-env
+  DATAROUTE_DB_URL: postgresql://postgres:pg@db:5432/dataroute
+  DATAROUTE_SECRET_KEY: YmPfRuBOdxtRKekq2EmPeEKp5A4P7l4ELIxcWAS2_Gk=
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: pg
+      POSTGRES_DB: dataroute
+    ports:
+      - "55432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  migrate:
+    build:
+      context: ./engine
+      dockerfile: Dockerfile.api
+    command: sh -c "uv run --extra api --extra azuresql alembic upgrade head && uv run --extra api --extra azuresql python scripts/seed.py"
+    environment:
+      <<: *engine-env
+      DATAROUTE_SEED_EMAIL: admin@dataroute.dev
+      DATAROUTE_SEED_PASSWORD: password123
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build:
+      context: ./engine
+      dockerfile: Dockerfile.api
+    environment:
+      <<: *engine-env
+      DATAROUTE_API_SESSION_SECRET: dev-session-secret-change-me
+    ports:
+      - "8008:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    build:
+      context: ./engine
+      dockerfile: Dockerfile.worker
+    environment:
+      <<: *engine-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  scheduler:
+    build:
+      context: ./engine
+      dockerfile: Dockerfile.scheduler
+    environment:
+      <<: *engine-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: ./web
+    environment:
+      VITE_API_TARGET: http://api:8000
+    ports:
+      - "5180:5173"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:

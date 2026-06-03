@@ -21,6 +21,9 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --extra api --extra azuresql
 
 COPY src/ ./src/
+COPY alembic.ini ./
+COPY alembic/ ./alembic/
+COPY scripts/ ./scripts/
 
 ENV PYTHONPATH=/app/src
 ENV PYTHONUNBUFFERED=1
