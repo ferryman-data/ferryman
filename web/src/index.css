@@ -608,3 +608,51 @@ table.grid tr.clickable {
 .tip:hover::after {
   opacity: 1;
 }
+
+/* Enum (radio-group) fields and 2-column field rows */
+.field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.form fieldset.enum-field {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.form fieldset.enum-field legend {
+  padding: 0;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.radio-row {
+  display: flex;
+  gap: 8px;
+}
+.radio-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  padding: 8px 12px;
+  font-size: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: border-color var(--t), background var(--t);
+}
+.radio-inline:hover {
+  border-color: var(--border-strong);
+}
+.radio-inline:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.radio-inline input {
+  accent-color: var(--accent);
+}

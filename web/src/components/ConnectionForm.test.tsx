@@ -1,7 +1,37 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import ConnectionForm from './ConnectionForm'
 import type { ConnectorCatalogEntry } from '../api/client'
+
+const azure: ConnectorCatalogEntry[] = [
+  {
+    name: 'azuresql',
+    role: 'source',
+    config_schema: {
+      type: 'object',
+      properties: {
+        server: { type: 'string', description: 'host' },
+        encrypt: { type: 'string', enum: ['yes', 'no'], default: 'yes', description: 'encrypt' },
+        trust_server_certificate: {
+          type: 'string',
+          enum: ['yes', 'no'],
+          default: 'no',
+          description: 'trust',
+        },
+        odbc_driver: { type: 'string', default: 'ODBC Driver 18 for SQL Server', description: 'd' },
+      },
+      required: ['server'],
+    },
+    supported_strategies: ['FULL_LOAD'],
+  },
+]
+
+function gotoConfigure(catalog: ConnectorCatalogEntry[], connectorLabel: string) {
+  const r = render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
+  fireEvent.click(screen.getByLabelText(connectorLabel))
+  fireEvent.click(screen.getByText('Next'))
+  return r
+}
 
 const catalog: ConnectorCatalogEntry[] = [
   {
@@ -62,5 +92,26 @@ describe('ConnectionForm stepper', () => {
     fireEvent.click(screen.getByLabelText('postgres'))
     fireEvent.click(screen.getByText('Next'))
     expect(screen.getByText('ⓘ')).toHaveAttribute('data-tip', 'Database server hostname.')
+  })
+
+  it('renders an enum field as a radio group with the default selected', () => {
+    gotoConfigure(azure, 'azuresql')
+    const encrypt = screen.getByRole('group', { name: /encrypt/ })
+    expect(within(encrypt).getByRole('radio', { name: 'yes' })).toBeChecked()
+    expect(within(encrypt).getByRole('radio', { name: 'no' })).not.toBeChecked()
+    const trust = screen.getByRole('group', { name: /trust_server_certificate/ })
+    expect(within(trust).getByRole('radio', { name: 'no' })).toBeChecked()
+  })
+
+  it('prepopulates scalar fields that declare a default', () => {
+    gotoConfigure(azure, 'azuresql')
+    expect(screen.getByDisplayValue('ODBC Driver 18 for SQL Server')).toBeInTheDocument()
+  })
+
+  it('places consecutive enum fields in a shared 2-column row', () => {
+    const { container } = gotoConfigure(azure, 'azuresql')
+    const grid = container.querySelector('.field-grid')
+    expect(grid).not.toBeNull()
+    expect(grid!.querySelectorAll('fieldset')).toHaveLength(2) // encrypt + trust paired
   })
 })

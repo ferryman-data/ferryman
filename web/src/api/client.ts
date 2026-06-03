@@ -8,6 +8,8 @@ export interface JsonSchemaProp {
   type?: string
   'x-secret'?: boolean
   description?: string
+  enum?: string[]
+  default?: string
 }
 
 export interface JsonSchema {

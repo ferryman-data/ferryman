@@ -102,15 +102,20 @@ class AzureSqlSource(BaseSource):
             },
             "encrypt": {
                 "type": "string",
-                "description": "Encrypt the connection: 'yes' (default) or 'no'.",
+                "enum": ["yes", "no"],
+                "default": "yes",
+                "description": "Encrypt the connection. Recommended.",
             },
             "trust_server_certificate": {
                 "type": "string",
-                "description": "Skip TLS certificate validation: 'yes' or 'no' (default). Use 'yes' only for self-signed certs.",
+                "enum": ["yes", "no"],
+                "default": "no",
+                "description": "Skip TLS certificate validation. Use 'yes' only for self-signed certs.",
             },
             "odbc_driver": {
                 "type": "string",
-                "description": "ODBC driver name. Defaults to 'ODBC Driver 18 for SQL Server'.",
+                "default": _DEFAULT_DRIVER,
+                "description": "ODBC driver name.",
             },
             "schema": {
                 "type": "string",

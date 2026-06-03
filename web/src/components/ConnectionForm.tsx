@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactElement } from 'react'
 import { api, type ConnectorCatalogEntry, type JsonSchemaProp } from '../api/client'
 
 interface Props {
@@ -31,6 +31,13 @@ export default function ConnectionForm({ catalog, onCreated, onCancel }: Props) 
   const props = selected?.config_schema.properties ?? {}
   const required = selected?.config_schema.required ?? []
 
+  const defaultsFor = (entry: ConnectorCatalogEntry | undefined): Record<string, string> => {
+    const out: Record<string, string> = {}
+    for (const [key, prop] of Object.entries(entry?.config_schema.properties ?? {})) {
+      if (prop.default !== undefined) out[key] = prop.default
+    }
+    return out
+  }
   const changeRole = (r: Role) => {
     setRole(r)
     setConnector('')
@@ -38,7 +45,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel }: Props) 
   }
   const changeConnector = (c: string) => {
     setConnector(c)
-    setConfig({})
+    setConfig(defaultsFor(forRole.find((x) => x.name === c)))
   }
 
   const missingRequired = required.filter((k) => !(config[k] ?? '').trim())
@@ -66,6 +73,82 @@ export default function ConnectionForm({ catalog, onCreated, onCancel }: Props) 
     } finally {
       setBusy(false)
     }
+  }
+
+  const fieldTip = (prop: JsonSchemaProp) =>
+    prop.description ? (
+      <span className="tip" data-tip={prop.description} title={prop.description}>
+        ⓘ
+      </span>
+    ) : null
+
+  const fieldLabel = (key: string, prop: JsonSchemaProp) => (
+    <span className="field-name">
+      {key}
+      {required.includes(key) ? ' *' : ''}
+      {fieldTip(prop)}
+    </span>
+  )
+
+  const renderField = (key: string, prop: JsonSchemaProp) => {
+    if (prop.enum) {
+      return (
+        <fieldset key={key} className="enum-field" aria-label={key}>
+          <legend>{fieldLabel(key, prop)}</legend>
+          <div className="radio-row">
+            {prop.enum.map((opt) => (
+              <label key={opt} className="radio-inline">
+                <input
+                  type="radio"
+                  name={key}
+                  value={opt}
+                  checked={(config[key] ?? '') === opt}
+                  onChange={() => setConfig((c) => ({ ...c, [key]: opt }))}
+                />
+                {opt}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )
+    }
+    return (
+      <label key={key}>
+        {fieldLabel(key, prop)}
+        <input
+          type={inputType(prop)}
+          value={config[key] ?? ''}
+          onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.value }))}
+          required={required.includes(key)}
+        />
+      </label>
+    )
+  }
+
+  // Lay runs of consecutive enum (radio-group) fields side by side in a 2-column grid;
+  // scalar fields stay single-column. Keeps schema order.
+  const renderFields = () => {
+    const entries = Object.entries(props)
+    const out: ReactElement[] = []
+    let i = 0
+    while (i < entries.length) {
+      if (entries[i][1].enum) {
+        const group: [string, JsonSchemaProp][] = []
+        while (i < entries.length && entries[i][1].enum) {
+          group.push(entries[i])
+          i++
+        }
+        out.push(
+          <div key={`grid-${group[0][0]}`} className="field-grid">
+            {group.map(([k, p]) => renderField(k, p))}
+          </div>,
+        )
+      } else {
+        out.push(renderField(entries[i][0], entries[i][1]))
+        i++
+      }
+    }
+    return out
   }
 
   return (
@@ -114,25 +197,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel }: Props) 
             Name
             <input value={name} onChange={(e) => setName(e.target.value)} required />
           </label>
-          {Object.entries(props).map(([key, prop]) => (
-            <label key={key}>
-              <span className="field-name">
-                {key}
-                {required.includes(key) ? ' *' : ''}
-                {prop.description && (
-                  <span className="tip" data-tip={prop.description} title={prop.description}>
-                    ⓘ
-                  </span>
-                )}
-              </span>
-              <input
-                type={inputType(prop)}
-                value={config[key] ?? ''}
-                onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.value }))}
-                required={required.includes(key)}
-              />
-            </label>
-          ))}
+          {renderFields()}
         </>
       )}
 
