@@ -539,3 +539,21 @@ table.grid tr.clickable {
   border-radius: var(--r);
   border: 1px solid var(--border);
 }
+.kv {
+  margin: 10px 0 0;
+  display: grid;
+  gap: 4px;
+}
+.kv > div {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 12px;
+  align-items: baseline;
+}
+.kv dt {
+  margin: 0;
+}
+.kv dd {
+  margin: 0;
+  word-break: break-all;
+}
