@@ -231,8 +231,13 @@ login routes slot in without touching the rest). Secrets = **encrypted DB table*
     in a browser) — needs a manual/headless-browser pass. Also deferred: SPA static-serving/
     deploy, connection edit (PATCH), `uv run` CMD hardening.
   - **Dev:** `cd web && npm run dev` (Vite :5173 **proxies** API path-prefixes → `:8000`, so
-    cookies are same-origin, no CORS). `npm run build`, `npm test` (vitest). `node_modules`/
-    `dist` gitignored. Note: tsconfig has `erasableSyntaxOnly` (no TS param-properties).
+    cookies are same-origin, no CORS; target overridable via `VITE_API_TARGET`). `npm run
+    build`, `npm test` (vitest). `node_modules`/`dist` gitignored. Note: tsconfig has
+    `erasableSyntaxOnly` (no TS param-properties).
+  - **Whole-stack:** `docker compose up --build` (repo root) → db/migrate/api/worker/
+    scheduler/web. SPA at **http://localhost:5180**, sign in `admin@dataroute.dev` /
+    `password123`; the migrate one-shot seeds that user + a demo `src.demo_customers` table
+    (point connections at host `db`, schema `src`/`dst`). Dev secrets only.
   - (`Dockerfile.api` exists — serves `:8000`, verified on arm64. Connection edit PATCH and a
     SPA static-serving/deploy story are still deferred.)
 
