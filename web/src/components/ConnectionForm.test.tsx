@@ -44,4 +44,23 @@ describe('ConnectionForm stepper', () => {
     expect(screen.getByText('port')).toBeInTheDocument() // optional, no marker
     expect(screen.getByLabelText('password')).toHaveAttribute('type', 'password')
   })
+
+  it('renders a tooltip for fields that declare a description', () => {
+    const withDesc: ConnectorCatalogEntry[] = [
+      {
+        name: 'postgres',
+        role: 'source',
+        config_schema: {
+          type: 'object',
+          properties: { host: { type: 'string', description: 'Database server hostname.' } },
+          required: ['host'],
+        },
+        supported_strategies: ['FULL_LOAD'],
+      },
+    ]
+    render(<ConnectionForm catalog={withDesc} onCreated={() => {}} onCancel={() => {}} />)
+    fireEvent.click(screen.getByLabelText('postgres'))
+    fireEvent.click(screen.getByText('Next'))
+    expect(screen.getByText('ⓘ')).toHaveAttribute('data-tip', 'Database server hostname.')
+  })
 })

@@ -177,13 +177,23 @@ class PostgresDestination(BaseDestination):
     config_schema = {
         "type": "object",
         "properties": {
-            "host": {"type": "string"},
-            "port": {"type": "integer"},
-            "dbname": {"type": "string"},
-            "user": {"type": "string"},
-            "password": {"type": "string", "x-secret": True},
-            "sslmode": {"type": "string"},
-            "schema": {"type": "string"},
+            "host": {"type": "string", "description": "Database server hostname or IP address."},
+            "port": {"type": "integer", "description": "Server port. Defaults to 5432."},
+            "dbname": {"type": "string", "description": "Name of the database to write to."},
+            "user": {"type": "string", "description": "Username for authentication."},
+            "password": {
+                "type": "string",
+                "x-secret": True,
+                "description": "Password for the user. Stored encrypted; never returned.",
+            },
+            "sslmode": {
+                "type": "string",
+                "description": "libpq SSL mode (disable, require, verify-ca, verify-full). Defaults to the server's preference.",
+            },
+            "schema": {
+                "type": "string",
+                "description": "Schema to write tables into. Defaults to public.",
+            },
         },
         "required": ["host", "dbname", "user"],
     }

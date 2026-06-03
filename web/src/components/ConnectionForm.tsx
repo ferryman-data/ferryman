@@ -69,7 +69,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel }: Props) 
   }
 
   return (
-    <div className="card form wizard">
+    <div className="card form wizard full">
       <div className="steps">
         {STEPS.map((label, i) => (
           <span key={label} className={i === step ? 'step active' : i < step ? 'step done' : 'step'}>
@@ -116,8 +116,15 @@ export default function ConnectionForm({ catalog, onCreated, onCancel }: Props) 
           </label>
           {Object.entries(props).map(([key, prop]) => (
             <label key={key}>
-              {key}
-              {required.includes(key) ? ' *' : ''}
+              <span className="field-name">
+                {key}
+                {required.includes(key) ? ' *' : ''}
+                {prop.description && (
+                  <span className="tip" data-tip={prop.description} title={prop.description}>
+                    ⓘ
+                  </span>
+                )}
+              </span>
               <input
                 type={inputType(prop)}
                 value={config[key] ?? ''}

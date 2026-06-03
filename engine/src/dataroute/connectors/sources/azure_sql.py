@@ -88,15 +88,34 @@ class AzureSqlSource(BaseSource):
     config_schema = {
         "type": "object",
         "properties": {
-            "server": {"type": "string"},
-            "port": {"type": "integer"},
-            "database": {"type": "string"},
-            "user": {"type": "string"},
-            "password": {"type": "string", "x-secret": True},
-            "encrypt": {"type": "string"},
-            "trust_server_certificate": {"type": "string"},
-            "odbc_driver": {"type": "string"},
-            "schema": {"type": "string"},
+            "server": {
+                "type": "string",
+                "description": "SQL Server / Azure SQL hostname (e.g. myserver.database.windows.net).",
+            },
+            "port": {"type": "integer", "description": "Server port. Defaults to 1433."},
+            "database": {"type": "string", "description": "Name of the database to connect to."},
+            "user": {"type": "string", "description": "SQL login username."},
+            "password": {
+                "type": "string",
+                "x-secret": True,
+                "description": "Password for the login. Stored encrypted; never returned.",
+            },
+            "encrypt": {
+                "type": "string",
+                "description": "Encrypt the connection: 'yes' (default) or 'no'.",
+            },
+            "trust_server_certificate": {
+                "type": "string",
+                "description": "Skip TLS certificate validation: 'yes' or 'no' (default). Use 'yes' only for self-signed certs.",
+            },
+            "odbc_driver": {
+                "type": "string",
+                "description": "ODBC driver name. Defaults to 'ODBC Driver 18 for SQL Server'.",
+            },
+            "schema": {
+                "type": "string",
+                "description": "Schema to read tables from. Defaults to dbo.",
+            },
         },
         "required": ["server", "database", "user"],
     }

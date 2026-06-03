@@ -7,6 +7,7 @@ export interface User {
 export interface JsonSchemaProp {
   type?: string
   'x-secret'?: boolean
+  description?: string
 }
 
 export interface JsonSchema {

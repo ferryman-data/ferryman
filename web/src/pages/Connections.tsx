@@ -1,26 +1,16 @@
 import { useEffect, useState } from 'react'
-import {
-  api,
-  type Connection,
-  type ConnectorCatalogEntry,
-  type TestResult,
-} from '../api/client'
-import ConnectionForm from '../components/ConnectionForm'
+import { Link } from 'react-router-dom'
+import { api, type Connection, type TestResult } from '../api/client'
 
 export default function Connections() {
   const [connections, setConnections] = useState<Connection[]>([])
-  const [catalog, setCatalog] = useState<ConnectorCatalogEntry[]>([])
-  const [creating, setCreating] = useState(false)
   const [tests, setTests] = useState<Record<string, TestResult | 'running'>>({})
   const [error, setError] = useState<string | null>(null)
 
   const load = () => {
     api.listConnections().then(setConnections).catch((e) => setError(String(e)))
   }
-  useEffect(() => {
-    load()
-    api.catalogConnectors().then(setCatalog).catch(() => undefined)
-  }, [])
+  useEffect(load, [])
 
   const runTest = async (id: string) => {
     setTests((t) => ({ ...t, [id]: 'running' }))
@@ -41,20 +31,11 @@ export default function Connections() {
     <div>
       <div className="page-head">
         <h2>Connections</h2>
-        {!creating && <button onClick={() => setCreating(true)}>+ New connection</button>}
+        <Link to="/connections/new" className="btn">
+          + New connection
+        </Link>
       </div>
       {error && <p className="error">{error}</p>}
-
-      {creating && (
-        <ConnectionForm
-          catalog={catalog}
-          onCreated={() => {
-            setCreating(false)
-            load()
-          }}
-          onCancel={() => setCreating(false)}
-        />
-      )}
 
       <table className="grid">
         <thead>

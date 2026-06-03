@@ -117,6 +117,8 @@ select:focus-visible {
   box-shadow: 0 0 0 3px rgba(91, 157, 255, 0.35);
 }
 .page-head button,
+.page-head .btn,
+.btn,
 .form .actions button[type='submit'],
 .wizard .actions button:not(.link),
 .login-card button {
@@ -128,13 +130,20 @@ select:focus-visible {
   font-weight: 600;
   box-shadow: var(--shadow-sm);
 }
+.btn {
+  display: inline-block;
+  text-decoration: none;
+}
 .page-head button:hover,
+.page-head .btn:hover,
+.btn:hover,
 .form .actions button[type='submit']:hover,
 .wizard .actions button:not(.link):hover,
 .login-card button:hover {
   background: var(--accent-2);
 }
 .page-head button:active,
+.btn:active,
 .login-card button:active {
   transform: translateY(1px);
 }
@@ -556,4 +565,46 @@ table.grid tr.clickable {
 .kv dd {
   margin: 0;
   word-break: break-all;
+}
+.wizard.full {
+  max-width: none;
+}
+
+/* Field tooltip */
+.field-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tip {
+  position: relative;
+  display: inline-flex;
+  font-size: 0.72rem;
+  color: var(--muted);
+  cursor: help;
+}
+.tip::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 10;
+  width: max-content;
+  max-width: 280px;
+  padding: 7px 10px;
+  background: var(--surface-3);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  font-size: 0.78rem;
+  font-weight: 400;
+  line-height: 1.45;
+  white-space: normal;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t);
+}
+.tip:hover::after {
+  opacity: 1;
 }
