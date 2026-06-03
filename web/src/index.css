@@ -1,22 +1,21 @@
 :root {
-  --bg: #0f1116;
-  --surface: #171a21;
-  --surface-2: #1e222b;
-  --surface-3: #252b36;
-  --border: #2a2f3a;
-  --border-strong: #3a4150;
-  --text: #e6e8ee;
-  --text-2: #aab1c0;
-  --muted: #767d8f;
-  --accent: #5b9dff;
-  --accent-2: #8fbcff;
-  --accent-contrast: #061320;
+  --bg: #0c0d10;
+  --surface: #15161a;
+  --surface-2: #1b1d22;
+  --surface-3: #24262d;
+  --border: #26282f;
+  --border-strong: #383b44;
+  --text: #e9eaed;
+  --text-2: #a4a7b0;
+  --muted: #6f727c;
+  --accent: #818cf8;
+  --accent-2: #9aa3fb;
+  --accent-contrast: #0c0d10;
   --ok: #4ade80;
   --warn: #fbbf24;
   --danger: #f87171;
-  --purple: #c084fc;
-  --accent-soft: rgba(91, 157, 255, 0.14);
-  --code-bg: #0c0e12;
+  --accent-soft: rgba(129, 140, 248, 0.15);
+  --code-bg: #0a0b0e;
   --r: 8px;
   --r-lg: 12px;
   --r-pill: 999px;
@@ -34,22 +33,22 @@
 }
 
 :root[data-theme='light'] {
-  --bg: #f6f7f9;
+  --bg: #fafafa;
   --surface: #ffffff;
-  --surface-2: #f1f3f7;
-  --surface-3: #e7eaf0;
-  --border: #e4e8ef;
-  --border-strong: #cfd5e0;
-  --text: #161a22;
-  --text-2: #4b5363;
-  --muted: #8b93a4;
-  --accent: #2f6df0;
-  --accent-2: #1f5ad6;
+  --surface-2: #f4f4f6;
+  --surface-3: #ececef;
+  --border: #e7e7ea;
+  --border-strong: #d3d4d9;
+  --text: #18181b;
+  --text-2: #52525b;
+  --muted: #8e8e96;
+  --accent: #4f46e5;
+  --accent-2: #4338ca;
   --accent-contrast: #ffffff;
-  --accent-soft: rgba(47, 109, 240, 0.1);
-  --code-bg: #f1f3f7;
-  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 10px 24px rgba(16, 24, 40, 0.08);
-  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.08);
+  --accent-soft: rgba(79, 70, 229, 0.09);
+  --code-bg: #f4f4f6;
+  --shadow: 0 1px 2px rgba(24, 24, 27, 0.05), 0 10px 24px rgba(24, 24, 27, 0.07);
+  --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.07);
 }
 
 html,
@@ -226,7 +225,7 @@ select:hover {
   width: 9px;
   height: 9px;
   border-radius: 3px;
-  background: linear-gradient(135deg, var(--accent), var(--purple));
+  background: var(--accent);
   margin-right: 8px;
   vertical-align: middle;
 }
@@ -385,9 +384,9 @@ table.grid tr.clickable {
   border-color: rgba(248, 113, 113, 0.25);
 }
 .pill.config {
-  background: rgba(192, 132, 252, 0.12);
-  color: var(--purple);
-  border-color: rgba(192, 132, 252, 0.25);
+  background: rgba(251, 191, 36, 0.13);
+  color: var(--warn);
+  border-color: rgba(251, 191, 36, 0.28);
 }
 .pill.running {
   background: rgba(91, 157, 255, 0.12);
