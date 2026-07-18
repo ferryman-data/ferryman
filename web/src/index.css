@@ -677,7 +677,95 @@ table.grid.col-table input[type='checkbox'] {
 
 /* ---------- Wizard ---------- */
 .wizard {
-  max-width: 700px;
+  max-width: 860px;
+}
+.steps-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.crumb {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.option-card {
+  display: flex;
+  gap: 11px;
+  align-items: flex-start;
+  padding: 10px 13px;
+  margin: 5px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: border-color var(--t), background var(--t);
+}
+.option-card:hover {
+  border-color: var(--border-strong);
+}
+.option-card.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.option-card.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  background: transparent;
+}
+.option-card input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+.option-card .t {
+  display: block;
+  font-weight: 600;
+  font-size: 0.82rem;
+}
+.option-card .d {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.option-card .why {
+  display: block;
+  color: var(--danger);
+  font-size: 0.76rem;
+  margin-top: 2px;
+}
+.behavior-cols {
+  display: flex;
+  gap: 26px;
+  align-items: flex-start;
+}
+.behavior-cols > div {
+  flex: 1;
+  min-width: 0;
+}
+.behavior-cols .label:first-child {
+  margin-top: 0;
+}
+.chip-presets {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.chip-presets .preset {
+  padding: 6px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  color: var(--text-2);
+  font-weight: 600;
+  font-size: 0.82rem;
+}
+.chip-presets .preset.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
 }
 .wizard .steps {
   display: flex;
@@ -1086,6 +1174,9 @@ td.empty .empty-t {
   }
   .metric-strip .cell {
     flex: 1 1 33%;
+  }
+  .behavior-cols {
+    flex-direction: column;
   }
 }
 

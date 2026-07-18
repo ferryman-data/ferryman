@@ -7,8 +7,12 @@ import {
   type ValidateResult,
 } from '../api/client'
 import { deleteStrategyDisabledReason, writeModeDisabledReason } from './matrix'
+import { suggestName } from '../lib/schedule'
+import RouteStep from './RouteStep'
+import BehaviorStep from './BehaviorStep'
+import ScheduleStep from './ScheduleStep'
 
-const STEPS = ['Source & table', 'Read strategy', 'Destination', 'Write behavior', 'Schedule', 'Review']
+const STEPS = ['Route', 'Behavior', 'Schedule & review']
 
 export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const [step, setStep] = useState(0)
@@ -29,7 +33,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [scheduleType, setScheduleType] = useState('FIXED_INTERVAL')
   const [intervalSeconds, setIntervalSeconds] = useState(900)
   const [name, setName] = useState('')
+  const [nameTouched, setNameTouched] = useState(false)
   const [validation, setValidation] = useState<ValidateResult | null>(null)
+  const [validationWarning, setValidationWarning] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -70,6 +76,28 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readStrategy, destConnId, options])
 
+  // Entering Schedule & review: suggest a name (until the user edits it) and auto-run validation.
+  useEffect(() => {
+    if (step !== 2) return
+    if (!nameTouched && !name) setName(suggestName(stream, destConn?.name ?? ''))
+    setValidation(null)
+    setValidationWarning(null)
+    api
+      .validatePipeline({
+        source_connection_id: sourceConnId,
+        destination_connection_id: destConnId,
+        read_strategy: readStrategy,
+        write_mode: writeMode,
+        delete_strategy: deleteStrategy,
+        primary_key_columns: primaryKey,
+      })
+      .then(setValidation)
+      .catch(() =>
+        setValidationWarning('Pre-flight validation could not run — the server will validate on create.'),
+      )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step])
+
   const selectSource = async (id: string) => {
     setSourceConnId(id)
     setStream('')
@@ -98,26 +126,17 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setPrimaryKey((pk) => (pk.includes(col) ? pk.filter((c) => c !== col) : [...pk, col]))
 
   const canNext = () => {
-    if (step === 0) return Boolean(sourceConnId && stream)
-    if (step === 1) return Boolean(readStrategy) && (readStrategy !== 'INCREMENTAL' || Boolean(cursorColumn))
-    if (step === 2) return Boolean(destConnId)
-    if (step === 3) return primaryKey.length > 0 && !writeReason(writeMode) && !deleteReason(deleteStrategy)
-    if (step === 4) return Boolean(scheduleType)
+    if (step === 0) return Boolean(sourceConnId && stream && destConnId)
+    if (step === 1)
+      return (
+        primaryKey.length > 0 &&
+        !writeReason(writeMode) &&
+        !deleteReason(deleteStrategy) &&
+        (readStrategy !== 'INCREMENTAL' || Boolean(cursorColumn))
+      )
     return true
   }
 
-  const doValidate = async () => {
-    setValidation(
-      await api.validatePipeline({
-        source_connection_id: sourceConnId,
-        destination_connection_id: destConnId,
-        read_strategy: readStrategy,
-        write_mode: writeMode,
-        delete_strategy: deleteStrategy,
-        primary_key_columns: primaryKey,
-      }),
-    )
-  }
   const doCreate = async () => {
     setError(null)
     try {
@@ -140,149 +159,72 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     }
   }
 
-  const radio = (
-    opt: { value: string; description: string },
-    selected: string,
-    onPick: (v: string) => void,
-    reason: (v: string) => string | null,
-  ) => {
-    const why = reason(opt.value)
-    return (
-      <label key={opt.value} className={why ? 'opt disabled' : 'opt'}>
-        <input
-          type="radio"
-          checked={selected === opt.value}
-          disabled={Boolean(why)}
-          onChange={() => onPick(opt.value)}
-        />
-        <span>
-          <strong>{opt.value}</strong>
-          <span className="muted"> — {opt.description}</span>
-          {why && <span className="error"> · {why}</span>}
-        </span>
-      </label>
-    )
-  }
-
   return (
     <div className="card form wizard">
-      <div className="steps">
-        {STEPS.map((label, i) => (
-          <span key={label} className={i === step ? 'step active' : i < step ? 'step done' : 'step'}>
-            {i + 1}. {label}
-          </span>
-        ))}
+      <div className="steps-head">
+        <h3>{STEPS[step]}</h3>
+        <span className="crumb">
+          {stream && `${sourceConn?.name ?? '…'}.${stream} → ${destConn?.name ?? '…'} · `}step {step + 1}/
+          {STEPS.length}
+        </span>
       </div>
       {error && <p className="error">{error}</p>}
 
       {step === 0 && (
-        <>
-          <label>
-            Source connection
-            <select value={sourceConnId} onChange={(e) => void selectSource(e.target.value)}>
-              <option value="">—</option>
-              {sourceConns.map((c) => (
-                <option key={c.id} value={c.id}>{c.name} ({c.connector})</option>
-              ))}
-            </select>
-          </label>
-          {streams.length > 0 && (
-            <label>
-              Table / stream
-              <select value={stream} onChange={(e) => void selectStream(e.target.value)}>
-                <option value="">—</option>
-                {streams.map((s) => <option key={s} value={s}>{s}</option>)}
-              </select>
-            </label>
-          )}
-          {Object.keys(columns).length > 0 && (
-            <div className="muted small">
-              {Object.keys(columns).length} columns: {Object.keys(columns).join(', ')}
-            </div>
-          )}
-        </>
+        <RouteStep
+          sourceConns={sourceConns}
+          destConns={destConns}
+          sourceConnId={sourceConnId}
+          destConnId={destConnId}
+          stream={stream}
+          streams={streams}
+          columns={columns}
+          onSelectSource={(id) => void selectSource(id)}
+          onSelectStream={(s) => void selectStream(s)}
+          onSelectDest={setDestConnId}
+        />
       )}
-
       {step === 1 && options && (
-        <>
-          {options.read_strategies.map((o) => radio(o, readStrategy, setReadStrategy, readReason))}
-          {readStrategy === 'INCREMENTAL' && (
-            <label>
-              Cursor column
-              <select value={cursorColumn} onChange={(e) => setCursorColumn(e.target.value)}>
-                <option value="">—</option>
-                {Object.keys(columns).map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </label>
-          )}
-        </>
+        <BehaviorStep
+          options={options}
+          readStrategy={readStrategy}
+          writeMode={writeMode}
+          deleteStrategy={deleteStrategy}
+          cursorColumn={cursorColumn}
+          columns={columns}
+          primaryKey={primaryKey}
+          readReason={readReason}
+          writeReason={writeReason}
+          deleteReason={deleteReason}
+          onRead={setReadStrategy}
+          onWrite={setWriteMode}
+          onDelete={setDeleteStrategy}
+          onCursor={setCursorColumn}
+          onTogglePk={togglePk}
+        />
       )}
-
-      {step === 2 && (
-        <label>
-          Destination connection
-          <select value={destConnId} onChange={(e) => setDestConnId(e.target.value)}>
-            <option value="">—</option>
-            {destConns.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.connector})</option>)}
-          </select>
-          <span className="muted small">Target table = source table ({stream}) in the destination schema.</span>
-        </label>
-      )}
-
-      {step === 3 && options && (
-        <>
-          <div className="label">Write mode</div>
-          {options.write_modes.map((o) => radio(o, writeMode, setWriteMode, writeReason))}
-          <div className="label">Delete handling</div>
-          {options.delete_strategies.map((o) => radio(o, deleteStrategy, setDeleteStrategy, deleteReason))}
-          <div className="label">Primary key (required — the dedup key)</div>
-          <div className="pk">
-            {Object.keys(columns).map((c) => (
-              <label key={c} className="chip">
-                <input type="checkbox" checked={primaryKey.includes(c)} onChange={() => togglePk(c)} /> {c}
-              </label>
-            ))}
-          </div>
-        </>
-      )}
-
-      {step === 4 && options && (
-        <>
-          {options.schedule_types
-            .filter((o) => o.value !== 'MANUAL')
-            .map((o) => radio(o, scheduleType, setScheduleType, () => null))}
-          {scheduleType === 'FIXED_INTERVAL' && (
-            <label>
-              Interval (seconds)
-              <input
-                type="number"
-                value={intervalSeconds}
-                onChange={(e) => setIntervalSeconds(Number(e.target.value))}
-              />
-            </label>
-          )}
-        </>
-      )}
-
-      {step === 5 && (
-        <>
-          <label>
-            Pipeline name
-            <input value={name} onChange={(e) => setName(e.target.value)} required />
-          </label>
-          <div className="summary muted small">
-            {sourceConn?.name}.{stream} → {destConn?.name} · {readStrategy} · {writeMode} ·
-            {' '}delete {deleteStrategy} · PK ({primaryKey.join(', ')}) · {scheduleType}
-          </div>
-          <button type="button" className="link" onClick={() => void doValidate()}>
-            Run pre-flight validation
-          </button>
-          {validation && (
-            <p className={validation.valid ? 'ok' : 'error'}>
-              {validation.valid ? '✓ valid' : `✕ ${validation.errors.join('; ')}`}
-            </p>
-          )}
-        </>
+      {step === 2 && options && (
+        <ScheduleStep
+          options={options}
+          scheduleType={scheduleType}
+          intervalSeconds={intervalSeconds}
+          name={name}
+          sourceConn={sourceConn}
+          destConn={destConn}
+          stream={stream}
+          readStrategy={readStrategy}
+          writeMode={writeMode}
+          deleteStrategy={deleteStrategy}
+          primaryKey={primaryKey}
+          validation={validation}
+          validationWarning={validationWarning}
+          onScheduleType={setScheduleType}
+          onInterval={setIntervalSeconds}
+          onName={(v) => {
+            setNameTouched(true)
+            setName(v)
+          }}
+        />
       )}
 
       <div className="actions">
