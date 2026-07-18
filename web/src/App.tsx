@@ -7,6 +7,7 @@ import Pipelines from './pages/Pipelines'
 import PipelineDetail from './pages/PipelineDetail'
 import Connections from './pages/Connections'
 import ConnectionNew from './pages/ConnectionNew'
+import ConnectionEdit from './pages/ConnectionEdit'
 import Runs from './pages/Runs'
 
 export default function App() {
@@ -28,6 +29,7 @@ export default function App() {
         <Route path="/pipelines/:id" element={<PipelineDetail />} />
         <Route path="/connections" element={<Connections />} />
         <Route path="/connections/new" element={<ConnectionNew />} />
+        <Route path="/connections/:id/edit" element={<ConnectionEdit />} />
         <Route path="/runs" element={<Runs />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

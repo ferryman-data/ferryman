@@ -1,10 +1,17 @@
-import { useMemo, useState, type ReactElement } from 'react'
-import { api, type ConnectorCatalogEntry, type JsonSchemaProp } from '../api/client'
+import { useEffect, useMemo, useState } from 'react'
+import { api, type Connection, type ConnectorCatalogEntry, type JsonSchemaProp } from '../api/client'
+
+// "host" -> "Host", "connection_string" -> "Connection String" — consistent with "Name".
+const labelText = (key: string) =>
+  key.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase())
+
+const isKeptSecret = (v: unknown): v is string => typeof v === 'string' && v.startsWith('kv:')
 
 interface Props {
   catalog: ConnectorCatalogEntry[]
   onCreated: () => void
   onCancel: () => void
+  existing?: Connection
 }
 
 type Role = 'source' | 'destination'
@@ -17,7 +24,8 @@ function inputType(prop: JsonSchemaProp): string {
   return 'text'
 }
 
-export default function ConnectionForm({ catalog, onCreated, onCancel }: Props) {
+export default function ConnectionForm({ catalog, onCreated, onCancel, existing }: Props) {
+  const editing = Boolean(existing)
   const [step, setStep] = useState(0)
   const [role, setRole] = useState<Role>('source')
   const forRole = useMemo(() => catalog.filter((c) => c.role === role), [catalog, role])
@@ -26,10 +34,38 @@ export default function ConnectionForm({ catalog, onCreated, onCancel }: Props) 
   const [config, setConfig] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [initDone, setInitDone] = useState(false)
 
   const selected = forRole.find((c) => c.name === connector)
   const props = selected?.config_schema.properties ?? {}
   const required = selected?.config_schema.required ?? []
+
+  // Edit mode: once the catalog entry is available, lock role/connector and prefill name + config.
+  // Secret fields are never surfaced (they come back as kv: refs) — they stay blank and are kept
+  // unless the user types a new value.
+  useEffect(() => {
+    if (!existing || initDone) return
+    const entry = catalog.find((c) => c.role === existing.role && c.name === existing.connector)
+    if (!entry) return
+    const secretKeys = new Set(
+      Object.entries(entry.config_schema.properties ?? {})
+        .filter(([, p]) => p['x-secret'])
+        .map(([k]) => k),
+    )
+    const cfg: Record<string, string> = {}
+    for (const [k, v] of Object.entries(existing.config)) {
+      if (secretKeys.has(k)) continue
+      cfg[k] = v == null ? '' : String(v)
+    }
+    /* eslint-disable react-hooks/set-state-in-effect -- one-time hydration from async props, guarded by initDone */
+    setRole(existing.role as Role)
+    setConnector(existing.connector)
+    setName(existing.name)
+    setConfig(cfg)
+    setStep(1)
+    setInitDone(true)
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [existing, catalog, initDone])
 
   const defaultsFor = (entry: ConnectorCatalogEntry | undefined): Record<string, string> => {
     const out: Record<string, string> = {}
@@ -48,28 +84,40 @@ export default function ConnectionForm({ catalog, onCreated, onCancel }: Props) 
     setConfig(defaultsFor(forRole.find((x) => x.name === c)))
   }
 
-  const missingRequired = required.filter((k) => !(config[k] ?? '').trim())
+  const keptSecret = (k: string) => editing && existing != null && isKeptSecret(existing.config[k])
+  const missingRequired = required.filter((k) => {
+    if ((config[k] ?? '').trim()) return false
+    if (props[k]?.['x-secret'] && keptSecret(k)) return false // existing secret kept
+    return true
+  })
   const canNext = () => {
     if (step === 0) return Boolean(connector)
     if (step === 1) return Boolean(name.trim()) && missingRequired.length === 0
     return true
   }
 
-  const create = async () => {
+  const save = async () => {
     setError(null)
     setBusy(true)
-    // Coerce numeric fields; drop empty optional values.
+    // Coerce numerics; drop empty optionals. Secret fields: send a new plaintext value if typed,
+    // otherwise re-send the existing kv: ref so it is preserved.
     const built: Record<string, unknown> = {}
     for (const [key, prop] of Object.entries(props)) {
       const raw = config[key]
+      if (prop['x-secret']) {
+        if (raw && raw.trim()) built[key] = raw.trim()
+        else if (keptSecret(key)) built[key] = existing!.config[key]
+        continue
+      }
       if (raw === undefined || raw === '') continue
       built[key] = prop.type === 'integer' || prop.type === 'number' ? Number(raw) : raw
     }
     try {
-      await api.createConnection({ name, role, connector, config: built })
+      if (editing && existing) await api.updateConnection(existing.id, { name, config: built })
+      else await api.createConnection({ name, role, connector, config: built })
       onCreated()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create connection')
+      setError(err instanceof Error ? err.message : 'Failed to save connection')
     } finally {
       setBusy(false)
     }
@@ -84,13 +132,32 @@ export default function ConnectionForm({ catalog, onCreated, onCancel }: Props) 
 
   const fieldLabel = (key: string, prop: JsonSchemaProp) => (
     <span className="field-name">
-      {key}
+      {labelText(key)}
       {required.includes(key) ? ' *' : ''}
       {fieldTip(prop)}
     </span>
   )
 
   const renderField = (key: string, prop: JsonSchemaProp) => {
+    if (prop.enum && prop.enum.length === 2 && prop.enum.every((v) => v === 'yes' || v === 'no')) {
+      const on = (config[key] ?? '') === 'yes'
+      return (
+        <label key={key} className="toggle-field">
+          {fieldLabel(key, prop)}
+          <span className="switch">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={on}
+              onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.checked ? 'yes' : 'no' }))}
+            />
+            <span className="track" aria-hidden>
+              <span className="knob" />
+            </span>
+          </span>
+        </label>
+      )
+    }
     if (prop.enum) {
       return (
         <fieldset key={key} className="enum-field" aria-label={key}>
@@ -112,43 +179,19 @@ export default function ConnectionForm({ catalog, onCreated, onCancel }: Props) 
         </fieldset>
       )
     }
+    const secretKept = Boolean(prop['x-secret']) && keptSecret(key)
     return (
       <label key={key}>
         {fieldLabel(key, prop)}
         <input
           type={inputType(prop)}
           value={config[key] ?? ''}
+          placeholder={secretKept ? '•••••••• unchanged' : undefined}
           onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.value }))}
-          required={required.includes(key)}
+          required={required.includes(key) && !secretKept}
         />
       </label>
     )
-  }
-
-  // Lay runs of consecutive enum (radio-group) fields side by side in a 2-column grid;
-  // scalar fields stay single-column. Keeps schema order.
-  const renderFields = () => {
-    const entries = Object.entries(props)
-    const out: ReactElement[] = []
-    let i = 0
-    while (i < entries.length) {
-      if (entries[i][1].enum) {
-        const group: [string, JsonSchemaProp][] = []
-        while (i < entries.length && entries[i][1].enum) {
-          group.push(entries[i])
-          i++
-        }
-        out.push(
-          <div key={`grid-${group[0][0]}`} className="field-grid">
-            {group.map(([k, p]) => renderField(k, p))}
-          </div>,
-        )
-      } else {
-        out.push(renderField(entries[i][0], entries[i][1]))
-        i++
-      }
-    }
-    return out
   }
 
   return (
@@ -162,7 +205,14 @@ export default function ConnectionForm({ catalog, onCreated, onCancel }: Props) 
       </div>
       {error && <p className="error">{error}</p>}
 
-      {step === 0 && (
+      {step === 0 && editing && (
+        <p className="muted">
+          Editing <strong>{connector}</strong> ({role}). Role and connector can’t be changed — create
+          a new connection to use a different one.
+        </p>
+      )}
+
+      {step === 0 && !editing && (
         <>
           <div className="label">Role</div>
           {(['source', 'destination'] as Role[]).map((r) => (
@@ -192,13 +242,13 @@ export default function ConnectionForm({ catalog, onCreated, onCancel }: Props) 
       )}
 
       {step === 1 && (
-        <>
+        <div className="field-grid">
           <label>
             Name
             <input value={name} onChange={(e) => setName(e.target.value)} required />
           </label>
-          {renderFields()}
-        </>
+          {Object.entries(props).map(([key, prop]) => renderField(key, prop))}
+        </div>
       )}
 
       {step === 2 && (
@@ -211,7 +261,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel }: Props) 
               .filter(([key]) => (config[key] ?? '') !== '')
               .map(([key, prop]) => (
                 <div key={key}>
-                  <dt className="muted">{key}</dt>
+                  <dt className="muted">{labelText(key)}</dt>
                   <dd className="mono">{prop['x-secret'] ? '••••••••' : config[key]}</dd>
                 </div>
               ))}
@@ -230,8 +280,8 @@ export default function ConnectionForm({ catalog, onCreated, onCancel }: Props) 
             Next
           </button>
         ) : (
-          <button type="button" disabled={busy} onClick={() => void create()}>
-            {busy ? 'Creating…' : 'Create'}
+          <button type="button" disabled={busy} onClick={() => void save()}>
+            {busy ? 'Saving…' : editing ? 'Save changes' : 'Create'}
           </button>
         )}
         <button type="button" className="link" onClick={onCancel}>

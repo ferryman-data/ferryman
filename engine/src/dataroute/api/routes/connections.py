@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Response
 
 from dataroute.api import connections as svc
 from dataroute.api.deps import current_user, get_fernet, get_session
-from dataroute.api.schemas import ConnectionCreate, ConnectionOut
+from dataroute.api.schemas import ConnectionCreate, ConnectionOut, ConnectionUpdate
 
 router = APIRouter()
 
@@ -27,6 +27,17 @@ def list_connections(user=Depends(current_user), db=Depends(get_session)):
 @router.get("/connections/{conn_id}", response_model=ConnectionOut)
 def get_connection(conn_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
     return svc.get_connection(db, user.tenant_id, conn_id)
+
+
+@router.patch("/connections/{conn_id}", response_model=ConnectionOut)
+def update_connection(
+    conn_id: uuid.UUID,
+    body: ConnectionUpdate,
+    user=Depends(current_user),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    return svc.update_connection(db, fernet, user.tenant_id, conn_id, body)
 
 
 @router.delete("/connections/{conn_id}", status_code=204)

@@ -22,7 +22,8 @@ export default function Connections() {
     }
   }
 
-  const remove = async (id: string) => {
+  const remove = async (id: string, name: string) => {
+    if (!window.confirm(`Delete connection "${name}"? This cannot be undone.`)) return
     await api.deleteConnection(id)
     load()
   }
@@ -30,7 +31,10 @@ export default function Connections() {
   return (
     <div>
       <div className="page-head">
-        <h2>Connections</h2>
+        <div className="titles">
+          <h2>Connections</h2>
+          <span className="subtitle">Reusable source and destination credentials.</span>
+        </div>
         <Link to="/connections/new" className="btn">
           + New connection
         </Link>
@@ -52,22 +56,28 @@ export default function Connections() {
             const t = tests[c.id]
             return (
               <tr key={c.id}>
-                <td className="mono">{c.name}</td>
-                <td>{c.role}</td>
-                <td>{c.connector}</td>
                 <td>
-                  <button className="link" onClick={() => void runTest(c.id)}>
-                    Test
-                  </button>{' '}
-                  {t === 'running' && <span className="muted">testing…</span>}
-                  {t && t !== 'running' && (
-                    <span className={t.ok ? 'ok' : 'error'}>
-                      {t.ok ? '✓ ok' : `✕ ${t.error}`}
-                    </span>
-                  )}
+                  <Link to={`/connections/${c.id}/edit`} className="link">
+                    {c.name}
+                  </Link>
+                </td>
+                <td><span className={c.role === 'source' ? 'tag accent' : 'tag'}>{c.role}</span></td>
+                <td><span className="tag">{c.connector}</span></td>
+                <td>
+                  <div className="row-actions">
+                    <button className="btn-ghost" onClick={() => void runTest(c.id)}>
+                      Test
+                    </button>
+                    {t === 'running' && <span className="muted test-result">testing…</span>}
+                    {t && t !== 'running' && (
+                      <span className={t.ok ? 'ok test-result' : 'error test-result'}>
+                        {t.ok ? '✓ connected' : `✕ ${t.error}`}
+                      </span>
+                    )}
+                  </div>
                 </td>
                 <td>
-                  <button className="link" onClick={() => void remove(c.id)}>
+                  <button className="danger-link" onClick={() => void remove(c.id, c.name)}>
                     Delete
                   </button>
                 </td>
@@ -76,8 +86,9 @@ export default function Connections() {
           })}
           {connections.length === 0 && (
             <tr>
-              <td colSpan={5} className="muted">
-                No connections yet.
+              <td colSpan={5} className="empty">
+                <span className="empty-t">No connections yet</span>
+                Add a source or destination to get started.
               </td>
             </tr>
           )}

@@ -79,22 +79,40 @@ def list_connections(session, tenant_id) -> list[dict]:
     return out
 
 
-def get_connection(session, tenant_id, conn_id) -> dict:
+def _find_row(session, tenant_id, conn_id):
     for role, model in _MODELS.items():
         row = session.get(model, conn_id)
         if row is not None and row.tenant_id == tenant_id:
-            return _serialize(row, role)
+            return row, role
     raise HTTPException(status_code=404, detail="Connection not found")
+
+
+def get_connection(session, tenant_id, conn_id) -> dict:
+    row, role = _find_row(session, tenant_id, conn_id)
+    return _serialize(row, role)
+
+
+def update_connection(session, fernet, tenant_id, conn_id, payload) -> dict:
+    # Role and connector are immutable; only name + config change. Secret fields kept as their
+    # existing kv: ref pass straight through _store_secrets; a new plaintext value is re-encrypted.
+    row, role = _find_row(session, tenant_id, conn_id)
+    connector = _connector_for(role, row.connector)
+    try:
+        validate_connector_config(connector, payload.config)
+    except PipelineConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    stored = _store_secrets(payload.config, connector.config_schema, tenant_id, fernet, session)
+    row.name = payload.name
+    row.config = stored
+    session.commit()
+    session.refresh(row)
+    return _serialize(row, role)
 
 
 def delete_connection(session, tenant_id, conn_id) -> None:
-    for model in _MODELS.values():
-        row = session.get(model, conn_id)
-        if row is not None and row.tenant_id == tenant_id:
-            session.delete(row)
-            session.commit()
-            return
-    raise HTTPException(status_code=404, detail="Connection not found")
+    row, _ = _find_row(session, tenant_id, conn_id)
+    session.delete(row)
+    session.commit()
 
 
 def test_connection(session, fernet, tenant_id, conn_id) -> dict:

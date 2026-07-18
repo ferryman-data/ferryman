@@ -74,6 +74,79 @@ def test_get_missing_connection_404(client, user):
     assert client.get(f"/connections/{uuid.uuid4()}").status_code == 404
 
 
+# --- update (PATCH) ---
+
+
+def test_update_requires_auth(client):
+    r = client.patch(f"/connections/{uuid.uuid4()}", json={"name": "x", "config": {}})
+    assert r.status_code == 401
+
+
+def test_update_missing_connection_404(client, user):
+    _login(client, user)
+    r = client.patch(f"/connections/{uuid.uuid4()}", json={"name": "x", "config": _PG["config"]})
+    assert r.status_code == 404
+
+
+def test_update_changes_name_and_nonsecret_field(client, user):
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    kept_secret = created["config"]["password"]  # kv: ref
+    r = client.patch(
+        f"/connections/{created['id']}",
+        json={"name": "renamed", "config": {**created["config"], "host": "newhost"}},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["name"] == "renamed"
+    assert body["config"]["host"] == "newhost"
+    # role/connector unchanged; passing the existing kv: ref keeps the same secret
+    assert body["role"] == "source"
+    assert body["connector"] == "postgres"
+    assert body["config"]["password"] == kept_secret
+
+
+def test_update_keeps_existing_secret_decryptable(client, user, api_engine, fernet_key):
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    updated = client.patch(
+        f"/connections/{created['id']}",
+        json={"name": _PG["name"], "config": {**created["config"], "host": "h2"}},
+    ).json()
+    kv_ref = updated["config"]["password"][len("kv:"):]
+    with Session(api_engine) as s:
+        assert DbSecretResolver(s, Fernet(fernet_key.encode())).resolve(kv_ref) == "s3cret"
+
+
+def test_update_replaces_secret_with_new_plaintext(client, user, api_engine, fernet_key):
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    old_ref = created["config"]["password"]
+    r = client.patch(
+        f"/connections/{created['id']}",
+        json={"name": _PG["name"], "config": {**created["config"], "password": "newpw"}},
+    )
+    assert r.status_code == 200, r.text
+    new_ref = r.json()["config"]["password"]
+    assert new_ref.startswith("kv:")
+    assert new_ref != old_ref
+    assert "newpw" not in r.text
+    with Session(api_engine) as s:
+        resolver = DbSecretResolver(s, Fernet(fernet_key.encode()))
+        assert resolver.resolve(new_ref[len("kv:"):]) == "newpw"
+
+
+def test_update_invalid_config_rejected(client, user):
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    r = client.patch(
+        f"/connections/{created['id']}",
+        json={"name": "x", "config": {"host": "h"}},  # missing required dbname/user
+    )
+    assert r.status_code == 400
+    assert "invalid" in r.text.lower()
+
+
 # --- 2d-2: live endpoints (test / streams / schema) ---
 
 

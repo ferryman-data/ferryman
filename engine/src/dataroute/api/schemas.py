@@ -23,6 +23,11 @@ class ConnectionCreate(BaseModel):
     config: dict
 
 
+class ConnectionUpdate(BaseModel):
+    name: str
+    config: dict  # role/connector are immutable; secret fields may be kv: refs (kept) or plaintext
+
+
 class ConnectionOut(BaseModel):
     id: str
     name: str

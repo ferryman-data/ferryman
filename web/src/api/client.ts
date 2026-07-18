@@ -153,12 +153,15 @@ export const api = {
   catalogConnectors: () => request<ConnectorCatalogEntry[]>('GET', '/catalog/connectors'),
 
   listConnections: () => request<Connection[]>('GET', '/connections'),
+  getConnection: (id: string) => request<Connection>('GET', `/connections/${id}`),
   createConnection: (body: {
     name: string
     role: string
     connector: string
     config: Record<string, unknown>
   }) => request<Connection>('POST', '/connections', body),
+  updateConnection: (id: string, body: { name: string; config: Record<string, unknown> }) =>
+    request<Connection>('PATCH', `/connections/${id}`, body),
   deleteConnection: (id: string) => request<void>('DELETE', `/connections/${id}`),
   testConnection: (id: string) => request<TestResult>('POST', `/connections/${id}/test`),
 
