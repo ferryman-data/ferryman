@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Run } from '../api/client'
-import { formatDuration, isRetryable, statusClass } from '../lib/runs'
+import { formatDuration, isRetryable, statusClass, statusLabel } from '../lib/runs'
 
 interface Props {
   runs: Run[]
@@ -76,7 +76,7 @@ function RunRows({
       <tr className={expandable ? 'clickable' : ''} onClick={expandable ? onToggle : undefined}>
         {pipelineName && <td className="mono">{pipelineName(r.pipeline_id)}</td>}
         <td>
-          <span className={statusClass(r.status)}>{r.status}</span>
+          <span className={statusClass(r.status)}>{statusLabel(r.status)}</span>
           {isRetryable(r.status) && <span className="muted small"> · retry {r.attempt}</span>}
         </td>
         <td>{when(r.started_at ?? r.queued_at)}</td>

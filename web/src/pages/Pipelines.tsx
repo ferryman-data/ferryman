@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
+import { statusLabel } from '../lib/runs'
 import Wizard from '../wizard/Wizard'
 
 function statusPill(status: string): string {
@@ -71,7 +72,7 @@ export default function Pipelines() {
               <td><span className="tag">{p.read_strategy}</span></td>
               <td><span className="tag">{p.write_mode}</span></td>
               <td><span className="tag">{p.schedule_type}</span></td>
-              <td><span className={statusPill(p.status)}>{p.status}</span></td>
+              <td><span className={statusPill(p.status)}>{statusLabel(p.status)}</span></td>
             </tr>
           ))}
           {pipelines.length === 0 && (

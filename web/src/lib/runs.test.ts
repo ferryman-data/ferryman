@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Run } from '../api/client'
-import { formatDuration, isRetryable, statusClass } from './runs'
+import { formatDuration, isRetryable, statusClass, statusLabel } from './runs'
 
 function run(over: Partial<Run>): Run {
   return {
@@ -28,6 +28,15 @@ describe('statusClass', () => {
     expect(statusClass('FAILED')).toBe('pill fail')
     expect(statusClass('CONFIG_ERROR')).toBe('pill config')
     expect(statusClass('RUNNING')).toBe('pill running')
+  })
+})
+
+describe('statusLabel', () => {
+  it('sentence-cases enum values', () => {
+    expect(statusLabel('SUCCEEDED')).toBe('Succeeded')
+    expect(statusLabel('CONFIG_ERROR')).toBe('Config error')
+    expect(statusLabel('QUEUED')).toBe('Queued')
+    expect(statusLabel('ACTIVE')).toBe('Active')
   })
 })
 

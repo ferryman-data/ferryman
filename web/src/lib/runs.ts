@@ -16,6 +16,11 @@ export function statusClass(status: string): string {
   }
 }
 
+export function statusLabel(status: string): string {
+  const s = status.replace(/_/g, ' ').toLowerCase()
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
 export function isRetryable(status: string): boolean {
   return status === 'FAILED'
 }
