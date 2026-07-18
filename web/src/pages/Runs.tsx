@@ -19,7 +19,10 @@ export default function Runs() {
   return (
     <div>
       <div className="page-head">
-        <h2>Runs</h2>
+        <div className="titles">
+          <h2>Runs</h2>
+          <span className="subtitle">Execution history across all pipelines. Click a failed run for details.</span>
+        </div>
       </div>
       <RunsTable runs={runs} pipelineName={(id) => names[id] ?? id.slice(0, 8)} />
     </div>

@@ -3,6 +3,14 @@ import { Link } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
 import Wizard from '../wizard/Wizard'
 
+function statusPill(status: string): string {
+  const u = status.toUpperCase()
+  if (u === 'ACTIVE' || u === 'ENABLED') return 'pill ok'
+  if (u.includes('ERROR') || u === 'FAILED') return 'pill fail'
+  if (u === 'PAUSED' || u === 'DISABLED' || u === 'ARCHIVED') return 'pill cancelled'
+  return 'pill cancelled'
+}
+
 export default function Pipelines() {
   const [pipelines, setPipelines] = useState<Pipeline[]>([])
   const [creating, setCreating] = useState(false)
@@ -33,7 +41,10 @@ export default function Pipelines() {
   return (
     <div>
       <div className="page-head">
-        <h2>Pipelines</h2>
+        <div className="titles">
+          <h2>Pipelines</h2>
+          <span className="subtitle">Configured data routes from source to destination.</span>
+        </div>
         <button onClick={() => setCreating(true)}>+ New pipeline</button>
       </div>
       {error && <p className="error">{error}</p>}
@@ -51,22 +62,23 @@ export default function Pipelines() {
         <tbody>
           {pipelines.map((p) => (
             <tr key={p.id}>
-              <td className="mono">
+              <td>
                 <Link to={`/pipelines/${p.id}`} className="link">
                   {p.name}
                 </Link>
               </td>
               <td className="mono">{p.stream}</td>
-              <td>{p.read_strategy}</td>
-              <td>{p.write_mode}</td>
-              <td>{p.schedule_type}</td>
-              <td>{p.status}</td>
+              <td><span className="tag">{p.read_strategy}</span></td>
+              <td><span className="tag">{p.write_mode}</span></td>
+              <td><span className="tag">{p.schedule_type}</span></td>
+              <td><span className={statusPill(p.status)}>{p.status}</span></td>
             </tr>
           ))}
           {pipelines.length === 0 && (
             <tr>
-              <td colSpan={6} className="muted">
-                No pipelines yet.
+              <td colSpan={6} className="empty">
+                <span className="empty-t">No pipelines yet</span>
+                Create one to start routing data.
               </td>
             </tr>
           )}

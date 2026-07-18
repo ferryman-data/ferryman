@@ -31,7 +31,7 @@ export default function Layout() {
         <div className="sidebar-footer">
           <span className="email">{user?.email}</span>
           <button className="link" onClick={toggle}>
-            {theme === 'dark' ? '☀ Light mode' : '🌙 Dark mode'}
+            {theme === 'dark' ? 'Light mode' : 'Dark mode'}
           </button>
           <button className="link" onClick={() => void logout()}>
             Sign out

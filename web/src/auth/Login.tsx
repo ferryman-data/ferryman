@@ -24,7 +24,22 @@ export default function Login() {
   return (
     <div className="login">
       <form className="login-card" onSubmit={submit}>
-        <div className="brand">DataRoute</div>
+        <div className="login-mark">
+          <svg className="glyph" viewBox="0 0 48 48" fill="none" aria-hidden>
+            <path
+              d="M11 24H21M21 24L33 13M21 24L33 35"
+              stroke="var(--accent)"
+              strokeWidth="3.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <circle cx="11" cy="24" r="4.5" fill="var(--bg)" stroke="var(--accent)" strokeWidth="3" />
+            <circle cx="34" cy="12" r="4" fill="var(--accent)" />
+            <circle cx="34" cy="36" r="4" fill="var(--accent)" />
+          </svg>
+          <span className="word">DataRoute</span>
+        </div>
+        <p className="login-tag">Move data between systems, on a schedule you trust.</p>
         <input
           type="email"
           placeholder="Email"

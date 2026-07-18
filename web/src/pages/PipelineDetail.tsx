@@ -1,20 +1,37 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { api, type Pipeline, type Run } from '../api/client'
+import { api, type Connection, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
+
+function statusPill(status: string): string {
+  const u = status.toUpperCase()
+  if (u === 'ACTIVE' || u === 'ENABLED') return 'pill ok'
+  if (u.includes('ERROR') || u === 'FAILED') return 'pill fail'
+  return 'pill cancelled'
+}
 
 export default function PipelineDetail() {
   const { id } = useParams<{ id: string }>()
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [runs, setRuns] = useState<Run[]>([])
+  const [connections, setConnections] = useState<Connection[]>([])
 
   useEffect(() => {
     if (!id) return
     api.getPipeline(id).then(setPipeline).catch(() => undefined)
     api.pipelineRuns(id).then(setRuns).catch(() => undefined)
+    api.listConnections().then(setConnections).catch(() => undefined)
   }, [id])
 
+  const names = useMemo(
+    () => Object.fromEntries(connections.map((c) => [c.id, c.name])),
+    [connections],
+  )
+
   if (!pipeline) return <div className="muted">Loading…</div>
+
+  const src = names[pipeline.source_connection_id] ?? pipeline.source_connection_id.slice(0, 8)
+  const dst = names[pipeline.destination_connection_id] ?? pipeline.destination_connection_id.slice(0, 8)
 
   return (
     <div>
@@ -23,15 +40,37 @@ export default function PipelineDetail() {
           <Link to="/pipelines" className="link">
             Pipelines
           </Link>{' '}
-          / <span className="mono">{pipeline.name}</span>
+          <span className="muted">/</span> <span className="mono">{pipeline.name}</span>
         </h2>
+        <span className={statusPill(pipeline.status)}>{pipeline.status}</span>
       </div>
-      <div className="card small">
-        <span className="mono">{pipeline.stream}</span> · {pipeline.read_strategy} ·{' '}
-        {pipeline.write_mode} · delete {pipeline.delete_strategy} · PK (
-        {pipeline.primary_key_columns.join(', ')}) · {pipeline.schedule_type} · {pipeline.status}
+
+      <div className="card detail-card">
+        <div className="spec">
+          <span className="node">{src}</span>
+          <span className="tag">{pipeline.stream}</span>
+          <span className="arrow">──▸</span>
+          <span className="node">{dst}</span>
+        </div>
+        <div className="row">
+          <span className="k">Read</span>
+          <span className="tag">{pipeline.read_strategy}</span>
+          <span className="k">Write</span>
+          <span className="tag">{pipeline.write_mode}</span>
+          <span className="k">Delete</span>
+          <span className="tag">{pipeline.delete_strategy}</span>
+          <span className="k">Schedule</span>
+          <span className="tag">{pipeline.schedule_type}</span>
+        </div>
+        <div className="row">
+          <span className="k">Primary key</span>
+          {pipeline.primary_key_columns.map((c) => (
+            <span key={c} className="tag accent">{c}</span>
+          ))}
+        </div>
       </div>
-      <div className="label">Runs</div>
+
+      <div className="label">Run history</div>
       <RunsTable runs={runs} />
     </div>
   )
