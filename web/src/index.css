@@ -185,6 +185,7 @@ button:disabled {
   text-align: left;
   border-radius: 4px;
   font-weight: 550;
+  text-decoration: none;
 }
 .link:hover {
   color: var(--accent);
