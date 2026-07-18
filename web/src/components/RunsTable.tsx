@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Run } from '../api/client'
-import { formatDuration, isRetryable, statusClass, statusLabel } from '../lib/runs'
+import { formatBetween, formatDuration, isRetryable, statusClass, statusLabel } from '../lib/runs'
 
 interface Props {
   runs: Run[]
@@ -28,21 +28,16 @@ export default function RunsTable({ runs, pipelineName }: Props) {
         </tr>
       </thead>
       <tbody>
-        {runs.map((r) => {
-          const expandable = Boolean(r.error_message)
-          const isOpen = open === r.id
-          return (
-            <RunRows
-              key={r.id}
-              run={r}
-              pipelineName={pipelineName}
-              expandable={expandable}
-              isOpen={isOpen}
-              onToggle={() => setOpen(isOpen ? null : r.id)}
-              when={when}
-            />
-          )
-        })}
+        {runs.map((r) => (
+          <RunRows
+            key={r.id}
+            run={r}
+            pipelineName={pipelineName}
+            isOpen={open === r.id}
+            onToggle={() => setOpen(open === r.id ? null : r.id)}
+            when={when}
+          />
+        ))}
         {runs.length === 0 && (
           <tr>
             <td colSpan={pipelineName ? 7 : 6} className="muted">
@@ -58,14 +53,12 @@ export default function RunsTable({ runs, pipelineName }: Props) {
 function RunRows({
   run: r,
   pipelineName,
-  expandable,
   isOpen,
   onToggle,
   when,
 }: {
   run: Run
   pipelineName?: (id: string) => string
-  expandable: boolean
   isOpen: boolean
   onToggle: () => void
   when: (iso: string | null) => string
@@ -73,7 +66,7 @@ function RunRows({
   const cols = pipelineName ? 7 : 6
   return (
     <>
-      <tr className={expandable ? 'clickable' : ''} onClick={expandable ? onToggle : undefined}>
+      <tr className="clickable" onClick={onToggle}>
         {pipelineName && <td className="mono">{pipelineName(r.pipeline_id)}</td>}
         <td>
           <span className={statusClass(r.status)}>{statusLabel(r.status)}</span>
@@ -85,10 +78,47 @@ function RunRows({
         <td className="num">{r.records_written || '—'}</td>
         <td className="num">{r.records_skipped || '—'}</td>
       </tr>
-      {isOpen && r.error_message && (
+      {isOpen && (
         <tr>
           <td colSpan={cols}>
-            <pre className="err-detail">{r.error_message}</pre>
+            <div className="run-detail">
+              <div className="phases">
+                <div>
+                  <span className="k">Queued</span>
+                  <span className="v">{when(r.queued_at)}</span>
+                </div>
+                <div>
+                  <span className="k">Started</span>
+                  <span className="v">{when(r.started_at)}</span>
+                  <span className="d">{formatBetween(r.queued_at, r.started_at)} queue wait</span>
+                </div>
+                <div>
+                  <span className="k">Staged</span>
+                  <span className="v">{when(r.staged_at)}</span>
+                  <span className="d">{formatBetween(r.started_at, r.staged_at)} extract + stage</span>
+                </div>
+                <div>
+                  <span className="k">Completed</span>
+                  <span className="v">{when(r.completed_at)}</span>
+                  <span className="d">{formatBetween(r.staged_at, r.completed_at)} merge</span>
+                </div>
+              </div>
+              <div className="meta">
+                run {r.id} · worker {r.worker_id ?? '—'} · attempt {r.attempt}
+              </div>
+              {r.checkpoint_data != null && (
+                <div>
+                  <div className="sect">Checkpoint</div>
+                  <pre className="err-detail">{JSON.stringify(r.checkpoint_data, null, 2)}</pre>
+                </div>
+              )}
+              {r.error_message && (
+                <div>
+                  <div className="sect">Error</div>
+                  <pre className="err-detail">{r.error_message}</pre>
+                </div>
+              )}
+            </div>
           </td>
         </tr>
       )}

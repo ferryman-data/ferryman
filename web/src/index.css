@@ -625,6 +625,52 @@ table.grid.col-table input[type='checkbox'] {
   overflow: auto;
 }
 
+/* Run detail expansion panel */
+.run-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px;
+  margin: 2px 0;
+  background: var(--surface-2);
+  border-radius: var(--r);
+}
+.run-detail .phases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+}
+.run-detail .phases > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.run-detail .phases .k {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.run-detail .phases .v {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+.run-detail .phases .d {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.run-detail .meta {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.run-detail .sect {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
 /* ---------- Overview metrics ---------- */
 .metric-strip {
   display: flex;
