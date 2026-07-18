@@ -19,7 +19,6 @@
   --accent-contrast: #0a0b0d;
   --accent-soft: rgba(182, 245, 61, 0.12);
   --accent-line: rgba(182, 245, 61, 0.28);
-  --accent-glow: rgba(182, 245, 61, 0.45);
 
   /* Status — kept distinct from the lime accent */
   --ok: #5fd6a0;
@@ -28,12 +27,11 @@
   --info: #54c7ec;
   --code-bg: #08090b;
 
-  --r: 9px;
-  --r-lg: 14px;
+  --r: 6px;
+  --r-lg: 8px;
   --r-pill: 999px;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
-  --shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 1px 2px rgba(0, 0, 0, 0.5),
-    0 18px 40px -22px rgba(0, 0, 0, 0.8);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
   --t: 150ms cubic-bezier(0.4, 0, 0.2, 1);
 
   --font-display: 'Bricolage Grotesque', 'Hanken Grotesk', system-ui, sans-serif;
@@ -68,7 +66,6 @@
   --accent-contrast: #ffffff;
   --accent-soft: rgba(77, 124, 15, 0.1);
   --accent-line: rgba(77, 124, 15, 0.3);
-  --accent-glow: rgba(77, 124, 15, 0.25);
 
   --ok: #15803d;
   --warn: #b45309;
@@ -76,9 +73,8 @@
   --info: #0369a1;
   --code-bg: #f2f2ee;
 
-  --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.07);
-  --shadow: 0 1px 0 rgba(255, 255, 255, 0.6) inset, 0 1px 2px rgba(24, 24, 27, 0.06),
-    0 16px 36px -20px rgba(24, 24, 27, 0.22);
+  --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.05);
+  --shadow: 0 1px 3px rgba(24, 24, 27, 0.08);
 }
 
 * {
@@ -89,23 +85,6 @@ body {
   margin: 0;
   background: var(--bg);
   transition: background var(--t), color var(--t);
-}
-
-/* Atmosphere: a faint lime aurora bleeding from the top */
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(900px 480px at 78% -8%, rgba(182, 245, 61, 0.07), transparent 70%),
-    radial-gradient(700px 420px at 8% 0%, rgba(84, 199, 236, 0.05), transparent 70%);
-}
-:root[data-theme='light'] body::before {
-  background:
-    radial-gradient(900px 480px at 80% -10%, rgba(77, 124, 15, 0.06), transparent 70%),
-    radial-gradient(700px 420px at 5% 0%, rgba(3, 105, 161, 0.04), transparent 70%);
 }
 
 h1,
@@ -179,7 +158,6 @@ select:focus-visible {
   border-radius: var(--r);
   font-weight: 650;
   letter-spacing: -0.01em;
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.25) inset, 0 6px 18px -8px var(--accent-glow);
 }
 .btn {
   display: inline-block;
@@ -192,12 +170,6 @@ select:focus-visible {
 .wizard .actions button:not(.link):hover,
 .login-card button:hover {
   background: var(--accent-2);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.3) inset, 0 8px 22px -8px var(--accent-glow);
-}
-.page-head button:active,
-.btn:active,
-.login-card button:active {
-  transform: translateY(1px);
 }
 button:disabled {
   opacity: 0.45;
@@ -208,16 +180,14 @@ button:disabled {
 .link {
   background: none;
   border: 0;
-  color: var(--accent);
+  color: var(--text);
   padding: 0;
   text-align: left;
   border-radius: 4px;
   font-weight: 550;
 }
 .link:hover {
-  color: var(--accent-2);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  color: var(--accent);
 }
 
 /* Inputs */
@@ -254,7 +224,6 @@ input::placeholder {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(700px 520px at 50% -5%, var(--accent-soft), transparent 60%),
     linear-gradient(transparent 0 39px, var(--hairline) 39px 40px) 0 0 / 40px 40px,
     linear-gradient(90deg, transparent 0 39px, var(--hairline) 39px 40px) 0 0 / 40px 40px;
   mask-image: radial-gradient(680px 540px at 50% 30%, #000 30%, transparent 75%);
@@ -267,11 +236,10 @@ input::placeholder {
   gap: 15px;
   width: 332px;
   padding: 34px 32px 30px;
-  background: linear-gradient(180deg, var(--surface), var(--surface-2));
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow);
-  animation: rise 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 .login-mark {
   display: flex;
@@ -283,7 +251,6 @@ input::placeholder {
   width: 36px;
   height: 36px;
   flex-shrink: 0;
-  filter: drop-shadow(0 3px 10px var(--accent-glow));
 }
 .login-mark .word {
   font-family: var(--font-display);
@@ -652,14 +619,6 @@ table.grid tr.clickable {
   text-transform: uppercase;
   color: var(--muted);
 }
-.stat-big:nth-child(2),
-.stat-row .stat:nth-child(2) {
-  animation-delay: 60ms;
-}
-.stat-row .stat:nth-child(3) {
-  animation-delay: 120ms;
-}
-
 /* legacy tiles (kept for any remaining callers) */
 .tiles {
   display: flex;
@@ -1085,16 +1044,6 @@ td.empty .empty-t {
   flex-shrink: 0;
 }
 
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
 @keyframes pulse {
   0%,
   100% {
