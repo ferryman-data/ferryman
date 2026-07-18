@@ -25,12 +25,16 @@ export function isRetryable(status: string): boolean {
   return status === 'FAILED'
 }
 
-export function formatDuration(run: Run): string {
-  if (!run.started_at) return '—'
-  const end = run.completed_at ?? new Date().toISOString()
-  const ms = new Date(end).getTime() - new Date(run.started_at).getTime()
+export function formatBetween(startIso: string | null, endIso: string | null): string {
+  if (!startIso || !endIso) return '—'
+  const ms = new Date(endIso).getTime() - new Date(startIso).getTime()
   if (!Number.isFinite(ms) || ms < 0) return '—'
   const s = Math.round(ms / 1000)
   if (s < 60) return `${s}s`
   return `${Math.floor(s / 60)}m ${s % 60}s`
+}
+
+export function formatDuration(run: Run): string {
+  if (!run.started_at) return '—'
+  return formatBetween(run.started_at, run.completed_at ?? new Date().toISOString())
 }

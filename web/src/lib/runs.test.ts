@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Run } from '../api/client'
-import { formatDuration, isRetryable, statusClass, statusLabel } from './runs'
+import { formatBetween, formatDuration, isRetryable, statusClass, statusLabel } from './runs'
 
 function run(over: Partial<Run>): Run {
   return {
@@ -44,6 +44,18 @@ describe('isRetryable', () => {
   it('only FAILED is retryable; CONFIG_ERROR is terminal', () => {
     expect(isRetryable('FAILED')).toBe(true)
     expect(isRetryable('CONFIG_ERROR')).toBe(false)
+  })
+})
+
+describe('formatBetween', () => {
+  it('formats seconds and minutes', () => {
+    expect(formatBetween('2026-01-01T00:00:00Z', '2026-01-01T00:00:04Z')).toBe('4s')
+    expect(formatBetween('2026-01-01T00:00:00Z', '2026-01-01T00:01:05Z')).toBe('1m 5s')
+  })
+  it('dashes on missing or negative', () => {
+    expect(formatBetween(null, '2026-01-01T00:00:00Z')).toBe('—')
+    expect(formatBetween('2026-01-01T00:00:00Z', null)).toBe('—')
+    expect(formatBetween('2026-01-01T00:01:00Z', '2026-01-01T00:00:00Z')).toBe('—')
   })
 })
 
