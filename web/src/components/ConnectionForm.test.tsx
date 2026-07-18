@@ -26,13 +26,6 @@ const azure: ConnectorCatalogEntry[] = [
   },
 ]
 
-function gotoConfigure(catalog: ConnectorCatalogEntry[], connectorLabel: string) {
-  const r = render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
-  fireEvent.click(screen.getByLabelText(connectorLabel))
-  fireEvent.click(screen.getByText('Next'))
-  return r
-}
-
 const catalog: ConnectorCatalogEntry[] = [
   {
     name: 'postgres',
@@ -52,27 +45,56 @@ const catalog: ConnectorCatalogEntry[] = [
   },
 ]
 
-describe('ConnectionForm stepper', () => {
-  it('starts on the Type step showing connector choices, not config fields', () => {
+function pick(cat: ConnectorCatalogEntry[], connectorName: string) {
+  const r = render(<ConnectionForm catalog={cat} onCreated={() => {}} onCancel={() => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(connectorName) }))
+  return r
+}
+
+describe('ConnectionForm single page', () => {
+  it('shows connector cards and no fields until one is picked', () => {
     render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
-    expect(screen.getByLabelText('postgres')).toBeInTheDocument() // connector choice
-    expect(screen.queryByText('Host *')).not.toBeInTheDocument() // config deferred to next step
+    expect(screen.getByRole('button', { name: /postgres/ })).toBeInTheDocument()
+    expect(screen.queryByText('Host *')).not.toBeInTheDocument()
+    expect(screen.queryByText('Create connection')).not.toBeInTheDocument()
   })
 
-  it('disables Next until a connector is chosen', () => {
-    render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
-    expect(screen.getByText('Next')).toBeDisabled()
-    fireEvent.click(screen.getByLabelText('postgres'))
-    expect(screen.getByText('Next')).not.toBeDisabled()
+  it('picking a connector collapses the picker and reveals fields', () => {
+    pick(catalog, 'postgres')
+    expect(screen.getByText('Host *')).toBeInTheDocument()
+    expect(screen.getByText('Change')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /PostgreSQL database/ })).not.toBeInTheDocument()
   })
 
-  it('reveals config inputs after advancing to Configure', () => {
-    render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
-    fireEvent.click(screen.getByLabelText('postgres'))
-    fireEvent.click(screen.getByText('Next'))
-    expect(screen.getByText('Host *')).toBeInTheDocument() // required marker shown
-    expect(screen.getByText('Port')).toBeInTheDocument() // optional, no marker
+  it('Change reopens the picker grid', () => {
+    pick(catalog, 'postgres')
+    fireEvent.click(screen.getByText('Change'))
+    expect(screen.getByRole('button', { name: /postgres/ })).toBeInTheDocument()
+  })
+
+  it('groups secret fields under a Credentials section', () => {
+    pick(catalog, 'postgres')
+    expect(screen.getByText('Credentials')).toBeInTheDocument()
+    expect(screen.getByText('Connection')).toBeInTheDocument()
     expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password')
+  })
+
+  it('pairs host and port on one row', () => {
+    const { container } = pick(catalog, 'postgres')
+    const pair = container.querySelector('.field-pair')
+    expect(pair).not.toBeNull()
+    expect(pair!.textContent).toContain('Host')
+    expect(pair!.textContent).toContain('Port')
+  })
+
+  it('disables Create until required fields are filled', () => {
+    pick(catalog, 'postgres')
+    expect(screen.getByText('Create connection')).toBeDisabled()
+    fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'db' } })
+    fireEvent.change(screen.getByLabelText(/Host/), { target: { value: 'h' } })
+    fireEvent.change(screen.getByLabelText(/Dbname/), { target: { value: 'd' } })
+    fireEvent.change(screen.getByLabelText(/User/), { target: { value: 'u' } })
+    expect(screen.getByText('Create connection')).not.toBeDisabled()
   })
 
   it('renders a tooltip for fields that declare a description', () => {
@@ -89,18 +111,18 @@ describe('ConnectionForm stepper', () => {
       },
     ]
     render(<ConnectionForm catalog={withDesc} onCreated={() => {}} onCancel={() => {}} />)
-    fireEvent.click(screen.getByLabelText('postgres'))
-    fireEvent.click(screen.getByText('Next'))
+    fireEvent.click(screen.getByRole('button', { name: /postgres/ }))
     expect(screen.getByText('ⓘ')).toHaveAttribute('data-tip', 'Database server hostname.')
   })
 
-  it('renders a yes/no enum field as a toggle switch reflecting the default', () => {
-    gotoConfigure(azure, 'azuresql')
-    expect(screen.getByRole('switch', { name: /encrypt/i })).toBeChecked() // default yes
-    expect(screen.getByRole('switch', { name: /trust server certificate/i })).not.toBeChecked() // default no
+  it('renders yes/no enums as toggles and prepopulates defaults', () => {
+    pick(azure, 'azuresql')
+    expect(screen.getByRole('switch', { name: /encrypt/i })).toBeChecked()
+    expect(screen.getByRole('switch', { name: /trust server certificate/i })).not.toBeChecked()
+    expect(screen.getByDisplayValue('ODBC Driver 18 for SQL Server')).toBeInTheDocument()
   })
 
-  it('renders a multi-value enum field as a radio group with the default selected', () => {
+  it('renders a multi-value enum as a radio group with the default selected', () => {
     const sslCatalog: ConnectorCatalogEntry[] = [
       {
         name: 'postgres',
@@ -120,18 +142,12 @@ describe('ConnectionForm stepper', () => {
         supported_strategies: ['FULL_LOAD'],
       },
     ]
-    gotoConfigure(sslCatalog, 'postgres')
+    pick(sslCatalog, 'postgres')
     const group = screen.getByRole('group', { name: /sslmode/ })
     expect(within(group).getByRole('radio', { name: 'require' })).toBeChecked()
-    expect(within(group).getByRole('radio', { name: 'disable' })).not.toBeChecked()
   })
 
-  it('prepopulates scalar fields that declare a default', () => {
-    gotoConfigure(azure, 'azuresql')
-    expect(screen.getByDisplayValue('ODBC Driver 18 for SQL Server')).toBeInTheDocument()
-  })
-
-  it('edit mode prefills config, blanks the secret, and locks the connector', () => {
+  it('edit mode prefills, blanks the secret, and shows no picker or Change', () => {
     const existing: Connection = {
       id: 'c1',
       name: 'prod-pg',
@@ -142,24 +158,13 @@ describe('ConnectionForm stepper', () => {
     render(
       <ConnectionForm catalog={catalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />,
     )
-    // lands on Configure with non-secret fields prefilled
     expect(screen.getByDisplayValue('prod-pg')).toBeInTheDocument()
     expect(screen.getByDisplayValue('h')).toBeInTheDocument()
-    // the kv: secret ref is never surfaced in the input
     const pw = screen.getByLabelText('Password')
     expect(pw).toHaveValue('')
     expect(pw).toHaveAttribute('placeholder')
-    // role/connector are locked: Back shows the read-only note, not connector radios
-    fireEvent.click(screen.getByText('Back'))
-    expect(screen.getByText(/can.t be changed/i)).toBeInTheDocument()
-    expect(screen.queryByLabelText('postgres')).not.toBeInTheDocument()
-  })
-
-  it('places yes/no enum fields as toggles within the 2-column grid', () => {
-    const { container } = gotoConfigure(azure, 'azuresql')
-    const grid = container.querySelector('.field-grid')
-    expect(grid).not.toBeNull()
-    expect(grid!.querySelectorAll('.toggle-field')).toHaveLength(2) // encrypt + trust
-    expect(grid!.querySelectorAll('[role="switch"]')).toHaveLength(2)
+    expect(screen.queryByText('Change')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /PostgreSQL database/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Save changes')).toBeInTheDocument()
   })
 })

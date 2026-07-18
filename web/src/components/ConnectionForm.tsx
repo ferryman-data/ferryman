@@ -7,6 +7,11 @@ const labelText = (key: string) =>
 
 const isKeptSecret = (v: unknown): v is string => typeof v === 'string' && v.startsWith('kv:')
 
+const BLURBS: Record<string, string> = {
+  postgres: 'PostgreSQL database',
+  azuresql: 'SQL Server / Azure SQL',
+}
+
 interface Props {
   catalog: ConnectorCatalogEntry[]
   onCreated: () => void
@@ -16,8 +21,6 @@ interface Props {
 
 type Role = 'source' | 'destination'
 
-const STEPS = ['Type', 'Configure', 'Review']
-
 function inputType(prop: JsonSchemaProp): string {
   if (prop['x-secret']) return 'password'
   if (prop.type === 'integer' || prop.type === 'number') return 'number'
@@ -26,7 +29,8 @@ function inputType(prop: JsonSchemaProp): string {
 
 export default function ConnectionForm({ catalog, onCreated, onCancel, existing }: Props) {
   const editing = Boolean(existing)
-  const [step, setStep] = useState(0)
+  const [pickerOpen, setPickerOpen] = useState(!existing)
+  const [filter, setFilter] = useState('')
   const [role, setRole] = useState<Role>('source')
   const forRole = useMemo(() => catalog.filter((c) => c.role === role), [catalog, role])
   const [connector, setConnector] = useState('')
@@ -62,7 +66,6 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     setConnector(existing.connector)
     setName(existing.name)
     setConfig(cfg)
-    setStep(1)
     setInitDone(true)
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [existing, catalog, initDone])
@@ -79,9 +82,10 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     setConnector('')
     setConfig({})
   }
-  const changeConnector = (c: string) => {
+  const pickConnector = (c: string) => {
     setConnector(c)
     setConfig(defaultsFor(forRole.find((x) => x.name === c)))
+    setPickerOpen(false)
   }
 
   const keptSecret = (k: string) => editing && existing != null && isKeptSecret(existing.config[k])
@@ -90,11 +94,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     if (props[k]?.['x-secret'] && keptSecret(k)) return false // existing secret kept
     return true
   })
-  const canNext = () => {
-    if (step === 0) return Boolean(connector)
-    if (step === 1) return Boolean(name.trim()) && missingRequired.length === 0
-    return true
-  }
+  const canSubmit = Boolean(connector) && Boolean(name.trim()) && missingRequired.length === 0
 
   const save = async () => {
     setError(null)
@@ -194,100 +194,107 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     )
   }
 
+  const entries = Object.entries(props)
+  const connectionEntries = entries.filter(([, p]) => !p['x-secret'])
+  const credentialEntries = entries.filter(([, p]) => p['x-secret'])
+  const rows: [string, JsonSchemaProp][][] = []
+  for (let i = 0; i < connectionEntries.length; i++) {
+    const cur = connectionEntries[i]
+    const next = connectionEntries[i + 1]
+    if (next && next[0] === 'port') {
+      rows.push([cur, next])
+      i++
+    } else {
+      rows.push([cur])
+    }
+  }
+  const shown = forRole.filter((c) => c.name.toLowerCase().includes(filter.toLowerCase()))
+
   return (
-    <div className="card form wizard full">
-      <div className="steps">
-        {STEPS.map((label, i) => (
-          <span key={label} className={i === step ? 'step active' : i < step ? 'step done' : 'step'}>
-            {i + 1}. {label}
-          </span>
-        ))}
-      </div>
+    <div className="card form form-page">
       {error && <p className="error">{error}</p>}
 
-      {step === 0 && editing && (
-        <p className="muted">
-          Editing <strong>{connector}</strong> ({role}). Role and connector can’t be changed — create
-          a new connection to use a different one.
-        </p>
-      )}
-
-      {step === 0 && !editing && (
+      {pickerOpen && !editing ? (
         <>
-          <div className="label">Role</div>
-          {(['source', 'destination'] as Role[]).map((r) => (
-            <label key={r} className="opt">
-              <input type="radio" checked={role === r} onChange={() => changeRole(r)} />
-              <span>
-                <strong>{r}</strong>
-                <span className="muted"> — {r === 'source' ? 'where data is read from' : 'where data is written to'}</span>
-              </span>
-            </label>
-          ))}
-          <div className="label">Connector</div>
-          {forRole.length === 0 && <p className="muted small">No {role} connectors available.</p>}
-          {forRole.map((c) => (
-            <label key={c.name} className="opt">
-              <input
-                type="radio"
-                checked={connector === c.name}
-                onChange={() => changeConnector(c.name)}
-              />
-              <span>
-                <strong>{c.name}</strong>
-              </span>
-            </label>
-          ))}
+          <div className="seg" role="radiogroup" aria-label="Role">
+            {(['source', 'destination'] as Role[]).map((r) => (
+              <button
+                key={r}
+                type="button"
+                className={role === r ? 'on' : ''}
+                onClick={() => changeRole(r)}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+          {forRole.length > 8 && (
+            <input
+              className="picker-filter"
+              placeholder="Filter connectors…"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          )}
+          {shown.length === 0 && <p className="muted small">No {role} connectors available.</p>}
+          <div className="picker-grid">
+            {shown.map((c) => (
+              <button
+                key={c.name}
+                type="button"
+                className={connector === c.name ? 'picker-card on' : 'picker-card'}
+                onClick={() => pickConnector(c.name)}
+              >
+                <span className="t mono">{c.name}</span>
+                {BLURBS[c.name] && <span className="s">{BLURBS[c.name]}</span>}
+              </button>
+            ))}
+          </div>
         </>
+      ) : (
+        connector && (
+          <div className="picker-summary">
+            <span>
+              <span className="muted">{role === 'source' ? 'Source' : 'Destination'} · </span>
+              <strong className="mono">{connector}</strong>
+            </span>
+            {!editing && (
+              <button type="button" className="link" onClick={() => setPickerOpen(true)}>
+                Change
+              </button>
+            )}
+          </div>
+        )
       )}
 
-      {step === 1 && (
-        <div className="field-grid">
+      {connector && !pickerOpen && (
+        <>
           <label>
             Name
             <input value={name} onChange={(e) => setName(e.target.value)} required />
           </label>
-          {Object.entries(props).map(([key, prop]) => renderField(key, prop))}
-        </div>
-      )}
-
-      {step === 2 && (
-        <div className="summary small">
-          <div>
-            <strong>{name}</strong> · {role} · {connector}
+          {connectionEntries.length > 0 && <div className="form-section">Connection</div>}
+          {rows.map((row) =>
+            row.length === 2 ? (
+              <div className="field-pair" key={row[0][0]}>
+                {row.map(([k, p]) => renderField(k, p))}
+              </div>
+            ) : (
+              renderField(row[0][0], row[0][1])
+            ),
+          )}
+          {credentialEntries.length > 0 && <div className="form-section">Credentials</div>}
+          {credentialEntries.map(([k, p]) => renderField(k, p))}
+          <div className="actions">
+            <button type="button" disabled={busy || !canSubmit} onClick={() => void save()}>
+              {busy ? 'Saving…' : editing ? 'Save changes' : 'Create connection'}
+            </button>
+            <button type="button" className="link" onClick={onCancel}>
+              Cancel
+            </button>
           </div>
-          <dl className="kv">
-            {Object.entries(props)
-              .filter(([key]) => (config[key] ?? '') !== '')
-              .map(([key, prop]) => (
-                <div key={key}>
-                  <dt className="muted">{labelText(key)}</dt>
-                  <dd className="mono">{prop['x-secret'] ? '••••••••' : config[key]}</dd>
-                </div>
-              ))}
-          </dl>
-        </div>
+        </>
       )}
-
-      <div className="actions">
-        {step > 0 && (
-          <button type="button" className="link" onClick={() => setStep((s) => s - 1)}>
-            Back
-          </button>
-        )}
-        {step < STEPS.length - 1 ? (
-          <button type="button" disabled={!canNext()} onClick={() => setStep((s) => s + 1)}>
-            Next
-          </button>
-        ) : (
-          <button type="button" disabled={busy} onClick={() => void save()}>
-            {busy ? 'Saving…' : editing ? 'Save changes' : 'Create'}
-          </button>
-        )}
-        <button type="button" className="link" onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
     </div>
   )
 }

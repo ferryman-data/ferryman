@@ -487,6 +487,98 @@ table.grid.col-table input[type='checkbox'] {
   margin-top: 8px;
 }
 
+/* Segmented toggle */
+.seg {
+  display: inline-flex;
+  align-self: flex-start;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 2px;
+  gap: 2px;
+}
+.seg button {
+  padding: 6px 16px;
+  border: 0;
+  background: none;
+  border-radius: calc(var(--r) - 2px);
+  color: var(--text-2);
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+.seg button.on {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+/* Connector picker */
+.picker-filter {
+  max-width: 260px;
+}
+.picker-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.picker-card {
+  flex: 0 0 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  text-align: left;
+  color: var(--text);
+}
+.picker-card:hover {
+  border-color: var(--border-strong);
+}
+.picker-card.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.picker-card .t {
+  font-weight: 650;
+}
+.picker-card .s {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.picker-summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 13px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+}
+
+/* Form sections & pairs */
+.form-section {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.field-pair {
+  display: flex;
+  gap: 12px;
+}
+.field-pair > label:first-child {
+  flex: 1;
+}
+.field-pair > label:last-child {
+  flex: 0 0 110px;
+}
+.form-page {
+  max-width: 640px;
+}
+
 /* Status: colored dot + plain text */
 .pill {
   display: inline-flex;
