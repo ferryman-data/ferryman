@@ -31,31 +31,31 @@ export default function Overview() {
         <span className="muted small mono">last {runs.length} runs</span>
       </div>
 
-      <div className="stat-hero">
-        <div className="stat-big">
+      <div className="metric-strip">
+        <div className="cell">
           <div className="k">Records extracted</div>
           <div className="n">{fmt(extracted)}</div>
-          <div className="sub">pulled from sources across recent runs</div>
+          <div className="sub">pulled from sources</div>
         </div>
-        <div className="stat-big">
+        <div className="cell">
           <div className="k">Records written</div>
           <div className="n">{fmt(written)}</div>
-          <div className="sub">merged into destinations across recent runs</div>
+          <div className="sub">merged into destinations</div>
         </div>
-      </div>
-
-      <div className="stat-row">
-        <div className="stat">
-          <div className="n">{pipelines.length}</div>
+        <div className="cell">
           <div className="k">Pipelines</div>
+          <div className="n">{pipelines.length}</div>
+          <div className="sub">configured</div>
         </div>
-        <div className="stat">
+        <div className="cell">
+          <div className="k">Succeeded</div>
           <div className="n ok">{succeeded}</div>
-          <div className="k">Succeeded · recent</div>
+          <div className="sub">recent</div>
         </div>
-        <div className="stat">
+        <div className="cell">
+          <div className="k">Failed</div>
           <div className={failed ? 'n fail' : 'n'}>{failed}</div>
-          <div className="k">Failed · recent</div>
+          <div className="sub">recent</div>
         </div>
       </div>
 
