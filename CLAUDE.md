@@ -199,9 +199,10 @@ self-service pipeline authoring, connection management, and run monitoring. Full
 
 **Settled decisions:** mixed technical/non-technical internal users → guided wizard with
 guardrails + ⓘ tooltips, but **admin/technical density** (sidebar nav, dense tables), not
-dumbed-down. Sidebar IA: **Overview · Pipelines · Connections · Runs**. 6-step authoring
-wizard (Source&table → Read strategy → Destination&target → Write behavior → Schedule →
-Review) where each step **constrains the next via the strategy/mode matrix**; invalid
+dumbed-down. Sidebar IA: **Overview · Pipelines · Connections · Runs**. 3-step authoring
+wizard (Route → Behavior → Schedule & review; superseded the original 6-step design per
+`docs/superpowers/specs/2026-07-18-web-form-layouts-design.md`) with the strategy/mode
+matrix **constraining options within steps**; invalid
 options are **disabled-with-reason** (not hidden). Auth = **app login + tenant isolation**,
 no RBAC; **OAuth/SSO is a later add** (the `current_user` dep is mechanism-agnostic, so new
 login routes slot in without touching the rest). Secrets = **encrypted DB table** (Fernet).
