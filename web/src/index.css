@@ -440,6 +440,21 @@ table.grid td.mono {
 table.grid tr.clickable {
   cursor: pointer;
 }
+table.grid.col-table {
+  font-size: 0.8rem;
+  max-width: 460px;
+}
+table.grid.col-table td,
+table.grid.col-table th {
+  padding: 5px 12px;
+}
+table.grid.col-table .check {
+  width: 28px;
+  padding-right: 0;
+}
+table.grid.col-table input[type='checkbox'] {
+  accent-color: var(--accent);
+}
 
 /* Cards / forms */
 .card {
