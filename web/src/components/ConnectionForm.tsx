@@ -138,8 +138,11 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     </span>
   )
 
+  const isToggleProp = (prop: JsonSchemaProp) =>
+    Boolean(prop.enum && prop.enum.length === 2 && prop.enum.every((v) => v === 'yes' || v === 'no'))
+
   const renderField = (key: string, prop: JsonSchemaProp) => {
-    if (prop.enum && prop.enum.length === 2 && prop.enum.every((v) => v === 'yes' || v === 'no')) {
+    if (isToggleProp(prop)) {
       const on = (config[key] ?? '') === 'yes'
       return (
         <label key={key} className="toggle-field">
@@ -201,7 +204,8 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   for (let i = 0; i < connectionEntries.length; i++) {
     const cur = connectionEntries[i]
     const next = connectionEntries[i + 1]
-    if (next && next[0] === 'port') {
+    const pairable = next && (next[0] === 'port' || (isToggleProp(cur[1]) && isToggleProp(next[1])))
+    if (pairable) {
       rows.push([cur, next])
       i++
     } else {

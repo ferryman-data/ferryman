@@ -575,6 +575,9 @@ table.grid.col-table input[type='checkbox'] {
 .field-pair > label:last-child {
   flex: 0 0 110px;
 }
+.field-pair > label.toggle-field {
+  flex: 1;
+}
 .form-page {
   max-width: 640px;
 }
@@ -922,6 +925,7 @@ table.grid.col-table input[type='checkbox'] {
 
 /* Toggle-switch field (yes/no enums) */
 .form label.toggle-field {
+  display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
@@ -938,9 +942,6 @@ table.grid.col-table input[type='checkbox'] {
 }
 .form label.toggle-field:hover {
   border-color: var(--border-strong);
-}
-.form label.toggle-field:has(input:checked) {
-  border-color: var(--accent-line);
 }
 .switch {
   position: relative;
