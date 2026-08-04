@@ -89,3 +89,41 @@ def test_delete_pipeline(client, user):
     created = client.post("/pipelines", json=_payload(s, d)).json()
     assert client.delete(f"/pipelines/{created['id']}").status_code == 204
     assert client.get(f"/pipelines/{created['id']}").status_code == 404
+
+
+def test_pause_and_resume_require_auth(client):
+    pid = uuid.uuid4()
+    assert client.post(f"/pipelines/{pid}/pause").status_code == 401
+    assert client.post(f"/pipelines/{pid}/resume").status_code == 401
+
+
+def test_pause_then_resume_toggles_status(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    assert created["status"] == "ACTIVE"
+
+    paused = client.post(f"/pipelines/{created['id']}/pause")
+    assert paused.status_code == 200
+    assert paused.json()["status"] == "PAUSED"
+    assert client.get(f"/pipelines/{created['id']}").json()["status"] == "PAUSED"
+
+    resumed = client.post(f"/pipelines/{created['id']}/resume")
+    assert resumed.status_code == 200
+    assert resumed.json()["status"] == "ACTIVE"
+
+
+def test_pause_is_idempotent(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    client.post(f"/pipelines/{created['id']}/pause")
+    again = client.post(f"/pipelines/{created['id']}/pause")
+    assert again.status_code == 200
+    assert again.json()["status"] == "PAUSED"
+
+
+def test_pause_unknown_pipeline_404(client, user):
+    _login(client, user)
+    assert client.post(f"/pipelines/{uuid.uuid4()}/pause").status_code == 404
+    assert client.post(f"/pipelines/{uuid.uuid4()}/resume").status_code == 404

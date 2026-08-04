@@ -1,9 +1,12 @@
+import uuid
+from datetime import datetime, timezone
+
 from fastapi import HTTPException
 from sqlalchemy import select
 
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.enums import RunStatus
+from dataroute.enums import ACTIVE_RUN_STATUSES, RunStatus
 
 _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 200
@@ -51,6 +54,39 @@ def list_pipeline_runs(session, tenant_id, pipeline_id, limit=_DEFAULT_LIMIT) ->
     if pipeline is None or pipeline.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
     return list_runs(session, tenant_id, pipeline_id=pipeline_id, limit=limit)
+
+
+def trigger_run(session, tenant_id, pipeline_id) -> dict:
+    pipeline = session.get(Pipeline, pipeline_id)
+    if pipeline is None or pipeline.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Pipeline not found")
+
+    # Staging tables are keyed by pipeline, not run, so two concurrent runs of one
+    # pipeline would corrupt each other. The scheduler enforces the same rule.
+    active = session.scalar(
+        select(PipelineRun.id).where(
+            PipelineRun.pipeline_id == pipeline_id,
+            PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="A run is already in progress")
+
+    # scheduled_for stays NULL: the worker claims null-scheduled runs immediately, and
+    # NULL is excluded from the scheduler's partial unique dedup index.
+    run = PipelineRun(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        pipeline_id=pipeline_id,
+        status=RunStatus.QUEUED,
+        attempt=1,
+        scheduled_for=None,
+        queued_at=datetime.now(timezone.utc),
+    )
+    session.add(run)
+    session.commit()
+    session.refresh(run)
+    return _serialize(run)
 
 
 def get_run(session, tenant_id, run_id) -> dict:

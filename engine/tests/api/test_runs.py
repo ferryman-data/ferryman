@@ -86,3 +86,71 @@ def test_run_detail(client, user, api_engine):
     assert detail["status"] == "SUCCEEDED"
     assert detail["records_written"] == 10
     assert client.get(f"/runs/{uuid.uuid4()}").status_code == 404
+
+
+def _seed_pipeline_only(api_engine, tenant_id, status=PipelineStatus.ACTIVE):
+    with Session(api_engine) as s:
+        sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant_id, name="s2", connector="postgres", config={})
+        dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant_id, name="d2", connector="postgres", config={})
+        s.add_all([sc, dc])
+        s.flush()
+        p = Pipeline(
+            id=uuid.uuid4(), tenant_id=tenant_id, name="trigger-me", source_config_id=sc.id,
+            destination_config_id=dc.id, stream="orders", read_strategy=ReadStrategy.FULL_LOAD,
+            primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE, schedule_type=ScheduleType.FIXED_INTERVAL,
+            schedule_config={"interval_seconds": 900}, status=status,
+        )
+        s.add(p)
+        s.commit()
+        return str(p.id)
+
+
+def test_trigger_run_requires_auth(client, user, api_engine):
+    pid = _seed_pipeline_only(api_engine, user.tenant_id)
+    assert client.post(f"/pipelines/{pid}/runs").status_code == 401
+
+
+def test_trigger_run_queues_unscheduled_run(client, user, api_engine):
+    pid = _seed_pipeline_only(api_engine, user.tenant_id)
+    _login(client, user)
+
+    res = client.post(f"/pipelines/{pid}/runs")
+    assert res.status_code == 201
+    body = res.json()
+    assert body["status"] == "QUEUED"
+    assert body["pipeline_id"] == pid
+    assert body["attempt"] == 1
+
+    # scheduled_for must be NULL so the worker claims it immediately and it stays
+    # out of the scheduler's partial unique dedup index.
+    with Session(api_engine) as s:
+        run = s.get(PipelineRun, uuid.UUID(body["id"]))
+        assert run.scheduled_for is None
+        assert run.queued_at is not None
+
+
+def test_trigger_run_rejects_when_run_active(client, user, api_engine):
+    pid = _seed_pipeline_only(api_engine, user.tenant_id)
+    _login(client, user)
+    with Session(api_engine) as s:
+        s.add(PipelineRun(
+            id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(pid),
+            status=RunStatus.RUNNING, queued_at=datetime.now(timezone.utc),
+        ))
+        s.commit()
+
+    res = client.post(f"/pipelines/{pid}/runs")
+    assert res.status_code == 409
+    assert "already in progress" in res.json()["detail"]
+
+
+def test_trigger_run_allowed_while_paused(client, user, api_engine):
+    pid = _seed_pipeline_only(api_engine, user.tenant_id, status=PipelineStatus.PAUSED)
+    _login(client, user)
+    assert client.post(f"/pipelines/{pid}/runs").status_code == 201
+
+
+def test_trigger_run_unknown_pipeline_404(client, user):
+    _login(client, user)
+    assert client.post(f"/pipelines/{uuid.uuid4()}/runs").status_code == 404

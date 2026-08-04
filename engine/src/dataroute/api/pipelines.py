@@ -152,6 +152,16 @@ def get_pipeline(session, tenant_id, pipeline_id) -> dict:
     return _serialize(row)
 
 
+def set_status(session, tenant_id, pipeline_id, status: PipelineStatus) -> dict:
+    row = session.get(Pipeline, pipeline_id)
+    if row is None or row.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Pipeline not found")
+    row.status = status
+    session.commit()
+    session.refresh(row)
+    return _serialize(row)
+
+
 def delete_pipeline(session, tenant_id, pipeline_id) -> None:
     row = session.get(Pipeline, pipeline_id)
     if row is None or row.tenant_id != tenant_id:

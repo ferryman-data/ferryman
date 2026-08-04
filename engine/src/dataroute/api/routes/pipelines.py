@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Response
 from dataroute.api import pipelines as svc
 from dataroute.api.deps import current_user, get_session
 from dataroute.api.schemas import PipelineCreate, PipelineOut, PipelineValidateRequest
+from dataroute.enums import PipelineStatus
 
 router = APIRouter()
 
@@ -29,6 +30,16 @@ def list_pipelines(user=Depends(current_user), db=Depends(get_session)):
 @router.get("/pipelines/{pipeline_id}", response_model=PipelineOut)
 def get_pipeline(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
     return svc.get_pipeline(db, user.tenant_id, pipeline_id)
+
+
+@router.post("/pipelines/{pipeline_id}/pause", response_model=PipelineOut)
+def pause_pipeline(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
+    return svc.set_status(db, user.tenant_id, pipeline_id, PipelineStatus.PAUSED)
+
+
+@router.post("/pipelines/{pipeline_id}/resume", response_model=PipelineOut)
+def resume_pipeline(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
+    return svc.set_status(db, user.tenant_id, pipeline_id, PipelineStatus.ACTIVE)
 
 
 @router.delete("/pipelines/{pipeline_id}", status_code=204)
