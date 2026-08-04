@@ -43,11 +43,11 @@ def test_supported_strategies():
         ("text", None, None, None, "text"),
         ("ntext", None, None, None, "text"),
         ("date", None, None, None, "date"),
-        ("datetime", None, None, None, "timestamp"),
-        ("datetime2", None, None, None, "timestamp"),
-        ("smalldatetime", None, None, None, "timestamp"),
+        ("datetime", None, None, None, "timestamp without time zone"),
+        ("datetime2", None, None, None, "timestamp without time zone"),
+        ("smalldatetime", None, None, None, "timestamp without time zone"),
         ("datetimeoffset", None, None, None, "timestamp with time zone"),
-        ("time", None, None, None, "time"),
+        ("time", None, None, None, "time without time zone"),
         ("uniqueidentifier", None, None, None, "uuid"),
         ("varbinary", -1, None, None, "bytea"),
         ("binary", 16, None, None, "bytea"),
@@ -156,7 +156,7 @@ def test_discover_maps_sqlserver_types(mssql_config):
         "name": "character varying(50)",
         "active": "boolean",
         "price": "numeric(10,2)",
-        "created": "timestamp",
+        "created": "timestamp without time zone",
         "uid": "uuid",
         "note": "text",
     }
@@ -236,3 +236,51 @@ def test_list_streams(mssql_config):
     finally:
         src.close()
     assert {"aa", "bb"} <= set(streams)
+
+
+# Regression: the destination compares SourceSchema type strings against what
+# format_type() reports for the existing final table. A non-canonical alias
+# (`timestamp` vs `timestamp without time zone`) compares unequal and is not a
+# widening in either direction, so reconcile raised PipelineConfigError on every
+# run after the table was first created — a terminal CONFIG_ERROR that bricked
+# the pipeline. Every mapped type must survive that round trip unchanged.
+_MAPPED_TYPES = [
+    _sqlserver_to_pg_type(t, ln, p, s)
+    for t, ln, p, s in [
+        ("int", None, None, None), ("bigint", None, None, None),
+        ("smallint", None, None, None), ("tinyint", None, None, None),
+        ("bit", None, None, None), ("decimal", None, 10, 2),
+        ("money", None, None, None), ("float", None, None, None),
+        ("real", None, None, None), ("nvarchar", 50, None, None),
+        ("nvarchar", -1, None, None), ("char", 10, None, None),
+        ("date", None, None, None), ("datetime", None, None, None),
+        ("datetime2", None, None, None), ("smalldatetime", None, None, None),
+        ("datetimeoffset", None, None, None), ("time", None, None, None),
+        ("uniqueidentifier", None, None, None), ("varbinary", -1, None, None),
+    ]
+]
+
+
+@pytest.mark.parametrize("pg_type", sorted(set(_MAPPED_TYPES)))
+def test_mapped_types_round_trip_through_postgres(pg_config, pg_type):
+    import psycopg2
+
+    conn = psycopg2.connect(**pg_config)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f'CREATE TABLE roundtrip_check (c {pg_type})')
+            cur.execute(
+                "SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
+                "JOIN pg_class c ON c.oid = a.attrelid "
+                "WHERE c.relname = 'roundtrip_check' AND a.attname = 'c'"
+            )
+            reported = cur.fetchone()[0]
+            cur.execute("DROP TABLE roundtrip_check")
+        conn.commit()
+    finally:
+        conn.close()
+
+    assert reported == pg_type, (
+        f"source emits {pg_type!r} but Postgres reports {reported!r}; "
+        "reconcile compares these as strings and will fail"
+    )

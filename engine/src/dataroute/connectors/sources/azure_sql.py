@@ -48,11 +48,11 @@ def _sqlserver_to_pg_type(data_type, char_len, precision, scale) -> str:
     if t == "date":
         return "date"
     if t in ("datetime", "datetime2", "smalldatetime"):
-        return "timestamp"
+        return "timestamp without time zone"
     if t == "datetimeoffset":
         return "timestamp with time zone"
     if t == "time":
-        return "time"
+        return "time without time zone"
     if t == "uniqueidentifier":
         return "uuid"
     if t in ("binary", "varbinary", "image"):
