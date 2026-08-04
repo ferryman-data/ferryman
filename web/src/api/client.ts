@@ -124,8 +124,13 @@ export class ApiError extends Error {
   }
 }
 
+// Every API call goes under /api so no request path can collide with a client-side
+// route (a hard refresh on /pipelines must return the SPA, not the API's JSON).
+// The dev proxy and any prod reverse proxy strip the prefix; API routes are unprefixed.
+const API_PREFIX = '/api'
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetch(`${API_PREFIX}${path}`, {
     method,
     credentials: 'include',
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,

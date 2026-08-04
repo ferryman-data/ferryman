@@ -1,5 +1,6 @@
 # Dev-mode SPA container (Vite dev server with HMR). For production you'd `npm run build`
-# and serve dist/ behind a reverse proxy that forwards the API paths.
+# and serve dist/ behind a reverse proxy that forwards /api/* to the API with the /api
+# prefix stripped, and falls back to index.html for every other path (SPA routing).
 FROM node:22-slim
 
 WORKDIR /app

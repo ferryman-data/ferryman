@@ -13,7 +13,7 @@ function mockFetch(status: number, json: unknown) {
 }
 
 describe('api client', () => {
-  it('login posts credentials to /auth/login with cookies included', async () => {
+  it('login posts credentials to /api/auth/login with cookies included', async () => {
     const f = mockFetch(200, { id: '1', email: 'a@b.com', tenant_id: 't' })
     vi.stubGlobal('fetch', f)
 
@@ -21,7 +21,7 @@ describe('api client', () => {
 
     expect(user.email).toBe('a@b.com')
     const [url, opts] = f.mock.calls[0]
-    expect(url).toBe('/auth/login')
+    expect(url).toBe('/api/auth/login')
     expect(opts.method).toBe('POST')
     expect(opts.credentials).toBe('include')
     expect(JSON.parse(opts.body)).toEqual({ email: 'a@b.com', password: 'pw' })
