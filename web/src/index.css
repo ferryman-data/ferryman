@@ -1019,7 +1019,10 @@ table.grid.col-table input[type='checkbox'] {
 }
 
 /* Secondary / ghost button */
-.btn-ghost {
+/* `.page-head button` is the primary-CTA rule and outranks a bare `.btn-ghost`,
+   so ghost buttons in a page header need the matching specificity. */
+.btn-ghost,
+.page-head .btn-ghost {
   padding: 5px 12px;
   background: var(--surface-2);
   color: var(--text);
@@ -1029,7 +1032,8 @@ table.grid.col-table input[type='checkbox'] {
   font-size: 0.82rem;
   box-shadow: none;
 }
-.btn-ghost:hover {
+.btn-ghost:hover,
+.page-head .btn-ghost:hover {
   border-color: var(--border-strong);
   background: var(--surface-3);
 }

@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api, type Connection, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
+import PipelineActions from '../components/PipelineActions'
+import { statusLabel } from '../lib/runs'
 
 function statusPill(status: string): string {
   const u = status.toUpperCase()
@@ -16,12 +18,16 @@ export default function PipelineDetail() {
   const [runs, setRuns] = useState<Run[]>([])
   const [connections, setConnections] = useState<Connection[]>([])
 
-  useEffect(() => {
+  const load = useCallback(() => {
     if (!id) return
     api.getPipeline(id).then(setPipeline).catch(() => undefined)
     api.pipelineRuns(id).then(setRuns).catch(() => undefined)
-    api.listConnections().then(setConnections).catch(() => undefined)
   }, [id])
+
+  useEffect(() => {
+    load()
+    api.listConnections().then(setConnections).catch(() => undefined)
+  }, [load])
 
   const names = useMemo(
     () => Object.fromEntries(connections.map((c) => [c.id, c.name])),
@@ -42,7 +48,10 @@ export default function PipelineDetail() {
           </Link>{' '}
           <span className="muted">/</span> <span className="mono">{pipeline.name}</span>
         </h2>
-        <span className={statusPill(pipeline.status)}>{pipeline.status}</span>
+        <div className="row-actions">
+          <PipelineActions pipeline={pipeline} onChanged={load} />
+          <span className={statusPill(pipeline.status)}>{statusLabel(pipeline.status)}</span>
+        </div>
       </div>
 
       <div className="card detail-card">

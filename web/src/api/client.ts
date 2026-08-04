@@ -181,6 +181,9 @@ export const api = {
   validatePipeline: (body: Record<string, unknown>) =>
     request<ValidateResult>('POST', '/pipelines/validate', body),
   createPipeline: (body: PipelineCreate) => request<Pipeline>('POST', '/pipelines', body),
+  triggerRun: (id: string) => request<Run>('POST', `/pipelines/${id}/runs`),
+  pausePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/pause`),
+  resumePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/resume`),
 
   listRuns: (params?: { pipeline_id?: string; status?: string; limit?: number }) => {
     const q = new URLSearchParams()

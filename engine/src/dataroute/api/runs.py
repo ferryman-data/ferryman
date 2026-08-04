@@ -57,7 +57,10 @@ def list_pipeline_runs(session, tenant_id, pipeline_id, limit=_DEFAULT_LIMIT) ->
 
 
 def trigger_run(session, tenant_id, pipeline_id) -> dict:
-    pipeline = session.get(Pipeline, pipeline_id)
+    # Row-lock the pipeline so two simultaneous triggers serialize: without it both
+    # requests read "no active run" before either commits and both queue a run.
+    # (No-op on SQLite, which the API tests use; real on Postgres.)
+    pipeline = session.get(Pipeline, pipeline_id, with_for_update=True)
     if pipeline is None or pipeline.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
 

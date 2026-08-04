@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
 import { statusLabel } from '../lib/runs'
+import PipelineActions from '../components/PipelineActions'
 import Wizard from '../wizard/Wizard'
 
 function statusPill(status: string): string {
@@ -58,6 +59,7 @@ export default function Pipelines() {
             <th>Write</th>
             <th>Schedule</th>
             <th>Status</th>
+            <th>Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -73,11 +75,12 @@ export default function Pipelines() {
               <td><span className="tag">{p.write_mode}</span></td>
               <td><span className="tag">{p.schedule_type}</span></td>
               <td><span className={statusPill(p.status)}>{statusLabel(p.status)}</span></td>
+              <td><PipelineActions pipeline={p} onChanged={load} /></td>
             </tr>
           ))}
           {pipelines.length === 0 && (
             <tr>
-              <td colSpan={6} className="empty">
+              <td colSpan={7} className="empty">
                 <span className="empty-t">No pipelines yet</span>
                 Create one to start routing data.
               </td>
