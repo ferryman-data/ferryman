@@ -101,14 +101,21 @@ export default function Select({
       if (triggerRef.current?.contains(t) || listRef.current?.contains(t)) return
       setOpen(false)
     }
-    const onDismiss = () => setOpen(false)
+    // Capture phase sees scrolls from every element, including the list's own
+    // overflow — so ignore those, or scrolling the options (or arrowing past the
+    // visible ones, which calls scrollIntoView) would dismiss the list.
+    const onScroll = (e: Event) => {
+      if (listRef.current?.contains(e.target as Node)) return
+      setOpen(false)
+    }
+    const onResize = () => setOpen(false)
     document.addEventListener('pointerdown', onDocPointer)
-    window.addEventListener('scroll', onDismiss, true)
-    window.addEventListener('resize', onDismiss)
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', onResize)
     return () => {
       document.removeEventListener('pointerdown', onDocPointer)
-      window.removeEventListener('scroll', onDismiss, true)
-      window.removeEventListener('resize', onDismiss)
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', onResize)
     }
   }, [open])
 

@@ -123,3 +123,45 @@ describe('Select', () => {
     expect(trigger.hasAttribute('disabled')).toBe(true)
   })
 })
+
+describe('Select scrolling', () => {
+  const many: SelectOption[] = Array.from({ length: 30 }, (_, i) => ({
+    value: `v${i}`,
+    label: `Option ${i}`,
+  }))
+
+  it('stays open when the option list itself is scrolled', () => {
+    const onChange = vi.fn()
+    render(<Select value="v0" options={many} onChange={onChange} ariaLabel="Many" />)
+    const trigger = screen.getByRole('combobox', { name: 'Many' })
+    fireEvent.click(trigger)
+
+    const list = screen.getByRole('listbox')
+    fireEvent.scroll(list)
+
+    expect(screen.queryByRole('listbox')).toBeTruthy()
+  })
+
+  it('still closes when the page behind it scrolls', () => {
+    render(<Select value="v0" options={many} onChange={vi.fn()} ariaLabel="Many" />)
+    fireEvent.click(screen.getByRole('combobox', { name: 'Many' }))
+    expect(screen.getByRole('listbox')).toBeTruthy()
+
+    fireEvent.scroll(document)
+
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('keeps the list open while arrowing to the end of a long list', () => {
+    render(<Select value="v0" options={many} onChange={vi.fn()} ariaLabel="Many" />)
+    const trigger = screen.getByRole('combobox', { name: 'Many' })
+    fireEvent.click(trigger)
+
+    // scrollIntoView scrolls the list, which must not dismiss it
+    fireEvent.keyDown(trigger, { key: 'End' })
+
+    expect(screen.queryByRole('listbox')).toBeTruthy()
+    const id = trigger.getAttribute('aria-activedescendant')
+    expect(document.getElementById(id!)?.textContent).toBe('Option 29')
+  })
+})
