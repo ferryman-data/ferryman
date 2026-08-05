@@ -49,6 +49,9 @@ export default function PipelineDetail() {
           <span className="muted">/</span> <span className="mono">{pipeline.name}</span>
         </h2>
         <div className="row-actions">
+          <Link to={`/pipelines/${pipeline.id}/edit`} className="btn-ghost">
+            Edit
+          </Link>
           <PipelineActions pipeline={pipeline} onChanged={load} />
           <span className={statusPill(pipeline.status)}>{statusLabel(pipeline.status)}</span>
         </div>

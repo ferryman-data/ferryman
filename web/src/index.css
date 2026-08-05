@@ -512,7 +512,10 @@ table.grid.col-table input[type='checkbox'] {
   gap: 15px;
   max-width: 460px;
 }
-.form label:not(.option-card):not(.toggle-field) {
+/* .opt and .chip lay their own contents out in a row; without excluding them here
+   this rule's higher specificity forces them into a column, stacking each radio
+   above its label. */
+.form label:not(.option-card):not(.toggle-field):not(.opt):not(.chip) {
   display: flex;
   flex-direction: column;
   gap: 6px;

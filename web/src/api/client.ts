@@ -69,6 +69,7 @@ export interface StreamSchema {
 export interface Pipeline {
   id: string
   name: string
+  description: string | null
   source_connection_id: string
   destination_connection_id: string
   stream: string
@@ -76,7 +77,9 @@ export interface Pipeline {
   write_mode: string
   delete_strategy: string
   primary_key_columns: string[]
+  read_config: Record<string, unknown> | null
   schedule_type: string
+  schedule_config: Record<string, unknown> | null
   status: string
 }
 
@@ -181,6 +184,8 @@ export const api = {
   validatePipeline: (body: Record<string, unknown>) =>
     request<ValidateResult>('POST', '/pipelines/validate', body),
   createPipeline: (body: PipelineCreate) => request<Pipeline>('POST', '/pipelines', body),
+  updatePipeline: (id: string, body: Record<string, unknown>) =>
+    request<Pipeline>('PATCH', `/pipelines/${id}`, body),
   triggerRun: (id: string) => request<Run>('POST', `/pipelines/${id}/runs`),
   pausePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/pause`),
   resumePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/resume`),
