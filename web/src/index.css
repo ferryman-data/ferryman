@@ -406,6 +406,25 @@ input::placeholder {
 :root[data-theme='light'] .content::before {
   opacity: 0.14;
 }
+/* A soft accent wash sitting *behind* the hexes (z-index -2 vs -1), so the geometry
+   stays neutral and only the atmosphere is tinted. Strength is a variable so each
+   theme can dial it without repeating the gradient. */
+.content::after {
+  --hex-wash: 10%;
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background: radial-gradient(
+    min(70vw, 1000px) min(60vh, 640px) at 100% 0%,
+    color-mix(in srgb, var(--accent) var(--hex-wash), transparent),
+    transparent 70%
+  );
+}
+:root[data-theme='light'] .content::after {
+  --hex-wash: 7%;
+}
 .loading {
   display: flex;
   align-items: center;

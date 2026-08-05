@@ -70,6 +70,18 @@ failure mode for this technique and it must be confirmed in the browser, not ass
 (`%230f120c`) and lowers opacity to `0.05`, since dark-on-light reads stronger than
 light-on-dark at equal alpha.
 
+## Accent wash (added 2026-08-05)
+
+Validated with mockups comparing a corner-concentrated lime stroke, a soft wash, and a
+fully lime-tinted pattern. Chosen: **neutral geometry over a soft accent wash** — the
+hairlines stay neutral and only the atmosphere is tinted, so the pattern still reads as
+engineered rather than glowing.
+
+`.content::after` carries a radial `color-mix(in srgb, var(--accent) var(--hex-wash),
+transparent)` gradient at `z-index: -2`, behind the hexes at `-1`. `--hex-wash` is 10% in
+dark and 7% in light, so each theme dials strength without repeating the gradient, and the
+colour tracks the accent token automatically.
+
 ## Scope
 
 - Applies to the app's main content area (`.content`) only.
