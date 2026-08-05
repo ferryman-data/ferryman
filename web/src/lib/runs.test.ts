@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { Run } from '../api/client'
-import { formatBetween, formatDuration, isRetryable, statusClass, statusLabel } from './runs'
+import {
+  formatBetween,
+  formatDuration,
+  isRetryable,
+  pipelineStatusClass,
+  statusClass,
+  statusLabel,
+} from './runs'
 
 function run(over: Partial<Run>): Run {
   return {
@@ -70,5 +77,14 @@ describe('formatDuration', () => {
     expect(
       formatDuration(run({ started_at: '2026-01-01T00:00:00Z', completed_at: '2026-01-01T00:01:05Z' })),
     ).toBe('1m 5s')
+  })
+})
+
+describe('pipelineStatusClass', () => {
+  it('colours paused with warn rather than the muted cancelled style', () => {
+    expect(pipelineStatusClass('PAUSED')).toBe('pill paused')
+    expect(pipelineStatusClass('ACTIVE')).toBe('pill ok')
+    expect(pipelineStatusClass('DISABLED')).toBe('pill cancelled')
+    expect(pipelineStatusClass('CONFIG_ERROR')).toBe('pill fail')
   })
 })

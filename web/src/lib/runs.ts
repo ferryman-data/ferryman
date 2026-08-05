@@ -38,3 +38,13 @@ export function formatDuration(run: Run): string {
   if (!run.started_at) return '—'
   return formatBetween(run.started_at, run.completed_at ?? new Date().toISOString())
 }
+
+// Pipeline status (distinct from run status): PAUSED is a deliberate state, so it
+// reads warn-orange rather than the muted grey used for inert states.
+export function pipelineStatusClass(status: string): string {
+  const u = status.toUpperCase()
+  if (u === 'ACTIVE' || u === 'ENABLED') return 'pill ok'
+  if (u.includes('ERROR') || u === 'FAILED') return 'pill fail'
+  if (u === 'PAUSED') return 'pill paused'
+  return 'pill cancelled'
+}

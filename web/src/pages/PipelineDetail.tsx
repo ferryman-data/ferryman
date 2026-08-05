@@ -6,14 +6,7 @@ import PipelineActions from '../components/PipelineActions'
 import Pagination from '../components/Pagination'
 import RunFilters from '../components/RunFilters'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
-import { statusLabel } from '../lib/runs'
-
-function statusPill(status: string): string {
-  const u = status.toUpperCase()
-  if (u === 'ACTIVE' || u === 'ENABLED') return 'pill ok'
-  if (u.includes('ERROR') || u === 'FAILED') return 'pill fail'
-  return 'pill cancelled'
-}
+import { pipelineStatusClass, statusLabel } from '../lib/runs'
 
 export default function PipelineDetail() {
   const { id } = useParams<{ id: string }>()
@@ -80,7 +73,7 @@ export default function PipelineDetail() {
             </svg>
           </Link>
           <PipelineActions pipeline={pipeline} onChanged={load} />
-          <span className={statusPill(pipeline.status)}>{statusLabel(pipeline.status)}</span>
+          <span className={pipelineStatusClass(pipeline.status)}>{statusLabel(pipeline.status)}</span>
         </div>
       </div>
 

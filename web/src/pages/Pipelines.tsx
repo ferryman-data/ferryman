@@ -1,17 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
-import { statusLabel } from '../lib/runs'
+import { pipelineStatusClass, statusLabel } from '../lib/runs'
 import PipelineActions from '../components/PipelineActions'
 import Wizard from '../wizard/Wizard'
-
-function statusPill(status: string): string {
-  const u = status.toUpperCase()
-  if (u === 'ACTIVE' || u === 'ENABLED') return 'pill ok'
-  if (u.includes('ERROR') || u === 'FAILED') return 'pill fail'
-  if (u === 'PAUSED' || u === 'DISABLED' || u === 'ARCHIVED') return 'pill cancelled'
-  return 'pill cancelled'
-}
 
 export default function Pipelines() {
   const navigate = useNavigate()
@@ -79,7 +71,7 @@ export default function Pipelines() {
               <td><span className="tag">{p.read_strategy}</span></td>
               <td><span className="tag">{p.write_mode}</span></td>
               <td><span className="tag">{p.schedule_type}</span></td>
-              <td><span className={statusPill(p.status)}>{statusLabel(p.status)}</span></td>
+              <td><span className={pipelineStatusClass(p.status)}>{statusLabel(p.status)}</span></td>
               <td onClick={(e) => e.stopPropagation()}>
                 <PipelineActions pipeline={p} onChanged={load} />
               </td>
