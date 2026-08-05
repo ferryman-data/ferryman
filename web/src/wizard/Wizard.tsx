@@ -11,6 +11,7 @@ import { suggestName } from '../lib/schedule'
 import RouteStep from './RouteStep'
 import BehaviorStep from './BehaviorStep'
 import ScheduleStep from './ScheduleStep'
+import { buildScheduleConfig } from '../lib/schedule'
 
 const STEPS = ['Route', 'Behavior', 'Schedule & review']
 
@@ -32,6 +33,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [primaryKey, setPrimaryKey] = useState<string[]>([])
   const [scheduleType, setScheduleType] = useState('FIXED_INTERVAL')
   const [intervalSeconds, setIntervalSeconds] = useState(900)
+  const [slaSeconds, setSlaSeconds] = useState(3600)
+  const [minIntervalSeconds, setMinIntervalSeconds] = useState(60)
   const [name, setName] = useState('')
   const [nameTouched, setNameTouched] = useState(false)
   const [validation, setValidation] = useState<ValidateResult | null>(null)
@@ -151,7 +154,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         primary_key_columns: primaryKey,
         read_config: readStrategy === 'INCREMENTAL' ? { cursor_column: cursorColumn } : null,
         schedule_type: scheduleType,
-        schedule_config: scheduleType === 'FIXED_INTERVAL' ? { interval_seconds: intervalSeconds } : null,
+        schedule_config: buildScheduleConfig(scheduleType, {
+          intervalSeconds,
+          slaSeconds,
+          minIntervalSeconds,
+        }),
       })
       onDone()
     } catch (e) {
@@ -208,6 +215,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           options={options}
           scheduleType={scheduleType}
           intervalSeconds={intervalSeconds}
+          slaSeconds={slaSeconds}
+          minIntervalSeconds={minIntervalSeconds}
           name={name}
           sourceConn={sourceConn}
           destConn={destConn}
@@ -220,6 +229,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           validationWarning={validationWarning}
           onScheduleType={setScheduleType}
           onInterval={setIntervalSeconds}
+          onSla={setSlaSeconds}
+          onMinInterval={setMinIntervalSeconds}
           onName={(v) => {
             setNameTouched(true)
             setName(v)

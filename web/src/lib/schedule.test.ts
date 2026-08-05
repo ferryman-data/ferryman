@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { INTERVAL_PRESETS, suggestName, toSeconds } from './schedule'
+import {
+  INTERVAL_PRESETS,
+  MIN_INTERVAL_PRESETS,
+  SLA_PRESETS,
+  buildScheduleConfig,
+  suggestName,
+  toSeconds,
+} from './schedule'
 
 describe('INTERVAL_PRESETS', () => {
   it('covers 15m to 24h in seconds', () => {
@@ -26,5 +33,33 @@ describe('suggestName', () => {
   it('returns empty when either side is missing', () => {
     expect(suggestName('', 'warehouse')).toBe('')
     expect(suggestName('t', '')).toBe('')
+  })
+})
+
+describe('buildScheduleConfig', () => {
+  const values = { intervalSeconds: 900, slaSeconds: 14400, minIntervalSeconds: 300 }
+
+  it('sends only the interval for FIXED_INTERVAL', () => {
+    expect(buildScheduleConfig('FIXED_INTERVAL', values)).toEqual({ interval_seconds: 900 })
+  })
+
+  it('sends the SLA and its floor for SLA_DRIVEN', () => {
+    // The scheduler reads sla_seconds and min_interval_seconds; omitting them silently
+    // fell back to its 3600/60 defaults.
+    expect(buildScheduleConfig('SLA_DRIVEN', values)).toEqual({
+      sla_seconds: 14400,
+      min_interval_seconds: 300,
+    })
+  })
+
+  it('sends nothing for MANUAL', () => {
+    expect(buildScheduleConfig('MANUAL', values)).toBeNull()
+  })
+})
+
+describe('SLA presets', () => {
+  it('offers staleness targets and a run floor', () => {
+    expect(SLA_PRESETS.map((p) => p.seconds)).toEqual([3600, 14400, 43200, 86400])
+    expect(MIN_INTERVAL_PRESETS.map((p) => p.seconds)).toEqual([60, 300, 900, 3600])
   })
 })

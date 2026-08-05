@@ -18,6 +18,7 @@ const options: CatalogOptions = {
   delete_strategies: [{ value: 'IGNORE', description: 'keep deletes' }],
   schedule_types: [
     { value: 'FIXED_INTERVAL', description: 'every N seconds' },
+    { value: 'SLA_DRIVEN', description: 'keep data fresh' },
     { value: 'MANUAL', description: 'on demand' },
   ],
   constraints: {
@@ -102,6 +103,27 @@ describe('PipelineEditForm', () => {
     fireEvent.click(updatedAtRow.querySelector('input[type=checkbox]')!)
 
     expect(screen.getByText(/unique index on the new key/i)).toBeTruthy()
+  })
+
+  it('sets the SLA and its floor when SLA_DRIVEN is chosen', async () => {
+    stubCatalog()
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+    const onSaved = vi.fn()
+    renderForm(pipeline(), onSaved)
+    await waitFor(() => expect(screen.getByText('SLA_DRIVEN')).toBeTruthy())
+
+    fireEvent.click(screen.getByText('SLA_DRIVEN').closest('label')!.querySelector('input')!)
+    // Both durations are settable — omitting them silently used the scheduler defaults.
+    expect(screen.getByText(/no staler than/i)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '4h' }))
+    fireEvent.click(screen.getByRole('button', { name: '5m' }))
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(update).toHaveBeenCalledWith('p1', expect.objectContaining({
+      schedule_type: 'SLA_DRIVEN',
+      schedule_config: { sla_seconds: 14400, min_interval_seconds: 300 },
+    }))
   })
 
   it('submits the edited configuration', async () => {

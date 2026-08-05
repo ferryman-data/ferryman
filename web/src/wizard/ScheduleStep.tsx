@@ -5,6 +5,8 @@ interface Props {
   options: CatalogOptions
   scheduleType: string
   intervalSeconds: number
+  slaSeconds: number
+  minIntervalSeconds: number
   name: string
   sourceConn?: Connection
   destConn?: Connection
@@ -17,6 +19,8 @@ interface Props {
   validationWarning: string | null
   onScheduleType: (v: string) => void
   onInterval: (s: number) => void
+  onSla: (s: number) => void
+  onMinInterval: (s: number) => void
   onName: (v: string) => void
 }
 
@@ -27,8 +31,12 @@ export default function ScheduleStep(p: Props) {
         options={p.options}
         scheduleType={p.scheduleType}
         intervalSeconds={p.intervalSeconds}
+        slaSeconds={p.slaSeconds}
+        minIntervalSeconds={p.minIntervalSeconds}
         onScheduleType={p.onScheduleType}
         onInterval={p.onInterval}
+        onSla={p.onSla}
+        onMinInterval={p.onMinInterval}
       />
 
       <label>

@@ -9,6 +9,7 @@ import {
 import { deleteStrategyDisabledReason, writeModeDisabledReason } from '../wizard/matrix'
 import BehaviorStep from '../wizard/BehaviorStep'
 import ScheduleFields from './ScheduleFields'
+import { buildScheduleConfig } from '../lib/schedule'
 import { useToast } from '../toast/ToastContext'
 
 interface Props {
@@ -36,9 +37,14 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [deleteStrategy, setDeleteStrategy] = useState(pipeline.delete_strategy)
   const [primaryKey, setPrimaryKey] = useState<string[]>(pipeline.primary_key_columns)
   const [scheduleType, setScheduleType] = useState(pipeline.schedule_type)
-  const [intervalSeconds, setIntervalSeconds] = useState(
-    (pipeline.schedule_config as { interval_seconds?: number } | null)?.interval_seconds ?? 900,
-  )
+  const cfg = pipeline.schedule_config as {
+    interval_seconds?: number
+    sla_seconds?: number
+    min_interval_seconds?: number
+  } | null
+  const [intervalSeconds, setIntervalSeconds] = useState(cfg?.interval_seconds ?? 900)
+  const [slaSeconds, setSlaSeconds] = useState(cfg?.sla_seconds ?? 3600)
+  const [minIntervalSeconds, setMinIntervalSeconds] = useState(cfg?.min_interval_seconds ?? 60)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -105,8 +111,11 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         delete_strategy: deleteStrategy,
         primary_key_columns: primaryKey,
         schedule_type: scheduleType,
-        schedule_config:
-          scheduleType === 'FIXED_INTERVAL' ? { interval_seconds: intervalSeconds } : null,
+        schedule_config: buildScheduleConfig(scheduleType, {
+          intervalSeconds,
+          slaSeconds,
+          minIntervalSeconds,
+        }),
       })
       toast.success(`${name}: pipeline updated`)
       onSaved()
@@ -167,8 +176,12 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             options={options}
             scheduleType={scheduleType}
             intervalSeconds={intervalSeconds}
+            slaSeconds={slaSeconds}
+            minIntervalSeconds={minIntervalSeconds}
             onScheduleType={setScheduleType}
             onInterval={setIntervalSeconds}
+            onSla={setSlaSeconds}
+            onMinInterval={setMinIntervalSeconds}
           />
         </>
       )}

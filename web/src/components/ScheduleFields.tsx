@@ -1,18 +1,39 @@
 import { useState } from 'react'
 import type { CatalogOptions } from '../api/client'
-import { INTERVAL_PRESETS, toSeconds } from '../lib/schedule'
+import {
+  INTERVAL_PRESETS,
+  MIN_INTERVAL_PRESETS,
+  SLA_PRESETS,
+  toSeconds,
+} from '../lib/schedule'
 
 interface Props {
   options: CatalogOptions
   scheduleType: string
   intervalSeconds: number
+  slaSeconds: number
+  minIntervalSeconds: number
   onScheduleType: (v: string) => void
   onInterval: (s: number) => void
+  onSla: (s: number) => void
+  onMinInterval: (s: number) => void
 }
 
-// Shared by the create wizard's Schedule step and the pipeline edit form so both
-// present schedules identically.
-export default function ScheduleFields(p: Props) {
+// One preset row + custom value/unit pair. Used for the fixed interval, the SLA
+// target and the SLA floor so all three behave identically.
+function DurationField({
+  label,
+  hint,
+  presets,
+  seconds,
+  onChange,
+}: {
+  label: string
+  hint?: string
+  presets: { label: string; seconds: number }[]
+  seconds: number
+  onChange: (s: number) => void
+}) {
   const [customValue, setCustomValue] = useState('')
   const [unit, setUnit] = useState<'minutes' | 'hours'>('minutes')
 
@@ -20,9 +41,57 @@ export default function ScheduleFields(p: Props) {
     setCustomValue(value)
     setUnit(u)
     const n = Number(value)
-    if (value !== '' && Number.isFinite(n) && n > 0) p.onInterval(toSeconds(n, u))
+    if (value !== '' && Number.isFinite(n) && n > 0) onChange(toSeconds(n, u))
   }
 
+  return (
+    <div className="interval">
+      <div className="label">{label}</div>
+      {hint && <p className="muted small">{hint}</p>}
+      <div className="chip-presets">
+        {presets.map((pr) => (
+          <button
+            key={pr.seconds}
+            type="button"
+            className={customValue === '' && seconds === pr.seconds ? 'preset on' : 'preset'}
+            onClick={() => {
+              setCustomValue('')
+              onChange(pr.seconds)
+            }}
+          >
+            {pr.label}
+          </button>
+        ))}
+      </div>
+      <div className="field-pair">
+        <label>
+          Custom
+          <input
+            type="number"
+            min={1}
+            placeholder="—"
+            value={customValue}
+            onChange={(e) => applyCustom(e.target.value, unit)}
+          />
+        </label>
+        <label>
+          Unit
+          <select
+            value={unit}
+            onChange={(e) => applyCustom(customValue, e.target.value as 'minutes' | 'hours')}
+          >
+            <option value="minutes">minutes</option>
+            <option value="hours">hours</option>
+          </select>
+        </label>
+      </div>
+    </div>
+  )
+}
+
+// Shared by the create wizard's Schedule step and the pipeline edit form so both
+// present schedules identically.
+export default function ScheduleFields(p: Props) {
   return (
     <>
       {p.options.schedule_types
@@ -44,49 +113,33 @@ export default function ScheduleFields(p: Props) {
             </span>
           </label>
         ))}
+
       {p.scheduleType === 'FIXED_INTERVAL' && (
-        <div className="interval">
-          <div className="label">Run every</div>
-          <div className="chip-presets">
-            {INTERVAL_PRESETS.map((pr) => (
-              <button
-                key={pr.seconds}
-                type="button"
-                className={
-                  customValue === '' && p.intervalSeconds === pr.seconds ? 'preset on' : 'preset'
-                }
-                onClick={() => {
-                  setCustomValue('')
-                  p.onInterval(pr.seconds)
-                }}
-              >
-                {pr.label}
-              </button>
-            ))}
-          </div>
-          <div className="field-pair">
-            <label>
-              Custom
-              <input
-                type="number"
-                min={1}
-                placeholder="—"
-                value={customValue}
-                onChange={(e) => applyCustom(e.target.value, unit)}
-              />
-            </label>
-            <label>
-              Unit
-              <select
-                value={unit}
-                onChange={(e) => applyCustom(customValue, e.target.value as 'minutes' | 'hours')}
-              >
-                <option value="minutes">minutes</option>
-                <option value="hours">hours</option>
-              </select>
-            </label>
-          </div>
-        </div>
+        <DurationField
+          label="Run every"
+          presets={INTERVAL_PRESETS}
+          seconds={p.intervalSeconds}
+          onChange={p.onInterval}
+        />
+      )}
+
+      {p.scheduleType === 'SLA_DRIVEN' && (
+        <>
+          <DurationField
+            label="Data no staler than"
+            hint="The scheduler aims to finish a run within this window, allowing for how long the last run took."
+            presets={SLA_PRESETS}
+            seconds={p.slaSeconds}
+            onChange={p.onSla}
+          />
+          <DurationField
+            label="But no more often than every"
+            hint="A floor between runs, so a fast pipeline doesn't run back-to-back."
+            presets={MIN_INTERVAL_PRESETS}
+            seconds={p.minIntervalSeconds}
+            onChange={p.onMinInterval}
+          />
+        </>
       )}
     </>
   )
