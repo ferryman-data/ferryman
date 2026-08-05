@@ -628,6 +628,73 @@ table.grid.col-table input[type='checkbox'] {
   overflow: auto;
 }
 
+/* ---------- Toasts ---------- */
+.toasts {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 100;
+  display: flex;
+  flex-direction: column-reverse; /* newest nearest the corner, stack grows upward */
+  gap: 8px;
+  max-width: 360px;
+}
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
+  font-size: 0.84rem;
+  color: var(--text);
+  animation: toast-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.toast::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--muted);
+}
+.toast.ok::before {
+  background: var(--ok);
+}
+.toast.err::before {
+  background: var(--danger);
+}
+.toast .msg {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.toast .x {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.toast .x:hover {
+  color: var(--text);
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* Run detail expansion panel */
 .run-detail {
   display: flex;

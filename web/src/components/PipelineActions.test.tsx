@@ -2,6 +2,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import PipelineActions from './PipelineActions'
 import { ApiError, api, type Pipeline } from '../api/client'
+import { ToastProvider } from '../toast/ToastContext'
+
+// Actions report through toasts, so every render needs the provider.
+const withToasts = (ui: React.ReactElement) => <ToastProvider>{ui}</ToastProvider>
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -27,40 +31,42 @@ function pipeline(over: Partial<Pipeline> = {}): Pipeline {
 
 describe('PipelineActions', () => {
   it('offers Pause while active and Resume while paused', () => {
-    const { rerender } = render(<PipelineActions pipeline={pipeline()} onChanged={() => {}} />)
+    const { rerender } = render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={() => {}} />))
     expect(screen.getByRole('button', { name: /pause schedule/i })).toBeTruthy()
 
-    rerender(<PipelineActions pipeline={pipeline({ status: 'PAUSED' })} onChanged={() => {}} />)
+    rerender(withToasts(<PipelineActions pipeline={pipeline({ status: 'PAUSED' })} onChanged={() => {}} />))
     expect(screen.getByRole('button', { name: /resume schedule/i })).toBeTruthy()
   })
 
   it('queues a run and notifies the parent', async () => {
     const trigger = vi.spyOn(api, 'triggerRun').mockResolvedValue({ id: 'r1' } as never)
     const onChanged = vi.fn()
-    render(<PipelineActions pipeline={pipeline()} onChanged={onChanged} />)
+    render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={onChanged} />))
 
     fireEvent.click(screen.getByRole('button', { name: /run now/i }))
 
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     expect(trigger).toHaveBeenCalledWith('p1')
-    expect(screen.getByText(/queued/i)).toBeTruthy()
+    expect(screen.getByText('Demo: run queued')).toBeTruthy()
   })
 
   it('shows the server message when a run is already in progress', async () => {
     vi.spyOn(api, 'triggerRun').mockRejectedValue(
       new ApiError(409, 'A run is already in progress'),
     )
-    render(<PipelineActions pipeline={pipeline()} onChanged={() => {}} />)
+    render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={() => {}} />))
 
     fireEvent.click(screen.getByRole('button', { name: /run now/i }))
 
-    await waitFor(() => expect(screen.getByText(/already in progress/i)).toBeTruthy())
+    await waitFor(() =>
+      expect(screen.getByText('Demo: A run is already in progress')).toBeTruthy(),
+    )
   })
 
   it('resumes a paused pipeline', async () => {
     const resume = vi.spyOn(api, 'resumePipeline').mockResolvedValue(pipeline() as never)
     const onChanged = vi.fn()
-    render(<PipelineActions pipeline={pipeline({ status: 'PAUSED' })} onChanged={onChanged} />)
+    render(withToasts(<PipelineActions pipeline={pipeline({ status: 'PAUSED' })} onChanged={onChanged} />))
 
     fireEvent.click(screen.getByRole('button', { name: /resume schedule/i }))
 

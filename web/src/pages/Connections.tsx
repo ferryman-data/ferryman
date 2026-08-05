@@ -1,24 +1,38 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type Connection, type TestResult } from '../api/client'
+import { api, type Connection } from '../api/client'
+import { useToast } from '../toast/ToastContext'
 
 export default function Connections() {
   const [connections, setConnections] = useState<Connection[]>([])
-  const [tests, setTests] = useState<Record<string, TestResult | 'running'>>({})
+  // Only in-flight ids — the pass/fail outcome is reported as a toast.
+  const [testing, setTesting] = useState<Set<string>>(new Set())
   const [error, setError] = useState<string | null>(null)
+  const toast = useToast()
+
+  const setTestingFor = (id: string, on: boolean) =>
+    setTesting((prev) => {
+      const next = new Set(prev)
+      if (on) next.add(id)
+      else next.delete(id)
+      return next
+    })
 
   const load = () => {
     api.listConnections().then(setConnections).catch((e) => setError(String(e)))
   }
   useEffect(load, [])
 
-  const runTest = async (id: string) => {
-    setTests((t) => ({ ...t, [id]: 'running' }))
+  const runTest = async (id: string, name: string) => {
+    setTestingFor(id, true)
     try {
       const result = await api.testConnection(id)
-      setTests((t) => ({ ...t, [id]: result }))
+      if (result.ok) toast.success(`${name}: connected`)
+      else toast.error(`${name}: ${result.error}`)
     } catch (e) {
-      setTests((t) => ({ ...t, [id]: { ok: false, error: String(e) } }))
+      toast.error(`${name}: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setTestingFor(id, false)
     }
   }
 
@@ -53,7 +67,7 @@ export default function Connections() {
         </thead>
         <tbody>
           {connections.map((c) => {
-            const t = tests[c.id]
+            const isTesting = testing.has(c.id)
             return (
               <tr key={c.id}>
                 <td>
@@ -65,15 +79,14 @@ export default function Connections() {
                 <td><span className="tag">{c.connector}</span></td>
                 <td>
                   <div className="row-actions">
-                    <button className="btn-ghost" onClick={() => void runTest(c.id)}>
+                    <button
+                      className="btn-ghost"
+                      disabled={isTesting}
+                      onClick={() => void runTest(c.id, c.name)}
+                    >
                       Test
                     </button>
-                    {t === 'running' && <span className="muted test-result">testing…</span>}
-                    {t && t !== 'running' && (
-                      <span className={t.ok ? 'ok test-result' : 'error test-result'}>
-                        {t.ok ? '✓ connected' : `✕ ${t.error}`}
-                      </span>
-                    )}
+                    {isTesting && <span className="muted test-result">testing…</span>}
                   </div>
                 </td>
                 <td>
