@@ -1173,12 +1173,22 @@ table.grid.col-table input[type='checkbox'] {
   border: 1px solid var(--border);
   border-radius: var(--r);
   box-shadow: none;
+  transition: background var(--t), border-color var(--t), color var(--t), box-shadow var(--t);
 }
+/* Accent ring on hover, deepening when pressed, so the action reads as live. */
 .btn-icon:hover:not(:disabled),
 .page-head .btn-icon:hover:not(:disabled) {
-  border-color: var(--border-strong);
+  border-color: var(--accent-line);
   background: var(--surface-3);
-  color: var(--text);
+  color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.btn-icon:active:not(:disabled),
+.page-head .btn-icon:active:not(:disabled) {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 3px var(--accent-soft),
+    0 0 10px -1px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 .btn-icon svg {
   width: 15px;
