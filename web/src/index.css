@@ -460,7 +460,7 @@ table.grid tbody tr {
   background-image: linear-gradient(var(--surface-2), var(--surface-2));
   background-repeat: no-repeat;
   background-size: 0% 100%;
-  transition: background-size 500ms cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background-size 200ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 table.grid tbody tr:hover {
   background-size: 100% 100%;
