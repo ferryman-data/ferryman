@@ -1143,6 +1143,37 @@ table.grid.col-table input[type='checkbox'] {
   border-color: var(--border-strong);
   background: var(--surface-3);
 }
+/* Square icon button. `.page-head button` is the primary-CTA rule and outranks a
+   bare class, so header instances need the matching specificity. */
+.btn-icon,
+.page-head .btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: var(--surface-2);
+  color: var(--text-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  box-shadow: none;
+}
+.btn-icon:hover:not(:disabled),
+.page-head .btn-icon:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+  color: var(--text);
+}
+.btn-icon svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .danger-link {
   color: var(--danger);
   background: none;
