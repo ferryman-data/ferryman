@@ -9,7 +9,7 @@ export default function Overview() {
   const [pipelines, setPipelines] = useState<Pipeline[]>([])
 
   useEffect(() => {
-    api.listRuns({ limit: 50 }).then(setRuns).catch(() => undefined)
+    api.listRuns({ limit: 50 }).then((p) => setRuns(p.items)).catch(() => undefined)
     api.listPipelines().then(setPipelines).catch(() => undefined)
   }, [])
 

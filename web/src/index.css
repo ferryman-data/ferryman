@@ -497,6 +497,43 @@ table.grid.col-table input[type='checkbox'] {
   accent-color: var(--accent);
 }
 
+/* Table pager */
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.form .pager label,
+.pager .pager-size {
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.pager .pager-size select {
+  padding: 4px 8px;
+  font-size: 0.82rem;
+}
+.pager .pager-range {
+  font-size: 0.78rem;
+}
+.pager .pager-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.pager .pager-page {
+  font-size: 0.78rem;
+  padding: 0 4px;
+}
+
 /* Cards / forms */
 .card {
   background: var(--surface);

@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom'
 import { api, type Connection, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
 import PipelineActions from '../components/PipelineActions'
+import Pagination from '../components/Pagination'
+import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { statusLabel } from '../lib/runs'
 
 function statusPill(status: string): string {
@@ -16,13 +18,22 @@ export default function PipelineDetail() {
   const { id } = useParams<{ id: string }>()
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [runs, setRuns] = useState<Run[]>([])
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
   const [connections, setConnections] = useState<Connection[]>([])
 
   const load = useCallback(() => {
     if (!id) return
     api.getPipeline(id).then(setPipeline).catch(() => undefined)
-    api.pipelineRuns(id).then(setRuns).catch(() => undefined)
-  }, [id])
+    api
+      .pipelineRuns(id, { limit: pageSize, offset: (page - 1) * pageSize })
+      .then((p) => {
+        setRuns(p.items)
+        setTotal(p.total)
+      })
+      .catch(() => undefined)
+  }, [id, page, pageSize])
 
   useEffect(() => {
     load()
@@ -92,6 +103,16 @@ export default function PipelineDetail() {
 
       <div className="label">Run history</div>
       <RunsTable runs={runs} />
+      <Pagination
+        page={page}
+        pageSize={pageSize}
+        total={total}
+        onPage={setPage}
+        onPageSize={(n) => {
+          setPageSize(n)
+          setPage(1)
+        }}
+      />
     </div>
   )
 }

@@ -66,6 +66,11 @@ export interface StreamSchema {
   not_null: string[]
 }
 
+export interface RunPage {
+  items: Run[]
+  total: number
+}
+
 export interface Pipeline {
   id: string
   name: string
@@ -190,13 +195,25 @@ export const api = {
   pausePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/pause`),
   resumePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/resume`),
 
-  listRuns: (params?: { pipeline_id?: string; status?: string; limit?: number }) => {
+  listRuns: (params?: {
+    pipeline_id?: string
+    status?: string
+    limit?: number
+    offset?: number
+  }) => {
     const q = new URLSearchParams()
     if (params?.pipeline_id) q.set('pipeline_id', params.pipeline_id)
     if (params?.status) q.set('status', params.status)
     if (params?.limit) q.set('limit', String(params.limit))
+    if (params?.offset) q.set('offset', String(params.offset))
     const qs = q.toString()
-    return request<Run[]>('GET', `/runs${qs ? `?${qs}` : ''}`)
+    return request<RunPage>('GET', `/runs${qs ? `?${qs}` : ''}`)
   },
-  pipelineRuns: (id: string) => request<Run[]>('GET', `/pipelines/${id}/runs`),
+  pipelineRuns: (id: string, params?: { limit?: number; offset?: number }) => {
+    const q = new URLSearchParams()
+    if (params?.limit) q.set('limit', String(params.limit))
+    if (params?.offset) q.set('offset', String(params.offset))
+    const qs = q.toString()
+    return request<RunPage>('GET', `/pipelines/${id}/runs${qs ? `?${qs}` : ''}`)
+  },
 }

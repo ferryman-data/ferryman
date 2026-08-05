@@ -1,13 +1,27 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
+import Pagination from '../components/Pagination'
+import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 
 export default function Runs() {
   const [runs, setRuns] = useState<Run[]>([])
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
   const [pipelines, setPipelines] = useState<Pipeline[]>([])
 
   useEffect(() => {
-    api.listRuns({ limit: 100 }).then(setRuns).catch(() => undefined)
+    api
+      .listRuns({ limit: pageSize, offset: (page - 1) * pageSize })
+      .then((p) => {
+        setRuns(p.items)
+        setTotal(p.total)
+      })
+      .catch(() => undefined)
+  }, [page, pageSize])
+
+  useEffect(() => {
     api.listPipelines().then(setPipelines).catch(() => undefined)
   }, [])
 
@@ -25,6 +39,16 @@ export default function Runs() {
         </div>
       </div>
       <RunsTable runs={runs} pipelineName={(id) => names[id] ?? id.slice(0, 8)} />
+      <Pagination
+        page={page}
+        pageSize={pageSize}
+        total={total}
+        onPage={setPage}
+        onPageSize={(n) => {
+          setPageSize(n)
+          setPage(1) // otherwise a deep page can land past the end of the new paging
+        }}
+      />
     </div>
   )
 }
