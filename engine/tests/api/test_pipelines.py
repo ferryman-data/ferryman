@@ -127,3 +127,133 @@ def test_pause_unknown_pipeline_404(client, user):
     _login(client, user)
     assert client.post(f"/pipelines/{uuid.uuid4()}/pause").status_code == 404
     assert client.post(f"/pipelines/{uuid.uuid4()}/resume").status_code == 404
+
+
+def _make(client):
+    s, d = _connections(client)
+    return client.post("/pipelines", json=_payload(s, d)).json()
+
+
+def test_update_requires_auth(client):
+    assert client.patch(f"/pipelines/{uuid.uuid4()}", json={"name": "x"}).status_code == 401
+
+
+def test_update_applies_only_sent_fields(client, user):
+    _login(client, user)
+    p = _make(client)
+
+    res = client.patch(
+        f"/pipelines/{p['id']}",
+        json={"name": "renamed", "schedule_config": {"interval_seconds": 3600}},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["name"] == "renamed"
+    assert body["schedule_config"] == {"interval_seconds": 3600}
+    # untouched fields survive
+    assert body["write_mode"] == "MERGE"
+    assert body["stream"] == "orders"
+    assert body["primary_key_columns"] == ["id"]
+
+
+def test_update_can_change_behaviour(client, user):
+    _login(client, user)
+    p = _make(client)
+    res = client.patch(
+        f"/pipelines/{p['id']}",
+        json={"read_strategy": "FULL_LOAD", "write_mode": "REPLACE", "read_config": None},
+    )
+    assert res.status_code == 200
+    assert res.json()["read_strategy"] == "FULL_LOAD"
+    assert res.json()["write_mode"] == "REPLACE"
+
+
+def test_update_rejects_matrix_violation(client, user):
+    _login(client, user)
+    p = _make(client)
+    # REPLACE requires FULL_LOAD; the pipeline is INCREMENTAL.
+    res = client.patch(f"/pipelines/{p['id']}", json={"write_mode": "REPLACE"})
+    assert res.status_code == 400
+    assert res.json()["detail"]
+
+
+def test_update_incremental_requires_cursor(client, user):
+    _login(client, user)
+    p = _make(client)
+    res = client.patch(f"/pipelines/{p['id']}", json={"read_config": None})
+    assert res.status_code == 400
+    assert "cursor_column" in res.json()["detail"]
+
+
+def test_update_rejects_empty_primary_key(client, user):
+    _login(client, user)
+    p = _make(client)
+    assert client.patch(f"/pipelines/{p['id']}", json={"primary_key_columns": []}).status_code == 400
+
+
+def test_update_ignores_locked_route_fields(client, user):
+    _login(client, user)
+    p = _make(client)
+    res = client.patch(f"/pipelines/{p['id']}", json={"stream": "somewhere_else"})
+    assert res.status_code == 200
+    assert res.json()["stream"] == "orders"
+
+
+def test_update_duplicate_name_conflicts(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    client.post("/pipelines", json=_payload(s, d, name="first"))
+    second = client.post("/pipelines", json=_payload(s, d, name="second")).json()
+    assert client.patch(f"/pipelines/{second['id']}", json={"name": "first"}).status_code == 409
+
+
+def test_update_unknown_pipeline_404(client, user):
+    _login(client, user)
+    assert client.patch(f"/pipelines/{uuid.uuid4()}", json={"name": "x"}).status_code == 404
+
+
+def _mark_running(api_engine, pipeline_id, tenant_id):
+    from datetime import datetime, timezone
+    from sqlalchemy.orm import Session
+    from dataroute.db.models.pipeline_run import PipelineRun
+    from dataroute.enums import RunStatus
+
+    with Session(api_engine) as s:
+        s.add(PipelineRun(
+            id=uuid.uuid4(), tenant_id=tenant_id, pipeline_id=uuid.UUID(pipeline_id),
+            status=RunStatus.RUNNING, queued_at=datetime.now(timezone.utc),
+        ))
+        s.commit()
+
+
+def test_behaviour_edit_blocked_during_active_run(client, user, api_engine):
+    _login(client, user)
+    p = _make(client)
+    _mark_running(api_engine, p["id"], user.tenant_id)
+
+    res = client.patch(f"/pipelines/{p['id']}", json={"write_mode": "APPEND"})
+    assert res.status_code == 409
+    assert "in progress" in res.json()["detail"]
+
+
+def test_name_and_schedule_edit_allowed_during_active_run(client, user, api_engine):
+    _login(client, user)
+    p = _make(client)
+    _mark_running(api_engine, p["id"], user.tenant_id)
+
+    res = client.patch(
+        f"/pipelines/{p['id']}",
+        json={"name": "renamed mid-run", "schedule_config": {"interval_seconds": 60}},
+    )
+    assert res.status_code == 200
+    assert res.json()["name"] == "renamed mid-run"
+
+
+def test_noop_behaviour_patch_allowed_during_active_run(client, user, api_engine):
+    _login(client, user)
+    p = _make(client)
+    _mark_running(api_engine, p["id"], user.tenant_id)
+
+    # Same value as current — nothing actually changes, so the guard must not fire.
+    res = client.patch(f"/pipelines/{p['id']}", json={"write_mode": "MERGE"})
+    assert res.status_code == 200

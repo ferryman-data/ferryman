@@ -9,8 +9,10 @@ from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import validate_capabilities
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.pipeline import Pipeline
+from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.enums import (
+    ACTIVE_RUN_STATUSES,
     DeleteStrategy,
     PipelineStatus,
     ReadStrategy,
@@ -149,6 +151,95 @@ def get_pipeline(session, tenant_id, pipeline_id) -> dict:
     row = session.get(Pipeline, pipeline_id)
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
+    return _serialize(row)
+
+
+_BEHAVIOUR_FIELDS = (
+    "read_strategy",
+    "write_mode",
+    "delete_strategy",
+    "primary_key_columns",
+    "read_config",
+)
+
+
+def update_pipeline(session, tenant_id, pipeline_id, payload) -> dict:
+    row = session.get(Pipeline, pipeline_id)
+    if row is None or row.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Pipeline not found")
+
+    patch = payload.model_dump(exclude_unset=True)
+    merged = {f: patch.get(f, getattr(row, f)) for f in _BEHAVIOUR_FIELDS}
+
+    read_strategy, write_mode, delete_strategy, schedule_type = _enums(
+        merged["read_strategy"],
+        merged["write_mode"],
+        merged["delete_strategy"],
+        patch.get("schedule_type", row.schedule_type),
+    )
+
+    # The executor has already read config for an in-flight run, so a behaviour change
+    # would only surface on the next one. Compare merged-vs-current so a no-op patch
+    # (or a name/schedule edit) is never blocked.
+    changed_behaviour = (
+        read_strategy != row.read_strategy
+        or write_mode != row.write_mode
+        or delete_strategy != row.delete_strategy
+        or merged["primary_key_columns"] != row.primary_key_columns
+        or merged["read_config"] != row.read_config
+    )
+    if changed_behaviour:
+        active = session.scalar(
+            select(PipelineRun.id).where(
+                PipelineRun.pipeline_id == pipeline_id,
+                PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
+            )
+        )
+        if active is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot change pipeline behaviour while a run is in progress",
+            )
+
+    src, dst = _connectors(session, tenant_id, row.source_config_id, row.destination_config_id)
+    spec = SimpleNamespace(
+        read_strategy=read_strategy,
+        write_mode=write_mode,
+        delete_strategy=delete_strategy,
+        primary_key_columns=merged["primary_key_columns"],
+    )
+    try:
+        validate_capabilities(spec, src, dst)
+    except PipelineConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    if read_strategy == ReadStrategy.INCREMENTAL and not (merged["read_config"] or {}).get(
+        "cursor_column"
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="read_config.cursor_column is required for INCREMENTAL pipelines",
+        )
+
+    row.read_strategy = read_strategy
+    row.write_mode = write_mode
+    row.delete_strategy = delete_strategy
+    row.schedule_type = schedule_type
+    row.primary_key_columns = merged["primary_key_columns"]
+    row.read_config = merged["read_config"]
+    if "name" in patch:
+        row.name = patch["name"]
+    if "description" in patch:
+        row.description = patch["description"]
+    if "schedule_config" in patch:
+        row.schedule_config = patch["schedule_config"]
+
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="A pipeline with this name already exists")
+    session.refresh(row)
     return _serialize(row)
 
 

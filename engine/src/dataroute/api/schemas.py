@@ -60,6 +60,21 @@ class PipelineCreate(BaseModel):
     schedule_config: dict | None = None
 
 
+class PipelineUpdate(BaseModel):
+    # Every field optional: the service uses exclude_unset so "not sent" differs from
+    # "explicitly null". The route (connections, stream) and status are deliberately
+    # absent — changing them would retarget the destination table.
+    name: str | None = None
+    description: str | None = None
+    read_strategy: str | None = None
+    write_mode: str | None = None
+    delete_strategy: str | None = None
+    primary_key_columns: list[str] | None = None
+    read_config: dict | None = None
+    schedule_type: str | None = None
+    schedule_config: dict | None = None
+
+
 class PipelineOut(BaseModel):
     id: str
     name: str
