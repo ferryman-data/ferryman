@@ -923,25 +923,17 @@ table.grid.col-table input[type='checkbox'] {
   accent-color: var(--accent);
 }
 
-/* Toggle-switch field (yes/no enums) */
+/* Toggle-switch field (yes/no enums). Label sits above the control, matching the
+   other form labels; the switch's own track is the visible control. */
 .form label.toggle-field {
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 13px;
-  border: 1px solid var(--border);
-  border-radius: var(--r);
-  background: var(--surface-2);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   cursor: pointer;
-  font-size: 0.85rem;
-  font-weight: 500;
-  color: var(--text);
-  transition: border-color var(--t), background var(--t);
-}
-.form label.toggle-field:hover {
-  border-color: var(--border-strong);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-2);
 }
 .switch {
   position: relative;
