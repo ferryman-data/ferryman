@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
@@ -35,25 +35,40 @@ def _serialize(r) -> dict:
     }
 
 
-def list_runs(session, tenant_id, pipeline_id=None, status=None, limit=_DEFAULT_LIMIT) -> list[dict]:
+def list_runs(
+    session, tenant_id, pipeline_id=None, status=None, limit=_DEFAULT_LIMIT, offset=0
+) -> dict:
     limit = max(1, min(limit, _MAX_LIMIT))
-    stmt = select(PipelineRun).where(PipelineRun.tenant_id == tenant_id)
+    offset = max(0, offset)
+
+    filters = [PipelineRun.tenant_id == tenant_id]
     if pipeline_id is not None:
-        stmt = stmt.where(PipelineRun.pipeline_id == pipeline_id)
+        filters.append(PipelineRun.pipeline_id == pipeline_id)
     if status is not None:
         try:
-            stmt = stmt.where(PipelineRun.status == RunStatus(status))
+            filters.append(PipelineRun.status == RunStatus(status))
         except ValueError:
             raise HTTPException(status_code=400, detail=f"Invalid status: {status}")
-    stmt = stmt.order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc()).limit(limit)
-    return [_serialize(r) for r in session.scalars(stmt)]
+
+    # total is the size of the whole filtered set, so the pager can show "x-y of N".
+    total = session.scalar(select(func.count()).select_from(PipelineRun).where(*filters))
+    stmt = (
+        select(PipelineRun)
+        .where(*filters)
+        .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return {"items": [_serialize(r) for r in session.scalars(stmt)], "total": total or 0}
 
 
-def list_pipeline_runs(session, tenant_id, pipeline_id, limit=_DEFAULT_LIMIT) -> list[dict]:
+def list_pipeline_runs(
+    session, tenant_id, pipeline_id, limit=_DEFAULT_LIMIT, offset=0
+) -> dict:
     pipeline = session.get(Pipeline, pipeline_id)
     if pipeline is None or pipeline.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
-    return list_runs(session, tenant_id, pipeline_id=pipeline_id, limit=limit)
+    return list_runs(session, tenant_id, pipeline_id=pipeline_id, limit=limit, offset=offset)
 
 
 def trigger_run(session, tenant_id, pipeline_id) -> dict:

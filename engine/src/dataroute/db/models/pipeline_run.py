@@ -57,4 +57,7 @@ class PipelineRun(Base):
             unique=True,
             postgresql_where=sa.text("scheduled_for IS NOT NULL"),
         ),
+        # Paginated listings filter by tenant (or pipeline) and order by queued_at desc.
+        sa.Index("ix_pipeline_runs_tenant_queued", "tenant_id", "queued_at"),
+        sa.Index("ix_pipeline_runs_pipeline_queued", "pipeline_id", "queued_at"),
     )

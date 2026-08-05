@@ -57,7 +57,7 @@ def test_runs_require_auth(client):
 def test_list_runs_tenant_scoped_and_ordered(client, user, api_engine):
     pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
     _login(client, user)
-    runs = client.get("/runs").json()
+    runs = client.get("/runs").json()["items"]
     assert [r["id"] for r in runs] == [recent_id, old_id]  # most recent first
     assert runs[0]["status"] == "FAILED"
     assert runs[0]["error_message"] == "boom"
@@ -67,14 +67,14 @@ def test_list_runs_tenant_scoped_and_ordered(client, user, api_engine):
 def test_list_runs_status_filter(client, user, api_engine):
     pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
     _login(client, user)
-    failed = client.get("/runs?status=FAILED").json()
+    failed = client.get("/runs?status=FAILED").json()["items"]
     assert [r["id"] for r in failed] == [recent_id]
 
 
 def test_pipeline_runs(client, user, api_engine):
     pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
     _login(client, user)
-    runs = client.get(f"/pipelines/{pid}/runs").json()
+    runs = client.get(f"/pipelines/{pid}/runs").json()["items"]
     assert {r["id"] for r in runs} == {old_id, recent_id}
     assert client.get(f"/pipelines/{uuid.uuid4()}/runs").status_code == 404
 
@@ -154,3 +154,40 @@ def test_trigger_run_allowed_while_paused(client, user, api_engine):
 def test_trigger_run_unknown_pipeline_404(client, user):
     _login(client, user)
     assert client.post(f"/pipelines/{uuid.uuid4()}/runs").status_code == 404
+
+
+def test_runs_page_reports_total_and_window(client, user, api_engine):
+    pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
+    _login(client, user)
+
+    first = client.get("/runs?limit=1").json()
+    assert first["total"] == 2  # the whole filtered set, not the page
+    assert [r["id"] for r in first["items"]] == [recent_id]
+
+    second = client.get("/runs?limit=1&offset=1").json()
+    assert second["total"] == 2
+    assert [r["id"] for r in second["items"]] == [old_id]
+
+
+def test_runs_total_reflects_the_status_filter(client, user, api_engine):
+    _seed(api_engine, user.tenant_id)
+    _login(client, user)
+    page = client.get("/runs?status=FAILED").json()
+    assert page["total"] == 1
+    assert len(page["items"]) == 1
+
+
+def test_runs_offset_past_the_end_is_an_empty_page(client, user, api_engine):
+    _seed(api_engine, user.tenant_id)
+    _login(client, user)
+    page = client.get("/runs?offset=500").json()
+    assert page["items"] == []
+    assert page["total"] == 2
+
+
+def test_pipeline_runs_paginate(client, user, api_engine):
+    pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
+    _login(client, user)
+    page = client.get(f"/pipelines/{pid}/runs?limit=1&offset=1").json()
+    assert page["total"] == 2
+    assert [r["id"] for r in page["items"]] == [old_id]

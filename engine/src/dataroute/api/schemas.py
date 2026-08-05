@@ -92,6 +92,11 @@ class PipelineOut(BaseModel):
     status: str
 
 
+class RunPage(BaseModel):
+    items: list["RunOut"]
+    total: int
+
+
 class RunOut(BaseModel):
     id: str
     pipeline_id: str
