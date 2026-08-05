@@ -1,4 +1,4 @@
-from dataroute.enums import DeleteStrategy, ReadStrategy, ScheduleType, WriteMode
+from dataroute.enums import DeleteStrategy, ReadStrategy, RunStatus, ScheduleType, WriteMode
 
 # Human descriptions (tooltip copy) live in the API layer, not the engine core.
 _DESCRIPTIONS = {
@@ -23,6 +23,17 @@ _DESCRIPTIONS = {
         "SLA_DRIVEN": "Run as needed to meet a freshness SLA.",
         "MANUAL": "Run only when triggered manually.",
     },
+    "run_status": {
+        "QUEUED": "Waiting for a worker to pick it up.",
+        "CLAIMED": "A worker has claimed it, not started yet.",
+        "RUNNING": "Extracting from the source.",
+        "STAGED": "Extracted; writing to the destination.",
+        "MERGING": "Applying staged rows to the final table.",
+        "SUCCEEDED": "Completed successfully.",
+        "FAILED": "Failed; will be retried up to max_retries.",
+        "CANCELLED": "Stopped before completing.",
+        "CONFIG_ERROR": "Misconfigured — terminal, never retried.",
+    },
 }
 
 # Structured form of the strategy/mode matrix (mirrors connectors/validation.py) so the
@@ -45,6 +56,7 @@ def build_options() -> dict:
         "write_modes": _options(WriteMode, "write_mode"),
         "delete_strategies": _options(DeleteStrategy, "delete_strategy"),
         "schedule_types": _options(ScheduleType, "schedule_type"),
+        "run_statuses": _options(RunStatus, "run_status"),
         "constraints": _CONSTRAINTS,
     }
 

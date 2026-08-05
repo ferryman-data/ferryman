@@ -21,6 +21,7 @@ const options: CatalogOptions = {
     { value: 'SLA_DRIVEN', description: 'keep data fresh' },
     { value: 'MANUAL', description: 'on demand' },
   ],
+  run_statuses: [{ value: 'SUCCEEDED', description: 'ok' }],
   constraints: {
     read_strategy_forces_write_mode: {},
     write_mode_requires_read_strategy: { REPLACE: ['FULL_LOAD'] },

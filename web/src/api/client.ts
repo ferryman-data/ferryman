@@ -57,6 +57,7 @@ export interface CatalogOptions {
   write_modes: EnumOption[]
   delete_strategies: EnumOption[]
   schedule_types: EnumOption[]
+  run_statuses: EnumOption[]
   constraints: MatrixConstraints
 }
 
@@ -209,8 +210,9 @@ export const api = {
     const qs = q.toString()
     return request<RunPage>('GET', `/runs${qs ? `?${qs}` : ''}`)
   },
-  pipelineRuns: (id: string, params?: { limit?: number; offset?: number }) => {
+  pipelineRuns: (id: string, params?: { status?: string; limit?: number; offset?: number }) => {
     const q = new URLSearchParams()
+    if (params?.status) q.set('status', params.status)
     if (params?.limit) q.set('limit', String(params.limit))
     if (params?.offset) q.set('offset', String(params.offset))
     const qs = q.toString()

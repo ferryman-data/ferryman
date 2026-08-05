@@ -191,3 +191,11 @@ def test_pipeline_runs_paginate(client, user, api_engine):
     page = client.get(f"/pipelines/{pid}/runs?limit=1&offset=1").json()
     assert page["total"] == 2
     assert [r["id"] for r in page["items"]] == [old_id]
+
+
+def test_pipeline_runs_filter_by_status(client, user, api_engine):
+    pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
+    _login(client, user)
+    page = client.get(f"/pipelines/{pid}/runs?status=FAILED").json()
+    assert page["total"] == 1
+    assert [r["id"] for r in page["items"]] == [recent_id]

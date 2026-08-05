@@ -34,3 +34,12 @@ def test_catalog_options(client, user):
     assert c["write_mode_requires_read_strategy"]["REPLACE"] == ["FULL_LOAD"]
     assert set(c["delete_strategy_requires_read_strategy"]["HARD_DELETE"]) == {"FULL_LOAD", "CDC"}
     assert c["primary_key_required"] is True
+
+
+def test_options_include_run_statuses(client, user):
+    client.post("/auth/login", json={"email": user.email, "password": user.password})
+    opts = client.get("/catalog/options").json()
+    values = [o["value"] for o in opts["run_statuses"]]
+    # Sourced from the RunStatus enum so the SPA's filter can't drift from the engine.
+    assert "SUCCEEDED" in values and "CONFIG_ERROR" in values
+    assert all(o["description"] for o in opts["run_statuses"])

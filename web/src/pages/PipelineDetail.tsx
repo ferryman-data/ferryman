@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { api, type Connection, type Pipeline, type Run } from '../api/client'
+import { api, type CatalogOptions, type Connection, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
 import PipelineActions from '../components/PipelineActions'
 import Pagination from '../components/Pagination'
+import RunFilters from '../components/RunFilters'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { statusLabel } from '../lib/runs'
 
@@ -21,23 +22,30 @@ export default function PipelineDetail() {
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
+  const [status, setStatus] = useState('')
+  const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connections, setConnections] = useState<Connection[]>([])
 
   const load = useCallback(() => {
     if (!id) return
     api.getPipeline(id).then(setPipeline).catch(() => undefined)
     api
-      .pipelineRuns(id, { limit: pageSize, offset: (page - 1) * pageSize })
+      .pipelineRuns(id, {
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+        status: status || undefined,
+      })
       .then((p) => {
         setRuns(p.items)
         setTotal(p.total)
       })
       .catch(() => undefined)
-  }, [id, page, pageSize])
+  }, [id, page, pageSize, status])
 
   useEffect(() => {
     load()
     api.listConnections().then(setConnections).catch(() => undefined)
+    api.catalogOptions().then(setOptions).catch(() => undefined)
   }, [load])
 
   const names = useMemo(
@@ -102,6 +110,14 @@ export default function PipelineDetail() {
       </div>
 
       <div className="label">Run history</div>
+      <RunFilters
+        statuses={options?.run_statuses ?? []}
+        status={status}
+        onStatus={(v) => {
+          setStatus(v)
+          setPage(1)
+        }}
+      />
       <RunsTable runs={runs} />
       <Pagination
         page={page}

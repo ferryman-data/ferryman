@@ -507,18 +507,31 @@ table.grid.col-table input[type='checkbox'] {
   font-size: 0.82rem;
   color: var(--muted);
 }
+/* display must be set here: a <label> is inline by default, so gap/align would be
+   inert and the text would sit flush against the select. */
 .form .pager label,
-.pager .pager-size {
+.pager .pager-size,
+.pager .pager-filter {
+  display: inline-flex;
   flex-direction: row;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   font-size: 0.82rem;
   font-weight: 500;
   color: var(--muted);
 }
-.pager .pager-size select {
+.pager .pager-size select,
+.pager .pager-filter select {
   padding: 4px 8px;
   font-size: 0.82rem;
+}
+/* Filters sit above the table; the pager row sits below it. */
+.table-filters {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
 }
 .pager .pager-range {
   font-size: 0.78rem;

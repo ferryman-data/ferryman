@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api, type Pipeline, type Run } from '../api/client'
+import { api, type CatalogOptions, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
 import Pagination from '../components/Pagination'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
+import RunFilters from '../components/RunFilters'
 
 export default function Runs() {
   const [runs, setRuns] = useState<Run[]>([])
@@ -10,19 +11,28 @@ export default function Runs() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
   const [pipelines, setPipelines] = useState<Pipeline[]>([])
+  const [options, setOptions] = useState<CatalogOptions | null>(null)
+  const [status, setStatus] = useState('')
+  const [pipelineId, setPipelineId] = useState('')
 
   useEffect(() => {
     api
-      .listRuns({ limit: pageSize, offset: (page - 1) * pageSize })
+      .listRuns({
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+        status: status || undefined,
+        pipeline_id: pipelineId || undefined,
+      })
       .then((p) => {
         setRuns(p.items)
         setTotal(p.total)
       })
       .catch(() => undefined)
-  }, [page, pageSize])
+  }, [page, pageSize, status, pipelineId])
 
   useEffect(() => {
     api.listPipelines().then(setPipelines).catch(() => undefined)
+    api.catalogOptions().then(setOptions).catch(() => undefined)
   }, [])
 
   const names = useMemo(
@@ -38,6 +48,20 @@ export default function Runs() {
           <span className="subtitle">Execution history across all pipelines. Click a failed run for details.</span>
         </div>
       </div>
+      <RunFilters
+        statuses={options?.run_statuses ?? []}
+        status={status}
+        onStatus={(v) => {
+          setStatus(v)
+          setPage(1)
+        }}
+        pipelines={pipelines}
+        pipelineId={pipelineId}
+        onPipeline={(v) => {
+          setPipelineId(v)
+          setPage(1)
+        }}
+      />
       <RunsTable runs={runs} pipelineName={(id) => names[id] ?? id.slice(0, 8)} />
       <Pagination
         page={page}

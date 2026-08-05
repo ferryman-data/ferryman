@@ -24,12 +24,13 @@ def list_runs(
 @router.get("/pipelines/{pipeline_id}/runs", response_model=RunPage)
 def list_pipeline_runs(
     pipeline_id: uuid.UUID,
+    status: str | None = None,
     limit: int = 50,
     offset: int = 0,
     user=Depends(current_user),
     db=Depends(get_session),
 ):
-    return svc.list_pipeline_runs(db, user.tenant_id, pipeline_id, limit, offset)
+    return svc.list_pipeline_runs(db, user.tenant_id, pipeline_id, status, limit, offset)
 
 
 @router.post("/pipelines/{pipeline_id}/runs", response_model=RunOut, status_code=201)

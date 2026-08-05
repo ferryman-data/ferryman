@@ -63,12 +63,14 @@ def list_runs(
 
 
 def list_pipeline_runs(
-    session, tenant_id, pipeline_id, limit=_DEFAULT_LIMIT, offset=0
+    session, tenant_id, pipeline_id, status=None, limit=_DEFAULT_LIMIT, offset=0
 ) -> dict:
     pipeline = session.get(Pipeline, pipeline_id)
     if pipeline is None or pipeline.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
-    return list_runs(session, tenant_id, pipeline_id=pipeline_id, limit=limit, offset=offset)
+    return list_runs(
+        session, tenant_id, pipeline_id=pipeline_id, status=status, limit=limit, offset=offset
+    )
 
 
 def trigger_run(session, tenant_id, pipeline_id) -> dict:

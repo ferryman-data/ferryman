@@ -1,7 +1,7 @@
 # Runs Pagination — Design
 
 2026-08-05. Validated conversationally. Paginates the runs tables on the Runs page and the
-pipeline detail page, with a page-size dropdown defaulting to 25.
+pipeline detail page, with a page-size dropdown defaulting to 10.
 
 ## Goal
 
@@ -80,7 +80,7 @@ without rendering.
 ### Pages
 
 - `pages/Runs.tsx` and `pages/PipelineDetail.tsx` each hold `page` and `pageSize` state
-  (default `pageSize` 25), pass `offset: (page - 1) * pageSize` and `limit: pageSize` to
+  (default `pageSize` 10), pass `offset: (page - 1) * pageSize` and `limit: pageSize` to
   their fetch, and store `items` + `total`.
 - Changing the page size, or the Runs page's status filter, resets to page 1 — otherwise
   a user on page 12 of 25 lands on an empty page when switching to 100.
