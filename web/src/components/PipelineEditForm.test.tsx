@@ -72,8 +72,8 @@ describe('PipelineEditForm', () => {
     stubCatalog()
     renderForm(pipeline())
     await waitFor(() => expect(screen.getByText(/not editable/i)).toBeTruthy())
-    expect(screen.getByText('orders')).toBeTruthy()
-    expect(screen.getByText('warehouse')).toBeTruthy()
+    expect(screen.getByText(/src-db\.orders/)).toBeTruthy()
+    expect(screen.getByText(/warehouse/)).toBeTruthy()
     // the stream is context, not an editable field
     expect(screen.queryByDisplayValue('orders')).toBeNull()
   })
@@ -83,6 +83,7 @@ describe('PipelineEditForm', () => {
     renderForm(pipeline())
     await waitFor(() => expect(screen.getByText('REPLACE')).toBeTruthy())
     const replace = screen.getByText('REPLACE').closest('label') as HTMLElement
+    expect(replace.className).toContain('option-card')
     expect(replace.querySelector('input')?.disabled).toBe(true)
     expect(replace.textContent).toContain('requires read strategy FULL_LOAD')
   })
@@ -90,13 +91,15 @@ describe('PipelineEditForm', () => {
   it('warns only once the primary key actually changes', async () => {
     stubCatalog()
     const { container } = renderForm(pipeline())
-    // `updated_at` is also a cursor-column <option>, so scope to the PK chips.
-    await waitFor(() => expect(container.querySelectorAll('.pk .chip')).toHaveLength(2))
+    // The PK picker is the shared ColumnTable, same as the create wizard.
+    await waitFor(() =>
+      expect(container.querySelectorAll('table input[type=checkbox]').length).toBe(2),
+    )
     expect(screen.queryByText(/unique index on the new key/i)).toBeNull()
 
-    const chips = [...container.querySelectorAll('.pk .chip')] as HTMLElement[]
-    const updatedAtChip = chips.find((c) => c.textContent?.includes('updated_at'))!
-    fireEvent.click(updatedAtChip.querySelector('input')!)
+    const rows = [...container.querySelectorAll('table tbody tr')] as HTMLElement[]
+    const updatedAtRow = rows.find((r) => r.textContent?.includes('updated_at'))!
+    fireEvent.click(updatedAtRow.querySelector('input[type=checkbox]')!)
 
     expect(screen.getByText(/unique index on the new key/i)).toBeTruthy()
   })
@@ -109,7 +112,7 @@ describe('PipelineEditForm', () => {
     await waitFor(() => expect(screen.getByDisplayValue('Demo')).toBeTruthy())
 
     fireEvent.change(screen.getByDisplayValue('Demo'), { target: { value: 'Renamed' } })
-    fireEvent.change(screen.getByDisplayValue('900'), { target: { value: '3600' } })
+    fireEvent.click(screen.getByRole('button', { name: '1h' }))
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled())

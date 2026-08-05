@@ -1164,6 +1164,7 @@ table.grid.col-table input[type='checkbox'] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  text-decoration: none; /* also used on <a> (edit pipeline) */
   width: 28px;
   height: 28px;
   padding: 0;

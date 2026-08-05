@@ -49,8 +49,16 @@ export default function PipelineDetail() {
           <span className="muted">/</span> <span className="mono">{pipeline.name}</span>
         </h2>
         <div className="row-actions">
-          <Link to={`/pipelines/${pipeline.id}/edit`} className="btn-ghost">
-            Edit
+          <Link
+            to={`/pipelines/${pipeline.id}/edit`}
+            className="btn-icon"
+            aria-label="Edit pipeline"
+            title="Edit pipeline"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z" />
+              <path d="M14.5 5.5 18.5 9.5" />
+            </svg>
           </Link>
           <PipelineActions pipeline={pipeline} onChanged={load} />
           <span className={statusPill(pipeline.status)}>{statusLabel(pipeline.status)}</span>

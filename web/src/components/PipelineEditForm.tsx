@@ -7,6 +7,8 @@ import {
   type Pipeline,
 } from '../api/client'
 import { deleteStrategyDisabledReason, writeModeDisabledReason } from '../wizard/matrix'
+import BehaviorStep from '../wizard/BehaviorStep'
+import ScheduleFields from './ScheduleFields'
 import { useToast } from '../toast/ToastContext'
 
 interface Props {
@@ -15,6 +17,8 @@ interface Props {
   onCancel: () => void
 }
 
+// Renders the create wizard's own Behavior and Schedule controls so editing looks and
+// behaves identically to creating.
 export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props) {
   const toast = useToast()
   const [options, setOptions] = useState<CatalogOptions | null>(null)
@@ -44,8 +48,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     void api.listConnections().then(setConnections).catch(() => undefined)
   }, [])
 
-  // The route is locked, so the schema only has to be fetched once for the PK picker
-  // and the cursor-column choices.
+  // The route is locked, so the schema is fetched once for the PK picker and cursor list.
   useEffect(() => {
     void api
       .streamSchema(pipeline.source_connection_id, pipeline.stream)
@@ -61,10 +64,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const destConnector = connectors.find(
     (c) => c.role === 'destination' && c.name === destConn?.connector,
   )
-  const supportedRead = useMemo(
-    () => sourceConnector?.supported_strategies ?? [],
-    [sourceConnector],
-  )
+  const supportedRead = useMemo(() => sourceConnector?.supported_strategies ?? [], [sourceConnector])
 
   const readReason = (rs: string) =>
     supportedRead.length && !supportedRead.includes(rs) ? `source doesn't support ${rs}` : null
@@ -117,39 +117,11 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     }
   }
 
-  const radio = (
-    opt: { value: string; description: string },
-    selected: string,
-    onPick: (v: string) => void,
-    reason: (v: string) => string | null,
-  ) => {
-    const why = reason(opt.value)
-    return (
-      <label key={opt.value} className={why ? 'opt disabled' : 'opt'}>
-        <input
-          type="radio"
-          checked={selected === opt.value}
-          disabled={Boolean(why)}
-          onChange={() => onPick(opt.value)}
-        />
-        <span>
-          <strong>{opt.value}</strong>
-          <span className="muted"> — {opt.description}</span>
-          {why && <span className="error"> · {why}</span>}
-        </span>
-      </label>
-    )
-  }
-
   return (
     <div className="card form wizard full">
-      <div className="summary small">
-        <span className="muted">Route (not editable) · </span>
-        <span className="mono">{sourceConn?.name ?? '—'}</span>
-        <span className="muted"> . </span>
-        <span className="mono">{pipeline.stream}</span>
-        <span className="muted"> → </span>
-        <span className="mono">{destConn?.name ?? '—'}</span>
+      <div className="crumb">
+        route (not editable) · {sourceConn?.name ?? '—'}.{pipeline.stream} →{' '}
+        {destConn?.name ?? '—'}
       </div>
 
       {error && <p className="error">{error}</p>}
@@ -165,43 +137,23 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
 
       {options && (
         <>
-          <div className="label">Read strategy</div>
-          {options.read_strategies.map((o) => radio(o, readStrategy, setReadStrategy, readReason))}
-          {readStrategy === 'INCREMENTAL' && (
-            <label>
-              Cursor column
-              <select value={cursorColumn} onChange={(e) => setCursorColumn(e.target.value)}>
-                <option value="">Select a column…</option>
-                {Object.keys(columns).map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-
-          <div className="label">Write mode</div>
-          {options.write_modes.map((o) => radio(o, writeMode, setWriteMode, writeReason))}
-
-          <div className="label">Delete handling</div>
-          {options.delete_strategies.map((o) =>
-            radio(o, deleteStrategy, setDeleteStrategy, deleteReason),
-          )}
-
-          <div className="label">Primary key (the dedup key)</div>
-          <div className="pk">
-            {Object.keys(columns).map((c) => (
-              <label key={c} className="chip">
-                <input
-                  type="checkbox"
-                  checked={primaryKey.includes(c)}
-                  onChange={() => togglePk(c)}
-                />{' '}
-                {c}
-              </label>
-            ))}
-          </div>
+          <BehaviorStep
+            options={options}
+            readStrategy={readStrategy}
+            writeMode={writeMode}
+            deleteStrategy={deleteStrategy}
+            cursorColumn={cursorColumn}
+            columns={columns}
+            primaryKey={primaryKey}
+            readReason={readReason}
+            writeReason={writeReason}
+            deleteReason={deleteReason}
+            onRead={setReadStrategy}
+            onWrite={setWriteMode}
+            onDelete={setDeleteStrategy}
+            onCursor={setCursorColumn}
+            onTogglePk={togglePk}
+          />
           {pkChanged && (
             <p className="error small">
               Changing the primary key makes the next run create a unique index on the new key.
@@ -211,19 +163,13 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
           )}
 
           <div className="label">Schedule</div>
-          {options.schedule_types
-            .filter((o) => o.value !== 'MANUAL')
-            .map((o) => radio(o, scheduleType, setScheduleType, () => null))}
-          {scheduleType === 'FIXED_INTERVAL' && (
-            <label>
-              Interval (seconds)
-              <input
-                type="number"
-                value={intervalSeconds}
-                onChange={(e) => setIntervalSeconds(Number(e.target.value))}
-              />
-            </label>
-          )}
+          <ScheduleFields
+            options={options}
+            scheduleType={scheduleType}
+            intervalSeconds={intervalSeconds}
+            onScheduleType={setScheduleType}
+            onInterval={setIntervalSeconds}
+          />
         </>
       )}
 
