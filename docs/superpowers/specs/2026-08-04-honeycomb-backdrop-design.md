@@ -35,12 +35,18 @@ Entirely CSS in `web/src/index.css`. No markup, component, or dependency changes
 ### The fade
 
 ```css
-mask-image: radial-gradient(620px 420px at 100% 0%, #000 0%, rgba(0,0,0,.55) 45%, transparent 78%);
+mask-image: radial-gradient(min(58vw, 900px) min(52vh, 560px) at 100% 0%,
+  #000 0%, rgba(0,0,0,.55) 45%, transparent 78%);
 ```
 
 with the matching `-webkit-mask-image` for Safari. Full strength at the top-right corner,
 ~55% at the midpoint, gone by 78% — a hard geometric grid dissolving through a smooth
 falloff.
+
+The radius is viewport-relative rather than a fixed pixel size: a fixed bloom keeps its
+absolute size as the window grows, so it covers proportionally less of a wide screen than
+of the mockup it was approved at. `min()` caps it so it does not become overwhelming on
+ultrawide displays.
 
 ### Positioning rationale
 
