@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { CatalogOptions } from '../api/client'
+import Select from './Select'
 import {
   INTERVAL_PRESETS,
   MIN_INTERVAL_PRESETS,
@@ -76,13 +77,15 @@ function DurationField({
         </label>
         <label>
           Unit
-          <select
+          <Select
+            ariaLabel="Unit"
             value={unit}
-            onChange={(e) => applyCustom(customValue, e.target.value as 'minutes' | 'hours')}
-          >
-            <option value="minutes">minutes</option>
-            <option value="hours">hours</option>
-          </select>
+            options={[
+              { value: 'minutes', label: 'minutes' },
+              { value: 'hours', label: 'hours' },
+            ]}
+            onChange={(v) => applyCustom(customValue, v as 'minutes' | 'hours')}
+          />
         </label>
       </div>
     </div>

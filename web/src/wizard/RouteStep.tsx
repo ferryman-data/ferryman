@@ -1,5 +1,6 @@
 import type { Connection } from '../api/client'
 import ColumnTable from '../components/ColumnTable'
+import Select from '../components/Select'
 
 interface Props {
   sourceConns: Connection[]
@@ -19,40 +20,40 @@ export default function RouteStep(p: Props) {
     <>
       <label>
         Source connection
-        <select value={p.sourceConnId} onChange={(e) => p.onSelectSource(e.target.value)}>
-          <option value="">Select a connection…</option>
-          {p.sourceConns.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name} ({c.connector})
-            </option>
-          ))}
-        </select>
+        <Select
+          value={p.sourceConnId}
+          placeholder="Select a connection…"
+          options={p.sourceConns.map((c) => ({
+            value: c.id,
+            label: `${c.name} (${c.connector})`,
+          }))}
+          onChange={p.onSelectSource}
+        />
       </label>
       {p.streams.length > 0 && (
         <label>
           Table / stream
-          <select value={p.stream} onChange={(e) => p.onSelectStream(e.target.value)}>
-            <option value="">Select a table…</option>
-            {p.streams.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
+          <Select
+            value={p.stream}
+            placeholder="Select a table…"
+            options={p.streams.map((s) => ({ value: s, label: s }))}
+            onChange={p.onSelectStream}
+          />
         </label>
       )}
       <ColumnTable columns={p.columns} />
       {p.stream && (
         <label>
           Destination connection
-          <select value={p.destConnId} onChange={(e) => p.onSelectDest(e.target.value)}>
-            <option value="">Select a connection…</option>
-            {p.destConns.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.connector})
-              </option>
-            ))}
-          </select>
+          <Select
+            value={p.destConnId}
+            placeholder="Select a connection…"
+            options={p.destConns.map((c) => ({
+              value: c.id,
+              label: `${c.name} (${c.connector})`,
+            }))}
+            onChange={p.onSelectDest}
+          />
           <span className="muted small">
             Target table = source table ({p.stream}) in the destination schema.
           </span>

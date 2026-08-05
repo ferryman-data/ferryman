@@ -1,4 +1,5 @@
 import type { EnumOption, Pipeline } from '../api/client'
+import Select from './Select'
 
 interface Props {
   statuses: EnumOption[]
@@ -21,29 +22,33 @@ export default function RunFilters({
   return (
     <div className="table-filters">
       {pipelines && onPipeline && (
-        <label className="pager-filter">
-          Pipeline
-          <select value={pipelineId ?? ''} onChange={(e) => onPipeline(e.target.value)}>
-            <option value="">All pipelines</option>
-            {pipelines.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="pager-filter">
+          <span>Pipeline</span>
+          <Select
+            ariaLabel="Filter by pipeline"
+            value={pipelineId ?? ''}
+            placeholder="All pipelines"
+            options={[
+              { value: '', label: 'All pipelines' },
+              ...pipelines.map((p) => ({ value: p.id, label: p.name })),
+            ]}
+            onChange={onPipeline}
+          />
+        </div>
       )}
-      <label className="pager-filter">
-        Status
-        <select value={status} onChange={(e) => onStatus(e.target.value)}>
-          <option value="">All statuses</option>
-          {statuses.map((s) => (
-            <option key={s.value} value={s.value} title={s.description}>
-              {s.value}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="pager-filter">
+        <span>Status</span>
+        <Select
+          ariaLabel="Filter by status"
+          value={status}
+          placeholder="All statuses"
+          options={[
+            { value: '', label: 'All statuses' },
+            ...statuses.map((s) => ({ value: s.value, label: s.value, title: s.description })),
+          ]}
+          onChange={onStatus}
+        />
+      </div>
     </div>
   )
 }

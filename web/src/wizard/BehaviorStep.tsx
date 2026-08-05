@@ -1,5 +1,6 @@
 import type { CatalogOptions } from '../api/client'
 import ColumnTable from '../components/ColumnTable'
+import Select from '../components/Select'
 
 interface EnumOpt {
   value: string
@@ -75,14 +76,12 @@ export default function BehaviorStep(p: Props) {
         {p.readStrategy === 'INCREMENTAL' && (
           <label>
             Cursor column
-            <select value={p.cursorColumn} onChange={(e) => p.onCursor(e.target.value)}>
-              <option value="">Select a column…</option>
-              {Object.keys(p.columns).map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+            <Select
+              value={p.cursorColumn}
+              placeholder="Select a column…"
+              options={Object.keys(p.columns).map((c) => ({ value: c, label: c }))}
+              onChange={p.onCursor}
+            />
           </label>
         )}
         <div className="label">Write mode</div>

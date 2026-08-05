@@ -497,6 +497,89 @@ table.grid.col-table input[type='checkbox'] {
   accent-color: var(--accent);
 }
 
+/* ---------- Custom select ---------- */
+/* The trigger deliberately mirrors input/select styling so the closed control is
+   indistinguishable from the native one it replaced. */
+.select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 9px 11px;
+  transition: border-color var(--t), box-shadow var(--t), background var(--t);
+}
+.select-trigger:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+.select-trigger[aria-expanded='true'] {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.select-trigger.placeholder .select-value {
+  color: var(--muted);
+}
+.select-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.select-chevron {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform var(--t);
+}
+.select-trigger[aria-expanded='true'] .select-chevron {
+  transform: rotate(180deg);
+}
+
+/* Portalled to <body>, so it is positioned fixed and can't be clipped by the
+   scrolling content area. */
+.select-list {
+  position: fixed;
+  z-index: 200;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  width: max-content; /* grow to the longest label; min-width pins it to the trigger */
+  max-height: 260px;
+  overflow-y: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
+}
+.select-option {
+  padding: 7px 10px;
+  border-radius: var(--r);
+  font-size: 0.9rem;
+  color: var(--text-2);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.select-option.active {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.select-option.selected {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 /* Table pager */
 .pager {
   display: flex;

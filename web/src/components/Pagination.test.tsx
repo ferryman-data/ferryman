@@ -44,7 +44,8 @@ describe('Pagination', () => {
 
   it('reports a page-size change', () => {
     const { onPageSize } = setup()
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: '100' } })
+    fireEvent.click(screen.getByRole('combobox', { name: 'Rows per page' }))
+    fireEvent.click(screen.getByRole('option', { name: '100' }))
     expect(onPageSize).toHaveBeenCalledWith(100)
   })
 

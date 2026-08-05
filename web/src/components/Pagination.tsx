@@ -1,4 +1,5 @@
 import { PAGE_SIZES, pageCount, pageRange } from '../lib/pagination'
+import Select from './Select'
 
 interface Props {
   page: number
@@ -16,16 +17,15 @@ export default function Pagination({ page, pageSize, total, onPage, onPageSize }
 
   return (
     <div className="pager">
-      <label className="pager-size">
-        Rows
-        <select value={pageSize} onChange={(e) => onPageSize(Number(e.target.value))}>
-          {PAGE_SIZES.map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="pager-size">
+        <span>Rows</span>
+        <Select
+          ariaLabel="Rows per page"
+          value={String(pageSize)}
+          options={PAGE_SIZES.map((n) => ({ value: String(n), label: String(n) }))}
+          onChange={(v) => onPageSize(Number(v))}
+        />
+      </div>
 
       <span className="pager-range mono">
         {total > 0 ? `${from}–${to} of ${total}` : '0 of 0'}
