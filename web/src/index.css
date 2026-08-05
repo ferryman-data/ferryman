@@ -661,6 +661,23 @@ table.grid.col-table input[type='checkbox'] {
   flex-shrink: 0;
   background: var(--muted);
 }
+/* Toasts are an overlay on top of same-coloured cards, so they carry an intent
+   ring + glow to separate them from the page. This is the one place tinted
+   elevation is wanted — surfaces elsewhere stay flat. */
+.toast.ok {
+  border-color: color-mix(in srgb, var(--ok) 55%, var(--border));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ok) 20%, transparent),
+    0 10px 30px -10px color-mix(in srgb, var(--ok) 55%, transparent),
+    var(--shadow);
+}
+.toast.err {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--danger) 20%, transparent),
+    0 10px 30px -10px color-mix(in srgb, var(--danger) 55%, transparent),
+    var(--shadow);
+}
 .toast.ok::before {
   background: var(--ok);
 }
