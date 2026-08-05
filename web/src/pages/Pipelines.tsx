@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
 import { statusLabel } from '../lib/runs'
 import PipelineActions from '../components/PipelineActions'
@@ -14,6 +14,7 @@ function statusPill(status: string): string {
 }
 
 export default function Pipelines() {
+  const navigate = useNavigate()
   const [pipelines, setPipelines] = useState<Pipeline[]>([])
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -64,7 +65,11 @@ export default function Pipelines() {
         </thead>
         <tbody>
           {pipelines.map((p) => (
-            <tr key={p.id}>
+            <tr
+              key={p.id}
+              className="clickable"
+              onClick={() => navigate(`/pipelines/${p.id}`)}
+            >
               <td>
                 <Link to={`/pipelines/${p.id}`} className="link">
                   {p.name}
@@ -75,7 +80,9 @@ export default function Pipelines() {
               <td><span className="tag">{p.write_mode}</span></td>
               <td><span className="tag">{p.schedule_type}</span></td>
               <td><span className={statusPill(p.status)}>{statusLabel(p.status)}</span></td>
-              <td><PipelineActions pipeline={p} onChanged={load} /></td>
+              <td onClick={(e) => e.stopPropagation()}>
+                <PipelineActions pipeline={p} onChanged={load} />
+              </td>
             </tr>
           ))}
           {pipelines.length === 0 && (

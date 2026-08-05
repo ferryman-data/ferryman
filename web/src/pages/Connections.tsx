@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { api, type Connection } from '../api/client'
 import { useToast } from '../toast/ToastContext'
 
 export default function Connections() {
+  const navigate = useNavigate()
   const [connections, setConnections] = useState<Connection[]>([])
   // Only in-flight ids — the pass/fail outcome is reported as a toast.
   const [testing, setTesting] = useState<Set<string>>(new Set())
@@ -69,7 +70,11 @@ export default function Connections() {
           {connections.map((c) => {
             const isTesting = testing.has(c.id)
             return (
-              <tr key={c.id}>
+              <tr
+                key={c.id}
+                className="clickable"
+                onClick={() => navigate(`/connections/${c.id}/edit`)}
+              >
                 <td>
                   <Link to={`/connections/${c.id}/edit`} className="link">
                     {c.name}
@@ -77,7 +82,7 @@ export default function Connections() {
                 </td>
                 <td><span className={c.role === 'source' ? 'tag accent' : 'tag'}>{c.role}</span></td>
                 <td><span className="tag">{c.connector}</span></td>
-                <td>
+                <td onClick={(e) => e.stopPropagation()}>
                   <div className="row-actions">
                     <button
                       className="btn-ghost"
@@ -89,7 +94,7 @@ export default function Connections() {
                     {isTesting && <span className="muted test-result">testing…</span>}
                   </div>
                 </td>
-                <td>
+                <td onClick={(e) => e.stopPropagation()}>
                   <button className="danger-link" onClick={() => void remove(c.id, c.name)}>
                     Delete
                   </button>

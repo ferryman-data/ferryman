@@ -453,11 +453,22 @@ table.grid td {
 table.grid tbody tr:last-child td {
   border-bottom: 0;
 }
+/* Hover highlight wipes in from the left: a gradient layer whose width animates
+   0% -> 100%. Transitioning background-size avoids a pseudo-element, which a
+   <tr> can't host reliably. */
 table.grid tbody tr {
-  transition: background var(--t);
+  background-image: linear-gradient(var(--surface-2), var(--surface-2));
+  background-repeat: no-repeat;
+  background-size: 0% 100%;
+  transition: background-size 500ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 table.grid tbody tr:hover {
-  background: var(--surface-2);
+  background-size: 100% 100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  table.grid tbody tr {
+    transition: none;
+  }
 }
 .num {
   text-align: right;
