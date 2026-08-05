@@ -511,7 +511,7 @@ table.grid.col-table input[type='checkbox'] {
    inert and the text would sit flush against the select. */
 .form .pager label,
 .pager .pager-size,
-.pager .pager-filter {
+.pager-filter {
   display: inline-flex;
   flex-direction: row;
   align-items: center;
@@ -521,7 +521,7 @@ table.grid.col-table input[type='checkbox'] {
   color: var(--muted);
 }
 .pager .pager-size select,
-.pager .pager-filter select {
+.pager-filter select {
   padding: 4px 8px;
   font-size: 0.82rem;
 }
