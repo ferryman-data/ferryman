@@ -682,3 +682,27 @@ def test_executor_cleans_stale_slots(session, tenant):
     session.refresh(run)
     assert run.status == RunStatus.SUCCEEDED, run.error_message
     fake_src.cleanup_stale_slots.assert_called_once()
+
+
+def test_incremental_ignores_checkpoint_from_a_different_cursor_column(session, tenant):
+    # Editing cursor_column must not reuse the previous column's watermark: applying an
+    # updated_at high-water mark to created_at would silently skip every older row, and
+    # the watermark only ever advances. Re-reading is harmless (dedup is on the PK).
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
+    t_prev = datetime(2026, 1, 5, tzinfo=timezone.utc)
+    prior = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        checkpoint_data={"cursor_column": "updated_at", "cursor_value": t_prev.isoformat()},
+    )
+    session.add(prior)
+    pipeline.read_config = {"cursor_column": "created_at"}
+    session.commit()
+
+    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0, 0))
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    state = fake_src.extract.call_args.args[1]
+    assert state["cursor_column"] == "created_at"
+    assert state["cursor_value"] is None
