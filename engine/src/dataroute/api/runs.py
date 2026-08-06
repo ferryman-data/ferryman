@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.enums import ACTIVE_RUN_STATUSES, RunStatus
+from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
 
 _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 200
@@ -80,6 +80,11 @@ def trigger_run(session, tenant_id, pipeline_id) -> dict:
     pipeline = session.get(Pipeline, pipeline_id, with_for_update=True)
     if pipeline is None or pipeline.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
+
+    # Disabled is a hard stop: no schedule (the scheduler skips non-ACTIVE) and no
+    # manual runs either. Paused deliberately still allows manual runs.
+    if pipeline.status == PipelineStatus.DISABLED:
+        raise HTTPException(status_code=409, detail="Pipeline is disabled")
 
     # Staging tables are keyed by pipeline, not run, so two concurrent runs of one
     # pipeline would corrupt each other. The scheduler enforces the same rule.

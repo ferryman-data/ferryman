@@ -257,3 +257,48 @@ def test_noop_behaviour_patch_allowed_during_active_run(client, user, api_engine
     # Same value as current — nothing actually changes, so the guard must not fire.
     res = client.patch(f"/pipelines/{p['id']}", json={"write_mode": "MERGE"})
     assert res.status_code == 200
+
+
+def test_disable_and_enable_require_auth(client):
+    pid = uuid.uuid4()
+    assert client.post(f"/pipelines/{pid}/disable").status_code == 401
+    assert client.post(f"/pipelines/{pid}/enable").status_code == 401
+
+
+def test_disable_from_active_then_enable(client, user):
+    _login(client, user)
+    p = _make(client)
+    assert p["status"] == "ACTIVE"
+
+    disabled = client.post(f"/pipelines/{p['id']}/disable")
+    assert disabled.status_code == 200
+    assert disabled.json()["status"] == "DISABLED"
+
+    enabled = client.post(f"/pipelines/{p['id']}/enable")
+    assert enabled.status_code == 200
+    assert enabled.json()["status"] == "ACTIVE"
+
+
+def test_disable_from_paused_and_enable_returns_to_active(client, user):
+    _login(client, user)
+    p = _make(client)
+    client.post(f"/pipelines/{p['id']}/pause")
+
+    assert client.post(f"/pipelines/{p['id']}/disable").json()["status"] == "DISABLED"
+    # Enable always lands on ACTIVE — it does not restore the previous PAUSED state.
+    assert client.post(f"/pipelines/{p['id']}/enable").json()["status"] == "ACTIVE"
+
+
+def test_disable_is_idempotent(client, user):
+    _login(client, user)
+    p = _make(client)
+    client.post(f"/pipelines/{p['id']}/disable")
+    again = client.post(f"/pipelines/{p['id']}/disable")
+    assert again.status_code == 200
+    assert again.json()["status"] == "DISABLED"
+
+
+def test_disable_unknown_pipeline_404(client, user):
+    _login(client, user)
+    assert client.post(f"/pipelines/{uuid.uuid4()}/disable").status_code == 404
+    assert client.post(f"/pipelines/{uuid.uuid4()}/enable").status_code == 404

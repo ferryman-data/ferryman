@@ -199,3 +199,18 @@ def test_pipeline_runs_filter_by_status(client, user, api_engine):
     page = client.get(f"/pipelines/{pid}/runs?status=FAILED").json()
     assert page["total"] == 1
     assert [r["id"] for r in page["items"]] == [recent_id]
+
+
+def test_trigger_run_rejected_while_disabled(client, user, api_engine):
+    pid = _seed_pipeline_only(api_engine, user.tenant_id, status=PipelineStatus.DISABLED)
+    _login(client, user)
+    res = client.post(f"/pipelines/{pid}/runs")
+    assert res.status_code == 409
+    assert "disabled" in res.json()["detail"].lower()
+
+
+def test_trigger_run_still_allowed_while_paused(client, user, api_engine):
+    # Guards the distinction: pause stops the schedule, disable stops everything.
+    pid = _seed_pipeline_only(api_engine, user.tenant_id, status=PipelineStatus.PAUSED)
+    _login(client, user)
+    assert client.post(f"/pipelines/{pid}/runs").status_code == 201

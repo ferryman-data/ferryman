@@ -57,6 +57,16 @@ def resume_pipeline(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depen
     return svc.set_status(db, user.tenant_id, pipeline_id, PipelineStatus.ACTIVE)
 
 
+@router.post("/pipelines/{pipeline_id}/disable", response_model=PipelineOut)
+def disable_pipeline(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
+    return svc.set_status(db, user.tenant_id, pipeline_id, PipelineStatus.DISABLED)
+
+
+@router.post("/pipelines/{pipeline_id}/enable", response_model=PipelineOut)
+def enable_pipeline(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
+    return svc.set_status(db, user.tenant_id, pipeline_id, PipelineStatus.ACTIVE)
+
+
 @router.delete("/pipelines/{pipeline_id}", status_code=204)
 def delete_pipeline(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
     svc.delete_pipeline(db, user.tenant_id, pipeline_id)
