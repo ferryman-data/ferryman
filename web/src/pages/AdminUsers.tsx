@@ -3,6 +3,7 @@ import { api, type User } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { useToast } from '../toast/ToastContext'
 import Select from '../components/Select'
+import ConfirmDialog from '../components/ConfirmDialog'
 
 const ROLES = [
   { value: 'ADMIN', label: 'ADMIN' },
@@ -19,6 +20,7 @@ export default function AdminUsers() {
   const [password, setPassword] = useState('')
   const [role, setRole] = useState('MEMBER')
   const [busy, setBusy] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState<User | null>(null)
 
   const load = () => {
     api
@@ -57,7 +59,7 @@ export default function AdminUsers() {
   }
 
   const remove = (u: User) => {
-    if (!window.confirm(`Delete ${u.email}? This cannot be undone.`)) return
+    setPendingDelete(null)
     void act(() => api.deleteUser(u.id), `${u.email} deleted`)
   }
 
@@ -147,7 +149,11 @@ export default function AdminUsers() {
                       Reset password
                     </button>
                     {!isSelf && (
-                      <button className="danger-link" disabled={busy} onClick={() => remove(u)}>
+                      <button
+                        className="danger-link"
+                        disabled={busy}
+                        onClick={() => setPendingDelete(u)}
+                      >
                         Delete
                       </button>
                     )}
@@ -165,6 +171,20 @@ export default function AdminUsers() {
           )}
         </tbody>
       </table>
+
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Delete user"
+          body={
+            <>
+              <strong>{pendingDelete.email}</strong> will lose access immediately.
+            </>
+          }
+          busy={busy}
+          onConfirm={() => remove(pendingDelete)}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
     </div>
   )
 }
