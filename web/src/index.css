@@ -261,33 +261,64 @@ input::placeholder {
   justify-content: center;
   position: relative;
   overflow: hidden;
+  /* Contains the zones' blending, so it can never reach the page behind this view.
+     The background here is load-bearing, not decoration: isolation creates a blend
+     group, and a group with no opaque base has a *transparent* backdrop, which makes
+     `mix-blend-mode: color` a no-op that paints the zones as raw bright orbs. The page
+     black lives on <html>, outside the group, so the group needs its own. */
+  isolation: isolate;
+  background: var(--bg);
 }
-.login::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background-image: var(--hex-pattern-accent);
-  background-size: 34px 60px;
-  opacity: 0.3;
-  -webkit-mask-image: radial-gradient(720px 600px at 50% 50%, #000 38%, transparent 78%);
-  mask-image: radial-gradient(720px 600px at 50% 50%, #000 38%, transparent 78%);
-  pointer-events: none;
-  /* Login only: a slow spectrum drift. Cheap here because the page is on screen for
-     seconds, unlike the dashboard. Disabled by the reduced-motion rule above. */
-  animation: hex-cycle 60s linear infinite;
-}
-/* The glow behind the grid cycles with it, so colour stays coherent. */
+/* Base glow. Static now — the colour comes from the zones layered over it. */
 .login::after {
   content: '';
   position: absolute;
   inset: 0;
+  z-index: 0;
   pointer-events: none;
   background: radial-gradient(
     62% 72% at 50% 50%,
     color-mix(in srgb, var(--accent) 12%, transparent),
     transparent 70%
   );
-  animation: hex-cycle 60s linear infinite;
+}
+/* One shared lattice, drawn once and never filtered, so the honeycomb keeps a single
+   tiling origin — five separately positioned hex layers would each start their tiling
+   from their own corner and the grid would visibly jump at every seam. */
+.login::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background-image: var(--hex-pattern-accent);
+  background-size: 34px 60px;
+  opacity: 0.3;
+  -webkit-mask-image: radial-gradient(720px 600px at 50% 50%, #000 38%, transparent 78%);
+  mask-image: radial-gradient(720px 600px at 50% 50%, #000 38%, transparent 78%);
+  pointer-events: none;
+}
+/* `color` blend takes the backdrop's luminance and the zone's hue, so the near-black
+   background stays black while the lit hex strokes under a zone take its colour.
+   Each zone is a bounded box: only its own region repaints, not the whole viewport.
+
+   These are direct children of .login on purpose. Wrapping them in a positioned,
+   z-indexed container makes that container a stacking context, and the zones would then
+   blend against its transparent backdrop instead of the lattice and glow below — the
+   blend silently degrades to no blending at all. */
+.hex-zone {
+  position: absolute;
+  z-index: 2;
+  left: var(--x);
+  top: var(--y);
+  width: var(--s);
+  height: var(--s);
+  margin-left: calc(var(--s) / -2);
+  margin-top: calc(var(--s) / -2);
+  background: radial-gradient(circle at 50% 50%, var(--accent) 0%, transparent 68%);
+  mix-blend-mode: color;
+  pointer-events: none;
+  animation: hex-cycle var(--d) linear infinite;
+  animation-delay: var(--o);
 }
 @keyframes hex-cycle {
   from {
@@ -299,10 +330,11 @@ input::placeholder {
 }
 .login-card {
   position: relative;
-  /* Above both backdrop layers: .login::after is the last child of .login, so with
-     auto z-index the cycling glow would paint over the card and tint it. Keeping the
-     card opaque and on top is what turns the cycle into a halo around it. */
-  z-index: 1;
+  /* Above every backdrop layer, glow (0), lattice (1) and colour zones (2). It must
+     out-rank the zones specifically: mix-blend-mode composites against whatever is
+     painted below it, so a card underneath would be tinted along with the hexagons.
+     Opaque and on top is what turns the cycle into a halo around it. */
+  z-index: 3;
   display: flex;
   flex-direction: column;
   gap: 15px;

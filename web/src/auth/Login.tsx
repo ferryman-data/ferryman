@@ -1,5 +1,16 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type CSSProperties, type FormEvent } from 'react'
 import { useAuth } from './AuthContext'
+
+// Coprime durations, so the five zones never realign and the composition does not repeat.
+// Negative delays start each one at a different point in the hue rotation. Positions stay
+// inside the lattice's own radial mask — a zone outside it has no hexagons to recolour.
+const HEX_ZONES: Record<string, string>[] = [
+  { '--x': '50%', '--y': '48%', '--s': '640px', '--d': '47s', '--o': '0s' },
+  { '--x': '30%', '--y': '32%', '--s': '460px', '--d': '61s', '--o': '-13s' },
+  { '--x': '70%', '--y': '30%', '--s': '420px', '--d': '73s', '--o': '-29s' },
+  { '--x': '27%', '--y': '68%', '--s': '440px', '--d': '89s', '--o': '-41s' },
+  { '--x': '73%', '--y': '70%', '--s': '480px', '--d': '103s', '--o': '-7s' },
+]
 
 export default function Login() {
   const { login } = useAuth()
@@ -23,6 +34,9 @@ export default function Login() {
 
   return (
     <div className="login">
+      {HEX_ZONES.map((z, i) => (
+        <span key={i} className="hex-zone" style={z as CSSProperties} aria-hidden />
+      ))}
       <form className="login-card" onSubmit={submit}>
         <div className="login-mark">
           <svg className="glyph" viewBox="0 0 48 48" fill="none" aria-hidden>
