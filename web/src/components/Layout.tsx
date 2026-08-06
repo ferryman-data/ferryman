@@ -24,6 +24,20 @@ const NAV = [
   },
 ]
 
+// Rendered only for admins. The real enforcement is server-side (every /users call
+// requires the admin role); hiding the link just avoids showing a dead end.
+const ADMIN_NAV = {
+  to: '/admin/users',
+  label: 'Admin',
+  end: false,
+  d: 'M12 3.5 20 7v5.5c0 4.2-3.2 7.4-8 8.5-4.8-1.1-8-4.3-8-8.5V7z',
+}
+
+// Pure so the gating rule is testable without rendering the shell's two contexts.
+export function navItemsFor(role: string | undefined) {
+  return role === 'ADMIN' ? [...NAV, ADMIN_NAV] : NAV
+}
+
 export default function Layout() {
   const { user, logout } = useAuth()
   const { theme, toggle } = useTheme()
@@ -32,7 +46,7 @@ export default function Layout() {
       <aside className="sidebar">
         <div className="brand">DataRoute</div>
         <nav>
-          {NAV.map((n) => (
+          {navItemsFor(user?.role).map((n) => (
             <NavLink
               key={n.to}
               to={n.to}

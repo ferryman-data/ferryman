@@ -2,6 +2,7 @@ export interface User {
   id: string
   email: string
   tenant_id: string
+  role: string
 }
 
 export interface JsonSchemaProp {
@@ -163,6 +164,13 @@ export const api = {
     request<User>('POST', '/auth/login', { email, password }),
   logout: () => request<void>('POST', '/auth/logout'),
   me: () => request<User>('GET', '/me'),
+
+  listUsers: () => request<User[]>('GET', '/users'),
+  createUser: (body: { email: string; password: string; role: string }) =>
+    request<User>('POST', '/users', body),
+  updateUser: (id: string, body: { role?: string; password?: string }) =>
+    request<User>('PATCH', `/users/${id}`, body),
+  deleteUser: (id: string) => request<void>('DELETE', `/users/${id}`),
 
   catalogConnectors: () => request<ConnectorCatalogEntry[]>('GET', '/catalog/connectors'),
 

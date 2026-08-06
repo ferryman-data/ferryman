@@ -203,9 +203,16 @@ dumbed-down. Sidebar IA: **Overview · Pipelines · Connections · Runs**. 3-ste
 wizard (Route → Behavior → Schedule & review; superseded the original 6-step design per
 `docs/superpowers/specs/2026-07-18-web-form-layouts-design.md`) with the strategy/mode
 matrix **constraining options within steps**; invalid
-options are **disabled-with-reason** (not hidden). Auth = **app login + tenant isolation**,
-no RBAC; **OAuth/SSO is a later add** (the `current_user` dep is mechanism-agnostic, so new
-login routes slot in without touching the rest). Secrets = **encrypted DB table** (Fernet).
+options are **disabled-with-reason** (not hidden). Auth = **app login + tenant isolation** plus
+**fixed roles** (`UserRole.ADMIN` / `MEMBER`, migration `0006`): `deps.require_admin`
+gates the tenant-scoped `/users` CRUD and the SPA's `/admin/users` page, and the sidebar's
+Admin entry renders only for admins (`navItemsFor`) — that gate is cosmetic, the API is
+the boundary. Two guards keep a tenant from losing its administrator: you cannot change
+your own role, nor delete yourself. A separate "last admin" check is **deliberately
+absent** — `require_admin` means the actor is always an admin, so acting on anyone else
+always leaves one (see `test_at_least_one_admin_always_remains`). Custom roles /
+permission matrices are a later slice. **OAuth/SSO is a later add** (the `current_user`
+dep is mechanism-agnostic, so new login routes slot in without touching the rest). Secrets = **encrypted DB table** (Fernet).
 
 **Phase plan & status** (build in small TDD-committed slices):
 - **Phase 1 — engine additions: DONE.** `BaseSource.list_streams()` (Postgres + Azure SQL);
