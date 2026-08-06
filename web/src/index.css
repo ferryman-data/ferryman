@@ -322,15 +322,26 @@ input::placeholder {
     color-mix(in srgb, var(--accent) 65%, transparent) 42%,
     transparent 80%
   );
-  animation: hex-cycle var(--d) linear infinite;
+  animation: hex-cycle var(--d) linear infinite alternate;
   animation-delay: var(--o);
 }
+/* A restricted arc rather than the full wheel. Measured against the accent through the
+   spec's hue-rotate matrix, the wheel runs lime(0) → green → teal → blue(160) →
+   fuchsia(180-260) → orange(280) → yellow → back to lime. Fuchsia and red sit *between*
+   blue and orange, so no 360 sweep can reach both without crossing them. Ping-ponging
+   -65 → 160 instead covers orange → yellow → lime → green → teal → blue and never
+   enters the 180-270 band. `alternate` is what makes the return trip retrace the arc
+   rather than snapping back through the hues this range exists to avoid.
+
+   The endpoints are where they are because the next step out is a colour we don't want:
+   -70 starts reading rust and -80 is hue 16, effectively red; 165 tips into violet at
+   hue 251. -65 lands on a clean orange (hue 32) and 160 on blue (hue 230). */
 @keyframes hex-cycle {
   from {
-    filter: hue-rotate(0deg);
+    filter: hue-rotate(-65deg);
   }
   to {
-    filter: hue-rotate(360deg);
+    filter: hue-rotate(160deg);
   }
 }
 .login-card {
