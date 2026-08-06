@@ -17,6 +17,13 @@ const TestIcon = () => (
   </svg>
 )
 
+// Dasharray leaves a gap so the rotation is visible on a plain circle.
+const SpinnerIcon = () => (
+  <svg viewBox="0 0 24 24" className="spinner" aria-hidden="true">
+    <circle cx="12" cy="12" r="8.5" strokeDasharray="40 18" />
+  </svg>
+)
+
 const DeleteIcon = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M4 7h16M10 7V4.5h4V7M6.5 7l1 12.5h9L17.5 7" />
@@ -108,13 +115,14 @@ export default function Connections() {
                 <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                   <div className="row-actions">
                     <button
-                      className="btn-icon"
+                      className={isTesting ? 'btn-icon busy' : 'btn-icon'}
                       disabled={isTesting}
+                      aria-busy={isTesting}
                       aria-label={`Test ${c.name}`}
                       title={isTesting ? 'Testing…' : 'Test connection'}
                       onClick={() => void runTest(c.id, c.name)}
                     >
-                      <TestIcon />
+                      {isTesting ? <SpinnerIcon /> : <TestIcon />}
                     </button>
                     <button
                       className="btn-icon danger"

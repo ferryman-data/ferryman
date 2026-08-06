@@ -1419,6 +1419,22 @@ table.grid td.actions-cell .row-actions {
   color: var(--danger);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 15%, transparent);
 }
+/* Busy overrides the disabled dimming: the button stays disabled to block a second
+   submit, but a greyed-out spinner reads as broken rather than working. */
+.btn-icon.busy:disabled {
+  opacity: 1;
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+.btn-icon .spinner {
+  transform-origin: 50% 50%;
+  animation: icon-spin 800ms linear infinite;
+}
+@keyframes icon-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .btn-icon svg {
   width: 15px;
   height: 15px;
