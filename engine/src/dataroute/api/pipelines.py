@@ -2,6 +2,7 @@ import uuid
 from types import SimpleNamespace
 
 from fastapi import HTTPException
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -10,6 +11,7 @@ from dataroute.connectors.validation import validate_capabilities
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
+from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.enums import (
     ACTIVE_RUN_STATUSES,
@@ -257,5 +259,18 @@ def delete_pipeline(session, tenant_id, pipeline_id) -> None:
     row = session.get(Pipeline, pipeline_id)
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
+    _delete_rows(session, row)
+
+
+# Children are removed explicitly rather than by ON DELETE CASCADE: SQLite does not enforce
+# foreign keys without PRAGMA foreign_keys=ON, so a DB-level cascade would go unexercised by
+# the control-plane tests.
+def _delete_rows(session, row) -> None:
+    run_ids = session.scalars(
+        select(PipelineRun.id).where(PipelineRun.pipeline_id == row.id)
+    ).all()
+    if run_ids:
+        session.execute(sa_delete(RunClaim).where(RunClaim.run_id.in_(run_ids)))
+    session.execute(sa_delete(PipelineRun).where(PipelineRun.pipeline_id == row.id))
     session.delete(row)
     session.commit()

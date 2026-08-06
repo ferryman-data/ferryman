@@ -302,3 +302,45 @@ def test_disable_unknown_pipeline_404(client, user):
     _login(client, user)
     assert client.post(f"/pipelines/{uuid.uuid4()}/disable").status_code == 404
     assert client.post(f"/pipelines/{uuid.uuid4()}/enable").status_code == 404
+
+
+def _run_row(api_engine, pipeline_id, tenant_id, status, claimed=False):
+    import uuid as _uuid
+    from datetime import datetime, timezone
+    from sqlalchemy.orm import Session
+    from dataroute.db.models.pipeline_run import PipelineRun
+    from dataroute.db.models.run_claim import RunClaim
+
+    with Session(api_engine) as s:
+        run = PipelineRun(
+            id=_uuid.uuid4(), tenant_id=tenant_id, pipeline_id=pipeline_id,
+            status=status, queued_at=datetime.now(timezone.utc), attempt=1,
+        )
+        s.add(run)
+        s.flush()
+        if claimed:
+            s.add(RunClaim(run_id=run.id, worker_id="w1"))
+        s.commit()
+        return run.id
+
+
+def test_delete_pipeline_with_runs_removes_history(client, user, api_engine):
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+    from dataroute.db.models.pipeline_run import PipelineRun
+    from dataroute.db.models.run_claim import RunClaim
+
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    pid = uuid.UUID(created["id"])
+    run_id = _run_row(api_engine, pid, user.tenant_id, "SUCCEEDED", claimed=True)
+
+    assert client.delete(f"/pipelines/{created['id']}").status_code == 204
+    assert client.get(f"/pipelines/{created['id']}").status_code == 404
+
+    with Session(api_engine) as sess:
+        assert sess.scalars(
+            select(PipelineRun).where(PipelineRun.pipeline_id == pid)
+        ).all() == []
+        assert sess.scalars(select(RunClaim).where(RunClaim.run_id == run_id)).all() == []
