@@ -1,14 +1,15 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
 import { useAuth } from './AuthContext'
 
-// One shared rotation speed, staggered a third of a cycle apart, so the three zones sit
-// 120 degrees apart in hue at every moment and each trails the next into the same colour
-// twenty seconds later. Positions stay inside the lattice's own radial mask — a zone
-// outside it has no hexagons to recolour.
+// All three start on the accent and walk the same hue sequence, but at different speeds,
+// so they separate on their own rather than being offset into place. The durations are
+// primes: their common period is over fifteen hours, so the arrangement never repeats.
+// Positions stay inside the lattice's own radial mask — a zone outside it has no
+// hexagons to recolour.
 const HEX_ZONES: Record<string, string>[] = [
-  { '--x': '34%', '--y': '36%', '--s': '880px', '--d': '60s', '--o': '0s' },
-  { '--x': '66%', '--y': '38%', '--s': '880px', '--d': '60s', '--o': '-20s' },
-  { '--x': '50%', '--y': '76%', '--s': '880px', '--d': '60s', '--o': '-40s' },
+  { '--x': '34%', '--y': '36%', '--s': '880px', '--d': '37s', '--o': '0s' },
+  { '--x': '66%', '--y': '38%', '--s': '880px', '--d': '61s', '--o': '0s' },
+  { '--x': '50%', '--y': '76%', '--s': '880px', '--d': '89s', '--o': '0s' },
 ]
 
 export default function Login() {
