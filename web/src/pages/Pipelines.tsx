@@ -52,7 +52,7 @@ export default function Pipelines() {
             <th>Write</th>
             <th>Schedule</th>
             <th>Status</th>
-            <th>Actions</th>
+            <th className="actions-cell" />
           </tr>
         </thead>
         <tbody>
@@ -72,7 +72,7 @@ export default function Pipelines() {
               <td><span className="tag">{p.write_mode}</span></td>
               <td><span className="tag">{p.schedule_type}</span></td>
               <td><span className={pipelineStatusClass(p.status)}>{statusLabel(p.status)}</span></td>
-              <td onClick={(e) => e.stopPropagation()}>
+              <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                 <PipelineActions pipeline={p} onChanged={load} />
               </td>
             </tr>
