@@ -84,7 +84,15 @@ describe('pipelineStatusClass', () => {
   it('colours paused with warn rather than the muted cancelled style', () => {
     expect(pipelineStatusClass('PAUSED')).toBe('pill paused')
     expect(pipelineStatusClass('ACTIVE')).toBe('pill ok')
-    expect(pipelineStatusClass('DISABLED')).toBe('pill cancelled')
+    expect(pipelineStatusClass('ARCHIVED')).toBe('pill cancelled')
     expect(pipelineStatusClass('CONFIG_ERROR')).toBe('pill fail')
+  })
+})
+
+describe('pipelineStatusClass — disabled', () => {
+  it('gives disabled its own class, distinct from paused and cancelled', () => {
+    expect(pipelineStatusClass('DISABLED')).toBe('pill disabled')
+    expect(pipelineStatusClass('PAUSED')).toBe('pill paused')
+    expect(pipelineStatusClass('ARCHIVED')).toBe('pill cancelled')
   })
 })

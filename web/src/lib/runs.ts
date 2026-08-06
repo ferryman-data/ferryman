@@ -46,5 +46,6 @@ export function pipelineStatusClass(status: string): string {
   if (u === 'ACTIVE' || u === 'ENABLED') return 'pill ok'
   if (u.includes('ERROR') || u === 'FAILED') return 'pill fail'
   if (u === 'PAUSED') return 'pill paused'
+  if (u === 'DISABLED') return 'pill disabled'
   return 'pill cancelled'
 }

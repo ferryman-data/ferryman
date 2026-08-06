@@ -195,6 +195,8 @@ export const api = {
   triggerRun: (id: string) => request<Run>('POST', `/pipelines/${id}/runs`),
   pausePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/pause`),
   resumePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/resume`),
+  disablePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/disable`),
+  enablePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/enable`),
 
   listRuns: (params?: {
     pipeline_id?: string

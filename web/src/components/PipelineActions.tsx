@@ -28,11 +28,30 @@ const ResumeIcon = () => (
   </svg>
 )
 
+// A circle-with-slash for disable; a power symbol to bring it back.
+const DisableIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M6 6 18 18" />
+  </svg>
+)
+
+const EnableIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M12 3.5v8" />
+    <path d="M17.5 6.8a8 8 0 1 1-11 0" />
+  </svg>
+)
+
 export default function PipelineActions({ pipeline, onChanged }: Props) {
   const [busy, setBusy] = useState(false)
   const toast = useToast()
   const paused = pipeline.status === 'PAUSED'
+  const disabled = pipeline.status === 'DISABLED'
   const toggleLabel = paused ? 'Resume schedule' : 'Pause schedule'
+  // Disabled is a hard stop, so state the rule in the UI rather than letting the
+  // user click into the server's 409.
+  const blocked = disabled ? 'Pipeline is disabled' : undefined
 
   // The server is the single guard for "a run is already in progress" — that state is
   // live and would go stale if mirrored into a disabled button here.
@@ -54,9 +73,9 @@ export default function PipelineActions({ pipeline, onChanged }: Props) {
       <button
         type="button"
         className="btn-icon"
-        disabled={busy}
+        disabled={busy || disabled}
         aria-label="Run now"
-        title="Run now"
+        title={blocked ?? 'Run now'}
         onClick={() => void act(() => api.triggerRun(pipeline.id), 'run queued')}
       >
         <RunIcon />
@@ -64,9 +83,9 @@ export default function PipelineActions({ pipeline, onChanged }: Props) {
       <button
         type="button"
         className="btn-icon"
-        disabled={busy}
+        disabled={busy || disabled}
         aria-label={toggleLabel}
-        title={toggleLabel}
+        title={blocked ?? toggleLabel}
         onClick={() =>
           void act(
             () => (paused ? api.resumePipeline(pipeline.id) : api.pausePipeline(pipeline.id)),
@@ -75,6 +94,21 @@ export default function PipelineActions({ pipeline, onChanged }: Props) {
         }
       >
         {paused ? <ResumeIcon /> : <PauseIcon />}
+      </button>
+      <button
+        type="button"
+        className="btn-icon"
+        disabled={busy}
+        aria-label={disabled ? 'Enable pipeline' : 'Disable pipeline'}
+        title={disabled ? 'Enable pipeline' : 'Disable pipeline'}
+        onClick={() =>
+          void act(
+            () => (disabled ? api.enablePipeline(pipeline.id) : api.disablePipeline(pipeline.id)),
+            disabled ? 'pipeline enabled' : 'pipeline disabled',
+          )
+        }
+      >
+        {disabled ? <EnableIcon /> : <DisableIcon />}
       </button>
     </div>
   )

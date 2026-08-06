@@ -816,6 +816,10 @@ table.grid.col-table input[type='checkbox'] {
 .pill.paused::before {
   background: var(--warn);
 }
+/* Disabled is a hard stop — red, distinct from the amber "temporarily paused". */
+.pill.disabled::before {
+  background: var(--danger);
+}
 .err-detail {
   margin: 0;
   padding: 13px;

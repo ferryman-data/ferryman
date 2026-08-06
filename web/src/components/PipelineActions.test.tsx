@@ -74,3 +74,36 @@ describe('PipelineActions', () => {
     expect(resume).toHaveBeenCalledWith('p1')
   })
 })
+
+describe('PipelineActions — disable', () => {
+  it('disables an active pipeline', async () => {
+    const disable = vi.spyOn(api, 'disablePipeline').mockResolvedValue(pipeline() as never)
+    const onChanged = vi.fn()
+    render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={onChanged} />))
+
+    fireEvent.click(screen.getByRole('button', { name: /disable pipeline/i }))
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    expect(disable).toHaveBeenCalledWith('p1')
+  })
+
+  it('blocks run and pause while disabled, and offers enable', () => {
+    render(withToasts(<PipelineActions pipeline={pipeline({ status: 'DISABLED' })} onChanged={() => {}} />))
+
+    expect(screen.getByRole('button', { name: /run now/i }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: /pause schedule/i }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: /enable pipeline/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /run now/i }).getAttribute('title')).toMatch(/disabled/i)
+  })
+
+  it('enables a disabled pipeline', async () => {
+    const enable = vi.spyOn(api, 'enablePipeline').mockResolvedValue(pipeline() as never)
+    const onChanged = vi.fn()
+    render(withToasts(<PipelineActions pipeline={pipeline({ status: 'DISABLED' })} onChanged={onChanged} />))
+
+    fireEvent.click(screen.getByRole('button', { name: /enable pipeline/i }))
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    expect(enable).toHaveBeenCalledWith('p1')
+  })
+})
