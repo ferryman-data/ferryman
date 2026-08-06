@@ -5,6 +5,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
 from dataroute.db.base import Base
+from dataroute.enums import UserRole
 
 
 class User(Base):
@@ -16,6 +17,13 @@ class User(Base):
     )
     email: Mapped[str] = mapped_column(sa.String(320), nullable=False, unique=True)
     password_hash: Mapped[str] = mapped_column(sa.String(255), nullable=False)
+    # VARCHAR, not a native enum: adding a role later needs no migration.
+    role: Mapped[UserRole] = mapped_column(
+        sa.Enum(UserRole, native_enum=False, length=50),
+        nullable=False,
+        default=UserRole.MEMBER,
+        server_default=UserRole.MEMBER.value,
+    )
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True),
         nullable=False,

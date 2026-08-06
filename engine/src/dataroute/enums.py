@@ -32,6 +32,11 @@ class ScheduleType(str, enum.Enum):
     MANUAL = "MANUAL"
 
 
+class UserRole(str, enum.Enum):
+    ADMIN = "ADMIN"
+    MEMBER = "MEMBER"
+
+
 class PipelineStatus(str, enum.Enum):
     ACTIVE = "ACTIVE"
     PAUSED = "PAUSED"

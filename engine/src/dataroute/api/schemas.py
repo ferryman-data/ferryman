@@ -8,10 +8,22 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class UserCreate(BaseModel):
+    email: str
+    password: str
+    role: str = "MEMBER"
+
+
+class UserUpdate(BaseModel):
+    role: str | None = None
+    password: str | None = None
+
+
 class UserOut(BaseModel):
     id: uuid.UUID
     email: str
     tenant_id: uuid.UUID
+    role: str
 
     model_config = {"from_attributes": True}
 

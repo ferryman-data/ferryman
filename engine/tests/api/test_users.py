@@ -1,0 +1,135 @@
+import uuid
+
+from sqlalchemy.orm import Session
+
+from dataroute.db.models.tenant import Tenant
+from dataroute.db.models.user import User
+from dataroute.api.security import hash_password
+from dataroute.enums import UserRole
+
+
+def _login(client, u):
+    client.post("/auth/login", json={"email": u.email, "password": u.password})
+
+
+def test_admin_routes_require_auth(client):
+    assert client.get("/users").status_code == 401
+    assert client.post("/users", json={}).status_code == 401
+
+
+def test_members_are_forbidden_from_every_admin_route(client, member, user):
+    _login(client, member)
+    assert client.get("/users").status_code == 403
+    assert client.post(
+        "/users", json={"email": "x@y.com", "password": "pw", "role": "MEMBER"}
+    ).status_code == 403
+    assert client.patch(f"/users/{user.id}", json={"role": "MEMBER"}).status_code == 403
+    assert client.delete(f"/users/{user.id}").status_code == 403
+
+
+def test_me_reports_the_role(client, user):
+    _login(client, user)
+    assert client.get("/me").json()["role"] == "ADMIN"
+
+
+def test_admin_lists_only_their_own_tenant(client, user, member, api_engine):
+    with Session(api_engine) as s:
+        other = Tenant(id=uuid.uuid4(), name="other")
+        s.add(other)
+        s.flush()
+        s.add(User(
+            id=uuid.uuid4(), tenant_id=other.id, email="elsewhere@x.com",
+            password_hash=hash_password("pw"), role=UserRole.ADMIN,
+        ))
+        s.commit()
+
+    _login(client, user)
+    emails = [u["email"] for u in client.get("/users").json()]
+    assert set(emails) == {"a@b.com", "member@b.com"}
+
+
+def test_create_user_can_then_log_in(client, user):
+    _login(client, user)
+    created = client.post(
+        "/users", json={"email": "new@b.com", "password": "s3cret", "role": "MEMBER"}
+    )
+    assert created.status_code == 201
+    assert created.json()["role"] == "MEMBER"
+
+    client.post("/auth/logout")
+    assert client.post(
+        "/auth/login", json={"email": "new@b.com", "password": "s3cret"}
+    ).status_code == 200
+
+
+def test_create_duplicate_email_conflicts(client, user):
+    _login(client, user)
+    assert client.post(
+        "/users", json={"email": "a@b.com", "password": "pw", "role": "MEMBER"}
+    ).status_code == 409
+
+
+def test_patch_changes_role_and_password(client, user, member):
+    _login(client, user)
+    res = client.patch(f"/users/{member.id}", json={"role": "ADMIN", "password": "newpw"})
+    assert res.status_code == 200
+    assert res.json()["role"] == "ADMIN"
+
+    client.post("/auth/logout")
+    assert client.post(
+        "/auth/login", json={"email": member.email, "password": "newpw"}
+    ).status_code == 200
+
+
+def test_cannot_change_your_own_role(client, user, member):
+    _login(client, user)
+    res = client.patch(f"/users/{user.id}", json={"role": "MEMBER"})
+    assert res.status_code == 409
+    assert "own role" in res.json()["detail"].lower()
+
+
+def test_cannot_delete_yourself(client, user, member):
+    _login(client, user)
+    res = client.delete(f"/users/{user.id}")
+    assert res.status_code == 409
+    assert "yourself" in res.json()["detail"].lower()
+
+
+def test_at_least_one_admin_always_remains(client, user, member):
+    """The self-guards make a dedicated 'last admin' check unnecessary.
+
+    require_admin means the actor is always an ADMIN, and they cannot demote or delete
+    themselves — so any operation on another user leaves the actor as an admin. The
+    admin count can never reach zero, which is why no separate last-admin guard exists.
+    """
+    _login(client, user)
+
+    # Promote, then demote another user: the actor stays an admin throughout.
+    assert client.patch(f"/users/{member.id}", json={"role": "ADMIN"}).status_code == 200
+    assert client.patch(f"/users/{member.id}", json={"role": "MEMBER"}).status_code == 200
+    assert client.delete(f"/users/{member.id}").status_code == 204
+
+    # The actor is now the sole admin and cannot remove itself by either route.
+    assert client.patch(f"/users/{user.id}", json={"role": "MEMBER"}).status_code == 409
+    assert client.delete(f"/users/{user.id}").status_code == 409
+
+    # So an admin still exists.
+    assert [u["role"] for u in client.get("/users").json()] == ["ADMIN"]
+
+
+def test_patch_and_delete_are_tenant_scoped(client, user, api_engine):
+    with Session(api_engine) as s:
+        other = Tenant(id=uuid.uuid4(), name="other2")
+        s.add(other)
+        s.flush()
+        outsider = User(
+            id=uuid.uuid4(), tenant_id=other.id, email="outsider@x.com",
+            password_hash=hash_password("pw"), role=UserRole.MEMBER,
+        )
+        s.add(outsider)
+        s.commit()
+        outsider_id = outsider.id
+
+    _login(client, user)
+    assert client.patch(f"/users/{outsider_id}", json={"role": "ADMIN"}).status_code == 404
+    assert client.delete(f"/users/{outsider_id}").status_code == 404

@@ -40,7 +40,12 @@ fixed roles, so that line must be updated when this lands.
   unreachable):
   - A user cannot change their own role.
   - A user cannot delete themselves.
-  - The **last ADMIN in a tenant** cannot be demoted or deleted.
+  - ~~The **last ADMIN in a tenant** cannot be demoted or deleted.~~ **Dropped during
+    implementation as unreachable:** `require_admin` means the actor is always an admin,
+    and the two self-guards stop them removing themselves, so any operation on another
+    user leaves the actor as an admin. The admin count can never reach zero, and the
+    check would have been untestable dead code. `test_at_least_one_admin_always_remains`
+    documents and proves the reasoning.
 
 ## Data
 

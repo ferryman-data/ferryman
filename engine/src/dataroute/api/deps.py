@@ -4,6 +4,7 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from dataroute.db.models.user import User
+from dataroute.enums import UserRole
 
 
 def get_fernet(request: Request):
@@ -34,4 +35,11 @@ def current_user(request: Request, db: Session = Depends(get_session)) -> User:
     if user is None:
         request.session.clear()
         raise HTTPException(status_code=401, detail="Not authenticated")
+    return user
+
+
+def require_admin(user: User = Depends(current_user)) -> User:
+    # Gating is explicit per route, never inferred from the URL path.
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin role required")
     return user

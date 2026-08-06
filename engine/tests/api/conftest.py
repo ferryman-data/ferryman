@@ -12,6 +12,7 @@ from dataroute.api.security import hash_password
 from dataroute.db.base import Base
 from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User
+from dataroute.enums import UserRole
 
 
 @pytest.fixture
@@ -39,11 +40,27 @@ def user(api_engine, tenant):
     with Session(api_engine) as s:
         u = User(
             id=uuid.uuid4(), tenant_id=tenant.id, email="a@b.com",
-            password_hash=hash_password("pw"),
+            password_hash=hash_password("pw"), role=UserRole.ADMIN,
         )
         s.add(u)
         s.commit()
-        return SimpleNamespace(id=u.id, email="a@b.com", tenant_id=tenant.id, password="pw")
+        return SimpleNamespace(
+            id=u.id, email="a@b.com", tenant_id=tenant.id, password="pw", role="ADMIN"
+        )
+
+
+@pytest.fixture
+def member(api_engine, tenant):
+    with Session(api_engine) as s:
+        u = User(
+            id=uuid.uuid4(), tenant_id=tenant.id, email="member@b.com",
+            password_hash=hash_password("pw"), role=UserRole.MEMBER,
+        )
+        s.add(u)
+        s.commit()
+        return SimpleNamespace(
+            id=u.id, email="member@b.com", tenant_id=tenant.id, password="pw", role="MEMBER"
+        )
 
 
 @pytest.fixture
