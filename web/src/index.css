@@ -271,6 +271,10 @@ input::placeholder {
 }
 .login-card {
   position: relative;
+  /* Above both backdrop layers: .login::after is the last child of .login, so with
+     auto z-index the cycling glow would paint over the card and tint it. Keeping the
+     card opaque and on top is what turns the cycle into a halo around it. */
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 15px;
