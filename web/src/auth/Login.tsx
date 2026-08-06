@@ -1,15 +1,16 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
 import { useAuth } from './AuthContext'
 
-// All three start on the accent and walk the same hue sequence, but at different speeds,
-// so they separate on their own rather than being offset into place. The durations are
-// primes: their common period is over fifteen hours, so the arrangement never repeats.
-// Positions stay inside the lattice's own radial mask — a zone outside it has no
-// hexagons to recolour.
+// All three start on the accent and walk the same hue sequence, but at slightly different
+// speeds, so they separate on their own rather than being offset into place. The rates are
+// deliberately close (1 : 1.12 : 1.35) — no zone should read as the fast one — and the
+// whole palette turns over in well under half a minute. The durations are primes, so the
+// arrangement does not repeat for two hours. Positions stay inside the lattice's own
+// radial mask — a zone outside it has no hexagons to recolour.
 const HEX_ZONES: Record<string, string>[] = [
-  { '--x': '34%', '--y': '36%', '--s': '880px', '--d': '37s', '--o': '0s' },
-  { '--x': '66%', '--y': '38%', '--s': '880px', '--d': '61s', '--o': '0s' },
-  { '--x': '50%', '--y': '76%', '--s': '880px', '--d': '89s', '--o': '0s' },
+  { '--x': '34%', '--y': '36%', '--s': '880px', '--d': '17s', '--o': '0s' },
+  { '--x': '66%', '--y': '38%', '--s': '880px', '--d': '19s', '--o': '0s' },
+  { '--x': '50%', '--y': '76%', '--s': '880px', '--d': '23s', '--o': '0s' },
 ]
 
 export default function Login() {
