@@ -3,6 +3,26 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, type Connection } from '../api/client'
 import { useToast } from '../toast/ToastContext'
 
+// Postgres stores the host as `host`, Azure SQL as `server`.
+const serverOf = (config: Record<string, unknown>) =>
+  String(config.host ?? config.server ?? '—')
+
+// The connector supplies a default schema (public / dbo) when unset, but that default
+// isn't stored on the connection — so show what's configured rather than inventing one.
+const schemaOf = (config: Record<string, unknown>) => String(config.schema ?? '—')
+
+const TestIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M3 12h4l3-7 4 14 3-7h4" />
+  </svg>
+)
+
+const DeleteIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M4 7h16M10 7V4.5h4V7M6.5 7l1 12.5h9L17.5 7" />
+  </svg>
+)
+
 export default function Connections() {
   const navigate = useNavigate()
   const [connections, setConnections] = useState<Connection[]>([])
@@ -62,8 +82,9 @@ export default function Connections() {
             <th>Name</th>
             <th>Role</th>
             <th>Connector</th>
-            <th>Test</th>
-            <th />
+            <th>Server</th>
+            <th>Schema</th>
+            <th className="actions-cell" />
           </tr>
         </thead>
         <tbody>
@@ -82,29 +103,35 @@ export default function Connections() {
                 </td>
                 <td><span className={c.role === 'source' ? 'tag accent' : 'tag'}>{c.role}</span></td>
                 <td><span className="tag">{c.connector}</span></td>
-                <td onClick={(e) => e.stopPropagation()}>
+                <td className="mono">{serverOf(c.config)}</td>
+                <td className="mono">{schemaOf(c.config)}</td>
+                <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                   <div className="row-actions">
                     <button
-                      className="btn-ghost"
+                      className="btn-icon"
                       disabled={isTesting}
+                      aria-label={`Test ${c.name}`}
+                      title={isTesting ? 'Testing…' : 'Test connection'}
                       onClick={() => void runTest(c.id, c.name)}
                     >
-                      Test
+                      <TestIcon />
                     </button>
-                    {isTesting && <span className="muted test-result">testing…</span>}
+                    <button
+                      className="btn-icon danger"
+                      aria-label={`Delete ${c.name}`}
+                      title="Delete connection"
+                      onClick={() => void remove(c.id, c.name)}
+                    >
+                      <DeleteIcon />
+                    </button>
                   </div>
-                </td>
-                <td onClick={(e) => e.stopPropagation()}>
-                  <button className="danger-link" onClick={() => void remove(c.id, c.name)}>
-                    Delete
-                  </button>
                 </td>
               </tr>
             )
           })}
           {connections.length === 0 && (
             <tr>
-              <td colSpan={5} className="empty">
+              <td colSpan={6} className="empty">
                 <span className="empty-t">No connections yet</span>
                 Add a source or destination to get started.
               </td>

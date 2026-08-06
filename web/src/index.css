@@ -1371,6 +1371,16 @@ table.grid.col-table input[type='checkbox'] {
   border-color: var(--border-strong);
   background: var(--surface-3);
 }
+/* Actions pinned to the right edge of a row. */
+table.grid th.actions-cell,
+table.grid td.actions-cell {
+  text-align: right;
+}
+table.grid td.actions-cell .row-actions {
+  display: inline-flex;
+  justify-content: flex-end;
+}
+
 /* Square icon button. `.page-head button` is the primary-CTA rule and outranks a
    bare class, so header instances need the matching specificity. */
 .btn-icon,
@@ -1403,6 +1413,11 @@ table.grid.col-table input[type='checkbox'] {
   box-shadow:
     0 0 0 3px var(--accent-soft),
     0 0 10px -1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.btn-icon.danger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+  color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 15%, transparent);
 }
 .btn-icon svg {
   width: 15px;
