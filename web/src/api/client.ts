@@ -205,6 +205,11 @@ export const api = {
   resumePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/resume`),
   disablePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/disable`),
   enablePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/enable`),
+  deletePipeline: (id: string, dropTable: boolean) =>
+    request<{ warnings?: string[] } | undefined>(
+      'DELETE',
+      `/pipelines/${id}?drop_destination_table=${dropTable}`,
+    ),
 
   listRuns: (params?: {
     pipeline_id?: string

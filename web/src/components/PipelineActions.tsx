@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import { api, type Pipeline } from '../api/client'
 import { useToast } from '../toast/ToastContext'
+import ConfirmDialog from './ConfirmDialog'
 
 interface Props {
   pipeline: Pipeline
   onChanged: () => void
+  onDeleted?: () => void
 }
 
 // Run is a circled triangle so it stays distinct from the bare triangle used to
@@ -43,8 +45,17 @@ const EnableIcon = () => (
   </svg>
 )
 
-export default function PipelineActions({ pipeline, onChanged }: Props) {
+const DeleteIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M4 7h16M10 7V4.5h4V7M6.5 7l1 12.5h9L17.5 7" />
+  </svg>
+)
+
+export default function PipelineActions({ pipeline, onChanged, onDeleted }: Props) {
   const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [dropTable, setDropTable] = useState(false)
+  const [modalError, setModalError] = useState<string | null>(null)
   const toast = useToast()
   const paused = pipeline.status === 'PAUSED'
   const disabled = pipeline.status === 'DISABLED'
@@ -68,7 +79,25 @@ export default function PipelineActions({ pipeline, onChanged }: Props) {
     }
   }
 
+  const confirmDelete = async () => {
+    setBusy(true)
+    setModalError(null)
+    try {
+      const res = await api.deletePipeline(pipeline.id, dropTable)
+      const warnings = res?.warnings ?? []
+      if (warnings.length > 0) toast.error(`${pipeline.name}: ${warnings.join(' ')}`)
+      else toast.success(`${pipeline.name}: deleted`)
+      setConfirming(false)
+      ;(onDeleted ?? onChanged)()
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : 'Delete failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
+    <>
     <div className="row-actions">
       <button
         type="button"
@@ -110,6 +139,59 @@ export default function PipelineActions({ pipeline, onChanged }: Props) {
       >
         {disabled ? <EnableIcon /> : <DisableIcon />}
       </button>
+      <button
+        type="button"
+        className="btn-icon danger"
+        disabled={busy}
+        aria-label="Delete pipeline"
+        title="Delete pipeline"
+        onClick={() => {
+          setDropTable(false)
+          setModalError(null)
+          setConfirming(true)
+        }}
+      >
+        <DeleteIcon />
+      </button>
     </div>
+    {confirming && (
+      <ConfirmDialog
+        title="Delete pipeline"
+        body={
+          <>
+            <strong>{pipeline.name}</strong> and its entire run history will be removed. This
+            cannot be undone.
+          </>
+        }
+        requireTyped={dropTable ? pipeline.name : undefined}
+        error={modalError}
+        busy={busy}
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setConfirming(false)}
+      >
+        <label className="toggle-field">
+          Also drop the destination table ({pipeline.stream})
+          <span className="switch">
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label="Also drop the destination table"
+              checked={dropTable}
+              onChange={(e) => setDropTable(e.target.checked)}
+            />
+            <span className="track" aria-hidden>
+              <span className="knob" />
+            </span>
+          </span>
+        </label>
+        {dropTable && (
+          <p className="warn-line">
+            The table and all rows in it are destroyed. DataRoute may not have created this
+            table.
+          </p>
+        )}
+      </ConfirmDialog>
+    )}
+    </>
   )
 }

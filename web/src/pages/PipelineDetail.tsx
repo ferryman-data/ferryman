@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, type CatalogOptions, type Connection, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
 import PipelineActions from '../components/PipelineActions'
@@ -10,6 +10,7 @@ import { pipelineStatusClass, statusLabel } from '../lib/runs'
 
 export default function PipelineDetail() {
   const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [runs, setRuns] = useState<Run[]>([])
   const [total, setTotal] = useState(0)
@@ -72,7 +73,11 @@ export default function PipelineDetail() {
               <path d="M14.5 5.5 18.5 9.5" />
             </svg>
           </Link>
-          <PipelineActions pipeline={pipeline} onChanged={load} />
+          <PipelineActions
+            pipeline={pipeline}
+            onChanged={load}
+            onDeleted={() => navigate('/pipelines')}
+          />
           <span className={pipelineStatusClass(pipeline.status)}>{statusLabel(pipeline.status)}</span>
         </div>
       </div>
