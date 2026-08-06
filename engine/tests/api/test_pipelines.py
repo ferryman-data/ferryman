@@ -83,7 +83,8 @@ def test_validate_endpoint(client, user):
     assert bad["errors"]
 
 
-def test_delete_pipeline(client, user):
+def test_delete_pipeline(client, user, mocker):
+    _fake_dest(mocker)
     _login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
@@ -324,12 +325,13 @@ def _run_row(api_engine, pipeline_id, tenant_id, status, claimed=False):
         return run.id
 
 
-def test_delete_pipeline_with_runs_removes_history(client, user, api_engine):
+def test_delete_pipeline_with_runs_removes_history(client, user, api_engine, mocker):
     from sqlalchemy import select
     from sqlalchemy.orm import Session
     from dataroute.db.models.pipeline_run import PipelineRun
     from dataroute.db.models.run_claim import RunClaim
 
+    _fake_dest(mocker)
     _login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
@@ -344,3 +346,172 @@ def test_delete_pipeline_with_runs_removes_history(client, user, api_engine):
             select(PipelineRun).where(PipelineRun.pipeline_id == pid)
         ).all() == []
         assert sess.scalars(select(RunClaim).where(RunClaim.run_id == run_id)).all() == []
+
+
+def _fake_dest(mocker):
+    dest = mocker.Mock()
+    dest.drop_final_table = mocker.Mock()
+    dest.drop_staging_table = mocker.Mock()
+    dest.close = mocker.Mock()
+    mocker.patch("dataroute.api.pipelines._connected_destination", return_value=dest)
+    return dest
+
+
+def test_delete_blocks_while_a_run_is_active(client, user, api_engine, mocker):
+    _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    _run_row(api_engine, uuid.UUID(created["id"]), user.tenant_id, "RUNNING")
+
+    r = client.delete(f"/pipelines/{created['id']}")
+    assert r.status_code == 409
+    assert "in progress" in r.text
+    assert client.get(f"/pipelines/{created['id']}").status_code == 200
+
+
+def test_delete_allowed_when_runs_are_terminal(client, user, api_engine, mocker):
+    _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    _run_row(api_engine, uuid.UUID(created["id"]), user.tenant_id, "FAILED")
+
+    assert client.delete(f"/pipelines/{created['id']}").status_code == 204
+
+
+def test_delete_without_toggle_leaves_the_table(client, user, mocker):
+    dest = _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+
+    assert client.delete(f"/pipelines/{created['id']}").status_code == 204
+    dest.drop_final_table.assert_not_called()
+    dest.drop_staging_table.assert_called_once()
+
+
+def test_delete_with_toggle_drops_the_table(client, user, mocker):
+    dest = _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+
+    r = client.delete(f"/pipelines/{created['id']}?drop_destination_table=true")
+    assert r.status_code == 204
+    dest.drop_final_table.assert_called_once_with("orders")
+
+
+def test_delete_blocks_when_another_pipeline_shares_the_table(client, user, mocker):
+    _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    first = client.post("/pipelines", json=_payload(s, d)).json()
+    client.post("/pipelines", json=_payload(s, d, name="p2"))
+
+    r = client.delete(f"/pipelines/{first['id']}?drop_destination_table=true")
+    assert r.status_code == 409
+    assert "p2" in r.text
+    assert client.get(f"/pipelines/{first['id']}").status_code == 200
+
+
+def test_shared_destination_with_a_different_stream_does_not_block(client, user, mocker):
+    _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    first = client.post("/pipelines", json=_payload(s, d)).json()
+    client.post("/pipelines", json=_payload(s, d, name="p2", stream="widgets"))
+
+    r = client.delete(f"/pipelines/{first['id']}?drop_destination_table=true")
+    assert r.status_code == 204
+
+
+def test_shared_table_check_ignores_the_toggle_when_off(client, user, mocker):
+    _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    first = client.post("/pipelines", json=_payload(s, d)).json()
+    client.post("/pipelines", json=_payload(s, d, name="p2"))
+
+    assert client.delete(f"/pipelines/{first['id']}").status_code == 204
+
+
+def test_failed_table_drop_aborts_the_delete(client, user, mocker):
+    dest = _fake_dest(mocker)
+    dest.drop_final_table.side_effect = RuntimeError("permission denied")
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+
+    r = client.delete(f"/pipelines/{created['id']}?drop_destination_table=true")
+    assert r.status_code == 502
+    assert "permission denied" in r.text
+    assert client.get(f"/pipelines/{created['id']}").status_code == 200
+
+
+def test_failed_staging_drop_still_deletes_and_warns(client, user, mocker):
+    dest = _fake_dest(mocker)
+    dest.drop_staging_table.side_effect = RuntimeError("gone")
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+
+    r = client.delete(f"/pipelines/{created['id']}")
+    assert r.status_code == 200
+    assert "gone" in r.json()["warnings"][0]
+    assert client.get(f"/pipelines/{created['id']}").status_code == 404
+
+
+def test_delete_other_tenant_pipeline_is_404(client, user, mocker):
+    _fake_dest(mocker)
+    _login(client, user)
+    assert client.delete(f"/pipelines/{uuid.uuid4()}").status_code == 404
+
+
+def test_non_cdc_delete_does_not_touch_the_source(client, user, mocker):
+    _fake_dest(mocker)
+    src = mocker.patch("dataroute.api.pipelines._cleanup_slots", return_value=[])
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+
+    assert client.delete(f"/pipelines/{created['id']}").status_code == 204
+    src.assert_not_called()
+
+
+def test_cdc_delete_reclaims_the_replication_slot(client, user, mocker):
+    _fake_dest(mocker)
+    fake_src = mocker.Mock()
+    fake_src.cleanup_stale_slots = mocker.Mock(return_value=1)
+    fake_src.close = mocker.Mock()
+    mocker.patch("dataroute.api.pipelines._connected_source_for_slots", return_value=fake_src)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post(
+        "/pipelines",
+        json=_payload(s, d, read_strategy="CDC", write_mode="MERGE", read_config=None),
+    ).json()
+
+    assert client.delete(f"/pipelines/{created['id']}").status_code == 204
+    (hexes,) = fake_src.cleanup_stale_slots.call_args.args
+    assert uuid.UUID(created["id"]).hex not in hexes
+    fake_src.close.assert_called_once()
+
+
+def test_slot_cleanup_failure_is_only_a_warning(client, user, mocker):
+    _fake_dest(mocker)
+    mocker.patch(
+        "dataroute.api.pipelines._connected_source_for_slots",
+        side_effect=RuntimeError("source unreachable"),
+    )
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post(
+        "/pipelines",
+        json=_payload(s, d, read_strategy="CDC", write_mode="MERGE", read_config=None),
+    ).json()
+
+    r = client.delete(f"/pipelines/{created['id']}")
+    assert r.status_code == 200
+    assert "source unreachable" in r.json()["warnings"][0]
+    assert client.get(f"/pipelines/{created['id']}").status_code == 404
