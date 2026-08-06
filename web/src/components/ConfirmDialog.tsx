@@ -1,0 +1,98 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+
+interface Props {
+  title: string
+  body?: ReactNode
+  children?: ReactNode
+  confirmLabel?: string
+  danger?: boolean
+  requireTyped?: string
+  error?: string | null
+  busy?: boolean
+  onConfirm: () => void
+  onCancel: () => void
+}
+
+export default function ConfirmDialog({
+  title,
+  body,
+  children,
+  confirmLabel = 'Delete',
+  danger = true,
+  requireTyped,
+  error,
+  busy = false,
+  onConfirm,
+  onCancel,
+}: Props) {
+  const [typed, setTyped] = useState('')
+  const dialogRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null
+    dialogRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCancel()
+      if (e.key !== 'Tab') return
+      // The dialog is modal, so Tab must not reach the page behind it.
+      const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input, [tabindex]:not([tabindex="-1"])',
+      )
+      if (!focusable || focusable.length === 0) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      } else if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault()
+        last.focus()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      opener?.focus?.()
+    }
+  }, [onCancel])
+
+  const satisfied = requireTyped === undefined || typed === requireTyped
+
+  return (
+    <div className="modal-backdrop" data-testid="modal-backdrop" onClick={onCancel}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        tabIndex={-1}
+        ref={dialogRef}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 className="modal-title">{title}</h3>
+        {body && <div className="modal-body">{body}</div>}
+        {children}
+        {requireTyped !== undefined && (
+          <label className="modal-typed">
+            Type <code>{requireTyped}</code> to confirm
+            <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+          </label>
+        )}
+        {error && <p className="error modal-error">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" className="btn-ghost" onClick={onCancel}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className={danger ? 'btn-danger' : ''}
+            disabled={busy || !satisfied}
+            onClick={onConfirm}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
