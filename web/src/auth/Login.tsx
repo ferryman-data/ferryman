@@ -1,13 +1,14 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
 import { useAuth } from './AuthContext'
 
-// One shared rotation speed, staggered 3s apart, so the zones trail each other through the
-// same hue sequence. Positions stay inside the lattice's own radial mask — a zone outside
-// it has no hexagons to recolour.
+// One shared rotation speed, staggered a third of a cycle apart, so the three zones sit
+// 120 degrees apart in hue at every moment and each trails the next into the same colour
+// twenty seconds later. Positions stay inside the lattice's own radial mask — a zone
+// outside it has no hexagons to recolour.
 const HEX_ZONES: Record<string, string>[] = [
-  { '--x': '33%', '--y': '38%', '--s': '580px', '--d': '60s', '--o': '0s' },
-  { '--x': '68%', '--y': '40%', '--s': '540px', '--d': '60s', '--o': '-3s' },
-  { '--x': '50%', '--y': '74%', '--s': '560px', '--d': '60s', '--o': '-6s' },
+  { '--x': '34%', '--y': '36%', '--s': '880px', '--d': '60s', '--o': '0s' },
+  { '--x': '66%', '--y': '38%', '--s': '880px', '--d': '60s', '--o': '-20s' },
+  { '--x': '50%', '--y': '76%', '--s': '880px', '--d': '60s', '--o': '-40s' },
 ]
 
 export default function Login() {
@@ -32,9 +33,11 @@ export default function Login() {
 
   return (
     <div className="login">
-      {HEX_ZONES.map((z, i) => (
-        <span key={i} className="hex-zone" style={z as CSSProperties} aria-hidden />
-      ))}
+      <div className="hex-zones" aria-hidden>
+        {HEX_ZONES.map((z, i) => (
+          <span key={i} className="hex-zone" style={z as CSSProperties} />
+        ))}
+      </div>
       <form className="login-card" onSubmit={submit}>
         <div className="login-mark">
           <svg className="glyph" viewBox="0 0 48 48" fill="none" aria-hidden>

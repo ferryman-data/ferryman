@@ -297,26 +297,38 @@ input::placeholder {
   mask-image: radial-gradient(720px 600px at 50% 50%, #000 38%, transparent 78%);
   pointer-events: none;
 }
-/* `color` blend takes the backdrop's luminance and the zone's hue, so the near-black
-   background stays black while the lit hex strokes under a zone take its colour.
-   Each zone is a bounded box: only its own region repaints, not the whole viewport.
-
-   These are direct children of .login on purpose. Wrapping them in a positioned,
-   z-indexed container makes that container a stacking context, and the zones would then
-   blend against its transparent backdrop instead of the lattice and glow below — the
-   blend silently degrades to no blending at all. */
+/* The blend lives on the group, not on each zone, and that placement is the whole trick.
+   `color` blend takes the backdrop's luminance and the source's hue, so the near-black
+   background stays black while the lit hex strokes take the zones' colours. Applied
+   per-zone, an overlap is two sequential blends and the topmost zone simply wins, so
+   zones never mix and widening them to close the gaps just floods everything with one
+   hue. Here `isolation` lets the zones composite normally against each other first —
+   ordinary alpha compositing, which does interpolate — and the combined field then
+   colours the lattice in a single pass. Overlaps read as gradients between hues. */
+.hex-zones {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  isolation: isolate;
+  mix-blend-mode: color;
+}
+/* Radii deliberately exceed the spacing between centres: where neighbouring zones both
+   fall to zero alpha, the untinted lattice shows through as a green seam. */
 .hex-zone {
   position: absolute;
-  z-index: 2;
   left: var(--x);
   top: var(--y);
   width: var(--s);
   height: var(--s);
   margin-left: calc(var(--s) / -2);
   margin-top: calc(var(--s) / -2);
-  background: radial-gradient(circle at 50% 50%, var(--accent) 0%, transparent 68%);
-  mix-blend-mode: color;
-  pointer-events: none;
+  background: radial-gradient(
+    circle at 50% 50%,
+    var(--accent) 0%,
+    color-mix(in srgb, var(--accent) 65%, transparent) 42%,
+    transparent 80%
+  );
   animation: hex-cycle var(--d) linear infinite;
   animation-delay: var(--o);
 }
