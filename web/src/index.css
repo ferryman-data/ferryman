@@ -269,22 +269,15 @@ input::placeholder {
   isolation: isolate;
   background: var(--bg);
 }
-/* Base glow. Static now — the colour comes from the zones layered over it. */
-.login::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background: radial-gradient(
-    62% 72% at 50% 50%,
-    color-mix(in srgb, var(--accent) 12%, transparent),
-    transparent 70%
-  );
-}
 /* One shared lattice, drawn once and never filtered, so the honeycomb keeps a single
-   tiling origin — five separately positioned hex layers would each start their tiling
-   from their own corner and the grid would visibly jump at every seam. */
+   tiling origin — separately positioned hex layers would each start their tiling from
+   their own corner and the grid would visibly jump at every seam.
+
+   This is deliberately the *only* lit thing behind the zones. `color` blend colours
+   whatever luminance it finds, so an ambient glow layer here would be colourised into a
+   broad wash that drowns out the strokes; with the lattice alone, the honeycomb lines
+   themselves carry the colour. Opacity carries the whole effect now that nothing else
+   lights the backdrop. */
 .login::before {
   content: '';
   position: absolute;
@@ -292,7 +285,7 @@ input::placeholder {
   z-index: 1;
   background-image: var(--hex-pattern-accent);
   background-size: 34px 60px;
-  opacity: 0.3;
+  opacity: 0.5;
   -webkit-mask-image: radial-gradient(720px 600px at 50% 50%, #000 38%, transparent 78%);
   mask-image: radial-gradient(720px 600px at 50% 50%, #000 38%, transparent 78%);
   pointer-events: none;
@@ -342,10 +335,9 @@ input::placeholder {
 }
 .login-card {
   position: relative;
-  /* Above every backdrop layer, glow (0), lattice (1) and colour zones (2). It must
-     out-rank the zones specifically: mix-blend-mode composites against whatever is
-     painted below it, so a card underneath would be tinted along with the hexagons.
-     Opaque and on top is what turns the cycle into a halo around it. */
+  /* Above both backdrop layers, lattice (1) and colour zones (2). It must out-rank the
+     zones specifically: mix-blend-mode composites against whatever is painted below it,
+     so a card underneath would be tinted along with the hexagons. */
   z-index: 3;
   display: flex;
   flex-direction: column;
