@@ -164,7 +164,8 @@ select:focus-visible {
 .btn,
 .form .actions button[type='submit'],
 .wizard .actions button:not(.link),
-.login-card button {
+.login-card button,
+.modal-actions button {
   padding: 9px 16px;
   background: var(--accent);
   color: var(--accent-contrast);
@@ -184,6 +185,33 @@ select:focus-visible {
 .wizard .actions button:not(.link):hover,
 .login-card button:hover {
   background: var(--accent-2);
+}
+/* Same treatment as the accent CTA — solid fill, contrast text — only the hue differs,
+   so a destructive confirm still reads as this app's primary button. */
+.modal-actions .btn-danger {
+  background: var(--danger);
+  color: var(--accent-contrast);
+}
+.modal-actions .btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 82%, var(--text));
+}
+.modal-actions .btn-danger:focus-visible {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--danger) 55%, transparent);
+}
+/* Ghost keeps its own colours but must match the confirm button's size beside it. */
+.modal-actions .btn-ghost {
+  padding: 9px 16px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  font-size: inherit;
+  font-weight: 600;
+}
+.modal-actions .btn-ghost:hover {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
 }
 button:disabled {
   opacity: 0.45;
@@ -1629,8 +1657,10 @@ td.empty .empty-t {
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-  /* Triggers live inside right-aligned table cells, and text-align inherits. */
+  /* The trigger lives inside td.actions-cell, so the dialog inherits the table's
+     text-align: right and its 0.84rem font. Reset both — the modal is not table content. */
   text-align: left;
+  font-size: 1rem;
 }
 .modal:focus {
   outline: none;
@@ -1671,15 +1701,6 @@ td.empty .empty-t {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 18px;
-}
-.btn-danger {
-  background: var(--danger);
-  color: #fff;
-  border-color: var(--danger);
-}
-.btn-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 85%, #000);
-  border-color: color-mix(in srgb, var(--danger) 85%, #000);
 }
 /* The .toggle-field rule is scoped to .form; the modal reuses the control. */
 .modal label.toggle-field {
