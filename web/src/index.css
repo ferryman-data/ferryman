@@ -38,6 +38,9 @@
   --font-ui: 'Hanken Grotesk', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
+  /* Accent-stroked tile — login only, where the pattern cycles hue. */
+  --hex-pattern-accent: url("data:image/svg+xml,%3Csvg width='56' height='100' viewBox='0 0 56 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23b6f53d' stroke-width='1.5'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100'/%3E%3Cpath d='M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34'/%3E%3C/g%3E%3C/svg%3E");
+
   /* Shared honeycomb tile — used by the app backdrop and the login page. */
   --hex-pattern: url("data:image/svg+xml,%3Csvg width='56' height='100' viewBox='0 0 56 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='1.5'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100'/%3E%3Cpath d='M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34'/%3E%3C/g%3E%3C/svg%3E");
 
@@ -79,6 +82,7 @@
   --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.05);
   --shadow: 0 1px 3px rgba(24, 24, 27, 0.08);
 
+  --hex-pattern-accent: url("data:image/svg+xml,%3Csvg width='56' height='100' viewBox='0 0 56 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%234d7c0f' stroke-width='1.5'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100'/%3E%3Cpath d='M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34'/%3E%3C/g%3E%3C/svg%3E");
   --hex-pattern: url("data:image/svg+xml,%3Csvg width='56' height='100' viewBox='0 0 56 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%230f120c' stroke-width='1.5'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100'/%3E%3Cpath d='M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34'/%3E%3C/g%3E%3C/svg%3E");
 }
 
@@ -234,12 +238,36 @@ input::placeholder {
   content: '';
   position: absolute;
   inset: 0;
-  background-image: var(--hex-pattern);
+  background-image: var(--hex-pattern-accent);
   background-size: 34px 60px;
-  opacity: 0.2;
+  opacity: 0.3;
   -webkit-mask-image: radial-gradient(680px 540px at 50% 30%, #000 30%, transparent 75%);
   mask-image: radial-gradient(680px 540px at 50% 30%, #000 30%, transparent 75%);
   pointer-events: none;
+  /* Login only: a slow spectrum drift. Cheap here because the page is on screen for
+     seconds, unlike the dashboard. Disabled by the reduced-motion rule above. */
+  animation: hex-cycle 60s linear infinite;
+}
+/* The glow behind the grid cycles with it, so colour stays coherent. */
+.login::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    60% 70% at 50% 30%,
+    color-mix(in srgb, var(--accent) 12%, transparent),
+    transparent 70%
+  );
+  animation: hex-cycle 60s linear infinite;
+}
+@keyframes hex-cycle {
+  from {
+    filter: hue-rotate(0deg);
+  }
+  to {
+    filter: hue-rotate(360deg);
+  }
 }
 .login-card {
   position: relative;
@@ -1462,7 +1490,11 @@ td.empty .empty-t {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  * {
+  /* `*` does not match pseudo-elements, so they must be listed explicitly —
+     otherwise animations like the running-status pulse ignore the preference. */
+  *,
+  *::before,
+  *::after {
     animation: none !important;
   }
 }

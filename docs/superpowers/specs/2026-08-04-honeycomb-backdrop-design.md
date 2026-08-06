@@ -97,6 +97,21 @@ arrangement is what reads as organic. The accent wash gains a second, weaker spo
 Patches sit behind cards and tables, so they only show in empty space — more visible on a
 sparse page like Connections than on a full Runs table.
 
+## Login colour cycle (added 2026-08-06)
+
+The **login page only** cycles hue: its hexes use an accent-stroked tile
+(`--hex-pattern-accent`) plus a matching glow on `.login::after`, both running
+`hex-cycle` (`filter: hue-rotate(0 → 360deg)`) over 60s. The in-app backdrop is
+unchanged and stays static lime.
+
+Login is a cheap place for a continuous animation — it is on screen for seconds, unlike
+the dashboard, where the same effect would repaint forever on an always-open tab.
+
+**This exposed a live accessibility bug:** the `prefers-reduced-motion` rule used `*`,
+which does **not** match pseudo-elements, so `.pill.running::before`'s pulse ignored the
+preference — and this animation would have too. The rule now lists `*, *::before,
+*::after`.
+
 ## Scope
 
 - Applies to the app's main content area (`.content`) only.
