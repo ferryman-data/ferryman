@@ -1629,6 +1629,8 @@ td.empty .empty-t {
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  /* Triggers live inside right-aligned table cells, and text-align inherits. */
+  text-align: left;
 }
 .modal:focus {
   outline: none;
@@ -1651,6 +1653,9 @@ td.empty .empty-t {
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--text-2);
+}
+.modal-typed input {
+  width: 100%;
 }
 .modal-typed code {
   background: var(--code-bg);

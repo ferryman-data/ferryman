@@ -74,7 +74,9 @@ export default function ConfirmDialog({
         {children}
         {requireTyped !== undefined && (
           <label className="modal-typed">
-            Type <code>{requireTyped}</code> to confirm
+            <span>
+              Type <code>{requireTyped}</code> to confirm
+            </span>
             <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
           </label>
         )}
