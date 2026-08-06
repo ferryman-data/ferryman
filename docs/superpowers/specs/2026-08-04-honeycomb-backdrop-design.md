@@ -82,6 +82,21 @@ transparent)` gradient at `z-index: -2`, behind the hexes at `-1`. `--hex-wash` 
 dark and 7% in light, so each theme dials strength without repeating the gradient, and the
 colour tracks the accent token automatically.
 
+## Scattered patches (added 2026-08-06)
+
+The top-right bloom is kept and four more mask layers are appended, at varied size and
+strength: a large patch lower-left, then progressively fainter ones. Mask layers
+composite additively (`mask-composite: add` is the initial value), so each gradient
+reveals its own region independently.
+
+The arrangement is **fixed, not randomised**. CSS cannot randomise, and re-rolling
+positions per page load would make the background feel unstable; a fixed but irregular
+arrangement is what reads as organic. The accent wash gains a second, weaker spot
+(`--hex-wash-spot`) under the largest patch so colour follows the pattern.
+
+Patches sit behind cards and tables, so they only show in empty space — more visible on a
+sparse page like Connections than on a full Runs table.
+
 ## Scope
 
 - Applies to the app's main content area (`.content`) only.
