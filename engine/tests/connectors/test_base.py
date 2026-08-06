@@ -101,3 +101,11 @@ def test_secret_fields_from_schema():
         k for k, v in schema["properties"].items() if v.get("x-secret")
     ]
     assert secret_fields == ["password"]
+
+
+def test_destination_drop_methods_default_to_not_implemented():
+    dest = ConcreteDestination()
+    with pytest.raises(NotImplementedError):
+        dest.drop_final_table("users")
+    with pytest.raises(NotImplementedError):
+        dest.drop_staging_table("_dr_staging_x")

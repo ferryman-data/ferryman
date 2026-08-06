@@ -709,3 +709,59 @@ def test_copy_streams_large_batch(pg_config):
         dest.close()
     assert _rows(pg_config, f"SELECT count(*) FROM {STAGING}")[0][0] == n
     assert _rows(pg_config, f"SELECT name FROM {STAGING} WHERE id = 4999")[0][0] == "name4999"
+
+
+def test_drop_final_table_removes_it(pg_config):
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        assert _rows(pg_config, "SELECT to_regclass('public.users')")[0][0] is not None
+        dest.drop_final_table("users")
+        assert _rows(pg_config, "SELECT to_regclass('public.users')")[0][0] is None
+    finally:
+        dest.close()
+
+
+def test_drop_final_table_is_idempotent(pg_config):
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.drop_final_table("never_existed")
+        dest.drop_final_table("never_existed")
+    finally:
+        dest.close()
+
+
+def test_drop_staging_table_removes_it(pg_config):
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        assert _rows(pg_config, f"SELECT to_regclass('public.{STAGING}')")[0][0] is not None
+        dest.drop_staging_table(STAGING)
+        assert _rows(pg_config, f"SELECT to_regclass('public.{STAGING}')")[0][0] is None
+    finally:
+        dest.close()
+
+
+def test_drop_final_table_quotes_awkward_names(pg_config):
+    _exec(pg_config, 'CREATE TABLE "weird name" (id integer)')
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.drop_final_table("weird name")
+    finally:
+        dest.close()
+    assert _rows(pg_config, """SELECT to_regclass('public."weird name"')""")[0][0] is None
+
+
+def test_drop_final_table_respects_schema_qualified_stream(pg_config):
+    _exec(pg_config, "CREATE SCHEMA IF NOT EXISTS other", "CREATE TABLE other.things (id integer)")
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.drop_final_table("other.things")
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT to_regclass('other.things')")[0][0] is None
