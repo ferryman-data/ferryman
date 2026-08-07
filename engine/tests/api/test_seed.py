@@ -1,0 +1,71 @@
+import sys
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from dataroute.db.models.tenant import Tenant
+from dataroute.db.models.user import User
+from dataroute.enums import UserRole
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from seed import seed_users  # noqa: E402
+
+ADMIN = ("admin@dataroute.dev", "password123")
+MEMBER = ("member@dataroute.dev", "member123")
+
+
+def _roles(engine):
+    with Session(engine) as s:
+        return {u.email: u.role for u in s.scalars(select(User)).all()}
+
+
+def test_seed_creates_an_actual_admin(api_engine):
+    # Regression: the model defaults role to MEMBER, so omitting it seeded an "admin"
+    # with no admin rights. /users requires an admin, so a fresh database had nobody
+    # who could promote anyone — unrecoverable without direct SQL.
+    with Session(api_engine) as s:
+        seed_users(s, ADMIN, MEMBER)
+    assert _roles(api_engine)[ADMIN[0]] == UserRole.ADMIN
+
+
+def test_seed_creates_a_member_for_exercising_the_role_gate(api_engine):
+    with Session(api_engine) as s:
+        seed_users(s, ADMIN, MEMBER)
+    assert _roles(api_engine)[MEMBER[0]] == UserRole.MEMBER
+
+
+def test_seed_is_idempotent(api_engine):
+    with Session(api_engine) as s:
+        first = seed_users(s, ADMIN, MEMBER)
+    with Session(api_engine) as s:
+        second = seed_users(s, ADMIN, MEMBER)
+
+    assert list(first.values()) == [True, True]
+    assert list(second.values()) == [False, False]
+    with Session(api_engine) as s:
+        assert len(s.scalars(select(User)).all()) == 2
+        assert len(s.scalars(select(Tenant)).all()) == 1
+
+
+def test_both_users_share_one_tenant(api_engine):
+    # Tenant isolation means a member in a different tenant could not see anything the
+    # admin created, which would make the fixture useless for checking the role gate.
+    with Session(api_engine) as s:
+        seed_users(s, ADMIN, MEMBER)
+    with Session(api_engine) as s:
+        tenants = {u.tenant_id for u in s.scalars(select(User)).all()}
+    assert len(tenants) == 1
+
+
+def test_seed_adds_a_missing_member_to_an_existing_install(api_engine):
+    # The admin already exists (as every current install does); seeding again must add the
+    # member rather than returning early the way the old single-user check did.
+    with Session(api_engine) as s:
+        seed_users(s, ADMIN, ("nobody@dataroute.dev", "x"))
+    with Session(api_engine) as s:
+        created = seed_users(s, ADMIN, MEMBER)
+
+    assert created[ADMIN[0]] is False
+    assert created[MEMBER[0]] is True
+    assert _roles(api_engine)[MEMBER[0]] == UserRole.MEMBER

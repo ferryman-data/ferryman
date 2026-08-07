@@ -1,6 +1,7 @@
-"""Idempotently seed a tenant + admin user for local/dev use.
+"""Idempotently seed a tenant + dev users for local/dev use.
 
-Reads DATAROUTE_DB_URL, DATAROUTE_SEED_EMAIL, DATAROUTE_SEED_PASSWORD.
+Reads DATAROUTE_DB_URL, DATAROUTE_SEED_EMAIL, DATAROUTE_SEED_PASSWORD,
+DATAROUTE_SEED_MEMBER_EMAIL, DATAROUTE_SEED_MEMBER_PASSWORD.
 """
 import os
 import uuid
@@ -11,13 +12,48 @@ from sqlalchemy.orm import Session
 from dataroute.api.security import hash_password
 from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User
+from dataroute.enums import UserRole
 
 
-def main() -> None:
-    email = os.environ.get("DATAROUTE_SEED_EMAIL", "admin@dataroute.dev")
-    password = os.environ.get("DATAROUTE_SEED_PASSWORD", "password123")
-    engine = create_engine(os.environ["DATAROUTE_DB_URL"])
+def _ensure_tenant(session) -> uuid.UUID:
+    tenant = session.scalars(select(Tenant).order_by(Tenant.created_at)).first()
+    if tenant is not None:
+        return tenant.id
+    tenant = Tenant(id=uuid.uuid4(), name="default")
+    session.add(tenant)
+    session.flush()
+    return tenant.id
 
+
+def ensure_user(session, tenant_id, email: str, password: str, role: UserRole) -> bool:
+    # Role is passed explicitly. The model defaults to MEMBER, so omitting it here seeded an
+    # "admin" with no admin rights — and because /users requires an admin, a fresh database
+    # then had nobody who could promote anyone.
+    if session.scalar(select(User).where(User.email == email)):
+        return False
+    session.add(
+        User(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            email=email,
+            password_hash=hash_password(password),
+            role=role,
+        )
+    )
+    return True
+
+
+def seed_users(session, admin: tuple[str, str], member: tuple[str, str]) -> dict[str, bool]:
+    tenant_id = _ensure_tenant(session)
+    created = {
+        admin[0]: ensure_user(session, tenant_id, admin[0], admin[1], UserRole.ADMIN),
+        member[0]: ensure_user(session, tenant_id, member[0], member[1], UserRole.MEMBER),
+    }
+    session.commit()
+    return created
+
+
+def _seed_demo_schema(engine) -> None:
     # Demo source/destination schemas in the same DB so a pipeline can be built and run
     # end-to-end from the UI (point connections at host "db", schema src / dst).
     with engine.begin() as conn:
@@ -32,23 +68,25 @@ def main() -> None:
             "ON CONFLICT DO NOTHING"
         )
 
+
+def main() -> None:
+    admin = (
+        os.environ.get("DATAROUTE_SEED_EMAIL", "admin@dataroute.dev"),
+        os.environ.get("DATAROUTE_SEED_PASSWORD", "password123"),
+    )
+    # A non-admin account exists so the role gate can actually be exercised by hand; without
+    # one there is no way to see what a MEMBER sees.
+    member = (
+        os.environ.get("DATAROUTE_SEED_MEMBER_EMAIL", "member@dataroute.dev"),
+        os.environ.get("DATAROUTE_SEED_MEMBER_PASSWORD", "member123"),
+    )
+    engine = create_engine(os.environ["DATAROUTE_DB_URL"])
+    _seed_demo_schema(engine)
+
     with Session(engine) as session:
-        if session.scalar(select(User).where(User.email == email)):
-            print(f"seed: user {email} already exists")
-            return
-        tenant = Tenant(id=uuid.uuid4(), name="default")
-        session.add(tenant)
-        session.flush()
-        session.add(
-            User(
-                id=uuid.uuid4(),
-                tenant_id=tenant.id,
-                email=email,
-                password_hash=hash_password(password),
-            )
-        )
-        session.commit()
-        print(f"seed: created tenant 'default' + user {email}")
+        created = seed_users(session, admin, member)
+    for email, made in created.items():
+        print(f"seed: {'created' if made else 'already exists'} {email}")
 
 
 if __name__ == "__main__":
