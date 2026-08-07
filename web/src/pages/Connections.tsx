@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Connection } from '../api/client'
 import { useToast } from '../toast/ToastContext'
+import { loadFailed } from '../lib/errors'
 import ConfirmDialog from '../components/ConfirmDialog'
 
 // Postgres stores the host as `host`, Azure SQL as `server`.
@@ -49,7 +50,7 @@ export default function Connections() {
     })
 
   const load = () => {
-    api.listConnections().then(setConnections).catch((e) => setError(String(e)))
+    api.listConnections().then(setConnections).catch((e) => setError(loadFailed('connections', e)))
   }
   useEffect(load, [])
 

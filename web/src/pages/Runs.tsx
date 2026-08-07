@@ -4,6 +4,7 @@ import RunsTable from '../components/RunsTable'
 import Pagination from '../components/Pagination'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import RunFilters from '../components/RunFilters'
+import { loadFailed } from '../lib/errors'
 
 export default function Runs() {
   const [runs, setRuns] = useState<Run[]>([])
@@ -14,6 +15,7 @@ export default function Runs() {
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [status, setStatus] = useState('')
   const [pipelineId, setPipelineId] = useState('')
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     api
@@ -26,13 +28,14 @@ export default function Runs() {
       .then((p) => {
         setRuns(p.items)
         setTotal(p.total)
+        setError(null)
       })
-      .catch(() => undefined)
+      .catch((e) => setError(loadFailed('runs', e)))
   }, [page, pageSize, status, pipelineId])
 
   useEffect(() => {
-    api.listPipelines().then(setPipelines).catch(() => undefined)
-    api.catalogOptions().then(setOptions).catch(() => undefined)
+    api.listPipelines().then(setPipelines).catch((e) => setError(loadFailed('pipelines', e)))
+    api.catalogOptions().then(setOptions).catch((e) => setError(loadFailed('filter options', e)))
   }, [])
 
   const names = useMemo(
@@ -48,6 +51,7 @@ export default function Runs() {
           <span className="subtitle">Execution history across all pipelines. Click a failed run for details.</span>
         </div>
       </div>
+      {error && <p className="error">{error}</p>}
       <RunFilters
         statuses={options?.run_statuses ?? []}
         status={status}

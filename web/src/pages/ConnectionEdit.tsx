@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, type Connection, type ConnectorCatalogEntry } from '../api/client'
 import ConnectionForm from '../components/ConnectionForm'
+import { loadFailed } from '../lib/errors'
 
 export default function ConnectionEdit() {
   const { id } = useParams<{ id: string }>()
@@ -11,8 +12,13 @@ export default function ConnectionEdit() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    api.catalogConnectors().then(setCatalog).catch(() => undefined)
-    if (id) api.getConnection(id).then(setExisting).catch((e) => setError(String(e)))
+    api
+      .catalogConnectors()
+      .then(setCatalog)
+      .catch((e) => setError(loadFailed('the connector catalog', e)))
+    if (id) {
+      api.getConnection(id).then(setExisting).catch((e) => setError(loadFailed('this connection', e)))
+    }
   }, [id])
 
   if (error) return <p className="error">{error}</p>

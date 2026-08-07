@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
 import PipelineEditForm from '../components/PipelineEditForm'
+import { loadFailed } from '../lib/errors'
 
 export default function PipelineEdit() {
   const { id } = useParams<{ id: string }>()
@@ -10,7 +11,7 @@ export default function PipelineEdit() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (id) api.getPipeline(id).then(setPipeline).catch((e) => setError(String(e)))
+    if (id) api.getPipeline(id).then(setPipeline).catch((e) => setError(loadFailed('this pipeline', e)))
   }, [id])
 
   if (error) return <p className="error">{error}</p>

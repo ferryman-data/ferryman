@@ -7,6 +7,7 @@ import Pagination from '../components/Pagination'
 import RunFilters from '../components/RunFilters'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { pipelineStatusClass, statusLabel } from '../lib/runs'
+import { loadFailed } from '../lib/errors'
 
 export default function PipelineDetail() {
   const { id } = useParams<{ id: string }>()
@@ -19,10 +20,11 @@ export default function PipelineDetail() {
   const [status, setStatus] = useState('')
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connections, setConnections] = useState<Connection[]>([])
+  const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(() => {
     if (!id) return
-    api.getPipeline(id).then(setPipeline).catch(() => undefined)
+    api.getPipeline(id).then(setPipeline).catch((e) => setError(loadFailed('this pipeline', e)))
     api
       .pipelineRuns(id, {
         limit: pageSize,
@@ -33,13 +35,13 @@ export default function PipelineDetail() {
         setRuns(p.items)
         setTotal(p.total)
       })
-      .catch(() => undefined)
+      .catch((e) => setError(loadFailed('runs', e)))
   }, [id, page, pageSize, status])
 
   useEffect(() => {
     load()
-    api.listConnections().then(setConnections).catch(() => undefined)
-    api.catalogOptions().then(setOptions).catch(() => undefined)
+    api.listConnections().then(setConnections).catch((e) => setError(loadFailed('connections', e)))
+    api.catalogOptions().then(setOptions).catch((e) => setError(loadFailed('filter options', e)))
   }, [load])
 
   const names = useMemo(
@@ -47,7 +49,23 @@ export default function PipelineDetail() {
     [connections],
   )
 
-  if (!pipeline) return <div className="muted">Loading…</div>
+  // Without the error branch a failed fetch left this spinning on "Loading…" forever.
+  if (!pipeline) {
+    return error ? (
+      <div>
+        <div className="page-head">
+          <h2>
+            <Link to="/pipelines" className="link">
+              Pipelines
+            </Link>
+          </h2>
+        </div>
+        <p className="error">{error}</p>
+      </div>
+    ) : (
+      <div className="muted">Loading…</div>
+    )
+  }
 
   const src = names[pipeline.source_connection_id] ?? pipeline.source_connection_id.slice(0, 8)
   const dst = names[pipeline.destination_connection_id] ?? pipeline.destination_connection_id.slice(0, 8)
@@ -81,6 +99,7 @@ export default function PipelineDetail() {
           <span className={pipelineStatusClass(pipeline.status)}>{statusLabel(pipeline.status)}</span>
         </div>
       </div>
+      {error && <p className="error">{error}</p>}
 
       <div className="card detail-card">
         <div className="spec">

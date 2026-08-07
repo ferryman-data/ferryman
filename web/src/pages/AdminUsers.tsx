@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 import { useToast } from '../toast/ToastContext'
 import Select from '../components/Select'
 import ConfirmDialog from '../components/ConfirmDialog'
+import { loadFailed } from '../lib/errors'
 
 const ROLES = [
   { value: 'ADMIN', label: 'ADMIN' },
@@ -26,7 +27,7 @@ export default function AdminUsers() {
     api
       .listUsers()
       .then(setUsers)
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+      .catch((e) => setError(loadFailed('users', e)))
   }
   useEffect(load, [])
 

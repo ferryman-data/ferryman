@@ -1,16 +1,21 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
+import { loadFailed } from '../lib/errors'
 
 const fmt = (n: number) => n.toLocaleString()
 
 export default function Overview() {
   const [runs, setRuns] = useState<Run[]>([])
   const [pipelines, setPipelines] = useState<Pipeline[]>([])
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    api.listRuns({ limit: 50 }).then((p) => setRuns(p.items)).catch(() => undefined)
-    api.listPipelines().then(setPipelines).catch(() => undefined)
+    api
+      .listRuns({ limit: 50 })
+      .then((p) => setRuns(p.items))
+      .catch((e) => setError(loadFailed('runs', e)))
+    api.listPipelines().then(setPipelines).catch((e) => setError(loadFailed('pipelines', e)))
   }, [])
 
   const names = useMemo(
@@ -30,6 +35,7 @@ export default function Overview() {
         <h2>Overview</h2>
         <span className="muted small mono">last {runs.length} runs</span>
       </div>
+      {error && <p className="error">{error}</p>}
 
       <div className="metric-strip">
         <div className="cell">
