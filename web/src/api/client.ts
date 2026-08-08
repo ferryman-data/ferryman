@@ -50,6 +50,7 @@ export interface MatrixConstraints {
   read_strategy_forces_write_mode: Record<string, string>
   write_mode_requires_read_strategy: Record<string, string[]>
   delete_strategy_requires_read_strategy: Record<string, string[]>
+  delete_strategy_requires_write_mode: Record<string, string[]>
   primary_key_required: boolean
 }
 

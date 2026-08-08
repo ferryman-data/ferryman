@@ -26,6 +26,7 @@ const options: CatalogOptions = {
     read_strategy_forces_write_mode: {},
     write_mode_requires_read_strategy: { REPLACE: ['FULL_LOAD'] },
     delete_strategy_requires_read_strategy: {},
+    delete_strategy_requires_write_mode: {},
     primary_key_required: true,
   },
 }
