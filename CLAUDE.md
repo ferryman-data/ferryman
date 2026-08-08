@@ -189,6 +189,21 @@ docker run -p 8000:8000 \
   dataroute-api:dev
 ```
 
+### Branching
+
+`master` is the default branch and changes land through pull requests. GitHub's own branch
+protection is unavailable here — it requires Pro on a private repo — so the rule is enforced
+by a tracked `pre-push` hook that refuses direct pushes to `master`/`main` and refuses to
+delete them. **`core.hooksPath` is per-clone, so every clone must opt in:**
+
+```bash
+git config core.hooksPath .githooks
+```
+
+It is a guardrail, not protection: `--no-verify` bypasses it, a clone that skips the config
+above is unprotected, and it cannot see anything done through the GitHub web UI. Replace it
+with a real ruleset if the repo ever goes public or onto a paid plan.
+
 ---
 
 ## API + Web UX (in progress)
