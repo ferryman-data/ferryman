@@ -71,6 +71,9 @@ def _catalog_allows(read, write, delete, c):
     requires = c["delete_strategy_requires_read_strategy"].get(delete.value)
     if requires and read.value not in requires:
         return False
+    requires = c.get("delete_strategy_requires_write_mode", {}).get(delete.value)
+    if requires and write.value not in requires:
+        return False
     return True
 
 
