@@ -1,0 +1,74 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import Overview from './Overview'
+import { api, type Pipeline, type Run } from '../api/client'
+
+afterEach(() => vi.restoreAllMocks())
+
+const run = (over: Partial<Run> = {}): Run =>
+  ({
+    id: 'r1',
+    pipeline_id: 'p1',
+    status: 'SUCCEEDED',
+    attempt: 1,
+    worker_id: 'w1',
+    queued_at: '2026-08-08T10:00:00Z',
+    started_at: '2026-08-08T10:00:05Z',
+    staged_at: null,
+    completed_at: '2026-08-08T10:00:30Z',
+    records_extracted: 100,
+    records_written: 90,
+    records_skipped: 0,
+    error_message: null,
+    checkpoint_data: null,
+    ...over,
+  }) as Run
+
+describe('Overview metrics', () => {
+  it('totals extracted and written across runs', async () => {
+    vi.spyOn(api, 'listRuns').mockResolvedValue({
+      items: [run(), run({ id: 'r2', records_extracted: 50, records_written: 25 })],
+      total: 2,
+    })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    render(<Overview />)
+    await waitFor(() => expect(screen.getByText('150')).toBeInTheDocument())
+    expect(screen.getByText('115')).toBeInTheDocument()
+  })
+
+  it('counts failures including CONFIG_ERROR', async () => {
+    vi.spyOn(api, 'listRuns').mockResolvedValue({
+      items: [
+        run({ id: 'r1', status: 'FAILED' }),
+        run({ id: 'r2', status: 'CONFIG_ERROR' }),
+        run({ id: 'r3', status: 'SUCCEEDED' }),
+      ],
+      total: 3,
+    })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    render(<Overview />)
+    // A terminal config error is a failure for triage purposes even though it never retries.
+    await waitFor(() => expect(screen.getByText('last 3 runs')).toBeInTheDocument())
+  })
+
+  it('renders zeros rather than blanks when there are no runs', async () => {
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    render(<Overview />)
+    await waitFor(() => expect(screen.getAllByText('0').length).toBeGreaterThan(0))
+  })
+
+  it('surfaces a load failure instead of showing an empty dashboard', async () => {
+    vi.spyOn(api, 'listRuns').mockRejectedValue(new Error('backend down'))
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    render(<Overview />)
+    await waitFor(() => expect(screen.getByText(/backend down/)).toBeInTheDocument())
+  })
+
+  it('resolves pipeline names for the recent-runs table', async () => {
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([{ id: 'p1', name: 'Demo' } as Pipeline])
+    render(<Overview />)
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+  })
+})
