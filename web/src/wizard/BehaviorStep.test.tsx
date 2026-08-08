@@ -1,0 +1,100 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import BehaviorStep from './BehaviorStep'
+import type { CatalogOptions } from '../api/client'
+
+const options = {
+  read_strategies: [
+    { value: 'FULL_LOAD', description: 'whole table' },
+    { value: 'INCREMENTAL', description: 'past a cursor' },
+  ],
+  write_modes: [
+    { value: 'APPEND', description: 'insert only' },
+    { value: 'MERGE', description: 'upsert' },
+  ],
+  delete_strategies: [
+    { value: 'HARD_DELETE', description: 'remove' },
+    { value: 'IGNORE', description: 'keep' },
+  ],
+} as CatalogOptions
+
+function setup(over: Partial<Parameters<typeof BehaviorStep>[0]> = {}) {
+  const props = {
+    options,
+    readStrategy: 'FULL_LOAD',
+    writeMode: 'MERGE',
+    deleteStrategy: 'IGNORE',
+    cursorColumn: '',
+    columns: { id: 'integer', updated_at: 'timestamp' },
+    primaryKey: [] as string[],
+    readReason: () => null,
+    writeReason: () => null,
+    deleteReason: () => null,
+    onRead: vi.fn(),
+    onWrite: vi.fn(),
+    onDelete: vi.fn(),
+    onCursor: vi.fn(),
+    onTogglePk: vi.fn(),
+    ...over,
+  }
+  render(<BehaviorStep {...props} />)
+  return props
+}
+
+const offered = (group: string) =>
+  [...document.querySelectorAll<HTMLInputElement>('.option-card input')]
+    .filter((i) => i.name === group)
+    .map((i) => i.closest('label')?.querySelector('.t')?.textContent)
+
+describe('BehaviorStep option filtering', () => {
+  it('offers every option when nothing is disallowed', () => {
+    setup()
+    expect(offered('read')).toEqual(['FULL_LOAD', 'INCREMENTAL'])
+    expect(offered('write')).toEqual(['APPEND', 'MERGE'])
+    expect(offered('delete')).toEqual(['HARD_DELETE', 'IGNORE'])
+  })
+
+  it('omits an option whose reason function returns a string', () => {
+    setup({ writeReason: (v: string) => (v === 'APPEND' ? 'nope' : null) })
+    expect(offered('write')).toEqual(['MERGE'])
+  })
+
+  it('never renders a disabled card — invalid options are absent, not greyed', () => {
+    setup({ deleteReason: (v: string) => (v === 'HARD_DELETE' ? 'needs FULL_LOAD' : null) })
+    expect(screen.queryByText('needs FULL_LOAD')).toBeNull()
+    expect(document.querySelectorAll('.option-card input[disabled]').length).toBe(0)
+  })
+
+  it('explains itself when a section has nothing left to offer', () => {
+    setup({ deleteReason: () => 'nothing works' })
+    expect(offered('delete')).toEqual([])
+    expect(screen.getByText('No option here works with the choices above.')).toBeInTheDocument()
+  })
+})
+
+describe('BehaviorStep interaction', () => {
+  it('marks the selected option and reports a change', () => {
+    const p = setup()
+    const merge = document.querySelector<HTMLInputElement>('.option-card input[name=write]:checked')
+    expect(merge?.closest('label')?.querySelector('.t')?.textContent).toBe('MERGE')
+
+    fireEvent.click(screen.getByText('APPEND'))
+    expect(p.onWrite).toHaveBeenCalledWith('APPEND')
+  })
+
+  it('does not ask for a cursor column outside INCREMENTAL', () => {
+    setup()
+    expect(screen.queryByText('Cursor column')).toBeNull()
+  })
+
+  it('shows the cursor picker for INCREMENTAL', () => {
+    setup({ readStrategy: 'INCREMENTAL' })
+    expect(screen.getByText('Cursor column')).toBeInTheDocument()
+  })
+
+  it('reports primary key toggles', () => {
+    const p = setup()
+    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
+    expect(p.onTogglePk).toHaveBeenCalledWith('id')
+  })
+})
