@@ -765,3 +765,61 @@ def test_drop_final_table_respects_schema_qualified_stream(pg_config):
     finally:
         dest.close()
     assert _rows(pg_config, "SELECT to_regclass('other.things')")[0][0] is None
+
+
+def test_final_table_gets_deleted_at_column(pg_config):
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    finally:
+        dest.close()
+    assert "_deleted_at" in _cols(pg_config, "users")
+    assert _col_type(pg_config, "users", "_deleted_at") == "timestamp with time zone"
+
+
+def test_deleted_at_is_nullable_so_null_means_live(pg_config):
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    finally:
+        dest.close()
+    notnull = _rows(
+        pg_config,
+        "SELECT a.attnotnull FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
+        "WHERE c.relname = 'users' AND a.attname = '_deleted_at'",
+    )[0][0]
+    assert notnull is False
+
+
+def test_deleted_at_added_to_pre_existing_table(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id integer PRIMARY KEY, name text)")
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    finally:
+        dest.close()
+    assert "_deleted_at" in _cols(pg_config, "users")
+
+
+def test_source_column_named_deleted_at_is_rejected(pg_config):
+    schema = SourceSchema(stream="users", columns={"id": "integer", "_deleted_at": "text"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="_deleted_at"):
+            dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+
+
+def test_staging_table_has_no_deleted_at(pg_config):
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    finally:
+        dest.close()
+    assert "_deleted_at" not in _cols(pg_config, STAGING)
