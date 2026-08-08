@@ -63,6 +63,21 @@ def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestina
             f"delete_strategy HARD_DELETE requires read_strategy FULL_LOAD or CDC, "
             f"got {pipeline.read_strategy.value}"
         )
+    # SOFT_DELETE infers deletion from absence, so it needs a complete snapshot — the same
+    # reason HARD_DELETE cannot run on INCREMENTAL. CDC is not implemented for it.
+    if pipeline.delete_strategy == DeleteStrategy.SOFT_DELETE:
+        if pipeline.read_strategy != ReadStrategy.FULL_LOAD:
+            raise PipelineConfigError(
+                f"delete_strategy SOFT_DELETE requires read_strategy FULL_LOAD, "
+                f"got {pipeline.read_strategy.value}"
+            )
+        # REPLACE truncates the marker history away; APPEND's DO NOTHING could never clear
+        # a returning row's marker. Only MERGE's DO UPDATE can.
+        if pipeline.write_mode != WriteMode.MERGE:
+            raise PipelineConfigError(
+                f"delete_strategy SOFT_DELETE requires write_mode MERGE, "
+                f"got {pipeline.write_mode.value}"
+            )
 
 
 def validate_source_primary_key(pipeline, source: BaseSource, schema: SourceSchema) -> None:

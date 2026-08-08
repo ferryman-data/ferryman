@@ -133,6 +133,7 @@ def test_postgres_destination_declares_delete_strategies():
     assert PostgresDestination.supported_delete_strategies == [
         DeleteStrategy.IGNORE,
         DeleteStrategy.HARD_DELETE,
+        DeleteStrategy.SOFT_DELETE,
     ]
 
 
@@ -216,3 +217,35 @@ def test_connector_config_real_postgres_schema():
     validate_connector_config(PostgresSource(), {"host": "h", "dbname": "d", "user": "u"})
     with pytest.raises(PipelineConfigError):
         validate_connector_config(PostgresSource(), {"host": "h"})  # missing dbname/user
+
+
+def test_soft_delete_with_full_load_merge_passes():
+    validate_capabilities(
+        _pipeline(ReadStrategy.FULL_LOAD, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
+        _source([ReadStrategy.FULL_LOAD]),
+        _dest([WriteMode.MERGE], [DeleteStrategy.SOFT_DELETE]),
+    )
+
+
+@pytest.mark.parametrize("read", [ReadStrategy.INCREMENTAL, ReadStrategy.CDC])
+def test_soft_delete_requires_full_load(read):
+    with pytest.raises(PipelineConfigError, match="SOFT_DELETE"):
+        validate_capabilities(
+            _pipeline(read, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
+            _source(list(ReadStrategy)),
+            _dest(list(WriteMode), list(DeleteStrategy)),
+        )
+
+
+@pytest.mark.parametrize("mode", [WriteMode.APPEND, WriteMode.REPLACE])
+def test_soft_delete_requires_merge(mode):
+    with pytest.raises(PipelineConfigError, match="SOFT_DELETE"):
+        validate_capabilities(
+            _pipeline(ReadStrategy.FULL_LOAD, mode, DeleteStrategy.SOFT_DELETE),
+            _source(list(ReadStrategy)),
+            _dest(list(WriteMode), list(DeleteStrategy)),
+        )
+
+
+def test_postgres_destination_declares_soft_delete():
+    assert DeleteStrategy.SOFT_DELETE in PostgresDestination.supported_delete_strategies
