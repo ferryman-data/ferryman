@@ -11,6 +11,7 @@ import ConnectionNew from './pages/ConnectionNew'
 import ConnectionEdit from './pages/ConnectionEdit'
 import Runs from './pages/Runs'
 import AdminUsers from './pages/AdminUsers'
+import RequireAdmin from './components/RequireAdmin'
 
 export default function App() {
   const { user, loading } = useAuth()
@@ -34,7 +35,14 @@ export default function App() {
         <Route path="/connections/new" element={<ConnectionNew />} />
         <Route path="/connections/:id/edit" element={<ConnectionEdit />} />
         <Route path="/runs" element={<Runs />} />
-        <Route path="/admin/users" element={<AdminUsers />} />
+        <Route
+          path="/admin/users"
+          element={
+            <RequireAdmin>
+              <AdminUsers />
+            </RequireAdmin>
+          }
+        />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

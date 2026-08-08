@@ -37,7 +37,3 @@ def list_pipeline_runs(
 def trigger_run(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
     return svc.trigger_run(db, user.tenant_id, pipeline_id)
 
-
-@router.get("/runs/{run_id}", response_model=RunOut)
-def get_run(run_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
-    return svc.get_run(db, user.tenant_id, run_id)

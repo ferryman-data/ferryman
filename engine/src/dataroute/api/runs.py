@@ -113,9 +113,3 @@ def trigger_run(session, tenant_id, pipeline_id) -> dict:
     session.refresh(run)
     return _serialize(run)
 
-
-def get_run(session, tenant_id, run_id) -> dict:
-    run = session.get(PipelineRun, run_id)
-    if run is None or run.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Run not found")
-    return _serialize(run)
