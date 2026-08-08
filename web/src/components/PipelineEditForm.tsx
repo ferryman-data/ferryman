@@ -84,12 +84,20 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const writeReason = (m: string) => {
     if (destConnector && !destConnector.supported_write_modes?.includes(m))
       return `destination doesn't support ${m}`
-    return options ? writeModeDisabledReason(m, readStrategy, options.constraints) : null
+    return options ? writeModeDisabledReason(m, readStrategy, deleteStrategy, options.constraints) : null
   }
   const deleteReason = (d: string) => {
     if (destConnector && !destConnector.supported_delete_strategies?.includes(d))
       return `destination doesn't support ${d}`
-    return options ? deleteStrategyDisabledReason(d, readStrategy, options.constraints) : null
+    return options ? deleteStrategyDisabledReason(d, readStrategy, writeMode, options.constraints) : null
+  }
+
+  // Bidirectional constraint: picking a delete strategy must move the write mode, or both
+  // cards end up mutually disabled. Same reasoning as Wizard.pickDeleteStrategy.
+  const pickDeleteStrategy = (d: string) => {
+    setDeleteStrategy(d)
+    const forced = options?.constraints.delete_strategy_requires_write_mode?.[d]
+    if (forced && !forced.includes(writeMode)) setWriteMode(forced[0])
   }
 
   const togglePk = (col: string) =>
@@ -166,7 +174,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             deleteReason={deleteReason}
             onRead={setReadStrategy}
             onWrite={setWriteMode}
-            onDelete={setDeleteStrategy}
+            onDelete={pickDeleteStrategy}
             onCursor={setCursorColumn}
             onTogglePk={togglePk}
           />
