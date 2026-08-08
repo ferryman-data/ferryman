@@ -165,11 +165,13 @@ def test_hard_delete_removes_absent_keys(pg_config):
     assert {r[0] for r in _rows(pg_config, "SELECT id FROM users")} == {1}
 
 
-def test_soft_delete_not_implemented(pg_config):
+def test_soft_delete_not_implemented_for_cdc(pg_config):
+    # Snapshot SOFT_DELETE is implemented; the CDC path is not, and validate_capabilities
+    # rejects SOFT_DELETE + CDC so this raise is a guard rather than a reachable path.
     dest = _prepared_dest(pg_config, [_rec(1, "Alice", "k1", "h1")])
     try:
         with pytest.raises(NotImplementedError):
-            dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+            dest.apply_changes(STAGING, "users", PK, DeleteStrategy.SOFT_DELETE)
     finally:
         dest.close()
 
@@ -823,3 +825,97 @@ def test_staging_table_has_no_deleted_at(pg_config):
     finally:
         dest.close()
     assert "_deleted_at" not in _cols(pg_config, STAGING)
+
+
+def _soft(dest, records):
+    dest.write_staging(STAGING, iter(records))
+    return dest.merge_to_final(
+        STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE
+    )
+
+
+def _deleted_map(pg_config):
+    return dict(_rows(pg_config, "SELECT id, _deleted_at FROM users ORDER BY id"))
+
+
+def test_soft_delete_marks_rows_absent_from_staging(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "a"), _rec(2, "b")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+        _exec(pg_config, f"TRUNCATE {STAGING}")
+        _soft(dest, [_rec(1, "a")])
+    finally:
+        dest.close()
+
+    marks = _deleted_map(pg_config)
+    assert marks[1] is None
+    assert marks[2] is not None
+
+
+def test_soft_delete_keeps_the_row(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "a"), _rec(2, "b")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+        _exec(pg_config, f"TRUNCATE {STAGING}")
+        _soft(dest, [_rec(1, "a")])
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT count(*) FROM users")[0][0] == 2
+
+
+def test_soft_delete_is_idempotent(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "a"), _rec(2, "b")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+        _exec(pg_config, f"TRUNCATE {STAGING}")
+        _soft(dest, [_rec(1, "a")])
+        first = _deleted_map(pg_config)[2]
+        _exec(pg_config, f"TRUNCATE {STAGING}")
+        _soft(dest, [_rec(1, "a")])
+        second = _deleted_map(pg_config)[2]
+    finally:
+        dest.close()
+    assert first == second
+
+
+def test_soft_delete_clears_the_marker_when_a_row_returns(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "a"), _rec(2, "b")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+        _exec(pg_config, f"TRUNCATE {STAGING}")
+        _soft(dest, [_rec(1, "a")])
+        assert _deleted_map(pg_config)[2] is not None
+        _exec(pg_config, f"TRUNCATE {STAGING}")
+        _soft(dest, [_rec(1, "a"), _rec(2, "b-again")])
+    finally:
+        dest.close()
+
+    assert _deleted_map(pg_config)[2] is None
+    assert _rows(pg_config, "SELECT name FROM users WHERE id = 2")[0][0] == "b-again"
+
+
+def test_ignore_does_not_touch_existing_markers(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "a"), _rec(2, "b")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+        _exec(pg_config, f"TRUNCATE {STAGING}")
+        _soft(dest, [_rec(1, "a")])
+        marked = _deleted_map(pg_config)[2]
+        _exec(pg_config, f"TRUNCATE {STAGING}")
+        dest.write_staging(STAGING, iter([_rec(2, "b")]))
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _deleted_map(pg_config)[2] == marked
+
+
+def test_hard_delete_still_removes_rows(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "a"), _rec(2, "b")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.HARD_DELETE)
+        _exec(pg_config, f"TRUNCATE {STAGING}")
+        dest.write_staging(STAGING, iter([_rec(1, "a")]))
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.HARD_DELETE)
+    finally:
+        dest.close()
+    assert [r[0] for r in _rows(pg_config, "SELECT id FROM users")] == [1]
