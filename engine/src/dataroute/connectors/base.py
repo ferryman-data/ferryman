@@ -103,5 +103,13 @@ class BaseDestination(ABC):
     @abstractmethod
     def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int: ...
 
+    # Optional, and deliberately not abstract: an unimplemented destructive operation must
+    # refuse rather than silently succeed.
+    def drop_final_table(self, stream: str) -> None:
+        raise NotImplementedError
+
+    def drop_staging_table(self, staging_table: str) -> None:
+        raise NotImplementedError
+
     @abstractmethod
     def close(self) -> None: ...

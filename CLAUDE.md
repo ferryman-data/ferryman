@@ -249,8 +249,13 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
     (no TS param-properties).
   - **Whole-stack:** `docker compose up --build` (repo root) → db/migrate/api/worker/
     scheduler/web. SPA at **http://localhost:5180**, sign in `admin@dataroute.dev` /
-    `password123`; the migrate one-shot seeds that user + a demo `src.demo_customers` table
-    (point connections at host `db`, schema `src`/`dst`). Dev secrets only.
+    `password123`, or `member@dataroute.dev` / `member123` to exercise the role gate by
+    hand. The migrate one-shot seeds both users into **one tenant** + a demo
+    `src.demo_customers` table (point connections at host `db`, schema `src`/`dst`). Dev
+    secrets only. `scripts/seed.py` passes `role` **explicitly** — the `User` model
+    defaults to `MEMBER`, so omitting it seeded an "admin" with no admin rights, and since
+    `/users` requires an admin a fresh DB then had nobody who could promote anyone
+    (`tests/api/test_seed.py` is the regression).
   - (`Dockerfile.api` exists — serves `:8000`, verified on arm64. Connection edit PATCH and a
     SPA static-serving/deploy story are still deferred.)
 

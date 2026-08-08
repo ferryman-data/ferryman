@@ -11,6 +11,7 @@ import BehaviorStep from '../wizard/BehaviorStep'
 import ScheduleFields from './ScheduleFields'
 import { buildScheduleConfig } from '../lib/schedule'
 import { useToast } from '../toast/ToastContext'
+import { loadFailed } from '../lib/errors'
 
 interface Props {
   pipeline: Pipeline
@@ -49,9 +50,15 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    void api.catalogOptions().then(setOptions).catch(() => undefined)
-    void api.catalogConnectors().then(setConnectors).catch(() => undefined)
-    void api.listConnections().then(setConnections).catch(() => undefined)
+    void api.catalogOptions().then(setOptions).catch((e) => setError(loadFailed('options', e)))
+    void api
+      .catalogConnectors()
+      .then(setConnectors)
+      .catch((e) => setError(loadFailed('the connector catalog', e)))
+    void api
+      .listConnections()
+      .then(setConnections)
+      .catch((e) => setError(loadFailed('connections', e)))
   }, [])
 
   // The route is locked, so the schema is fetched once for the PK picker and cursor list.
@@ -59,7 +66,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     void api
       .streamSchema(pipeline.source_connection_id, pipeline.stream)
       .then((s) => setColumns(s.columns))
-      .catch(() => undefined)
+      .catch((e) => setError(loadFailed('the source schema', e)))
   }, [pipeline.source_connection_id, pipeline.stream])
 
   const sourceConn = connections.find((c) => c.id === pipeline.source_connection_id)

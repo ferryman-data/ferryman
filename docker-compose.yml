@@ -1,6 +1,7 @@
 # Local/dev stack to view & validate the UX. NOT production config — the secret key and
 # passwords below are dev-only. Open the SPA at http://localhost:5180 and sign in with
-# admin@dataroute.dev / password123. A source/destination connection can point at host
+# admin@dataroute.dev / password123, or member@dataroute.dev / member123 to see what a
+# non-admin sees. A source/destination connection can point at host
 # "db" port 5432 (db/user/password: dataroute/postgres/pg) using a schema you create.
 x-engine-env: &engine-env
   DATAROUTE_DB_URL: postgresql://postgres:pg@db:5432/dataroute
@@ -31,6 +32,8 @@ services:
       <<: *engine-env
       DATAROUTE_SEED_EMAIL: admin@dataroute.dev
       DATAROUTE_SEED_PASSWORD: password123
+      DATAROUTE_SEED_MEMBER_EMAIL: member@dataroute.dev
+      DATAROUTE_SEED_MEMBER_PASSWORD: member123
     depends_on:
       db:
         condition: service_healthy

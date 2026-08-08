@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Connection } from '../api/client'
 import { useToast } from '../toast/ToastContext'
+import { loadFailed } from '../lib/errors'
+import ConfirmDialog from '../components/ConfirmDialog'
 
 // Postgres stores the host as `host`, Azure SQL as `server`.
 const serverOf = (config: Record<string, unknown>) =>
@@ -36,6 +38,7 @@ export default function Connections() {
   // Only in-flight ids — the pass/fail outcome is reported as a toast.
   const [testing, setTesting] = useState<Set<string>>(new Set())
   const [error, setError] = useState<string | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<Connection | null>(null)
   const toast = useToast()
 
   const setTestingFor = (id: string, on: boolean) =>
@@ -47,7 +50,7 @@ export default function Connections() {
     })
 
   const load = () => {
-    api.listConnections().then(setConnections).catch((e) => setError(String(e)))
+    api.listConnections().then(setConnections).catch((e) => setError(loadFailed('connections', e)))
   }
   useEffect(load, [])
 
@@ -64,10 +67,15 @@ export default function Connections() {
     }
   }
 
-  const remove = async (id: string, name: string) => {
-    if (!window.confirm(`Delete connection "${name}"? This cannot be undone.`)) return
-    await api.deleteConnection(id)
-    load()
+  const remove = async (c: Connection) => {
+    try {
+      await api.deleteConnection(c.id)
+      toast.success(`${c.name}: deleted`)
+      setPendingDelete(null)
+      load()
+    } catch (e) {
+      toast.error(`${c.name}: ${e instanceof Error ? e.message : 'Delete failed'}`)
+    }
   }
 
   return (
@@ -128,7 +136,7 @@ export default function Connections() {
                       className="btn-icon danger"
                       aria-label={`Delete ${c.name}`}
                       title="Delete connection"
-                      onClick={() => void remove(c.id, c.name)}
+                      onClick={() => setPendingDelete(c)}
                     >
                       <DeleteIcon />
                     </button>
@@ -147,6 +155,20 @@ export default function Connections() {
           )}
         </tbody>
       </table>
+
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Delete connection"
+          body={
+            <>
+              <strong>{pendingDelete.name}</strong> will be removed. Pipelines using it will stop
+              working.
+            </>
+          }
+          onConfirm={() => void remove(pendingDelete)}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
     </div>
   )
 }

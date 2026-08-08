@@ -2,6 +2,7 @@ import uuid
 from types import SimpleNamespace
 
 from fastapi import HTTPException
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -10,6 +11,7 @@ from dataroute.connectors.validation import validate_capabilities
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
+from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.enums import (
     ACTIVE_RUN_STATUSES,
@@ -20,6 +22,8 @@ from dataroute.enums import (
     WriteMode,
 )
 from dataroute.errors import PipelineConfigError
+from dataroute.secrets import DbSecretResolver, resolve_config
+from dataroute.worker.executor import staging_table_name
 
 
 def _config_row(session, model, tenant_id, cid, label):
@@ -253,9 +257,130 @@ def set_status(session, tenant_id, pipeline_id, status: PipelineStatus) -> dict:
     return _serialize(row)
 
 
-def delete_pipeline(session, tenant_id, pipeline_id) -> None:
+def _connected_destination(session, fernet, dest_row):
+    resolved = resolve_config(dest_row.config, DbSecretResolver(session, fernet))
+    dest = get_registry().get_destination(dest_row.connector)
+    dest.connect(resolved)
+    return dest
+
+
+def _connected_source_for_slots(session, fernet, src_row):
+    resolved = resolve_config(src_row.config, DbSecretResolver(session, fernet))
+    src = get_registry().get_source(src_row.connector)
+    src.connect(resolved)
+    return src
+
+
+def _assert_no_active_run(session, pipeline_id) -> None:
+    active = session.scalars(
+        select(PipelineRun.id)
+        .where(PipelineRun.pipeline_id == pipeline_id)
+        .where(PipelineRun.status.in_(ACTIVE_RUN_STATUSES))
+        .limit(1)
+    ).first()
+    if active is not None:
+        raise HTTPException(status_code=409, detail="Pipeline has a run in progress")
+
+
+def _assert_table_not_shared(session, row) -> None:
+    # Tenant-scoped by necessity: another tenant's connection could point at the same
+    # physical table and would be invisible here. The typed confirmation guards that.
+    others = session.scalars(
+        select(Pipeline.name)
+        .where(Pipeline.tenant_id == row.tenant_id)
+        .where(Pipeline.destination_config_id == row.destination_config_id)
+        .where(Pipeline.stream == row.stream)
+        .where(Pipeline.id != row.id)
+    ).all()
+    if others:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Destination table {row.stream} is also used by: {', '.join(others)}. "
+                "Delete or repoint them before dropping the table."
+            ),
+        )
+
+
+def _cleanup_slots(session, fernet, row) -> list[str]:
+    # Runs after the row is deleted, so the surviving CDC pipelines are exactly the slots
+    # worth keeping and this pipeline's own slot is reclaimed.
+    src = None
+    try:
+        src_row = session.get(SourceConfig, row.source_config_id)
+        src = _connected_source_for_slots(session, fernet, src_row)
+        hexes = [
+            p.id.hex
+            for p in session.scalars(
+                select(Pipeline)
+                .where(Pipeline.tenant_id == row.tenant_id)
+                .where(Pipeline.read_strategy == ReadStrategy.CDC)
+            ).all()
+        ]
+        src.cleanup_stale_slots(hexes)
+        return []
+    except Exception as exc:
+        return [f"Replication slot for {row.name} could not be dropped: {exc}"]
+    finally:
+        if src is not None:
+            src.close()
+
+
+def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_table=False):
     row = session.get(Pipeline, pipeline_id)
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
+
+    _assert_no_active_run(session, row.id)
+    if drop_destination_table:
+        _assert_table_not_shared(session, row)
+
+    dest_row = session.get(DestinationConfig, row.destination_config_id)
+    stream, staging = row.stream, staging_table_name(row.id)
+    is_cdc = row.read_strategy == ReadStrategy.CDC
+    dest = None
+    warnings: list[str] = []
+    try:
+        dest = _connected_destination(session, fernet, dest_row)
+        if drop_destination_table:
+            # Fatal: the pipeline is the only record of which table needed cleanup, so it
+            # must survive a failed drop.
+            dest.drop_final_table(stream)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if drop_destination_table:
+            if dest is not None:
+                dest.close()
+            raise HTTPException(
+                status_code=502, detail=f"Could not drop destination table {stream}: {exc}"
+            )
+        warnings.append(f"Could not reach the destination to clean up {staging}: {exc}")
+
+    _delete_rows(session, row)
+
+    if dest is not None:
+        try:
+            dest.drop_staging_table(staging)
+        except Exception as exc:
+            warnings.append(f"Staging table {staging} could not be dropped: {exc}")
+        finally:
+            dest.close()
+
+    if is_cdc:
+        warnings.extend(_cleanup_slots(session, fernet, row))
+    return warnings
+
+
+# Children are removed explicitly rather than by ON DELETE CASCADE: SQLite does not enforce
+# foreign keys without PRAGMA foreign_keys=ON, so a DB-level cascade would go unexercised by
+# the control-plane tests.
+def _delete_rows(session, row) -> None:
+    run_ids = session.scalars(
+        select(PipelineRun.id).where(PipelineRun.pipeline_id == row.id)
+    ).all()
+    if run_ids:
+        session.execute(sa_delete(RunClaim).where(RunClaim.run_id.in_(run_ids)))
+    session.execute(sa_delete(PipelineRun).where(PipelineRun.pipeline_id == row.id))
     session.delete(row)
     session.commit()

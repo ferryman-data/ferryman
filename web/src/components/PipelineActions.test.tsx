@@ -107,3 +107,47 @@ describe('PipelineActions — disable', () => {
     expect(enable).toHaveBeenCalledWith('p1')
   })
 })
+
+describe('PipelineActions — delete', () => {
+  it('opens the modal and deletes without dropping the table', async () => {
+    const del = vi.spyOn(api, 'deletePipeline').mockResolvedValue(undefined)
+    const onDeleted = vi.fn()
+    render(
+      withToasts(
+        <PipelineActions pipeline={pipeline()} onChanged={() => {}} onDeleted={onDeleted} />,
+      ),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete pipeline' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(del).toHaveBeenCalledWith('p1', false))
+    await waitFor(() => expect(onDeleted).toHaveBeenCalled())
+  })
+
+  it('passes the toggle through and requires the typed name', async () => {
+    const del = vi.spyOn(api, 'deletePipeline').mockResolvedValue(undefined)
+    render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={() => {}} />))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete pipeline' }))
+    fireEvent.click(screen.getByRole('switch', { name: /destination table/i }))
+
+    const confirm = screen.getByRole('button', { name: 'Delete' })
+    expect(confirm).toBeDisabled()
+    fireEvent.change(screen.getByLabelText(/type/i), { target: { value: 'Demo' } })
+    fireEvent.click(confirm)
+
+    await waitFor(() => expect(del).toHaveBeenCalledWith('p1', true))
+  })
+
+  it('shows a server 409 inside the modal', async () => {
+    vi.spyOn(api, 'deletePipeline').mockRejectedValue(new Error('run in progress'))
+    render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={() => {}} />))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete pipeline' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+
+    expect(await screen.findByText('run in progress')).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+})

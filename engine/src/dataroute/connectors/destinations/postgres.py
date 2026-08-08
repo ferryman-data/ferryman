@@ -638,6 +638,18 @@ class PostgresDestination(BaseDestination):
         self._conn.commit()
         return dropped
 
+    def drop_final_table(self, stream: str) -> None:
+        schema, table = self._split_stream(stream)
+        self._drop(sql.Identifier(schema, table))
+
+    def drop_staging_table(self, staging_table: str) -> None:
+        self._drop(self._staging_ident(staging_table))
+
+    def _drop(self, ident) -> None:
+        with self._conn.cursor() as cur:
+            cur.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(ident))
+        self._conn.commit()
+
     def close(self) -> None:
         if self._conn is not None:
             self._conn.close()

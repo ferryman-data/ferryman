@@ -164,7 +164,8 @@ select:focus-visible {
 .btn,
 .form .actions button[type='submit'],
 .wizard .actions button:not(.link),
-.login-card button {
+.login-card button,
+.modal-actions button {
   padding: 9px 16px;
   background: var(--accent);
   color: var(--accent-contrast);
@@ -184,6 +185,33 @@ select:focus-visible {
 .wizard .actions button:not(.link):hover,
 .login-card button:hover {
   background: var(--accent-2);
+}
+/* Same treatment as the accent CTA — solid fill, contrast text — only the hue differs,
+   so a destructive confirm still reads as this app's primary button. */
+.modal-actions .btn-danger {
+  background: var(--danger);
+  color: var(--accent-contrast);
+}
+.modal-actions .btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 82%, var(--text));
+}
+.modal-actions .btn-danger:focus-visible {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--danger) 55%, transparent);
+}
+/* Ghost keeps its own colours but must match the confirm button's size beside it. */
+.modal-actions .btn-ghost {
+  padding: 9px 16px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  font-size: inherit;
+  font-weight: 600;
+}
+.modal-actions .btn-ghost:hover {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
 }
 button:disabled {
   opacity: 0.45;
@@ -233,48 +261,95 @@ input::placeholder {
   justify-content: center;
   position: relative;
   overflow: hidden;
+  /* Contains the zones' blending, so it can never reach the page behind this view.
+     The background here is load-bearing, not decoration: isolation creates a blend
+     group, and a group with no opaque base has a *transparent* backdrop, which makes
+     `mix-blend-mode: color` a no-op that paints the zones as raw bright orbs. The page
+     black lives on <html>, outside the group, so the group needs its own. */
+  isolation: isolate;
+  background: var(--bg);
 }
+/* One shared lattice, drawn once and never filtered, so the honeycomb keeps a single
+   tiling origin — separately positioned hex layers would each start their tiling from
+   their own corner and the grid would visibly jump at every seam.
+
+   This is deliberately the *only* lit thing behind the zones. `color` blend colours
+   whatever luminance it finds, so an ambient glow layer here would be colourised into a
+   broad wash that drowns out the strokes; with the lattice alone, the honeycomb lines
+   themselves carry the colour. Opacity carries the whole effect now that nothing else
+   lights the backdrop. */
 .login::before {
   content: '';
   position: absolute;
   inset: 0;
+  z-index: 1;
   background-image: var(--hex-pattern-accent);
   background-size: 34px 60px;
-  opacity: 0.3;
+  opacity: 0.5;
   -webkit-mask-image: radial-gradient(720px 600px at 50% 50%, #000 38%, transparent 78%);
   mask-image: radial-gradient(720px 600px at 50% 50%, #000 38%, transparent 78%);
   pointer-events: none;
-  /* Login only: a slow spectrum drift. Cheap here because the page is on screen for
-     seconds, unlike the dashboard. Disabled by the reduced-motion rule above. */
-  animation: hex-cycle 60s linear infinite;
 }
-/* The glow behind the grid cycles with it, so colour stays coherent. */
-.login::after {
-  content: '';
+/* The blend lives on the group, not on each zone, and that placement is the whole trick.
+   `color` blend takes the backdrop's luminance and the source's hue, so the near-black
+   background stays black while the lit hex strokes take the zones' colours. Applied
+   per-zone, an overlap is two sequential blends and the topmost zone simply wins, so
+   zones never mix and widening them to close the gaps just floods everything with one
+   hue. Here `isolation` lets the zones composite normally against each other first —
+   ordinary alpha compositing, which does interpolate — and the combined field then
+   colours the lattice in a single pass. Overlaps read as gradients between hues. */
+.hex-zones {
   position: absolute;
   inset: 0;
+  z-index: 2;
   pointer-events: none;
-  background: radial-gradient(
-    62% 72% at 50% 50%,
-    color-mix(in srgb, var(--accent) 12%, transparent),
-    transparent 70%
-  );
-  animation: hex-cycle 60s linear infinite;
+  isolation: isolate;
+  mix-blend-mode: color;
 }
+/* Radii deliberately exceed the spacing between centres: where neighbouring zones both
+   fall to zero alpha, the untinted lattice shows through as a green seam. */
+.hex-zone {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: var(--s);
+  height: var(--s);
+  margin-left: calc(var(--s) / -2);
+  margin-top: calc(var(--s) / -2);
+  background: radial-gradient(
+    circle at 50% 50%,
+    var(--accent) 0%,
+    color-mix(in srgb, var(--accent) 65%, transparent) 42%,
+    transparent 80%
+  );
+  animation: hex-cycle var(--d) linear infinite alternate;
+  animation-delay: var(--o);
+}
+/* A restricted arc rather than the full wheel. Measured against the accent through the
+   spec's hue-rotate matrix, the wheel runs lime(0) → green → teal → blue(160) →
+   fuchsia(180-260) → orange(280) → yellow → back to lime. Fuchsia and red sit *between*
+   blue and orange, so no 360 sweep can reach both without crossing them. Ping-ponging
+   -65 → 160 instead covers orange → yellow → lime → green → teal → blue and never
+   enters the 180-270 band. `alternate` is what makes the return trip retrace the arc
+   rather than snapping back through the hues this range exists to avoid.
+
+   The endpoints are where they are because the next step out is a colour we don't want:
+   -70 starts reading rust and -80 is hue 16, effectively red; 165 tips into violet at
+   hue 251. -65 lands on a clean orange (hue 32) and 160 on blue (hue 230). */
 @keyframes hex-cycle {
   from {
-    filter: hue-rotate(0deg);
+    filter: hue-rotate(-65deg);
   }
   to {
-    filter: hue-rotate(360deg);
+    filter: hue-rotate(160deg);
   }
 }
 .login-card {
   position: relative;
-  /* Above both backdrop layers: .login::after is the last child of .login, so with
-     auto z-index the cycling glow would paint over the card and tint it. Keeping the
-     card opaque and on top is what turns the cycle into a halo around it. */
-  z-index: 1;
+  /* Above both backdrop layers, lattice (1) and colour zones (2). It must out-rank the
+     zones specifically: mix-blend-mode composites against whatever is painted below it,
+     so a card underneath would be tinted along with the hexagons. */
+  z-index: 3;
   display: flex;
   flex-direction: column;
   gap: 15px;
@@ -1609,4 +1684,85 @@ td.empty .empty-t {
   .page-head {
     flex-wrap: wrap;
   }
+}
+/* ---- Modal ---- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: blur(2px);
+}
+.modal {
+  width: min(460px, 100%);
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  /* The trigger lives inside td.actions-cell, so the dialog inherits the table's
+     text-align: right and its 0.84rem font. Reset both — the modal is not table content. */
+  text-align: left;
+  font-size: 1rem;
+}
+.modal:focus {
+  outline: none;
+}
+.modal-title {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+.modal-body {
+  margin-bottom: 14px;
+  font-size: 0.85rem;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.modal-typed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.modal-typed input {
+  width: 100%;
+}
+.modal-typed code {
+  background: var(--code-bg);
+  border-radius: var(--r);
+  padding: 1px 5px;
+  font-family: var(--font-mono);
+}
+.modal-error {
+  margin-top: 12px;
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+/* The .toggle-field rule is scoped to .form; the modal reuses the control. */
+.modal label.toggle-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.warn-line {
+  margin: 10px 0 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--warn);
 }

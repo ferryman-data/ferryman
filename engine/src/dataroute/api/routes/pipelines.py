@@ -1,9 +1,10 @@
 import uuid
 
 from fastapi import APIRouter, Depends, Response
+from fastapi.responses import JSONResponse
 
 from dataroute.api import pipelines as svc
-from dataroute.api.deps import current_user, get_session
+from dataroute.api.deps import current_user, get_fernet, get_session
 from dataroute.api.schemas import (
     PipelineCreate,
     PipelineOut,
@@ -67,7 +68,17 @@ def enable_pipeline(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depen
     return svc.set_status(db, user.tenant_id, pipeline_id, PipelineStatus.ACTIVE)
 
 
-@router.delete("/pipelines/{pipeline_id}", status_code=204)
-def delete_pipeline(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
-    svc.delete_pipeline(db, user.tenant_id, pipeline_id)
+@router.delete("/pipelines/{pipeline_id}")
+def delete_pipeline(
+    pipeline_id: uuid.UUID,
+    drop_destination_table: bool = False,
+    user=Depends(current_user),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    warnings = svc.delete_pipeline(
+        db, fernet, user.tenant_id, pipeline_id, drop_destination_table
+    )
+    if warnings:
+        return JSONResponse({"warnings": warnings}, status_code=200)
     return Response(status_code=204)

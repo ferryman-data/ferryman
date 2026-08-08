@@ -4,6 +4,7 @@ import { api, type Pipeline } from '../api/client'
 import { pipelineStatusClass, statusLabel } from '../lib/runs'
 import PipelineActions from '../components/PipelineActions'
 import Wizard from '../wizard/Wizard'
+import { loadFailed } from '../lib/errors'
 
 export default function Pipelines() {
   const navigate = useNavigate()
@@ -12,7 +13,7 @@ export default function Pipelines() {
   const [error, setError] = useState<string | null>(null)
 
   const load = () => {
-    api.listPipelines().then(setPipelines).catch((e) => setError(String(e)))
+    api.listPipelines().then(setPipelines).catch((e) => setError(loadFailed('pipelines', e)))
   }
   useEffect(load, [])
 
