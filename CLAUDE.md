@@ -254,15 +254,17 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
   strategy gated by source connector, write/delete gated by destination + live matrix,
   disable-with-reason, auto-correct; `/pipelines/validate` at review) · 3d run monitoring ✅
   (`components/RunsTable` triage pills + expandable errors, `lib/runs.ts` tested helpers;
-  Overview tiles + recent, global Runs, `/pipelines/:id` detail). build + 13 vitest tests green.
+  Overview tiles + recent, global Runs, `/pipelines/:id` detail). Build green; vitest count
+  grows with the suite — check `cd web && npm test` rather than trusting a number here.
   - **API↔DB integration: VERIFIED.** The full SPA request flow (login → catalog → create
     connections → test → streams → schema → validate → create pipeline → list) was run via
     HTTP against the live `dataroute-api` container + real Postgres: secrets encrypt at rest
     (`kv:` ref, Fernet token in `secrets`), `test`/`streams`/`schema` resolve+connect to real
     PG, the matrix is enforced server-side. Found+fixed a real bug (model FK registration).
-    **Still unverified: the browser UI itself** (React rendering, Vite proxy, cookie behavior
-    in a browser) — needs a manual/headless-browser pass. Also deferred: SPA static-serving/
-    deploy, connection edit (PATCH), `uv run` CMD hardening.
+    **Browser UI: VERIFIED** (2026-08) — rendering, the Vite `/api` proxy and cookie
+    behaviour were exercised in a real browser across login, the wizard, run monitoring and
+    the pipeline actions. Connection edit (PATCH) shipped with `pages/ConnectionEdit.tsx`.
+    Still deferred: SPA static-serving/deploy and `uv run` CMD hardening.
   - **Dev:** `cd web && npm run dev` (Vite :5173 **proxies `/api` only** → `:8000`, stripping
     the prefix, so cookies are same-origin, no CORS; target overridable via
     `VITE_API_TARGET`). **All SPA API calls go under `/api`** (single prefix applied in
@@ -281,8 +283,8 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
     defaults to `MEMBER`, so omitting it seeded an "admin" with no admin rights, and since
     `/users` requires an admin a fresh DB then had nobody who could promote anyone
     (`tests/api/test_seed.py` is the regression).
-  - (`Dockerfile.api` exists — serves `:8000`, verified on arm64. Connection edit PATCH and a
-    SPA static-serving/deploy story are still deferred.)
+  - (`Dockerfile.api` exists — serves `:8000`, verified on arm64. A SPA static-serving/deploy
+    story is still deferred.)
 
 **API conventions:**
 - Package `dataroute.api`: `app.py` `create_app(engine=None, session_secret=None)` (pass an

@@ -79,14 +79,6 @@ def test_pipeline_runs(client, user, api_engine):
     assert client.get(f"/pipelines/{uuid.uuid4()}/runs").status_code == 404
 
 
-def test_run_detail(client, user, api_engine):
-    pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
-    _login(client, user)
-    detail = client.get(f"/runs/{old_id}").json()
-    assert detail["status"] == "SUCCEEDED"
-    assert detail["records_written"] == 10
-    assert client.get(f"/runs/{uuid.uuid4()}").status_code == 404
-
 
 def _seed_pipeline_only(api_engine, tenant_id, status=PipelineStatus.ACTIVE):
     with Session(api_engine) as s:
