@@ -219,8 +219,16 @@ guardrails + ⓘ tooltips, but **admin/technical density** (sidebar nav, dense t
 dumbed-down. Sidebar IA: **Overview · Pipelines · Connections · Runs**. 3-step authoring
 wizard (Route → Behavior → Schedule & review; superseded the original 6-step design per
 `docs/superpowers/specs/2026-07-18-web-form-layouts-design.md`) with the strategy/mode
-matrix **constraining options within steps**; invalid
-options are **disabled-with-reason** (not hidden). Auth = **app login + tenant isolation** plus
+matrix **constraining options within steps**; invalid options are **hidden, not
+disabled-with-reason** (reversed 2026-08-08 — the earlier disable-with-reason design traded
+a cleaner form for discoverability, and the cleaner form won). The Behavior step's three
+sections **narrow downward only**: the source gates read strategy, read strategy gates write
+mode, and read strategy + write mode gate delete handling. Write mode is deliberately *not*
+narrowed by delete strategy even though the server enforces that relation — two-way hiding
+would let the pair conceal each other's options, stranding a user who picked `SOFT_DELETE`
+with no route back to `APPEND`. The delete strategy auto-corrects instead, which is what the
+auto-correct effect in `Wizard.tsx` and `PipelineEditForm.tsx` is for; both need `writeMode`
+in their dependency lists for that reason. Auth = **app login + tenant isolation** plus
 **fixed roles** (`UserRole.ADMIN` / `MEMBER`, migration `0006`): `deps.require_admin`
 gates the tenant-scoped `/users` CRUD and the SPA's `/admin/users` page, and the sidebar's
 Admin entry renders only for admins (`navItemsFor`) — that gate is cosmetic, the API is

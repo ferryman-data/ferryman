@@ -81,14 +81,13 @@ describe('PipelineEditForm', () => {
     expect(screen.queryByDisplayValue('orders')).toBeNull()
   })
 
-  it('disables a write mode the read strategy forbids, with the reason', async () => {
+  it('hides a write mode the read strategy forbids', async () => {
     stubCatalog()
     renderForm(pipeline())
-    await waitFor(() => expect(screen.getByText('REPLACE')).toBeTruthy())
-    const replace = screen.getByText('REPLACE').closest('label') as HTMLElement
-    expect(replace.className).toContain('option-card')
-    expect(replace.querySelector('input')?.disabled).toBe(true)
-    expect(replace.textContent).toContain('requires read strategy FULL_LOAD')
+    // The fixture is INCREMENTAL and REPLACE requires FULL_LOAD, so it is not offered at
+    // all — the form shows only what is available rather than disabling with a reason.
+    await waitFor(() => expect(screen.getByText('MERGE')).toBeTruthy())
+    expect(screen.queryByText('REPLACE')).toBeNull()
   })
 
   it('warns only once the primary key actually changes', async () => {

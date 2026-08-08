@@ -29,32 +29,58 @@ function OptionCard({
   opt,
   selected,
   onPick,
-  reason,
   group,
 }: {
   opt: EnumOpt
   selected: string
   onPick: (v: string) => void
-  reason: (v: string) => string | null
   group: string
 }) {
-  const why = reason(opt.value)
-  const cls = why ? 'option-card disabled' : selected === opt.value ? 'option-card on' : 'option-card'
   return (
-    <label className={cls}>
+    <label className={selected === opt.value ? 'option-card on' : 'option-card'}>
       <input
         type="radio"
         name={group}
         checked={selected === opt.value}
-        disabled={Boolean(why)}
         onChange={() => onPick(opt.value)}
       />
       <span>
         <span className="t mono">{opt.value}</span>
         <span className="d">{opt.description}</span>
-        {why && <span className="why">{why}</span>}
       </span>
     </label>
+  )
+}
+
+// Only valid options are offered. The reason functions narrow in the order the sections
+// appear — source gates read strategy, read strategy gates write mode, and both gate delete
+// handling — so a choice never removes an option above it, only below.
+function OptionGroup({
+  label,
+  group,
+  opts,
+  selected,
+  reason,
+  onPick,
+}: {
+  label: string
+  group: string
+  opts: EnumOpt[]
+  selected: string
+  reason: (v: string) => string | null
+  onPick: (v: string) => void
+}) {
+  const available = opts.filter((o) => reason(o.value) === null)
+  return (
+    <>
+      <div className="label">{label}</div>
+      {available.map((o) => (
+        <OptionCard key={o.value} opt={o} group={group} selected={selected} onPick={onPick} />
+      ))}
+      {available.length === 0 && (
+        <p className="muted small">No option here works with the choices above.</p>
+      )}
+    </>
   )
 }
 
@@ -62,17 +88,14 @@ export default function BehaviorStep(p: Props) {
   return (
     <div className="behavior-cols">
       <div>
-        <div className="label">Read strategy</div>
-        {p.options.read_strategies.map((o) => (
-          <OptionCard
-            key={o.value}
-            opt={o}
-            group="read"
-            selected={p.readStrategy}
-            onPick={p.onRead}
-            reason={p.readReason}
-          />
-        ))}
+        <OptionGroup
+          label="Read strategy"
+          group="read"
+          opts={p.options.read_strategies}
+          selected={p.readStrategy}
+          reason={p.readReason}
+          onPick={p.onRead}
+        />
         {p.readStrategy === 'INCREMENTAL' && (
           <label>
             Cursor column
@@ -84,28 +107,22 @@ export default function BehaviorStep(p: Props) {
             />
           </label>
         )}
-        <div className="label">Write mode</div>
-        {p.options.write_modes.map((o) => (
-          <OptionCard
-            key={o.value}
-            opt={o}
-            group="write"
-            selected={p.writeMode}
-            onPick={p.onWrite}
-            reason={p.writeReason}
-          />
-        ))}
-        <div className="label">Delete handling</div>
-        {p.options.delete_strategies.map((o) => (
-          <OptionCard
-            key={o.value}
-            opt={o}
-            group="delete"
-            selected={p.deleteStrategy}
-            onPick={p.onDelete}
-            reason={p.deleteReason}
-          />
-        ))}
+        <OptionGroup
+          label="Write mode"
+          group="write"
+          opts={p.options.write_modes}
+          selected={p.writeMode}
+          reason={p.writeReason}
+          onPick={p.onWrite}
+        />
+        <OptionGroup
+          label="Delete handling"
+          group="delete"
+          opts={p.options.delete_strategies}
+          selected={p.deleteStrategy}
+          reason={p.deleteReason}
+          onPick={p.onDelete}
+        />
       </div>
       <div className="behavior-right">
         <div className="label">Primary key — the dedup key</div>
