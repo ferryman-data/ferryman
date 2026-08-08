@@ -203,8 +203,12 @@ git config core.hooksPath .githooks
 ```
 
 It is a guardrail, not protection: `--no-verify` bypasses it, a clone that skips the config
-above is unprotected, and it cannot see anything done through the GitHub web UI. Replace it
-with a real ruleset if the repo ever goes public or onto a paid plan.
+above is unprotected, and it cannot see anything done through the GitHub web UI.
+
+The real ruleset is already written — `.github/rulesets/master.json`, with the reasoning in
+that directory's README. It cannot be applied on the current plan (GitHub gates both classic
+protection and rulesets behind Pro for private repos, returning 403), so apply it if the repo
+ever goes public or onto a paid plan and treat the hook as belt-and-braces from then on.
 
 ---
 
