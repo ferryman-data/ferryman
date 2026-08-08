@@ -21,6 +21,11 @@ _STAGING_PREFIX = "_dr_staging_"
 # NOT use the _dr_ prefix — which is why a source column of this name is rejected.
 _CURATED_TS = "_extracted_at"
 
+# Curated soft-delete marker. NULL means the row is live; a timestamp is when DataRoute
+# observed it missing from a snapshot. Like _extracted_at it is exposed to downstream
+# consumers, so it is not _dr_-prefixed and a source column of this name is rejected.
+_CURATED_DELETED = "_deleted_at"
+
 _BUILTIN_BASE = {
     "smallint", "integer", "bigint", "numeric", "decimal", "real", "double precision",
     "boolean", "text", "character varying", "character", "bpchar", "date",
@@ -275,11 +280,12 @@ class PostgresDestination(BaseDestination):
         current_schema: SourceSchema,
         primary_key_columns: list[str],
     ) -> None:
-        if _CURATED_TS in current_schema.columns:
-            raise PipelineConfigError(
-                f"source has a column named {_CURATED_TS}, which collides with the curated "
-                f"extraction-timestamp column DataRoute writes to the final table"
-            )
+        for curated in (_CURATED_TS, _CURATED_DELETED):
+            if curated in current_schema.columns:
+                raise PipelineConfigError(
+                    f"source has a column named {curated}, which collides with a curated "
+                    f"column DataRoute writes to the final table"
+                )
         final_schema, final_table = self._split_stream(stream)
         final_ident = sql.Identifier(final_schema, final_table)
         # Staging stays fully nullable — CDC DELETE rows stage PK-only with the rest NULL.
@@ -307,6 +313,8 @@ class PostgresDestination(BaseDestination):
                     sql.SQL("{} timestamptz NOT NULL DEFAULT now()").format(
                         sql.Identifier(_CURATED_TS)
                     ),
+                    # Neither NOT NULL nor defaulted: NULL is what marks a row as live.
+                    sql.SQL("{} timestamptz").format(sql.Identifier(_CURATED_DELETED)),
                 ]
                 pk_clause = (
                     sql.SQL(", PRIMARY KEY ({})").format(pk_idents)
@@ -333,6 +341,12 @@ class PostgresDestination(BaseDestination):
             cur.execute(
                 sql.SQL("ALTER TABLE {} ADD COLUMN {} timestamptz").format(
                     final_ident, sql.Identifier(_CURATED_TS)
+                )
+            )
+        if _CURATED_DELETED not in existing:
+            cur.execute(
+                sql.SQL("ALTER TABLE {} ADD COLUMN {} timestamptz").format(
+                    final_ident, sql.Identifier(_CURATED_DELETED)
                 )
             )
 
