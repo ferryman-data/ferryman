@@ -1,0 +1,218 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import Wizard from './Wizard'
+import { api, type CatalogOptions, type Connection, type ConnectorCatalogEntry } from '../api/client'
+
+afterEach(() => vi.restoreAllMocks())
+
+const options: CatalogOptions = {
+  read_strategies: [
+    { value: 'FULL_LOAD', description: 'whole table' },
+    { value: 'INCREMENTAL', description: 'past a cursor' },
+    { value: 'CDC', description: 'change stream' },
+  ],
+  write_modes: [
+    { value: 'APPEND', description: 'insert only' },
+    { value: 'MERGE', description: 'upsert' },
+    { value: 'REPLACE', description: 'truncate and load' },
+  ],
+  delete_strategies: [
+    { value: 'HARD_DELETE', description: 'remove' },
+    { value: 'SOFT_DELETE', description: 'mark' },
+    { value: 'IGNORE', description: 'keep' },
+  ],
+  schedule_types: [{ value: 'MANUAL', description: 'on demand' }],
+  run_statuses: [{ value: 'SUCCEEDED', description: 'ok' }],
+  constraints: {
+    read_strategy_forces_write_mode: { CDC: 'MERGE' },
+    write_mode_requires_read_strategy: { REPLACE: ['FULL_LOAD'] },
+    delete_strategy_requires_read_strategy: {
+      HARD_DELETE: ['FULL_LOAD', 'CDC'],
+      SOFT_DELETE: ['FULL_LOAD'],
+    },
+    delete_strategy_requires_write_mode: { SOFT_DELETE: ['MERGE'] },
+    primary_key_required: true,
+  },
+}
+
+const connections: Connection[] = [
+  { id: 's1', name: 'pg-src', role: 'source', connector: 'postgres', config: {} },
+  { id: 's2', name: 'sql-src', role: 'source', connector: 'azuresql', config: {} },
+  { id: 'd1', name: 'pg-dst', role: 'destination', connector: 'postgres', config: {} },
+]
+
+const connectors: ConnectorCatalogEntry[] = [
+  {
+    name: 'postgres',
+    role: 'source',
+    config_schema: {},
+    supported_strategies: ['FULL_LOAD', 'INCREMENTAL', 'CDC'],
+  },
+  // Azure SQL has no CDC — the read strategy must not be offered for it at all.
+  { name: 'azuresql', role: 'source', config_schema: {}, supported_strategies: ['FULL_LOAD', 'INCREMENTAL'] },
+  {
+    name: 'postgres',
+    role: 'destination',
+    config_schema: {},
+    supported_write_modes: ['APPEND', 'MERGE', 'REPLACE'],
+    supported_delete_strategies: ['HARD_DELETE', 'SOFT_DELETE', 'IGNORE'],
+  },
+]
+
+beforeEach(() => {
+  vi.spyOn(api, 'listConnections').mockResolvedValue(connections)
+  vi.spyOn(api, 'catalogConnectors').mockResolvedValue(connectors)
+  vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
+  vi.spyOn(api, 'listStreams').mockResolvedValue({ streams: ['orders'] })
+  vi.spyOn(api, 'streamSchema').mockResolvedValue({
+    stream: 'orders',
+    columns: { id: 'integer', name: 'text' },
+    not_null: [],
+  })
+  vi.spyOn(api, 'validatePipeline').mockResolvedValue({ valid: true, errors: [] })
+})
+
+// The Select is a custom listbox portalled to <body>. Target each one via its own label —
+// matching triggers by their placeholder text is ambiguous, since source and destination
+// share one — and wait for the options to arrive, because the trigger mounts before the
+// data behind it has loaded.
+async function choose(labelText: string, optionText: string) {
+  let trigger: HTMLElement | undefined
+  await waitFor(() => {
+    const label = [...document.querySelectorAll('label')].find((l) =>
+      l.textContent?.startsWith(labelText),
+    )
+    trigger = label?.querySelector('button[role=combobox]') as HTMLElement | undefined
+    expect(trigger).toBeTruthy()
+  })
+  fireEvent.click(trigger as HTMLElement)
+
+  let opt: HTMLElement | undefined
+  await waitFor(() => {
+    opt = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
+      (o) => o.textContent === optionText,
+    )
+    expect(opt).toBeTruthy()
+  })
+  fireEvent.click(opt as HTMLElement)
+}
+
+function offered(group: string): string[] {
+  return [...document.querySelectorAll<HTMLInputElement>('.option-card input')]
+    .filter((i) => i.name === group)
+    .map((i) => i.closest('label')?.querySelector('.t')?.textContent ?? '')
+}
+
+function selected(group: string): string | undefined {
+  return [...document.querySelectorAll<HTMLInputElement>('.option-card input:checked')]
+    .filter((i) => i.name === group)
+    .map((i) => i.closest('label')?.querySelector('.t')?.textContent ?? '')[0]
+}
+
+function pick(group: string, value: string) {
+  const el = [...document.querySelectorAll<HTMLInputElement>('.option-card input')].find(
+    (i) => i.name === group && i.closest('label')?.querySelector('.t')?.textContent === value,
+  )
+  fireEvent.click(el as HTMLElement)
+}
+
+async function toBehaviorStep(sourceName = 'pg-src') {
+  render(<Wizard onDone={() => {}} onCancel={() => {}} />)
+  await screen.findByText('Route')
+  await choose('Source connection', `${sourceName} (${sourceName === 'pg-src' ? 'postgres' : 'azuresql'})`)
+  await choose('Table / stream', 'orders')
+  await choose('Destination connection', 'pg-dst (postgres)')
+  fireEvent.click(screen.getByText('Next'))
+  await screen.findByText('Behavior')
+}
+
+describe('Wizard behavior step — only available options are offered', () => {
+  it('hides a read strategy the source does not support', async () => {
+    await toBehaviorStep('sql-src')
+    await waitFor(() => expect(offered('read')).toEqual(['FULL_LOAD', 'INCREMENTAL']))
+    expect(offered('read')).not.toContain('CDC')
+  })
+
+  it('offers CDC when the source supports it', async () => {
+    await toBehaviorStep()
+    await waitFor(() => expect(offered('read')).toContain('CDC'))
+  })
+
+  it('narrows write mode and delete handling to the read strategy', async () => {
+    await toBehaviorStep()
+    await waitFor(() => expect(offered('write').length).toBe(3))
+
+    pick('read', 'INCREMENTAL')
+    await waitFor(() => expect(offered('write')).toEqual(['APPEND', 'MERGE']))
+    // HARD_DELETE and SOFT_DELETE both need a complete snapshot.
+    expect(offered('delete')).toEqual(['IGNORE'])
+  })
+
+  it('moves a selection that is no longer offered', async () => {
+    await toBehaviorStep()
+    await waitFor(() => expect(offered('delete').length).toBe(3))
+
+    pick('delete', 'HARD_DELETE')
+    await waitFor(() => expect(selected('delete')).toBe('HARD_DELETE'))
+
+    pick('read', 'INCREMENTAL')
+    await waitFor(() => expect(selected('delete')).toBe('IGNORE'))
+  })
+
+  it('retires SOFT_DELETE when the write mode leaves MERGE, without hiding write modes', async () => {
+    await toBehaviorStep()
+    await waitFor(() => expect(offered('delete')).toContain('SOFT_DELETE'))
+
+    pick('write', 'MERGE')
+    pick('delete', 'SOFT_DELETE')
+    await waitFor(() => expect(selected('delete')).toBe('SOFT_DELETE'))
+
+    pick('write', 'APPEND')
+    // The delete strategy adapts; every write mode stays reachable so there is no dead end.
+    await waitFor(() => expect(offered('delete')).not.toContain('SOFT_DELETE'))
+    expect(offered('write')).toEqual(['APPEND', 'MERGE', 'REPLACE'])
+    expect(selected('delete')).not.toBe('SOFT_DELETE')
+  })
+
+  it('forces MERGE for CDC', async () => {
+    await toBehaviorStep()
+    await waitFor(() => expect(offered('read')).toContain('CDC'))
+
+    pick('read', 'CDC')
+    await waitFor(() => expect(offered('write')).toEqual(['MERGE']))
+  })
+})
+
+describe('Wizard gating', () => {
+  it('blocks Next on the route step until source, stream and destination are set', async () => {
+    render(<Wizard onDone={() => {}} onCancel={() => {}} />)
+    await screen.findByText('Route')
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+
+    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Table / stream', 'orders')
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+
+    await choose('Destination connection', 'pg-dst (postgres)')
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  it('blocks Next on the behavior step until a primary key is chosen', async () => {
+    await toBehaviorStep()
+    await waitFor(() => expect(offered('read').length).toBeGreaterThan(0))
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  it('requires a cursor column for INCREMENTAL', async () => {
+    await toBehaviorStep()
+    await waitFor(() => expect(offered('read').length).toBeGreaterThan(0))
+    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+
+    pick('read', 'INCREMENTAL')
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true))
+  })
+})
