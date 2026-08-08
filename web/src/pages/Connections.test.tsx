@@ -1,0 +1,125 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
+import Connections from './Connections'
+import { api, type Connection } from '../api/client'
+import { ToastProvider } from '../toast/ToastContext'
+
+afterEach(() => vi.restoreAllMocks())
+
+const navigate = vi.fn()
+vi.mock('react-router-dom', async (orig) => {
+  const actual = await orig<typeof import('react-router-dom')>()
+  return { ...actual, useNavigate: () => navigate }
+})
+
+const pg: Connection = {
+  id: 'c1',
+  name: 'localhost',
+  role: 'source',
+  connector: 'postgres',
+  config: { host: 'db', schema: 'src' },
+}
+const azure: Connection = {
+  id: 'c2',
+  name: 'forecast',
+  role: 'source',
+  connector: 'azuresql',
+  config: { server: 'sql.example.net', schema: 'dbo' },
+}
+
+const renderPage = () =>
+  render(
+    <MemoryRouter>
+      <ToastProvider>
+        <Connections />
+      </ToastProvider>
+    </MemoryRouter>,
+  )
+
+describe('Connections page', () => {
+  it('reads the host from either connector shape', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg, azure])
+    renderPage()
+    // Postgres stores it as `host`, Azure SQL as `server`.
+    await waitFor(() => expect(screen.getByText('db')).toBeInTheDocument())
+    expect(screen.getByText('sql.example.net')).toBeInTheDocument()
+  })
+
+  it('falls back to a dash when the config has neither', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([{ ...pg, config: {} }])
+    renderPage()
+    await waitFor(() => expect(screen.getAllByText('—').length).toBe(2))
+  })
+
+  it('shows an empty state', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('No connections yet')).toBeInTheDocument())
+  })
+
+  it('reports a passing connection test as a toast', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    vi.spyOn(api, 'testConnection').mockResolvedValue({ ok: true, error: null })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByLabelText('Test localhost'))
+    expect(await screen.findByText('localhost: connected')).toBeInTheDocument()
+  })
+
+  it('reports a failing test with the server reason', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    vi.spyOn(api, 'testConnection').mockResolvedValue({ ok: false, error: 'auth failed' })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByLabelText('Test localhost'))
+    expect(await screen.findByText('localhost: auth failed')).toBeInTheDocument()
+  })
+
+  it('shows a spinner and disables the button while testing', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    let release: (v: { ok: boolean; error: null }) => void = () => {}
+    vi.spyOn(api, 'testConnection').mockImplementation(
+      () => new Promise((r) => (release = r as never)),
+    )
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByLabelText('Test localhost'))
+    await waitFor(() => {
+      const btn = screen.getByLabelText('Test localhost')
+      expect(btn).toBeDisabled()
+      expect(btn.className).toContain('busy')
+      expect(btn.querySelector('.spinner')).toBeTruthy()
+    })
+
+    release({ ok: true, error: null })
+    await waitFor(() => expect(screen.getByLabelText('Test localhost')).toBeEnabled())
+  })
+
+  it('confirms before deleting, and only deletes on confirm', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    const del = vi.spyOn(api, 'deleteConnection').mockResolvedValue(undefined)
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByLabelText('Delete localhost'))
+    expect(screen.getByText('Delete connection')).toBeInTheDocument()
+    expect(del).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(del).toHaveBeenCalledWith('c1'))
+  })
+
+  it('navigates to the edit page on row click', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
+    navigate.mockClear()
+
+    fireEvent.click(screen.getByText('db'))
+    expect(navigate).toHaveBeenCalledWith('/connections/c1/edit')
+  })
+})
