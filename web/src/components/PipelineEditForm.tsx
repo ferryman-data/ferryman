@@ -84,7 +84,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const writeReason = (m: string) => {
     if (destConnector && !destConnector.supported_write_modes?.includes(m))
       return `destination doesn't support ${m}`
-    return options ? writeModeDisabledReason(m, readStrategy, deleteStrategy, options.constraints) : null
+    return options ? writeModeDisabledReason(m, readStrategy, options.constraints) : null
   }
   const deleteReason = (d: string) => {
     if (destConnector && !destConnector.supported_delete_strategies?.includes(d))
@@ -92,13 +92,22 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     return options ? deleteStrategyDisabledReason(d, readStrategy, writeMode, options.constraints) : null
   }
 
-  // Bidirectional constraint: picking a delete strategy must move the write mode, or both
-  // cards end up mutually disabled. Same reasoning as Wizard.pickDeleteStrategy.
-  const pickDeleteStrategy = (d: string) => {
-    setDeleteStrategy(d)
-    const forced = options?.constraints.delete_strategy_requires_write_mode?.[d]
-    if (forced && !forced.includes(writeMode)) setWriteMode(forced[0])
-  }
+  // Only valid options are offered, so a selection can end up pointing at one that is no
+  // longer on screen — which would block Save with nothing visible to explain it. Move it
+  // to something still offered. writeMode is a dependency because delete handling narrows
+  // on it.
+  useEffect(() => {
+    if (!options) return
+    if (writeReason(writeMode)) {
+      const ok = options.write_modes.find((m) => !writeReason(m.value))
+      if (ok) setWriteMode(ok.value)
+    }
+    if (deleteReason(deleteStrategy)) {
+      const ok = options.delete_strategies.find((d) => !deleteReason(d.value))
+      if (ok) setDeleteStrategy(ok.value)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readStrategy, writeMode, options])
 
   const togglePk = (col: string) =>
     setPrimaryKey((pk) => (pk.includes(col) ? pk.filter((c) => c !== col) : [...pk, col]))
@@ -174,7 +183,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             deleteReason={deleteReason}
             onRead={setReadStrategy}
             onWrite={setWriteMode}
-            onDelete={pickDeleteStrategy}
+            onDelete={setDeleteStrategy}
             onCursor={setCursorColumn}
             onTogglePk={togglePk}
           />

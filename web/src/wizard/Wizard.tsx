@@ -58,24 +58,17 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const readReason = (rs: string) => (supportedRead.includes(rs) ? null : `source doesn't support ${rs}`)
   const writeReason = (m: string) => {
     if (destConnector && !destConnector.supported_write_modes?.includes(m)) return `destination doesn't support ${m}`
-    return options ? writeModeDisabledReason(m, readStrategy, deleteStrategy, options.constraints) : null
+    return options ? writeModeDisabledReason(m, readStrategy, options.constraints) : null
   }
   const deleteReason = (d: string) => {
     if (destConnector && !destConnector.supported_delete_strategies?.includes(d)) return `destination doesn't support ${d}`
     return options ? deleteStrategyDisabledReason(d, readStrategy, writeMode, options.constraints) : null
   }
 
-  // The delete/write constraint is bidirectional, so picking a delete strategy has to move
-  // the write mode rather than leaving both cards mutually disabled. Done here rather than
-  // in the auto-correct effect below: setWriteMode is not visible to deleteReason within
-  // the same pass, so an effect-based correction would evaluate against a stale write mode.
-  const pickDeleteStrategy = (d: string) => {
-    setDeleteStrategy(d)
-    const forced = options?.constraints.delete_strategy_requires_write_mode?.[d]
-    if (forced && !forced.includes(writeMode)) setWriteMode(forced[0])
-  }
-
-  // Keep write mode / delete strategy valid as the read strategy or destination changes.
+  // The form only offers valid options, so a selection can be left pointing at one that has
+  // since disappeared — move it to something still on offer. writeMode is a dependency
+  // because delete handling narrows on it, so changing the write mode can retire the
+  // selected delete strategy.
   useEffect(() => {
     if (!options) return
     if (writeReason(writeMode)) {
@@ -87,7 +80,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       if (ok) setDeleteStrategy(ok.value)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readStrategy, destConnId, options])
+  }, [readStrategy, destConnId, writeMode, options])
 
   // Entering Schedule & review: suggest a name (until the user edits it) and auto-run validation.
   useEffect(() => {
@@ -215,7 +208,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           deleteReason={deleteReason}
           onRead={setReadStrategy}
           onWrite={setWriteMode}
-          onDelete={pickDeleteStrategy}
+          onDelete={setDeleteStrategy}
           onCursor={setCursorColumn}
           onTogglePk={togglePk}
         />

@@ -12,19 +12,19 @@ const C: MatrixConstraints = {
 
 describe('write mode matrix', () => {
   it('CDC allows only MERGE', () => {
-    expect(writeModeDisabledReason('MERGE', 'CDC', 'IGNORE', C)).toBeNull()
-    expect(writeModeDisabledReason('APPEND', 'CDC', 'IGNORE', C)).toMatch(/MERGE/)
-    expect(writeModeDisabledReason('REPLACE', 'CDC', 'IGNORE', C)).toMatch(/MERGE/)
+    expect(writeModeDisabledReason('MERGE', 'CDC', C)).toBeNull()
+    expect(writeModeDisabledReason('APPEND', 'CDC', C)).toMatch(/MERGE/)
+    expect(writeModeDisabledReason('REPLACE', 'CDC', C)).toMatch(/MERGE/)
   })
 
   it('REPLACE requires FULL_LOAD', () => {
-    expect(writeModeDisabledReason('REPLACE', 'INCREMENTAL', 'IGNORE', C)).toMatch(/FULL_LOAD/)
-    expect(writeModeDisabledReason('REPLACE', 'FULL_LOAD', 'IGNORE', C)).toBeNull()
+    expect(writeModeDisabledReason('REPLACE', 'INCREMENTAL', C)).toMatch(/FULL_LOAD/)
+    expect(writeModeDisabledReason('REPLACE', 'FULL_LOAD', C)).toBeNull()
   })
 
   it('MERGE/APPEND are fine under FULL_LOAD and INCREMENTAL', () => {
-    expect(writeModeDisabledReason('MERGE', 'INCREMENTAL', 'IGNORE', C)).toBeNull()
-    expect(writeModeDisabledReason('APPEND', 'FULL_LOAD', 'IGNORE', C)).toBeNull()
+    expect(writeModeDisabledReason('MERGE', 'INCREMENTAL', C)).toBeNull()
+    expect(writeModeDisabledReason('APPEND', 'FULL_LOAD', C)).toBeNull()
   })
 })
 
@@ -43,9 +43,12 @@ describe('delete strategy matrix', () => {
 })
 
 describe('soft delete constraints', () => {
-  it('disables APPEND when the delete strategy is SOFT_DELETE', () => {
-    expect(writeModeDisabledReason('APPEND', 'FULL_LOAD', 'SOFT_DELETE', C)).toMatch(/MERGE/)
-    expect(writeModeDisabledReason('MERGE', 'FULL_LOAD', 'SOFT_DELETE', C)).toBeNull()
+  it('does not narrow write mode by the delete strategy', () => {
+    // Deliberate: the sections narrow downward only. If write mode were also narrowed by
+    // delete strategy the two would hide each other's options and a user who picked
+    // SOFT_DELETE could never get back to APPEND. The delete strategy adapts instead.
+    expect(writeModeDisabledReason('APPEND', 'FULL_LOAD', C)).toBeNull()
+    expect(writeModeDisabledReason('MERGE', 'FULL_LOAD', C)).toBeNull()
   })
 
   it('disables SOFT_DELETE outside FULL_LOAD', () => {

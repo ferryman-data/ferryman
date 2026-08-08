@@ -5,10 +5,13 @@ import type { MatrixConstraints } from '../api/client'
 // null. tests/api/test_catalog.py walks every combination asserting these same rules match
 // what the server enforces.
 
+// Deliberately not narrowed by the delete strategy. The form offers only valid options, and
+// the sections narrow downward — read gates write, read and write gate delete. If write mode
+// were also narrowed by delete strategy the two would hide each other's options and a user
+// who picked SOFT_DELETE could not get back to APPEND. The delete strategy adapts instead.
 export function writeModeDisabledReason(
   mode: string,
   readStrategy: string,
-  deleteStrategy: string,
   c: MatrixConstraints,
 ): string | null {
   const forced = c.read_strategy_forces_write_mode[readStrategy]
@@ -18,10 +21,6 @@ export function writeModeDisabledReason(
   const requires = c.write_mode_requires_read_strategy[mode]
   if (requires && !requires.includes(readStrategy)) {
     return `${mode} requires read strategy ${requires.join(' or ')}`
-  }
-  const byDelete = c.delete_strategy_requires_write_mode?.[deleteStrategy]
-  if (byDelete && !byDelete.includes(mode)) {
-    return `${deleteStrategy} requires write mode ${byDelete.join(' or ')}`
   }
   return null
 }
