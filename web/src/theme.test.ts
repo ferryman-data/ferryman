@@ -1,0 +1,54 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { act, renderHook } from '@testing-library/react'
+import { applyTheme, getTheme, useTheme } from './theme'
+
+beforeEach(() => {
+  localStorage.clear()
+  document.documentElement.removeAttribute('data-theme')
+})
+afterEach(() => localStorage.clear())
+
+describe('getTheme', () => {
+  it('defaults to dark when nothing is stored', () => {
+    expect(getTheme()).toBe('dark')
+  })
+
+  it('returns light only for the exact stored value', () => {
+    localStorage.setItem('dr-theme', 'light')
+    expect(getTheme()).toBe('light')
+  })
+
+  it('falls back to dark for an unrecognised stored value', () => {
+    localStorage.setItem('dr-theme', 'chartreuse')
+    expect(getTheme()).toBe('dark')
+  })
+})
+
+describe('applyTheme', () => {
+  it('stamps the root element and persists the choice', () => {
+    applyTheme('light')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+    expect(localStorage.getItem('dr-theme')).toBe('light')
+  })
+})
+
+describe('useTheme', () => {
+  it('toggles dark to light and back, persisting each time', () => {
+    const { result } = renderHook(() => useTheme())
+    expect(result.current.theme).toBe('dark')
+
+    act(() => result.current.toggle())
+    expect(result.current.theme).toBe('light')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+
+    act(() => result.current.toggle())
+    expect(result.current.theme).toBe('dark')
+    expect(localStorage.getItem('dr-theme')).toBe('dark')
+  })
+
+  it('starts from the persisted theme', () => {
+    localStorage.setItem('dr-theme', 'light')
+    const { result } = renderHook(() => useTheme())
+    expect(result.current.theme).toBe('light')
+  })
+})

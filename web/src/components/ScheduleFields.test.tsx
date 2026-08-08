@@ -1,0 +1,98 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import ScheduleFields from './ScheduleFields'
+import type { CatalogOptions } from '../api/client'
+
+const options = {
+  schedule_types: [
+    { value: 'FIXED_INTERVAL', description: 'every N seconds' },
+    { value: 'SLA_DRIVEN', description: 'keep data fresh' },
+    { value: 'MANUAL', description: 'on demand' },
+  ],
+} as CatalogOptions
+
+function setup(over: Partial<Parameters<typeof ScheduleFields>[0]> = {}) {
+  const props = {
+    options,
+    scheduleType: 'FIXED_INTERVAL',
+    intervalSeconds: 900,
+    slaSeconds: 3600,
+    minIntervalSeconds: 60,
+    onScheduleType: vi.fn(),
+    onInterval: vi.fn(),
+    onSla: vi.fn(),
+    onMinInterval: vi.fn(),
+    ...over,
+  }
+  render(<ScheduleFields {...props} />)
+  return props
+}
+
+describe('ScheduleFields', () => {
+  it('does not offer MANUAL as a schedule card', () => {
+    setup()
+    // MANUAL has nothing to configure, so it is chosen elsewhere rather than here.
+    expect(screen.getByText('FIXED_INTERVAL')).toBeInTheDocument()
+    expect(screen.getByText('SLA_DRIVEN')).toBeInTheDocument()
+    expect(screen.queryByText('MANUAL')).toBeNull()
+  })
+
+  it('reports a schedule type change', () => {
+    const p = setup()
+    fireEvent.click(screen.getByText('SLA_DRIVEN'))
+    expect(p.onScheduleType).toHaveBeenCalledWith('SLA_DRIVEN')
+  })
+
+  it('shows one duration field for a fixed interval', () => {
+    setup()
+    expect(screen.getByText('Run every')).toBeInTheDocument()
+    expect(screen.queryByText('Data no staler than')).toBeNull()
+  })
+
+  it('shows both the target and the floor for SLA_DRIVEN', () => {
+    setup({ scheduleType: 'SLA_DRIVEN' })
+    expect(screen.getByText('Data no staler than')).toBeInTheDocument()
+    expect(screen.getByText('But no more often than every')).toBeInTheDocument()
+    expect(screen.queryByText('Run every')).toBeNull()
+  })
+
+  it('reports the seconds behind a preset', () => {
+    const p = setup()
+    fireEvent.click(screen.getByText('6h'))
+    expect(p.onInterval).toHaveBeenCalledWith(21600)
+  })
+
+  it('marks the preset matching the current value', () => {
+    setup({ intervalSeconds: 3600 })
+    expect(screen.getByText('1h').className).toContain('on')
+    expect(screen.getByText('15m').className).not.toContain('on')
+  })
+
+  it('converts a custom value using the selected unit', async () => {
+    const p = setup()
+    fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '45' } })
+    expect(p.onInterval).toHaveBeenLastCalledWith(45 * 60)
+
+    fireEvent.click(screen.getByLabelText('Unit'))
+    await waitFor(() => expect(document.querySelectorAll('[role=option]').length).toBe(2))
+    const hours = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
+      (o) => o.textContent === 'hours',
+    )
+    fireEvent.click(hours as HTMLElement)
+    expect(p.onInterval).toHaveBeenLastCalledWith(45 * 3600)
+  })
+
+  it('ignores a custom value that is empty or not a positive number', () => {
+    const p = setup()
+    fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '-5' } })
+    expect(p.onInterval).not.toHaveBeenCalled()
+  })
+
+  it('drops the preset highlight once a custom value is typed', () => {
+    setup({ intervalSeconds: 900 })
+    expect(screen.getByText('15m').className).toContain('on')
+    fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '15' } })
+    expect(screen.getByText('15m').className).not.toContain('on')
+  })
+})
