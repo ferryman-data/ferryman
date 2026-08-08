@@ -501,9 +501,6 @@ class PostgresDestination(BaseDestination):
         write_mode: WriteMode,
         delete_strategy: DeleteStrategy,
     ) -> WriteResult:
-        if delete_strategy == DeleteStrategy.SOFT_DELETE:
-            raise NotImplementedError("SOFT_DELETE is not supported in v1")
-
         final_schema, final_table = self._split_stream(stream)
         final_ident = sql.Identifier(final_schema, final_table)
         staging_ident = self._staging_ident(staging_table)
@@ -532,6 +529,12 @@ class PostgresDestination(BaseDestination):
                     sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols
                 ]
                 set_parts.append(sql.SQL("{0} = EXCLUDED.{0}").format(ts_col))
+                if delete_strategy == DeleteStrategy.SOFT_DELETE:
+                    # A key present in this snapshot is live again. Gated on the strategy so
+                    # an IGNORE pipeline never clears markers a previous config set.
+                    set_parts.append(
+                        sql.SQL("{} = NULL").format(sql.Identifier(_CURATED_DELETED))
+                    )
                 action = sql.SQL("DO UPDATE SET {}").format(sql.SQL(", ").join(set_parts))
             else:
                 # APPEND / REPLACE dedup on the PK so a reprocessed event or a reset
@@ -555,6 +558,21 @@ class PostgresDestination(BaseDestination):
                         "(SELECT 1 FROM {staging} s WHERE {match})"
                     ).format(
                         final=final_ident, staging=staging_ident,
+                        match=self._pk_match(pk, sql.SQL("f"), sql.SQL("s")),
+                    )
+                )
+            elif delete_strategy == DeleteStrategy.SOFT_DELETE:
+                # The IS NULL guard keeps this idempotent: without it every run would bump
+                # every already-marked row, so the column would report the last run rather
+                # than the deletion.
+                cur.execute(
+                    sql.SQL(
+                        "UPDATE {final} f SET {col} = now() "
+                        "WHERE f.{col} IS NULL AND NOT EXISTS "
+                        "(SELECT 1 FROM {staging} s WHERE {match})"
+                    ).format(
+                        final=final_ident, col=sql.Identifier(_CURATED_DELETED),
+                        staging=staging_ident,
                         match=self._pk_match(pk, sql.SQL("f"), sql.SQL("s")),
                     )
                 )
