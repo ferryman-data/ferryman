@@ -1,0 +1,110 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
+import ConnectionNew from './ConnectionNew'
+import ConnectionEdit from './ConnectionEdit'
+import PipelineEdit from './PipelineEdit'
+import { api, type Connection, type Pipeline } from '../api/client'
+import { ToastProvider } from '../toast/ToastContext'
+
+afterEach(() => vi.restoreAllMocks())
+
+const navigate = vi.fn()
+vi.mock('react-router-dom', async (orig) => {
+  const actual = await orig<typeof import('react-router-dom')>()
+  return { ...actual, useNavigate: () => navigate, useParams: () => ({ id: 'x1' }) }
+})
+
+const wrap = (ui: React.ReactElement) =>
+  render(
+    <MemoryRouter>
+      <ToastProvider>{ui}</ToastProvider>
+    </MemoryRouter>,
+  )
+
+const conn: Connection = {
+  id: 'x1',
+  name: 'localhost',
+  role: 'source',
+  connector: 'postgres',
+  config: { host: 'db' },
+}
+
+const pipeline = {
+  id: 'x1',
+  name: 'Demo',
+  description: null,
+  source_connection_id: 's1',
+  destination_connection_id: 'd1',
+  stream: 'orders',
+  read_strategy: 'FULL_LOAD',
+  write_mode: 'MERGE',
+  delete_strategy: 'IGNORE',
+  primary_key_columns: ['id'],
+  read_config: null,
+  schedule_type: 'MANUAL',
+  schedule_config: null,
+  status: 'ACTIVE',
+} as Pipeline
+
+// These pages are thin: fetch what the form needs, show a heading, and route away when
+// done. The value in testing them is that a fetch failure is visible rather than silent.
+describe('ConnectionNew', () => {
+  it('renders the form once the catalog loads', async () => {
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
+    wrap(<ConnectionNew />)
+    await waitFor(() => expect(screen.getByText('New connection')).toBeInTheDocument())
+  })
+
+  it('reports a catalog load failure', async () => {
+    vi.spyOn(api, 'catalogConnectors').mockRejectedValue(new Error('offline'))
+    wrap(<ConnectionNew />)
+    await waitFor(() =>
+      expect(screen.getByText(/Could not load the connector catalog: offline/)).toBeInTheDocument(),
+    )
+  })
+})
+
+describe('ConnectionEdit', () => {
+  it('shows the connection name once loaded', async () => {
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
+    vi.spyOn(api, 'getConnection').mockResolvedValue(conn)
+    wrap(<ConnectionEdit />)
+    await waitFor(() => expect(screen.getByText(/localhost/)).toBeInTheDocument())
+  })
+
+  it('reports a failure to load the connection', async () => {
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
+    vi.spyOn(api, 'getConnection').mockRejectedValue(new Error('404 not found'))
+    wrap(<ConnectionEdit />)
+    await waitFor(() => expect(screen.getByText(/404 not found/)).toBeInTheDocument())
+  })
+})
+
+describe('PipelineEdit', () => {
+  it('shows a loading state before the pipeline arrives', () => {
+    vi.spyOn(api, 'getPipeline').mockImplementation(() => new Promise(() => {}))
+    wrap(<PipelineEdit />)
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+  })
+
+  it('renders the pipeline name and the edit form', async () => {
+    vi.spyOn(api, 'getPipeline').mockResolvedValue(pipeline)
+    vi.spyOn(api, 'catalogOptions').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(api, 'catalogConnectors').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(api, 'listConnections').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(api, 'streamSchema').mockImplementation(() => new Promise(() => {}))
+    wrap(<PipelineEdit />)
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    expect(screen.getByText('Edit')).toBeInTheDocument()
+  })
+
+  it('shows the error instead of the form when the pipeline cannot load', async () => {
+    vi.spyOn(api, 'getPipeline').mockRejectedValue(new Error('gone'))
+    wrap(<PipelineEdit />)
+    await waitFor(() =>
+      expect(screen.getByText(/Could not load this pipeline: gone/)).toBeInTheDocument(),
+    )
+    expect(screen.queryByText('Loading…')).toBeNull()
+  })
+})
