@@ -91,6 +91,12 @@ class RunExecutor:
         # stops without touching the new owner's status, checkpoint or claim.
         token = run.claim_token
         pipeline = self._session.get(Pipeline, run.pipeline_id)
+        if pipeline is not None:
+            # A copy outside the session, so the commits below can't expire it: the run
+            # validates, stages and applies under one config even if an edit commits mid-run.
+            pipeline = Pipeline(
+                **{c.key: getattr(pipeline, c.key) for c in sa.inspect(Pipeline).column_attrs}
+            )
         source = None
         destination = None
         finished = False
