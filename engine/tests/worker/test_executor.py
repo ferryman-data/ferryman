@@ -903,3 +903,81 @@ def test_incremental_ignores_checkpoint_from_a_different_cursor_column(session, 
     state = fake_src.extract.call_args.args[1]
     assert state["cursor_column"] == "created_at"
     assert state["cursor_value"] is None
+
+
+def _failing_commits(session, monkeypatch, failures):
+    # The next `failures` commits after arm() raise like a dropped connection.
+    from sqlalchemy.exc import OperationalError
+
+    real_commit = session.commit
+    state = {"left": 0}
+
+    def commit():
+        if state["left"]:
+            state["left"] -= 1
+            session.rollback()
+            raise OperationalError("COMMIT", {}, Exception("server closed the connection"))
+        return real_commit()
+
+    monkeypatch.setattr(session, "commit", commit)
+
+    def arm():
+        state["left"] = failures
+    return arm
+
+
+def _extract_then_fail(arm):
+    def extract(stream, state):
+        arm()
+        raise RuntimeError("source blew up mid-extract")
+        yield  # pragma: no cover
+    return extract
+
+
+def test_terminal_status_write_is_retried(session, tenant, monkeypatch):
+    # H-08: one failed commit of FAILED left the run RUNNING forever: the claim was deleted
+    # anyway (so the sweeper never saw it), the exception killed the worker, and the
+    # active run blocked the pipeline's schedule, Run now, edits and delete.
+    import dataroute.worker.executor as executor_mod
+
+    monkeypatch.setattr(executor_mod, "_FINISH_RETRY_DELAY", 0)
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    arm = _failing_commits(session, monkeypatch, failures=1)
+    fake_src = _make_fake_source()
+    fake_src.extract.side_effect = _extract_then_fail(arm)
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = _make_fake_dst()
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.expire_all()
+    assert session.get(PipelineRun, run.id).status == RunStatus.FAILED
+    assert session.get(RunClaim, run.id) is None
+
+
+def test_unwritable_terminal_status_keeps_the_claim_for_the_sweeper(session, tenant, monkeypatch):
+    import dataroute.worker.executor as executor_mod
+    from dataroute.scheduler.service import SchedulerService
+
+    monkeypatch.setattr(executor_mod, "_FINISH_RETRY_DELAY", 0)
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    arm = _failing_commits(session, monkeypatch, failures=100)
+    fake_src = _make_fake_source()
+    fake_src.extract.side_effect = _extract_then_fail(arm)
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = _make_fake_dst()
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)  # no raise
+    monkeypatch.undo()
+
+    session.expire_all()
+    assert session.get(PipelineRun, run.id).status == RunStatus.RUNNING
+    claim = session.get(RunClaim, run.id)
+    assert claim is not None, "the claim is how the stale sweep finds and re-queues the run"
+    claim.claimed_at = datetime.now(timezone.utc) - timedelta(seconds=700)
+    session.commit()
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
+    session.expire_all()
+    assert session.get(PipelineRun, run.id).status == RunStatus.QUEUED

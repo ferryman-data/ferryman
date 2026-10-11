@@ -1,10 +1,13 @@
 import json
+import logging
+import time as time_module
 import traceback
 import uuid
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 
 import sqlalchemy as sa
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from dataroute.connectors.registry import ConnectorRegistry
@@ -27,6 +30,14 @@ from dataroute.worker.heartbeat import ClaimHeartbeat, owns_run
 
 def staging_table_name(pipeline_id: uuid.UUID | str) -> str:
     return f"_dr_staging_{str(pipeline_id).replace('-', '')}"
+
+
+log = logging.getLogger(__name__)
+
+# A terminal status that can't be written leaves the claim in place, so the stale-claim
+# sweep re-queues the run once the heartbeat has stopped refreshing it.
+_FINISH_ATTEMPTS = 3
+_FINISH_RETRY_DELAY = 2.0
 
 
 class _ClaimLost(Exception):
@@ -74,7 +85,7 @@ class RunExecutor:
         pipeline = self._session.get(Pipeline, run.pipeline_id)
         source = None
         destination = None
-        claim_lost = False
+        finished = False
         heartbeat = None
         if self._heartbeat_interval:
             heartbeat = ClaimHeartbeat(
@@ -207,16 +218,16 @@ class RunExecutor:
             elif watermark is not None:
                 succeeded["checkpoint_data"] = watermark
             self._set_run(run_id, token, **succeeded)
+            finished = True
 
         except _ClaimLost:
             self._session.rollback()
-            claim_lost = True
 
         except PipelineConfigError:
-            claim_lost = self._finish(run_id, token, RunStatus.CONFIG_ERROR, traceback.format_exc())
+            finished = self._finish(run_id, token, RunStatus.CONFIG_ERROR, traceback.format_exc())
 
         except Exception:
-            claim_lost = self._finish(run_id, token, RunStatus.FAILED, traceback.format_exc())
+            finished = self._finish(run_id, token, RunStatus.FAILED, traceback.format_exc())
 
         finally:
             if heartbeat is not None:
@@ -235,7 +246,9 @@ class RunExecutor:
                 self._session.rollback()
                 if pipeline is not None:
                     self._clear_active_run(pipeline, run)
-                if not claim_lost:
+                # Only a recorded terminal status releases the claim. Without one the claim
+                # is what lets the sweep find the run; with a lost claim it is someone else's.
+                if finished:
                     self._delete_claim(run_id, token)
             except Exception:
                 pass
@@ -255,14 +268,24 @@ class RunExecutor:
     def _finish(
         self, run_id: uuid.UUID, token: uuid.UUID | None, status: RunStatus, message: str
     ) -> bool:
-        self._session.rollback()
-        try:
-            self._set_run(
-                run_id, token, status=status, error_message=message,
-                completed_at=datetime.now(timezone.utc),
-            )
-        except _ClaimLost:
-            return True
+        for attempt in range(1, _FINISH_ATTEMPTS + 1):
+            self._session.rollback()
+            try:
+                self._set_run(
+                    run_id, token, status=status, error_message=message,
+                    completed_at=datetime.now(timezone.utc),
+                )
+                return True
+            except _ClaimLost:
+                return False
+            except SQLAlchemyError:
+                log.warning("Run %s: recording %s failed (attempt %d)", run_id, status.value, attempt)
+                if attempt < _FINISH_ATTEMPTS:
+                    time_module.sleep(_FINISH_RETRY_DELAY)
+        log.error(
+            "Run %s: could not record %s; leaving its claim for the stale-claim sweep",
+            run_id, status.value,
+        )
         return False
 
     def _build_extract_state(self, pipeline: Pipeline, run_id: uuid.UUID):
