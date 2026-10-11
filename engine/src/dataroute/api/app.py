@@ -12,6 +12,9 @@ from dataroute.api.routes.users import router as users_router
 from dataroute.config import Settings
 from dataroute.db.session import build_engine, build_session_factory
 
+# Shipped as the default before the API required a configured secret; it is public.
+_PUBLISHED_SECRETS = frozenset({"dev-insecure-change-me"})
+
 
 def create_app(
     engine: Engine | None = None,
@@ -26,9 +29,13 @@ def create_app(
     app = FastAPI(title="DataRoute API", version="0.1.0")
     app.state.session_factory = build_session_factory(engine)
     app.state.fernet = Fernet(key) if key else None  # secret store; None until configured
-    app.add_middleware(
-        SessionMiddleware, secret_key=session_secret or settings.api_session_secret
-    )
+    signing_key = session_secret or settings.api_session_secret
+    if not signing_key or signing_key in _PUBLISHED_SECRETS:
+        raise RuntimeError(
+            "Set DATAROUTE_API_SESSION_SECRET to a private random value: session cookies are "
+            "signed with it, and anyone who knows it can sign in as any user."
+        )
+    app.add_middleware(SessionMiddleware, secret_key=signing_key)
     app.include_router(auth_router)
     app.include_router(catalog_router)
     app.include_router(connections_router)

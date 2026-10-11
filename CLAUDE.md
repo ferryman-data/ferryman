@@ -312,7 +312,10 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
   `catalog.py` (tooltip copy + matrix constraints — **the single source of truth** for the
   wizard; mirror `connectors/validation.py`). Entry point `dataroute-api`.
 - **Sessions:** Starlette `SessionMiddleware`, signed cookie, key `Settings.api_session_secret`
-  (dev default — MUST override in prod). `Settings.secret_key` is the Fernet key for secrets.
+  (`DATAROUTE_API_SESSION_SECRET`). It has **no default**: `create_app` raises if it is unset or the
+  old published default `dev-insecure-change-me`, since anyone holding the key can forge a session for
+  any user (review H-13). Tests pass `session_secret=` explicitly; compose sets a dev value.
+  `Settings.secret_key` is the Fernet key for secrets.
 - **Deps:** `fastapi`, `uvicorn[standard]`, `argon2-cffi`, `itsdangerous` are the **`[api]`
   optional extra** (prod / API image) **and** the dev group (so `uv run pytest` has them);
   `httpx` (dev) for `TestClient`.
