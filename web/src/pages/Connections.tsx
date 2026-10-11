@@ -40,6 +40,7 @@ export default function Connections() {
   const [testing, setTesting] = useState<Set<string>>(new Set())
   const [error, setError] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Connection | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const toast = useToast()
 
   const setTestingFor = (id: string, on: boolean) =>
@@ -69,6 +70,7 @@ export default function Connections() {
   }
 
   const remove = async (c: Connection) => {
+    setDeleting(true)
     try {
       await api.deleteConnection(c.id)
       toast.success(`${c.name}: deleted`)
@@ -76,6 +78,8 @@ export default function Connections() {
       load()
     } catch (e) {
       toast.error(`${c.name}: ${e instanceof Error ? e.message : 'Delete failed'}`)
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -173,6 +177,7 @@ export default function Connections() {
               pipeline can't be deleted; delete or repoint those pipelines first.
             </>
           }
+          busy={deleting}
           onConfirm={() => void remove(pendingDelete)}
           onCancel={() => setPendingDelete(null)}
         />

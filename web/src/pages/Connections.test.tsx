@@ -113,6 +113,26 @@ describe('Connections page', () => {
     await waitFor(() => expect(del).toHaveBeenCalledWith('c1'))
   })
 
+  it('sends one delete however often confirm is clicked', async () => {
+    // L-25: the dialog got no busy prop, so a double-click sent two DELETEs and the second
+    // toasted "Connection not found".
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    let finish: () => void = () => {}
+    const del = vi
+      .spyOn(api, 'deleteConnection')
+      .mockReturnValue(new Promise<undefined>((r) => (finish = () => r(undefined))))
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
+    fireEvent.click(screen.getByLabelText('Delete localhost'))
+    const confirm = screen.getByRole('button', { name: 'Delete' })
+    fireEvent.click(confirm)
+    await waitFor(() => expect(confirm).toBeDisabled())
+    fireEvent.click(confirm)
+    finish()
+    await waitFor(() => expect(screen.queryByText('Delete connection')).toBeNull())
+    expect(del).toHaveBeenCalledTimes(1)
+  })
+
   it('does not claim deleting an in-use connection breaks its pipelines', async () => {
     // M-05: the dialog said pipelines would "stop working"; the server refuses instead.
     vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
