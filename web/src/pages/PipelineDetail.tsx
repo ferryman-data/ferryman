@@ -21,13 +21,27 @@ export default function PipelineDetail() {
   const [status, setStatus] = useState('')
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connections, setConnections] = useState<Connection[]>([])
-  const [error, setError] = useState<string | null>(null)
+  // One slot per request, so a request that succeeds clears only its own earlier failure.
+  const [errors, setErrors] = useState<Record<string, string | null>>({})
+  const setErrorFor = (key: string, message: string | null) =>
+    setErrors((prev) => ({ ...prev, [key]: message }))
+  const error = Object.values(errors).find((e) => e) ?? null
   const beginRequest = useLatestRequest()
 
-  const load = useCallback(() => {
+  const loadPipeline = useCallback(() => {
+    if (!id) return
+    api
+      .getPipeline(id)
+      .then((p) => {
+        setPipeline(p)
+        setErrorFor('pipeline', null)
+      })
+      .catch((e) => setErrorFor('pipeline', loadFailed('this pipeline', e)))
+  }, [id])
+
+  const loadRuns = useCallback(() => {
     if (!id) return
     const isCurrent = beginRequest()
-    api.getPipeline(id).then(setPipeline).catch((e) => setError(loadFailed('this pipeline', e)))
     api
       .pipelineRuns(id, {
         limit: pageSize,
@@ -38,17 +52,31 @@ export default function PipelineDetail() {
         if (!isCurrent()) return
         setRuns(p.items)
         setTotal(p.total)
+        setErrorFor('runs', null)
       })
       .catch((e) => {
-        if (isCurrent()) setError(loadFailed('runs', e))
+        if (isCurrent()) setErrorFor('runs', loadFailed('runs', e))
       })
   }, [id, page, pageSize, status, beginRequest])
 
+  // Separate effects: paging or filtering refetches only the runs.
+  useEffect(loadPipeline, [loadPipeline])
+  useEffect(loadRuns, [loadRuns])
   useEffect(() => {
-    load()
-    api.listConnections().then(setConnections).catch((e) => setError(loadFailed('connections', e)))
-    api.catalogOptions().then(setOptions).catch((e) => setError(loadFailed('filter options', e)))
-  }, [load])
+    api
+      .listConnections()
+      .then(setConnections)
+      .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
+    api
+      .catalogOptions()
+      .then(setOptions)
+      .catch((e) => setErrorFor('options', loadFailed('filter options', e)))
+  }, [])
+
+  const refresh = () => {
+    loadPipeline()
+    loadRuns()
+  }
 
   const names = useMemo(
     () => Object.fromEntries(connections.map((c) => [c.id, c.name])),
@@ -99,7 +127,7 @@ export default function PipelineDetail() {
           </Link>
           <PipelineActions
             pipeline={pipeline}
-            onChanged={load}
+            onChanged={refresh}
             onDeleted={() => navigate('/pipelines')}
           />
           <span className={pipelineStatusClass(pipeline.status)}>{statusLabel(pipeline.status)}</span>
@@ -141,7 +169,7 @@ export default function PipelineDetail() {
           setPage(1)
         }}
       />
-      <RunsTable runs={runs} error={error} onCancelled={load} />
+      <RunsTable runs={runs} error={errors.runs ?? null} onCancelled={refresh} />
       <Pagination
         page={page}
         pageSize={pageSize}

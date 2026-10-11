@@ -144,3 +144,34 @@ describe('PipelineDetail', () => {
     expect(screen.queryByText('200')).toBeNull()
   })
 })
+
+describe('PipelineDetail loading', () => {
+  // L-29: `load` was a dependency of the effect that also fetched connections and the
+  // catalog, so every page or filter change refetched all four; and an error was never
+  // cleared once a later request succeeded.
+  it('fetches only the runs again when the page changes', async () => {
+    const pr = stub({ total: 25 })
+    renderPage()
+    await waitFor(() => expect(pr).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByText('Next'))
+    await waitFor(() => expect(pr).toHaveBeenCalledTimes(2))
+    expect(api.getPipeline).toHaveBeenCalledTimes(1)
+    expect(api.listConnections).toHaveBeenCalledTimes(1)
+    expect(api.catalogOptions).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears a runs error once the runs load', async () => {
+    const pr = stub({ total: 25 })
+    pr.mockRejectedValueOnce(new Error('gateway timeout'))
+    renderPage()
+    expect(await screen.findByText(/gateway timeout/)).toBeInTheDocument()
+    pr.mockResolvedValue({ items: [run], total: 25 })
+    fireEvent.click(screen.getByLabelText('Filter by status'))
+    await waitFor(() => expect(document.querySelectorAll('[role=option]').length).toBeGreaterThan(1))
+    const failed = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
+      (o) => o.textContent?.includes('FAILED') || o.textContent?.includes('Failed'),
+    )
+    fireEvent.click(failed as HTMLElement)
+    await waitFor(() => expect(screen.queryByText(/gateway timeout/)).toBeNull())
+  })
+})
