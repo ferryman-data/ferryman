@@ -27,6 +27,17 @@ describe('api client', () => {
     expect(JSON.parse(opts.body)).toEqual({ email: 'a@b.com', password: 'pw' })
   })
 
+  it('marks every request with the header the API requires against cross-site posts', async () => {
+    // L-11: the API refuses a state-changing request without X-Requested-With.
+    const f = mockFetch(200, {})
+    vi.stubGlobal('fetch', f)
+    await api.logout()
+    await api.me()
+    for (const [, opts] of f.mock.calls) {
+      expect(opts.headers['X-Requested-With']).toBe('XMLHttpRequest')
+    }
+  })
+
   it('throws ApiError carrying the server detail on failure', async () => {
     vi.stubGlobal('fetch', mockFetch(401, { detail: 'Invalid email or password' }))
     await expect(api.login('x', 'y')).rejects.toMatchObject({

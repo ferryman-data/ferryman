@@ -42,15 +42,8 @@ def test_logout_revokes_a_captured_cookie(client, user):
     assert client.get("/me").status_code == 401
 
 
-def test_a_password_reset_ends_the_users_other_sessions(client, user, member, api_engine, fernet_key):
-    from fastapi.testclient import TestClient
-
-    from dataroute.api.app import create_app
-
-    member_client = TestClient(
-        create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key),
-        base_url="https://testserver",
-    )
+def test_a_password_reset_ends_the_users_other_sessions(client, user, member, new_client):
+    member_client = new_client()
     _login(member_client, member.email, member.password)
     assert member_client.get("/me").status_code == 200
 

@@ -7,7 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from dataroute.api.app import create_app
+from dataroute.api.app import CSRF_HEADER, create_app
 from dataroute.api.security import hash_password
 from dataroute.db.base import Base
 from dataroute.db.models.tenant import Tenant
@@ -108,9 +108,18 @@ def live_pg(_api_pg_container):
 
 
 @pytest.fixture
-def client(api_engine, fernet_key):
+def new_client(api_engine, fernet_key):
     # https: the session cookie is Secure, and a client won't send it back over http.
-    return TestClient(
-        create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key),
-        base_url="https://testserver",
-    )
+    # The CSRF header is what the SPA sends on every request.
+    def make():
+        return TestClient(
+            create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key),
+            base_url="https://testserver",
+            headers={CSRF_HEADER: "XMLHttpRequest"},
+        )
+    return make
+
+
+@pytest.fixture
+def client(new_client):
+    return new_client()

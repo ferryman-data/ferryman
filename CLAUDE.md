@@ -340,6 +340,7 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
   false for plain-http dev) and live `api_session_max_age_seconds` (12h). API tests use
   `base_url="https://testserver"` because a client won't return a Secure cookie over http.
   `Settings.secret_key` is the Fernet key for secrets.
+- **CSRF** (review L-11): every non-GET/HEAD/OPTIONS request must carry `X-Requested-With` (`app.CSRF_HEADER`, checked by middleware in `create_app`; 403 otherwise). A cross-site form can't set a custom header and a cross-origin fetch that does needs a CORS preflight the API never grants. Before this the body-less POSTs (trigger, pause, `/test`, logout) accepted form posts from any same-site origin, with SameSite=Lax as the only defence. The SPA's `request()` sends it on every call; API tests get it from the `new_client` factory fixture (`client` is `new_client()`) — build extra clients with it, not `TestClient(...)` by hand.
 - **Login hardening** (review M-02): an unknown email is verified against `security.DUMMY_HASH`, so a miss costs the
   same argon2 work as a wrong password (it was ~1ms vs ~30ms, enumerating accounts). `api/throttle.py:LoginThrottle`
   (on `app.state.login_throttle`) allows 5 failures per (client address, lower-cased email) per 15 minutes, then

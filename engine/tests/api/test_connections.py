@@ -1,10 +1,8 @@
 import uuid
 
 from cryptography.fernet import Fernet
-from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from dataroute.api.app import create_app
 from dataroute.api.security import hash_password
 from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User
@@ -198,7 +196,7 @@ def test_update_replaces_secret_with_new_plaintext(client, user, api_engine, fer
         assert resolver.resolve(new_ref[len("kv:"):], user.tenant_id) == "newpw"
 
 
-def _other_tenant_client(api_engine, fernet_key):
+def _other_tenant_client(api_engine, new_client):
     with Session(api_engine) as s:
         t = Tenant(id=uuid.uuid4(), name="other")
         s.add(t)
@@ -208,10 +206,7 @@ def _other_tenant_client(api_engine, fernet_key):
             password_hash=hash_password("pw"), role=UserRole.ADMIN,
         ))
         s.commit()
-    c = TestClient(
-        create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key),
-        base_url="https://testserver",
-    )
+    c = new_client()
     c.post("/auth/login", json={"email": "other@x.com", "password": "pw"})
     return c
 
@@ -220,8 +215,8 @@ def _with_password(ref):
     return {**_PG, "config": {**_PG["config"], "password": ref}}
 
 
-def test_create_rejects_another_tenants_secret_ref(client, user, api_engine, fernet_key):
-    other = _other_tenant_client(api_engine, fernet_key)
+def test_create_rejects_another_tenants_secret_ref(client, user, api_engine, new_client):
+    other = _other_tenant_client(api_engine, new_client)
     their_ref = other.post("/connections", json=_PG).json()["config"]["password"]
     _login(client, user)
     r = client.post("/connections", json=_with_password(their_ref))

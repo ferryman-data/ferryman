@@ -174,7 +174,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const res = await fetch(`${API_PREFIX}${path}`, {
     method,
     credentials: 'include',
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    // The API refuses state-changing requests without it (CSRF_HEADER in api/app.py).
+    headers: {
+      'X-Requested-With': 'XMLHttpRequest',
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
   if (!res.ok) {
