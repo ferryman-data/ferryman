@@ -310,17 +310,17 @@ def _assert_table_not_shared(session, row) -> None:
 
 def _cleanup_slots(session, fernet, row) -> list[str]:
     # Runs after the row is deleted, so the surviving CDC pipelines are exactly the slots
-    # worth keeping and this pipeline's own slot is reclaimed.
+    # worth keeping and this pipeline's own slot is reclaimed. Every tenant's pipelines,
+    # like the worker's cleanup: slots live per source database, which tenants can share,
+    # and a tenant-scoped list dropped the others' slots between their runs.
     src = None
     try:
         src_row = session.get(SourceConfig, row.source_config_id)
         src = _connected_source_for_slots(session, fernet, src_row)
         hexes = [
-            p.id.hex
-            for p in session.scalars(
-                select(Pipeline)
-                .where(Pipeline.tenant_id == row.tenant_id)
-                .where(Pipeline.read_strategy == ReadStrategy.CDC)
+            pid.hex
+            for pid in session.scalars(
+                select(Pipeline.id).where(Pipeline.read_strategy == ReadStrategy.CDC)
             ).all()
         ]
         src.cleanup_stale_slots(hexes)
