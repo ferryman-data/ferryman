@@ -362,3 +362,45 @@ def test_delete_maps_a_racing_reference_to_409(client, user, api_engine, mocker)
     mocker.patch("dataroute.api.connections._pipelines_using", return_value=[])
     r = client.delete(f"/connections/{src['id']}")
     assert r.status_code == 409, r.text
+
+
+def _secret_count(api_engine):
+    from sqlalchemy import func, select
+
+    from dataroute.db.models.secret import Secret
+
+    with Session(api_engine) as s:
+        return s.scalar(select(func.count()).select_from(Secret))
+
+
+def test_rotated_and_deleted_secrets_are_removed(client, user, api_engine):
+    # M-07: every rotation left the old ciphertext behind and deleting a connection kept
+    # all of them, so a removed password stayed decryptable indefinitely.
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    for pw in ("second", "third"):
+        r = client.patch(
+            f"/connections/{created['id']}",
+            json={"name": _PG["name"], "config": {**created["config"], "password": pw}},
+        )
+        assert r.status_code == 200, r.text
+        created = r.json()
+    assert _secret_count(api_engine) == 1
+    assert client.delete(f"/connections/{created['id']}").status_code == 204
+    assert _secret_count(api_engine) == 0
+
+
+def test_a_secret_still_referenced_elsewhere_is_kept(client, user, api_engine):
+    # Rows from before refs were tied to their connection may share one.
+    from dataroute.db.models.source_config import SourceConfig
+
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    with Session(api_engine) as s:
+        s.add(SourceConfig(
+            id=uuid.uuid4(), tenant_id=user.tenant_id, name="legacy-copy",
+            connector="postgres", config=dict(created["config"]),
+        ))
+        s.commit()
+    assert client.delete(f"/connections/{created['id']}").status_code == 204
+    assert _secret_count(api_engine) == 1
