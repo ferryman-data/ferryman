@@ -151,6 +151,21 @@ def test_db_resolver_invalid_key_raises(session, tenant):
         DbSecretResolver(session, f).resolve("not-a-uuid", tenant.id)
 
 
+def test_db_resolver_reports_a_secret_it_cannot_decrypt_as_config(session, tenant):
+    # L-05: a secret written under another key (the key was rotated) raised InvalidToken,
+    # so the run ended FAILED and was retried against a key that will never work.
+    secret = _store(session, tenant.id, Fernet(Fernet.generate_key()), "pw")
+    with pytest.raises(PipelineConfigError, match="cannot be decrypted"):
+        DbSecretResolver(session, Fernet(Fernet.generate_key())).resolve(secret.id.hex, tenant.id)
+
+
+def test_the_worker_resolver_names_the_undecryptable_secret_not_the_env_fallback(session, tenant):
+    secret = _store(session, tenant.id, Fernet(Fernet.generate_key()), "pw")
+    resolver = build_secret_resolver(session, Fernet.generate_key().decode())
+    with pytest.raises(PipelineConfigError, match="cannot be decrypted"):
+        resolver.resolve(secret.id.hex, tenant.id)
+
+
 # --- ChainedSecretResolver + build_secret_resolver (worker wiring) ---
 
 

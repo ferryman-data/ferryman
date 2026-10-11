@@ -3,6 +3,8 @@ import re
 import uuid
 from typing import Protocol
 
+from cryptography.fernet import InvalidToken
+
 from dataroute.db.models.secret import Secret
 from dataroute.errors import PipelineConfigError
 
@@ -15,6 +17,10 @@ _RESERVED_ENV_VARS = frozenset({"DATAROUTE_SECRET_KEY"})
 
 def _env_var_name(key: str) -> str:
     return "DATAROUTE_SECRET_" + _NON_ALNUM.sub("_", key.upper())
+
+
+class UndecryptableSecretError(PipelineConfigError):
+    pass
 
 
 class SecretResolver(Protocol):
@@ -57,7 +63,15 @@ class DbSecretResolver:
             raise PipelineConfigError(
                 f"Secret reference '{_KV_PREFIX}{key}' is unresolved: no secret with that id"
             )
-        return self._fernet.decrypt(secret.ciphertext).decode()
+        try:
+            return self._fernet.decrypt(secret.ciphertext).decode()
+        except InvalidToken:
+            # Written under another key (DATAROUTE_SECRET_KEY changed). Retrying can't help;
+            # the secret has to be re-entered.
+            raise UndecryptableSecretError(
+                f"Secret reference '{_KV_PREFIX}{key}' cannot be decrypted with the current "
+                f"secret key; re-enter it on the connection"
+            )
 
 
 class ChainedSecretResolver:
@@ -71,6 +85,9 @@ class ChainedSecretResolver:
         for resolver in self._resolvers:
             try:
                 return resolver.resolve(key, tenant_id)
+            except UndecryptableSecretError:
+                # The ref was found; a later resolver's "not set" would hide why it failed.
+                raise
             except PipelineConfigError as exc:
                 last_error = exc
         raise last_error or PipelineConfigError(
