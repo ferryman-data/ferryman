@@ -745,3 +745,31 @@ def test_cdc_truncate_end_to_end(cdc_pg_config, session, tenant):
     run()
     src.close()
     assert _ids(cdc_pg_config, "dst") == _ids(cdc_pg_config, "src") == [(4, "d")]
+
+
+def test_incremental_date_and_numeric_cursors_end_to_end(pg_config, session, tenant):
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.days (id int PRIMARY KEY, name text, d date)")
+        cur.execute("CREATE TABLE src.vers (id int PRIMARY KEY, name text, v numeric(30,10))")
+        cur.execute("INSERT INTO src.days VALUES (1, 'a', '2026-01-01'), (2, 'b', '2026-01-02')")
+        cur.execute("INSERT INTO src.vers VALUES (1, 'a', 1.5), (2, 'b', 12345678901234567.0123456789)")
+    for stream, column, extra in (
+        ("days", "d", "(3, 'c', '2026-01-03')"),
+        ("vers", "v", "(3, 'c', 12345678901234567.0123456790)"),
+    ):
+        run = _pipeline(session, tenant, pg_config, ReadStrategy.INCREMENTAL, f"inc-{stream}",
+                        stream=stream)
+        pipeline = session.scalars(sa.select(Pipeline).where(Pipeline.name == f"inc-{stream}")).one()
+        pipeline.read_config = {"cursor_column": column}
+        session.commit()
+        first = run()
+        assert first.records_extracted == 2
+        with src.cursor() as cur:
+            cur.execute(f"INSERT INTO src.{stream} VALUES {extra}")
+        second = run()
+        assert second.records_extracted == 2, "watermark must round-trip: re-read row 2 and new row 3"
+        assert _ids(pg_config, "dst", stream) == _ids(pg_config, "src", stream)
+    src.close()
