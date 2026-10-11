@@ -93,6 +93,7 @@ class SchedulerService:
             last_run_queued_at=last_run.queued_at if last_run else None,
             last_run_completed_at=last_run.completed_at if last_run else None,
             last_run_duration_seconds=duration,
+            first_run_at=pipeline.created_at,
         )
 
         if scheduled_for is None:
