@@ -13,6 +13,7 @@ import BehaviorStep from './BehaviorStep'
 import ScheduleStep from './ScheduleStep'
 import { buildScheduleConfig } from '../lib/schedule'
 import { useLatestRequest } from '../lib/latest'
+import { loadFailed } from '../lib/errors'
 
 const STEPS = ['Route', 'Behavior', 'Schedule & review']
 
@@ -44,10 +45,18 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const beginStreamsRequest = useLatestRequest()
   const beginSchemaRequest = useLatestRequest()
 
+  const [connectionsLoaded, setConnectionsLoaded] = useState(false)
+
   useEffect(() => {
-    void api.listConnections().then(setConnections)
-    void api.catalogConnectors().then(setConnectors)
-    void api.catalogOptions().then(setOptions)
+    api
+      .listConnections()
+      .then((c) => {
+        setConnections(c)
+        setConnectionsLoaded(true)
+      })
+      .catch((e) => setError(loadFailed('connections', e)))
+    api.catalogConnectors().then(setConnectors).catch((e) => setError(loadFailed('connectors', e)))
+    api.catalogOptions().then(setOptions).catch((e) => setError(loadFailed('pipeline options', e)))
   }, [])
 
   const sourceConns = connections.filter((c) => c.role === 'source')
@@ -201,6 +210,12 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         </span>
       </div>
       {error && <p className="error">{error}</p>}
+      {connectionsLoaded && (sourceConns.length === 0 || destConns.length === 0) && (
+        <p className="muted">
+          A pipeline needs a source and a destination connection.{' '}
+          <a href="/connections/new">Add a connection</a> first.
+        </p>
+      )}
 
       {step === 0 && (
         <RouteStep

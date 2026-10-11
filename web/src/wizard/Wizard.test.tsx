@@ -300,3 +300,20 @@ describe('Wizard request races', () => {
     expect(screen.queryByText('orders_from_pg')).toBeNull()
   })
 })
+
+describe('Wizard initial load', () => {
+  it('reports a failed load instead of rendering an empty wizard', async () => {
+    // M-25: the initial loads had no error handling: an unhandled rejection and a blank
+    // Behavior step with Next permanently disabled, and no message.
+    vi.spyOn(api, 'catalogOptions').mockRejectedValue(new Error('server down'))
+    render(<Wizard onDone={() => {}} onCancel={() => {}} />)
+    expect(await screen.findByText(/Could not load .*server down/)).toBeInTheDocument()
+  })
+
+  it('explains that connections are needed when there are none', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([])
+    render(<Wizard onDone={() => {}} onCancel={() => {}} />)
+    const hint = await screen.findByText(/needs a source and a destination connection/)
+    expect(hint.closest('p')?.querySelector('a')).toHaveAttribute('href', '/connections/new')
+  })
+})
