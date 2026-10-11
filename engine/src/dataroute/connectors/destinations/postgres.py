@@ -576,6 +576,30 @@ class PostgresDestination(BaseDestination):
             cur.execute(sql.SQL("SELECT count(*) FROM {}").format(staging_ident))
             staged = cur.fetchone()[0]
 
+            # An empty snapshot is far likelier a source problem (a revoked grant, an RLS
+            # policy, a transiently empty view) than a genuinely emptied table, and these
+            # modes would remove every row. Refuse before touching anything; a user whose
+            # source really is empty clears the destination table themselves.
+            removes_rows = write_mode == WriteMode.REPLACE or delete_strategy in (
+                DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE
+            )
+            if staged == 0 and removes_rows:
+                live = (
+                    sql.SQL(" WHERE {} IS NULL").format(sql.Identifier(_CURATED_DELETED))
+                    if write_mode != WriteMode.REPLACE
+                    and delete_strategy == DeleteStrategy.SOFT_DELETE
+                    else sql.SQL("")
+                )
+                cur.execute(sql.SQL("SELECT count(*) FROM {}{}").format(final_ident, live))
+                existing = cur.fetchone()[0]
+                if existing:
+                    self._conn.rollback()
+                    raise RuntimeError(
+                        f"The source returned no rows; refusing to remove the {existing} rows "
+                        f"in {final_schema}.{final_table}. If the source really is empty, "
+                        f"clear the destination table yourself."
+                    )
+
             if write_mode == WriteMode.REPLACE:
                 cur.execute(sql.SQL("TRUNCATE {}").format(final_ident))
 

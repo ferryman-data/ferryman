@@ -1152,3 +1152,46 @@ def test_timestamp_precision_is_widened_in_place(pg_config):
     finally:
         dest.close()
     assert _col_type(pg_config, "users", "ts") == "timestamp without time zone"
+
+
+def _merge_empty(pg_config, write_mode, delete_strategy):
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.merge_to_final(STAGING, "users", PK, write_mode, delete_strategy)
+    finally:
+        dest.close()
+
+
+@pytest.mark.parametrize("write_mode, delete_strategy", [
+    (WriteMode.MERGE, DeleteStrategy.HARD_DELETE),
+    (WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
+    (WriteMode.REPLACE, DeleteStrategy.IGNORE),
+])
+def test_an_empty_snapshot_never_empties_a_populated_table(pg_config, write_mode, delete_strategy):
+    # M-20: a source that came back empty (a revoked grant, an RLS policy, a transiently
+    # empty view) deleted, soft-deleted or truncated every destination row and SUCCEEDED.
+    dest = _prepared_dest(pg_config, [_rec(1, "a"), _rec(2, "b")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    with pytest.raises(RuntimeError, match="no rows"):
+        _merge_empty(pg_config, write_mode, delete_strategy)
+    assert _rows(pg_config, "SELECT id, _deleted_at FROM users ORDER BY id") == [(1, None), (2, None)]
+
+
+def test_an_empty_snapshot_into_an_empty_table_is_fine(pg_config):
+    _merge_empty(pg_config, WriteMode.MERGE, DeleteStrategy.HARD_DELETE)
+    _merge_empty(pg_config, WriteMode.REPLACE, DeleteStrategy.IGNORE)
+
+
+def test_an_empty_snapshot_without_delete_handling_is_fine(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "a")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    _merge_empty(pg_config, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    assert _rows(pg_config, "SELECT id FROM users") == [(1,)]
