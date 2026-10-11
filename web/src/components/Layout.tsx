@@ -1,6 +1,7 @@
 import { NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useTheme } from '../theme'
+import { useToast } from '../toast/ToastContext'
 
 const NAV = [
   {
@@ -41,6 +42,10 @@ export function navItemsFor(role: string | undefined) {
 export default function Layout() {
   const { user, logout } = useAuth()
   const { theme, toggle } = useTheme()
+  const toast = useToast()
+  // The session stays valid if the request failed, so say so rather than fail silently.
+  const signOut = () =>
+    logout().catch((e) => toast.error(`Sign out failed: ${e instanceof Error ? e.message : e}`))
   return (
     <div className="app">
       <aside className="sidebar">
@@ -65,7 +70,7 @@ export default function Layout() {
           <button className="link" onClick={toggle}>
             {theme === 'dark' ? 'Light mode' : 'Dark mode'}
           </button>
-          <button className="link" onClick={() => void logout()}>
+          <button className="link" onClick={() => void signOut()}>
             Sign out
           </button>
         </div>

@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest'
-import { navItemsFor } from './Layout'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import Layout, { navItemsFor } from './Layout'
+import * as auth from '../auth/AuthContext'
+import { ToastProvider } from '../toast/ToastContext'
+
+afterEach(() => vi.restoreAllMocks())
 
 describe('navItemsFor', () => {
   it('adds the Admin entry only for admins', () => {
@@ -15,5 +21,27 @@ describe('navItemsFor', () => {
       'Connections',
       'Runs',
     ])
+  })
+})
+
+describe('Layout sign out', () => {
+  it('reports a failed sign-out instead of failing silently', async () => {
+    // L-28: a rejected logout was an unhandled rejection; the user stayed signed in with
+    // no feedback.
+    vi.spyOn(auth, 'useAuth').mockReturnValue({
+      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN' },
+      loading: false,
+      login: vi.fn(),
+      logout: vi.fn().mockRejectedValue(new Error('gateway timeout')),
+    } as never)
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <Layout />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByText('Sign out'))
+    expect(await screen.findByText(/Sign out failed: gateway timeout/)).toBeInTheDocument()
   })
 })

@@ -26,6 +26,10 @@ export default function AdminUsers() {
   const [role, setRole] = useState('MEMBER')
   const [busy, setBusy] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<User | null>(null)
+  const [resetting, setResetting] = useState<User | null>(null)
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [resetError, setResetError] = useState<string | null>(null)
 
   const load = () => {
     api
@@ -57,11 +61,27 @@ export default function AdminUsers() {
       setCreating(false)
     }, `${email} created`)
 
-  const resetPassword = (u: User) => {
-    const pw = window.prompt(`New password for ${u.email}`)
-    if (!pw) return
-    void act(() => api.updateUser(u.id, { password: pw }), `${u.email}: password reset`)
+  const openReset = (u: User) => {
+    setResetting(u)
+    setNewPassword('')
+    setConfirmPassword('')
+    setResetError(null)
   }
+
+  const resetPassword = async (u: User) => {
+    setBusy(true)
+    setResetError(null)
+    try {
+      await api.updateUser(u.id, { password: newPassword })
+      toast.success(`${u.email}: password reset`)
+      setResetting(null)
+    } catch (e) {
+      setResetError(e instanceof Error ? e.message : 'Reset failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const mismatch = confirmPassword !== '' && confirmPassword !== newPassword
 
   const remove = (u: User) => {
     setPendingDelete(null)
@@ -152,7 +172,7 @@ export default function AdminUsers() {
                 </td>
                 <td>
                   <div className="row-actions">
-                    <button className="btn-ghost" disabled={busy} onClick={() => resetPassword(u)}>
+                    <button className="btn-ghost" disabled={busy} onClick={() => openReset(u)}>
                       Reset password
                     </button>
                     {!isSelf && (
@@ -186,6 +206,46 @@ export default function AdminUsers() {
         </tbody>
       </table>
 
+      {resetting && (
+        <ConfirmDialog
+          title="Reset password"
+          body={
+            <>
+              <strong>{resetting.email}</strong> will be signed out everywhere and must use the
+              new password.
+            </>
+          }
+          confirmLabel="Reset password"
+          danger={false}
+          busy={busy}
+          canConfirm={newPassword.length >= MIN_PASSWORD && newPassword === confirmPassword}
+          error={resetError}
+          onConfirm={() => void resetPassword(resetting)}
+          onCancel={() => setResetting(null)}
+        >
+          <label className="modal-typed">
+            <span>New password</span>
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+            />
+          </label>
+          <label className="modal-typed">
+            <span>Confirm new password</span>
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+            />
+          </label>
+          <p className="muted small">
+            {mismatch ? "The passwords don't match." : `At least ${MIN_PASSWORD} characters.`}
+          </p>
+        </ConfirmDialog>
+      )}
       {pendingDelete && (
         <ConfirmDialog
           title="Delete user"

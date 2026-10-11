@@ -9,6 +9,8 @@ interface Props {
   requireTyped?: string
   error?: string | null
   busy?: boolean
+  // False keeps the confirm button disabled, for dialogs whose children collect input.
+  canConfirm?: boolean
   onConfirm: () => void
   onCancel: () => void
 }
@@ -22,6 +24,7 @@ export default function ConfirmDialog({
   requireTyped,
   error,
   busy = false,
+  canConfirm = true,
   onConfirm,
   onCancel,
 }: Props) {
@@ -95,7 +98,7 @@ export default function ConfirmDialog({
           <button
             type="button"
             className={danger ? 'btn-danger' : ''}
-            disabled={busy || !satisfied}
+            disabled={busy || !satisfied || !canConfirm}
             onClick={onConfirm}
           >
             {confirmLabel}

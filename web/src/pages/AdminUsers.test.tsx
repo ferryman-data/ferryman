@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import AdminUsers from './AdminUsers'
 import { api, type User } from '../api/client'
@@ -133,5 +133,45 @@ describe('AdminUsers empty state', () => {
     )
     await waitFor(() => expect(screen.getByText(/gateway timeout/)).toBeInTheDocument())
     expect(screen.queryByText('No users')).toBeNull()
+  })
+})
+
+describe('AdminUsers password reset', () => {
+  // L-28: window.prompt showed the password in plain text with no confirmation, so a typo
+  // locked the user out.
+  const open = async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getAllByText('Reset password').length).toBeGreaterThan(0))
+    fireEvent.click(screen.getAllByText('Reset password')[1])
+  }
+
+  it('asks twice, masked, and only accepts a matching password the API would take', async () => {
+    const prompt = vi.spyOn(window, 'prompt')
+    const update = vi.spyOn(api, 'updateUser').mockResolvedValue(other)
+    await open()
+    expect(prompt).not.toHaveBeenCalled()
+    const first = screen.getByLabelText('New password')
+    const again = screen.getByLabelText('Confirm new password')
+    expect(first).toHaveAttribute('type', 'password')
+    const confirm = within(screen.getByRole('dialog')).getByRole('button', { name: 'Reset password' })
+    fireEvent.change(first, { target: { value: 'new-password' } })
+    fireEvent.change(again, { target: { value: 'new-passwerd' } })
+    expect(confirm).toBeDisabled()
+    expect(screen.getByText(/don't match/)).toBeInTheDocument()
+    fireEvent.change(again, { target: { value: 'new-password' } })
+    fireEvent.click(confirm)
+    await waitFor(() => expect(update).toHaveBeenCalledWith('u2', { password: 'new-password' }))
+  })
+
+  it('keeps the dialog open with the reason when the reset fails', async () => {
+    vi.spyOn(api, 'updateUser').mockRejectedValue(new Error('password: too short'))
+    await open()
+    fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'new-password' } })
+    fireEvent.change(screen.getByLabelText('Confirm new password'), {
+      target: { value: 'new-password' },
+    })
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reset password' }))
+    expect(await screen.findByText('password: too short')).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 })
