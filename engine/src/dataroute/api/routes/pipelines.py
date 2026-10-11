@@ -10,6 +10,7 @@ from dataroute.api.schemas import (
     PipelineOut,
     PipelineUpdate,
     PipelineValidateRequest,
+    ValidationOut,
 )
 
 router = APIRouter()
@@ -20,10 +21,8 @@ def create(body: PipelineCreate, user=Depends(current_user), db=Depends(get_sess
     return svc.create_pipeline(db, user.tenant_id, body)
 
 
-@router.post("/pipelines/validate")
-def validate(
-    body: PipelineValidateRequest, user=Depends(current_user), db=Depends(get_session)
-) -> dict:
+@router.post("/pipelines/validate", response_model=ValidationOut)
+def validate(body: PipelineValidateRequest, user=Depends(current_user), db=Depends(get_session)):
     return svc.validate_pipeline(db, user.tenant_id, body)
 
 

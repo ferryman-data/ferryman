@@ -150,3 +150,48 @@ class RunOut(BaseModel):
     records_skipped: int
     error_message: str | None
     checkpoint_data: dict | None
+
+
+class EnumOption(BaseModel):
+    value: str
+    description: str
+
+
+class CatalogOptionsOut(BaseModel):
+    read_strategies: list[EnumOption]
+    write_modes: list[EnumOption]
+    delete_strategies: list[EnumOption]
+    schedule_types: list[EnumOption]
+    run_statuses: list[EnumOption]
+    constraints: dict
+
+
+class CatalogConnectorOut(BaseModel):
+    # Sources carry supported_strategies, destinations the other two; the route drops the
+    # ones that don't apply (response_model_exclude_none).
+    name: str
+    role: str
+    config_schema: dict
+    supported_strategies: list[str] | None = None
+    supported_write_modes: list[str] | None = None
+    supported_delete_strategies: list[str] | None = None
+
+
+class ConnectionTestOut(BaseModel):
+    ok: bool
+    error: str | None
+
+
+class StreamsOut(BaseModel):
+    streams: list[str]
+
+
+class StreamSchemaOut(BaseModel):
+    stream: str
+    columns: dict[str, str]
+    not_null: list[str]
+
+
+class ValidationOut(BaseModel):
+    valid: bool
+    errors: list[str]

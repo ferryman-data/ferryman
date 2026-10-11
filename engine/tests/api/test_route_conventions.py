@@ -1,0 +1,46 @@
+import ast
+import typing
+from pathlib import Path
+
+from fastapi.routing import APIRoute
+from pydantic import BaseModel
+
+from dataroute.api.app import create_app
+
+_ROUTES = Path(__file__).resolve().parents[2] / "src/dataroute/api/routes"
+# Routes that answer with a bare Response (204, or 200 + warnings) instead of a body model.
+_NO_BODY = {
+    ("POST", "/auth/logout"), ("DELETE", "/connections/{conn_id}"),
+    ("DELETE", "/pipelines/{pipeline_id}"), ("DELETE", "/users/{user_id}"),
+}
+
+
+def _is_model(t) -> bool:
+    if typing.get_origin(t) is list:
+        (t,) = typing.get_args(t)
+    return isinstance(t, type) and issubclass(t, BaseModel)
+
+
+def test_every_route_declares_its_response(api_engine):
+    # L-32: several routes returned bare dicts with no response_model, so the API's output
+    # was whatever the service happened to build. Each route now declares its shape.
+    app = create_app(engine=api_engine, session_secret="test-secret")
+    missing = [
+        (m, r.path)
+        for r in app.routes if isinstance(r, APIRoute) and r.path != "/health"
+        for m in r.methods
+        if not _is_model(r.response_model) and (m, r.path) not in _NO_BODY
+    ]
+    assert missing == []
+
+
+def test_routes_hold_no_queries():
+    # L-32: auth queried users and checked passwords in its route while every other
+    # resource kept that in its service module (api/<resource>.py).
+    offenders = []
+    for path in _ROUTES.glob("*.py"):
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module in ("sqlalchemy", "dataroute.db.models.user"):
+                offenders.append(f"{path.name}: from {node.module} import …")
+    assert offenders == []
