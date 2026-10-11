@@ -816,26 +816,49 @@ class PostgresDestination(BaseDestination):
 
     def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int:
         active = {pid.replace("-", "") for pid in active_pipeline_ids}
-        with self._conn.cursor() as cur:
-            cur.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = %s",
-                (self._schema,),
-            )
-            staging_tables = [
-                name for (name,) in cur.fetchall() if name.startswith(_STAGING_PREFIX)
-            ]
-            dropped = 0
-            for name in staging_tables:
-                suffix = name[len(_STAGING_PREFIX):]
-                if suffix not in active:
-                    cur.execute(
-                        sql.SQL("DROP TABLE IF EXISTS {}").format(
-                            sql.Identifier(self._schema, name)
+        # The run carries on with this connection when cleanup fails, so never leave it in
+        # an aborted transaction.
+        try:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    "SELECT table_name FROM information_schema.tables WHERE table_schema = %s",
+                    (self._schema,),
+                )
+                staging_tables = [
+                    name for (name,) in cur.fetchall() if name.startswith(_STAGING_PREFIX)
+                ]
+                # The active-pipeline list was read before this listing, so a run claimed
+                # in between isn't in it. A live run holds its staging table's advisory lock
+                # (prepare_staging_table, until close): the precise in-use test. A DROP
+                # blocked behind someone else's lock gives up rather than hang this run.
+                cur.execute("SET LOCAL lock_timeout = '5s'")
+                dropped = 0
+                for name in staging_tables:
+                    suffix = name[len(_STAGING_PREFIX):]
+                    if suffix in active:
+                        continue
+                    key = _staging_lock_key(self._schema, name)
+                    cur.execute("SELECT pg_try_advisory_lock(%s)", (key,))
+                    if not cur.fetchone()[0]:
+                        continue
+                    try:
+                        cur.execute(
+                            sql.SQL("DROP TABLE IF EXISTS {}").format(
+                                sql.Identifier(self._schema, name)
+                            )
                         )
-                    )
+                    except Exception:
+                        # Session-level locks outlive a rollback; release it before raising.
+                        self._conn.rollback()
+                        cur.execute("SELECT pg_advisory_unlock(%s)", (key,))
+                        raise
+                    cur.execute("SELECT pg_advisory_unlock(%s)", (key,))
                     dropped += 1
-        self._conn.commit()
-        return dropped
+            self._conn.commit()
+            return dropped
+        except Exception:
+            self._conn.rollback()
+            raise
 
     def drop_final_table(self, stream: str) -> None:
         schema, table = self._locate(stream)

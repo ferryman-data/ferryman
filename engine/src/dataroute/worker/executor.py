@@ -141,8 +141,14 @@ class RunExecutor:
             destination.prepare_staging_table(
                 staging_table, pipeline.stream, schema, pipeline.primary_key_columns
             )
-            destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids())
-            source.cleanup_stale_slots(self._get_cdc_pipeline_id_hexes())
+            self._housekeep(
+                "stale staging tables",
+                lambda: destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids()),
+            )
+            self._housekeep(
+                "stale replication slots",
+                lambda: source.cleanup_stale_slots(self._get_cdc_pipeline_id_hexes()),
+            )
 
             self._set_run(
                 run_id, token, status=RunStatus.RUNNING, started_at=datetime.now(timezone.utc)
@@ -267,6 +273,15 @@ class RunExecutor:
                     self._delete_claim(run_id, token)
             except Exception:
                 pass
+
+    def _housekeep(self, what: str, cleanup) -> None:
+        # Cleanup for other pipelines' leftovers; its failure (a table another role owns, a
+        # lock timeout) is not this run's failure.
+        try:
+            cleanup()
+        except Exception:
+            log.warning("Could not clean up %s", what, exc_info=True)
+            self._session.rollback()
 
     def _set_run(self, run_id: uuid.UUID, token: uuid.UUID | None, **values) -> None:
         result = self._session.execute(

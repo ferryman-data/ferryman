@@ -1195,3 +1195,42 @@ def test_an_empty_snapshot_without_delete_handling_is_fine(pg_config):
         dest.close()
     _merge_empty(pg_config, WriteMode.MERGE, DeleteStrategy.IGNORE)
     assert _rows(pg_config, "SELECT id FROM users") == [(1,)]
+
+
+def test_cleanup_skips_a_staging_table_a_live_run_holds(pg_config):
+    # M-27: active pipeline ids were read before the staging tables were listed, so a run
+    # claimed in between had its fresh staging table dropped mid-load. The staging lock is
+    # the precise "in use" signal.
+    live = "_dr_staging_" + "a" * 32
+    stale = "_dr_staging_" + "b" * 32
+    running = PostgresDestination()
+    running.connect(pg_config)
+    running.prepare_staging_table(live, "users", SCHEMA, PK)
+    _exec(pg_config, f"CREATE TABLE {stale} (id integer)")
+
+    janitor = PostgresDestination()
+    janitor.connect(pg_config)
+    try:
+        dropped = janitor.cleanup_stale_staging_tables(active_pipeline_ids=[])
+    finally:
+        janitor.close()
+        running.close()
+    tables = {t for (t,) in _rows(pg_config, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")}
+    assert live in tables, "a staging table held by a live run must survive"
+    assert stale not in tables
+    assert dropped == 1
+
+
+def test_a_failed_cleanup_leaves_the_connection_usable(pg_config):
+    # The run swallows a cleanup failure and carries on with the same connection, so the
+    # cleanup must not leave it inside an aborted transaction.
+    _exec(pg_config, "CREATE TABLE base (id integer)",
+          "CREATE VIEW _dr_staging_cccccccccccccccccccccccccccccccc AS SELECT * FROM base")
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        with pytest.raises(psycopg2.errors.WrongObjectType):  # the real error, not a mask
+            dest.cleanup_stale_staging_tables(active_pipeline_ids=[])
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    finally:
+        dest.close()
