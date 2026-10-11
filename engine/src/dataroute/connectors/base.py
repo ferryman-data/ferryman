@@ -13,6 +13,13 @@ class JsonText(str):
     pass
 
 
+class ServerText(str):
+    # A value Python's type can't hold (an infinite or BC date/timestamp, an interval with
+    # months), carried as the source's own text. Destinations write it verbatim, and it never
+    # becomes an incremental watermark: "infinity" would compare past every later value.
+    pass
+
+
 @dataclass
 class SourceSchema:
     stream: str
