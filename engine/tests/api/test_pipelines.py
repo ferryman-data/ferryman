@@ -636,3 +636,56 @@ def test_create_rejects_an_empty_stream(client, user):
     r = client.post("/pipelines", json=_payload(s, d, stream="  "))
     assert r.status_code == 400
     assert "stream" in r.json()["detail"]
+
+
+# --- delete vs. a run starting mid-delete (M-17) ---
+
+
+def _status(api_engine, pipeline_id):
+    from sqlalchemy.orm import Session
+
+    from dataroute.db.models.pipeline import Pipeline
+
+    with Session(api_engine) as s:
+        return s.get(Pipeline, uuid.UUID(pipeline_id)).status.value
+
+
+def test_delete_disables_the_pipeline_before_touching_the_destination(client, user, api_engine, mocker):
+    # Between the "no active run" check and the row delete the scheduler could queue a run
+    # and a worker start it, recreating the table this delete just dropped.
+    dest = _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    seen = {}
+    dest.drop_final_table.side_effect = lambda stream: seen.setdefault("status", _status(api_engine, created["id"]))
+
+    assert client.delete(f"/pipelines/{created['id']}?drop_destination_table=true").status_code == 204
+    assert seen["status"] == "DISABLED"
+
+
+def test_an_aborted_delete_restores_the_pipeline_status(client, user, api_engine, mocker):
+    dest = _fake_dest(mocker)
+    dest.drop_final_table.side_effect = RuntimeError("permission denied")
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    assert client.delete(f"/pipelines/{created['id']}?drop_destination_table=true").status_code == 502
+    assert _status(api_engine, created["id"]) == "ACTIVE"
+
+    _run_row(api_engine, uuid.UUID(created["id"]), user.tenant_id, "RUNNING")
+    assert client.delete(f"/pipelines/{created['id']}").status_code == 409
+    assert _status(api_engine, created["id"]) == "ACTIVE"
+
+
+def test_delete_aborts_if_a_run_started_during_cleanup(client, user, api_engine, mocker):
+    dest = _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    dest.drop_staging_table.side_effect = lambda staging: _run_row(
+        api_engine, uuid.UUID(created["id"]), user.tenant_id, "CLAIMED", claimed=True
+    )
+    r = client.delete(f"/pipelines/{created['id']}")
+    assert r.status_code == 409, r.text
+    assert client.get(f"/pipelines/{created['id']}").status_code == 200
