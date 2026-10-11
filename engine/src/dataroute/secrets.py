@@ -95,14 +95,18 @@ class ChainedSecretResolver:
         )
 
 
+def db_then_env_resolver(session, fernet) -> SecretResolver:
+    # The one resolution policy for runs and for the API's /test, /streams and /schema, so
+    # a connection that runs also tests.
+    return ChainedSecretResolver(DbSecretResolver(session, fernet), EnvSecretResolver())
+
+
 def build_secret_resolver(session, secret_key: str | None) -> SecretResolver:
     # DbSecretResolver (if a key is configured) with an env fallback; else env only.
     if secret_key:
         from cryptography.fernet import Fernet
 
-        return ChainedSecretResolver(
-            DbSecretResolver(session, Fernet(secret_key)), EnvSecretResolver()
-        )
+        return db_then_env_resolver(session, Fernet(secret_key))
     return EnvSecretResolver()
 
 

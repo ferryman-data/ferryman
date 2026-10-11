@@ -360,6 +360,8 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
   `x-secret` fields into the `secrets` table (`kv:<uuid-hex>` ref); the **worker** builds a
   `ChainedSecretResolver(DbSecretResolver, EnvSecretResolver)` when `Settings.secret_key` is
   set (`build_secret_resolver`), so uuid refs resolve from the DB and legacy `kv:<name>` refs
-  fall back to env.
+  fall back to env. The API's `/test`, `/streams`, `/schema` and pipeline delete use the same chain
+  (`secrets.db_then_env_resolver`) — a DB-only API resolver failed `/test` for a legacy connection that
+  runs fine — and `/test` resolves inside its try, so an unresolvable ref is `ok:false`, not a 500 (review L-06).
 - **The API image needs the connector drivers** (psycopg2, pyodbc/msodbcsql18) because
   `test`/`streams`/`schema` run real `connect()`/`discover()` (a `Dockerfile.api` is pending).
