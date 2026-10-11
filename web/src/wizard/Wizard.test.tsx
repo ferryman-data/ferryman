@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Wizard from './Wizard'
 import { api, type CatalogOptions, type Connection, type ConnectorCatalogEntry } from '../api/client'
@@ -277,5 +277,26 @@ describe('Wizard going Back to change the route', () => {
       primary_key_columns: ['cust_id'],
       read_config: null,
     })
+  })
+})
+
+describe('Wizard request races', () => {
+  it('ignores a slow table list for a source the user has already switched away from', async () => {
+    // M-22: the first source's streams arrived after the second's and replaced them, so
+    // picking a table then queried the wrong connection.
+    let releaseFirst: (v: { streams: string[] }) => void = () => {}
+    vi.spyOn(api, 'listStreams').mockImplementation((id: string) =>
+      id === 's1'
+        ? new Promise((resolve) => (releaseFirst = resolve))
+        : Promise.resolve({ streams: ['customers'] }),
+    )
+    render(<Wizard onDone={() => {}} onCancel={() => {}} />)
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'sql-src (azuresql)')
+    await screen.findByText('Table / stream')
+    await act(async () => releaseFirst({ streams: ['orders_from_pg'] }))
+    await choose('Table / stream', 'customers')
+    expect(screen.queryByText('orders_from_pg')).toBeNull()
   })
 })

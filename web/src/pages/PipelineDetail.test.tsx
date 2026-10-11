@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import PipelineDetail from './PipelineDetail'
@@ -124,5 +124,23 @@ describe('PipelineDetail', () => {
     renderPage()
     await waitFor(() => expect(screen.getByLabelText('Run now')).toBeInTheDocument())
     expect(screen.getByLabelText('Delete pipeline')).toBeInTheDocument()
+  })
+
+  it('ignores a slow runs page the user has already left', async () => {
+    stub({ total: 100 })
+    let releasePage2: (v: { items: Run[]; total: number }) => void = () => {}
+    vi.spyOn(api, 'pipelineRuns').mockImplementation((_id, p) => {
+      const page = (p?.offset ?? 0) / 10 + 1
+      if (page === 2) return new Promise((resolve) => (releasePage2 = resolve))
+      return Promise.resolve({ items: [{ ...run, id: `r${page}`, records_extracted: page * 100 }], total: 100 })
+    })
+    renderPage()
+    await screen.findByText('100')
+    fireEvent.click(screen.getByText('Next'))
+    fireEvent.click(screen.getByText('Next'))
+    await screen.findByText('300')
+    await act(async () => releasePage2({ items: [{ ...run, id: 'r2', records_extracted: 200 }], total: 100 }))
+    expect(screen.getByText('300')).toBeInTheDocument()
+    expect(screen.queryByText('200')).toBeNull()
   })
 })
