@@ -92,11 +92,22 @@ def validate_source_primary_key(pipeline, source: BaseSource, schema: SourceSche
             f"(columns: {sorted(schema.columns)})"
         )
     # None => can't structurally verify (view/foreign table); trust the config.
-    if source.has_unique_key(pipeline.stream, pk) is False:
+    unique = source.has_unique_key(pipeline.stream, pk)
+    if unique is False:
         raise PipelineConfigError(
             f"Source {pipeline.stream} has no unique key covering primary_key_columns "
             f"{pk}; dedup-on-PK would silently collapse distinct rows. Declare a "
             f"PRIMARY KEY/UNIQUE constraint or correct primary_key_columns."
+        )
+    # A unique index over nullable columns admits any number of NULLs, so it doesn't prove
+    # uniqueness, and the final table's primary key can't store NULL. Only checked where
+    # uniqueness was verified: views report every column nullable.
+    nullable = [c for c in pk if c not in schema.not_null]
+    if unique is True and nullable:
+        raise PipelineConfigError(
+            f"primary_key_columns {nullable} of {pipeline.stream} allow NULL; a unique "
+            f"index there does not make the key unique, and the destination primary key "
+            f"cannot hold NULL. Declare them NOT NULL or choose other key columns."
         )
     if pipeline.read_strategy == ReadStrategy.CDC:
         # A DELETE event carries only the replica-identity columns, so a PK outside them

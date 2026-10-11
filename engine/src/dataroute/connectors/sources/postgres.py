@@ -330,7 +330,9 @@ class PostgresSource(BaseSource):
                 self._conn.rollback()
                 return None
             # Plain unique indexes only: indpred excludes partial, indexprs excludes
-            # expression indexes (neither guarantees whole-column uniqueness).
+            # expression indexes (neither guarantees whole-column uniqueness), and
+            # indisvalid/indisready exclude the INVALID index a failed CREATE UNIQUE INDEX
+            # CONCURRENTLY leaves behind over duplicate rows.
             cur.execute(
                 "SELECT array_agg(a.attname) "
                 "FROM pg_index i "
@@ -338,7 +340,8 @@ class PostgresSource(BaseSource):
                 "JOIN pg_namespace n ON n.oid = c.relnamespace "
                 "JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY(i.indkey) "
                 "WHERE n.nspname = %s AND c.relname = %s "
-                "AND i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL "
+                "AND i.indisunique AND i.indisvalid AND i.indisready "
+                "AND i.indpred IS NULL AND i.indexprs IS NULL "
                 "GROUP BY i.indexrelid",
                 (schema_name, table),
             )
