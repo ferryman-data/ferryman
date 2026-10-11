@@ -27,7 +27,12 @@ _CDC_POLL_TIMEOUT = 1.0
 _CDC_DRAIN_TIMEOUT = 900.0
 _MARKER_PREFIX = "dataroute"
 # wal2json (format-version 2) emits one JSON change object per message.
-_OP_MAP = {"I": Operation.INSERT, "U": Operation.UPDATE, "D": Operation.DELETE}
+_OP_MAP = {
+    "I": Operation.INSERT,
+    "U": Operation.UPDATE,
+    "D": Operation.DELETE,
+    "T": Operation.TRUNCATE,  # carries no columns
+}
 
 
 _INTEGER_TYPES = frozenset({"smallint", "integer", "bigint", "oid"})

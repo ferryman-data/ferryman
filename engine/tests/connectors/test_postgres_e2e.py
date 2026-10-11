@@ -726,3 +726,22 @@ def test_cdc_rejects_a_primary_key_outside_the_replica_identity_end_to_end(
         cur.execute("SELECT email FROM dst.users ORDER BY email")
         assert cur.fetchall() == [("b@x",)]
     check.close()
+
+
+def test_cdc_truncate_end_to_end(cdc_pg_config, session, tenant):
+    src = psycopg2.connect(**cdc_pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
+        cur.execute("INSERT INTO src.items VALUES (1, 'a'), (2, 'b')")
+    run = _pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "cdc-truncate",
+                    stream="items", delete_strategy=DeleteStrategy.HARD_DELETE)
+    run()
+    with src.cursor() as cur:
+        cur.execute("INSERT INTO src.items VALUES (3, 'c')")
+        cur.execute("TRUNCATE src.items")
+        cur.execute("INSERT INTO src.items VALUES (4, 'd')")
+    run()
+    src.close()
+    assert _ids(cdc_pg_config, "dst") == _ids(cdc_pg_config, "src") == [(4, "d")]

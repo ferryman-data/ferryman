@@ -623,11 +623,23 @@ class PostgresDestination(BaseDestination):
 
             ts_col = sql.Identifier(_CURATED_TS)
             insert_cols = sql.SQL("{}, {}").format(col_list, ts_col)
-            collapse_filter = (
-                None
-                if delete_strategy == DeleteStrategy.HARD_DELETE
-                else sql.SQL("WHERE _dr_operation IS DISTINCT FROM 'DELETE'")
-            )
+            conditions = [sql.SQL("_dr_operation IS DISTINCT FROM 'TRUNCATE'")]
+            if delete_strategy == DeleteStrategy.HARD_DELETE:
+                # A source TRUNCATE empties the table at that point in the stream: clear the
+                # final table and apply only what came after the last one. (IGNORE never
+                # propagates deletes, so it skips TRUNCATE like any DELETE.)
+                cur.execute(
+                    sql.SQL(
+                        "SELECT max(_dr_seq) FROM {} WHERE _dr_operation = 'TRUNCATE'"
+                    ).format(staging_ident)
+                )
+                truncated_at = cur.fetchone()[0]
+                if truncated_at is not None:
+                    cur.execute(sql.SQL("TRUNCATE {}").format(final_ident))
+                    conditions.append(sql.SQL("_dr_seq > {}").format(sql.Literal(truncated_at)))
+            else:
+                conditions.append(sql.SQL("_dr_operation IS DISTINCT FROM 'DELETE'"))
+            collapse_filter = sql.SQL("WHERE ") + sql.SQL(" AND ").join(conditions)
             latest = self._latest_per_key(
                 staging_ident,
                 sql.SQL("{cols}, _dr_extracted_at AS {ts}, _dr_operation").format(
@@ -715,12 +727,12 @@ class PostgresDestination(BaseDestination):
         return WriteResult(records_written=written, records_skipped=0, bytes_written=0)
 
     def _omitted_columns(self, cur, staging_ident, candidates: list[str]) -> set[str]:
-        # DELETE events omit every non-key column by nature; only other events' omissions
-        # (unchanged TOAST values) need the per-column treatment.
+        # DELETE and TRUNCATE events omit every non-key column by nature; only other events'
+        # omissions (unchanged TOAST values) need the per-column treatment.
         cur.execute(
             sql.SQL(
                 "SELECT DISTINCT unnest(_dr_absent) FROM {} "
-                "WHERE _dr_operation IS DISTINCT FROM 'DELETE'"
+                "WHERE coalesce(_dr_operation, '') NOT IN ('DELETE', 'TRUNCATE')"
             ).format(staging_ident)
         )
         return {c for (c,) in cur.fetchall()} & set(candidates)
