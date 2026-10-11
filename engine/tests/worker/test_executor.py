@@ -575,13 +575,28 @@ def test_incremental_server_text_never_becomes_the_watermark(session, tenant, or
 
 
 def test_incremental_unserializable_cursor_is_a_config_error_before_merge(session, tenant):
+    # psycopg2 returns bytea as memoryview, which can't be stored as a watermark.
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
-    registry, _, fake_dst = _inc_registry([_ts_rec(1, "a", b"\x00\x01")], WriteResult(1, 0, 0))
+    registry, _, fake_dst = _inc_registry(
+        [_ts_rec(1, "a", memoryview(b"\x00\x01"))], WriteResult(1, 0, 0)
+    )
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
     session.refresh(run)
     assert run.status == RunStatus.CONFIG_ERROR
     assert "updated_at" in run.error_message
     fake_dst.merge_to_final.assert_not_called()
+
+
+def test_incremental_binary_cursor_is_stored_as_hex(session, tenant):
+    # A SQL Server rowversion cursor arrives as bytes, which json can't hold: every run
+    # ended CONFIG_ERROR. Stored as a \x-prefixed hex string, which the source binds back.
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
+    records = [_ts_rec(1, "a", b"\x00\x00\x07\xd1"), _ts_rec(2, "b", b"\x00\x00\x07\xd3")]
+    registry, _, _ = _inc_registry(records, WriteResult(2, 0, 0))
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert run.checkpoint_data == {"cursor_column": "updated_at", "cursor_value": "\\x000007d3"}
 
 
 def test_incremental_second_run_loads_prior_checkpoint(session, tenant):

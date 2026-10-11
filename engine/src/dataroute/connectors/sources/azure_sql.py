@@ -107,6 +107,7 @@ def _datetimeoffset(raw: bytes) -> datetime:
 
 
 _NAIVE_DATETIME_TYPES = frozenset({"datetime", "datetime2", "smalldatetime"})
+_BINARY_TYPES = frozenset({"binary", "varbinary", "timestamp", "rowversion"})
 
 
 def _cursor_param(value, sqlserver_type: str | None):
@@ -116,6 +117,10 @@ def _cursor_param(value, sqlserver_type: str | None):
     # the isoformat string (offset included) correctly; date and time strings parse too.
     if isinstance(value, str) and sqlserver_type in _NAIVE_DATETIME_TYPES:
         return datetime.fromisoformat(value)
+    # A binary cursor (rowversion) is stored as \x<hex>; bound as a string, SQL Server
+    # refuses the comparison ("Implicit conversion from nvarchar to timestamp").
+    if isinstance(value, str) and sqlserver_type in _BINARY_TYPES and value.startswith("\\x"):
+        return bytes.fromhex(value[2:])
     return value
 
 
