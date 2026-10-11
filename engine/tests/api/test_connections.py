@@ -412,3 +412,40 @@ def test_a_secret_still_referenced_elsewhere_is_kept(client, user, api_engine):
         s.commit()
     assert client.delete(f"/connections/{created['id']}").status_code == 204
     assert _secret_count(api_engine) == 1
+
+
+def _set_password(api_engine, conn_id, value):
+    from dataroute.db.models.source_config import SourceConfig
+
+    with Session(api_engine) as s:
+        row = s.get(SourceConfig, uuid.UUID(conn_id))
+        row.config = {**row.config, "password": value}
+        s.commit()
+
+
+def test_test_reports_an_unresolvable_secret_instead_of_500(client, user, api_engine):
+    # L-06: resolution ran outside the try, so /test answered 500 where /streams said 400.
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    _set_password(api_engine, created["id"], f"kv:{uuid.uuid4().hex}")
+    r = client.post(f"/connections/{created['id']}/test")
+    assert r.status_code == 200
+    assert r.json()["ok"] is False
+    assert "unresolved" in r.json()["error"]
+
+
+def test_test_resolves_secrets_the_way_the_worker_does(client, user, api_engine, monkeypatch):
+    # L-06: the worker falls back to env refs (kv:<name>); the API resolved with the DB only,
+    # so a legacy connection that runs fine failed /test.
+    from dataroute.connectors.sources.postgres import PostgresSource
+
+    seen = {}
+    monkeypatch.setattr(PostgresSource, "connect", lambda self, config: seen.update(config))
+    monkeypatch.setattr(PostgresSource, "close", lambda self: None)
+    monkeypatch.setenv("DATAROUTE_SECRET_LEGACY_PW", "from-env")
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    _set_password(api_engine, created["id"], "kv:legacy_pw")
+    r = client.post(f"/connections/{created['id']}/test")
+    assert r.json() == {"ok": True, "error": None}
+    assert seen["password"] == "from-env"

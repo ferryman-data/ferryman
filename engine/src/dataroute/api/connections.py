@@ -12,7 +12,7 @@ from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.secret import Secret
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.errors import PipelineConfigError
-from dataroute.secrets import DbSecretResolver, resolve_config, secret_fields
+from dataroute.secrets import db_then_env_resolver, resolve_config, secret_fields
 
 _MODELS = {"source": SourceConfig, "destination": DestinationConfig}
 
@@ -207,11 +207,11 @@ def test_connection(session, fernet, tenant_id, conn_id) -> dict:
         if info["role"] == "source"
         else registry.get_destination(info["connector"])
     )
-    resolved = resolve_config(
-        info["config"], DbSecretResolver(session, fernet),
-        config_schema=connector.config_schema, tenant_id=tenant_id,
-    )
     try:
+        resolved = resolve_config(
+            info["config"], db_then_env_resolver(session, fernet),
+            config_schema=connector.config_schema, tenant_id=tenant_id,
+        )
         connector.connect(resolved)
         connector.close()
         return {"ok": True, "error": None}
@@ -224,7 +224,7 @@ def _connected_source(session, fernet, tenant_id, info):
         raise HTTPException(status_code=400, detail="Only source connections support this")
     src = get_registry().get_source(info["connector"])
     resolved = resolve_config(
-        info["config"], DbSecretResolver(session, fernet),
+        info["config"], db_then_env_resolver(session, fernet),
         config_schema=src.config_schema, tenant_id=tenant_id,
     )
     src.connect(resolved)
