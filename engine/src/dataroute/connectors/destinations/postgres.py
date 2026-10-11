@@ -11,6 +11,7 @@ import psycopg2
 from psycopg2 import errors, sql
 
 from dataroute.connectors.base import BaseDestination, JsonText, SourceSchema, WriteResult
+from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from dataroute.enums import DeleteStrategy, WriteMode
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
@@ -218,6 +219,7 @@ class PostgresDestination(BaseDestination):
         self._schema = "public"
 
     def connect(self, config: dict) -> None:
+        check_endpoint(config["host"], config.get("port", 5432))
         self._schema = config.get("schema", "public")
         self._conn = psycopg2.connect(
             host=config["host"],
@@ -226,6 +228,7 @@ class PostgresDestination(BaseDestination):
             user=config["user"],
             password=config.get("password"),
             sslmode=config.get("sslmode"),
+            connect_timeout=CONNECT_TIMEOUT_SECONDS,
         )
 
     def _locate(self, stream: str) -> tuple[str, str]:

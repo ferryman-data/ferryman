@@ -1,0 +1,97 @@
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from dataroute.connectors.endpoints import check_endpoint
+from dataroute.errors import PipelineConfigError
+
+
+@pytest.fixture(autouse=True)
+def control_plane(monkeypatch):
+    monkeypatch.setenv("DATAROUTE_DB_URL", "postgresql://u:p@127.0.0.1:5999/dataroute")
+
+
+def test_link_local_addresses_are_refused():
+    # Cloud metadata (169.254.169.254) and other link-local hosts are never a database.
+    with pytest.raises(PipelineConfigError, match="link-local"):
+        check_endpoint("169.254.169.254", 5432)
+
+
+def test_the_control_plane_database_server_is_refused():
+    # H-14: any member could point a connection at DataRoute's own database and stream
+    # `secrets` / `users` out of it.
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint("127.0.0.1", 5999)
+
+
+def test_the_control_plane_is_matched_by_address_not_spelling():
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint("localhost", 5999)
+
+
+def test_other_ports_and_hosts_are_allowed():
+    check_endpoint("127.0.0.1", 5432)
+    check_endpoint("10.0.0.5", 5999)
+
+
+def test_control_plane_url_without_a_port_means_5432(monkeypatch):
+    monkeypatch.setenv("DATAROUTE_DB_URL", "postgresql://u:p@127.0.0.1/dataroute")
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint("127.0.0.1", 5432)
+
+
+def test_an_unresolvable_host_is_left_to_the_driver():
+    check_endpoint("no-such-host.invalid", 5432)
+
+
+def _capture(monkeypatch, module):
+    seen = {}
+
+    def fake_connect(*args, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("stop before any I/O")
+
+    monkeypatch.setattr(module.psycopg2, "connect", fake_connect)
+    return seen
+
+
+def test_postgres_connectors_check_the_endpoint_before_connecting(monkeypatch):
+    import dataroute.connectors.destinations.postgres as dest_mod
+    import dataroute.connectors.sources.postgres as src_mod
+
+    for module, cls in ((src_mod, src_mod.PostgresSource), (dest_mod, dest_mod.PostgresDestination)):
+        seen = _capture(monkeypatch, module)
+        with pytest.raises(PipelineConfigError):
+            cls().connect({"host": "169.254.169.254", "dbname": "d", "user": "u"})
+        assert seen == {}, "must refuse before opening a connection"
+
+
+def test_postgres_connectors_set_a_connect_timeout(monkeypatch):
+    # A blackholed host used to hang /test (and its API thread) indefinitely.
+    import dataroute.connectors.destinations.postgres as dest_mod
+    import dataroute.connectors.sources.postgres as src_mod
+
+    for module, cls in ((src_mod, src_mod.PostgresSource), (dest_mod, dest_mod.PostgresDestination)):
+        seen = _capture(monkeypatch, module)
+        with pytest.raises(RuntimeError):
+            cls().connect({"host": "10.255.255.1", "dbname": "d", "user": "u"})
+        assert 0 < seen["connect_timeout"] <= 30
+
+
+def test_azure_sql_checks_the_endpoint_and_sets_a_login_timeout(monkeypatch):
+    from dataroute.connectors.sources.azure_sql import AzureSqlSource
+
+    seen = {}
+
+    def fake_connect(conn_str, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("stop")
+
+    monkeypatch.setitem(sys.modules, "pyodbc", SimpleNamespace(connect=fake_connect))
+    with pytest.raises(PipelineConfigError):
+        AzureSqlSource().connect({"server": "169.254.169.254", "database": "d", "user": "u"})
+    assert seen == {}
+    with pytest.raises(RuntimeError):
+        AzureSqlSource().connect({"server": "10.255.255.1", "database": "d", "user": "u"})
+    assert 0 < seen["timeout"] <= 30

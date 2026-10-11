@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from typing import Iterator
 
 from dataroute.connectors.base import BaseSource, SourceSchema
+from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from dataroute.enums import ReadStrategy
 from dataroute.records import Record
 
@@ -132,8 +133,11 @@ class AzureSqlSource(BaseSource):
     def connect(self, config: dict) -> None:
         import pyodbc  # lazy: the native driver lives in the worker image, not every host
 
+        check_endpoint(config["server"], config.get("port", 1433))
         self._schema = config.get("schema", "dbo")
-        self._conn = pyodbc.connect(_build_connection_string(config))
+        self._conn = pyodbc.connect(
+            _build_connection_string(config), timeout=CONNECT_TIMEOUT_SECONDS
+        )
 
     def _locate(self, stream: str) -> tuple[str, str]:
         # A stream is a bare table name in the connection's schema; a dot is part of the
