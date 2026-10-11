@@ -574,3 +574,67 @@ def test_json_values_round_trip_cdc_end_to_end(cdc_pg_config, session, tenant):
     src.close()
     assert _json_text(cdc_pg_config, "dst") == _json_text(cdc_pg_config, "src")
     assert _json_text(cdc_pg_config, "dst")[0][2] == "object"
+
+
+def test_cdc_numeric_values_keep_their_precision_end_to_end(cdc_pg_config, session, tenant):
+    # H-01: wal2json sends numerics as bare JSON numbers and json.loads made them floats, so
+    # numeric(38,10) 12345678901234567.0123456789 landed as 12345678901234568.0000000000.
+    src = psycopg2.connect(**cdc_pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute(
+            "CREATE TABLE src.nums (id int PRIMARY KEY, n numeric(38,10), d double precision, "
+            "r real, b bigint)"
+        )
+    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+                      config={**cdc_pg_config, "schema": "src"})
+    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+                           config={**cdc_pg_config, "schema": "dst"})
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="cdc-numeric",
+        source_config_id=sc.id, destination_config_id=dc.id,
+        stream="nums", read_strategy=ReadStrategy.CDC,
+        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+    registry = ConnectorRegistry()
+    registry.register_source(PostgresSource)
+    registry.register_destination(PostgresDestination)
+    executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
+
+    def _run():
+        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+                          status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc), worker_id="w0")
+        session.add(run)
+        session.commit()
+        session.add(RunClaim(run_id=run.id, worker_id="w0"))
+        session.commit()
+        executor.execute(run.id)
+        session.refresh(run)
+        assert run.status == RunStatus.SUCCEEDED, run.error_message
+
+    def _rows(schema):
+        check = psycopg2.connect(**cdc_pg_config)
+        with check.cursor() as cur:
+            cur.execute(f"SELECT id, n::text, d::text, r::text, b::text FROM {schema}.nums ORDER BY id")
+            rows = cur.fetchall()
+        check.close()
+        return rows
+
+    _run()  # bootstrap creates the slot
+    with src.cursor() as cur:
+        cur.execute(
+            "INSERT INTO src.nums VALUES "
+            "(1, 12345678901234567.0123456789, 0.1, 0.1, 9223372036854775807), "
+            "(2, -0.0000000001, 1e300, 3.4e38, -9223372036854775808), "
+            "(3, 'NaN', 'Infinity', '-Infinity', 0)"
+        )
+    _run()
+    assert _rows("dst") == _rows("src")
+    src.close()
