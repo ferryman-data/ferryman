@@ -115,3 +115,21 @@ describe('Pipelines page', () => {
     expect(screen.queryByText('Demo')).toBeNull()
   })
 })
+
+describe('Pipelines empty state', () => {
+  // L-23: "No pipelines yet" showed while loading and beside a load error.
+  it('says loading, not empty, before the list arrives', () => {
+    vi.spyOn(api, 'listPipelines').mockReturnValue(new Promise<never>(() => {}))
+    renderPage()
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.queryByText('No pipelines yet')).toBeNull()
+  })
+
+  it('does not claim there are none when the load failed', async () => {
+    vi.spyOn(api, 'listPipelines').mockRejectedValue(new Error('gateway timeout'))
+    renderPage()
+    await waitFor(() => expect(screen.getByText(/gateway timeout/)).toBeInTheDocument())
+    expect(screen.queryByText('No pipelines yet')).toBeNull()
+    expect(screen.queryByText('Loading…')).toBeNull()
+  })
+})

@@ -5,10 +5,11 @@ import { pipelineStatusClass, statusLabel } from '../lib/runs'
 import PipelineActions from '../components/PipelineActions'
 import Wizard from '../wizard/Wizard'
 import { loadFailed } from '../lib/errors'
+import { listStatus } from '../lib/listState'
 
 export default function Pipelines() {
   const navigate = useNavigate()
-  const [pipelines, setPipelines] = useState<Pipeline[]>([])
+  const [pipelines, setPipelines] = useState<Pipeline[] | null>(null)
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -57,7 +58,7 @@ export default function Pipelines() {
           </tr>
         </thead>
         <tbody>
-          {pipelines.map((p) => (
+          {(pipelines ?? []).map((p) => (
             <tr
               key={p.id}
               className="clickable"
@@ -78,7 +79,14 @@ export default function Pipelines() {
               </td>
             </tr>
           ))}
-          {pipelines.length === 0 && (
+          {listStatus(pipelines, error) === 'loading' && (
+            <tr>
+              <td colSpan={7} className="muted">
+                Loading…
+              </td>
+            </tr>
+          )}
+          {listStatus(pipelines, error) === 'empty' && (
             <tr>
               <td colSpan={7} className="empty">
                 <span className="empty-t">No pipelines yet</span>

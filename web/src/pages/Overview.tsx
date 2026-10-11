@@ -6,7 +6,8 @@ import { loadFailed } from '../lib/errors'
 const fmt = (n: number) => n.toLocaleString()
 
 export default function Overview() {
-  const [runs, setRuns] = useState<Run[]>([])
+  const [fetchedRuns, setRuns] = useState<Run[] | null>(null)
+  const runs = fetchedRuns ?? []
   const [pipelines, setPipelines] = useState<Pipeline[]>([])
   const [error, setError] = useState<string | null>(null)
 
@@ -66,7 +67,7 @@ export default function Overview() {
       </div>
 
       <div className="label">Recent runs{active > 0 ? ` · ${active} in flight` : ''}</div>
-      <RunsTable runs={runs.slice(0, 15)} pipelineName={(id) => names[id] ?? id.slice(0, 8)} />
+      <RunsTable runs={fetchedRuns && fetchedRuns.slice(0, 15)} error={error} pipelineName={(id) => names[id] ?? id.slice(0, 8)} />
     </div>
   )
 }

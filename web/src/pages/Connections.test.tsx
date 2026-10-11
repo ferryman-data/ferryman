@@ -145,3 +145,19 @@ describe('Connections page', () => {
     expect(navigate).toHaveBeenCalledWith('/connections/c1/edit')
   })
 })
+
+describe('Connections empty state', () => {
+  it('says loading, not empty, before the list arrives', () => {
+    vi.spyOn(api, 'listConnections').mockReturnValue(new Promise<never>(() => {}))
+    renderPage()
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.queryByText('No connections yet')).toBeNull()
+  })
+
+  it('does not claim there are none when the load failed', async () => {
+    vi.spyOn(api, 'listConnections').mockRejectedValue(new Error('gateway timeout'))
+    renderPage()
+    await waitFor(() => expect(screen.getByText(/gateway timeout/)).toBeInTheDocument())
+    expect(screen.queryByText('No connections yet')).toBeNull()
+  })
+})

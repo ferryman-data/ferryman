@@ -2,9 +2,12 @@ import { useState } from 'react'
 import { api, type Run } from '../api/client'
 import { formatBetween, formatDuration, isActive, isRetryable, statusClass, statusLabel } from '../lib/runs'
 import ConfirmDialog from './ConfirmDialog'
+import { listStatus } from '../lib/listState'
 
 interface Props {
-  runs: Run[]
+  // null until the first response; the page shows a load error itself.
+  runs: Run[] | null
+  error?: string | null
   pipelineName?: (id: string) => string
   // Supplying it offers Cancel on active runs; called after a run is cancelled.
   onCancelled?: () => void
@@ -14,7 +17,7 @@ function when(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : '—'
 }
 
-export default function RunsTable({ runs, pipelineName, onCancelled }: Props) {
+export default function RunsTable({ runs, error = null, pipelineName, onCancelled }: Props) {
   const [open, setOpen] = useState<string | null>(null)
   const [cancelling, setCancelling] = useState<Run | null>(null)
   const [busy, setBusy] = useState(false)
@@ -49,7 +52,7 @@ export default function RunsTable({ runs, pipelineName, onCancelled }: Props) {
           </tr>
         </thead>
         <tbody>
-          {runs.map((r) => (
+          {(runs ?? []).map((r) => (
             <RunRows
               key={r.id}
               run={r}
@@ -60,7 +63,14 @@ export default function RunsTable({ runs, pipelineName, onCancelled }: Props) {
               onCancel={onCancelled && isActive(r.status) ? () => setCancelling(r) : undefined}
             />
           ))}
-          {runs.length === 0 && (
+          {listStatus(runs, error) === 'loading' && (
+            <tr>
+              <td colSpan={pipelineName ? 7 : 6} className="muted">
+                Loading…
+              </td>
+            </tr>
+          )}
+          {listStatus(runs, error) === 'empty' && (
             <tr>
               <td colSpan={pipelineName ? 7 : 6} className="muted">
                 No runs yet.

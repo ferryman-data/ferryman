@@ -14,7 +14,7 @@ export default function PipelineDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
-  const [runs, setRuns] = useState<Run[]>([])
+  const [runs, setRuns] = useState<Run[] | null>(null)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
@@ -141,7 +141,7 @@ export default function PipelineDetail() {
           setPage(1)
         }}
       />
-      <RunsTable runs={runs} onCancelled={load} />
+      <RunsTable runs={runs} error={error} onCancelled={load} />
       <Pagination
         page={page}
         pageSize={pageSize}

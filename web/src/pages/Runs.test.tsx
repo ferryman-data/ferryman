@@ -113,3 +113,23 @@ describe('Runs page', () => {
     expect(screen.queryByText('200')).toBeNull()
   })
 })
+
+describe('Runs empty state', () => {
+  it('says loading, not empty, before the runs arrive', () => {
+    vi.spyOn(api, 'listRuns').mockReturnValue(new Promise<never>(() => {}))
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
+    render(<Runs />)
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.queryByText('No runs yet.')).toBeNull()
+  })
+
+  it('does not claim there are no runs when the load failed', async () => {
+    vi.spyOn(api, 'listRuns').mockRejectedValue(new Error('gateway timeout'))
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
+    render(<Runs />)
+    await waitFor(() => expect(screen.getByText(/gateway timeout/)).toBeInTheDocument())
+    expect(screen.queryByText('No runs yet.')).toBeNull()
+  })
+})

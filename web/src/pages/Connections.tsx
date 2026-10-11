@@ -4,6 +4,7 @@ import { api, type Connection } from '../api/client'
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
 import ConfirmDialog from '../components/ConfirmDialog'
+import { listStatus } from '../lib/listState'
 
 // Postgres stores the host as `host`, Azure SQL as `server`.
 const serverOf = (config: Record<string, unknown>) =>
@@ -34,7 +35,7 @@ const DeleteIcon = () => (
 
 export default function Connections() {
   const navigate = useNavigate()
-  const [connections, setConnections] = useState<Connection[]>([])
+  const [connections, setConnections] = useState<Connection[] | null>(null)
   // Only in-flight ids — the pass/fail outcome is reported as a toast.
   const [testing, setTesting] = useState<Set<string>>(new Set())
   const [error, setError] = useState<string | null>(null)
@@ -103,7 +104,7 @@ export default function Connections() {
           </tr>
         </thead>
         <tbody>
-          {connections.map((c) => {
+          {(connections ?? []).map((c) => {
             const isTesting = testing.has(c.id)
             return (
               <tr
@@ -145,7 +146,14 @@ export default function Connections() {
               </tr>
             )
           })}
-          {connections.length === 0 && (
+          {listStatus(connections, error) === 'loading' && (
+            <tr>
+              <td colSpan={6} className="muted">
+                Loading…
+              </td>
+            </tr>
+          )}
+          {listStatus(connections, error) === 'empty' && (
             <tr>
               <td colSpan={6} className="empty">
                 <span className="empty-t">No connections yet</span>

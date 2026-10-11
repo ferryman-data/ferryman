@@ -299,6 +299,10 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
     a ticket and only the newest may set state — a slower response for a page, filter or source
     the user had already left overwrote the newer one (review M-22). Use it for any fetch whose
     inputs can change while it's in flight.
+    **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
+    response, its empty-state copy only after a response with no items, and neither after a load
+    error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting
+    lists at `[]` showed "No pipelines yet" while loading and beside load errors.
     `request()` turns FastAPI's 422 `detail` list into `field: msg; …` (it rendered
     `[object Object]`), and reports any 401 except from `/auth/login` through `onUnauthorized`,
     which `AuthContext` uses to drop the user — a session revoked mid-use (M-01 makes logout and
