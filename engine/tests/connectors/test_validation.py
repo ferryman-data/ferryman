@@ -149,8 +149,10 @@ def _src_pk(unique):
     return SimpleNamespace(has_unique_key=lambda stream, cols: unique)
 
 
-def _pk_pipeline(pk):
-    return SimpleNamespace(primary_key_columns=list(pk), stream="public.users")
+def _pk_pipeline(pk, read_strategy=ReadStrategy.FULL_LOAD):
+    return SimpleNamespace(
+        primary_key_columns=list(pk), stream="public.users", read_strategy=read_strategy
+    )
 
 
 def test_source_pk_missing_column_raises():
@@ -170,6 +172,43 @@ def test_source_pk_unique_passes():
 def test_source_pk_unknown_uniqueness_passes():
     # None = view/foreign table: can't structurally verify, trust the config
     validate_source_primary_key(_pk_pipeline(["id"]), _src_pk(None), _SRC_SCHEMA)
+
+
+def _cdc_src(identity):
+    return SimpleNamespace(
+        has_unique_key=lambda stream, cols: True,
+        replica_identity_columns=lambda stream: identity,
+    )
+
+
+def test_cdc_pk_outside_replica_identity_raises():
+    # H-03: a DELETE event carries only the replica-identity columns. With pipeline PK
+    # [region] and identity {id}, deletes staged as {id: ...} and never matched a row.
+    with pytest.raises(PipelineConfigError, match="replica identity"):
+        validate_source_primary_key(
+            _pk_pipeline(["region"], ReadStrategy.CDC), _cdc_src({"id"}), _SRC_SCHEMA
+        )
+
+
+def test_cdc_pk_without_any_replica_identity_raises():
+    with pytest.raises(PipelineConfigError, match="replica identity"):
+        validate_source_primary_key(
+            _pk_pipeline(["id"], ReadStrategy.CDC), _cdc_src(set()), _SRC_SCHEMA
+        )
+
+
+def test_cdc_pk_covered_by_replica_identity_passes():
+    validate_source_primary_key(
+        _pk_pipeline(["id"], ReadStrategy.CDC), _cdc_src({"id", "region"}), _SRC_SCHEMA
+    )
+
+
+def test_cdc_unknown_replica_identity_passes():
+    validate_source_primary_key(_pk_pipeline(["id"], ReadStrategy.CDC), _cdc_src(None), _SRC_SCHEMA)
+
+
+def test_replica_identity_is_not_checked_for_snapshot_reads():
+    validate_source_primary_key(_pk_pipeline(["region"]), _cdc_src({"id"}), _SRC_SCHEMA)
 
 
 # --- connector config-schema validation ---
