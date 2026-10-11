@@ -1,5 +1,7 @@
 import json
 import select
+import time
+import uuid
 from datetime import datetime, timezone
 from typing import Iterator
 
@@ -13,13 +15,13 @@ from dataroute.records import Record
 
 _EXTRACT_ITERSIZE = 1000
 _CDC_POLL_TIMEOUT = 1.0
+# A batch CDC run streams until it reads back the marker it wrote when it started. The
+# deadline only bounds a run whose decoding has stalled (e.g. a huge transaction on another
+# table); such a run checkpoints what it actually received and the next run resumes there.
+_CDC_DRAIN_TIMEOUT = 900.0
+_MARKER_PREFIX = "dataroute"
 # wal2json (format-version 2) emits one JSON change object per message.
 _OP_MAP = {"I": Operation.INSERT, "U": Operation.UPDATE, "D": Operation.DELETE}
-
-
-def _lsn_to_int(lsn: str) -> int:
-    hi, lo = lsn.split("/")
-    return (int(hi, 16) << 32) + int(lo, 16)
 
 
 class PostgresSource(BaseSource):
@@ -183,10 +185,16 @@ class PostgresSource(BaseSource):
             # existence), so a bootstrap that failed before applying re-snapshots on retry.
             if prior_lsn is None:
                 yield from self._snapshot(stream)
+            # Non-transactional, so it is decoded where it sits in the WAL rather than at a
+            # commit: once it comes back through the slot, every transaction that committed
+            # before it has been delivered. pg_current_wal_lsn() can't serve as the stop point
+            # because nothing tells the reader when decoding has actually passed it.
+            marker = f"{slot}:{uuid.uuid4().hex}"
             with self._conn.cursor() as cur:
-                cur.execute("SELECT pg_current_wal_lsn()")
-                upto = _lsn_to_int(cur.fetchone()[0])
-            self._conn.rollback()
+                cur.execute(
+                    "SELECT pg_logical_emit_message(false, %s, %s)", (_MARKER_PREFIX, marker)
+                )
+            self._conn.commit()
             # Server-side table filter: wal2json only decodes the configured table,
             # not every table's WAL. _parse_change still filters as a correctness backstop.
             rcur.start_replication(
@@ -198,23 +206,33 @@ class PostgresSource(BaseSource):
             # released. (Sent before start_replication it silently does nothing.)
             if prior_lsn is not None:
                 rcur.send_feedback(flush_lsn=prior_lsn, force=True)
-            while True:
+            # Changes arrive in commit order, so any position received (a message's
+            # data_start, or a keepalive's wal_end) is a safe resume point: every transaction
+            # committing before it has already been delivered. Only those are checkpointed.
+            reached = prior_lsn or 0
+            deadline = time.monotonic() + _CDC_DRAIN_TIMEOUT
+            while time.monotonic() < deadline:
                 msg = rcur.read_message()
                 if msg is None:
-                    if not select.select([repl], [], [], _CDC_POLL_TIMEOUT)[0]:
-                        break
+                    reached = max(reached, rcur.wal_end)
+                    select.select([repl], [], [], _CDC_POLL_TIMEOUT)
                     continue
-                record = self._parse_change(msg.payload, stream, schema_name, table)
+                reached = max(reached, msg.data_start)
+                change = json.loads(msg.payload)
+                if (
+                    change.get("action") == "M"
+                    and change.get("prefix") == _MARKER_PREFIX
+                    and change.get("content") == marker
+                ):
+                    break
+                record = self._parse_change(change, stream, schema_name, table)
                 if record is not None:
                     yield record
-                if msg.data_start >= upto:
-                    break
-            self._last_lsn = upto
+            self._last_lsn = reached
         finally:
             repl.close()
 
-    def _parse_change(self, payload, stream, schema_name, table) -> Record | None:
-        obj = json.loads(payload)
+    def _parse_change(self, obj, stream, schema_name, table) -> Record | None:
         action = obj.get("action")
         if action not in _OP_MAP:  # B / C / M wrappers
             return None
