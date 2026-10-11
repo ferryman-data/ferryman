@@ -859,3 +859,51 @@ def test_incremental_picks_up_rows_with_a_null_cursor_end_to_end(pg_config, sess
     run()
     src.close()
     assert _ids(pg_config, "dst") == _ids(pg_config, "src") == [(1, "a"), (2, "b2"), (3, "c")]
+
+
+def test_values_python_cannot_represent_round_trip_end_to_end(pg_config, session, tenant):
+    # M-15: psycopg2's conversions lost data on the snapshot path: interval '1 mon' became
+    # '30 days', 'infinity' became 9999-12-31 23:59:59.999999, and a BC date raised
+    # ValueError (year out of range) on every run.
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute(
+            "CREATE TABLE src.odd (id int PRIMARY KEY, iv interval, ts timestamp, tz timestamptz, "
+            "d date, ivs interval[], ds date[])"
+        )
+        cur.execute(
+            "INSERT INTO src.odd VALUES "
+            "(1, '1 mon 2 days 03:04:05', 'infinity', '-infinity', '0044-03-15 BC', "
+            "ARRAY['1 year'::interval, '-1 mon'], ARRAY['infinity'::date, '2026-01-01']), "
+            "(2, NULL, '2026-01-02 03:04:05.123456', '2026-01-02 03:04:05+00', '2026-01-02', NULL, NULL)"
+        )
+    src.close()
+    _pipeline(session, tenant, pg_config, ReadStrategy.FULL_LOAD, "odd-values", stream="odd")()
+    check = psycopg2.connect(**pg_config)
+    with check.cursor() as cur:
+        rows = {}
+        for schema in ("src", "dst"):
+            cur.execute(f"SELECT id, iv::text, ts::text, tz::text, d::text, ivs::text, ds::text "
+                        f"FROM {schema}.odd ORDER BY id")
+            rows[schema] = cur.fetchall()
+    check.close()
+    assert rows["dst"] == rows["src"]
+
+
+def test_an_infinite_cursor_value_never_becomes_the_watermark(pg_config, session, tenant):
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text, c timestamptz)")
+        cur.execute("INSERT INTO src.items VALUES (1, 'a', '2026-01-01T00:00:00+00'), (2, 'b', 'infinity')")
+    src.close()
+    run = _pipeline(session, tenant, pg_config, ReadStrategy.INCREMENTAL, "inc-inf", stream="items")
+    pipeline = session.scalars(sa.select(Pipeline).where(Pipeline.name == "inc-inf")).one()
+    pipeline.read_config = {"cursor_column": "c"}
+    session.commit()
+    first = run()
+    assert first.checkpoint_data["cursor_value"] == "2026-01-01T00:00:00+00:00"
+    assert _ids(pg_config, "dst") == [(1, "a"), (2, "b")]

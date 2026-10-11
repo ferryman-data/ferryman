@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Iterator
 
 import psycopg2
-from psycopg2 import sql
+from psycopg2 import extensions, sql
 from psycopg2.extras import (
     REPLICATION_LOGICAL,
     LogicalReplicationConnection,
@@ -15,7 +15,7 @@ from psycopg2.extras import (
     register_default_jsonb,
 )
 
-from dataroute.connectors.base import BaseSource, JsonText, SourceSchema
+from dataroute.connectors.base import BaseSource, JsonText, ServerText, SourceSchema
 from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from dataroute.enums import Operation, ReadStrategy
 from dataroute.records import Record
@@ -38,6 +38,44 @@ _OP_MAP = {
 
 _INTEGER_TYPES = frozenset({"smallint", "integer", "bigint", "oid"})
 _DECIMAL_TYPES = frozenset({"real", "double precision", "numeric"})
+
+
+def _keep_unrepresentable(base):
+    # datetime/date can't hold infinity or a BC year: psycopg2 maps infinity to
+    # 9999-12-31 and raises on BC. Leave those as the server's text, which COPY writes
+    # verbatim and Postgres parses back exactly.
+    def cast(value, cur):
+        if value is None:
+            return None
+        if value in ("infinity", "-infinity") or value.endswith(" BC"):
+            return ServerText(value)
+        return base(value, cur)
+    return cast
+
+
+def _register_lossless_types(conn) -> None:
+    casters = [
+        (extensions.PYDATE, extensions.PYDATEARRAY),
+        (extensions.PYDATETIME, extensions.PYDATETIMEARRAY),
+        (extensions.PYDATETIMETZ, extensions.PYDATETIMETZARRAY),
+    ]
+    for base, array in casters:
+        scalar = extensions.new_type(base.values, f"DR_{base.name}", _keep_unrepresentable(base))
+        extensions.register_type(scalar, conn)
+        extensions.register_type(
+            extensions.new_array_type(array.values, f"DR_{array.name}", scalar), conn
+        )
+    # timedelta has no months, so '1 mon' came back as '30 days'. Keep the server's text.
+    interval = extensions.new_type(
+        extensions.PYINTERVAL.values,
+        "DR_INTERVAL",
+        lambda v, cur: None if v is None else ServerText(v),
+    )
+    extensions.register_type(interval, conn)
+    extensions.register_type(
+        extensions.new_array_type(extensions.PYINTERVALARRAY.values, "DR_INTERVALARRAY", interval),
+        conn,
+    )
 
 
 def _change_value(column: dict):
@@ -114,6 +152,7 @@ class PostgresSource(BaseSource):
         # the CDC path gets from wal2json, rather than decoded Python objects.
         register_default_json(self._conn, loads=JsonText)
         register_default_jsonb(self._conn, loads=JsonText)
+        _register_lossless_types(self._conn)
 
     def _locate(self, stream: str) -> tuple[str, str]:
         # A stream is a bare table name in the connection's schema; a dot is part of the

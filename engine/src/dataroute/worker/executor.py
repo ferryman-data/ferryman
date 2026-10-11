@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from dataroute.connectors.base import ServerText
 from dataroute.connectors.registry import ConnectorRegistry
 from dataroute.connectors.validation import (
     validate_capabilities,
@@ -155,7 +156,14 @@ class RunExecutor:
             for raw_record in source.extract(pipeline.stream, state):
                 if cursor_column is not None:
                     value = raw_record.data.get(cursor_column)
-                    if value is not None and (max_cursor is None or value > max_cursor):
+                    # ServerText (e.g. an infinite timestamp) would freeze the watermark past
+                    # every later row; it compares past any finite one, so the row is simply
+                    # re-read each run.
+                    if (
+                        value is not None
+                        and not isinstance(value, ServerText)
+                        and (max_cursor is None or value > max_cursor)
+                    ):
                         max_cursor = value
                 batch.append(raw_record)
                 records_extracted += 1

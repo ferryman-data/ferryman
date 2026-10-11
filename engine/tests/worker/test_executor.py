@@ -393,6 +393,27 @@ def test_incremental_checkpoints_every_cursor_type(session, tenant, low, high, s
     assert run.checkpoint_data == {"cursor_column": "updated_at", "cursor_value": stored}
 
 
+@pytest.mark.parametrize("order", ["infinite_first", "infinite_last", "only_infinite"])
+def test_incremental_server_text_never_becomes_the_watermark(session, tenant, order):
+    # An infinite timestamp arrives as ServerText. As the watermark it would end every later
+    # read (nothing compares past "infinity"); it must be skipped wherever it appears.
+    from dataroute.connectors.base import ServerText
+
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
+    finite = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    recs = {
+        "infinite_first": [_ts_rec(1, "a", ServerText("infinity")), _ts_rec(2, "b", finite)],
+        "infinite_last": [_ts_rec(2, "b", finite), _ts_rec(1, "a", ServerText("infinity"))],
+        "only_infinite": [_ts_rec(1, "a", ServerText("infinity"))],
+    }[order]
+    registry, _, _ = _inc_registry(recs, WriteResult(len(recs), 0, 0))
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    expected = None if order == "only_infinite" else finite.isoformat()
+    assert run.checkpoint_data["cursor_value"] == expected
+
+
 def test_incremental_unserializable_cursor_is_a_config_error_before_merge(session, tenant):
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
     registry, _, fake_dst = _inc_registry([_ts_rec(1, "a", b"\x00\x01")], WriteResult(1, 0, 0))
