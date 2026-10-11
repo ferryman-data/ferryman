@@ -49,8 +49,12 @@ class Pipeline(Base):
         nullable=False,
     )
     schedule_config: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
-    max_retries: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=3)
-    retry_delay_seconds: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=60)
+    max_retries: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, default=3, server_default="3"
+    )
+    retry_delay_seconds: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, default=60, server_default="60"
+    )
     status: Mapped[PipelineStatus] = mapped_column(
         sa.Enum(PipelineStatus, name="pipeline_status", native_enum=False, length=50),
         nullable=False,
