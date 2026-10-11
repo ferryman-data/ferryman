@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import ConnectionForm from './ConnectionForm'
-import type { Connection, ConnectorCatalogEntry } from '../api/client'
+import { api, type Connection, type ConnectorCatalogEntry } from '../api/client'
 
 const azure: ConnectorCatalogEntry[] = [
   {
@@ -166,5 +166,63 @@ describe('ConnectionForm single page', () => {
     expect(screen.queryByText('Change')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /PostgreSQL database/ })).not.toBeInTheDocument()
     expect(screen.getByText('Save changes')).toBeInTheDocument()
+  })
+})
+
+describe('ConnectionForm edit keeps a stored secret only while settings are unchanged', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const existing: Connection = {
+    id: 'c1',
+    name: 'prod-pg',
+    role: 'source',
+    connector: 'postgres',
+    config: { host: 'h', port: 5432, dbname: 'd', user: 'u', password: 'kv:abc123' },
+  }
+
+  function edit() {
+    const update = vi.spyOn(api, 'updateConnection').mockResolvedValue(existing)
+    render(
+      <ConnectionForm catalog={catalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />,
+    )
+    return update
+  }
+
+  it('re-sends the stored ref when only the name changes', async () => {
+    const update = edit()
+    fireEvent.change(screen.getByDisplayValue('prod-pg'), { target: { value: 'renamed' } })
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1].config).toEqual({
+      host: 'h', port: 5432, dbname: 'd', user: 'u', password: 'kv:abc123',
+    })
+  })
+
+  it('asks for the secret again once a setting changes', () => {
+    edit()
+    fireEvent.change(screen.getByDisplayValue('h'), { target: { value: 'elsewhere' } })
+    const pw = screen.getByLabelText(/Password/)
+    expect(pw).not.toHaveAttribute('placeholder')
+    expect(pw).toBeRequired()
+    expect(screen.getByText(/Re-enter the password/i)).toBeInTheDocument()
+    expect(screen.getByText('Save changes')).toBeDisabled()
+  })
+
+  it('sends the re-entered secret, never the stored ref, with changed settings', async () => {
+    const update = edit()
+    fireEvent.change(screen.getByDisplayValue('h'), { target: { value: 'elsewhere' } })
+    fireEvent.change(screen.getByLabelText(/Password/), { target: { value: 'new-pw' } })
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1].config).toMatchObject({ host: 'elsewhere', password: 'new-pw' })
+  })
+
+  it('keeps the stored secret again when the setting is changed back', () => {
+    edit()
+    const host = screen.getByDisplayValue('h')
+    fireEvent.change(host, { target: { value: 'elsewhere' } })
+    fireEvent.change(host, { target: { value: 'h' } })
+    expect(screen.getByLabelText(/Password/)).toHaveAttribute('placeholder')
+    expect(screen.getByText('Save changes')).toBeEnabled()
   })
 })
