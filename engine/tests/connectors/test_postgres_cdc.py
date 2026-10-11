@@ -1,3 +1,4 @@
+import pytest
 import psycopg2
 
 from dataroute.connectors.sources.postgres import PostgresSource
@@ -301,4 +302,22 @@ def test_cdc_streams_without_a_snapshot_when_the_slot_can_replay(cdc_pg_config):
     _exec(cdc_pg_config, "INSERT INTO public.users VALUES (1, 'a')")
     recs, _, full = _drain_full(cdc_pg_config, {"slot": SLOT, "lsn": cp1["lsn"]})
     assert full is False
+    assert [r.data["id"] for r in recs] == [1]
+
+
+@pytest.mark.parametrize("table", ["a,b", "my table", "o'q", "x.y", "star*", "back\\slash"])
+def test_cdc_streams_tables_whose_names_need_escaping(cdc_pg_config, table):
+    # M-16: add-tables took the name raw, and wal2json rejected it ("could not parse value
+    # ... for parameter add-tables") on every run.
+    from psycopg2 import sql
+
+    conn = psycopg2.connect(**cdc_pg_config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute(sql.SQL("CREATE TABLE public.{} (id int PRIMARY KEY)").format(sql.Identifier(table)))
+    _, cp = _drain(cdc_pg_config, {"slot": SLOT}, stream=table)
+    with conn.cursor() as cur:
+        cur.execute(sql.SQL("INSERT INTO public.{} VALUES (1)").format(sql.Identifier(table)))
+    conn.close()
+    recs, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream=table)
     assert [r.data["id"] for r in recs] == [1]
