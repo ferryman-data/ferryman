@@ -57,6 +57,7 @@ class PostgresSource(BaseSource):
         self._schema = "public"
         self._config = None
         self._last_lsn = None
+        self._full_snapshot = False
 
     def _connect_kwargs(self) -> dict:
         c = self._config
@@ -164,10 +165,14 @@ class PostgresSource(BaseSource):
 
         with self._conn.cursor() as cur:
             cur.execute(
-                "SELECT 1 FROM pg_replication_slots WHERE slot_name = %s", (slot,)
+                "SELECT (confirmed_flush_lsn - '0/0'::pg_lsn)::bigint "
+                "FROM pg_replication_slots WHERE slot_name = %s",
+                (slot,),
             )
-            slot_exists = cur.fetchone() is not None
+            row = cur.fetchone()
         self._conn.rollback()
+        slot_exists = row is not None
+        confirmed = row[0] if row else None
 
         repl = psycopg2.connect(
             connection_factory=LogicalReplicationConnection, **self._connect_kwargs()
@@ -183,7 +188,17 @@ class PostgresSource(BaseSource):
             # consistent point; the [consistent_point, snapshot] overlap with the stream
             # is replayed but idempotent on the PK. Keyed off prior_lsn (not slot
             # existence), so a bootstrap that failed before applying re-snapshots on retry.
-            if prior_lsn is None:
+            # Snapshot whenever the slot can't replay from the checkpoint, not only on the
+            # first run: a missing slot (failover, a manual drop, DataRoute's own cleanup after
+            # the pipeline left CDC) is recreated at "now", and a slot confirmed past the
+            # checkpoint has discarded what lies between. Streaming alone would silently skip
+            # that gap; extracted_full_snapshot() lets the destination drop keys deleted in it.
+            self._full_snapshot = (
+                prior_lsn is None
+                or not slot_exists
+                or (confirmed is not None and confirmed > prior_lsn)
+            )
+            if self._full_snapshot:
                 yield from self._snapshot(stream)
             # Non-transactional, so it is decoded where it sits in the WAL rather than at a
             # commit: once it comes back through the slot, every transaction that committed
@@ -209,7 +224,7 @@ class PostgresSource(BaseSource):
             # Changes arrive in commit order, so any position received (a message's
             # data_start, or a keepalive's wal_end) is a safe resume point: every transaction
             # committing before it has already been delivered. Only those are checkpointed.
-            reached = prior_lsn or 0
+            reached = max(prior_lsn or 0, confirmed or 0)
             deadline = time.monotonic() + _CDC_DRAIN_TIMEOUT
             while time.monotonic() < deadline:
                 msg = rcur.read_message()
@@ -307,6 +322,9 @@ class PostgresSource(BaseSource):
                 # Raced to active, or insufficient privilege — skip; retried next run.
                 self._conn.rollback()
         return dropped
+
+    def extracted_full_snapshot(self) -> bool:
+        return self._full_snapshot
 
     def checkpoint(self) -> dict | None:
         if self._last_lsn is None:

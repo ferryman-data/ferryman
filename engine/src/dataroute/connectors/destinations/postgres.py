@@ -574,15 +574,7 @@ class PostgresDestination(BaseDestination):
             written = cur.rowcount
 
             if delete_strategy == DeleteStrategy.HARD_DELETE:
-                cur.execute(
-                    sql.SQL(
-                        "DELETE FROM {final} f WHERE NOT EXISTS "
-                        "(SELECT 1 FROM {staging} s WHERE {match})"
-                    ).format(
-                        final=final_ident, staging=staging_ident,
-                        match=self._pk_match(pk, sql.SQL("f"), sql.SQL("s")),
-                    )
-                )
+                self._delete_absent_from_staging(cur, final_ident, staging_ident, pk)
             elif delete_strategy == DeleteStrategy.SOFT_DELETE:
                 # The IS NULL guard keeps this idempotent: without it every run would bump
                 # every already-marked row, so the column would report the last run rather
@@ -608,6 +600,7 @@ class PostgresDestination(BaseDestination):
         stream: str,
         primary_key_columns: list[str],
         delete_strategy: DeleteStrategy,
+        full_snapshot: bool = False,
     ) -> WriteResult:
         if delete_strategy == DeleteStrategy.SOFT_DELETE:
             raise NotImplementedError("SOFT_DELETE is not supported in v1")
@@ -666,8 +659,24 @@ class PostgresDestination(BaseDestination):
             )
             written = cur.rowcount
 
+            # Staging holds the whole table (snapshot) plus every change since, so a key absent
+            # from it was deleted before the snapshot — in a gap no DELETE event survives.
+            if full_snapshot and delete_strategy == DeleteStrategy.HARD_DELETE:
+                self._delete_absent_from_staging(cur, final_ident, staging_ident, pk)
+
         self._conn.commit()
         return WriteResult(records_written=written, records_skipped=0, bytes_written=0)
+
+    def _delete_absent_from_staging(self, cur, final_ident, staging_ident, pk) -> None:
+        cur.execute(
+            sql.SQL(
+                "DELETE FROM {final} f WHERE NOT EXISTS "
+                "(SELECT 1 FROM {staging} s WHERE {match})"
+            ).format(
+                final=final_ident, staging=staging_ident,
+                match=self._pk_match(pk, sql.SQL("f"), sql.SQL("s")),
+            )
+        )
 
     def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int:
         active = {pid.replace("-", "") for pid in active_pipeline_ids}
