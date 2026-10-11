@@ -334,6 +334,38 @@ def test_a_failing_cleanup_does_not_fail_the_run(session, tenant):
     assert run.status == RunStatus.SUCCEEDED, run.error_message
 
 
+def test_an_edit_landing_mid_run_does_not_change_how_the_run_applies(session, tenant):
+    # L-04: every commit expired the pipeline, so its config was re-read mid-run; an edit
+    # landing between the API's unlocked active-run check and its commit could stage a run
+    # under FULL_LOAD and apply it as CDC.
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+
+    def edit(*_):
+        session.execute(
+            sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(
+                read_strategy=ReadStrategy.CDC, delete_strategy=DeleteStrategy.HARD_DELETE,
+                primary_key_columns=["other"],
+            )
+        )
+        session.commit()
+
+    fake_dst = _make_fake_dst(WriteResult(1, 0, 0))
+    fake_dst.write_staging.side_effect = edit
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = fake_dst
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    fake_dst.apply_changes.assert_not_called()
+    kwargs = fake_dst.merge_to_final.call_args.kwargs
+    assert (kwargs["primary_key_columns"], kwargs["delete_strategy"]) == (
+        ["id"], DeleteStrategy.SOFT_DELETE,
+    )
+    session.expire_all()
+    assert session.get(PipelineRun, run.id).status == RunStatus.SUCCEEDED
+
+
 def _stopping(flag):
     def write(*_):
         flag.set()
