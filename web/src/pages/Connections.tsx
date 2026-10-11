@@ -161,8 +161,8 @@ export default function Connections() {
           title="Delete connection"
           body={
             <>
-              <strong>{pendingDelete.name}</strong> will be removed. Pipelines using it will stop
-              working.
+              <strong>{pendingDelete.name}</strong> will be removed. A connection in use by a
+              pipeline can't be deleted; delete or repoint those pipelines first.
             </>
           }
           onConfirm={() => void remove(pendingDelete)}

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import Connections from './Connections'
-import { api, type Connection } from '../api/client'
+import { api, ApiError, type Connection } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 
 afterEach(() => vi.restoreAllMocks())
@@ -111,6 +111,28 @@ describe('Connections page', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(del).toHaveBeenCalledWith('c1'))
+  })
+
+  it('does not claim deleting an in-use connection breaks its pipelines', async () => {
+    // M-05: the dialog said pipelines would "stop working"; the server refuses instead.
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
+    fireEvent.click(screen.getByLabelText('Delete localhost'))
+    expect(screen.queryByText(/stop working/)).not.toBeInTheDocument()
+    expect(screen.getByText(/in use by a pipeline/)).toBeInTheDocument()
+  })
+
+  it('reports the server reason when the connection is in use', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    vi.spyOn(api, 'deleteConnection').mockRejectedValue(
+      new ApiError(409, 'Used by pipelines: orders. Delete or repoint them first.'),
+    )
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
+    fireEvent.click(screen.getByLabelText('Delete localhost'))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByText(/Used by pipelines: orders/)).toBeInTheDocument()
   })
 
   it('navigates to the edit page on row click', async () => {
