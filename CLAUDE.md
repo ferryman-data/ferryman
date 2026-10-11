@@ -293,7 +293,11 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
     **Async state is latest-request-wins** (`lib/latest.ts:useLatestRequest`): each fetch takes
     a ticket and only the newest may set state — a slower response for a page, filter or source
     the user had already left overwrote the newer one (review M-22). Use it for any fetch whose
-    inputs can change while it's in flight. Proxying bare paths like
+    inputs can change while it's in flight.
+    `request()` turns FastAPI's 422 `detail` list into `field: msg; …` (it rendered
+    `[object Object]`), and reports any 401 except from `/auth/login` through `onUnauthorized`,
+    which `AuthContext` uses to drop the user — a session revoked mid-use (M-01 makes logout and
+    password resets do that) used to leave a signed-in shell erroring on every page (review M-23). Proxying bare paths like
     `/pipelines` shadowed the SPA's own routes — a hard refresh returned the API's JSON
     instead of `index.html`; any prod reverse proxy must forward `/api/*` with the prefix
     stripped and serve `index.html` for everything else. `npm run build`, `npm test`

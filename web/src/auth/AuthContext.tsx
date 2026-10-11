@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { api, type User } from '../api/client'
+import { api, onUnauthorized, type User } from '../api/client'
 
 interface AuthState {
   user: User | null
@@ -13,6 +13,8 @@ const AuthCtx = createContext<AuthState | null>(null)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
+
+  useEffect(() => onUnauthorized(() => setUser(null)), [])
 
   useEffect(() => {
     api
