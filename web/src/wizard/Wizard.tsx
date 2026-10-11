@@ -6,7 +6,7 @@ import {
   type ConnectorCatalogEntry,
   type ValidateResult,
 } from '../api/client'
-import { deleteStrategyDisabledReason, writeModeDisabledReason } from './matrix'
+import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
 import { suggestName } from '../lib/schedule'
 import RouteStep from './RouteStep'
 import BehaviorStep from './BehaviorStep'
@@ -79,11 +79,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const readReason = (rs: string) => (supportedRead.includes(rs) ? null : `source doesn't support ${rs}`)
   const writeReason = (m: string) => {
     if (destConnector && !destConnector.supported_write_modes?.includes(m)) return `destination doesn't support ${m}`
-    return options ? writeModeDisabledReason(m, readStrategy, options.constraints) : null
+    return options ? writeModeInvalidReason(m, readStrategy, options.constraints) : null
   }
   const deleteReason = (d: string) => {
     if (destConnector && !destConnector.supported_delete_strategies?.includes(d)) return `destination doesn't support ${d}`
-    return options ? deleteStrategyDisabledReason(d, readStrategy, writeMode, options.constraints) : null
+    return options ? deleteStrategyInvalidReason(d, readStrategy, writeMode, options.constraints) : null
   }
 
   // The form only offers valid options, so a selection can be left pointing at one that has

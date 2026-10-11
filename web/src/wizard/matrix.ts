@@ -9,7 +9,7 @@ import type { MatrixConstraints } from '../api/client'
 // the sections narrow downward — read gates write, read and write gate delete. If write mode
 // were also narrowed by delete strategy the two would hide each other's options and a user
 // who picked SOFT_DELETE could not get back to APPEND. The delete strategy adapts instead.
-export function writeModeDisabledReason(
+export function writeModeInvalidReason(
   mode: string,
   readStrategy: string,
   c: MatrixConstraints,
@@ -25,7 +25,7 @@ export function writeModeDisabledReason(
   return null
 }
 
-export function deleteStrategyDisabledReason(
+export function deleteStrategyInvalidReason(
   strategy: string,
   readStrategy: string,
   writeMode: string,
