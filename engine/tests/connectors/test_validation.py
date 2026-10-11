@@ -70,6 +70,17 @@ def test_primary_key_required_for_all_modes():
         )
 
 
+def test_primary_key_columns_must_not_repeat():
+    # L-15: ["id", "id"] passed validation and reached the destination's DDL and ON CONFLICT.
+    with pytest.raises(PipelineConfigError, match="more than once.*id"):
+        validate_capabilities(
+            _pipeline(ReadStrategy.FULL_LOAD, WriteMode.MERGE, DeleteStrategy.IGNORE,
+                      primary_key_columns=["id", "tenant", "id"]),
+            _source([ReadStrategy.FULL_LOAD]),
+            _dest([WriteMode.MERGE], [DeleteStrategy.IGNORE]),
+        )
+
+
 def test_cdc_requires_merge_write_mode():
     with pytest.raises(PipelineConfigError, match="CDC"):
         validate_capabilities(
