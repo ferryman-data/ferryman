@@ -16,6 +16,7 @@ from psycopg2.extras import (
 )
 
 from dataroute.connectors.base import BaseSource, JsonText, SourceSchema
+from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from dataroute.enums import Operation, ReadStrategy
 from dataroute.records import Record
 
@@ -101,9 +102,11 @@ class PostgresSource(BaseSource):
             user=c["user"],
             password=c.get("password"),
             sslmode=c.get("sslmode"),
+            connect_timeout=CONNECT_TIMEOUT_SECONDS,
         )
 
     def connect(self, config: dict) -> None:
+        check_endpoint(config["host"], config.get("port", 5432))
         self._config = config
         self._schema = config.get("schema", "public")
         self._conn = psycopg2.connect(**self._connect_kwargs())

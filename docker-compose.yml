@@ -1,8 +1,9 @@
 # Local/dev stack to view & validate the UX. NOT production config — the secret key and
 # passwords below are dev-only. Open the SPA at http://localhost:5180 and sign in with
 # admin@dataroute.dev / password123, or member@dataroute.dev / member123 to see what a
-# non-admin sees. A source/destination connection can point at host
-# "db" port 5432 (db/user/password: dataroute/postgres/pg) using a schema you create.
+# non-admin sees. Point source/destination connections at host "demo-db" port 5432
+# (db/user/password: demo/postgres/demo), schema "src" (seeded with demo_customers) or
+# "dst". "db" is DataRoute's own control-plane database: connectors refuse to connect to it.
 x-engine-env: &engine-env
   DATAROUTE_DB_URL: postgresql://postgres:pg@db:5432/dataroute
   DATAROUTE_SECRET_KEY: YmPfRuBOdxtRKekq2EmPeEKp5A4P7l4ELIxcWAS2_Gk=
@@ -23,6 +24,17 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
 
+  demo-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: demo
+      POSTGRES_DB: demo
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
   migrate:
     build:
       context: ./engine
@@ -30,12 +42,15 @@ services:
     command: sh -c "uv run --extra api --extra azuresql alembic upgrade head && uv run --extra api --extra azuresql python scripts/seed.py"
     environment:
       <<: *engine-env
+      DATAROUTE_DEMO_DB_URL: postgresql://postgres:demo@demo-db:5432/demo
       DATAROUTE_SEED_EMAIL: admin@dataroute.dev
       DATAROUTE_SEED_PASSWORD: password123
       DATAROUTE_SEED_MEMBER_EMAIL: member@dataroute.dev
       DATAROUTE_SEED_MEMBER_PASSWORD: member123
     depends_on:
       db:
+        condition: service_healthy
+      demo-db:
         condition: service_healthy
 
   api:

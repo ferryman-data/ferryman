@@ -1,7 +1,8 @@
 """Idempotently seed a tenant + dev users for local/dev use.
 
 Reads DATAROUTE_DB_URL, DATAROUTE_SEED_EMAIL, DATAROUTE_SEED_PASSWORD,
-DATAROUTE_SEED_MEMBER_EMAIL, DATAROUTE_SEED_MEMBER_PASSWORD.
+DATAROUTE_SEED_MEMBER_EMAIL, DATAROUTE_SEED_MEMBER_PASSWORD, and optionally
+DATAROUTE_DEMO_DB_URL for the demo source/destination schemas.
 """
 import os
 import uuid
@@ -54,8 +55,8 @@ def seed_users(session, admin: tuple[str, str], member: tuple[str, str]) -> dict
 
 
 def _seed_demo_schema(engine) -> None:
-    # Demo source/destination schemas in the same DB so a pipeline can be built and run
-    # end-to-end from the UI (point connections at host "db", schema src / dst).
+    # Demo source/destination schemas so a pipeline can be built and run end-to-end from
+    # the UI. They live in a separate database: connectors refuse the control-plane server.
     with engine.begin() as conn:
         conn.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS src")
         conn.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS dst")
@@ -81,7 +82,9 @@ def main() -> None:
         os.environ.get("DATAROUTE_SEED_MEMBER_PASSWORD", "member123"),
     )
     engine = create_engine(os.environ["DATAROUTE_DB_URL"])
-    _seed_demo_schema(engine)
+    demo_url = os.environ.get("DATAROUTE_DEMO_DB_URL")
+    if demo_url:
+        _seed_demo_schema(create_engine(demo_url))
 
     with Session(engine) as session:
         created = seed_users(session, admin, member)
