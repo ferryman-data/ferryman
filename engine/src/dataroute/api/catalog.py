@@ -38,7 +38,7 @@ _DESCRIPTIONS = {
 }
 
 # Structured form of the strategy/mode matrix (mirrors connectors/validation.py) so the
-# wizard can disable-with-reason client-side; the server re-validates authoritatively.
+# wizard can hide invalid options client-side; the server re-validates authoritatively.
 _CONSTRAINTS = {
     "read_strategy_forces_write_mode": {"CDC": "MERGE"},
     "write_mode_requires_read_strategy": {"REPLACE": ["FULL_LOAD"]},

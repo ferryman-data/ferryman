@@ -6,7 +6,7 @@ import {
   type ConnectorCatalogEntry,
   type Pipeline,
 } from '../api/client'
-import { deleteStrategyDisabledReason, writeModeDisabledReason } from '../wizard/matrix'
+import { deleteStrategyInvalidReason, writeModeInvalidReason } from '../wizard/matrix'
 import BehaviorStep from '../wizard/BehaviorStep'
 import ScheduleFields from './ScheduleFields'
 import { buildScheduleConfig } from '../lib/schedule'
@@ -84,12 +84,12 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const writeReason = (m: string) => {
     if (destConnector && !destConnector.supported_write_modes?.includes(m))
       return `destination doesn't support ${m}`
-    return options ? writeModeDisabledReason(m, readStrategy, options.constraints) : null
+    return options ? writeModeInvalidReason(m, readStrategy, options.constraints) : null
   }
   const deleteReason = (d: string) => {
     if (destConnector && !destConnector.supported_delete_strategies?.includes(d))
       return `destination doesn't support ${d}`
-    return options ? deleteStrategyDisabledReason(d, readStrategy, writeMode, options.constraints) : null
+    return options ? deleteStrategyInvalidReason(d, readStrategy, writeMode, options.constraints) : null
   }
 
   // Only valid options are offered, so a selection can end up pointing at one that is no
