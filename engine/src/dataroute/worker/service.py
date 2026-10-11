@@ -1,3 +1,4 @@
+import logging
 import time
 import uuid
 from datetime import datetime, timezone
@@ -11,6 +12,8 @@ from dataroute.db.models.run_claim import RunClaim
 from dataroute.enums import RunStatus
 from dataroute.worker.executor import RunExecutor
 from dataroute.worker.signals import ShutdownFlag
+
+log = logging.getLogger(__name__)
 
 
 class BatchWorker:
@@ -30,7 +33,11 @@ class BatchWorker:
 
     def run(self) -> None:
         while not self._shutdown.is_set():
-            self.run_once()
+            try:
+                self.run_once()
+            except Exception:
+                log.exception("Worker iteration failed")
+                self._session.rollback()
             self._session.expire_all()
             if not self._shutdown.is_set():
                 time.sleep(self._poll_interval)

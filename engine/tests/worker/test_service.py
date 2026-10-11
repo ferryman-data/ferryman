@@ -165,3 +165,14 @@ def test_worker_does_not_claim_future_scheduled_run(session, tenant):
     )
     worker.run_once()
     executor.execute.assert_not_called()
+
+
+def test_run_loop_survives_a_failing_iteration(session, tenant):
+    pipeline, run = _seed_queued_run(session, tenant)
+    executor = MagicMock()
+    executor.execute.side_effect = RuntimeError("database went away")
+    flag = _OneShotFlag()
+    flag._calls = -3  # two iterations
+    BatchWorker(session, executor, "batch-worker-0", 0, flag).run()
+    assert executor.execute.call_count >= 1
+    assert flag._calls >= 2, "the loop must keep polling after an iteration fails"
