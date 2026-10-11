@@ -1126,3 +1126,17 @@ def test_a_unique_index_with_include_columns_is_reused(pg_config):
         dest.close()
     indexes = _rows(pg_config, "SELECT indexname FROM pg_indexes WHERE tablename = 'users'")
     assert sorted(i for (i,) in indexes) == ["users_cov"], "no redundant _dr_uk index"
+
+
+def test_a_not_null_column_the_source_dropped_is_relaxed(pg_config):
+    # M-13: columns are never dropped from the final table, but its NOT NULL stayed, so
+    # once the source stopped sending the column every insert failed, retried forever.
+    _exec(pg_config, "CREATE TABLE users (id integer PRIMARY KEY, name text, legacy text NOT NULL)")
+    dest = _prepared_dest(pg_config, [_rec(1, "a")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT id, name, legacy FROM users") == [(1, "a", None)]
+    assert _rows(pg_config, "SELECT attnotnull FROM pg_attribute WHERE attrelid = 'users'::regclass "
+                            "AND attname = '_extracted_at'")[0][0] is False, "curated column untouched"
