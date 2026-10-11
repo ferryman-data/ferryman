@@ -353,3 +353,25 @@ def test_run_loop_survives_a_failing_tick(session, monkeypatch):
     flag._calls = -3  # two iterations
     svc.run(interval_seconds=0, shutdown=flag)
     assert len(calls) >= 2
+
+
+def test_sweep_counts_a_reclaim_as_an_attempt(session, tenant):
+    # M-18: a run that killed its worker (OOM) was re-queued by every sweep forever, with
+    # the same attempt number, bypassing max_retries and blocking the pipeline.
+    run = _stale_claimed_run(session, tenant, name="crashy")
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
+    session.refresh(run)
+    assert run.status == RunStatus.QUEUED
+    assert run.attempt == 2
+
+
+def test_sweep_fails_a_run_that_exhausted_its_retries(session, tenant):
+    run = _stale_claimed_run(session, tenant, name="exhausted")
+    pipeline = session.get(Pipeline, run.pipeline_id)
+    run.attempt = pipeline.max_retries + 1
+    session.commit()
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
+    session.refresh(run)
+    assert run.status == RunStatus.FAILED
+    assert "stopped responding" in run.error_message
+    assert run.completed_at is not None

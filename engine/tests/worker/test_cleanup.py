@@ -95,3 +95,22 @@ def test_startup_cleanup_does_not_touch_other_workers(session, tenant, source_co
     session.refresh(r)
 
     assert r.status == RunStatus.RUNNING  # untouched
+
+
+def test_startup_cleanup_counts_the_interrupted_run_as_an_attempt(session, tenant, source_config, dest_config):
+    p = _make_pipeline(session, tenant, source_config, dest_config, name="cleanup-attempts")
+    r = _make_run(session, p, status=RunStatus.RUNNING)
+    session.commit()
+    startup_cleanup(session, worker_id="batch-worker-0")
+    session.refresh(r)
+    assert (r.status, r.attempt) == (RunStatus.QUEUED, 2)
+
+
+def test_startup_cleanup_fails_a_run_out_of_retries(session, tenant, source_config, dest_config):
+    p = _make_pipeline(session, tenant, source_config, dest_config, name="cleanup-exhausted")
+    r = _make_run(session, p, status=RunStatus.RUNNING)
+    r.attempt = p.max_retries + 1
+    session.commit()
+    startup_cleanup(session, worker_id="batch-worker-0")
+    session.refresh(r)
+    assert r.status == RunStatus.FAILED
