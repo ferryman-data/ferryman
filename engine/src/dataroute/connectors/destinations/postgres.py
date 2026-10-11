@@ -444,6 +444,16 @@ class PostgresDestination(BaseDestination):
                         final_ident, sql.Identifier(name)
                     )
                 )
+        # Columns are never dropped, but one the source no longer sends must accept NULL:
+        # otherwise every insert fails on it, forever. The curated columns are DataRoute's.
+        for name in existing_nn - set(source_schema.columns) - set(pk_cols):
+            if name in (_CURATED_TS, _CURATED_DELETED):
+                continue
+            cur.execute(
+                sql.SQL("ALTER TABLE {} ALTER COLUMN {} DROP NOT NULL").format(
+                    final_ident, sql.Identifier(name)
+                )
+            )
 
         if pk_cols and not self._has_unique_on(cur, schema, table, pk_cols):
             try:
