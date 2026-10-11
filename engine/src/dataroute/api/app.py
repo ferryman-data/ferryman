@@ -1,5 +1,6 @@
 from cryptography.fernet import Fernet
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import Engine
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -15,6 +16,13 @@ from dataroute.db.session import build_engine, build_session_factory
 
 # Shipped as the default before the API required a configured secret; it is public.
 _PUBLISHED_SECRETS = frozenset({"dev-insecure-change-me"})
+
+# Required on every state-changing request. A cross-site HTML form can't set a custom
+# header, and a cross-origin fetch that sets one needs a CORS preflight this API never
+# grants, so the session cookie alone can no longer trigger runs or pause pipelines from
+# another (same-site) origin.
+CSRF_HEADER = "X-Requested-With"
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 def create_app(
@@ -37,6 +45,14 @@ def create_app(
             "Set DATAROUTE_API_SESSION_SECRET to a private random value: session cookies are "
             "signed with it, and anyone who knows it can sign in as any user."
         )
+    @app.middleware("http")
+    async def require_csrf_header(request: Request, call_next):
+        if request.method not in _SAFE_METHODS and CSRF_HEADER not in request.headers:
+            return JSONResponse(
+                status_code=403, content={"detail": f"Missing {CSRF_HEADER} header"}
+            )
+        return await call_next(request)
+
     app.add_middleware(
         SessionMiddleware,
         secret_key=signing_key,
