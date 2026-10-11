@@ -200,3 +200,45 @@ def test_list_streams_returns_tables_and_views(pg_config):
     finally:
         src.close()
     assert streams == ["orders", "users", "v_active"]  # sorted, tables + views
+
+
+def _identity(pg_config, stream):
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        return src.replica_identity_columns(stream)
+    finally:
+        src.close()
+
+
+def test_replica_identity_default_is_the_primary_key(pg_config):
+    _exec(pg_config, "CREATE TABLE u (id int, email text UNIQUE, PRIMARY KEY (id))")
+    assert _identity(pg_config, "u") == {"id"}
+
+
+def test_replica_identity_default_without_primary_key_is_empty(pg_config):
+    _exec(pg_config, "CREATE TABLE u (id int UNIQUE NOT NULL, v text)")
+    assert _identity(pg_config, "u") == set()
+
+
+def test_replica_identity_full_is_every_column(pg_config):
+    _exec(pg_config, "CREATE TABLE u (id int PRIMARY KEY, email text); "
+                     "ALTER TABLE u REPLICA IDENTITY FULL")
+    assert _identity(pg_config, "u") == {"id", "email"}
+
+
+def test_replica_identity_using_index(pg_config):
+    _exec(pg_config, "CREATE TABLE u (id int PRIMARY KEY, email text NOT NULL); "
+                     "CREATE UNIQUE INDEX u_email ON u (email); "
+                     "ALTER TABLE u REPLICA IDENTITY USING INDEX u_email")
+    assert _identity(pg_config, "u") == {"email"}
+
+
+def test_replica_identity_nothing_is_empty(pg_config):
+    _exec(pg_config, "CREATE TABLE u (id int PRIMARY KEY); ALTER TABLE u REPLICA IDENTITY NOTHING")
+    assert _identity(pg_config, "u") == set()
+
+
+def test_replica_identity_of_a_view_is_unknown(pg_config):
+    _exec(pg_config, "CREATE TABLE u (id int PRIMARY KEY); CREATE VIEW uv AS SELECT * FROM u")
+    assert _identity(pg_config, "uv") is None

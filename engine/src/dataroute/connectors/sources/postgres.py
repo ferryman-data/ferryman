@@ -342,6 +342,43 @@ class PostgresSource(BaseSource):
         # A unique key on a subset of `columns` proves `columns` is unique.
         return any(set(cols) <= target for cols in found)
 
+    def replica_identity_columns(self, stream: str) -> set[str] | None:
+        schema_name, table = self._split_stream(stream)
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT c.oid, c.relreplident, c.relkind FROM pg_class c "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = %s AND c.relname = %s",
+                (schema_name, table),
+            )
+            row = cur.fetchone()
+            if row is None or row[2] not in ("r", "p"):
+                self._conn.rollback()
+                return None
+            oid, identity, _ = row
+            if identity == "n":
+                columns = set()
+            elif identity == "f":
+                cur.execute(
+                    "SELECT attname FROM pg_attribute "
+                    "WHERE attrelid = %s AND attnum > 0 AND NOT attisdropped",
+                    (oid,),
+                )
+                columns = {name for (name,) in cur.fetchall()}
+            else:
+                # 'd' (default) is the primary key, empty without one; 'i' is the index
+                # chosen with REPLICA IDENTITY USING INDEX.
+                index = "i.indisprimary" if identity == "d" else "i.indisreplident"
+                cur.execute(
+                    "SELECT a.attname FROM pg_index i "
+                    "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) "
+                    f"WHERE i.indrelid = %s AND {index}",
+                    (oid,),
+                )
+                columns = {name for (name,) in cur.fetchall()}
+        self._conn.rollback()
+        return columns
+
     def cleanup_stale_slots(self, valid_pipeline_id_hexes: list[str]) -> int:
         valid = set(valid_pipeline_id_hexes)
         with self._conn.cursor() as cur:

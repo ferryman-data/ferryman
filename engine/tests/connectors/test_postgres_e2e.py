@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime, timezone
 
 import psycopg2
+import sqlalchemy as sa
 
 from dataroute.connectors.destinations.postgres import PostgresDestination
 from dataroute.connectors.registry import ConnectorRegistry
@@ -510,7 +511,7 @@ def _pipeline(session, tenant, config, read_strategy, name, stream="docs",
     registry.register_destination(PostgresDestination)
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
-    def run():
+    def run(expect=RunStatus.SUCCEEDED):
         r = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
                         status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc), worker_id="w0")
         session.add(r)
@@ -519,7 +520,8 @@ def _pipeline(session, tenant, config, read_strategy, name, stream="docs",
         session.commit()
         executor.execute(r.id)
         session.refresh(r)
-        assert r.status == RunStatus.SUCCEEDED, r.error_message
+        assert r.status == expect, r.error_message
+        return r
 
     return run
 
@@ -691,3 +693,36 @@ def test_cdc_primary_key_change_under_replica_identity_full(cdc_pg_config, sessi
     run()
     src.close()
     assert _ids(cdc_pg_config, "dst") == _ids(cdc_pg_config, "src") == [(1, "a2"), (20, "b")]
+
+
+def test_cdc_rejects_a_primary_key_outside_the_replica_identity_end_to_end(
+    cdc_pg_config, session, tenant
+):
+    # H-03: pipeline PK [email] on a table whose replica identity is its PK (id). DELETE
+    # events carry only {id}, so deletes never matched and the run still SUCCEEDED.
+    src = psycopg2.connect(**cdc_pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.users (id int PRIMARY KEY, email text UNIQUE NOT NULL)")
+    run = _pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "cdc-identity",
+                    stream="users", delete_strategy=DeleteStrategy.HARD_DELETE)
+    pipeline = session.scalars(sa.select(Pipeline).where(Pipeline.name == "cdc-identity")).one()
+    pipeline.primary_key_columns = ["email"]
+    session.commit()
+    run_row = run(expect=RunStatus.CONFIG_ERROR)
+    assert "replica identity" in run_row.error_message
+
+    with src.cursor() as cur:
+        cur.execute("ALTER TABLE src.users REPLICA IDENTITY FULL")
+        cur.execute("INSERT INTO src.users VALUES (1, 'a@x'), (2, 'b@x')")
+    run()
+    with src.cursor() as cur:
+        cur.execute("DELETE FROM src.users WHERE id = 1")
+    run()
+    src.close()
+    check = psycopg2.connect(**cdc_pg_config)
+    with check.cursor() as cur:
+        cur.execute("SELECT email FROM dst.users ORDER BY email")
+        assert cur.fetchall() == [("b@x",)]
+    check.close()

@@ -98,3 +98,14 @@ def validate_source_primary_key(pipeline, source: BaseSource, schema: SourceSche
             f"{pk}; dedup-on-PK would silently collapse distinct rows. Declare a "
             f"PRIMARY KEY/UNIQUE constraint or correct primary_key_columns."
         )
+    if pipeline.read_strategy == ReadStrategy.CDC:
+        # A DELETE event carries only the replica-identity columns, so a PK outside them
+        # stages deletes that match no row: they are dropped silently and the run succeeds.
+        identity = source.replica_identity_columns(pipeline.stream)
+        if identity is not None and not set(pk) <= identity:
+            raise PipelineConfigError(
+                f"CDC primary_key_columns {pk} are not covered by the replica identity of "
+                f"{pipeline.stream} ({sorted(identity) or 'none'}), so deletes could not be "
+                f"applied. Set REPLICA IDENTITY FULL (or USING INDEX on a unique index over "
+                f"{pk}), or use the table's replica-identity key as primary_key_columns."
+            )

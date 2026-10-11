@@ -120,6 +120,8 @@ def _make_fake_source(records=None):
     src.discover.return_value = SourceSchema(
         stream="users", columns={"id": "integer", "name": "varchar"}
     )
+    src.replica_identity_columns.return_value = None
+    src.extracted_full_snapshot.return_value = False
     src.extract.return_value = iter(records or [
         Record(
             stream="users", data={"id": 1, "name": "Alice"},
@@ -449,6 +451,7 @@ def test_executor_cdc_calls_apply_changes(session, tenant):
 
     fake_src = MagicMock()
     fake_src.supported_strategies = [ReadStrategy.CDC]
+    fake_src.replica_identity_columns.return_value = {"id"}
     fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer"})
     fake_src.extract.return_value = iter([
         Record(stream="users", data={"id": 1, "name": "A"}, extracted_at=datetime.now(timezone.utc),
@@ -491,6 +494,7 @@ def test_executor_cdc_loads_and_persists_lsn_checkpoint(session, tenant):
 
     fake_src = MagicMock()
     fake_src.supported_strategies = [ReadStrategy.CDC]
+    fake_src.replica_identity_columns.return_value = {"id"}
     fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer"})
     fake_src.extract.return_value = iter([
         Record(stream="users", data={"id": 1, "name": "A"}, extracted_at=datetime.now(timezone.utc),

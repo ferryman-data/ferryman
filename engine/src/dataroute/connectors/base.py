@@ -62,6 +62,11 @@ class BaseSource(ABC):
         # False: definitely no covering unique key. None: can't determine (default).
         return None
 
+    def replica_identity_columns(self, stream: str) -> set[str] | None:
+        # The columns a CDC DELETE event identifies its row by. None: can't determine, or
+        # the source has no CDC (default).
+        return None
+
     def cleanup_stale_slots(self, valid_pipeline_id_hexes: list[str]) -> int:
         # Drop CDC replication slots no longer owned by an existing CDC pipeline so they
         # stop retaining WAL. Default no-op (most sources have no slots).
