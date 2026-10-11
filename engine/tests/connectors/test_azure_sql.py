@@ -53,7 +53,12 @@ def test_supported_strategies():
         ("binary", 16, None, None, "bytea"),
         ("image", None, None, None, "bytea"),
         ("xml", None, None, None, "text"),
-        ("geography", None, None, None, "text"),  # unknown -> text
+        ("geography", None, None, None, "text"),  # selected as .ToString()
+        ("geometry", None, None, None, "text"),
+        ("hierarchyid", None, None, None, "text"),
+        # L-14: rowversion (reported as "timestamp", unrelated to datetime) is binary(8).
+        ("timestamp", None, None, None, "bytea"),
+        ("rowversion", None, None, None, "bytea"),
     ],
 )
 def test_type_mapping(data_type, length, precision, scale, expected):
@@ -189,6 +194,19 @@ def test_extract_query_casts_sql_variant_columns_to_text():
     assert q == (
         "SELECT [id], CAST([v] AS nvarchar(4000)) AS [v], [x]]y] FROM [dbo].[t] "
         "WHERE ([v] >= ? OR [v] IS NULL)"
+    )
+
+
+def test_extract_query_reads_clr_types_as_their_string_form():
+    # L-14: pyodbc returns hierarchyid/geography/geometry as raw bytes, which were stored
+    # as '\x..' text (hierarchyid /1/ became \x58).
+    q = _build_extract_query(
+        "dbo", "t", None, False,
+        columns=[("id", "int"), ("h", "hierarchyid"), ("g", "geography"), ("m", "geometry")],
+    )
+    assert q == (
+        "SELECT [id], [h].ToString() AS [h], [g].ToString() AS [g], [m].ToString() AS [m] "
+        "FROM [dbo].[t]"
     )
 
 
@@ -356,6 +374,33 @@ def test_extracts_datetimeoffset_and_sql_variant(mssql_config):
     assert rows[0]["v"] == "42"
     assert rows[1]["ts"] is None
     assert rows[1]["v"] == "text"
+
+
+def test_extracts_rowversion_and_clr_types(mssql_config):
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.clr_t",
+        "CREATE TABLE dbo.clr_t (id int NOT NULL PRIMARY KEY, rv rowversion, "
+        "h hierarchyid, g geography, m geometry)",
+        "INSERT INTO dbo.clr_t (id, h, g, m) VALUES "
+        "(1, '/1/', geography::Point(47.65, -122.35, 4326), geometry::STGeomFromText('LINESTRING (0 0, 1 1)', 0)), "
+        "(2, NULL, NULL, NULL)",
+    )
+    src = AzureSqlSource()
+    src.connect(mssql_config)
+    try:
+        schema = src.discover("clr_t")
+        rows = sorted((r.data for r in src.extract("clr_t", None)), key=lambda d: d["id"])
+    finally:
+        src.close()
+    assert (schema.columns["rv"], schema.columns["h"], schema.columns["g"]) == (
+        "bytea", "text", "text",
+    )
+    assert isinstance(rows[0]["rv"], bytes) and len(rows[0]["rv"]) == 8
+    assert rows[0]["h"] == "/1/"
+    assert rows[0]["g"] == "POINT (-122.35 47.65)"
+    assert rows[0]["m"] == "LINESTRING (0 0, 1 1)"
+    assert (rows[1]["h"], rows[1]["g"], rows[1]["m"]) == (None, None, None)
 
 
 @pytest.mark.parametrize("column_type, values, watermark", [
