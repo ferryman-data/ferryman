@@ -103,7 +103,10 @@ def _ts_rec(rid, name, ts):
 def _inc_registry(records, write_result=None):
     fake_src = MagicMock()
     fake_src.supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
-    fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer"})
+    fake_src.discover.return_value = SourceSchema(
+        stream="users",
+        columns={"id": "integer", "name": "text", "updated_at": "timestamptz", "created_at": "timestamptz"},
+    )
     if isinstance(records, Exception):
         fake_src.extract.side_effect = records
     else:
@@ -456,6 +459,21 @@ def test_incremental_failed_run_does_not_write_checkpoint(session, tenant):
     session.refresh(run)
     assert run.status == RunStatus.FAILED
     assert run.checkpoint_data is None
+
+
+def test_incremental_cursor_column_missing_from_the_source_is_a_config_error(session, tenant):
+    # M-06: a typo'd cursor column was never checked against discover(); max_cursor stayed
+    # None, so every run silently re-read the whole table and reported SUCCEEDED.
+    pipeline, run, sc, dc = _make_incremental_pipeline(
+        session, tenant, read_config={"cursor_column": "updated_att"}
+    )
+    registry, fake_src, fake_dst = _inc_registry([_ts_rec(1, "a", datetime.now(timezone.utc))])
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+    session.refresh(run)
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "updated_att" in run.error_message
+    fake_src.extract.assert_not_called()
+    fake_dst.prepare_staging_table.assert_not_called()
 
 
 def test_incremental_missing_cursor_column_fails(session, tenant):

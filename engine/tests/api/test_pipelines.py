@@ -615,3 +615,24 @@ def test_update_validates_the_config_against_a_new_schedule_type(client, user):
     created = client.post("/pipelines", json=_payload(s, d)).json()
     r = client.patch(f"/pipelines/{created['id']}", json={"schedule_type": "SLA_DRIVEN"})
     assert r.status_code == 400  # the stored {"interval_seconds": 900} isn't an SLA config
+
+
+# --- read_config / stream validation on create (M-06) ---
+
+
+def test_create_requires_a_cursor_column_for_incremental(client, user):
+    # Update enforced this but create didn't, so the pipeline was stored and every run
+    # ended CONFIG_ERROR (and even a description-only PATCH then failed).
+    _login(client, user)
+    s, d = _connections(client)
+    r = client.post("/pipelines", json=_payload(s, d, read_config=None))
+    assert r.status_code == 400
+    assert "cursor_column" in r.json()["detail"]
+
+
+def test_create_rejects_an_empty_stream(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    r = client.post("/pipelines", json=_payload(s, d, stream="  "))
+    assert r.status_code == 400
+    assert "stream" in r.json()["detail"]
