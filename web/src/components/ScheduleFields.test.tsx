@@ -29,12 +29,29 @@ function setup(over: Partial<Parameters<typeof ScheduleFields>[0]> = {}) {
 }
 
 describe('ScheduleFields', () => {
-  it('does not offer MANUAL as a schedule card', () => {
-    setup()
-    // MANUAL has nothing to configure, so it is chosen elsewhere rather than here.
+  it('offers MANUAL, and shows it as the current schedule of a manual pipeline', () => {
+    // L-24: MANUAL was filtered out and could be chosen nowhere, so editing a manual
+    // pipeline showed no schedule selected at all.
+    setup({ scheduleType: 'MANUAL' })
     expect(screen.getByText('FIXED_INTERVAL')).toBeInTheDocument()
     expect(screen.getByText('SLA_DRIVEN')).toBeInTheDocument()
-    expect(screen.queryByText('MANUAL')).toBeNull()
+    expect(screen.getByRole('radio', { name: /MANUAL/ })).toBeChecked()
+    expect(screen.queryByText('Run every')).toBeNull()
+  })
+
+  it('shows a stored interval that is not a preset as the custom value', () => {
+    // L-24: 7200 s matched no preset and the custom field started empty, so the current
+    // schedule was invisible.
+    setup({ intervalSeconds: 7200 })
+    expect(screen.getByLabelText('Custom')).toHaveValue(2)
+    expect(screen.getByLabelText('Unit')).toHaveTextContent('hours')
+    expect(document.querySelector('.preset.on')).toBeNull()
+  })
+
+  it('shows a non-preset interval in minutes when it is not whole hours', () => {
+    setup({ intervalSeconds: 5400 })
+    expect(screen.getByLabelText('Custom')).toHaveValue(90)
+    expect(screen.getByLabelText('Unit')).toHaveTextContent('minutes')
   })
 
   it('reports a schedule type change', () => {

@@ -35,8 +35,15 @@ function DurationField({
   seconds: number
   onChange: (s: number) => void
 }) {
-  const [customValue, setCustomValue] = useState('')
-  const [unit, setUnit] = useState<'minutes' | 'hours'>('minutes')
+  // A stored value that matches no preset starts as the custom value, or the current
+  // schedule would show as nothing selected.
+  const custom = presets.some((pr) => pr.seconds === seconds) ? null : seconds
+  const [customValue, setCustomValue] = useState(() =>
+    custom === null ? '' : String(custom % 3600 === 0 ? custom / 3600 : custom / 60),
+  )
+  const [unit, setUnit] = useState<'minutes' | 'hours'>(() =>
+    custom !== null && custom % 3600 === 0 ? 'hours' : 'minutes',
+  )
 
   const applyCustom = (value: string, u: 'minutes' | 'hours') => {
     setCustomValue(value)
@@ -97,9 +104,7 @@ function DurationField({
 export default function ScheduleFields(p: Props) {
   return (
     <>
-      {p.options.schedule_types
-        .filter((o) => o.value !== 'MANUAL')
-        .map((o) => (
+      {p.options.schedule_types.map((o) => (
           <label
             key={o.value}
             className={p.scheduleType === o.value ? 'option-card on' : 'option-card'}
