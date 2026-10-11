@@ -9,6 +9,7 @@ from dataroute.api.routes.connections import router as connections_router
 from dataroute.api.routes.pipelines import router as pipelines_router
 from dataroute.api.routes.runs import router as runs_router
 from dataroute.api.routes.users import router as users_router
+from dataroute.api.throttle import LoginThrottle
 from dataroute.config import Settings
 from dataroute.db.session import build_engine, build_session_factory
 
@@ -29,6 +30,7 @@ def create_app(
     app = FastAPI(title="DataRoute API", version="0.1.0")
     app.state.session_factory = build_session_factory(engine)
     app.state.fernet = Fernet(key) if key else None  # secret store; None until configured
+    app.state.login_throttle = LoginThrottle()
     signing_key = session_secret or settings.api_session_secret
     if not signing_key or signing_key in _PUBLISHED_SECRETS:
         raise RuntimeError(
