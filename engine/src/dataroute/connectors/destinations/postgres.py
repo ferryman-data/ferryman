@@ -228,10 +228,10 @@ class PostgresDestination(BaseDestination):
             sslmode=config.get("sslmode"),
         )
 
-    def _split_stream(self, stream: str) -> tuple[str, str]:
-        if "." in stream:
-            schema, table = stream.split(".", 1)
-            return schema, table
+    def _locate(self, stream: str) -> tuple[str, str]:
+        # A stream is a bare table name in the connection's schema; a dot is part of the
+        # name. Splitting "schema.table" broke dotted names and sent the destination's
+        # writes into the source's schema name instead of its own configured schema.
         return self._schema, stream
 
     def _staging_ident(self, staging_table: str):
@@ -296,7 +296,7 @@ class PostgresDestination(BaseDestination):
                     f"source has a column named {curated}, which collides with a curated "
                     f"column DataRoute writes to the final table"
                 )
-        final_schema, final_table = self._split_stream(stream)
+        final_schema, final_table = self._locate(stream)
         final_ident = sql.Identifier(final_schema, final_table)
         # Staging stays fully nullable — CDC DELETE rows stage PK-only with the rest NULL.
         # NOT NULL is mirrored only onto the final table.
@@ -530,7 +530,7 @@ class PostgresDestination(BaseDestination):
         write_mode: WriteMode,
         delete_strategy: DeleteStrategy,
     ) -> WriteResult:
-        final_schema, final_table = self._split_stream(stream)
+        final_schema, final_table = self._locate(stream)
         final_ident = sql.Identifier(final_schema, final_table)
         staging_ident = self._staging_ident(staging_table)
         pk = primary_key_columns
@@ -612,7 +612,7 @@ class PostgresDestination(BaseDestination):
         if delete_strategy == DeleteStrategy.SOFT_DELETE:
             raise NotImplementedError("SOFT_DELETE is not supported in v1")
 
-        final_schema, final_table = self._split_stream(stream)
+        final_schema, final_table = self._locate(stream)
         final_ident = sql.Identifier(final_schema, final_table)
         staging_ident = self._staging_ident(staging_table)
         pk = primary_key_columns
@@ -772,7 +772,7 @@ class PostgresDestination(BaseDestination):
         return dropped
 
     def drop_final_table(self, stream: str) -> None:
-        schema, table = self._split_stream(stream)
+        schema, table = self._locate(stream)
         self._drop(sql.Identifier(schema, table))
 
     def drop_staging_table(self, staging_table: str) -> None:

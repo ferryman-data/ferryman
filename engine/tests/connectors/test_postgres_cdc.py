@@ -20,7 +20,7 @@ def _exec(config, *statements):
     conn.close()
 
 
-def _drain(config, state, stream="public.users"):
+def _drain(config, state, stream="users"):
     src = PostgresSource()
     src.connect(config)
     try:
@@ -197,7 +197,7 @@ def _stalled_decode(config, slot):
     # One large transaction on an unrelated table between two tracked changes: decoding it
     # emits nothing for public.t for several seconds.
     _exec(config, "CREATE TABLE public.t (id int PRIMARY KEY)", "CREATE TABLE public.other (id int, pad text)")
-    _, cp = _drain(config, {"slot": slot}, stream="public.t")
+    _, cp = _drain(config, {"slot": slot}, stream="t")
     _exec(
         config,
         "INSERT INTO public.t VALUES (1)",
@@ -211,11 +211,11 @@ def test_cdc_drain_does_not_stop_on_a_quiet_stream(cdc_pg_config):
     # C-03: the drain used to treat 1s without a message as "done" and checkpoint
     # pg_current_wal_lsn() anyway, permanently skipping id 2.
     cp = _stalled_decode(cdc_pg_config, SLOT)
-    recs, cp2 = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="public.t")
+    recs, cp2 = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="t")
     assert [r.data["id"] for r in recs] == [1, 2]
 
     _exec(cdc_pg_config, "INSERT INTO public.t VALUES (3)")
-    recs3, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp2["lsn"]}, stream="public.t")
+    recs3, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp2["lsn"]}, stream="t")
     assert [r.data["id"] for r in recs3] == [3]
 
 
@@ -226,7 +226,7 @@ def test_cdc_drain_deadline_checkpoints_only_what_was_received(cdc_pg_config, mo
 
     cp = _stalled_decode(cdc_pg_config, SLOT)
     monkeypatch.setattr(pgmod, "_CDC_DRAIN_TIMEOUT", 0.5)
-    recs, cp_short = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="public.t")
+    recs, cp_short = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="t")
     monkeypatch.undo()
     seen = {r.data["id"] for r in recs}
 
@@ -234,7 +234,7 @@ def test_cdc_drain_deadline_checkpoints_only_what_was_received(cdc_pg_config, mo
         if not _slot_active(cdc_pg_config, SLOT):
             break
         time.sleep(1)
-    recs2, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp_short["lsn"]}, stream="public.t")
+    recs2, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp_short["lsn"]}, stream="t")
     seen |= {r.data["id"] for r in recs2}
     assert seen == {1, 2}, "a timed-out drain must resume where it stopped, not skip ahead"
 
@@ -248,7 +248,7 @@ def _slot_active(config, slot):
     return bool(row and row[0])
 
 
-def _drain_full(config, state, stream="public.users"):
+def _drain_full(config, state, stream="users"):
     src = PostgresSource()
     src.connect(config)
     try:

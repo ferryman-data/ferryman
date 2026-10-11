@@ -758,12 +758,21 @@ def test_drop_final_table_quotes_awkward_names(pg_config):
     assert _rows(pg_config, """SELECT to_regclass('public."weird name"')""")[0][0] is None
 
 
-def test_drop_final_table_respects_schema_qualified_stream(pg_config):
+def test_drop_final_table_only_touches_the_destination_schema(pg_config):
+    # H-10: a qualified stream used to address any schema in the destination database.
     _exec(pg_config, "CREATE SCHEMA IF NOT EXISTS other", "CREATE TABLE other.things (id integer)")
     dest = PostgresDestination()
-    dest.connect(pg_config)
+    dest.connect(pg_config)  # schema defaults to public
     try:
         dest.drop_final_table("other.things")
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT to_regclass('other.things')")[0][0] == "other.things"
+
+    dest = PostgresDestination()
+    dest.connect({**pg_config, "schema": "other"})
+    try:
+        dest.drop_final_table("things")
     finally:
         dest.close()
     assert _rows(pg_config, "SELECT to_regclass('other.things')")[0][0] is None

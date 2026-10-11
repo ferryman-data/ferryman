@@ -795,3 +795,42 @@ def test_untrustworthy_unique_keys_are_config_errors_end_to_end(pg_config, sessi
         run = _pipeline(session, tenant, pg_config, ReadStrategy.FULL_LOAD, f"pk-{stream}",
                         stream=stream)
         assert expected in run(expect=RunStatus.CONFIG_ERROR).error_message
+
+
+def test_a_qualified_stream_never_writes_outside_the_destination_schema(pg_config, session, tenant):
+    # H-10: stream "src.cust" made the destination write src.cust, ignoring its configured
+    # schema. With source and destination in one database (the compose demo) that was the
+    # source table itself: it gained _extracted_at/_deleted_at, and REPLACE would truncate it.
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.cust (id int PRIMARY KEY, v text)")
+        cur.execute("INSERT INTO src.cust VALUES (1, 'a')")
+    run = _pipeline(session, tenant, pg_config, ReadStrategy.FULL_LOAD, "qualified", stream="src.cust")
+    assert "not found" in run(expect=RunStatus.CONFIG_ERROR).error_message
+    with src.cursor() as cur:
+        cur.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'src' AND table_name = 'cust' ORDER BY ordinal_position"
+        )
+        assert [c for (c,) in cur.fetchall()] == ["id", "v"]
+    src.close()
+
+
+def test_a_dotted_table_name_runs_end_to_end(pg_config, session, tenant):
+    # list_streams offers "my.table"; splitting it on the dot made discover() find nothing.
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute('CREATE TABLE src."my.table" (id int PRIMARY KEY, name text)')
+        cur.execute('INSERT INTO src."my.table" VALUES (1, \'a\')')
+    src.close()
+    run = _pipeline(session, tenant, pg_config, ReadStrategy.FULL_LOAD, "dotted", stream="my.table")
+    run()
+    check = psycopg2.connect(**pg_config)
+    with check.cursor() as cur:
+        cur.execute('SELECT id, name FROM dst."my.table"')
+        assert cur.fetchall() == [(1, "a")]
+    check.close()

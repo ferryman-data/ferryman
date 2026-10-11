@@ -135,10 +135,10 @@ class AzureSqlSource(BaseSource):
         self._schema = config.get("schema", "dbo")
         self._conn = pyodbc.connect(_build_connection_string(config))
 
-    def _split_stream(self, stream: str) -> tuple[str, str]:
-        if "." in stream:
-            schema, table = stream.split(".", 1)
-            return schema, table
+    def _locate(self, stream: str) -> tuple[str, str]:
+        # A stream is a bare table name in the connection's schema; a dot is part of the
+        # name. Splitting "schema.table" broke dotted names and sent the destination's
+        # writes into the source's schema name instead of its own configured schema.
         return self._schema, stream
 
     def list_streams(self) -> list[str]:
@@ -154,7 +154,7 @@ class AzureSqlSource(BaseSource):
         return streams
 
     def discover(self, stream: str) -> SourceSchema:
-        schema_name, table = self._split_stream(stream)
+        schema_name, table = self._locate(stream)
         cur = self._conn.cursor()
         cur.execute(
             "SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, "
@@ -174,7 +174,7 @@ class AzureSqlSource(BaseSource):
         return SourceSchema(stream=stream, columns=columns, not_null=not_null)
 
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
-        schema_name, table = self._split_stream(stream)
+        schema_name, table = self._locate(stream)
         cursor_column = None
         params: list = []
         if state and state.get("cursor_value") is not None:
@@ -201,7 +201,7 @@ class AzureSqlSource(BaseSource):
             cur.close()
 
     def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
-        schema_name, table = self._split_stream(stream)
+        schema_name, table = self._locate(stream)
         target = set(columns)
         cur = self._conn.cursor()
         cur.execute(
