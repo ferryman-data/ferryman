@@ -382,6 +382,14 @@ input::placeholder {
   color: var(--muted);
   font-size: 0.86rem;
 }
+.login-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-2);
+}
 .login-card input {
   padding: 11px 13px;
 }
@@ -1166,6 +1174,10 @@ table.grid.col-table input[type='checkbox'] {
   gap: 12px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--border);
+}
+/* Focused by code on each step change (for screen readers); it isn't interactive. */
+.steps-head h3:focus {
+  outline: none;
 }
 .crumb {
   font-family: var(--font-mono);

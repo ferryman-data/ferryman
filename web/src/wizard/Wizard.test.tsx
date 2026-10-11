@@ -261,6 +261,13 @@ describe('Wizard going Back to change the route', () => {
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('moves focus to the new step heading so the step change is announced', async () => {
+    // L-27: changing step left focus on a button that no longer existed.
+    await chooseCdcThenSwitchToAzure()
+    expect(document.activeElement).toHaveTextContent('Behavior')
+    expect(document.activeElement?.tagName).toBe('H3')
+  })
+
   it('refuses a blank name and trims the one it sends', async () => {
     // L-26: the wizard checked !name, so "   " was accepted; the edit form trimmed.
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
