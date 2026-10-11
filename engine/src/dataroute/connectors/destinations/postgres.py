@@ -65,6 +65,16 @@ def _params(type_str: str):
     return tuple(int(x) for x in m.group(1).split(","))
 
 
+_FRACTIONAL_SECOND_TYPES = frozenset({
+    "timestamp without time zone", "timestamp with time zone",
+    "time without time zone", "time with time zone",
+})
+
+
+def _without_precision(type_str: str) -> str:
+    return re.sub(r"\(\d+\)", "", type_str).strip().lower()
+
+
 def _is_widening(current: str, target: str) -> bool:
     # Array type changes aren't auto-widened (no implicit element cast); an unchanged
     # array type is already handled by the equality check before this is called.
@@ -99,6 +109,11 @@ def _is_widening(current: str, target: str) -> bool:
         return (tp[0] - tp_s) >= (cp[0] - cp_s) and tp_s >= cp_s
     if cb == "real" and tb == "double precision":
         return True
+    # timestamp(p)/time(p), with or without time zone: _base_type cuts these at the "(",
+    # so compare the type with the precision removed. No precision means 6.
+    cf, tf = _without_precision(current), _without_precision(target)
+    if cf == tf and cf in _FRACTIONAL_SECOND_TYPES:
+        return ((_params(target) or (6,))[0]) >= ((_params(current) or (6,))[0])
     return False
 
 
