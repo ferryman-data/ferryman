@@ -7,9 +7,14 @@ from typing import Iterator
 
 import psycopg2
 from psycopg2 import sql
-from psycopg2.extras import REPLICATION_LOGICAL, LogicalReplicationConnection
+from psycopg2.extras import (
+    REPLICATION_LOGICAL,
+    LogicalReplicationConnection,
+    register_default_json,
+    register_default_jsonb,
+)
 
-from dataroute.connectors.base import BaseSource, SourceSchema
+from dataroute.connectors.base import BaseSource, JsonText, SourceSchema
 from dataroute.enums import Operation, ReadStrategy
 from dataroute.records import Record
 
@@ -22,6 +27,14 @@ _CDC_DRAIN_TIMEOUT = 900.0
 _MARKER_PREFIX = "dataroute"
 # wal2json (format-version 2) emits one JSON change object per message.
 _OP_MAP = {"I": Operation.INSERT, "U": Operation.UPDATE, "D": Operation.DELETE}
+
+
+def _change_value(column: dict):
+    # wal2json renders json/jsonb as a JSON string holding the document's text.
+    value = column["value"]
+    if column.get("type") in ("json", "jsonb") and isinstance(value, str):
+        return JsonText(value)
+    return value
 
 
 class PostgresSource(BaseSource):
@@ -74,6 +87,10 @@ class PostgresSource(BaseSource):
         self._config = config
         self._schema = config.get("schema", "public")
         self._conn = psycopg2.connect(**self._connect_kwargs())
+        # json/jsonb (and their arrays) come back as the server's JSON text, the same shape
+        # the CDC path gets from wal2json, rather than decoded Python objects.
+        register_default_json(self._conn, loads=JsonText)
+        register_default_jsonb(self._conn, loads=JsonText)
 
     def _split_stream(self, stream: str) -> tuple[str, str]:
         if "." in stream:
@@ -255,7 +272,7 @@ class PostgresSource(BaseSource):
             return None
         # DELETE carries the old key in "identity"; I/U carry new values in "columns".
         cols = obj.get("identity") if action == "D" else obj.get("columns")
-        data = {c["name"]: c["value"] for c in (cols or [])}
+        data = {c["name"]: _change_value(c) for c in (cols or [])}
         return Record(
             stream=stream,
             data=data,

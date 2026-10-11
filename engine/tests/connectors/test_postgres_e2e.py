@@ -485,3 +485,92 @@ def test_cdc_update_keeps_unchanged_toasted_columns_end_to_end(cdc_pg_config, se
     assert _rows("dst") == _rows("src")
     assert _rows("dst")[0][2] == 12800
     src.close()
+
+
+def _json_pipeline(session, tenant, config, read_strategy, name):
+    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name=f"src-{name}", connector="postgres",
+                      config={**config, "schema": "src"})
+    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name=f"dst-{name}", connector="postgres",
+                           config={**config, "schema": "dst"})
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name=name,
+        source_config_id=sc.id, destination_config_id=dc.id,
+        stream="docs", read_strategy=read_strategy,
+        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+    registry = ConnectorRegistry()
+    registry.register_source(PostgresSource)
+    registry.register_destination(PostgresDestination)
+    executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
+
+    def run():
+        r = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+                        status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc), worker_id="w0")
+        session.add(r)
+        session.commit()
+        session.add(RunClaim(run_id=r.id, worker_id="w0"))
+        session.commit()
+        executor.execute(r.id)
+        session.refresh(r)
+        assert r.status == RunStatus.SUCCEEDED, r.error_message
+
+    return run
+
+
+_JSON_ROWS = (
+    "(1, '{\"x\": 12345678901234567890.123456789, \"s\": \"a\"}', '{\"b\" :  2}', "
+    "ARRAY['{\"k\": \"v\"}'::jsonb, '[1, 2]'::jsonb]), "
+    "(2, '\"hello\"', '\"s\"', NULL)"
+)
+
+
+def _json_text(config, schema):
+    check = psycopg2.connect(**config)
+    with check.cursor() as cur:
+        cur.execute(
+            f"SELECT id, doc::text, jsonb_typeof(doc), raw::text, docs::text "
+            f"FROM {schema}.docs ORDER BY id"
+        )
+        rows = cur.fetchall()
+    check.close()
+    return rows
+
+
+def test_json_values_round_trip_full_load_end_to_end(pg_config, session, tenant):
+    _exec_sql = psycopg2.connect(**pg_config)
+    _exec_sql.autocommit = True
+    with _exec_sql.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.docs (id int PRIMARY KEY, doc jsonb, raw json, docs jsonb[])")
+        cur.execute(f"INSERT INTO src.docs VALUES {_JSON_ROWS}")
+    _exec_sql.close()
+
+    _json_pipeline(session, tenant, pg_config, ReadStrategy.FULL_LOAD, "json-full")()
+    assert _json_text(pg_config, "dst") == _json_text(pg_config, "src")
+
+
+def test_json_values_round_trip_cdc_end_to_end(cdc_pg_config, session, tenant):
+    # C-06: streamed json/jsonb arrived as text and was json.dumps'ed again, so the final
+    # table held JSON strings ("{\"a\": 1}") where the snapshot path held objects.
+    src = psycopg2.connect(**cdc_pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.docs (id int PRIMARY KEY, doc jsonb, raw json, docs jsonb[])")
+    run = _json_pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "json-cdc")
+    run()  # bootstrap
+    with src.cursor() as cur:
+        cur.execute(f"INSERT INTO src.docs VALUES {_JSON_ROWS}")
+    run()
+    with src.cursor() as cur:
+        cur.execute("UPDATE src.docs SET doc = '{\"y\": [true, null]}' WHERE id = 1")
+    run()
+    src.close()
+    assert _json_text(cdc_pg_config, "dst") == _json_text(cdc_pg_config, "src")
+    assert _json_text(cdc_pg_config, "dst")[0][2] == "object"
