@@ -393,41 +393,53 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
 
-    _assert_no_active_run(session, row.id)
-    if drop_destination_table:
-        _assert_table_not_shared(session, row)
+    # Disable first, committed: the scheduler, retries and Run now all refuse a non-ACTIVE
+    # pipeline, so no run can be queued while the destination is cleaned up. A run that
+    # started in that window used to recreate the table this delete had just dropped.
+    original_status = row.status
+    row.status = PipelineStatus.DISABLED
+    session.commit()
 
-    dest_row = session.get(DestinationConfig, row.destination_config_id)
     stream, staging = row.stream, staging_table_name(row.id)
     is_cdc = row.read_strategy == ReadStrategy.CDC
     dest = None
     warnings: list[str] = []
     try:
-        dest = _connected_destination(session, fernet, dest_row)
+        _assert_no_active_run(session, row.id)
         if drop_destination_table:
-            # Fatal: the pipeline is the only record of which table needed cleanup, so it
-            # must survive a failed drop.
-            dest.drop_final_table(stream)
+            _assert_table_not_shared(session, row)
+        dest_row = session.get(DestinationConfig, row.destination_config_id)
+        try:
+            dest = _connected_destination(session, fernet, dest_row)
+            if drop_destination_table:
+                # Fatal: the pipeline is the only record of which table needed cleanup, so
+                # it must survive a failed drop.
+                dest.drop_final_table(stream)
+        except Exception as exc:
+            if drop_destination_table:
+                raise HTTPException(
+                    status_code=502, detail=f"Could not drop destination table {stream}: {exc}"
+                )
+            warnings.append(f"Could not reach the destination to clean up {staging}: {exc}")
+        if dest is not None:
+            try:
+                dest.drop_staging_table(staging)
+            except Exception as exc:
+                warnings.append(f"Staging table {staging} could not be dropped: {exc}")
+        # A run claimed just before the disable can still be starting; deleting its rows
+        # under a live worker would let it recreate what was just dropped.
+        session.expire_all()
+        _assert_no_active_run(session, row.id)
     except HTTPException:
+        session.rollback()
+        row.status = original_status
+        session.commit()
         raise
-    except Exception as exc:
-        if drop_destination_table:
-            if dest is not None:
-                dest.close()
-            raise HTTPException(
-                status_code=502, detail=f"Could not drop destination table {stream}: {exc}"
-            )
-        warnings.append(f"Could not reach the destination to clean up {staging}: {exc}")
+    finally:
+        if dest is not None:
+            dest.close()
 
     _delete_rows(session, row)
-
-    if dest is not None:
-        try:
-            dest.drop_staging_table(staging)
-        except Exception as exc:
-            warnings.append(f"Staging table {staging} could not be dropped: {exc}")
-        finally:
-            dest.close()
 
     if is_cdc:
         warnings.extend(_cleanup_slots(session, fernet, row))
