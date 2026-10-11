@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
@@ -87,7 +88,8 @@ def trigger_run(session, tenant_id, pipeline_id) -> dict:
         raise HTTPException(status_code=409, detail="Pipeline is disabled")
 
     # Staging tables are keyed by pipeline, not run, so two concurrent runs of one
-    # pipeline would corrupt each other. The scheduler enforces the same rule.
+    # pipeline would corrupt each other. This check gives the friendly answer; the
+    # one-active-run index is what makes it hold against the scheduler's insert.
     active = session.scalar(
         select(PipelineRun.id).where(
             PipelineRun.pipeline_id == pipeline_id,
@@ -109,7 +111,11 @@ def trigger_run(session, tenant_id, pipeline_id) -> dict:
         queued_at=datetime.now(timezone.utc),
     )
     session.add(run)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="A run is already in progress")
     session.refresh(run)
     return _serialize(run)
 

@@ -158,10 +158,32 @@ def test_pipeline_run_create(session, tenant, source_config, dest_config):
 def test_pipeline_run_scheduled_for_unique(session, tenant, source_config, dest_config):
     p = _make_pipeline(session, tenant, source_config, dest_config, name="pipe-unique")
     scheduled = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
-    _make_run(session, p, scheduled_for=scheduled)
+    # Terminal statuses, so only the scheduled_for index (not the one-active-run one) applies.
+    _make_run(session, p, scheduled_for=scheduled, status=RunStatus.SUCCEEDED)
 
     with pytest.raises(Exception):
-        _make_run(session, p, id=uuid.uuid4(), scheduled_for=scheduled)
+        _make_run(session, p, id=uuid.uuid4(), scheduled_for=scheduled, status=RunStatus.FAILED)
+
+
+def test_one_active_run_per_pipeline(session, tenant, source_config, dest_config):
+    # H-11: the scheduler's and the API's "no active run" checks raced each other, so a
+    # pipeline could get two runs at once. The database now refuses the second.
+    from sqlalchemy.exc import IntegrityError
+
+    p = _make_pipeline(session, tenant, source_config, dest_config, name="one-active")
+    _make_run(session, p, status=RunStatus.RUNNING)
+    with pytest.raises(IntegrityError):
+        _make_run(session, p, status=RunStatus.QUEUED)
+    session.rollback()
+
+
+def test_terminal_runs_do_not_count_as_active(session, tenant, source_config, dest_config):
+    p = _make_pipeline(session, tenant, source_config, dest_config, name="history")
+    for status in (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.CONFIG_ERROR):
+        _make_run(session, p, status=status)
+    _make_run(session, p, status=RunStatus.QUEUED)
+    other = _make_pipeline(session, tenant, source_config, dest_config, name="other-pipe")
+    _make_run(session, other, status=RunStatus.QUEUED)
 
 
 def test_run_claim_insert(session, tenant, source_config, dest_config):

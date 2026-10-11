@@ -5,7 +5,11 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
 from dataroute.db.base import Base
-from dataroute.enums import RunStatus
+from dataroute.enums import ACTIVE_RUN_STATUSES, RunStatus
+
+_ACTIVE = sa.text(
+    "status IN (" + ", ".join(f"'{s.value}'" for s in sorted(ACTIVE_RUN_STATUSES)) + ")"
+)
 
 
 class PipelineRun(Base):
@@ -61,6 +65,16 @@ class PipelineRun(Base):
             postgresql_where=sa.text("scheduled_for IS NOT NULL"),
         ),
         # Paginated listings filter by tenant (or pipeline) and order by queued_at desc.
+        # One active run per pipeline. Staging is per pipeline, so two runs at once corrupt
+        # each other, and the "no active run" checks in the API and scheduler race. Partial
+        # on both dialects: terminal runs are history.
+        sa.Index(
+            "uix_pipeline_runs_one_active",
+            "pipeline_id",
+            unique=True,
+            postgresql_where=_ACTIVE,
+            sqlite_where=_ACTIVE,
+        ),
         sa.Index("ix_pipeline_runs_tenant_queued", "tenant_id", "queued_at"),
         sa.Index("ix_pipeline_runs_pipeline_queued", "pipeline_id", "queued_at"),
     )
