@@ -301,6 +301,9 @@ class PostgresDestination(BaseDestination):
         staging_defs = self._business_defs(current_schema) + [
             sql.SQL("_dr_extracted_at timestamptz"),
             sql.SQL("_dr_operation text"),
+            # Columns an event did not carry (wal2json omits unchanged TOASTed values from an
+            # UPDATE; a DELETE carries only its key). NULL when the row is complete.
+            sql.SQL("_dr_absent text[]"),
             sql.SQL("_dr_seq bigint GENERATED ALWAYS AS IDENTITY"),
         ]
         pk_idents = sql.SQL(", ").join(sql.Identifier(c) for c in primary_key_columns)
@@ -455,7 +458,7 @@ class PostgresDestination(BaseDestination):
         with self._conn.cursor() as cur:
             kinds = self._column_kinds(cur, self._schema, staging_table)
             data_cols = [c for c in kinds if not c.startswith("_dr_")]
-            all_cols = data_cols + list(_STAGING_META) + ["_dr_operation"]
+            all_cols = data_cols + list(_STAGING_META) + ["_dr_operation", "_dr_absent"]
 
             def _lines():
                 for r in records:
@@ -463,6 +466,8 @@ class PostgresDestination(BaseDestination):
                     fields.append(_copy_field(r.extracted_at, "scalar"))
                     op = r.operation.value if r.operation is not None else None
                     fields.append(_copy_field(op, "scalar"))
+                    absent = [c for c in data_cols if c not in r.data]
+                    fields.append(_copy_field(absent or None, "array"))
                     yield "\t".join(fields) + "\n"
 
             copy_sql = sql.SQL("COPY {} ({}) FROM STDIN").format(
@@ -649,12 +654,52 @@ class PostgresDestination(BaseDestination):
             ]
             set_parts.append(sql.SQL("{0} = EXCLUDED.{0}").format(ts_col))
             conflict_action = sql.SQL("DO UPDATE SET {}").format(sql.SQL(", ").join(set_parts))
+
+            # A column some event omitted takes the newest value any event in the batch sent
+            # for that key, else the final table's current value. Collapsing to the latest row
+            # alone would write NULL (or lose an earlier in-batch change) for it.
+            omitted = self._omitted_columns(cur, staging_ident, update_cols)
+            keys = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
+            latest_parts, values = [], []
+            for i, c in enumerate(data_cols):
+                col = sql.Identifier(c)
+                if c not in omitted:
+                    latest_parts.append(col)
+                    values.append(sql.SQL("l.{}").format(col))
+                    continue
+                sent = sql.SQL("NOT ({} = ANY(coalesce(_dr_absent, '{{}}'::text[])))").format(
+                    sql.Literal(c)
+                )
+                flag = sql.Identifier(f"_dr_sent_{i}")
+                latest_parts.append(sql.SQL(
+                    "first_value({col}) OVER (PARTITION BY {keys} ORDER BY {sent} DESC, _dr_seq DESC) "
+                    "AS {col}, bool_or({sent}) OVER (PARTITION BY {keys}) AS {flag}"
+                ).format(col=col, keys=keys, sent=sent, flag=flag))
+                values.append(sql.SQL("CASE WHEN l.{flag} THEN l.{col} ELSE f.{col} END").format(
+                    flag=flag, col=col
+                ))
+            latest_values = self._latest_per_key(
+                staging_ident,
+                sql.SQL("{}, _dr_extracted_at AS {}, _dr_operation").format(
+                    sql.SQL(", ").join(latest_parts), ts_col
+                ),
+                pk,
+                collapse_filter,
+            )
+            join_final = (
+                sql.SQL("LEFT JOIN {final} f ON {match}").format(
+                    final=final_ident, match=self._pk_match(pk, sql.SQL("f"), sql.SQL("l"))
+                )
+                if omitted else sql.SQL("")
+            )
             cur.execute(
                 sql.SQL(
                     "INSERT INTO {final} ({cols}) "
-                    "SELECT {cols} FROM ({latest}) l WHERE l._dr_operation IS DISTINCT FROM 'DELETE' "
+                    "SELECT {values}, l.{ts} FROM ({latest}) l {join} "
+                    "WHERE l._dr_operation IS DISTINCT FROM 'DELETE' "
                     "ON CONFLICT ({conflict}) {action}"
-                ).format(final=final_ident, cols=insert_cols, latest=latest,
+                ).format(final=final_ident, cols=insert_cols, values=sql.SQL(", ").join(values),
+                         ts=ts_col, latest=latest_values, join=join_final,
                          conflict=conflict, action=conflict_action)
             )
             written = cur.rowcount
@@ -666,6 +711,17 @@ class PostgresDestination(BaseDestination):
 
         self._conn.commit()
         return WriteResult(records_written=written, records_skipped=0, bytes_written=0)
+
+    def _omitted_columns(self, cur, staging_ident, candidates: list[str]) -> set[str]:
+        # DELETE events omit every non-key column by nature; only other events' omissions
+        # (unchanged TOAST values) need the per-column treatment.
+        cur.execute(
+            sql.SQL(
+                "SELECT DISTINCT unnest(_dr_absent) FROM {} "
+                "WHERE _dr_operation IS DISTINCT FROM 'DELETE'"
+            ).format(staging_ident)
+        )
+        return {c for (c,) in cur.fetchall()} & set(candidates)
 
     def _delete_absent_from_staging(self, cur, final_ident, staging_ident, pk) -> None:
         cur.execute(

@@ -992,3 +992,67 @@ def test_apply_changes_full_snapshot_under_ignore_keeps_absent_keys(pg_config):
     _cdc_apply(pg_config, [_rec(2, "b", operation=Operation.INSERT)],
                DeleteStrategy.IGNORE, full_snapshot=True)
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a", 2: "b"}
+
+
+_WIDE = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "flag": "integer"})
+
+
+def _event(op, **data):
+    return Record(stream="users", data=data, extracted_at=datetime.now(timezone.utc), operation=op)
+
+
+def _apply_wide(pg_config, records, delete_strategy=DeleteStrategy.HARD_DELETE):
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", _WIDE, PK)
+        dest.write_staging(STAGING, iter(records))
+        dest.apply_changes(STAGING, "users", PK, delete_strategy)
+    finally:
+        dest.close()
+
+
+def _wide_rows(pg_config):
+    return _rows(pg_config, "SELECT id, name, flag FROM users ORDER BY id")
+
+
+def test_apply_changes_keeps_a_column_the_event_omitted(pg_config):
+    # C-05: wal2json leaves unchanged TOASTed columns out of an UPDATE. They used to stage
+    # as NULL and the upsert overwrote the stored value with it.
+    _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="a" * 5000, flag=0)])
+    _apply_wide(pg_config, [_event(Operation.UPDATE, id=1, flag=1)])
+    assert _wide_rows(pg_config) == [(1, "a" * 5000, 1)]
+
+
+def test_apply_changes_takes_the_newest_value_sent_within_a_batch(pg_config):
+    _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="old", flag=0)])
+    _apply_wide(pg_config, [
+        _event(Operation.UPDATE, id=1, name="new", flag=1),
+        _event(Operation.UPDATE, id=1, flag=2),  # name unchanged since the previous event
+    ])
+    assert _wide_rows(pg_config) == [(1, "new", 2)]
+
+
+def test_apply_changes_still_writes_an_explicit_null(pg_config):
+    _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="a", flag=0)])
+    _apply_wide(pg_config, [_event(Operation.UPDATE, id=1, name=None, flag=1)])
+    assert _wide_rows(pg_config) == [(1, None, 1)]
+
+
+def test_apply_changes_omitted_column_with_ignore_and_deletes(pg_config):
+    _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="a", flag=0)], DeleteStrategy.IGNORE)
+    _apply_wide(pg_config, [
+        _event(Operation.UPDATE, id=1, flag=1),
+        _event(Operation.DELETE, id=1),
+    ], DeleteStrategy.IGNORE)
+    assert _wide_rows(pg_config) == [(1, "a", 1)]
+
+
+def test_apply_changes_reinsert_after_delete_uses_the_new_row(pg_config):
+    _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="a", flag=0)])
+    _apply_wide(pg_config, [
+        _event(Operation.DELETE, id=1),
+        _event(Operation.INSERT, id=1, name="b", flag=5),
+        _event(Operation.UPDATE, id=1, flag=6),
+    ])
+    assert _wide_rows(pg_config) == [(1, "b", 6)]
