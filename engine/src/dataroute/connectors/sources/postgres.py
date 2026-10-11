@@ -40,6 +40,13 @@ _INTEGER_TYPES = frozenset({"smallint", "integer", "bigint", "oid"})
 _DECIMAL_TYPES = frozenset({"real", "double precision", "numeric"})
 
 
+def _wal2json_name(name: str) -> str:
+    # add-tables is a comma-separated list of schema.table patterns; a space, quote, comma,
+    # dot, asterisk or backslash inside a name must be backslash-escaped, or wal2json
+    # rejects the option and every run fails.
+    return "".join("\\" + ch if ch in " ',.*\\" else ch for ch in name)
+
+
 def _keep_unrepresentable(base):
     # datetime/date can't hold infinity or a BC year: psycopg2 maps infinity to
     # 9999-12-31 and raises on BC. Leave those as the server's text, which COPY writes
@@ -297,7 +304,7 @@ class PostgresSource(BaseSource):
                 slot_name=slot, decode=True, start_lsn=prior_lsn or 0,
                 options={
                     "format-version": "2",
-                    "add-tables": f"{schema_name}.{table}",
+                    "add-tables": f"{_wal2json_name(schema_name)}.{_wal2json_name(table)}",
                     "numeric-data-types-as-string": "true",
                 },
             )
