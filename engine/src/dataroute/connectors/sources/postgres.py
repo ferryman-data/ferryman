@@ -335,13 +335,15 @@ class PostgresSource(BaseSource):
             # Plain unique indexes only: indpred excludes partial, indexprs excludes
             # expression indexes (neither guarantees whole-column uniqueness), and
             # indisvalid/indisready exclude the INVALID index a failed CREATE UNIQUE INDEX
-            # CONCURRENTLY leaves behind over duplicate rows.
+            # CONCURRENTLY leaves behind over duplicate rows. Key columns only (the first
+            # indnkeyatts): INCLUDE columns aren't part of what the index makes unique.
             cur.execute(
                 "SELECT array_agg(a.attname) "
                 "FROM pg_index i "
                 "JOIN pg_class c ON c.oid = i.indrelid "
                 "JOIN pg_namespace n ON n.oid = c.relnamespace "
-                "JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY(i.indkey) "
+                "JOIN pg_attribute a ON a.attrelid = c.oid "
+                "AND a.attnum = ANY((i.indkey::int2[])[0:i.indnkeyatts - 1]) "
                 "WHERE n.nspname = %s AND c.relname = %s "
                 "AND i.indisunique AND i.indisvalid AND i.indisready "
                 "AND i.indpred IS NULL AND i.indexprs IS NULL "

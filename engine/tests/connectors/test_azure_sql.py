@@ -213,7 +213,7 @@ def test_discover_maps_sqlserver_types(mssql_config):
     src = AzureSqlSource()
     src.connect(mssql_config)
     try:
-        schema = src.discover(\"things\")
+        schema = src.discover("things")
     finally:
         src.close()
     assert schema.columns == {
@@ -238,7 +238,7 @@ def test_extract_full_load(mssql_config):
     src = AzureSqlSource()
     src.connect(mssql_config)
     try:
-        rows = list(src.extract(\"users\", None))
+        rows = list(src.extract("users", None))
     finally:
         src.close()
     assert {r.data["id"]: r.data["name"] for r in rows} == {1: "Alice", 2: "Bob"}
@@ -256,10 +256,10 @@ def test_extract_incremental(mssql_config):
     src.connect(mssql_config)
     try:
         inclusive = list(src.extract(
-            \"events\", {"cursor_column": "v", "cursor_value": 20, "inclusive": True}
+            "events", {"cursor_column": "v", "cursor_value": 20, "inclusive": True}
         ))
         exclusive = list(src.extract(
-            \"events\", {"cursor_column": "v", "cursor_value": 20, "inclusive": False}
+            "events", {"cursor_column": "v", "cursor_value": 20, "inclusive": False}
         ))
     finally:
         src.close()
@@ -278,10 +278,37 @@ def test_has_unique_key(mssql_config):
     src = AzureSqlSource()
     src.connect(mssql_config)
     try:
-        assert src.has_unique_key(\"pk_t\", ["id"]) is True
-        assert src.has_unique_key(\"pk_t\", ["id", "region"]) is True  # subset covers
-        assert src.has_unique_key(\"no_pk_t\", ["id"]) is False
-        assert src.has_unique_key(\"missing\", ["id"]) is None
+        assert src.has_unique_key("pk_t", ["id"]) is True
+        assert src.has_unique_key("pk_t", ["id", "region"]) is True  # subset covers
+        assert src.has_unique_key("no_pk_t", ["id"]) is False
+        assert src.has_unique_key("missing", ["id"]) is None
+    finally:
+        src.close()
+
+
+def test_has_unique_key_counts_only_usable_key_columns(mssql_config):
+    # M-09: an INCLUDE column counted as a key column (false CONFIG_ERROR); a *disabled*
+    # unique index still "proved" uniqueness over duplicate rows (silent collapse); and the
+    # unquoted OBJECT_ID('schema.table') couldn't find a dotted table name.
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.inc_t",
+        "DROP TABLE IF EXISTS dbo.dis_t",
+        "DROP TABLE IF EXISTS dbo.[my.t]",
+        "CREATE TABLE dbo.inc_t (a int NOT NULL, b int)",
+        "CREATE UNIQUE INDEX inc_a ON dbo.inc_t (a) INCLUDE (b)",
+        "CREATE TABLE dbo.dis_t (a int NOT NULL, b int)",
+        "CREATE UNIQUE INDEX dis_a ON dbo.dis_t (a)",
+        "ALTER INDEX dis_a ON dbo.dis_t DISABLE",
+        "INSERT INTO dbo.dis_t VALUES (1, 1), (1, 2)",
+        "CREATE TABLE dbo.[my.t] (id int NOT NULL PRIMARY KEY)",
+    )
+    src = AzureSqlSource()
+    src.connect(mssql_config)
+    try:
+        assert src.has_unique_key("inc_t", ["a"]) is True
+        assert src.has_unique_key("dis_t", ["a"]) is False
+        assert src.has_unique_key("my.t", ["id"]) is True
     finally:
         src.close()
 

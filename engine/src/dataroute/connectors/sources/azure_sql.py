@@ -237,13 +237,18 @@ class AzureSqlSource(BaseSource):
         if row is None or row[0] != "BASE TABLE":
             cur.close()
             return None  # view/missing — can't structurally verify
-        # Non-filtered unique indexes (covers PK + UNIQUE constraints/indexes).
+        # Enabled, non-filtered unique indexes (PK + UNIQUE constraints/indexes), key columns
+        # only: a disabled index enforces nothing, and included columns aren't keys. The
+        # name is QUOTENAME'd so a dot in it isn't read as a schema separator.
         cur.execute(
             "SELECT i.index_id, c.name FROM sys.indexes i "
             "JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id "
             "JOIN sys.columns c ON c.object_id = i.object_id AND c.column_id = ic.column_id "
-            "WHERE i.object_id = OBJECT_ID(?) AND i.is_unique = 1 AND i.has_filter = 0",
-            f"{schema_name}.{table}",
+            "WHERE i.object_id = OBJECT_ID(QUOTENAME(?) + '.' + QUOTENAME(?)) "
+            "AND i.is_unique = 1 AND i.has_filter = 0 AND i.is_disabled = 0 "
+            "AND ic.is_included_column = 0",
+            schema_name,
+            table,
         )
         by_index: dict = {}
         for index_id, col in cur.fetchall():

@@ -259,3 +259,11 @@ def test_replica_identity_nothing_is_empty(pg_config):
 def test_replica_identity_of_a_view_is_unknown(pg_config):
     _exec(pg_config, "CREATE TABLE u (id int PRIMARY KEY); CREATE VIEW uv AS SELECT * FROM u")
     assert _identity(pg_config, "uv") is None
+
+
+def test_has_unique_key_ignores_include_columns(pg_config):
+    # M-09: INCLUDE columns counted as key columns, so UNIQUE (a) INCLUDE (b) didn't
+    # cover PK [a] and the pipeline was refused as not unique.
+    _exec(pg_config, "CREATE TABLE inc (a int NOT NULL, b int); "
+                     "CREATE UNIQUE INDEX inc_a ON inc (a) INCLUDE (b)")
+    assert _has_uk(pg_config, "inc", ["a"]) is True
