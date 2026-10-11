@@ -410,3 +410,48 @@ def test_retry_scan_does_not_grow_with_run_history(session, tenant):
         ))
     session.commit()
     assert _statements_per_tick(session) == baseline
+
+
+def test_a_failed_run_with_retries_left_gets_its_backoff_not_a_fresh_scheduled_run(session, tenant):
+    # L-01: the scheduled pass ran first and, with the SLA already breached, queued
+    # attempt=1 immediately, so retry backoff and max_retries never applied.
+    pipeline = _make_pipeline(session, tenant, name="retry-first")  # SLA_DRIVEN, sla 3600s
+    now = datetime.now(timezone.utc)
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.FAILED,
+        attempt=1, queued_at=now - timedelta(minutes=60), started_at=now - timedelta(minutes=59),
+        completed_at=now,
+    ))
+    session.commit()
+
+    SchedulerService(session=session).tick()
+
+    queued = session.scalars(
+        sa.select(PipelineRun).where(
+            PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED
+        )
+    ).all()
+    assert len(queued) == 1
+    assert queued[0].attempt == 2
+    scheduled_for = queued[0].scheduled_for.replace(tzinfo=timezone.utc)
+    assert scheduled_for >= now + timedelta(seconds=pipeline.retry_delay_seconds)
+
+
+def test_scheduled_runs_resume_once_retries_are_exhausted(session, tenant):
+    pipeline = _make_pipeline(session, tenant, name="retries-done")
+    now = datetime.now(timezone.utc)
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.FAILED,
+        attempt=pipeline.max_retries + 1, queued_at=now - timedelta(minutes=60),
+        started_at=now - timedelta(minutes=59), completed_at=now,
+    ))
+    session.commit()
+
+    SchedulerService(session=session).tick()
+
+    queued = session.scalars(
+        sa.select(PipelineRun).where(
+            PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED
+        )
+    ).all()
+    assert [r.attempt for r in queued] == [1]
