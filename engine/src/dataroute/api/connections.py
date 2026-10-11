@@ -2,10 +2,12 @@ import uuid
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import validate_connector_config
 from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.secret import Secret
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.errors import PipelineConfigError
@@ -137,10 +139,30 @@ def update_connection(session, fernet, tenant_id, conn_id, payload) -> dict:
     return _serialize(row, role)
 
 
+def _pipelines_using(session, role: str, conn_id) -> list[str]:
+    column = Pipeline.source_config_id if role == "source" else Pipeline.destination_config_id
+    return list(session.scalars(select(Pipeline.name).where(column == conn_id)))
+
+
 def delete_connection(session, tenant_id, conn_id) -> None:
-    row, _ = _find_row(session, tenant_id, conn_id)
+    # Pipelines reference connections by foreign key, so a delete would otherwise surface
+    # as a raw 500 from the database.
+    row, role = _find_row(session, tenant_id, conn_id)
+    in_use = _pipelines_using(session, role, row.id)
+    if in_use:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Used by pipelines: {', '.join(sorted(in_use))}. "
+            f"Delete or repoint them first.",
+        )
     session.delete(row)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(
+            status_code=409, detail="A pipeline now uses this connection; it was not deleted."
+        )
 
 
 def test_connection(session, fernet, tenant_id, conn_id) -> dict:

@@ -318,3 +318,47 @@ def test_streams_and_schema_live(client, user, live_pg):
     sch = client.get(f"/connections/{created['id']}/streams/widgets/schema").json()
     assert sch["columns"]["id"] == "integer"
     assert "name" in sch["not_null"]
+
+
+def _pipeline_using(client, source_id, dest_id, name="uses-it"):
+    r = client.post("/pipelines", json={
+        "name": name, "source_connection_id": source_id, "destination_connection_id": dest_id,
+        "stream": "orders", "read_strategy": "FULL_LOAD", "write_mode": "MERGE",
+        "delete_strategy": "IGNORE", "primary_key_columns": ["id"], "schedule_type": "MANUAL",
+    })
+    assert r.status_code == 201, r.text
+
+
+def test_delete_refuses_a_connection_pipelines_use(client, user):
+    # M-05: the FK violation surfaced as a raw 500 on Postgres (SQLite tests don't enforce
+    # FKs, so the suite never saw it), while the SPA dialog promised the pipelines would
+    # merely "stop working".
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    dst = client.post("/connections", json={**_PG, "name": "wh", "role": "destination"}).json()
+    _pipeline_using(client, src["id"], dst["id"])
+
+    for conn in (src, dst):
+        r = client.delete(f"/connections/{conn['id']}")
+        assert r.status_code == 409, r.text
+        assert "uses-it" in r.json()["detail"]
+        assert client.get(f"/connections/{conn['id']}").status_code == 200
+
+
+def test_delete_maps_a_racing_reference_to_409(client, user, api_engine, mocker):
+    # A pipeline created between the check and the delete hits the FK instead.
+    from sqlalchemy import event
+
+    @event.listens_for(api_engine, "connect")
+    def _fk(dbapi_conn, _):  # noqa: ARG001
+        dbapi_conn.execute("PRAGMA foreign_keys=ON")
+
+    with api_engine.connect() as conn:
+        conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    dst = client.post("/connections", json={**_PG, "name": "wh", "role": "destination"}).json()
+    _pipeline_using(client, src["id"], dst["id"])
+    mocker.patch("dataroute.api.connections._pipelines_using", return_value=[])
+    r = client.delete(f"/connections/{src['id']}")
+    assert r.status_code == 409, r.text
