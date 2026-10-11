@@ -97,12 +97,9 @@ def test_cannot_delete_yourself(client, user, member):
 
 
 def test_at_least_one_admin_always_remains(client, user, member):
-    """The self-guards make a dedicated 'last admin' check unnecessary.
-
-    require_admin means the actor is always an ADMIN, and they cannot demote or delete
-    themselves — so any operation on another user leaves the actor as an admin. The
-    admin count can never reach zero, which is why no separate last-admin guard exists.
-    """
+    # The self-guards make a dedicated "last admin" check unnecessary: require_admin means
+    # the actor is always an ADMIN, and they cannot demote or delete themselves, so any
+    # operation on another user leaves the actor as an admin.
     _login(client, user)
 
     # Promote, then demote another user: the actor stays an admin throughout.

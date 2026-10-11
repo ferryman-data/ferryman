@@ -1,2 +1,3 @@
+# A misconfigured pipeline: the run ends CONFIG_ERROR and is never retried.
 class PipelineConfigError(Exception):
-    """Raised when a pipeline is misconfigured and cannot run; non-retryable."""
+    pass

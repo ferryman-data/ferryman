@@ -48,7 +48,6 @@ class ConnectorRegistry:
         return list(self._destinations.keys())
 
     def autodiscover(self) -> None:
-        """Discover connectors from built-in sources/ and destinations/ packages."""
         import dataroute.connectors.sources as sources_pkg
         import dataroute.connectors.destinations as destinations_pkg
 

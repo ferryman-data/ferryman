@@ -1,9 +1,7 @@
-"""Idempotently seed a tenant + dev users for local/dev use.
-
-Reads DATAROUTE_DB_URL, DATAROUTE_SEED_EMAIL, DATAROUTE_SEED_PASSWORD,
-DATAROUTE_SEED_MEMBER_EMAIL, DATAROUTE_SEED_MEMBER_PASSWORD, and optionally
-DATAROUTE_DEMO_DB_URL for the demo source/destination schemas.
-"""
+# Idempotently seeds a tenant + dev users for local/dev use. Reads DATAROUTE_DB_URL,
+# DATAROUTE_SEED_EMAIL, DATAROUTE_SEED_PASSWORD, DATAROUTE_SEED_MEMBER_EMAIL,
+# DATAROUTE_SEED_MEMBER_PASSWORD, and optionally DATAROUTE_DEMO_DB_URL for the demo
+# source/destination schemas.
 import os
 import uuid
 
