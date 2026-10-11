@@ -1,6 +1,8 @@
+import sqlite3
 import uuid
+
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session
 
 from dataroute.db.base import Base
@@ -12,6 +14,14 @@ from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.secret import Secret  # noqa: F401
 from dataroute.db.models.user import User  # noqa: F401
+
+
+@event.listens_for(Engine, "connect")
+def _enforce_sqlite_foreign_keys(dbapi_connection, _record):
+    # SQLite ignores foreign keys unless asked, per connection; Postgres always enforces
+    # them, so without this an FK-violation bug (deleting a referenced row) passed here.
+    if isinstance(dbapi_connection, sqlite3.Connection):
+        dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
 
 @pytest.fixture(scope="function")
