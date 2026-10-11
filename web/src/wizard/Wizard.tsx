@@ -104,11 +104,20 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step])
 
+  // Choices made for one source/table don't carry over to another: the primary key and
+  // cursor name columns of the old table, and the new source may not support the read
+  // strategy. Left in place they were submitted even though nothing showed them selected.
   const selectSource = async (id: string) => {
     setSourceConnId(id)
     setStream('')
     setColumns({})
     setStreams([])
+    setPrimaryKey([])
+    setCursorColumn('')
+    const conn = connections.find((c) => c.id === id)
+    const supported =
+      connectors.find((c) => c.role === 'source' && c.name === conn?.connector)?.supported_strategies ?? []
+    if (supported.length > 0 && !supported.includes(readStrategy)) setReadStrategy(supported[0])
     if (id) {
       try {
         setStreams((await api.listStreams(id)).streams)
@@ -119,6 +128,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
   const selectStream = async (s: string) => {
     setStream(s)
+    setPrimaryKey([])
+    setCursorColumn('')
     if (sourceConnId && s) {
       try {
         setColumns((await api.streamSchema(sourceConnId, s)).columns)
@@ -135,10 +146,12 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (step === 0) return Boolean(sourceConnId && stream && destConnId)
     if (step === 1)
       return (
+        !readReason(readStrategy) &&
         primaryKey.length > 0 &&
+        primaryKey.every((c) => c in columns) &&
         !writeReason(writeMode) &&
         !deleteReason(deleteStrategy) &&
-        (readStrategy !== 'INCREMENTAL' || Boolean(cursorColumn))
+        (readStrategy !== 'INCREMENTAL' || cursorColumn in columns)
       )
     return true
   }

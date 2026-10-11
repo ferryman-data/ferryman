@@ -216,3 +216,66 @@ describe('Wizard gating', () => {
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true))
   })
 })
+
+describe('Wizard going Back to change the route', () => {
+  // H-12: after Back + a different source/table, the old read strategy, primary key and
+  // cursor stayed selected (invisibly) and were submitted. CDC got a 400; a stale primary
+  // key was accepted and every run ended CONFIG_ERROR.
+  beforeEach(() => {
+    vi.spyOn(api, 'listStreams').mockImplementation(async (id: string) => ({
+      streams: id === 's1' ? ['orders'] : ['customers'],
+    }))
+    vi.spyOn(api, 'streamSchema').mockImplementation(async (_id: string, s: string) => {
+      const columns: Record<string, string> =
+        s === 'orders' ? { id: 'integer', name: 'text' } : { cust_id: 'integer', email: 'text' }
+      return { stream: s, columns, not_null: [] }
+    })
+  })
+
+  async function chooseCdcThenSwitchToAzure() {
+    await toBehaviorStep()
+    await waitFor(() => expect(offered('read')).toContain('CDC'))
+    pick('read', 'CDC')
+    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+
+    fireEvent.click(screen.getByText('Back'))
+    await screen.findByText('Route')
+    await choose('Source connection', 'sql-src (azuresql)')
+    await choose('Table / stream', 'customers')
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    await screen.findByText('Behavior')
+    await waitFor(() => expect(offered('read')).toEqual(['FULL_LOAD', 'INCREMENTAL']))
+  }
+
+  it('moves the read strategy to one the new source supports', async () => {
+    await chooseCdcThenSwitchToAzure()
+    expect(selected('read')).toBe('FULL_LOAD')
+  })
+
+  it('clears the primary key chosen for the previous table', async () => {
+    await chooseCdcThenSwitchToAzure()
+    const boxes = [...document.querySelectorAll<HTMLInputElement>('table input[type=checkbox]')]
+    expect(boxes.some((b) => b.checked)).toBe(false)
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('submits only choices that belong to the current route', async () => {
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await chooseCdcThenSwitchToAzure()
+    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    fireEvent.click(await screen.findByText('Create pipeline'))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    const body = create.mock.calls[0][0]
+    expect(body).toMatchObject({
+      source_connection_id: 's2',
+      stream: 'customers',
+      read_strategy: 'FULL_LOAD',
+      primary_key_columns: ['cust_id'],
+      read_config: null,
+    })
+  })
+})
