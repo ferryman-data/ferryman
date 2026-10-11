@@ -57,6 +57,9 @@ def _serialize_cursor(value: object) -> object:
         return value.isoformat()
     if isinstance(value, (Decimal, uuid.UUID)):
         return str(value)
+    if isinstance(value, bytes):
+        # Postgres's bytea hex literal; a source with binary cursors converts it back.
+        return "\\x" + value.hex()
     return value
 
 

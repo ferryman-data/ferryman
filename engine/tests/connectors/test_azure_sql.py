@@ -4,6 +4,7 @@ from dataroute.connectors.sources.azure_sql import (
     AzureSqlSource,
     _build_connection_string,
     _build_extract_query,
+    _cursor_param,
     _sqlserver_to_pg_type,
 )
 from dataroute.enums import ReadStrategy
@@ -208,6 +209,16 @@ def test_extract_query_reads_clr_types_as_their_string_form():
         "SELECT [id], [h].ToString() AS [h], [g].ToString() AS [g], [m].ToString() AS [m] "
         "FROM [dbo].[t]"
     )
+
+
+@pytest.mark.parametrize("dtype", ["timestamp", "rowversion", "binary", "varbinary"])
+def test_binary_watermark_binds_as_bytes(dtype):
+    # Bound as a string, SQL Server refuses to compare it with a binary column.
+    assert _cursor_param("\\x000007d3", dtype) == b"\x00\x00\x07\xd3"
+
+
+def test_non_binary_watermark_is_left_alone():
+    assert _cursor_param("\\x00", "nvarchar") == "\\x00"
 
 
 def test_extract_query_keeps_select_star_without_columns():
@@ -431,6 +442,28 @@ def test_incremental_watermark_round_trips_for_temporal_cursors(
     finally:
         src.close()
     assert sorted(r.data["id"] for r in rows) == [1, 2]
+
+
+def test_incremental_rowversion_watermark_round_trips(mssql_config):
+    from dataroute.worker.executor import _serialize_cursor
+
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.rv_t",
+        "CREATE TABLE dbo.rv_t (id int NOT NULL PRIMARY KEY, name nvarchar(10), rv rowversion)",
+        "INSERT INTO dbo.rv_t (id, name) VALUES (1, 'a'), (2, 'b')",
+    )
+    src = AzureSqlSource()
+    src.connect(mssql_config)
+    try:
+        first = list(src.extract("rv_t", None))
+        watermark = _serialize_cursor(max(r.data["rv"] for r in first))
+        _mssql_exec(mssql_config, "UPDATE dbo.rv_t SET name = 'a2' WHERE id = 1")
+        state = {"cursor_column": "rv", "cursor_value": watermark, "inclusive": False}
+        rows = list(src.extract("rv_t", state))
+    finally:
+        src.close()
+    assert [(r.data["id"], r.data["name"]) for r in rows] == [(1, "a2")]
 
 
 def test_list_streams(mssql_config):

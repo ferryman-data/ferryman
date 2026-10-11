@@ -105,9 +105,13 @@ def _mssql_container():
     # AND Docker are available — that heavy setup lives in the worker image / CI, not on
     # every dev machine.
     try:
-        import pyodbc  # noqa: F401
+        import pyodbc
     except Exception as exc:  # ImportError or missing native libodbc
         pytest.skip(f"pyodbc / ODBC driver unavailable: {exc}")
+    # The tests mix autocommit helper connections with the source's own (autocommit off).
+    # Through the ODBC pool a helper could get a connection still in implicit-transaction
+    # mode, leave its DDL uncommitted, and block any other session touching the table.
+    pyodbc.pooling = False
     try:
         from testcontainers.mssql import SqlServerContainer
     except ImportError:
