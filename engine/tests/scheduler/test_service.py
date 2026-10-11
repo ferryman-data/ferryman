@@ -40,7 +40,7 @@ def _make_pipeline(session, tenant, schedule_type=ScheduleType.SLA_DRIVEN, name=
 
 
 class _OneShotFlag:
-    """is_set() returns False on the first call, True afterwards — runs one loop iteration."""
+    # is_set() returns False on the first call, True afterwards: one loop iteration.
     def __init__(self) -> None:
         self._calls = 0
 
