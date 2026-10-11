@@ -697,3 +697,16 @@ def test_delete_aborts_if_a_run_started_during_cleanup(client, user, api_engine,
     r = client.delete(f"/pipelines/{created['id']}")
     assert r.status_code == 409, r.text
     assert client.get(f"/pipelines/{created['id']}").status_code == 200
+
+
+@pytest.mark.parametrize("field", [
+    "name", "read_strategy", "write_mode", "delete_strategy", "primary_key_columns", "schedule_type",
+])
+def test_update_rejects_an_explicit_null_for_a_required_field(client, user, field):
+    # L-07: schedule_type=null was a 500 (an unpacking error) and name=null a misleading 409.
+    _login(client, user)
+    p = _make(client)
+    r = client.patch(f"/pipelines/{p['id']}", json={field: None})
+    assert r.status_code == 422
+    assert field in r.text
+    assert client.get(f"/pipelines/{p['id']}").json()[field] == p[field]

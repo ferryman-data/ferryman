@@ -1,6 +1,6 @@
 import uuid
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 
 class LoginRequest(BaseModel):
@@ -85,6 +85,23 @@ class PipelineUpdate(BaseModel):
     read_config: dict | None = None
     schedule_type: str | None = None
     schedule_config: dict | None = None
+
+    @model_validator(mode="after")
+    def _no_null_for_required_fields(self):
+        # None here means "not sent"; an explicit null for a field the pipeline can't be
+        # without is a client error (schedule_type: null was a 500).
+        nulled = sorted(
+            f for f in self.model_fields_set & _UPDATE_REQUIRED if getattr(self, f) is None
+        )
+        if nulled:
+            raise ValueError(f"cannot be null: {', '.join(nulled)}")
+        return self
+
+
+_UPDATE_REQUIRED = frozenset({
+    "name", "read_strategy", "write_mode", "delete_strategy", "primary_key_columns",
+    "schedule_type",
+})
 
 
 class PipelineOut(BaseModel):
