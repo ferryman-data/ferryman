@@ -6,6 +6,11 @@ from dataroute.enums import Operation, ReadStrategy
 SLOT = "dr_slot_cdctest"
 
 
+def _lsn_to_int(lsn: str) -> int:
+    hi, lo = lsn.split("/")
+    return (int(hi, 16) << 32) + int(lo, 16)
+
+
 def _exec(config, *statements):
     conn = psycopg2.connect(**config)
     conn.autocommit = True
@@ -71,7 +76,6 @@ def _confirmed_flush(config, slot):
 
 
 def test_cdc_feedback_advances_slot(cdc_pg_config):
-    from dataroute.connectors.sources.postgres import _lsn_to_int
 
     _exec(cdc_pg_config, "CREATE TABLE public.users (id int PRIMARY KEY, name text)")
     _, cp1 = _drain(cdc_pg_config, {"slot": SLOT})  # create slot
@@ -109,14 +113,18 @@ def test_cdc_passes_add_tables_to_wal2json(monkeypatch):
 
     normal = MagicMock()
     ncur = normal.cursor.return_value.__enter__.return_value
-    ncur.fetchone.side_effect = [(1,), ("0/16B3748",)]  # slot exists, then current_wal_lsn
+    ncur.fetchone.return_value = (1,)  # slot exists
     src._conn = normal
 
+    nonce = MagicMock(hex="n")
+    monkeypatch.setattr(pgmod.uuid, "uuid4", lambda: nonce)
     repl = MagicMock()
     rcur = repl.cursor.return_value
-    rcur.read_message.return_value = None
+    rcur.read_message.return_value = MagicMock(
+        data_start=1,
+        payload='{"action":"M","transactional":false,"prefix":"dataroute","content":"dr_slot_x:n"}',
+    )
     monkeypatch.setattr(pgmod.psycopg2, "connect", lambda **kw: repl)
-    monkeypatch.setattr(pgmod.select, "select", lambda *a, **k: ([], [], []))
 
     # prior lsn set => streaming path only (no bootstrap snapshot, which needs a real cursor)
     list(src.extract("orders", {"slot": "dr_slot_x", "lsn": 12345}))
@@ -183,3 +191,58 @@ def test_cdc_bootstrap_snapshots_preexisting_rows(cdc_pg_config):
     _exec(cdc_pg_config, "INSERT INTO public.users VALUES (3, 'Carol')")
     recs2, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp1["lsn"]})
     assert [(r.data["id"], r.operation) for r in recs2] == [(3, Operation.INSERT)]
+
+
+def _stalled_decode(config, slot):
+    # One large transaction on an unrelated table between two tracked changes: decoding it
+    # emits nothing for public.t for several seconds.
+    _exec(config, "CREATE TABLE public.t (id int PRIMARY KEY)", "CREATE TABLE public.other (id int, pad text)")
+    _, cp = _drain(config, {"slot": slot}, stream="public.t")
+    _exec(
+        config,
+        "INSERT INTO public.t VALUES (1)",
+        "INSERT INTO public.other SELECT g, md5(g::text) FROM generate_series(1, 3000000) g",
+        "INSERT INTO public.t VALUES (2)",
+    )
+    return cp
+
+
+def test_cdc_drain_does_not_stop_on_a_quiet_stream(cdc_pg_config):
+    # C-03: the drain used to treat 1s without a message as "done" and checkpoint
+    # pg_current_wal_lsn() anyway, permanently skipping id 2.
+    cp = _stalled_decode(cdc_pg_config, SLOT)
+    recs, cp2 = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="public.t")
+    assert [r.data["id"] for r in recs] == [1, 2]
+
+    _exec(cdc_pg_config, "INSERT INTO public.t VALUES (3)")
+    recs3, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp2["lsn"]}, stream="public.t")
+    assert [r.data["id"] for r in recs3] == [3]
+
+
+def test_cdc_drain_deadline_checkpoints_only_what_was_received(cdc_pg_config, monkeypatch):
+    import time
+
+    import dataroute.connectors.sources.postgres as pgmod
+
+    cp = _stalled_decode(cdc_pg_config, SLOT)
+    monkeypatch.setattr(pgmod, "_CDC_DRAIN_TIMEOUT", 0.5)
+    recs, cp_short = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="public.t")
+    monkeypatch.undo()
+    seen = {r.data["id"] for r in recs}
+
+    for _ in range(60):  # the timed-out walsender keeps the slot busy for a moment
+        if not _slot_active(cdc_pg_config, SLOT):
+            break
+        time.sleep(1)
+    recs2, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp_short["lsn"]}, stream="public.t")
+    seen |= {r.data["id"] for r in recs2}
+    assert seen == {1, 2}, "a timed-out drain must resume where it stopped, not skip ahead"
+
+
+def _slot_active(config, slot):
+    conn = psycopg2.connect(**config)
+    with conn.cursor() as cur:
+        cur.execute("SELECT active FROM pg_replication_slots WHERE slot_name = %s", (slot,))
+        row = cur.fetchone()
+    conn.close()
+    return bool(row and row[0])
