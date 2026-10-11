@@ -157,6 +157,7 @@ class RunExecutor:
                     pipeline.stream,
                     pk_cols,
                     pipeline.delete_strategy,
+                    full_snapshot=source.extracted_full_snapshot(),
                 )
             else:
                 result = destination.merge_to_final(

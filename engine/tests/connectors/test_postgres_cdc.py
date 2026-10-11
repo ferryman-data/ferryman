@@ -246,3 +246,59 @@ def _slot_active(config, slot):
         row = cur.fetchone()
     conn.close()
     return bool(row and row[0])
+
+
+def _drain_full(config, state, stream="public.users"):
+    src = PostgresSource()
+    src.connect(config)
+    try:
+        records = list(src.extract(stream, state))
+        return records, src.checkpoint(), src.extracted_full_snapshot()
+    finally:
+        src.close()
+
+
+def test_cdc_resnapshots_when_the_slot_was_dropped(cdc_pg_config):
+    # C-04: a missing slot was recreated at "now" and, because a checkpoint existed, the
+    # bootstrap snapshot was skipped; everything between the loss and the re-creation
+    # was silently gone. (Failover, slot invalidation, a manual drop, or DataRoute's own
+    # slot cleanup after a CDC -> FULL_LOAD -> CDC edit.)
+    _exec(cdc_pg_config, "CREATE TABLE public.users (id int PRIMARY KEY, name text)")
+    _, cp1 = _drain(cdc_pg_config, {"slot": SLOT})
+    _exec(cdc_pg_config, "INSERT INTO public.users VALUES (1, 'a')")
+    _, cp2 = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp1["lsn"]})
+
+    _exec(cdc_pg_config, f"SELECT pg_drop_replication_slot('{SLOT}')")
+    _exec(cdc_pg_config, "INSERT INTO public.users VALUES (2, 'b')")
+
+    recs, cp3, full = _drain_full(cdc_pg_config, {"slot": SLOT, "lsn": cp2["lsn"]})
+    assert full is True
+    assert sorted(r.data["id"] for r in recs) == [1, 2]
+
+    _exec(cdc_pg_config, "INSERT INTO public.users VALUES (3, 'c')")
+    recs4, _, full4 = _drain_full(cdc_pg_config, {"slot": SLOT, "lsn": cp3["lsn"]})
+    assert full4 is False
+    assert [r.data["id"] for r in recs4] == [3]
+
+
+def test_cdc_resnapshots_when_the_slot_is_confirmed_past_the_checkpoint(cdc_pg_config):
+    _exec(cdc_pg_config, "CREATE TABLE public.users (id int PRIMARY KEY, name text)")
+    _, cp1 = _drain(cdc_pg_config, {"slot": SLOT})
+    _exec(cdc_pg_config, "INSERT INTO public.users VALUES (1, 'a')")
+    _, cp2 = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp1["lsn"]})
+    _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp2["lsn"]})  # feedback confirms cp2
+
+    # Resuming from the older cp1: the slot has already discarded [cp1, cp2).
+    recs, _, full = _drain_full(cdc_pg_config, {"slot": SLOT, "lsn": cp1["lsn"]})
+    assert full is True
+    assert [r.data["id"] for r in recs] == [1]
+
+
+def test_cdc_streams_without_a_snapshot_when_the_slot_can_replay(cdc_pg_config):
+    _exec(cdc_pg_config, "CREATE TABLE public.users (id int PRIMARY KEY, name text)")
+    _, cp1, full1 = _drain_full(cdc_pg_config, {"slot": SLOT, "lsn": None})
+    assert full1 is True  # bootstrap
+    _exec(cdc_pg_config, "INSERT INTO public.users VALUES (1, 'a')")
+    recs, _, full = _drain_full(cdc_pg_config, {"slot": SLOT, "lsn": cp1["lsn"]})
+    assert full is False
+    assert [r.data["id"] for r in recs] == [1]

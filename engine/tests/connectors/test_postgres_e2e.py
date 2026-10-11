@@ -352,3 +352,72 @@ def test_cdc_bootstrap_backfills_existing_rows_end_to_end(cdc_pg_config, session
     assert run2.status == RunStatus.SUCCEEDED, run2.error_message
     assert _dst_rows() == [(1, "a"), (2, "b"), (3, "c")]
     src.close()
+
+
+def test_cdc_recovers_from_a_lost_slot_end_to_end(cdc_pg_config, session, tenant):
+    # C-04: dst ended [1, 3] against src [1, 2, 3] with every run SUCCEEDED. The gap also
+    # holds a delete, which a re-snapshot (upserts only) can't see without delete detection.
+    src = psycopg2.connect(**cdc_pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
+        cur.execute("INSERT INTO src.items VALUES (1, 'a'), (2, 'b')")
+
+    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+                      config={**cdc_pg_config, "schema": "src"})
+    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+                           config={**cdc_pg_config, "schema": "dst"})
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="cdc-slot-lost",
+        source_config_id=sc.id, destination_config_id=dc.id,
+        stream="items", read_strategy=ReadStrategy.CDC,
+        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.HARD_DELETE,
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+
+    registry = ConnectorRegistry()
+    registry.register_source(PostgresSource)
+    registry.register_destination(PostgresDestination)
+    executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
+
+    def _run():
+        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+                          status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc), worker_id="w0")
+        session.add(run)
+        session.commit()
+        session.add(RunClaim(run_id=run.id, worker_id="w0"))
+        session.commit()
+        executor.execute(run.id)
+        session.refresh(run)
+        assert run.status == RunStatus.SUCCEEDED, run.error_message
+        return run
+
+    def _rows(schema):
+        check = psycopg2.connect(**cdc_pg_config)
+        with check.cursor() as cur:
+            cur.execute(f"SELECT id, name FROM {schema}.items ORDER BY id")
+            rows = cur.fetchall()
+        check.close()
+        return rows
+
+    _run()
+    assert _rows("dst") == [(1, "a"), (2, "b")]
+
+    with src.cursor() as cur:
+        cur.execute(f"SELECT pg_drop_replication_slot('dr_slot_{pipeline.id.hex}')")
+        cur.execute("DELETE FROM src.items WHERE id = 1")
+        cur.execute("INSERT INTO src.items VALUES (3, 'c')")
+    _run()
+    assert _rows("dst") == _rows("src") == [(2, "b"), (3, "c")]
+
+    with src.cursor() as cur:
+        cur.execute("INSERT INTO src.items VALUES (4, 'd')")
+    _run()
+    assert _rows("dst") == _rows("src")
+    src.close()

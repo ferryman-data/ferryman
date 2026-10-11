@@ -947,3 +947,48 @@ def test_a_run_can_prepare_its_own_staging_again(pg_config):
     dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
     dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
     dest.close()
+
+
+def _cdc_apply(pg_config, records, delete_strategy, full_snapshot):
+    dest = _prepared_dest(pg_config, records)
+    try:
+        dest.apply_changes(STAGING, "users", PK, delete_strategy, full_snapshot=full_snapshot)
+    finally:
+        dest.close()
+
+
+def test_apply_changes_full_snapshot_deletes_keys_absent_from_it(pg_config):
+    # A CDC run that re-snapshots (slot lost) must drop rows deleted during the gap: the
+    # snapshot only upserts, and no DELETE event exists for them any more.
+    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT),
+                           _rec(2, "b", operation=Operation.INSERT)],
+               DeleteStrategy.HARD_DELETE, full_snapshot=False)
+    _cdc_apply(pg_config, [_rec(2, "b2", operation=Operation.INSERT)],
+               DeleteStrategy.HARD_DELETE, full_snapshot=True)
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {2: "b2"}
+
+
+def test_apply_changes_full_snapshot_applies_streamed_deletes_after_it(pg_config):
+    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT)],
+               DeleteStrategy.HARD_DELETE, full_snapshot=False)
+    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT),
+                           _rec(2, "b", operation=Operation.INSERT),
+                           _rec(1, "a", operation=Operation.DELETE)],
+               DeleteStrategy.HARD_DELETE, full_snapshot=True)
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {2: "b"}
+
+
+def test_apply_changes_without_full_snapshot_keeps_absent_keys(pg_config):
+    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT)],
+               DeleteStrategy.HARD_DELETE, full_snapshot=False)
+    _cdc_apply(pg_config, [_rec(2, "b", operation=Operation.INSERT)],
+               DeleteStrategy.HARD_DELETE, full_snapshot=False)
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a", 2: "b"}
+
+
+def test_apply_changes_full_snapshot_under_ignore_keeps_absent_keys(pg_config):
+    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT)],
+               DeleteStrategy.IGNORE, full_snapshot=False)
+    _cdc_apply(pg_config, [_rec(2, "b", operation=Operation.INSERT)],
+               DeleteStrategy.IGNORE, full_snapshot=True)
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a", 2: "b"}

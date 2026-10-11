@@ -40,6 +40,11 @@ class BaseSource(ABC):
     def checkpoint(self) -> dict | None:
         return None
 
+    def extracted_full_snapshot(self) -> bool:
+        # True when the last extract() yielded every row of the stream (a CDC bootstrap or
+        # re-bootstrap), so the destination may treat keys absent from it as deleted.
+        return False
+
     def list_streams(self) -> list[str]:
         # Enumerate the tables/views the source can read (for the UI table picker).
         # Default empty — callers fall back to manual stream entry.
@@ -98,6 +103,7 @@ class BaseDestination(ABC):
         stream: str,
         primary_key_columns: list[str],
         delete_strategy: DeleteStrategy,
+        full_snapshot: bool = False,
     ) -> WriteResult: ...
 
     @abstractmethod
