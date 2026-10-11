@@ -81,9 +81,9 @@ def test_a_successful_login_resets_the_failure_count(client, user):
 def test_unknown_email_costs_a_password_verification(client, mocker):
     # M-02: argon2 ran only for existing accounts (~30ms vs ~1ms), so response time told
     # an attacker which emails exist.
-    import dataroute.api.routes.auth as auth_routes
+    import dataroute.api.auth as auth_svc
 
-    spy = mocker.spy(auth_routes, "verify_password")
+    spy = mocker.spy(auth_svc, "verify_password")
     r = client.post("/auth/login", json={"email": "nobody@x.com", "password": "pw"})
     assert r.status_code == 401
     assert spy.call_count == 1

@@ -4,7 +4,14 @@ from fastapi import APIRouter, Depends, Response
 
 from dataroute.api import connections as svc
 from dataroute.api.deps import current_user, get_fernet, get_session
-from dataroute.api.schemas import ConnectionCreate, ConnectionOut, ConnectionUpdate
+from dataroute.api.schemas import (
+    ConnectionCreate,
+    ConnectionOut,
+    ConnectionTestOut,
+    ConnectionUpdate,
+    StreamSchemaOut,
+    StreamsOut,
+)
 
 router = APIRouter()
 
@@ -46,32 +53,32 @@ def delete_connection(conn_id: uuid.UUID, user=Depends(current_user), db=Depends
     return Response(status_code=204)
 
 
-@router.post("/connections/{conn_id}/test")
+@router.post("/connections/{conn_id}/test", response_model=ConnectionTestOut)
 def test_connection(
     conn_id: uuid.UUID,
     user=Depends(current_user),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
-) -> dict:
+):
     return svc.test_connection(db, fernet, user.tenant_id, conn_id)
 
 
-@router.get("/connections/{conn_id}/streams")
+@router.get("/connections/{conn_id}/streams", response_model=StreamsOut)
 def streams(
     conn_id: uuid.UUID,
     user=Depends(current_user),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
-) -> dict:
+):
     return {"streams": svc.list_streams_for(db, fernet, user.tenant_id, conn_id)}
 
 
-@router.get("/connections/{conn_id}/streams/{stream}/schema")
+@router.get("/connections/{conn_id}/streams/{stream}/schema", response_model=StreamSchemaOut)
 def stream_schema(
     conn_id: uuid.UUID,
     stream: str,
     user=Depends(current_user),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
-) -> dict:
+):
     return svc.get_stream_schema(db, fernet, user.tenant_id, conn_id, stream)

@@ -341,6 +341,7 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
   and `validate_capabilities` produce, and `matrix.test.ts` runs `matrix.ts` over it (review L-21).
   After an intended matrix change regenerate it with
   `DATAROUTE_UPDATE_CONTRACT=1 uv run pytest tests/api/test_catalog.py`. Entry point `dataroute-api`.
+- **Route/service split** (one rule, review L-32): `routes/<resource>.py` does dependency injection, request/session/cookie handling and response status, and declares a Pydantic `response_model` on every route (`tests/api/test_route_conventions.py` enforces both: a model, not a bare `dict`, and no SQLAlchemy/model imports in routes). Everything else — queries, checks, writes — lives in `api/<resource>.py`, which raises `HTTPException` directly (the service layer is deliberately HTTP-aware; there is no separate domain-error mapping). Auth follows it too (`api/auth.py`). The only body-less routes are 204 deletes, logout, and pipeline delete (204, or 200 with `warnings`).
 - **Sessions:** Starlette `SessionMiddleware`, signed cookie, key `Settings.api_session_secret`
   (`DATAROUTE_API_SESSION_SECRET`). It has **no default**: `create_app` raises if it is unset or the
   old published default `dev-insecure-change-me`, since anyone holding the key can forge a session for
