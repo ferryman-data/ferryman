@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -9,6 +10,7 @@ from dataroute.db.models.user import User
 from dataroute.enums import UserRole
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import seed  # noqa: E402
 from seed import seed_users  # noqa: E402
 
 ADMIN = ("admin@dataroute.dev", "password123")
@@ -69,3 +71,19 @@ def test_seed_adds_a_missing_member_to_an_existing_install(api_engine):
     assert created[ADMIN[0]] is False
     assert created[MEMBER[0]] is True
     assert _roles(api_engine)[MEMBER[0]] == UserRole.MEMBER
+
+
+@pytest.mark.parametrize("missing", [
+    "DATAROUTE_SEED_EMAIL", "DATAROUTE_SEED_PASSWORD",
+    "DATAROUTE_SEED_MEMBER_EMAIL", "DATAROUTE_SEED_MEMBER_PASSWORD",
+])
+def test_seed_refuses_to_invent_credentials(monkeypatch, missing):
+    # L-33: with env unset it created admin@dataroute.dev / password123, and the script ships
+    # in the API image, so one mistaken run in production made a known-password admin.
+    for var in ("DATAROUTE_SEED_EMAIL", "DATAROUTE_SEED_PASSWORD",
+                "DATAROUTE_SEED_MEMBER_EMAIL", "DATAROUTE_SEED_MEMBER_PASSWORD"):
+        monkeypatch.setenv(var, "set")
+    monkeypatch.delenv(missing)
+    monkeypatch.setenv("DATAROUTE_DB_URL", "sqlite://")
+    with pytest.raises(SystemExit, match=missing):
+        seed.main()

@@ -68,16 +68,22 @@ def _seed_demo_schema(engine) -> None:
         )
 
 
+def _required(name: str) -> str:
+    # No defaults: the script ships in the API image, and a fallback admin password turned
+    # one mistaken run in production into a known-password admin account.
+    value = os.environ.get(name)
+    if not value:
+        raise SystemExit(f"seed: set {name}; there are no default credentials")
+    return value
+
+
 def main() -> None:
-    admin = (
-        os.environ.get("DATAROUTE_SEED_EMAIL", "admin@dataroute.dev"),
-        os.environ.get("DATAROUTE_SEED_PASSWORD", "password123"),
-    )
+    admin = (_required("DATAROUTE_SEED_EMAIL"), _required("DATAROUTE_SEED_PASSWORD"))
     # A non-admin account exists so the role gate can actually be exercised by hand; without
     # one there is no way to see what a MEMBER sees.
     member = (
-        os.environ.get("DATAROUTE_SEED_MEMBER_EMAIL", "member@dataroute.dev"),
-        os.environ.get("DATAROUTE_SEED_MEMBER_PASSWORD", "member123"),
+        _required("DATAROUTE_SEED_MEMBER_EMAIL"),
+        _required("DATAROUTE_SEED_MEMBER_PASSWORD"),
     )
     engine = create_engine(os.environ["DATAROUTE_DB_URL"])
     demo_url = os.environ.get("DATAROUTE_DEMO_DB_URL")

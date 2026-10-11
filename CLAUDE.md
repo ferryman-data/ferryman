@@ -70,7 +70,7 @@
 - **Config:** pydantic-settings with `DATAROUTE_` env prefix (`engine/src/dataroute/config.py`)
 - **Testing:** pytest + pytest-mock + pytest-cov; `testcontainers` for connector/migration tests (real Postgres)
 - **Database:** PostgreSQL in production. Control-plane logic is tested on SQLite in-memory (via `Base.metadata.create_all`, NOT Alembic). Connector and migration tests run against **real Postgres via testcontainers** (Docker required) — they `pytest.skip` if Docker is unavailable, so a full green run requires Docker.
-- **Containerization:** Docker with uv (`ghcr.io/astral-sh/uv:latest`), `Dockerfile.worker` and `Dockerfile.scheduler`
+- **Containerization:** Docker with uv (`ghcr.io/astral-sh/uv:0.11.29`, pinned), `Dockerfile.worker`, `Dockerfile.scheduler`, `Dockerfile.api`. Images run as an unprivileged user (uid 10001) and exec the synced venv's entry points directly (`ENV PATH=/app/.venv/bin:$PATH`, `CMD ["dataroute-worker"]`): `uv run` re-resolved the environment at every start and needs a writable `/app`, and without it Python is PID 1 and receives SIGTERM itself. The API image has a `/health` HEALTHCHECK. Worker and scheduler deliberately have none: they serve no endpoint, and a loop-liveness file would go stale during a long merge; run liveness is `run_claims` (heartbeat + stale sweep). `scripts/seed.py` has **no default credentials** — it exits unless all four `DATAROUTE_SEED_*` vars are set (it ships in the API image). Review L-33.
 
 ### Established Patterns
 
@@ -168,10 +168,11 @@ cd engine && uv run pytest tests/ -v --tb=short   # verbose
 
 # azuresql integration tests need pyodbc + the ODBC driver, which aren't on the dev Mac
 # (they pytest.skip there). Run them inside the driver-equipped worker image, with the
-# Docker socket mounted so testcontainers can spawn SQL Server as a sibling. Verified
+# Docker socket mounted so testcontainers can spawn SQL Server as a sibling. --user root:
+# the image runs as an unprivileged user, and uv must create /opt/venv and use the socket. Verified
 # passing against mcr.microsoft.com/mssql/server:2022-latest (45 passed).
 cd engine && docker build -f Dockerfile.worker -t dataroute-worker:dev .
-docker run --rm \
+docker run --rm --user root \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$PWD/engine":/app -w /app \
   -e UV_PROJECT_ENVIRONMENT=/opt/venv \
@@ -290,7 +291,7 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
     **Browser UI: VERIFIED** (2026-08) — rendering, the Vite `/api` proxy and cookie
     behaviour were exercised in a real browser across login, the wizard, run monitoring and
     the pipeline actions. Connection edit (PATCH) shipped with `pages/ConnectionEdit.tsx`.
-    Still deferred: SPA static-serving/deploy and `uv run` CMD hardening.
+    Still deferred: SPA static-serving/deploy.
   - **Dev:** `cd web && npm run dev` (Vite :5173 **proxies `/api` only** → `:8000`, stripping
     the prefix, so cookies are same-origin, no CORS; target overridable via
     `VITE_API_TARGET`). **All SPA API calls go under `/api`** (single prefix applied in
