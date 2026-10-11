@@ -710,3 +710,23 @@ def test_update_rejects_an_explicit_null_for_a_required_field(client, user, fiel
     assert r.status_code == 422
     assert field in r.text
     assert client.get(f"/pipelines/{p['id']}").json()[field] == p[field]
+
+
+@pytest.mark.parametrize("action", ["pause", "resume"])
+def test_pause_and_resume_cannot_bring_back_a_disabled_pipeline(client, user, action):
+    # L-08: pause on a DISABLED pipeline set PAUSED, which allows manual runs again.
+    _login(client, user)
+    p = _make(client)
+    client.post(f"/pipelines/{p['id']}/disable")
+    r = client.post(f"/pipelines/{p['id']}/{action}")
+    assert r.status_code == 409
+    assert client.get(f"/pipelines/{p['id']}").json()["status"] == "DISABLED"
+    assert client.post(f"/pipelines/{p['id']}/runs").status_code == 409
+
+
+def test_enable_does_not_unpause_a_paused_pipeline(client, user):
+    _login(client, user)
+    p = _make(client)
+    client.post(f"/pipelines/{p['id']}/pause")
+    assert client.post(f"/pipelines/{p['id']}/enable").status_code == 409
+    assert client.get(f"/pipelines/{p['id']}").json()["status"] == "PAUSED"

@@ -11,7 +11,6 @@ from dataroute.api.schemas import (
     PipelineUpdate,
     PipelineValidateRequest,
 )
-from dataroute.enums import PipelineStatus
 
 router = APIRouter()
 
@@ -50,22 +49,22 @@ def update_pipeline(
 
 @router.post("/pipelines/{pipeline_id}/pause", response_model=PipelineOut)
 def pause_pipeline(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
-    return svc.set_status(db, user.tenant_id, pipeline_id, PipelineStatus.PAUSED)
+    return svc.set_status(db, user.tenant_id, pipeline_id, "pause")
 
 
 @router.post("/pipelines/{pipeline_id}/resume", response_model=PipelineOut)
 def resume_pipeline(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
-    return svc.set_status(db, user.tenant_id, pipeline_id, PipelineStatus.ACTIVE)
+    return svc.set_status(db, user.tenant_id, pipeline_id, "resume")
 
 
 @router.post("/pipelines/{pipeline_id}/disable", response_model=PipelineOut)
 def disable_pipeline(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
-    return svc.set_status(db, user.tenant_id, pipeline_id, PipelineStatus.DISABLED)
+    return svc.set_status(db, user.tenant_id, pipeline_id, "disable")
 
 
 @router.post("/pipelines/{pipeline_id}/enable", response_model=PipelineOut)
 def enable_pipeline(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
-    return svc.set_status(db, user.tenant_id, pipeline_id, PipelineStatus.ACTIVE)
+    return svc.set_status(db, user.tenant_id, pipeline_id, "enable")
 
 
 @router.delete("/pipelines/{pipeline_id}")
