@@ -140,6 +140,36 @@ export class ApiError extends Error {
 // The dev proxy and any prod reverse proxy strip the prefix; API routes are unprefixed.
 const API_PREFIX = '/api'
 
+let unauthorized: (() => void) | null = null
+
+// A 401 means the server no longer accepts this session (expiry, logout elsewhere, a
+// password reset), so the app should return to sign-in rather than fail page by page.
+export function onUnauthorized(handler: () => void): () => void {
+  unauthorized = handler
+  return () => {
+    if (unauthorized === handler) unauthorized = null
+  }
+}
+
+interface ValidationIssue {
+  loc?: (string | number)[]
+  msg?: string
+}
+
+// FastAPI's 422 detail is a list of issues; new Error(list) rendered "[object Object]".
+function detailText(detail: unknown): string | undefined {
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) {
+    return detail
+      .map((issue: ValidationIssue) => {
+        const field = issue.loc?.[issue.loc.length - 1]
+        return field !== undefined ? `${field}: ${issue.msg}` : String(issue.msg)
+      })
+      .join('; ')
+  }
+  return undefined
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${API_PREFIX}${path}`, {
     method,
@@ -150,10 +180,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   if (!res.ok) {
     let detail: string | undefined
     try {
-      detail = (await res.json())?.detail
+      detail = detailText((await res.json())?.detail)
     } catch {
       /* non-JSON error body */
     }
+    if (res.status === 401 && path !== '/auth/login') unauthorized?.()
     throw new ApiError(res.status, detail ?? res.statusText)
   }
   if (res.status === 204) return undefined as T

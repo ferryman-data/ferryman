@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api } from './client'
+import { api, onUnauthorized } from './client'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -33,5 +33,34 @@ describe('api client', () => {
       status: 401,
       message: 'Invalid email or password',
     })
+  })
+
+  it('turns a FastAPI validation error list into readable text', async () => {
+    // M-23: detail is an array for 422s, and new Error(array) rendered "[object Object]".
+    vi.stubGlobal(
+      'fetch',
+      mockFetch(422, {
+        detail: [
+          { loc: ['path', 'pipeline_id'], msg: 'Input should be a valid UUID', type: 'uuid_parsing' },
+          { loc: ['body', 'name'], msg: 'Field required', type: 'missing' },
+        ],
+      }),
+    )
+    await expect(api.getPipeline('abc')).rejects.toMatchObject({
+      status: 422,
+      message: 'pipeline_id: Input should be a valid UUID; name: Field required',
+    })
+  })
+
+  it('reports a 401 so the app can drop a session the server no longer accepts', async () => {
+    const handler = vi.fn()
+    const unsubscribe = onUnauthorized(handler)
+    vi.stubGlobal('fetch', mockFetch(401, { detail: 'Not authenticated' }))
+    await expect(api.listPipelines()).rejects.toMatchObject({ status: 401 })
+    expect(handler).toHaveBeenCalledTimes(1)
+
+    await expect(api.login('a@b.com', 'wrong')).rejects.toMatchObject({ status: 401 })
+    expect(handler).toHaveBeenCalledTimes(1) // a wrong password is not a lost session
+    unsubscribe()
   })
 })

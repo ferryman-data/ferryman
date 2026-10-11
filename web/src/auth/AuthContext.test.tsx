@@ -105,3 +105,24 @@ describe('useAuth', () => {
     quiet.mockRestore()
   })
 })
+
+describe('AuthProvider session loss', () => {
+  it('signs the user out when any request comes back 401', async () => {
+    // M-23: a session revoked mid-use (logout elsewhere, password reset, expiry) left a
+    // signed-in shell where every page said "Not authenticated" and nothing went to login.
+    vi.spyOn(api, 'me').mockResolvedValue(admin)
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('a@b.com'))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false, status: 401, statusText: 'Unauthorized', json: async () => ({ detail: 'Not authenticated' }),
+      } as Response),
+    )
+    await act(async () => {
+      await api.listPipelines().catch(() => {})
+    })
+    expect(screen.getByTestId('user').textContent).toBe('anonymous')
+    vi.unstubAllGlobals()
+  })
+})
