@@ -328,7 +328,12 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
   `request.session["user_id"]`, 401 otherwise, **tenant_id comes from the user, never the
   client**); `security.py` (argon2 hash/verify); `schemas.py` (Pydantic, `from_attributes`);
   `catalog.py` (tooltip copy + matrix constraints — **the single source of truth** for the
-  wizard; mirror `connectors/validation.py`). Entry point `dataroute-api`.
+  wizard; mirror `connectors/validation.py`). The three are tied by
+  `web/src/wizard/matrix.contract.json` (published constraints + the enforced verdict for every
+  read × write × delete combination): `tests/api/test_catalog.py` asserts it equals what `catalog.py`
+  and `validate_capabilities` produce, and `matrix.test.ts` runs `matrix.ts` over it (review L-21).
+  After an intended matrix change regenerate it with
+  `DATAROUTE_UPDATE_CONTRACT=1 uv run pytest tests/api/test_catalog.py`. Entry point `dataroute-api`.
 - **Sessions:** Starlette `SessionMiddleware`, signed cookie, key `Settings.api_session_secret`
   (`DATAROUTE_API_SESSION_SECRET`). It has **no default**: `create_app` raises if it is unset or the
   old published default `dev-insecure-change-me`, since anyone holding the key can forge a session for
