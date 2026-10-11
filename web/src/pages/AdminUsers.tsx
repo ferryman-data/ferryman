@@ -5,6 +5,7 @@ import { useToast } from '../toast/ToastContext'
 import Select from '../components/Select'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { loadFailed } from '../lib/errors'
+import { listStatus } from '../lib/listState'
 
 const ROLES = [
   { value: 'ADMIN', label: 'ADMIN' },
@@ -17,7 +18,7 @@ const MIN_PASSWORD = 8
 export default function AdminUsers() {
   const { user: me } = useAuth()
   const toast = useToast()
-  const [users, setUsers] = useState<User[]>([])
+  const [users, setUsers] = useState<User[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [email, setEmail] = useState('')
@@ -126,7 +127,7 @@ export default function AdminUsers() {
           </tr>
         </thead>
         <tbody>
-          {users.map((u) => {
+          {(users ?? []).map((u) => {
             const isSelf = u.id === me?.id
             return (
               <tr key={u.id}>
@@ -168,7 +169,14 @@ export default function AdminUsers() {
               </tr>
             )
           })}
-          {users.length === 0 && (
+          {listStatus(users, error) === 'loading' && (
+            <tr>
+              <td colSpan={3} className="muted">
+                Loading…
+              </td>
+            </tr>
+          )}
+          {listStatus(users, error) === 'empty' && (
             <tr>
               <td colSpan={3} className="empty">
                 <span className="empty-t">No users</span>

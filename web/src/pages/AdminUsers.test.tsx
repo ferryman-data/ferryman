@@ -119,3 +119,19 @@ describe('AdminUsers actions', () => {
     await waitFor(() => expect(screen.getByText(/Admin role required/)).toBeInTheDocument())
   })
 })
+
+describe('AdminUsers empty state', () => {
+  it('does not claim there are no users when the load failed', async () => {
+    vi.spyOn(auth, 'useAuth').mockReturnValue({
+      user: me, loading: false, login: vi.fn(), logout: vi.fn(),
+    } as never)
+    vi.spyOn(api, 'listUsers').mockRejectedValue(new Error('gateway timeout'))
+    render(
+      <ToastProvider>
+        <AdminUsers />
+      </ToastProvider>,
+    )
+    await waitFor(() => expect(screen.getByText(/gateway timeout/)).toBeInTheDocument())
+    expect(screen.queryByText('No users')).toBeNull()
+  })
+})

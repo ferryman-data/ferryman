@@ -8,7 +8,7 @@ import { loadFailed } from '../lib/errors'
 import { useLatestRequest } from '../lib/latest'
 
 export default function Runs() {
-  const [runs, setRuns] = useState<Run[]>([])
+  const [runs, setRuns] = useState<Run[] | null>(null)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
@@ -75,6 +75,7 @@ export default function Runs() {
       />
       <RunsTable
         runs={runs}
+        error={error}
         pipelineName={(id) => names[id] ?? id.slice(0, 8)}
         onCancelled={() => setRefresh((n) => n + 1)}
       />
