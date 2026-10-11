@@ -72,6 +72,7 @@ def update_user(session, tenant_id, user_id, actor: User, payload) -> dict:
         row.role = _role(patch["role"])
     if patch.get("password"):
         row.password_hash = hash_password(patch["password"])
+        row.session_version += 1  # a reset must also lock out whoever held the old one
 
     session.commit()
     session.refresh(row)

@@ -317,6 +317,12 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
   (`DATAROUTE_API_SESSION_SECRET`). It has **no default**: `create_app` raises if it is unset or the
   old published default `dev-insecure-change-me`, since anyone holding the key can forge a session for
   any user (review H-13). Tests pass `session_secret=` explicitly; compose sets a dev value.
+  Cookies are signed, not stored, so revocation is **`users.session_version`** (migration
+  `0009`): login copies it into the cookie, `current_user` rejects a mismatch, and logout or
+  any password change bumps it — ending **every** session that user holds, on all devices
+  (review M-01). Cookies are `Secure` by default (`api_session_https_only`; compose sets it
+  false for plain-http dev) and live `api_session_max_age_seconds` (12h). API tests use
+  `base_url="https://testserver"` because a client won't return a Secure cookie over http.
   `Settings.secret_key` is the Fernet key for secrets.
 - **Deps:** `fastapi`, `uvicorn[standard]`, `argon2-cffi`, `itsdangerous` are the **`[api]`
   optional extra** (prod / API image) **and** the dev group (so `uv run pytest` has them);

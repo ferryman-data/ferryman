@@ -24,6 +24,12 @@ class User(Base):
         default=UserRole.MEMBER,
         server_default=UserRole.MEMBER.value,
     )
+    # Copied into the session cookie at login and compared on every request. Bumping it
+    # (logout, password change) revokes every session the user holds: cookies are signed,
+    # not stored, so there is nothing server-side to delete.
+    session_version: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, default=0, server_default="0"
+    )
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True),
         nullable=False,

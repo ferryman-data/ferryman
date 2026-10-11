@@ -60,6 +60,8 @@ services:
     environment:
       <<: *engine-env
       DATAROUTE_API_SESSION_SECRET: dev-session-secret-change-me
+      # The SPA is served over plain http here; Safari drops Secure cookies on http.
+      DATAROUTE_API_SESSION_HTTPS_ONLY: "false"
     ports:
       - "8008:8000"
     depends_on:

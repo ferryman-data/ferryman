@@ -32,7 +32,7 @@ def current_user(request: Request, db: Session = Depends(get_session)) -> User:
     if not user_id:
         raise HTTPException(status_code=401, detail="Not authenticated")
     user = db.get(User, uuid.UUID(user_id))
-    if user is None:
+    if user is None or request.session.get("session_version") != user.session_version:
         request.session.clear()
         raise HTTPException(status_code=401, detail="Not authenticated")
     return user

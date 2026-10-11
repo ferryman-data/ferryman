@@ -200,7 +200,10 @@ def _other_tenant_client(api_engine, fernet_key):
             password_hash=hash_password("pw"), role=UserRole.ADMIN,
         ))
         s.commit()
-    c = TestClient(create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key))
+    c = TestClient(
+        create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key),
+        base_url="https://testserver",
+    )
     c.post("/auth/login", json={"email": "other@x.com", "password": "pw"})
     return c
 
