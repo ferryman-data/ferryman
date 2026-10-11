@@ -316,6 +316,24 @@ def test_executor_stops_without_writing_when_its_run_is_cancelled(session, tenan
     assert session.get(PipelineRun, run.id).status == RunStatus.CANCELLED
 
 
+def test_a_failing_cleanup_does_not_fail_the_run(session, tenant):
+    # Staging/slot cleanup is housekeeping for other pipelines; a DROP that fails (another
+    # owner) or a slot listing that errors must not fail this run.
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    fake_dst = _make_fake_dst(WriteResult(1, 0, 0))
+    fake_dst.cleanup_stale_staging_tables.side_effect = RuntimeError("must be owner of table")
+    fake_src = _make_fake_source()
+    fake_src.cleanup_stale_slots.side_effect = RuntimeError("permission denied")
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+
+
 @pytest.fixture
 def file_session(tmp_path):
     # The heartbeat thread opens its own connection, which in-memory SQLite would give a
