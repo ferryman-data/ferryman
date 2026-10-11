@@ -1097,3 +1097,32 @@ def test_apply_changes_truncate_is_ignored_under_ignore(pg_config):
         _event(Operation.INSERT, id=2, name="b", flag=0),
     ], DeleteStrategy.IGNORE)
     assert _wide_rows(pg_config) == [(1, "a", 0), (2, "b", 0)]
+
+
+@pytest.mark.parametrize("existing_index", [
+    "CREATE UNIQUE INDEX users_partial ON users (id) WHERE id > 100",
+    "CREATE UNIQUE INDEX users_expr ON users (id, (lower(name)))",
+])
+def test_merge_into_a_table_whose_only_unique_index_cant_be_a_conflict_target(pg_config, existing_index):
+    # M-08: a partial or expression unique index was taken as covering the PK, no usable
+    # index was created, and ON CONFLICT (id) failed every run ("no unique or exclusion
+    # constraint matching the ON CONFLICT specification").
+    _exec(pg_config, "CREATE TABLE users (id integer NOT NULL, name text)", existing_index)
+    dest = _prepared_dest(pg_config, [_rec(1, "a"), _rec(2, "b")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a", 2: "b"}
+
+
+def test_a_unique_index_with_include_columns_is_reused(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id integer NOT NULL, name text)",
+          "CREATE UNIQUE INDEX users_cov ON users (id) INCLUDE (name)")
+    dest = _prepared_dest(pg_config, [_rec(1, "a")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    indexes = _rows(pg_config, "SELECT indexname FROM pg_indexes WHERE tablename = 'users'")
+    assert sorted(i for (i,) in indexes) == ["users_cov"], "no redundant _dr_uk index"
