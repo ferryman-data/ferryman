@@ -1,9 +1,9 @@
 import type { MatrixConstraints } from '../api/client'
 
-// Mirrors the server's connectors/validation.py. Returns a human reason if the option is
-// invalid for the rest of the configuration (so the wizard can disable-with-reason), else
-// null. tests/api/test_catalog.py walks every combination asserting these same rules match
-// what the server enforces.
+// Mirrors the server's connectors/validation.py. Returns a reason if the option is invalid
+// for the rest of the configuration (the wizard hides it), else null. matrix.test.ts runs
+// these over every combination in matrix.contract.json, which
+// engine/tests/api/test_catalog.py keeps equal to what the server publishes and enforces.
 
 // Deliberately not narrowed by the delete strategy. The form offers only valid options, and
 // the sections narrow downward — read gates write, read and write gate delete. If write mode

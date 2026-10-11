@@ -1,14 +1,26 @@
 import { describe, expect, it } from 'vitest'
 import type { MatrixConstraints } from '../api/client'
 import { deleteStrategyDisabledReason, writeModeDisabledReason } from './matrix'
+import contract from './matrix.contract.json'
 
-const C: MatrixConstraints = {
-  read_strategy_forces_write_mode: { CDC: 'MERGE' },
-  write_mode_requires_read_strategy: { REPLACE: ['FULL_LOAD'] },
-  delete_strategy_requires_read_strategy: { HARD_DELETE: ['FULL_LOAD', 'CDC'], SOFT_DELETE: ['FULL_LOAD'] },
-  delete_strategy_requires_write_mode: { SOFT_DELETE: ['MERGE'] },
-  primary_key_required: true,
-}
+// What the server publishes (/catalog/options) and enforces (validate_capabilities);
+// engine/tests/api/test_catalog.py keeps the file equal to both.
+const C: MatrixConstraints = contract.constraints
+
+describe('matrix contract', () => {
+  it('offers exactly the combinations the server accepts', () => {
+    // L-21: these tests used hand-copied constraints and the server side checked a Python
+    // copy of this predicate, so the copies could drift with every test green.
+    const wrong = contract.combinations.filter(([read, write, del, accepted]) => {
+      const offered =
+        writeModeDisabledReason(write as string, read as string, C) === null &&
+        deleteStrategyDisabledReason(del as string, read as string, write as string, C) === null
+      return offered !== accepted
+    })
+    expect(wrong).toEqual([])
+    expect(contract.combinations.length).toBeGreaterThanOrEqual(18)
+  })
+})
 
 describe('write mode matrix', () => {
   it('CDC allows only MERGE', () => {

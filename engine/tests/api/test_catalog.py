@@ -1,3 +1,7 @@
+import json
+import os
+from pathlib import Path
+
 import pytest
 
 from dataroute.enums import DeleteStrategy, ReadStrategy, WriteMode
@@ -52,29 +56,15 @@ def test_options_include_run_statuses(client, user):
 
 # --- contract: the published matrix must agree with the enforced one ---
 #
-# api/catalog.py publishes the strategy/mode matrix and the wizard drives its
-# disable-with-reason logic straight off it, while connectors/validation.py is what
-# actually rejects a pipeline. Nothing structurally ties the two together, so this walks
-# every combination and asserts they agree. A divergence means the wizard either offers a
-# combination the server will refuse, or greys out one it would have accepted.
+# api/catalog.py publishes the strategy/mode matrix, the wizard (web/src/wizard/matrix.ts)
+# hides options from it, and connectors/validation.py is what actually rejects a pipeline.
+# web/src/wizard/matrix.contract.json records the published constraints and the enforced
+# verdict for every combination; this test keeps it equal to both, and matrix.test.ts runs
+# the wizard's own predicate over it. So a divergence fails one suite or the other: the
+# wizard offering a combination the server refuses, or hiding one it would accept.
+# Regenerate after an intended change: DATAROUTE_UPDATE_CONTRACT=1 uv run pytest tests/api/test_catalog.py
 
-
-def _catalog_allows(read, write, delete, c):
-    # Deliberately the same predicate as web/src/wizard/matrix.ts, so this test fails for
-    # exactly the combinations the UI would get wrong.
-    forced = c["read_strategy_forces_write_mode"].get(read.value)
-    if forced and write.value != forced:
-        return False
-    requires = c["write_mode_requires_read_strategy"].get(write.value)
-    if requires and read.value not in requires:
-        return False
-    requires = c["delete_strategy_requires_read_strategy"].get(delete.value)
-    if requires and read.value not in requires:
-        return False
-    requires = c.get("delete_strategy_requires_write_mode", {}).get(delete.value)
-    if requires and write.value not in requires:
-        return False
-    return True
+_CONTRACT = Path(__file__).resolve().parents[3] / "web/src/wizard/matrix.contract.json"
 
 
 def _validation_allows(read, write, delete):
@@ -99,21 +89,20 @@ def _validation_allows(read, write, delete):
         return False
 
 
-def test_published_matrix_matches_enforced_validation(client, user):
+def test_matrix_contract_matches_catalog_and_validation(client, user):
     _login(client, user)
-    constraints = client.get("/catalog/options").json()["constraints"]
-
-    disagreements = [
-        (r.value, w.value, d.value, _catalog_allows(r, w, d, constraints), _validation_allows(r, w, d))
-        for r in ReadStrategy
-        for w in WriteMode
-        for d in DeleteStrategy
-        if _catalog_allows(r, w, d, constraints) != _validation_allows(r, w, d)
-    ]
-    assert disagreements == [], (
-        "catalog.py and connectors/validation.py disagree on "
-        f"{len(disagreements)} combination(s) (read, write, delete, catalog, validation): "
-        f"{disagreements}"
+    live = {
+        "constraints": client.get("/catalog/options").json()["constraints"],
+        "combinations": [
+            [r.value, w.value, d.value, _validation_allows(r, w, d)]
+            for r in ReadStrategy for w in WriteMode for d in DeleteStrategy
+        ],
+    }
+    if os.environ.get("DATAROUTE_UPDATE_CONTRACT"):
+        _CONTRACT.write_text(json.dumps(live, indent=2) + "\n")
+    assert json.loads(_CONTRACT.read_text()) == live, (
+        f"{_CONTRACT.name} is out of date with catalog.py / validation.py; regenerate it "
+        "(see the comment above) and make sure web/src/wizard/matrix.test.ts still passes"
     )
 
 
