@@ -75,8 +75,14 @@ class RunExecutor:
             state, cursor_column, prior_cursor_value = self._build_extract_state(pipeline, run_id)
             staging_table = staging_table_name(pipeline.id)
 
-            resolved_source = resolve_config(source_cfg.config, self._secret_resolver)
-            resolved_dest = resolve_config(dest_cfg.config, self._secret_resolver)
+            resolved_source = resolve_config(
+                source_cfg.config, self._secret_resolver,
+                config_schema=source.config_schema, tenant_id=source_cfg.tenant_id,
+            )
+            resolved_dest = resolve_config(
+                dest_cfg.config, self._secret_resolver,
+                config_schema=destination.config_schema, tenant_id=dest_cfg.tenant_id,
+            )
             validate_connector_config(source, resolved_source)
             validate_connector_config(destination, resolved_dest)
             source.connect(resolved_source)

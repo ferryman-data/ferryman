@@ -258,15 +258,21 @@ def set_status(session, tenant_id, pipeline_id, status: PipelineStatus) -> dict:
 
 
 def _connected_destination(session, fernet, dest_row):
-    resolved = resolve_config(dest_row.config, DbSecretResolver(session, fernet))
     dest = get_registry().get_destination(dest_row.connector)
+    resolved = resolve_config(
+        dest_row.config, DbSecretResolver(session, fernet),
+        config_schema=dest.config_schema, tenant_id=dest_row.tenant_id,
+    )
     dest.connect(resolved)
     return dest
 
 
 def _connected_source_for_slots(session, fernet, src_row):
-    resolved = resolve_config(src_row.config, DbSecretResolver(session, fernet))
     src = get_registry().get_source(src_row.connector)
+    resolved = resolve_config(
+        src_row.config, DbSecretResolver(session, fernet),
+        config_schema=src.config_schema, tenant_id=src_row.tenant_id,
+    )
     src.connect(resolved)
     return src
 

@@ -10,8 +10,8 @@ from dataroute.db.base import Base
 class Secret(Base):
     __tablename__ = "secrets"
 
-    # id.hex is the kv: reference stored in configs — globally unique, so resolution by
-    # the worker stays tenant-agnostic (the API only writes a tenant's own secret ids).
+    # id.hex is the kv: reference stored in configs. Refs are visible to every member of
+    # the tenant, so DbSecretResolver checks tenant_id rather than trusting the id.
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(
         sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False

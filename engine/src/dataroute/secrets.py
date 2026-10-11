@@ -8,6 +8,9 @@ from dataroute.errors import PipelineConfigError
 
 _KV_PREFIX = "kv:"
 _NON_ALNUM = re.compile(r"[^A-Z0-9]")
+# Settings.secret_key (the Fernet key for the `secrets` table) is read from this variable,
+# which is also where kv:key would point.
+_RESERVED_ENV_VARS = frozenset({"DATAROUTE_SECRET_KEY"})
 
 
 def _env_var_name(key: str) -> str:
@@ -15,12 +18,17 @@ def _env_var_name(key: str) -> str:
 
 
 class SecretResolver(Protocol):
-    def resolve(self, key: str) -> str: ...
+    def resolve(self, key: str, tenant_id: uuid.UUID) -> str: ...
 
 
 class EnvSecretResolver:
-    def resolve(self, key: str) -> str:
+    # Env secrets are deployment-wide, so tenant_id does not scope them.
+    def resolve(self, key: str, tenant_id: uuid.UUID) -> str:
         var = _env_var_name(key)
+        if var in _RESERVED_ENV_VARS:
+            raise PipelineConfigError(
+                f"Secret reference '{_KV_PREFIX}{key}' names the reserved variable {var}"
+            )
         try:
             return os.environ[var]
         except KeyError:
@@ -36,7 +44,7 @@ class DbSecretResolver:
         self._session = session
         self._fernet = fernet
 
-    def resolve(self, key: str) -> str:
+    def resolve(self, key: str, tenant_id: uuid.UUID) -> str:
         try:
             secret_id = uuid.UUID(key)
         except ValueError:
@@ -44,7 +52,8 @@ class DbSecretResolver:
                 f"Secret reference '{_KV_PREFIX}{key}' is not a valid secret id"
             )
         secret = self._session.get(Secret, secret_id)
-        if secret is None:
+        # Another tenant's secret is reported exactly like a missing one.
+        if secret is None or secret.tenant_id != tenant_id:
             raise PipelineConfigError(
                 f"Secret reference '{_KV_PREFIX}{key}' is unresolved: no secret with that id"
             )
@@ -57,11 +66,11 @@ class ChainedSecretResolver:
     def __init__(self, *resolvers: SecretResolver) -> None:
         self._resolvers = resolvers
 
-    def resolve(self, key: str) -> str:
+    def resolve(self, key: str, tenant_id: uuid.UUID) -> str:
         last_error = None
         for resolver in self._resolvers:
             try:
-                return resolver.resolve(key)
+                return resolver.resolve(key, tenant_id)
             except PipelineConfigError as exc:
                 last_error = exc
         raise last_error or PipelineConfigError(
@@ -80,15 +89,23 @@ def build_secret_resolver(session, secret_key: str | None) -> SecretResolver:
     return EnvSecretResolver()
 
 
-def resolve_config(config: dict, resolver: SecretResolver) -> dict:
-    return _resolve(config, resolver)
+def secret_fields(config_schema) -> set[str]:
+    if not isinstance(config_schema, dict):
+        return set()
+    return {
+        name for name, prop in config_schema.get("properties", {}).items()
+        if isinstance(prop, dict) and prop.get("x-secret")
+    }
 
 
-def _resolve(value: object, resolver: SecretResolver) -> object:
-    if isinstance(value, dict):
-        return {k: _resolve(v, resolver) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_resolve(v, resolver) for v in value]
-    if isinstance(value, str) and value.startswith(_KV_PREFIX):
-        return resolver.resolve(value[len(_KV_PREFIX):])
-    return value
+def resolve_config(
+    config: dict, resolver: SecretResolver, *, config_schema, tenant_id: uuid.UUID
+) -> dict:
+    # Only x-secret fields are resolved. A ref resolved into any other field (host, user)
+    # comes back as plaintext in driver errors, which the API and run history return.
+    out = dict(config)
+    for name in secret_fields(config_schema):
+        value = out.get(name)
+        if isinstance(value, str) and value.startswith(_KV_PREFIX):
+            out[name] = resolver.resolve(value[len(_KV_PREFIX):], tenant_id)
+    return out
