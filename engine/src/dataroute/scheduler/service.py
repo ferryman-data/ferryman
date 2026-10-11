@@ -113,40 +113,44 @@ class SchedulerService:
         self._session.commit()
 
     def _enqueue_retries(self) -> None:
-        failed_runs = self._session.scalars(
-            sa.select(PipelineRun).where(PipelineRun.status == RunStatus.FAILED)
+        # Walk the active pipelines and look at each one's latest run (indexed), rather than
+        # loading every FAILED run in history every tick: the work is bounded by pipelines,
+        # not by how long the system has been running.
+        pipelines = self._session.scalars(
+            sa.select(Pipeline).where(Pipeline.status == PipelineStatus.ACTIVE)
         ).all()
+        for pipeline in pipelines:
+            try:
+                self._retry_if_failed(pipeline)
+            except Exception:
+                log.exception("Could not retry pipeline %s", pipeline.id)
+                self._session.rollback()
 
-        for run in failed_runs:
-            if not self._is_latest_run(run):
-                continue
-            pipeline = self._session.get(Pipeline, run.pipeline_id)
-            if pipeline is None or pipeline.status != PipelineStatus.ACTIVE:
-                continue
-            if run.attempt > pipeline.max_retries:
-                continue
-
-            has_active = self._session.scalar(
-                sa.select(sa.func.count()).select_from(PipelineRun).where(
-                    PipelineRun.pipeline_id == run.pipeline_id,
-                    PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
-                )
+    def _retry_if_failed(self, pipeline: Pipeline) -> None:
+        run = self._latest_run(pipeline.id)
+        if run is None or run.status != RunStatus.FAILED:
+            return
+        if run.attempt > pipeline.max_retries:
+            return
+        has_active = self._session.scalar(
+            sa.select(sa.func.count()).select_from(PipelineRun).where(
+                PipelineRun.pipeline_id == pipeline.id,
+                PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
             )
-            if has_active:
-                continue
+        )
+        if has_active:
+            return
+        delay = pipeline.retry_delay_seconds * (2 ** (run.attempt - 1))
+        scheduled_for = datetime.now(timezone.utc) + timedelta(seconds=delay)
+        self._try_insert_run(pipeline, scheduled_for=scheduled_for, attempt=run.attempt + 1)
 
-            delay = pipeline.retry_delay_seconds * (2 ** (run.attempt - 1))
-            scheduled_for = datetime.now(timezone.utc) + timedelta(seconds=delay)
-            self._try_insert_run(pipeline, scheduled_for=scheduled_for, attempt=run.attempt + 1)
-
-    def _is_latest_run(self, run: PipelineRun) -> bool:
-        latest_id = self._session.scalar(
-            sa.select(PipelineRun.id)
-            .where(PipelineRun.pipeline_id == run.pipeline_id)
+    def _latest_run(self, pipeline_id) -> PipelineRun | None:
+        return self._session.scalar(
+            sa.select(PipelineRun)
+            .where(PipelineRun.pipeline_id == pipeline_id)
             .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
             .limit(1)
         )
-        return latest_id == run.id
 
     def _try_insert_run(
         self, pipeline: Pipeline, scheduled_for: datetime, attempt: int
