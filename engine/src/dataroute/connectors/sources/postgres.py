@@ -276,28 +276,38 @@ class PostgresSource(BaseSource):
                     and change.get("content") == marker
                 ):
                     break
-                record = self._parse_change(change, stream, schema_name, table)
-                if record is not None:
-                    yield record
+                yield from self._parse_change(change, stream, schema_name, table)
             self._last_lsn = reached
         finally:
             repl.close()
 
-    def _parse_change(self, obj, stream, schema_name, table) -> Record | None:
+    def _parse_change(self, obj, stream, schema_name, table) -> list[Record]:
         action = obj.get("action")
         if action not in _OP_MAP:  # B / C / M wrappers
-            return None
+            return []
         if obj.get("schema") != schema_name or obj.get("table") != table:
-            return None
+            return []
+        now = datetime.now(timezone.utc)
+
+        def values(cols):
+            return {c["name"]: _change_value(c) for c in (cols or [])}
+
         # DELETE carries the old key in "identity"; I/U carry new values in "columns".
-        cols = obj.get("identity") if action == "D" else obj.get("columns")
-        data = {c["name"]: _change_value(c) for c in (cols or [])}
-        return Record(
-            stream=stream,
-            data=data,
-            extracted_at=datetime.now(timezone.utc),
-            operation=_OP_MAP[action],
-        )
+        if action == "D":
+            return [Record(stream, values(obj.get("identity")), now, Operation.DELETE)]
+        data = values(obj.get("columns"))
+        records = []
+        if action == "U":
+            # An UPDATE carries "identity" (the old replica-identity values) when the key
+            # changed, and always under REPLICA IDENTITY FULL. If the old key differs from the
+            # new row, the row left that key; without a DELETE for it the old key's row stays
+            # in the final table. Under FULL with an unchanged key this stages DELETE then
+            # UPDATE of the same key, which collapses to the UPDATE.
+            old = values(obj.get("identity"))
+            if old and any(data.get(k) != v for k, v in old.items()):
+                records.append(Record(stream, old, now, Operation.DELETE))
+        records.append(Record(stream, data, now, _OP_MAP[action]))
+        return records
 
     def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
         schema_name, table = self._split_stream(stream)

@@ -487,7 +487,8 @@ def test_cdc_update_keeps_unchanged_toasted_columns_end_to_end(cdc_pg_config, se
     src.close()
 
 
-def _json_pipeline(session, tenant, config, read_strategy, name):
+def _pipeline(session, tenant, config, read_strategy, name, stream="docs",
+                   delete_strategy=DeleteStrategy.IGNORE):
     sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name=f"src-{name}", connector="postgres",
                       config={**config, "schema": "src"})
     dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name=f"dst-{name}", connector="postgres",
@@ -497,9 +498,9 @@ def _json_pipeline(session, tenant, config, read_strategy, name):
     pipeline = Pipeline(
         id=uuid.uuid4(), tenant_id=tenant.id, name=name,
         source_config_id=sc.id, destination_config_id=dc.id,
-        stream="docs", read_strategy=read_strategy,
+        stream=stream, read_strategy=read_strategy,
         primary_key_columns=["id"], write_mode=WriteMode.MERGE,
-        delete_strategy=DeleteStrategy.IGNORE,
+        delete_strategy=delete_strategy,
         schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
@@ -551,7 +552,7 @@ def test_json_values_round_trip_full_load_end_to_end(pg_config, session, tenant)
         cur.execute(f"INSERT INTO src.docs VALUES {_JSON_ROWS}")
     _exec_sql.close()
 
-    _json_pipeline(session, tenant, pg_config, ReadStrategy.FULL_LOAD, "json-full")()
+    _pipeline(session, tenant, pg_config, ReadStrategy.FULL_LOAD, "json-full")()
     assert _json_text(pg_config, "dst") == _json_text(pg_config, "src")
 
 
@@ -563,7 +564,7 @@ def test_json_values_round_trip_cdc_end_to_end(cdc_pg_config, session, tenant):
     with src.cursor() as cur:
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
         cur.execute("CREATE TABLE src.docs (id int PRIMARY KEY, doc jsonb, raw json, docs jsonb[])")
-    run = _json_pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "json-cdc")
+    run = _pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "json-cdc")
     run()  # bootstrap
     with src.cursor() as cur:
         cur.execute(f"INSERT INTO src.docs VALUES {_JSON_ROWS}")
@@ -638,3 +639,55 @@ def test_cdc_numeric_values_keep_their_precision_end_to_end(cdc_pg_config, sessi
     _run()
     assert _rows("dst") == _rows("src")
     src.close()
+
+
+def _ids(config, schema, table="items"):
+    check = psycopg2.connect(**config)
+    with check.cursor() as cur:
+        cur.execute(f"SELECT id, name FROM {schema}.{table} ORDER BY id")
+        rows = cur.fetchall()
+    check.close()
+    return rows
+
+
+def test_cdc_primary_key_change_moves_the_row_end_to_end(cdc_pg_config, session, tenant):
+    # H-02: the old key's row stayed behind (dst [1, 10] for src [10]), because a key-changing
+    # UPDATE's old key arrives only in wal2json's "identity", which was ignored.
+    src = psycopg2.connect(**cdc_pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
+        cur.execute("INSERT INTO src.items VALUES (1, 'a'), (2, 'b')")
+    run = _pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "cdc-pk-change",
+                    stream="items", delete_strategy=DeleteStrategy.HARD_DELETE)
+    run()
+    with src.cursor() as cur:
+        cur.execute("UPDATE src.items SET id = 10 WHERE id = 1")
+        cur.execute("BEGIN")
+        cur.execute("UPDATE src.items SET id = 20 WHERE id = 2")
+        cur.execute("UPDATE src.items SET id = 30, name = 'c' WHERE id = 20")  # chained in one txn
+        cur.execute("COMMIT")
+    run()
+    src.close()
+    assert _ids(cdc_pg_config, "dst") == _ids(cdc_pg_config, "src") == [(10, "a"), (30, "c")]
+
+
+def test_cdc_primary_key_change_under_replica_identity_full(cdc_pg_config, session, tenant):
+    # FULL sends "identity" on every UPDATE; an unchanged key must not lose the row.
+    src = psycopg2.connect(**cdc_pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
+        cur.execute("ALTER TABLE src.items REPLICA IDENTITY FULL")
+        cur.execute("INSERT INTO src.items VALUES (1, 'a'), (2, 'b')")
+    run = _pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "cdc-pk-full",
+                    stream="items", delete_strategy=DeleteStrategy.HARD_DELETE)
+    run()
+    with src.cursor() as cur:
+        cur.execute("UPDATE src.items SET name = 'a2' WHERE id = 1")
+        cur.execute("UPDATE src.items SET id = 20 WHERE id = 2")
+    run()
+    src.close()
+    assert _ids(cdc_pg_config, "dst") == _ids(cdc_pg_config, "src") == [(1, "a2"), (20, "b")]
