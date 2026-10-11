@@ -303,10 +303,27 @@ def update_pipeline(session, tenant_id, pipeline_id, payload) -> dict:
     return _serialize(row)
 
 
-def set_status(session, tenant_id, pipeline_id, status: PipelineStatus) -> dict:
+_ACTIVE, _PAUSED, _DISABLED = PipelineStatus.ACTIVE, PipelineStatus.PAUSED, PipelineStatus.DISABLED
+# action -> (statuses it may start from, resulting status). Disabled is a hard stop that only
+# enable lifts: pause/resume from DISABLED used to land on PAUSED/ACTIVE, and PAUSED allows
+# manual runs again.
+_TRANSITIONS = {
+    "pause": ({_ACTIVE, _PAUSED}, _PAUSED),
+    "resume": ({_ACTIVE, _PAUSED}, _ACTIVE),
+    "disable": ({_ACTIVE, _PAUSED, _DISABLED}, _DISABLED),
+    "enable": ({_ACTIVE, _DISABLED}, _ACTIVE),
+}
+
+
+def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
     row = session.get(Pipeline, pipeline_id)
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
+    allowed_from, status = _TRANSITIONS[action]
+    if row.status not in allowed_from:
+        raise HTTPException(
+            status_code=409, detail=f"Cannot {action} a {row.status.value.lower()} pipeline"
+        )
     row.status = status
     session.commit()
     session.refresh(row)
