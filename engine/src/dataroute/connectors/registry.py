@@ -1,8 +1,23 @@
 import importlib
+import logging
 import pkgutil
 from typing import Type
 
 from dataroute.connectors.base import BaseDestination, BaseSource
+
+log = logging.getLogger(__name__)
+
+
+def _register(registered: dict, cls) -> None:
+    # A class seen again (any module that imports it) is fine; a second class under the
+    # same name would silently replace the first.
+    existing = registered.get(cls.name)
+    if existing is not None and existing is not cls:
+        raise ValueError(
+            f"Connector name {cls.name!r} is used by both {existing.__qualname__} "
+            f"and {cls.__qualname__}"
+        )
+    registered[cls.name] = cls
 
 
 class ConnectorRegistry:
@@ -11,10 +26,10 @@ class ConnectorRegistry:
         self._destinations: dict[str, Type[BaseDestination]] = {}
 
     def register_source(self, cls: Type[BaseSource]) -> None:
-        self._sources[cls.name] = cls
+        _register(self._sources, cls)
 
     def register_destination(self, cls: Type[BaseDestination]) -> None:
-        self._destinations[cls.name] = cls
+        _register(self._destinations, cls)
 
     def get_source(self, name: str) -> BaseSource:
         if name not in self._sources:
@@ -42,7 +57,12 @@ class ConnectorRegistry:
             (destinations_pkg, BaseDestination, self.register_destination),
         ]:
             for _, module_name, _ in pkgutil.iter_modules(pkg.__path__):
-                module = importlib.import_module(f"{pkg.__name__}.{module_name}")
+                try:
+                    module = importlib.import_module(f"{pkg.__name__}.{module_name}")
+                except Exception:
+                    # One broken connector must not take the catalog and every run with it.
+                    log.exception("Skipping connector module %s: import failed", module_name)
+                    continue
                 for attr_name in dir(module):
                     attr = getattr(module, attr_name)
                     if (
