@@ -175,7 +175,7 @@ def test_scheduler_does_not_re_retry_after_successful_retry(session, tenant):
     assert total == 2, "Original FAILED run must not spawn another retry after success"
 
 
-def test_is_latest_run_breaks_ties_deterministically(session, tenant):
+def test_latest_run_breaks_ties_deterministically(session, tenant):
     pipeline = _make_pipeline(
         session, tenant, schedule_type=ScheduleType.MANUAL, name="tie-break"
     )
@@ -192,8 +192,7 @@ def test_is_latest_run_breaks_ties_deterministically(session, tenant):
     session.commit()
 
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
-    assert svc._is_latest_run(high) is True
-    assert svc._is_latest_run(low) is False
+    assert svc._latest_run(pipeline.id).id == high.id
 
 
 def test_scheduler_does_not_retry_config_error_run(session, tenant):
@@ -375,3 +374,39 @@ def test_sweep_fails_a_run_that_exhausted_its_retries(session, tenant):
     assert run.status == RunStatus.FAILED
     assert "stopped responding" in run.error_message
     assert run.completed_at is not None
+
+
+def _statements_per_tick(session):
+    from sqlalchemy import event
+
+    count = {"n": 0}
+
+    def before(*_):
+        count["n"] += 1
+
+    engine = session.get_bind()
+    event.listen(engine, "before_cursor_execute", before)
+    try:
+        SchedulerService(session=session).tick()
+    finally:
+        event.remove(engine, "before_cursor_execute", before)
+    return count["n"]
+
+
+def test_retry_scan_does_not_grow_with_run_history(session, tenant):
+    # M-26: every tick loaded every FAILED run ever recorded, plus 2-3 queries for each.
+    pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.MANUAL, name="history")
+    now = datetime.now(timezone.utc)
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.SUCCEEDED,
+        queued_at=now, completed_at=now,
+    ))
+    session.commit()
+    baseline = _statements_per_tick(session)
+    for i in range(40):
+        session.add(PipelineRun(
+            id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.FAILED,
+            queued_at=now - timedelta(days=1, minutes=i), completed_at=now - timedelta(days=1),
+        ))
+    session.commit()
+    assert _statements_per_tick(session) == baseline

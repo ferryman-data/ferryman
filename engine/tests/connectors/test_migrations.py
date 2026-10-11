@@ -49,6 +49,11 @@ def test_migrations_apply_to_real_postgres(pg_config, monkeypatch):
     assert "read_config" in _cols(pg_config, "pipelines")
     assert "claim_token" in _cols(pg_config, "pipeline_runs")
     assert "session_version" in _cols(pg_config, "users")
+    conn = psycopg2.connect(**pg_config)
+    with conn.cursor() as cur:
+        cur.execute("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_pipeline_runs_queued'")
+        assert "WHERE" in cur.fetchone()[0], "partial index over QUEUED runs"
+    conn.close()
     # The seed tenant exists.
     conn = psycopg2.connect(**pg_config)
     with conn.cursor() as cur:

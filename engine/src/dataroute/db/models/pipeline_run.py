@@ -75,6 +75,13 @@ class PipelineRun(Base):
             postgresql_where=_ACTIVE,
             sqlite_where=_ACTIVE,
         ),
+        # The worker's claim poll: QUEUED runs, oldest first, every few seconds per worker.
+        sa.Index(
+            "ix_pipeline_runs_queued",
+            "queued_at",
+            postgresql_where=sa.text("status = 'QUEUED'"),
+            sqlite_where=sa.text("status = 'QUEUED'"),
+        ),
         sa.Index("ix_pipeline_runs_tenant_queued", "tenant_id", "queued_at"),
         sa.Index("ix_pipeline_runs_pipeline_queued", "pipeline_id", "queued_at"),
     )
