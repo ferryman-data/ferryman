@@ -141,21 +141,29 @@ def test_update_treats_unset_empty_and_null_alike(client, user):
     # The SPA drops empty optionals, so a stored null/"" comes back omitted.
     _login(client, user)
     created = client.post(
-        "/connections", json={**_PG, "config": {**_PG["config"], "sslmode": ""}}
+        "/connections", json={**_PG, "config": {**_PG["config"], "schema": ""}}
     ).json()
-    config = {k: v for k, v in created["config"].items() if k != "sslmode"}
+    config = {k: v for k, v in created["config"].items() if k != "schema"}
     r = client.patch(f"/connections/{created['id']}", json={"name": _PG["name"], "config": config})
     assert r.status_code == 200, r.text
 
 
-def test_update_ignores_undeclared_keys(client, user):
-    # The SPA only sends schema-declared fields; an extra key stored via the API must not
-    # read as a settings change on a rename. Connectors never read undeclared keys.
+def test_update_ignores_undeclared_keys(client, user, api_engine):
+    # The SPA only sends schema-declared fields; an extra key on a row stored before the
+    # schemas rejected undeclared keys must not read as a settings change on a rename.
+    from sqlalchemy import update
+
+    from dataroute.db.models.source_config import SourceConfig
+
     _login(client, user)
-    created = client.post(
-        "/connections", json={**_PG, "config": {**_PG["config"], "legacy": "x"}}
-    ).json()
-    config = {k: v for k, v in created["config"].items() if k != "legacy"}
+    created = client.post("/connections", json=_PG).json()
+    with Session(api_engine) as s:
+        s.execute(
+            update(SourceConfig).where(SourceConfig.id == uuid.UUID(created["id"]))
+            .values(config={**created["config"], "legacy": "x"})
+        )
+        s.commit()
+    config = dict(created["config"])
     r = client.patch(f"/connections/{created['id']}", json={"name": "renamed", "config": config})
     assert r.status_code == 200, r.text
 

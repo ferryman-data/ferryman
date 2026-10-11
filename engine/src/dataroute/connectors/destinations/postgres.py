@@ -209,7 +209,12 @@ class PostgresDestination(BaseDestination):
         "type": "object",
         "properties": {
             "host": {"type": "string", "description": "Database server hostname or IP address."},
-            "port": {"type": "integer", "description": "Server port. Defaults to 5432."},
+            "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535,
+                "description": "Server port. Defaults to 5432.",
+            },
             "dbname": {"type": "string", "description": "Name of the database to write to."},
             "user": {"type": "string", "description": "Username for authentication."},
             "password": {
@@ -219,7 +224,8 @@ class PostgresDestination(BaseDestination):
             },
             "sslmode": {
                 "type": "string",
-                "description": "libpq SSL mode (disable, require, verify-ca, verify-full). Defaults to the server's preference.",
+                "enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"],
+                "description": "libpq SSL mode. Defaults to the server's preference.",
             },
             "schema": {
                 "type": "string",
@@ -227,6 +233,8 @@ class PostgresDestination(BaseDestination):
             },
         },
         "required": ["host", "dbname", "user"],
+        # A misspelled key (ssl_mode) was silently ignored, dropping the TLS requirement.
+        "additionalProperties": False,
     }
 
     def __init__(self) -> None:
