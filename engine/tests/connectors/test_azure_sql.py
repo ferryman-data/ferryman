@@ -91,6 +91,28 @@ def test_connection_string_explicit():
     assert "TrustServerCertificate=no" in cs
 
 
+@pytest.mark.parametrize("driver", ["/tmp/evil.so", "FreeTDS", "ODBC Driver 18 for SQL Server;X=1"])
+def test_connection_string_refuses_a_driver_outside_the_allow_list(driver):
+    # M-03: unixODBC treats DRIVER={/path} as a shared library and loads it, inside the
+    # API process for /test, /streams and /schema.
+    from dataroute.errors import PipelineConfigError
+
+    with pytest.raises(PipelineConfigError, match="odbc_driver"):
+        _build_connection_string(
+            {"server": "h", "database": "db", "user": "u", "password": "p", "odbc_driver": driver}
+        )
+
+
+def test_config_schema_restricts_odbc_driver():
+    from dataroute.connectors.validation import validate_connector_config
+    from dataroute.errors import PipelineConfigError
+
+    config = {"server": "h", "database": "db", "user": "u", "odbc_driver": "/tmp/evil.so"}
+    with pytest.raises(PipelineConfigError):
+        validate_connector_config(AzureSqlSource(), config)
+    validate_connector_config(AzureSqlSource(), {**config, "odbc_driver": "ODBC Driver 17 for SQL Server"})
+
+
 def test_connection_string_defaults():
     cs = _build_connection_string({"server": "h", "database": "db", "user": "u", "password": "p"})
     assert "SERVER=h,1433" in cs  # default port
