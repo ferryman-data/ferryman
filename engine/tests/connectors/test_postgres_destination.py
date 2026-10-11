@@ -1056,3 +1056,35 @@ def test_apply_changes_reinsert_after_delete_uses_the_new_row(pg_config):
         _event(Operation.UPDATE, id=1, flag=6),
     ])
     assert _wide_rows(pg_config) == [(1, "b", 6)]
+
+
+def test_apply_changes_truncate_clears_the_table_under_hard_delete(pg_config):
+    # H-04: a source TRUNCATE was ignored, so every row stayed in the final table forever.
+    _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="a", flag=0),
+                            _event(Operation.INSERT, id=2, name="b", flag=0)])
+    _apply_wide(pg_config, [
+        _event(Operation.INSERT, id=3, name="c", flag=0),
+        _event(Operation.TRUNCATE),
+        _event(Operation.INSERT, id=4, name="d", flag=0),
+        _event(Operation.UPDATE, id=4, flag=1),
+    ])
+    assert _wide_rows(pg_config) == [(4, "d", 1)]
+
+
+def test_apply_changes_last_truncate_wins(pg_config):
+    _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="a", flag=0)])
+    _apply_wide(pg_config, [
+        _event(Operation.TRUNCATE),
+        _event(Operation.INSERT, id=2, name="b", flag=0),
+        _event(Operation.TRUNCATE),
+    ])
+    assert _wide_rows(pg_config) == []
+
+
+def test_apply_changes_truncate_is_ignored_under_ignore(pg_config):
+    _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="a", flag=0)], DeleteStrategy.IGNORE)
+    _apply_wide(pg_config, [
+        _event(Operation.TRUNCATE),
+        _event(Operation.INSERT, id=2, name="b", flag=0),
+    ], DeleteStrategy.IGNORE)
+    assert _wide_rows(pg_config) == [(1, "a", 0), (2, "b", 0)]

@@ -9,6 +9,7 @@ def test_operation_values():
     assert Operation.INSERT == "INSERT"
     assert Operation.UPDATE == "UPDATE"
     assert Operation.DELETE == "DELETE"
+    assert Operation.TRUNCATE == "TRUNCATE"
 
 
 def test_read_strategy_values():

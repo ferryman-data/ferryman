@@ -5,6 +5,7 @@ class Operation(str, enum.Enum):
     INSERT = "INSERT"
     UPDATE = "UPDATE"
     DELETE = "DELETE"
+    TRUNCATE = "TRUNCATE"
 
 
 class ReadStrategy(str, enum.Enum):
