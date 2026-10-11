@@ -156,7 +156,7 @@
 - Tests use SQLite in-memory fixtures defined in `engine/tests/conftest.py` (`db_engine`, `session`, `tenant`, `source_config`, `dest_config`).
 - Connector tests use concrete subclass implementations, not mocks of the ABC, and run against real Postgres via the `pg_config` testcontainers fixture (`engine/tests/connectors/conftest.py`); they skip without Docker.
 - Worker/scheduler tests mock only external boundaries (connectors, time) and use the real SQLite session; when the executor calls `validate_capabilities`, mock connectors must set `supported_strategies` / `supported_write_modes` / `supported_delete_strategies` (helpers `_make_fake_source` / `_make_fake_dst`).
-- A migration test (`tests/connectors/test_migrations.py`) runs `alembic upgrade head` against real Postgres to catch model↔migration drift — SQLite `create_all` does not exercise the migrations.
+- A migration test (`tests/connectors/test_migrations.py`) runs `alembic upgrade head` against real Postgres and asserts **`compare_metadata(...) == []`** (types and server defaults included) — SQLite `create_all` does not exercise the migrations, and tests build their schema from the models, so the two must agree. It used to check only a few names, and six server defaults present in the migrations were missing from the models (review L-17/L-18); `pipeline_runs.queued_at` also got its missing `server_default` (migration `0011`). A model change without its migration now fails this test.
 - All tests must pass before any commit (Docker running): `uv run pytest tests/ -q`.
 
 ### Commands

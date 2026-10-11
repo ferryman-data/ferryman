@@ -62,6 +62,34 @@ def test_migrations_apply_to_real_postgres(pg_config, monkeypatch):
     conn.close()
 
 
+def test_migrations_match_the_models(pg_config, monkeypatch):
+    # L-18: this file only checked a few table and column names, so six server defaults
+    # missing from the models (and queued_at's missing server default) went unnoticed.
+    # Tests build the schema from the models (create_all), production from the migrations;
+    # they must agree.
+    import sqlalchemy as sa
+    from alembic.autogenerate import compare_metadata
+    from alembic.runtime.migration import MigrationContext
+
+    import dataroute.db.models  # noqa: F401  (registers every model)
+    from dataroute.db.base import Base
+
+    command.upgrade(_alembic(pg_config, monkeypatch), "head")
+    engine = sa.create_engine(
+        f"postgresql+psycopg2://{pg_config['user']}:{pg_config['password']}"
+        f"@{pg_config['host']}:{pg_config['port']}/{pg_config['dbname']}"
+    )
+    try:
+        with engine.connect() as conn:
+            ctx = MigrationContext.configure(
+                conn, opts={"compare_type": True, "compare_server_default": True}
+            )
+            diff = compare_metadata(ctx, Base.metadata)
+    finally:
+        engine.dispose()
+    assert diff == [], "\n".join(map(str, diff))
+
+
 def _alembic(pg_config, monkeypatch):
     url = (
         f"postgresql+psycopg2://{pg_config['user']}:{pg_config['password']}"

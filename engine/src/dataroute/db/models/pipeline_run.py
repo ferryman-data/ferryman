@@ -30,13 +30,15 @@ class PipelineRun(Base):
     # Fresh per claim; every executor write is conditioned on it. worker_id can't fence: it
     # defaults to the hostname, which two workers on one host share.
     claim_token: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)
-    attempt: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=1)
+    attempt: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, default=1, server_default="1"
+    )
     scheduled_for: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True), nullable=True
     )
     queued_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), nullable=False,
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(timezone.utc), server_default=sa.func.now(),
     )
     started_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True), nullable=True
@@ -47,9 +49,15 @@ class PipelineRun(Base):
     completed_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True), nullable=True
     )
-    records_extracted: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, default=0)
-    records_written: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, default=0)
-    records_skipped: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, default=0)
+    records_extracted: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, default=0, server_default="0"
+    )
+    records_written: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, default=0, server_default="0"
+    )
+    records_skipped: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, default=0, server_default="0"
+    )
     error_message: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     checkpoint_data: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
 
