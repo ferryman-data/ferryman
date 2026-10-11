@@ -39,7 +39,7 @@ services:
     build:
       context: ./engine
       dockerfile: Dockerfile.api
-    command: sh -c "uv run --extra api --extra azuresql alembic upgrade head && uv run --extra api --extra azuresql python scripts/seed.py"
+    command: sh -c "alembic upgrade head && python scripts/seed.py"
     environment:
       <<: *engine-env
       DATAROUTE_DEMO_DB_URL: postgresql://postgres:demo@demo-db:5432/demo
