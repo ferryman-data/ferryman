@@ -129,6 +129,13 @@ class RunExecutor:
                 raise PipelineConfigError(
                     f"source stream {pipeline.stream!r} not found or has no columns"
                 )
+            if cursor_column is not None and cursor_column not in schema.columns:
+                # Never extracted, so the watermark would stay unset and every run would
+                # silently re-read the whole table.
+                raise PipelineConfigError(
+                    f"cursor_column {cursor_column!r} does not exist in source "
+                    f"{pipeline.stream!r} (columns: {sorted(schema.columns)})"
+                )
             validate_source_primary_key(pipeline, source, schema)
             destination.prepare_staging_table(
                 staging_table, pipeline.stream, schema, pipeline.primary_key_columns

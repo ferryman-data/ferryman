@@ -85,6 +85,14 @@ _SCHEDULE_CONFIGS = {
 }
 
 
+def _check_read_config(read_strategy: ReadStrategy, read_config: dict | None) -> None:
+    if read_strategy == ReadStrategy.INCREMENTAL and not (read_config or {}).get("cursor_column"):
+        raise HTTPException(
+            status_code=400,
+            detail="read_config.cursor_column is required for INCREMENTAL pipelines",
+        )
+
+
 def _check_schedule_config(schedule_type: ScheduleType, config: dict | None) -> None:
     # The scheduler does arithmetic on these values for every tenant's pipelines in one
     # loop; an unvalidated string or null there stopped scheduling for everyone. Strict:
@@ -166,6 +174,9 @@ def create_pipeline(session, tenant_id, payload) -> dict:
         validate_capabilities(spec, src, dst)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    if not payload.stream.strip():
+        raise HTTPException(status_code=400, detail="stream is required")
+    _check_read_config(read_strategy, payload.read_config)
     _check_schedule_config(schedule_type, payload.schedule_config)
 
     row = Pipeline(
@@ -268,13 +279,7 @@ def update_pipeline(session, tenant_id, pipeline_id, payload) -> dict:
 
     _check_schedule_config(schedule_type, patch.get("schedule_config", row.schedule_config))
 
-    if read_strategy == ReadStrategy.INCREMENTAL and not (merged["read_config"] or {}).get(
-        "cursor_column"
-    ):
-        raise HTTPException(
-            status_code=400,
-            detail="read_config.cursor_column is required for INCREMENTAL pipelines",
-        )
+    _check_read_config(read_strategy, merged["read_config"])
 
     row.read_strategy = read_strategy
     row.write_mode = write_mode
