@@ -209,48 +209,144 @@ def test_staging_table_name_is_deterministic_and_dash_free():
     assert staging_table_name(str(pid)) == name
 
 
-def test_executor_heartbeats_claim_during_extraction(session, tenant):
-    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
-
-    claim = session.get(RunClaim, run.id)
-    stale = datetime.now(timezone.utc) - timedelta(seconds=700)
-    claim.claimed_at = stale
+def _take_over(session, run_id, worker_id="worker-B"):
+    # What the stale-claim sweep plus another worker's claim do to a run.
+    token = uuid.uuid4()
+    session.execute(sa.delete(RunClaim).where(RunClaim.run_id == run_id))
+    session.execute(
+        sa.update(PipelineRun).where(PipelineRun.id == run_id)
+        .values(status=RunStatus.CLAIMED, worker_id=worker_id, claim_token=token)
+    )
+    session.execute(sa.insert(RunClaim).values(
+        run_id=run_id, worker_id=worker_id, claimed_at=datetime.now(timezone.utc),
+    ))
     session.commit()
+    return token
 
-    captured = []
 
-    def capture_write(staging_table, records):
-        list(records)
-        c = session.get(RunClaim, run.id)
-        captured.append(c.claimed_at)
-
-    fake_dst = _make_fake_dst(WriteResult(2, 0, 100))
-    fake_dst.write_staging.side_effect = capture_write
-
-    records = [
-        Record(
-            stream="users", data={"id": i, "name": f"User{i}"},
-            extracted_at=datetime.now(timezone.utc),
-        )
-        for i in range(1, 3)
-    ]
-    fake_src = _make_fake_source(records=records)
-
+def test_executor_writes_nothing_once_its_claim_is_taken_over(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    fake_dst = _make_fake_dst()
+    fake_dst.merge_to_final.side_effect = lambda **kw: (
+        _take_over(session, run.id), WriteResult(1, 0, 0)
+    )[1]
     registry = MagicMock()
-    registry.get_source.return_value = fake_src
+    registry.get_source.return_value = _make_fake_source()
     registry.get_destination.return_value = fake_dst
 
-    executor = RunExecutor(
-        session=session, registry=registry,
-        worker_id="batch-worker-0", batch_size=1,
-    )
-    executor.execute(run.id)
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
 
-    assert captured, "write_staging must have been called"
-    refreshed = captured[0]
-    if refreshed.tzinfo is None:
-        refreshed = refreshed.replace(tzinfo=timezone.utc)
-    assert refreshed > stale, "claim heartbeat must refresh claimed_at during extraction"
+    session.expire_all()
+    run = session.get(PipelineRun, run.id)
+    assert run.status == RunStatus.CLAIMED, "must not overwrite the new owner's status"
+    assert run.worker_id == "worker-B"
+    claim = session.get(RunClaim, run.id)
+    assert claim is not None and claim.worker_id == "worker-B", "must not delete the new owner's claim"
+
+
+def test_executor_failure_after_takeover_writes_nothing(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+
+    def merge(**kw):
+        _take_over(session, run.id)
+        raise RuntimeError("merge blew up")
+
+    fake_dst = _make_fake_dst()
+    fake_dst.merge_to_final.side_effect = merge
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = fake_dst
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.expire_all()
+    run = session.get(PipelineRun, run.id)
+    assert run.status == RunStatus.CLAIMED
+    assert run.error_message is None
+    assert session.get(RunClaim, run.id).worker_id == "worker-B"
+
+
+def test_executor_stops_before_merge_when_claim_lost_during_extraction(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    fake_dst = _make_fake_dst(WriteResult(1, 0, 0))
+    fake_dst.write_staging.side_effect = lambda *a: _take_over(session, run.id)
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = fake_dst
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    fake_dst.merge_to_final.assert_not_called()
+    fake_dst.close.assert_called_once()
+    session.expire_all()
+    run = session.get(PipelineRun, run.id)
+    assert run.status == RunStatus.CLAIMED
+    assert run.error_message is None
+    assert session.get(RunClaim, run.id).worker_id == "worker-B"
+
+
+@pytest.fixture
+def file_session(tmp_path):
+    # The heartbeat thread opens its own connection, which in-memory SQLite would give a
+    # separate empty database.
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from dataroute.db.base import Base
+    from dataroute.db.models.tenant import Tenant
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'exec.db'}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as s:
+        t = Tenant(id=uuid.uuid4(), name="t")
+        s.add(t)
+        s.commit()
+        yield s, t
+    engine.dispose()
+
+
+def test_live_run_survives_the_stale_claim_sweep_during_a_long_merge(file_session):
+    # C-02: claimed_at used to be refreshed only when an extract batch filled, so a merge
+    # longer than the stale threshold was swept back to QUEUED and run by a second worker.
+    import time
+
+    from sqlalchemy.orm import Session
+
+    from dataroute.scheduler.service import SchedulerService
+
+    session, tenant = file_session
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    session.execute(
+        sa.update(RunClaim).where(RunClaim.run_id == run.id)
+        .values(claimed_at=datetime.now(timezone.utc) - timedelta(seconds=700))
+    )
+    session.commit()
+    swept = {}
+
+    def long_merge(**kw):
+        time.sleep(1.5)
+        with Session(session.get_bind()) as sched_session:
+            SchedulerService(sched_session, stale_claim_threshold_seconds=1).tick()
+            swept["status"] = sched_session.scalar(
+                sa.select(PipelineRun.status).where(PipelineRun.id == run.id)
+            )
+        return WriteResult(1, 0, 0)
+
+    fake_dst = _make_fake_dst()
+    fake_dst.merge_to_final.side_effect = long_merge
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = fake_dst
+
+    RunExecutor(
+        session=session, registry=registry, worker_id="batch-worker-0",
+        heartbeat_interval_seconds=0.1,
+    ).execute(run.id)
+
+    assert swept["status"] == RunStatus.MERGING, "sweep must leave a live run alone"
+    session.expire_all()
+    assert session.get(PipelineRun, run.id).status == RunStatus.SUCCEEDED
+    assert session.get(RunClaim, run.id) is None
 
 
 def test_incremental_first_run_no_cursor_then_writes_checkpoint(session, tenant):

@@ -1,0 +1,72 @@
+import logging
+import threading
+import uuid
+from datetime import datetime, timezone
+
+import sqlalchemy as sa
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+
+from dataroute.db.models.pipeline_run import PipelineRun
+from dataroute.db.models.run_claim import RunClaim
+
+log = logging.getLogger(__name__)
+
+
+def owns_run(run_id: uuid.UUID, claim_token: uuid.UUID | None):
+    return sa.exists().where(PipelineRun.id == run_id, PipelineRun.claim_token == claim_token)
+
+
+class ClaimHeartbeat:
+    # Refreshes run_claims.claimed_at on its own thread and connection, so a run stays
+    # visibly alive through phases with no natural checkpoint: a merge is one statement
+    # that can outlast the stale-claim threshold.
+    def __init__(
+        self,
+        engine: Engine,
+        run_id: uuid.UUID,
+        claim_token: uuid.UUID | None,
+        interval_seconds: float,
+    ) -> None:
+        self._engine = engine
+        self._run_id = run_id
+        self._claim_token = claim_token
+        self._interval = interval_seconds
+        self._stop = threading.Event()
+        self._lost = threading.Event()
+        self._thread = threading.Thread(
+            target=self._loop, name=f"heartbeat-{run_id}", daemon=True
+        )
+
+    @property
+    def lost(self) -> bool:
+        return self._lost.is_set()
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join()
+
+    def beat(self) -> None:
+        with Session(self._engine) as session:
+            result = session.execute(
+                sa.update(RunClaim)
+                .where(RunClaim.run_id == self._run_id, owns_run(self._run_id, self._claim_token))
+                .values(claimed_at=datetime.now(timezone.utc))
+                .execution_options(synchronize_session=False)
+            )
+            session.commit()
+        if result.rowcount == 0:
+            self._lost.set()
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self._interval):
+            try:
+                self.beat()
+            except Exception:
+                log.exception("Heartbeat for run %s failed; retrying", self._run_id)
+            if self.lost:
+                log.warning("Run %s was claimed by another worker", self._run_id)
+                return

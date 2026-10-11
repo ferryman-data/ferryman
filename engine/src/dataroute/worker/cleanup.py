@@ -26,6 +26,7 @@ def startup_cleanup(session: Session, worker_id: str) -> None:
     for run in stale_runs:
         run.status = RunStatus.QUEUED
         run.worker_id = None
+        run.claim_token = None
         session.execute(
             sa.update(Pipeline)
             .where(Pipeline.id == run.pipeline_id, Pipeline.active_run_id == run.id)

@@ -47,6 +47,7 @@ def test_migrations_apply_to_real_postgres(pg_config, monkeypatch):
     } <= _tables(pg_config)
     # Both migrations applied (0002 adds read_config).
     assert "read_config" in _cols(pg_config, "pipelines")
+    assert "claim_token" in _cols(pg_config, "pipeline_runs")
     # The seed tenant exists.
     conn = psycopg2.connect(**pg_config)
     with conn.cursor() as cur:

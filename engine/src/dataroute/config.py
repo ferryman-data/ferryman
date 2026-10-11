@@ -1,4 +1,6 @@
 import socket
+
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -9,6 +11,9 @@ class Settings(BaseSettings):
     worker_poll_interval_seconds: int = 5
     scheduler_interval_seconds: int = 10
     stale_claim_threshold_seconds: int = 600  # 10 minutes
+    # How often a running worker refreshes its claim. Must stay well under the threshold
+    # above, or the scheduler re-queues live runs and a second worker picks them up.
+    worker_heartbeat_seconds: int = 30
     # Fernet key for the encrypted `secrets` table (DbSecretResolver). env-var for v1;
     # swap to KMS later. None until the API/secret store is wired (Phase 2).
     secret_key: str | None = None
@@ -17,3 +22,12 @@ class Settings(BaseSettings):
     api_session_secret: str = "dev-insecure-change-me"
 
     model_config = {"env_prefix": "DATAROUTE_"}
+
+    @model_validator(mode="after")
+    def _heartbeat_inside_stale_threshold(self) -> "Settings":
+        if not 0 < self.worker_heartbeat_seconds < self.stale_claim_threshold_seconds:
+            raise ValueError(
+                "worker_heartbeat_seconds must be positive and below "
+                "stale_claim_threshold_seconds"
+            )
+        return self
