@@ -2,6 +2,7 @@ import uuid
 from types import SimpleNamespace
 
 from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -62,6 +63,53 @@ def _enums(read_strategy, write_mode, delete_strategy, schedule_type=None):
         raise HTTPException(status_code=400, detail=f"Invalid value: {exc}")
 
 
+_MAX_SCHEDULE_SECONDS = 366 * 24 * 3600
+
+
+# Keys may be omitted (scheduler/evaluator.py owns the defaults) but not sent as null:
+# defaults aren't validated, an explicit None is.
+class _FixedIntervalConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    interval_seconds: int = Field(default=None, gt=0, le=_MAX_SCHEDULE_SECONDS)
+
+
+class _SlaDrivenConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    sla_seconds: int = Field(default=None, gt=0, le=_MAX_SCHEDULE_SECONDS)
+    min_interval_seconds: int = Field(default=None, gt=0, le=_MAX_SCHEDULE_SECONDS)
+
+
+_SCHEDULE_CONFIGS = {
+    ScheduleType.FIXED_INTERVAL: _FixedIntervalConfig,
+    ScheduleType.SLA_DRIVEN: _SlaDrivenConfig,
+}
+
+
+def _check_schedule_config(schedule_type: ScheduleType, config: dict | None) -> None:
+    # The scheduler does arithmetic on these values for every tenant's pipelines in one
+    # loop; an unvalidated string or null there stopped scheduling for everyone. Strict:
+    # "3600" and true are rejected rather than coerced. Unknown keys are rejected so a typo
+    # can't silently fall back to a default.
+    model = _SCHEDULE_CONFIGS.get(schedule_type)
+    if model is None:
+        if config:
+            raise HTTPException(
+                status_code=400,
+                detail=f"schedule_config must be empty for {schedule_type.value} pipelines",
+            )
+        return
+    try:
+        model.model_validate(config or {})
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(p) for p in e['loc']) or 'value'}: {e['msg']}" for e in exc.errors()
+        )
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid schedule_config for {schedule_type.value}: {problems}",
+        )
+
+
 def _serialize(p) -> dict:
     return {
         "id": str(p.id),
@@ -118,6 +166,7 @@ def create_pipeline(session, tenant_id, payload) -> dict:
         validate_capabilities(spec, src, dst)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    _check_schedule_config(schedule_type, payload.schedule_config)
 
     row = Pipeline(
         id=uuid.uuid4(),
@@ -216,6 +265,8 @@ def update_pipeline(session, tenant_id, pipeline_id, payload) -> dict:
         validate_capabilities(spec, src, dst)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+    _check_schedule_config(schedule_type, patch.get("schedule_config", row.schedule_config))
 
     if read_strategy == ReadStrategy.INCREMENTAL and not (merged["read_config"] or {}).get(
         "cursor_column"

@@ -1,3 +1,4 @@
+import logging
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -12,6 +13,8 @@ from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus, Sche
 from dataroute.scheduler.evaluator import next_run_time
 from dataroute.worker.signals import ShutdownFlag
 
+log = logging.getLogger(__name__)
+
 
 class SchedulerService:
     def __init__(
@@ -24,7 +27,12 @@ class SchedulerService:
 
     def run(self, interval_seconds: int = 10, shutdown: ShutdownFlag | None = None) -> None:
         while not (shutdown is not None and shutdown.is_set()):
-            self.tick()
+            # One process schedules every tenant: an error must cost one tick, not the loop.
+            try:
+                self.tick()
+            except Exception:
+                log.exception("Scheduler tick failed")
+                self._session.rollback()
             self._session.expire_all()
             if not (shutdown is not None and shutdown.is_set()):
                 time.sleep(interval_seconds)
@@ -40,45 +48,54 @@ class SchedulerService:
         ).all()
 
         for pipeline in pipelines:
-            if pipeline.schedule_type == ScheduleType.MANUAL:
-                continue
+            try:
+                self._enqueue_if_due(pipeline)
+            except Exception:
+                # One pipeline's bad row (e.g. a schedule_config written before the API
+                # validated it) must not stop every other tenant's schedule.
+                log.exception("Could not schedule pipeline %s", pipeline.id)
+                self._session.rollback()
 
-            last_run = self._session.scalar(
-                sa.select(PipelineRun)
-                .where(PipelineRun.pipeline_id == pipeline.id)
-                .order_by(PipelineRun.queued_at.desc())
-                .limit(1)
+    def _enqueue_if_due(self, pipeline: Pipeline) -> None:
+        if pipeline.schedule_type == ScheduleType.MANUAL:
+            return
+
+        last_run = self._session.scalar(
+            sa.select(PipelineRun)
+            .where(PipelineRun.pipeline_id == pipeline.id)
+            .order_by(PipelineRun.queued_at.desc())
+            .limit(1)
+        )
+
+        has_active_run = self._session.scalar(
+            sa.select(sa.func.count()).select_from(PipelineRun).where(
+                PipelineRun.pipeline_id == pipeline.id,
+                PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
+            )
+        )
+        if has_active_run:
+            return
+
+        duration = None
+        if last_run and last_run.started_at and last_run.completed_at:
+            duration = int(
+                (last_run.completed_at - last_run.started_at).total_seconds()
             )
 
-            has_active_run = self._session.scalar(
-                sa.select(sa.func.count()).select_from(PipelineRun).where(
-                    PipelineRun.pipeline_id == pipeline.id,
-                    PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
-                )
-            )
-            if has_active_run:
-                continue
+        scheduled_for = next_run_time(
+            schedule_type=pipeline.schedule_type,
+            schedule_config=pipeline.schedule_config,
+            last_run_queued_at=last_run.queued_at if last_run else None,
+            last_run_completed_at=last_run.completed_at if last_run else None,
+            last_run_duration_seconds=duration,
+        )
 
-            duration = None
-            if last_run and last_run.started_at and last_run.completed_at:
-                duration = int(
-                    (last_run.completed_at - last_run.started_at).total_seconds()
-                )
+        if scheduled_for is None:
+            return
+        if scheduled_for > datetime.now(timezone.utc):
+            return
 
-            scheduled_for = next_run_time(
-                schedule_type=pipeline.schedule_type,
-                schedule_config=pipeline.schedule_config,
-                last_run_queued_at=last_run.queued_at if last_run else None,
-                last_run_completed_at=last_run.completed_at if last_run else None,
-                last_run_duration_seconds=duration,
-            )
-
-            if scheduled_for is None:
-                continue
-            if scheduled_for > datetime.now(timezone.utc):
-                continue
-
-            self._try_insert_run(pipeline, scheduled_for=scheduled_for, attempt=1)
+        self._try_insert_run(pipeline, scheduled_for=scheduled_for, attempt=1)
 
     def _sweep_stale_claims(self) -> None:
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=self._stale_threshold)
