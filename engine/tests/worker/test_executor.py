@@ -1,5 +1,6 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
+from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pytest
@@ -369,6 +370,34 @@ def test_incremental_first_run_no_cursor_then_writes_checkpoint(session, tenant)
     session.refresh(run)
     assert run.status == RunStatus.SUCCEEDED
     assert run.checkpoint_data == {"cursor_column": "updated_at", "cursor_value": t2.isoformat()}
+
+
+@pytest.mark.parametrize("low, high, stored", [
+    (date(2026, 1, 1), date(2026, 1, 2), "2026-01-02"),
+    (Decimal("1.50"), Decimal("12345678901234567.0123456789"), "12345678901234567.0123456789"),
+    (time(9, 0), time(17, 30, 0, 250000), "17:30:00.250000"),
+    (uuid.UUID(int=1), uuid.UUID(int=2), str(uuid.UUID(int=2))),
+])
+def test_incremental_checkpoints_every_cursor_type(session, tenant, low, high, stored):
+    # H-06: only datetime was serialized; a date or numeric cursor raised TypeError on the
+    # SUCCEEDED commit, after the merge had already been written, so every run reloaded
+    # the table and failed again.
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
+    registry, _, _ = _inc_registry([_ts_rec(1, "a", low), _ts_rec(2, "b", high)], WriteResult(2, 0, 0))
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert run.checkpoint_data == {"cursor_column": "updated_at", "cursor_value": stored}
+
+
+def test_incremental_unserializable_cursor_is_a_config_error_before_merge(session, tenant):
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
+    registry, _, fake_dst = _inc_registry([_ts_rec(1, "a", b"\x00\x01")], WriteResult(1, 0, 0))
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+    session.refresh(run)
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "updated_at" in run.error_message
+    fake_dst.merge_to_final.assert_not_called()
 
 
 def test_incremental_second_run_loads_prior_checkpoint(session, tenant):

@@ -1,6 +1,8 @@
+import json
 import traceback
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
+from decimal import Decimal
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -32,8 +34,12 @@ class _ClaimLost(Exception):
 
 
 def _serialize_cursor(value: object) -> object:
-    if isinstance(value, datetime):
+    # Stored as JSON and bound back as a text parameter; the source compares it against the
+    # column's own type, so these strings round-trip.
+    if isinstance(value, (date, time)):
         return value.isoformat()
+    if isinstance(value, (Decimal, uuid.UUID)):
+        return str(value)
     return value
 
 
@@ -149,6 +155,26 @@ class RunExecutor:
                 run_id, token, status=RunStatus.STAGED,
                 staged_at=datetime.now(timezone.utc), records_extracted=records_extracted,
             )
+            watermark = None
+            if pipeline.read_strategy != ReadStrategy.CDC and cursor_column is not None:
+                watermark = {
+                    "cursor_column": cursor_column,
+                    "cursor_value": (
+                        _serialize_cursor(max_cursor) if max_cursor is not None
+                        else prior_cursor_value
+                    ),
+                }
+                # Checked before the merge: failing at the SUCCEEDED commit left the data
+                # written but no watermark, so every retry reloaded the table and failed.
+                try:
+                    json.dumps(watermark)
+                except TypeError:
+                    raise PipelineConfigError(
+                        f"cursor column {cursor_column!r} holds {type(max_cursor).__name__} "
+                        f"values, which can't be stored as a watermark; use a date/time, "
+                        f"numeric, uuid or text column"
+                    )
+
             self._set_run(run_id, token, status=RunStatus.MERGING)
 
             if pipeline.read_strategy == ReadStrategy.CDC:
@@ -178,16 +204,8 @@ class RunExecutor:
                 cp = source.checkpoint()
                 if cp is not None:
                     succeeded["checkpoint_data"] = cp
-            elif cursor_column is not None:
-                new_value = (
-                    _serialize_cursor(max_cursor)
-                    if max_cursor is not None
-                    else prior_cursor_value
-                )
-                succeeded["checkpoint_data"] = {
-                    "cursor_column": cursor_column,
-                    "cursor_value": new_value,
-                }
+            elif watermark is not None:
+                succeeded["checkpoint_data"] = watermark
             self._set_run(run_id, token, **succeeded)
 
         except _ClaimLost:
