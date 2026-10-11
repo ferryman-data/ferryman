@@ -11,6 +11,9 @@ const ROLES = [
   { value: 'MEMBER', label: 'MEMBER' },
 ]
 
+// Mirrors NewPassword in engine/src/dataroute/api/schemas.py.
+const MIN_PASSWORD = 8
+
 export default function AdminUsers() {
   const { user: me } = useAuth()
   const toast = useToast()
@@ -82,7 +85,7 @@ export default function AdminUsers() {
         <div className="card form">
           <label>
             Email
-            <input value={email} onChange={(e) => setEmail(e.target.value)} required />
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
           </label>
           <label>
             Initial password
@@ -90,9 +93,11 @@ export default function AdminUsers() {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              minLength={MIN_PASSWORD}
               required
             />
           </label>
+          <span className="muted small">At least {MIN_PASSWORD} characters.</span>
           <label>
             Role
             <Select ariaLabel="Role" value={role} options={ROLES} onChange={setRole} />
@@ -100,7 +105,7 @@ export default function AdminUsers() {
           <div className="actions">
             <button
               type="button"
-              disabled={busy || !email.trim() || !password}
+              disabled={busy || !email.trim() || password.length < MIN_PASSWORD}
               onClick={() => void create()}
             >
               Create user
