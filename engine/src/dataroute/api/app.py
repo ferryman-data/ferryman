@@ -35,7 +35,12 @@ def create_app(
             "Set DATAROUTE_API_SESSION_SECRET to a private random value: session cookies are "
             "signed with it, and anyone who knows it can sign in as any user."
         )
-    app.add_middleware(SessionMiddleware, secret_key=signing_key)
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=signing_key,
+        max_age=settings.api_session_max_age_seconds,
+        https_only=settings.api_session_https_only,
+    )
     app.include_router(auth_router)
     app.include_router(catalog_router)
     app.include_router(connections_router)

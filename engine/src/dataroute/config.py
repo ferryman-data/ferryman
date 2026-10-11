@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     # Signing key for API session cookies (DATAROUTE_API_SESSION_SECRET). No default: the
     # API refuses to start without one, since a known key lets anyone forge any session.
     api_session_secret: str | None = None
+    api_session_max_age_seconds: int = 12 * 3600
+    # Secure cookie flag; set false only for plain-http local development.
+    api_session_https_only: bool = True
 
     model_config = {"env_prefix": "DATAROUTE_"}
 

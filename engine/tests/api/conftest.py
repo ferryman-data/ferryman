@@ -109,6 +109,8 @@ def live_pg(_api_pg_container):
 
 @pytest.fixture
 def client(api_engine, fernet_key):
+    # https: the session cookie is Secure, and a client won't send it back over http.
     return TestClient(
-        create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key)
+        create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key),
+        base_url="https://testserver",
     )
