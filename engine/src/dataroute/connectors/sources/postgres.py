@@ -112,10 +112,10 @@ class PostgresSource(BaseSource):
         register_default_json(self._conn, loads=JsonText)
         register_default_jsonb(self._conn, loads=JsonText)
 
-    def _split_stream(self, stream: str) -> tuple[str, str]:
-        if "." in stream:
-            schema, table = stream.split(".", 1)
-            return schema, table
+    def _locate(self, stream: str) -> tuple[str, str]:
+        # A stream is a bare table name in the connection's schema; a dot is part of the
+        # name. Splitting "schema.table" broke dotted names and sent the destination's
+        # writes into the source's schema name instead of its own configured schema.
         return self._schema, stream
 
     def list_streams(self) -> list[str]:
@@ -131,7 +131,7 @@ class PostgresSource(BaseSource):
         return streams
 
     def discover(self, stream: str) -> SourceSchema:
-        schema_name, table = self._split_stream(stream)
+        schema_name, table = self._locate(stream)
         with self._conn.cursor() as cur:
             cur.execute(
                 "SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull "
@@ -174,7 +174,7 @@ class PostgresSource(BaseSource):
             cur.close()
 
     def _extract_query(self, stream: str, state: dict | None) -> Iterator[Record]:
-        schema_name, table = self._split_stream(stream)
+        schema_name, table = self._locate(stream)
         query = sql.SQL("SELECT * FROM {}.{}").format(
             sql.Identifier(schema_name), sql.Identifier(table)
         )
@@ -188,7 +188,7 @@ class PostgresSource(BaseSource):
         yield from self._yield_rows(stream, query, params, None, "dr_extract")
 
     def _snapshot(self, stream: str) -> Iterator[Record]:
-        schema_name, table = self._split_stream(stream)
+        schema_name, table = self._locate(stream)
         query = sql.SQL("SELECT * FROM {}.{}").format(
             sql.Identifier(schema_name), sql.Identifier(table)
         )
@@ -196,7 +196,7 @@ class PostgresSource(BaseSource):
         yield from self._yield_rows(stream, query, [], Operation.INSERT, "dr_cdc_snapshot")
 
     def _extract_cdc(self, stream: str, state: dict) -> Iterator[Record]:
-        schema_name, table = self._split_stream(stream)
+        schema_name, table = self._locate(stream)
         slot = state["slot"]
         prior_lsn = state.get("lsn")
 
@@ -315,7 +315,7 @@ class PostgresSource(BaseSource):
         return records
 
     def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
-        schema_name, table = self._split_stream(stream)
+        schema_name, table = self._locate(stream)
         target = set(columns)
         with self._conn.cursor() as cur:
             cur.execute(
@@ -351,7 +351,7 @@ class PostgresSource(BaseSource):
         return any(set(cols) <= target for cols in found)
 
     def replica_identity_columns(self, stream: str) -> set[str] | None:
-        schema_name, table = self._split_stream(stream)
+        schema_name, table = self._locate(stream)
         with self._conn.cursor() as cur:
             cur.execute(
                 "SELECT c.oid, c.relreplident, c.relkind FROM pg_class c "

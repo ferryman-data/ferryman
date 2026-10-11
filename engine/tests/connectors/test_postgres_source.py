@@ -32,15 +32,17 @@ def test_discover_returns_columns(pg_config):
     assert schema.columns["active"] == "boolean"
 
 
-def test_discover_schema_qualified_stream(pg_config):
+def test_discover_treats_a_dot_as_part_of_the_table_name(pg_config):
+    # A stream is a bare table name in the connection's schema (H-10); "public.orders" is
+    # not a qualifier, so it names no table here.
     _exec(pg_config, "CREATE TABLE public.orders (id int PRIMARY KEY, total numeric)")
     src = PostgresSource()
     src.connect(pg_config)
     try:
-        schema = src.discover("public.orders")
+        assert src.discover("public.orders").columns == {}
+        assert set(src.discover("orders").columns) == {"id", "total"}
     finally:
         src.close()
-    assert set(schema.columns) == {"id", "total"}
 
 
 def test_extract_yields_all_rows(pg_config):
