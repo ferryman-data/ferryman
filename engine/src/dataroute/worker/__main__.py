@@ -32,6 +32,7 @@ def main() -> None:
             batch_size=settings.batch_size,
             secret_resolver=build_secret_resolver(session, settings.secret_key),
             heartbeat_interval_seconds=settings.worker_heartbeat_seconds,
+            shutdown=shutdown,
         )
         worker = BatchWorker(
             session=session,

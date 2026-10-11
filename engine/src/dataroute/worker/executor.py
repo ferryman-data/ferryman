@@ -27,6 +27,7 @@ from dataroute.enums import ACTIVE_RUN_STATUSES, ReadStrategy, RunStatus, WriteM
 from dataroute.records import Record
 from dataroute.secrets import EnvSecretResolver, SecretResolver, resolve_config
 from dataroute.worker.heartbeat import ClaimHeartbeat, owns_run
+from dataroute.worker.signals import ShutdownFlag
 
 
 def staging_table_name(pipeline_id: uuid.UUID | str) -> str:
@@ -42,6 +43,10 @@ _FINISH_RETRY_DELAY = 2.0
 
 
 class _ClaimLost(Exception):
+    pass
+
+
+class _ShuttingDown(Exception):
     pass
 
 
@@ -64,6 +69,7 @@ class RunExecutor:
         batch_size: int = 1000,
         secret_resolver: SecretResolver | None = None,
         heartbeat_interval_seconds: float | None = None,
+        shutdown: ShutdownFlag | None = None,
     ) -> None:
         self._session = session
         self._registry = registry
@@ -71,6 +77,7 @@ class RunExecutor:
         self._batch_size = batch_size
         self._secret_resolver = secret_resolver or EnvSecretResolver()
         self._heartbeat_interval = heartbeat_interval_seconds
+        self._shutdown = shutdown
 
     def execute(self, run_id: uuid.UUID) -> None:
         run = self._session.get(PipelineRun, run_id)
@@ -177,6 +184,7 @@ class RunExecutor:
                 if len(batch) >= self._batch_size:
                     if heartbeat is not None and heartbeat.lost:
                         raise _ClaimLost(run_id)
+                    self._stop_if_shutting_down()
                     destination.write_staging(staging_table, iter(batch))
                     batch = []
 
@@ -207,6 +215,9 @@ class RunExecutor:
                         f"numeric, uuid or text column"
                     )
 
+            # The last point a stop can hand the run back; a merge already under way is
+            # left to finish within the container's stop grace period.
+            self._stop_if_shutting_down()
             self._set_run(run_id, token, status=RunStatus.MERGING)
 
             if pipeline.read_strategy == ReadStrategy.CDC:
@@ -244,6 +255,9 @@ class RunExecutor:
         except _ClaimLost:
             self._session.rollback()
 
+        except _ShuttingDown:
+            self._hand_back(run_id, token)
+
         except PipelineConfigError:
             finished = self._finish(run_id, token, RunStatus.CONFIG_ERROR, traceback.format_exc())
 
@@ -273,6 +287,31 @@ class RunExecutor:
                     self._delete_claim(run_id, token)
             except Exception:
                 pass
+
+    def _stop_if_shutting_down(self) -> None:
+        if self._shutdown is not None and self._shutdown.is_set():
+            raise _ShuttingDown()
+
+    def _hand_back(self, run_id: uuid.UUID, token: uuid.UUID | None) -> None:
+        # A stop requested before the merge re-queues the run at once, without spending an
+        # attempt (nothing failed). The staged rows are discarded: the next run's
+        # prepare_staging_table recreates staging. If this write fails, the claim stays for
+        # the stale-claim sweep, as for any worker that dies.
+        self._session.rollback()
+        try:
+            requeued = self._session.execute(
+                sa.update(PipelineRun)
+                .where(PipelineRun.id == run_id, PipelineRun.claim_token == token)
+                .values(status=RunStatus.QUEUED, worker_id=None, claim_token=None)
+                .execution_options(synchronize_session=False)
+            )
+            if requeued.rowcount == 1:
+                self._session.execute(sa.delete(RunClaim).where(RunClaim.run_id == run_id))
+            self._session.commit()
+            log.info("Run %s: worker stopping; returned the run to the queue", run_id)
+        except SQLAlchemyError:
+            log.warning("Run %s: could not return the run to the queue", run_id, exc_info=True)
+            self._session.rollback()
 
     def _housekeep(self, what: str, cleanup) -> None:
         # Cleanup for other pipelines' leftovers; its failure (a table another role owns, a

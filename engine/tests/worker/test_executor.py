@@ -334,6 +334,91 @@ def test_a_failing_cleanup_does_not_fail_the_run(session, tenant):
     assert run.status == RunStatus.SUCCEEDED, run.error_message
 
 
+def _stopping(flag):
+    def write(*_):
+        flag.set()
+    return write
+
+
+def test_shutdown_during_extraction_hands_the_run_back(session, tenant):
+    # L-03: SIGTERM only stopped the loop after the run; Docker's kill then left the run
+    # active with its claim for the stale threshold, blocking the pipeline, and since M-18
+    # the reclaim also spent an attempt. A graceful stop now re-queues it untouched.
+    from dataroute.worker.signals import ShutdownFlag
+
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    run.claim_token = uuid.uuid4()
+    session.commit()
+    flag = ShutdownFlag()
+    records = [Record(stream="users", data={"id": i}, extracted_at=datetime.now(timezone.utc)) for i in (1, 2)]
+    fake_dst = _make_fake_dst(WriteResult(2, 0, 0))
+    fake_dst.write_staging.side_effect = _stopping(flag)
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source(records=records)
+    registry.get_destination.return_value = fake_dst
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=1,
+                shutdown=flag).execute(run.id)
+
+    fake_dst.merge_to_final.assert_not_called()
+    fake_dst.close.assert_called_once()
+    session.expire_all()
+    run = session.get(PipelineRun, run.id)
+    assert (run.status, run.attempt, run.claim_token, run.worker_id) == (RunStatus.QUEUED, 1, None, None)
+    assert session.get(RunClaim, run.id) is None
+
+
+def test_shutdown_after_losing_the_claim_leaves_the_new_owners_run_alone(session, tenant):
+    from dataroute.worker.signals import ShutdownFlag
+
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    run.claim_token = uuid.uuid4()
+    session.commit()
+    theirs = uuid.uuid4()
+    flag = ShutdownFlag()
+
+    def reclaimed_elsewhere(*_):
+        flag.set()
+        session.execute(
+            sa.update(PipelineRun).where(PipelineRun.id == run.id)
+            .values(claim_token=theirs, worker_id="other", status=RunStatus.RUNNING)
+        )
+        session.commit()
+
+    records = [Record(stream="users", data={"id": i}, extracted_at=datetime.now(timezone.utc)) for i in (1, 2)]
+    fake_dst = _make_fake_dst()
+    fake_dst.write_staging.side_effect = reclaimed_elsewhere
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source(records=records)
+    registry.get_destination.return_value = fake_dst
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=1,
+                shutdown=flag).execute(run.id)
+
+    session.expire_all()
+    run = session.get(PipelineRun, run.id)
+    assert (run.status, run.claim_token, run.worker_id) == (RunStatus.RUNNING, theirs, "other")
+    assert session.get(RunClaim, run.id) is not None
+
+
+def test_shutdown_during_the_merge_lets_it_finish(session, tenant):
+    from dataroute.worker.signals import ShutdownFlag
+
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    flag = ShutdownFlag()
+    fake_dst = _make_fake_dst()
+    fake_dst.merge_to_final.side_effect = lambda **kw: (flag.set(), WriteResult(1, 0, 0))[1]
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = fake_dst
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0",
+                shutdown=flag).execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED
+
+
 @pytest.fixture
 def file_session(tmp_path):
     # The heartbeat thread opens its own connection, which in-memory SQLite would give a
