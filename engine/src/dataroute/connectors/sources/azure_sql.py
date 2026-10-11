@@ -65,6 +65,12 @@ def _sqlserver_to_pg_type(data_type, char_len, precision, scale) -> str:
     return "text"
 
 
+def _braced(value) -> str:
+    # ODBC brace quoting: inside {...} a ';' or '=' is data, and '}' is written '}}'.
+    # Unbraced, a password like "p;TrustServerCertificate=yes" became connection keywords.
+    return "{" + str(value).replace("}", "}}") + "}"
+
+
 def _build_connection_string(config: dict) -> str:
     # Checked here as well as in config_schema: /test connects a stored config without
     # re-validating it.
@@ -73,12 +79,13 @@ def _build_connection_string(config: dict) -> str:
         raise PipelineConfigError(
             f"odbc_driver must be one of {list(_ALLOWED_DRIVERS)}, not {driver!r}"
         )
+    server = f"{config['server']},{config.get('port', 1433)}"
     parts = [
         f"DRIVER={{{driver}}}",
-        f"SERVER={config['server']},{config.get('port', 1433)}",
-        f"DATABASE={config['database']}",
-        f"UID={config['user']}",
-        f"PWD={config.get('password', '')}",
+        f"SERVER={_braced(server)}",
+        f"DATABASE={_braced(config['database'])}",
+        f"UID={_braced(config['user'])}",
+        f"PWD={_braced(config.get('password', ''))}",
         f"Encrypt={config.get('encrypt', 'yes')}",
         f"TrustServerCertificate={config.get('trust_server_certificate', 'no')}",
     ]
