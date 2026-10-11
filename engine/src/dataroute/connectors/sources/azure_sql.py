@@ -61,7 +61,8 @@ def _sqlserver_to_pg_type(data_type, char_len, precision, scale) -> str:
         return "time without time zone"
     if t == "uniqueidentifier":
         return "uuid"
-    if t in ("binary", "varbinary", "image"):
+    # "timestamp" is SQL Server's old name for rowversion, binary(8), not a date/time.
+    if t in ("binary", "varbinary", "image", "timestamp", "rowversion"):
         return "bytea"
     return "text"
 
@@ -118,14 +119,26 @@ def _cursor_param(value, sqlserver_type: str | None):
     return value
 
 
-def _select_list(columns) -> str:
+# CLR types pyodbc can't read (ODBC type -151); ToString() gives their text form
+# (hierarchyid /1/, WKT for the spatial types) and NULL for NULL.
+_CLR_TYPES = frozenset({"hierarchyid", "geography", "geometry"})
+
+
+def _select_expr(name: str, dtype: str) -> str:
     # pyodbc can't read sql_variant either (-150); its widest value fits nvarchar(4000).
-    return ", ".join(
-        f"CAST({_qi(name)} AS nvarchar(4000)) AS {_qi(name)}"
-        if dtype == "sql_variant"
-        else _qi(name)
-        for name, dtype in columns
-    )
+    if dtype == "sql_variant":
+        return f"CAST({_qi(name)} AS nvarchar(4000)) AS {_qi(name)}"
+    if dtype in _CLR_TYPES:
+        return f"{_qi(name)}.ToString() AS {_qi(name)}"
+    return _qi(name)
+
+
+def _needs_select_list(columns) -> bool:
+    return any(dtype == "sql_variant" or dtype in _CLR_TYPES for _, dtype in columns)
+
+
+def _select_list(columns) -> str:
+    return ", ".join(_select_expr(name, dtype) for name, dtype in columns)
 
 
 def _build_extract_query(
@@ -263,7 +276,7 @@ class AzureSqlSource(BaseSource):
             params.append(_cursor_param(state["cursor_value"], dict(columns).get(cursor_column)))
         query = _build_extract_query(
             schema_name, table, cursor_column, bool(state and state.get("inclusive")),
-            columns=columns if any(dtype == "sql_variant" for _, dtype in columns) else None,
+            columns=columns if _needs_select_list(columns) else None,
         )
         cur = self._conn.cursor()
         try:
