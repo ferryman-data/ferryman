@@ -60,3 +60,37 @@ describe('ConfirmDialog', () => {
     expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled()
   })
 })
+
+describe('ConfirmDialog focus across re-renders', () => {
+  it('keeps focus inside the dialog when the parent re-renders', async () => {
+    // M-24: the effect depended on onCancel, which callers pass inline, so every parent
+    // render ran its cleanup and focused the button behind the modal.
+    const { useState } = await import('react')
+    function Parent() {
+      const [n, setN] = useState(0)
+      return (
+        <>
+          <button type="button">opener</button>
+          <ConfirmDialog title="Drop" onConfirm={() => {}} onCancel={() => setN(n + 1)}>
+            <input aria-label="confirm-name" onChange={() => setN(n + 1)} />
+          </ConfirmDialog>
+        </>
+      )
+    }
+    render(<Parent />)
+    const input = screen.getByLabelText('confirm-name')
+    input.focus()
+    fireEvent.change(input, { target: { value: 'x' } })
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('Escape calls the latest onCancel', () => {
+    const first = vi.fn()
+    const second = vi.fn()
+    const { rerender } = render(<ConfirmDialog title="t" onConfirm={() => {}} onCancel={first} />)
+    rerender(<ConfirmDialog title="t" onConfirm={() => {}} onCancel={second} />)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(second).toHaveBeenCalledTimes(1)
+    expect(first).not.toHaveBeenCalled()
+  })
+})

@@ -27,12 +27,19 @@ export default function ConfirmDialog({
 }: Props) {
   const [typed, setTyped] = useState('')
   const dialogRef = useRef<HTMLDivElement>(null)
+  // Callers pass onCancel inline, a new function every render. Depending on it re-ran the
+  // effect below on each parent render, and its cleanup threw focus back to the opener
+  // behind the modal; read it through a ref so the trap is set up once.
+  const onCancelRef = useRef(onCancel)
+  useEffect(() => {
+    onCancelRef.current = onCancel
+  })
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null
     dialogRef.current?.focus()
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel()
+      if (e.key === 'Escape') onCancelRef.current()
       if (e.key !== 'Tab') return
       // The dialog is modal, so Tab must not reach the page behind it.
       const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
@@ -54,7 +61,7 @@ export default function ConfirmDialog({
       document.removeEventListener('keydown', onKey)
       opener?.focus?.()
     }
-  }, [onCancel])
+  }, [])
 
   const satisfied = requireTyped === undefined || typed === requireTyped
 

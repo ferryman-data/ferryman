@@ -907,6 +907,20 @@ table.grid.col-table input[type='checkbox'] {
 }
 
 /* Status: colored dot + plain text */
+/* Disclosure control for an expandable table row: keyboard-reachable, looks like its content. */
+.row-toggle {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.row-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .pill {
   display: inline-flex;
   align-items: center;
