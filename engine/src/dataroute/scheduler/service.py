@@ -11,6 +11,7 @@ from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus, ScheduleType
 from dataroute.scheduler.evaluator import next_run_time
+from dataroute.worker.cleanup import reclaim_run
 from dataroute.worker.signals import ShutdownFlag
 
 log = logging.getLogger(__name__)
@@ -106,25 +107,7 @@ class SchedulerService:
         for claim in stale_claims:
             run = self._session.get(PipelineRun, claim.run_id)
             if run and run.status in ACTIVE_RUN_STATUSES:
-                # Guarded write: the owner may commit a terminal status between the read
-                # above and this update, and that must win. Clearing claim_token revokes
-                # the old owner's fenced writes.
-                requeued = self._session.execute(
-                    sa.update(PipelineRun)
-                    .where(
-                        PipelineRun.id == run.id,
-                        PipelineRun.claim_token == run.claim_token,
-                        PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
-                    )
-                    .values(status=RunStatus.QUEUED, worker_id=None, claim_token=None)
-                    .execution_options(synchronize_session=False)
-                )
-                if requeued.rowcount:
-                    self._session.execute(
-                        sa.update(Pipeline)
-                        .where(Pipeline.id == run.pipeline_id, Pipeline.active_run_id == run.id)
-                        .values(active_run_id=None)
-                    )
+                reclaim_run(self._session, run)
             self._session.delete(claim)
 
         self._session.commit()
