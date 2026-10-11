@@ -16,6 +16,7 @@ export default function Runs() {
   const [status, setStatus] = useState('')
   const [pipelineId, setPipelineId] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [refresh, setRefresh] = useState(0)
 
   useEffect(() => {
     api
@@ -31,7 +32,7 @@ export default function Runs() {
         setError(null)
       })
       .catch((e) => setError(loadFailed('runs', e)))
-  }, [page, pageSize, status, pipelineId])
+  }, [page, pageSize, status, pipelineId, refresh])
 
   useEffect(() => {
     api.listPipelines().then(setPipelines).catch((e) => setError(loadFailed('pipelines', e)))
@@ -66,7 +67,11 @@ export default function Runs() {
           setPage(1)
         }}
       />
-      <RunsTable runs={runs} pipelineName={(id) => names[id] ?? id.slice(0, 8)} />
+      <RunsTable
+        runs={runs}
+        pipelineName={(id) => names[id] ?? id.slice(0, 8)}
+        onCancelled={() => setRefresh((n) => n + 1)}
+      />
       <Pagination
         page={page}
         pageSize={pageSize}

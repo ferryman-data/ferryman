@@ -135,7 +135,7 @@ export default function PipelineDetail() {
           setPage(1)
         }}
       />
-      <RunsTable runs={runs} />
+      <RunsTable runs={runs} onCancelled={load} />
       <Pagination
         page={page}
         pageSize={pageSize}

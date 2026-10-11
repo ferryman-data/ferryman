@@ -291,6 +291,31 @@ def test_executor_stops_before_merge_when_claim_lost_during_extraction(session, 
     assert session.get(RunClaim, run.id).worker_id == "worker-B"
 
 
+def test_executor_stops_without_writing_when_its_run_is_cancelled(session, tenant):
+    # A cancel revokes the claim token; the executor's next fenced write fails, so it stops
+    # before the merge and leaves the CANCELLED status alone.
+    from types import SimpleNamespace
+
+    from dataroute.api.runs import cancel_run
+
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    run.claim_token = uuid.uuid4()  # as the worker's claim sets it
+    session.commit()
+    fake_dst = _make_fake_dst(WriteResult(1, 0, 0))
+    fake_dst.write_staging.side_effect = lambda *a: cancel_run(
+        session, tenant.id, run.id, SimpleNamespace(email="ops@x.com")
+    )
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = fake_dst
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    fake_dst.merge_to_final.assert_not_called()
+    session.expire_all()
+    assert session.get(PipelineRun, run.id).status == RunStatus.CANCELLED
+
+
 @pytest.fixture
 def file_session(tmp_path):
     # The heartbeat thread opens its own connection, which in-memory SQLite would give a

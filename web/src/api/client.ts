@@ -202,6 +202,7 @@ export const api = {
   updatePipeline: (id: string, body: Record<string, unknown>) =>
     request<Pipeline>('PATCH', `/pipelines/${id}`, body),
   triggerRun: (id: string) => request<Run>('POST', `/pipelines/${id}/runs`),
+  cancelRun: (id: string) => request<Run>('POST', `/runs/${id}/cancel`),
   pausePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/pause`),
   resumePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/resume`),
   disablePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/disable`),

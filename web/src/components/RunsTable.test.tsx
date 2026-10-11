@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import RunsTable from './RunsTable'
-import type { Run } from '../api/client'
+import { api, ApiError, type Run } from '../api/client'
 
 function run(over: Partial<Run> = {}): Run {
   return {
@@ -77,5 +77,42 @@ describe('RunsTable', () => {
   it('renders an empty table without crashing', () => {
     render(<RunsTable runs={[]} />)
     expect(screen.getByText('Status')).toBeInTheDocument()
+  })
+})
+
+
+describe('RunsTable cancel', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const open = () => fireEvent.click(screen.getByText('Running'))
+
+  it('offers Cancel on an active run, behind a confirm', async () => {
+    const cancel = vi.spyOn(api, 'cancelRun').mockResolvedValue(run({ status: 'CANCELLED' }))
+    const done = vi.fn()
+    render(<RunsTable runs={[run({ status: 'RUNNING', completed_at: null })]} onCancelled={done} />)
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel run' }))
+    expect(cancel).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel this run' }))
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith('r1'))
+    await waitFor(() => expect(done).toHaveBeenCalled())
+  })
+
+  it('shows why a cancel was refused', async () => {
+    vi.spyOn(api, 'cancelRun').mockRejectedValue(new ApiError(409, 'The run has already finished'))
+    render(<RunsTable runs={[run({ status: 'RUNNING', completed_at: null })]} onCancelled={() => {}} />)
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel run' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel this run' }))
+    expect(await screen.findByText('The run has already finished')).toBeInTheDocument()
+  })
+
+  it('offers no Cancel on finished runs or without a handler', () => {
+    const { rerender } = render(<RunsTable runs={[run({ status: 'RUNNING' })]} />)
+    open()
+    expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
+    rerender(<RunsTable runs={[run({ status: 'SUCCEEDED' })]} onCancelled={() => {}} />)
+    fireEvent.click(screen.getByText('Succeeded'))
+    expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
   })
 })

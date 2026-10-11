@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -234,3 +235,66 @@ def test_trigger_losing_the_race_is_a_409_not_a_500(client, user, api_engine, mo
     mocker.patch.object(Session, "scalar", scalar_then_race)
     r = client.post(f"/pipelines/{pipeline_id}/runs")
     assert r.status_code == 409, r.text
+
+
+# --- cancellation (M-18) ---
+
+
+def _active_run(api_engine, user, status="QUEUED", claimed=False):
+    from dataroute.db.models.run_claim import RunClaim
+
+    pid = _seed_pipeline_only(api_engine, user.tenant_id)
+    with Session(api_engine) as s:
+        run = PipelineRun(
+            id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(pid), status=status,
+            queued_at=datetime.now(timezone.utc), worker_id="w1" if claimed else None,
+            claim_token=uuid.uuid4() if claimed else None,
+        )
+        s.add(run)
+        s.flush()
+        if claimed:
+            s.add(RunClaim(run_id=run.id, worker_id="w1"))
+        s.commit()
+        return run.id
+
+
+def test_cancel_requires_auth(client, user, api_engine):
+    run_id = _active_run(api_engine, user)
+    assert client.post(f"/runs/{run_id}/cancel").status_code == 401
+
+
+def test_cancel_a_running_run_revokes_its_claim(client, user, api_engine):
+    # CANCELLED was never written: a stuck or unwanted run could only be waited out.
+    from dataroute.db.models.run_claim import RunClaim
+
+    run_id = _active_run(api_engine, user, status="RUNNING", claimed=True)
+    _login(client, user)
+    r = client.post(f"/runs/{run_id}/cancel")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "CANCELLED"
+    assert body["completed_at"] is not None
+    assert user.email in body["error_message"]
+    with Session(api_engine) as s:
+        run = s.get(PipelineRun, run_id)
+        assert run.claim_token is None, "the worker's fenced writes must stop matching"
+        assert s.get(RunClaim, run_id) is None
+
+
+def test_cancel_a_finished_run_is_409(client, user, api_engine):
+    run_id = _active_run(api_engine, user, status="SUCCEEDED")
+    _login(client, user)
+    assert client.post(f"/runs/{run_id}/cancel").status_code == 409
+
+
+def test_cancel_another_tenants_run_is_404(client, user, api_engine):
+    from dataroute.db.models.tenant import Tenant
+
+    with Session(api_engine) as s:
+        other = Tenant(id=uuid.uuid4(), name="other")
+        s.add(other)
+        s.commit()
+        other_id = other.id
+    run_id = _active_run(api_engine, SimpleNamespace(tenant_id=other_id))
+    _login(client, user)
+    assert client.post(f"/runs/{run_id}/cancel").status_code == 404

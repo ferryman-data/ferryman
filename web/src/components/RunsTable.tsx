@@ -1,52 +1,89 @@
 import { useState } from 'react'
-import type { Run } from '../api/client'
-import { formatBetween, formatDuration, isRetryable, statusClass, statusLabel } from '../lib/runs'
+import { api, type Run } from '../api/client'
+import { formatBetween, formatDuration, isActive, isRetryable, statusClass, statusLabel } from '../lib/runs'
+import ConfirmDialog from './ConfirmDialog'
 
 interface Props {
   runs: Run[]
   pipelineName?: (id: string) => string
+  // Supplying it offers Cancel on active runs; called after a run is cancelled.
+  onCancelled?: () => void
 }
 
 function when(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : '—'
 }
 
-export default function RunsTable({ runs, pipelineName }: Props) {
+export default function RunsTable({ runs, pipelineName, onCancelled }: Props) {
   const [open, setOpen] = useState<string | null>(null)
+  const [cancelling, setCancelling] = useState<Run | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [cancelError, setCancelError] = useState<string | null>(null)
+
+  const confirmCancel = async (run: Run) => {
+    setBusy(true)
+    setCancelError(null)
+    try {
+      await api.cancelRun(run.id)
+      setCancelling(null)
+      onCancelled?.()
+    } catch (e) {
+      setCancelError(e instanceof Error ? e.message : 'Cancel failed')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
-    <table className="grid">
-      <thead>
-        <tr>
-          {pipelineName && <th>Pipeline</th>}
-          <th>Status</th>
-          <th>Started</th>
-          <th>Duration</th>
-          <th className="num">Extract</th>
-          <th className="num">Write</th>
-          <th className="num">Skip</th>
-        </tr>
-      </thead>
-      <tbody>
-        {runs.map((r) => (
-          <RunRows
-            key={r.id}
-            run={r}
-            pipelineName={pipelineName}
-            isOpen={open === r.id}
-            onToggle={() => setOpen(open === r.id ? null : r.id)}
-            when={when}
-          />
-        ))}
-        {runs.length === 0 && (
+    <>
+      <table className="grid">
+        <thead>
           <tr>
-            <td colSpan={pipelineName ? 7 : 6} className="muted">
-              No runs yet.
-            </td>
+            {pipelineName && <th>Pipeline</th>}
+            <th>Status</th>
+            <th>Started</th>
+            <th>Duration</th>
+            <th className="num">Extract</th>
+            <th className="num">Write</th>
+            <th className="num">Skip</th>
           </tr>
-        )}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {runs.map((r) => (
+            <RunRows
+              key={r.id}
+              run={r}
+              pipelineName={pipelineName}
+              isOpen={open === r.id}
+              onToggle={() => setOpen(open === r.id ? null : r.id)}
+              when={when}
+              onCancel={onCancelled && isActive(r.status) ? () => setCancelling(r) : undefined}
+            />
+          ))}
+          {runs.length === 0 && (
+            <tr>
+              <td colSpan={pipelineName ? 7 : 6} className="muted">
+                No runs yet.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+      {cancelling && (
+        <ConfirmDialog
+          title="Cancel run"
+          body="The run stops at its next step. A merge that has already started still completes."
+          confirmLabel="Cancel this run"
+          busy={busy}
+          error={cancelError}
+          onConfirm={() => void confirmCancel(cancelling)}
+          onCancel={() => {
+            setCancelling(null)
+            setCancelError(null)
+          }}
+        />
+      )}
+    </>
   )
 }
 
@@ -56,12 +93,14 @@ function RunRows({
   isOpen,
   onToggle,
   when,
+  onCancel,
 }: {
   run: Run
   pipelineName?: (id: string) => string
   isOpen: boolean
   onToggle: () => void
   when: (iso: string | null) => string
+  onCancel?: () => void
 }) {
   const cols = pipelineName ? 7 : 6
   return (
@@ -106,6 +145,13 @@ function RunRows({
               <div className="meta">
                 run {r.id} · worker {r.worker_id ?? '—'} · attempt {r.attempt}
               </div>
+              {onCancel && (
+                <div>
+                  <button type="button" className="danger" onClick={onCancel}>
+                    Cancel run
+                  </button>
+                </div>
+              )}
               {r.checkpoint_data != null && (
                 <div>
                   <div className="sect">Checkpoint</div>
