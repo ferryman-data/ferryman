@@ -9,7 +9,7 @@ from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.secret import Secret
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.errors import PipelineConfigError
-from dataroute.secrets import DbSecretResolver, resolve_config
+from dataroute.secrets import DbSecretResolver, resolve_config, secret_fields
 
 _MODELS = {"source": SourceConfig, "destination": DestinationConfig}
 
@@ -25,21 +25,29 @@ def _connector_for(role: str, connector: str):
         raise HTTPException(status_code=400, detail=f"Unknown {role} connector: {connector}")
 
 
-def _store_secrets(config: dict, config_schema: dict, tenant_id, fernet, session) -> dict:
+def _store_secrets(
+    config: dict, config_schema: dict, tenant_id, fernet, session, existing: dict | None = None
+) -> dict:
     # Replace x-secret plaintext values with kv:<secret-id-hex>; the ciphertext lives in
-    # the secrets table. Already-referenced (kv:) values pass through untouched.
-    secret_props = {
-        name for name, prop in config_schema.get("properties", {}).items()
-        if prop.get("x-secret")
-    }
+    # the secrets table. A kv: value is accepted only as this connection's own unchanged
+    # ref: a client-chosen ref would let anyone point a connection at a secret they
+    # cannot read.
     out = dict(config)
-    for name in secret_props:
+    for name in secret_fields(config_schema):
         val = out.get(name)
-        if isinstance(val, str) and val and not val.startswith("kv:"):
-            secret = Secret(tenant_id=tenant_id, name=name, ciphertext=fernet.encrypt(val.encode()))
-            session.add(secret)
-            session.flush()
-            out[name] = f"kv:{secret.id.hex}"
+        if not isinstance(val, str) or not val:
+            continue
+        if val.startswith("kv:"):
+            if existing is None or existing.get(name) != val:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{name}: a secret reference cannot be set directly; enter the value",
+                )
+            continue
+        secret = Secret(tenant_id=tenant_id, name=name, ciphertext=fernet.encrypt(val.encode()))
+        session.add(secret)
+        session.flush()
+        out[name] = f"kv:{secret.id.hex}"
     return out
 
 
@@ -101,7 +109,9 @@ def update_connection(session, fernet, tenant_id, conn_id, payload) -> dict:
         validate_connector_config(connector, payload.config)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    stored = _store_secrets(payload.config, connector.config_schema, tenant_id, fernet, session)
+    stored = _store_secrets(
+        payload.config, connector.config_schema, tenant_id, fernet, session, existing=row.config
+    )
     row.name = payload.name
     row.config = stored
     session.commit()
@@ -117,12 +127,15 @@ def delete_connection(session, tenant_id, conn_id) -> None:
 
 def test_connection(session, fernet, tenant_id, conn_id) -> dict:
     info = get_connection(session, tenant_id, conn_id)
-    resolved = resolve_config(info["config"], DbSecretResolver(session, fernet))
     registry = get_registry()
     connector = (
         registry.get_source(info["connector"])
         if info["role"] == "source"
         else registry.get_destination(info["connector"])
+    )
+    resolved = resolve_config(
+        info["config"], DbSecretResolver(session, fernet),
+        config_schema=connector.config_schema, tenant_id=tenant_id,
     )
     try:
         connector.connect(resolved)
@@ -132,11 +145,14 @@ def test_connection(session, fernet, tenant_id, conn_id) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
-def _connected_source(session, fernet, info):
+def _connected_source(session, fernet, tenant_id, info):
     if info["role"] != "source":
         raise HTTPException(status_code=400, detail="Only source connections support this")
-    resolved = resolve_config(info["config"], DbSecretResolver(session, fernet))
     src = get_registry().get_source(info["connector"])
+    resolved = resolve_config(
+        info["config"], DbSecretResolver(session, fernet),
+        config_schema=src.config_schema, tenant_id=tenant_id,
+    )
     src.connect(resolved)
     return src
 
@@ -145,7 +161,7 @@ def list_streams_for(session, fernet, tenant_id, conn_id) -> list[str]:
     info = get_connection(session, tenant_id, conn_id)
     src = None
     try:
-        src = _connected_source(session, fernet, info)
+        src = _connected_source(session, fernet, tenant_id, info)
         return src.list_streams()
     except HTTPException:
         raise
@@ -163,7 +179,7 @@ def get_stream_schema(session, fernet, tenant_id, conn_id, stream) -> dict:
     info = get_connection(session, tenant_id, conn_id)
     src = None
     try:
-        src = _connected_source(session, fernet, info)
+        src = _connected_source(session, fernet, tenant_id, info)
         schema = src.discover(stream)
     except HTTPException:
         raise

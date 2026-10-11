@@ -1,8 +1,14 @@
 import uuid
 
 from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from dataroute.api.app import create_app
+from dataroute.api.security import hash_password
+from dataroute.db.models.tenant import Tenant
+from dataroute.db.models.user import User
+from dataroute.enums import UserRole
 from dataroute.secrets import DbSecretResolver
 
 _PG = {
@@ -41,7 +47,7 @@ def test_created_secret_decrypts_via_db_resolver(client, user, api_engine, ferne
     body = client.post("/connections", json=_PG).json()
     kv_ref = body["config"]["password"][len("kv:"):]
     with Session(api_engine) as s:
-        assert DbSecretResolver(s, Fernet(fernet_key.encode())).resolve(kv_ref) == "s3cret"
+        assert DbSecretResolver(s, Fernet(fernet_key.encode())).resolve(kv_ref, user.tenant_id) == "s3cret"
 
 
 def test_list_and_get_connection(client, user):
@@ -115,7 +121,7 @@ def test_update_keeps_existing_secret_decryptable(client, user, api_engine, fern
     ).json()
     kv_ref = updated["config"]["password"][len("kv:"):]
     with Session(api_engine) as s:
-        assert DbSecretResolver(s, Fernet(fernet_key.encode())).resolve(kv_ref) == "s3cret"
+        assert DbSecretResolver(s, Fernet(fernet_key.encode())).resolve(kv_ref, user.tenant_id) == "s3cret"
 
 
 def test_update_replaces_secret_with_new_plaintext(client, user, api_engine, fernet_key):
@@ -133,7 +139,70 @@ def test_update_replaces_secret_with_new_plaintext(client, user, api_engine, fer
     assert "newpw" not in r.text
     with Session(api_engine) as s:
         resolver = DbSecretResolver(s, Fernet(fernet_key.encode()))
-        assert resolver.resolve(new_ref[len("kv:"):]) == "newpw"
+        assert resolver.resolve(new_ref[len("kv:"):], user.tenant_id) == "newpw"
+
+
+def _other_tenant_client(api_engine, fernet_key):
+    with Session(api_engine) as s:
+        t = Tenant(id=uuid.uuid4(), name="other")
+        s.add(t)
+        s.flush()
+        s.add(User(
+            id=uuid.uuid4(), tenant_id=t.id, email="other@x.com",
+            password_hash=hash_password("pw"), role=UserRole.ADMIN,
+        ))
+        s.commit()
+    c = TestClient(create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key))
+    c.post("/auth/login", json={"email": "other@x.com", "password": "pw"})
+    return c
+
+
+def _with_password(ref):
+    return {**_PG, "config": {**_PG["config"], "password": ref}}
+
+
+def test_create_rejects_another_tenants_secret_ref(client, user, api_engine, fernet_key):
+    other = _other_tenant_client(api_engine, fernet_key)
+    their_ref = other.post("/connections", json=_PG).json()["config"]["password"]
+    _login(client, user)
+    r = client.post("/connections", json=_with_password(their_ref))
+    assert r.status_code == 400
+    assert "secret reference" in r.text
+
+
+def test_create_rejects_any_secret_ref(client, user):
+    # A ref can only ever come from this connection's own stored value; on create there is none.
+    _login(client, user)
+    own_ref = client.post("/connections", json=_PG).json()["config"]["password"]
+    r = client.post("/connections", json={**_with_password(own_ref), "name": "copy"})
+    assert r.status_code == 400
+
+
+def test_update_rejects_a_ref_copied_from_another_connection(client, user):
+    _login(client, user)
+    admin_conn = client.post("/connections", json=_PG).json()
+    mine = client.post("/connections", json={**_PG, "name": "mine"}).json()
+    r = client.patch(
+        f"/connections/{mine['id']}",
+        json={"name": "mine", "config": {**mine["config"], "password": admin_conn["config"]["password"]}},
+    )
+    assert r.status_code == 400
+
+
+def test_secret_ref_in_a_non_secret_field_is_never_decrypted(client, user):
+    # host = the connection's own password ref: before the fix /test answered
+    # 'could not translate host name "s3cret"'.
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    patched = client.patch(
+        f"/connections/{created['id']}",
+        json={"name": _PG["name"], "config": {**created["config"], "host": created["config"]["password"]}},
+    )
+    assert patched.status_code == 200, patched.text
+    r = client.post(f"/connections/{created['id']}/test")
+    assert r.json()["ok"] is False
+    assert "s3cret" not in r.text
+    assert "s3cret" not in client.get(f"/connections/{created['id']}/streams").text
 
 
 def test_update_invalid_config_rejected(client, user):

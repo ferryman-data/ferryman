@@ -1,114 +1,181 @@
-import pytest
+import uuid
 
+import pytest
+from cryptography.fernet import Fernet
+
+from dataroute.db.models.secret import Secret
+from dataroute.db.models.tenant import Tenant
 from dataroute.errors import PipelineConfigError
-from dataroute.secrets import EnvSecretResolver, resolve_config
+from dataroute.secrets import (
+    ChainedSecretResolver,
+    DbSecretResolver,
+    EnvSecretResolver,
+    build_secret_resolver,
+    resolve_config,
+    secret_fields,
+)
+
+_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "host": {"type": "string"},
+        "port": {"type": "integer"},
+        "password": {"type": "string", "x-secret": True},
+        "token": {"type": "string", "x-secret": True},
+    },
+}
+_TENANT = uuid.uuid4()
+
+
+def _resolve(config, resolver=None, schema=_SCHEMA, tenant_id=_TENANT):
+    return resolve_config(
+        config, resolver or EnvSecretResolver(), config_schema=schema, tenant_id=tenant_id
+    )
+
+
+def test_secret_fields_are_the_x_secret_properties():
+    assert secret_fields(_SCHEMA) == {"password", "token"}
+
+
+def test_secret_fields_without_a_schema_is_empty():
+    assert secret_fields(None) == set()
+    assert secret_fields({}) == set()
 
 
 def test_resolves_kv_reference(monkeypatch):
     monkeypatch.setenv("DATAROUTE_SECRET_DB_PASSWORD", "s3cret")
-    out = resolve_config({"host": "localhost", "password": "kv:db-password"}, EnvSecretResolver())
+    out = _resolve({"host": "localhost", "password": "kv:db-password"})
     assert out == {"host": "localhost", "password": "s3cret"}
 
 
 def test_literals_and_non_strings_pass_through():
     cfg = {"host": "localhost", "port": 5432, "flag": True, "note": "kvnot"}
-    assert resolve_config(cfg, EnvSecretResolver()) == cfg
+    assert _resolve(cfg) == cfg
 
 
-def test_nested_resolution(monkeypatch):
-    monkeypatch.setenv("DATAROUTE_SECRET_TOKEN", "tok")
-    out = resolve_config(
-        {"auth": {"token": "kv:token"}, "hosts": ["a", "kv:token"]}, EnvSecretResolver()
-    )
-    assert out["auth"]["token"] == "tok"
-    assert out["hosts"] == ["a", "tok"]
+def test_kv_reference_in_a_non_secret_field_is_not_resolved(monkeypatch):
+    # Resolving a ref into e.g. `host` would echo the plaintext back through driver errors
+    # ("could not translate host name ..."), turning any config field into a decryption oracle.
+    monkeypatch.setenv("DATAROUTE_SECRET_DB_PASSWORD", "s3cret")
+    cfg = {"host": "kv:db-password", "nested": {"x": "kv:db-password"}}
+    assert _resolve(cfg) == cfg
+
+
+def test_nothing_is_resolved_without_a_schema(monkeypatch):
+    monkeypatch.setenv("DATAROUTE_SECRET_DB_PASSWORD", "s3cret")
+    cfg = {"password": "kv:db-password"}
+    assert _resolve(cfg, schema=None) == cfg
 
 
 def test_does_not_mutate_input(monkeypatch):
     monkeypatch.setenv("DATAROUTE_SECRET_X", "v")
-    cfg = {"a": "kv:x"}
-    resolve_config(cfg, EnvSecretResolver())
-    assert cfg == {"a": "kv:x"}
+    cfg = {"password": "kv:x"}
+    _resolve(cfg)
+    assert cfg == {"password": "kv:x"}
 
 
 def test_no_in_string_interpolation():
-    cfg = {"dsn": "host=kv:x"}
-    assert resolve_config(cfg, EnvSecretResolver()) == cfg
+    cfg = {"password": "host=kv:x"}
+    assert _resolve(cfg) == cfg
 
 
 def test_normalization_uppercases_and_replaces_non_alnum(monkeypatch):
     monkeypatch.setenv("DATAROUTE_SECRET_SF_SECRET", "z")
-    out = resolve_config({"p": "kv:sf.secret"}, EnvSecretResolver())
-    assert out["p"] == "z"
+    assert _resolve({"password": "kv:sf.secret"})["password"] == "z"
 
 
 def test_missing_secret_raises(monkeypatch):
     monkeypatch.delenv("DATAROUTE_SECRET_MISSING", raising=False)
     with pytest.raises(PipelineConfigError, match="DATAROUTE_SECRET_MISSING"):
-        resolve_config({"p": "kv:missing"}, EnvSecretResolver())
+        _resolve({"password": "kv:missing"})
+
+
+def test_env_resolver_refuses_the_secret_store_master_key(monkeypatch):
+    # kv:key maps to DATAROUTE_SECRET_KEY, which is Settings.secret_key — the Fernet key that
+    # decrypts every row in `secrets`. It must never be handed to a connector.
+    monkeypatch.setenv("DATAROUTE_SECRET_KEY", Fernet.generate_key().decode())
+    with pytest.raises(PipelineConfigError, match="reserved"):
+        _resolve({"password": "kv:key"})
 
 
 # --- DbSecretResolver (encrypted secrets table) ---
 
-import uuid  # noqa: E402
 
-from cryptography.fernet import Fernet  # noqa: E402
-
-from dataroute.db.models.secret import Secret  # noqa: E402
-from dataroute.secrets import DbSecretResolver  # noqa: E402
-
-
-def _store(session, tenant, fernet, plaintext):
-    secret = Secret(tenant_id=tenant.id, name="cred", ciphertext=fernet.encrypt(plaintext.encode()))
+def _store(session, tenant_id, fernet, plaintext):
+    secret = Secret(tenant_id=tenant_id, name="cred", ciphertext=fernet.encrypt(plaintext.encode()))
     session.add(secret)
     session.commit()
     return secret
 
 
+def _other_tenant(session):
+    other = Tenant(id=uuid.uuid4(), name="other")
+    session.add(other)
+    session.commit()
+    return other
+
+
 def test_db_resolver_resolves(session, tenant):
     f = Fernet(Fernet.generate_key())
-    secret = _store(session, tenant, f, "s3cret")
-    assert DbSecretResolver(session, f).resolve(secret.id.hex) == "s3cret"
+    secret = _store(session, tenant.id, f, "s3cret")
+    assert DbSecretResolver(session, f).resolve(secret.id.hex, tenant.id) == "s3cret"
 
 
 def test_db_resolver_via_resolve_config(session, tenant):
     f = Fernet(Fernet.generate_key())
-    secret = _store(session, tenant, f, "pw")
-    out = resolve_config({"host": "h", "password": f"kv:{secret.id.hex}"}, DbSecretResolver(session, f))
+    secret = _store(session, tenant.id, f, "pw")
+    out = _resolve(
+        {"host": "h", "password": f"kv:{secret.id.hex}"},
+        resolver=DbSecretResolver(session, f),
+        tenant_id=tenant.id,
+    )
     assert out == {"host": "h", "password": "pw"}
 
 
-def test_db_resolver_missing_secret_raises(session):
+def test_db_resolver_refuses_another_tenants_secret(session, tenant):
+    f = Fernet(Fernet.generate_key())
+    theirs = _store(session, _other_tenant(session).id, f, "their-secret")
+    with pytest.raises(PipelineConfigError, match="unresolved"):
+        DbSecretResolver(session, f).resolve(theirs.id.hex, tenant.id)
+
+
+def test_db_resolver_missing_secret_raises(session, tenant):
     f = Fernet(Fernet.generate_key())
     with pytest.raises(PipelineConfigError, match="unresolved"):
-        DbSecretResolver(session, f).resolve(uuid.uuid4().hex)
+        DbSecretResolver(session, f).resolve(uuid.uuid4().hex, tenant.id)
 
 
-def test_db_resolver_invalid_key_raises(session):
+def test_db_resolver_invalid_key_raises(session, tenant):
     f = Fernet(Fernet.generate_key())
     with pytest.raises(PipelineConfigError, match="valid secret id"):
-        DbSecretResolver(session, f).resolve("not-a-uuid")
+        DbSecretResolver(session, f).resolve("not-a-uuid", tenant.id)
 
 
 # --- ChainedSecretResolver + build_secret_resolver (worker wiring) ---
 
-from dataroute.secrets import ChainedSecretResolver, build_secret_resolver  # noqa: E402
-
 
 def test_chained_resolver_db_then_env(session, tenant, monkeypatch):
     f = Fernet(Fernet.generate_key())
-    secret = _store(session, tenant, f, "fromdb")
+    secret = _store(session, tenant.id, f, "fromdb")
     monkeypatch.setenv("DATAROUTE_SECRET_DB_PASSWORD", "fromenv")
     chained = ChainedSecretResolver(DbSecretResolver(session, f), EnvSecretResolver())
-    assert chained.resolve(secret.id.hex) == "fromdb"   # uuid ref -> db
-    assert chained.resolve("db-password") == "fromenv"  # name ref -> db fails -> env
+    assert chained.resolve(secret.id.hex, tenant.id) == "fromdb"   # uuid ref -> db
+    assert chained.resolve("db-password", tenant.id) == "fromenv"  # name ref -> db fails -> env
 
 
-def test_chained_resolver_unresolved_raises(session):
+def test_chained_resolver_does_not_leak_another_tenants_secret(session, tenant):
+    f = Fernet(Fernet.generate_key())
+    theirs = _store(session, _other_tenant(session).id, f, "their-secret")
+    chained = ChainedSecretResolver(DbSecretResolver(session, f), EnvSecretResolver())
+    with pytest.raises(PipelineConfigError):
+        chained.resolve(theirs.id.hex, tenant.id)
+
+
+def test_chained_resolver_unresolved_raises(session, tenant):
     f = Fernet(Fernet.generate_key())
     chained = ChainedSecretResolver(DbSecretResolver(session, f), EnvSecretResolver())
     with pytest.raises(PipelineConfigError):
-        chained.resolve("not-a-uuid-and-no-env")
+        chained.resolve("not-a-uuid-and-no-env", tenant.id)
 
 
 def test_build_secret_resolver(session):

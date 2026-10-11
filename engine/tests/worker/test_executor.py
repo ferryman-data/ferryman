@@ -466,6 +466,15 @@ def test_executor_fails_fast_on_unsupported_capability(session, tenant):
     assert claim is None
 
 
+_SECRET_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "host": {"type": "string"},
+        "password": {"type": "string", "x-secret": True},
+    },
+}
+
+
 def test_executor_resolves_secret_references(session, tenant, monkeypatch):
     monkeypatch.setenv("DATAROUTE_SECRET_DB_PASSWORD", "s3cret")
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
@@ -473,6 +482,7 @@ def test_executor_resolves_secret_references(session, tenant, monkeypatch):
     session.commit()
 
     fake_src = _make_fake_source()
+    fake_src.config_schema = _SECRET_SCHEMA
     fake_dst = _make_fake_dst(WriteResult(1, 0, 100))
     registry = MagicMock()
     registry.get_source.return_value = fake_src
@@ -491,6 +501,7 @@ def test_executor_missing_secret_is_config_error(session, tenant, monkeypatch):
     session.commit()
 
     fake_src = _make_fake_source()
+    fake_src.config_schema = _SECRET_SCHEMA
     fake_dst = _make_fake_dst(WriteResult(1, 0, 100))
     registry = MagicMock()
     registry.get_source.return_value = fake_src
@@ -503,6 +514,63 @@ def test_executor_missing_secret_is_config_error(session, tenant, monkeypatch):
     assert run.status == RunStatus.CONFIG_ERROR
     fake_src.connect.assert_not_called()
     assert session.scalar(sa.select(RunClaim).where(RunClaim.run_id == run.id)) is None
+
+
+def test_executor_does_not_resolve_refs_in_non_secret_fields(session, tenant, monkeypatch):
+    # A resolved ref in `host` would come back as plaintext in the connect error stored in
+    # run.error_message, which GET /runs returns to every member of the tenant.
+    monkeypatch.setenv("DATAROUTE_SECRET_DB_PASSWORD", "s3cret")
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    sc.config = {"host": "kv:db-password"}
+    session.commit()
+
+    fake_src = _make_fake_source()
+    fake_src.config_schema = _SECRET_SCHEMA
+    fake_dst = _make_fake_dst(WriteResult(1, 0, 100))
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    executor.execute(run.id)
+
+    fake_src.connect.assert_called_once_with({"host": "kv:db-password"})
+
+
+def test_executor_refuses_another_tenants_secret(session, tenant):
+    from cryptography.fernet import Fernet
+
+    from dataroute.db.models.secret import Secret
+    from dataroute.db.models.tenant import Tenant
+    from dataroute.secrets import DbSecretResolver
+
+    fernet = Fernet(Fernet.generate_key())
+    other = Tenant(id=uuid.uuid4(), name="other")
+    session.add(other)
+    session.flush()
+    theirs = Secret(tenant_id=other.id, name="password", ciphertext=fernet.encrypt(b"their-secret"))
+    session.add(theirs)
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    sc.config = {"host": "localhost", "password": f"kv:{theirs.id.hex}"}
+    session.commit()
+
+    fake_src = _make_fake_source()
+    fake_src.config_schema = _SECRET_SCHEMA
+    fake_dst = _make_fake_dst(WriteResult(1, 0, 100))
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    executor = RunExecutor(
+        session=session, registry=registry, worker_id="batch-worker-0", batch_size=100,
+        secret_resolver=DbSecretResolver(session, fernet),
+    )
+    executor.execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "their-secret" not in run.error_message
+    fake_src.connect.assert_not_called()
 
 
 def test_executor_fails_on_unknown_connector(session, tenant):
