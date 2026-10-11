@@ -74,6 +74,9 @@ services:
       context: ./engine
       dockerfile: Dockerfile.worker
     restart: unless-stopped
+    # SIGTERM hands an extracting run back to the queue at the next batch; a merge already
+    # under way can't be interrupted, so give it time to finish before SIGKILL.
+    stop_grace_period: 2m
     environment:
       <<: *engine-env
     depends_on:
