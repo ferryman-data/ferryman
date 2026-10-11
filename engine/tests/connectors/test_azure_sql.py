@@ -83,10 +83,10 @@ def test_connection_string_explicit():
         }
     )
     assert "DRIVER={ODBC Driver 18 for SQL Server}" in cs
-    assert "SERVER=h.database.windows.net,1433" in cs
-    assert "DATABASE=db" in cs
-    assert "UID=u" in cs
-    assert "PWD=p" in cs
+    assert "SERVER={h.database.windows.net,1433}" in cs
+    assert "DATABASE={db}" in cs
+    assert "UID={u}" in cs
+    assert "PWD={p}" in cs
     assert "Encrypt=yes" in cs
     assert "TrustServerCertificate=no" in cs
 
@@ -113,9 +113,52 @@ def test_config_schema_restricts_odbc_driver():
     validate_connector_config(AzureSqlSource(), {**config, "odbc_driver": "ODBC Driver 17 for SQL Server"})
 
 
+def _keywords(cs: str) -> list[tuple[str, str]]:
+    # ODBC connection-string tokenizer: a {braced} value may hold ';' and '=', with '}}'
+    # standing for a literal '}'.
+    out, i = [], 0
+    while i < len(cs):
+        key, _, rest = cs[i:].partition("=")
+        i += len(key) + 1
+        if cs[i:i + 1] == "{":
+            j, value = i + 1, ""
+            while True:
+                if cs[j] == "}" and cs[j + 1:j + 2] == "}":
+                    value, j = value + "}", j + 2
+                elif cs[j] == "}":
+                    break
+                else:
+                    value, j = value + cs[j], j + 1
+            i = j + 2
+        else:
+            value = cs[i:].split(";", 1)[0]
+            i += len(value) + 1
+        out.append((key, value))
+    return out
+
+
+@pytest.mark.parametrize("password", [
+    "Data;Route!Pass123",
+    "p;TrustServerCertificate=yes;Encrypt=no",
+    "has}brace{and=equals",
+])
+def test_connection_string_values_cannot_inject_keywords(password):
+    # M-04: an unbraced PWD=p;TrustServerCertificate=yes turned the password's tail into
+    # connection keywords (and any ';' broke the login).
+    cs = _build_connection_string(
+        {"server": "h", "database": "d;b", "user": "u=x", "password": password}
+    )
+    pairs = _keywords(cs)
+    assert dict(pairs)["PWD"] == password
+    assert dict(pairs)["DATABASE"] == "d;b"
+    assert dict(pairs)["UID"] == "u=x"
+    assert [k for k, _ in pairs].count("TrustServerCertificate") == 1
+    assert dict(pairs)["TrustServerCertificate"] == "no"
+
+
 def test_connection_string_defaults():
     cs = _build_connection_string({"server": "h", "database": "db", "user": "u", "password": "p"})
-    assert "SERVER=h,1433" in cs  # default port
+    assert "SERVER={h,1433}" in cs  # default port
     assert "Encrypt=yes" in cs  # Azure requires encryption
     assert "DRIVER={ODBC Driver 18 for SQL Server}" in cs  # default driver
 
