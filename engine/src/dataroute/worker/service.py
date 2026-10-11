@@ -66,7 +66,9 @@ class BatchWorker:
             result = self._session.execute(
                 sa.update(PipelineRun)
                 .where(PipelineRun.id == run_id, PipelineRun.status == RunStatus.QUEUED)
-                .values(status=RunStatus.CLAIMED, worker_id=self._worker_id)
+                .values(
+                    status=RunStatus.CLAIMED, worker_id=self._worker_id, claim_token=uuid.uuid4()
+                )
             )
             if result.rowcount != 1:
                 self._session.rollback()

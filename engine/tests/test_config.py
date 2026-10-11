@@ -32,3 +32,18 @@ def test_settings_stale_claim_threshold(monkeypatch):
     monkeypatch.setenv("DATAROUTE_DB_URL", "sqlite:///:memory:")
     s = Settings()
     assert s.stale_claim_threshold_seconds == 600
+
+
+def test_settings_worker_heartbeat_default_is_well_inside_the_stale_threshold(monkeypatch):
+    monkeypatch.delenv("DATAROUTE_WORKER_HEARTBEAT_SECONDS", raising=False)
+    monkeypatch.delenv("DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS", raising=False)
+    s = Settings()
+    assert s.worker_heartbeat_seconds * 3 <= s.stale_claim_threshold_seconds
+
+
+def test_settings_reject_a_heartbeat_slower_than_the_stale_threshold(monkeypatch):
+    # The sweeper would re-queue every live run between beats.
+    monkeypatch.setenv("DATAROUTE_WORKER_HEARTBEAT_SECONDS", "600")
+    monkeypatch.setenv("DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS", "600")
+    with pytest.raises(ValueError, match="heartbeat"):
+        Settings()

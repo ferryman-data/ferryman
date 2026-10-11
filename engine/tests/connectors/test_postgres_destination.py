@@ -919,3 +919,31 @@ def test_hard_delete_still_removes_rows(pg_config):
     finally:
         dest.close()
     assert [r[0] for r in _rows(pg_config, "SELECT id FROM users")] == [1]
+
+
+def test_second_run_cannot_touch_staging_held_by_a_live_run(pg_config):
+    # C-02: two runs of one pipeline share _dr_staging_<pipeline>. The second run's prepare
+    # used to DROP the first run's half-loaded staging table, and the first run then merged a
+    # partial set (HARD_DELETE deleted every row missing from it).
+    first = PostgresDestination()
+    first.connect(pg_config)
+    first.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    first.write_staging(STAGING, iter([_rec(1, "a"), _rec(2, "b")]))
+
+    second = PostgresDestination()
+    second.connect(pg_config)
+    with pytest.raises(RuntimeError, match="another run"):
+        second.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    assert _rows(pg_config, f"SELECT count(*) FROM {STAGING}") == [(2,)]
+
+    first.close()
+    second.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    second.close()
+
+
+def test_a_run_can_prepare_its_own_staging_again(pg_config):
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    dest.close()

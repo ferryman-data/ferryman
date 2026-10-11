@@ -23,6 +23,9 @@ class PipelineRun(Base):
         nullable=False,
     )
     worker_id: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
+    # Fresh per claim; every executor write is conditioned on it. worker_id can't fence: it
+    # defaults to the hostname, which two workers on one host share.
+    claim_token: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)
     attempt: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=1)
     scheduled_for: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True), nullable=True

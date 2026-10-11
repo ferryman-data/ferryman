@@ -20,10 +20,15 @@ from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.enums import ACTIVE_RUN_STATUSES, ReadStrategy, RunStatus, WriteMode
 from dataroute.records import Record
 from dataroute.secrets import EnvSecretResolver, SecretResolver, resolve_config
+from dataroute.worker.heartbeat import ClaimHeartbeat, owns_run
 
 
 def staging_table_name(pipeline_id: uuid.UUID | str) -> str:
     return f"_dr_staging_{str(pipeline_id).replace('-', '')}"
+
+
+class _ClaimLost(Exception):
+    pass
 
 
 def _serialize_cursor(value: object) -> object:
@@ -40,22 +45,36 @@ class RunExecutor:
         worker_id: str,
         batch_size: int = 1000,
         secret_resolver: SecretResolver | None = None,
+        heartbeat_interval_seconds: float | None = None,
     ) -> None:
         self._session = session
         self._registry = registry
         self._worker_id = worker_id
         self._batch_size = batch_size
         self._secret_resolver = secret_resolver or EnvSecretResolver()
+        self._heartbeat_interval = heartbeat_interval_seconds
 
     def execute(self, run_id: uuid.UUID) -> None:
         run = self._session.get(PipelineRun, run_id)
         if run is None:
-            self._delete_claim(run_id)
+            self._session.execute(sa.delete(RunClaim).where(RunClaim.run_id == run_id))
+            self._session.commit()
             return
 
+        # Every write below is conditioned on this token. If the stale-claim sweep re-queued
+        # the run and another worker claimed it, the writes stop matching and this execution
+        # stops without touching the new owner's status, checkpoint or claim.
+        token = run.claim_token
         pipeline = self._session.get(Pipeline, run.pipeline_id)
         source = None
         destination = None
+        claim_lost = False
+        heartbeat = None
+        if self._heartbeat_interval:
+            heartbeat = ClaimHeartbeat(
+                self._session.get_bind(), run_id, token, self._heartbeat_interval
+            )
+            heartbeat.start()
 
         try:
             if pipeline is None:
@@ -100,9 +119,9 @@ class RunExecutor:
             destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids())
             source.cleanup_stale_slots(self._get_cdc_pipeline_id_hexes())
 
-            run.status = RunStatus.RUNNING
-            run.started_at = datetime.now(timezone.utc)
-            self._session.commit()
+            self._set_run(
+                run_id, token, status=RunStatus.RUNNING, started_at=datetime.now(timezone.utc)
+            )
 
             records_extracted = 0
             batch: list[Record] = []
@@ -118,20 +137,19 @@ class RunExecutor:
                 records_extracted += 1
 
                 if len(batch) >= self._batch_size:
-                    self._heartbeat(run_id)
+                    if heartbeat is not None and heartbeat.lost:
+                        raise _ClaimLost(run_id)
                     destination.write_staging(staging_table, iter(batch))
                     batch = []
 
             if batch:
                 destination.write_staging(staging_table, iter(batch))
 
-            run.status = RunStatus.STAGED
-            run.staged_at = datetime.now(timezone.utc)
-            run.records_extracted = records_extracted
-            self._session.commit()
-
-            run.status = RunStatus.MERGING
-            self._session.commit()
+            self._set_run(
+                run_id, token, status=RunStatus.STAGED,
+                staged_at=datetime.now(timezone.utc), records_extracted=records_extracted,
+            )
+            self._set_run(run_id, token, status=RunStatus.MERGING)
 
             if pipeline.read_strategy == ReadStrategy.CDC:
                 result = destination.apply_changes(
@@ -149,43 +167,41 @@ class RunExecutor:
                     delete_strategy=pipeline.delete_strategy,
                 )
 
-            run.status = RunStatus.SUCCEEDED
-            run.completed_at = datetime.now(timezone.utc)
-            run.records_written = result.records_written
-            run.records_skipped = result.records_skipped
+            succeeded = {
+                "status": RunStatus.SUCCEEDED,
+                "completed_at": datetime.now(timezone.utc),
+                "records_written": result.records_written,
+                "records_skipped": result.records_skipped,
+            }
             if pipeline.read_strategy == ReadStrategy.CDC:
                 cp = source.checkpoint()
                 if cp is not None:
-                    run.checkpoint_data = cp
+                    succeeded["checkpoint_data"] = cp
             elif cursor_column is not None:
                 new_value = (
                     _serialize_cursor(max_cursor)
                     if max_cursor is not None
                     else prior_cursor_value
                 )
-                run.checkpoint_data = {
+                succeeded["checkpoint_data"] = {
                     "cursor_column": cursor_column,
                     "cursor_value": new_value,
                 }
-            self._session.commit()
+            self._set_run(run_id, token, **succeeded)
+
+        except _ClaimLost:
+            self._session.rollback()
+            claim_lost = True
 
         except PipelineConfigError:
-            message = traceback.format_exc()
-            self._session.rollback()
-            run.status = RunStatus.CONFIG_ERROR
-            run.error_message = message
-            run.completed_at = datetime.now(timezone.utc)
-            self._session.commit()
+            claim_lost = self._finish(run_id, token, RunStatus.CONFIG_ERROR, traceback.format_exc())
 
         except Exception:
-            message = traceback.format_exc()
-            self._session.rollback()
-            run.status = RunStatus.FAILED
-            run.error_message = message
-            run.completed_at = datetime.now(timezone.utc)
-            self._session.commit()
+            claim_lost = self._finish(run_id, token, RunStatus.FAILED, traceback.format_exc())
 
         finally:
+            if heartbeat is not None:
+                heartbeat.stop()
             if source is not None:
                 try:
                     source.close()
@@ -200,9 +216,35 @@ class RunExecutor:
                 self._session.rollback()
                 if pipeline is not None:
                     self._clear_active_run(pipeline, run)
-                self._delete_claim(run_id)
+                if not claim_lost:
+                    self._delete_claim(run_id, token)
             except Exception:
                 pass
+
+    def _set_run(self, run_id: uuid.UUID, token: uuid.UUID | None, **values) -> None:
+        result = self._session.execute(
+            sa.update(PipelineRun)
+            .where(PipelineRun.id == run_id, PipelineRun.claim_token == token)
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != 1:
+            self._session.rollback()
+            raise _ClaimLost(run_id)
+        self._session.commit()
+
+    def _finish(
+        self, run_id: uuid.UUID, token: uuid.UUID | None, status: RunStatus, message: str
+    ) -> bool:
+        self._session.rollback()
+        try:
+            self._set_run(
+                run_id, token, status=status, error_message=message,
+                completed_at=datetime.now(timezone.utc),
+            )
+        except _ClaimLost:
+            return True
+        return False
 
     def _build_extract_state(self, pipeline: Pipeline, run_id: uuid.UUID):
         if pipeline.read_strategy == ReadStrategy.CDC:
@@ -262,17 +304,11 @@ class RunExecutor:
         )
         self._session.commit()
 
-    def _heartbeat(self, run_id: uuid.UUID) -> None:
+    def _delete_claim(self, run_id: uuid.UUID, token: uuid.UUID | None) -> None:
         self._session.execute(
-            sa.update(RunClaim)
-            .where(RunClaim.run_id == run_id)
-            .values(claimed_at=datetime.now(timezone.utc))
-        )
-        self._session.commit()
-
-    def _delete_claim(self, run_id: uuid.UUID) -> None:
-        self._session.execute(
-            sa.delete(RunClaim).where(RunClaim.run_id == run_id)
+            sa.delete(RunClaim)
+            .where(RunClaim.run_id == run_id, owns_run(run_id, token))
+            .execution_options(synchronize_session=False)
         )
         self._session.commit()
 

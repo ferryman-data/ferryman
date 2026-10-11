@@ -1,3 +1,4 @@
+import hashlib
 import itertools
 import json
 import re
@@ -33,6 +34,11 @@ _BUILTIN_BASE = {
     "timestamp", "timestamp with time zone", "timestamp without time zone",
     "uuid", "json", "jsonb", "bytea", "inet", "cidr", "macaddr", "interval",
 }
+
+
+def _staging_lock_key(schema: str, staging_table: str) -> int:
+    digest = hashlib.blake2b(f"{schema}.{staging_table}".encode(), digest_size=8).digest()
+    return int.from_bytes(digest, "big", signed=True)
 
 
 def _base_type(type_str: str) -> str:
@@ -300,6 +306,20 @@ class PostgresDestination(BaseDestination):
         pk_idents = sql.SQL(", ").join(sql.Identifier(c) for c in primary_key_columns)
 
         with self._conn.cursor() as cur:
+            # Staging is per pipeline, not per run: a second run of the same pipeline would
+            # DROP this run's half-loaded table, and the merge would then treat the remaining
+            # partial set as the whole snapshot. The session-level lock lasts until close(),
+            # so it covers write_staging and the merge, and a dead worker's lock goes with its
+            # connection.
+            cur.execute(
+                "SELECT pg_try_advisory_lock(%s)",
+                (_staging_lock_key(self._schema, staging_table),),
+            )
+            if not cur.fetchone()[0]:
+                self._conn.rollback()
+                raise RuntimeError(
+                    f"{self._schema}.{staging_table} is held by another run of this pipeline"
+                )
             cur.execute(
                 sql.SQL("DROP TABLE IF EXISTS {}").format(self._staging_ident(staging_table))
             )

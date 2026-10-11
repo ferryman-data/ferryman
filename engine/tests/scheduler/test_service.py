@@ -267,3 +267,52 @@ def test_scheduler_sweeps_stale_claims(session, tenant):
     assert run.status == RunStatus.QUEUED
     claim = session.get(RunClaim, run.id)
     assert claim is None
+
+
+def _stale_claimed_run(session, tenant, status=RunStatus.RUNNING, name="stale"):
+    pipeline = _make_pipeline(session, tenant, name=name)
+    run = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=status,
+        queued_at=datetime.now(timezone.utc), worker_id="dead-worker", claim_token=uuid.uuid4(),
+    )
+    session.add(run)
+    session.flush()
+    session.add(RunClaim(
+        run_id=run.id, worker_id="dead-worker",
+        claimed_at=datetime.now(timezone.utc) - timedelta(seconds=700),
+    ))
+    session.commit()
+    return run
+
+
+def test_sweep_revokes_the_claim_token(session, tenant):
+    run = _stale_claimed_run(session, tenant)
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
+    session.refresh(run)
+    assert run.status == RunStatus.QUEUED
+    assert run.claim_token is None, "the old owner's fenced writes must stop matching"
+
+
+def test_sweep_does_not_requeue_a_run_that_finished_meanwhile(session, tenant, monkeypatch):
+    # The sweep reads the run, then writes. A worker committing SUCCEEDED in between must win.
+    run = _stale_claimed_run(session, tenant, name="finished")
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    real_get = session.get
+
+    def get_then_finish(model, ident, *a, **kw):
+        obj = real_get(model, ident, *a, **kw)
+        if model is PipelineRun and ident == run.id:
+            # The worker's commit lands after the sweep loaded the row; the loaded object
+            # still says RUNNING.
+            session.execute(
+                sa.update(PipelineRun).where(PipelineRun.id == run.id)
+                .values(status=RunStatus.SUCCEEDED)
+                .execution_options(synchronize_session=False)
+            )
+        return obj
+
+    monkeypatch.setattr(session, "get", get_then_finish)
+    svc._sweep_stale_claims()
+    monkeypatch.undo()
+    session.expire_all()
+    assert session.get(PipelineRun, run.id).status == RunStatus.SUCCEEDED

@@ -78,6 +78,27 @@ def test_worker_claims_queued_run(session, tenant):
     assert run.worker_id == "batch-worker-0"
 
 
+def test_each_claim_gets_a_fresh_token(session, tenant):
+    # The token, not worker_id (a hostname by default), is what fences a run's writes to the
+    # worker that currently owns it.
+    pipeline, run = _seed_queued_run(session, tenant)
+    worker = BatchWorker(session, MagicMock(), "batch-worker-0", 0, ShutdownFlag())
+    worker.run_once()
+    session.refresh(run)
+    first = run.claim_token
+    assert first is not None
+
+    session.execute(sa.delete(RunClaim))
+    session.execute(
+        sa.update(PipelineRun).where(PipelineRun.id == run.id)
+        .values(status=RunStatus.QUEUED, claim_token=None)
+    )
+    session.commit()
+    worker.run_once()
+    session.refresh(run)
+    assert run.claim_token is not None and run.claim_token != first
+
+
 def test_worker_run_loop_processes_one_iteration(session, tenant):
     pipeline, run = _seed_queued_run(session, tenant)
     executor = MagicMock()

@@ -19,6 +19,7 @@ def _make_run(session, pipeline, status=RunStatus.RUNNING):
         status=status,
         queued_at=datetime.now(timezone.utc),
         worker_id="batch-worker-0",
+        claim_token=uuid.uuid4(),
     )
     session.add(r)
     session.flush()
@@ -54,6 +55,7 @@ def test_startup_cleanup_resets_own_runs_to_queued(session, tenant, source_confi
 
     assert r.status == RunStatus.QUEUED
     assert r.worker_id is None
+    assert r.claim_token is None
 
 
 def test_startup_cleanup_clears_active_run_id(session, tenant, source_config, dest_config):
