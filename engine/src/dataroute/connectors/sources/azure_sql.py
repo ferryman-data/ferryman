@@ -105,6 +105,19 @@ def _datetimeoffset(raw: bytes) -> datetime:
     return datetime(year, month, day, hour, minute, second, nanos // 1000, tz)
 
 
+_NAIVE_DATETIME_TYPES = frozenset({"datetime", "datetime2", "smalldatetime"})
+
+
+def _cursor_param(value, sqlserver_type: str | None):
+    # The watermark is stored as an isoformat string. Bound back as a string, SQL Server's
+    # datetime rejects its six fractional digits, so naive datetime cursors go back to a
+    # datetime. Not datetimeoffset: pyodbc drops tzinfo when binding, and SQL Server parses
+    # the isoformat string (offset included) correctly; date and time strings parse too.
+    if isinstance(value, str) and sqlserver_type in _NAIVE_DATETIME_TYPES:
+        return datetime.fromisoformat(value)
+    return value
+
+
 def _select_list(columns) -> str:
     # pyodbc can't read sql_variant either (-150); its widest value fits nvarchar(4000).
     return ", ".join(
@@ -226,10 +239,6 @@ class AzureSqlSource(BaseSource):
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
         schema_name, table = self._locate(stream)
         cursor_column = None
-        params: list = []
-        if state and state.get("cursor_value") is not None:
-            cursor_column = state["cursor_column"]
-            params.append(state["cursor_value"])
         cur = self._conn.cursor()
         cur.execute(
             "SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS "
@@ -239,6 +248,10 @@ class AzureSqlSource(BaseSource):
         )
         columns = [tuple(row) for row in cur.fetchall()]
         cur.close()
+        params: list = []
+        if state and state.get("cursor_value") is not None:
+            cursor_column = state["cursor_column"]
+            params.append(_cursor_param(state["cursor_value"], dict(columns).get(cursor_column)))
         query = _build_extract_query(
             schema_name, table, cursor_column, bool(state and state.get("inclusive")),
             columns=columns if any(dtype == "sql_variant" for _, dtype in columns) else None,

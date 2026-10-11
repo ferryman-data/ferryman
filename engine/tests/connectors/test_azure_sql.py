@@ -357,6 +357,36 @@ def test_extracts_datetimeoffset_and_sql_variant(mssql_config):
     assert rows[1]["v"] == "text"
 
 
+@pytest.mark.parametrize("column_type, values, watermark", [
+    ("datetime", ("'2024-01-02T03:04:05.123'", "'2024-01-03T00:00:00'"), "2024-01-02T03:04:05.123000"),
+    ("datetime2(7)", ("'2024-01-02T03:04:05.1234567'", "'2024-01-03T00:00:00'"),
+     "2024-01-02T03:04:05.123456"),
+    ("date", ("'2024-01-02'", "'2024-01-03'"), "2024-01-02"),
+    ("datetimeoffset", ("'2024-01-02T03:04:05.123+02:00'", "'2024-01-03T00:00:00+02:00'"),
+     "2024-01-02T03:04:05.123000+02:00"),
+])
+def test_incremental_watermark_round_trips_for_temporal_cursors(
+    mssql_config, column_type, values, watermark
+):
+    # M-11: the stored watermark (isoformat, 6 fractional digits) was bound back as a string;
+    # datetime rejects that ("Conversion failed when converting date and/or time from
+    # character string"), so every run after the first failed.
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.wm_t",
+        f"CREATE TABLE dbo.wm_t (id int NOT NULL PRIMARY KEY, c {column_type})",
+        f"INSERT INTO dbo.wm_t VALUES (1, {values[0]}), (2, {values[1]})",
+    )
+    src = AzureSqlSource()
+    src.connect(mssql_config)
+    try:
+        state = {"cursor_column": "c", "cursor_value": watermark, "inclusive": True}
+        rows = list(src.extract("wm_t", state))
+    finally:
+        src.close()
+    assert sorted(r.data["id"] for r in rows) == [1, 2]
+
+
 def test_list_streams(mssql_config):
     _mssql_exec(
         mssql_config,
