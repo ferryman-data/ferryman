@@ -3,6 +3,7 @@ import select
 import time
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Iterator
 
 import psycopg2
@@ -29,11 +30,25 @@ _MARKER_PREFIX = "dataroute"
 _OP_MAP = {"I": Operation.INSERT, "U": Operation.UPDATE, "D": Operation.DELETE}
 
 
+_INTEGER_TYPES = frozenset({"smallint", "integer", "bigint", "oid"})
+_DECIMAL_TYPES = frozenset({"real", "double precision", "numeric"})
+
+
 def _change_value(column: dict):
-    # wal2json renders json/jsonb as a JSON string holding the document's text.
     value = column["value"]
-    if column.get("type") in ("json", "jsonb") and isinstance(value, str):
+    if not isinstance(value, str):
+        return value
+    kind = column.get("type", "").split("(", 1)[0]
+    # wal2json renders json/jsonb as a JSON string holding the document's text.
+    if kind in ("json", "jsonb"):
         return JsonText(value)
+    # Numerics are requested as strings (numeric-data-types-as-string): as bare JSON numbers
+    # json.loads made them floats, losing digits, and NaN/Infinity had no JSON form at all
+    # and arrived as null.
+    if kind in _INTEGER_TYPES:
+        return int(value)
+    if kind in _DECIMAL_TYPES:
+        return Decimal(value)
     return value
 
 
@@ -231,7 +246,11 @@ class PostgresSource(BaseSource):
             # not every table's WAL. _parse_change still filters as a correctness backstop.
             rcur.start_replication(
                 slot_name=slot, decode=True, start_lsn=prior_lsn or 0,
-                options={"format-version": "2", "add-tables": f"{schema_name}.{table}"},
+                options={
+                    "format-version": "2",
+                    "add-tables": f"{schema_name}.{table}",
+                    "numeric-data-types-as-string": "true",
+                },
             )
             # Confirm everything through the last applied LSN AFTER the stream is
             # started, so the slot's confirmed_flush advances and WAL ≤ prior_lsn is
