@@ -206,3 +206,31 @@ def test_trigger_run_still_allowed_while_paused(client, user, api_engine):
     pid = _seed_pipeline_only(api_engine, user.tenant_id, status=PipelineStatus.PAUSED)
     _login(client, user)
     assert client.post(f"/pipelines/{pid}/runs").status_code == 201
+
+
+
+def test_trigger_losing_the_race_is_a_409_not_a_500(client, user, api_engine, mocker):
+    # The scheduler can insert its run between this request's "no active run" check and
+    # its insert; the one-active-run index then rejects ours.
+    from sqlalchemy.orm import Session
+
+    _login(client, user)
+    pipeline_id = _seed_pipeline_only(api_engine, user.tenant_id)
+    original = Session.scalar
+    raced = {"done": False}
+
+    def scalar_then_race(self, stmt, *a, **kw):
+        result = original(self, stmt, *a, **kw)
+        if not raced["done"] and "pipeline_runs" in str(stmt):
+            raced["done"] = True
+            with Session(api_engine) as other:
+                other.add(PipelineRun(
+                    id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(pipeline_id),
+                    status=RunStatus.QUEUED, queued_at=datetime.now(timezone.utc),
+                ))
+                other.commit()
+        return result
+
+    mocker.patch.object(Session, "scalar", scalar_then_race)
+    r = client.post(f"/pipelines/{pipeline_id}/runs")
+    assert r.status_code == 409, r.text

@@ -54,3 +54,69 @@ def test_migrations_apply_to_real_postgres(pg_config, monkeypatch):
         cur.execute("SELECT count(*) FROM tenants WHERE name = 'default'")
         assert cur.fetchone()[0] == 1
     conn.close()
+
+
+def _alembic(pg_config, monkeypatch):
+    url = (
+        f"postgresql+psycopg2://{pg_config['user']}:{pg_config['password']}"
+        f"@{pg_config['host']}:{pg_config['port']}/{pg_config['dbname']}"
+    )
+    monkeypatch.setenv("DATAROUTE_DB_URL", url)
+    engine_dir = Path(__file__).resolve().parents[1].parent
+    cfg = Config(str(engine_dir / "alembic.ini"))
+    cfg.set_main_option("script_location", str(engine_dir / "alembic"))
+    return cfg
+
+
+def test_0008_keeps_one_active_run_per_pipeline(pg_config, monkeypatch):
+    # The one-active-run index can't be created over existing duplicates. Surplus QUEUED
+    # runs are cancelled: a started run wins, otherwise the earliest queued.
+    cfg = _alembic(pg_config, monkeypatch)
+    command.upgrade(cfg, "0007")
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM tenants WHERE name = 'default'")
+        (tenant,) = cur.fetchone()
+        cur.execute("INSERT INTO source_configs (id, tenant_id, name, connector, config) "
+                    "VALUES (gen_random_uuid(), %s, 's', 'postgres', '{}') RETURNING id", (tenant,))
+        (sc,) = cur.fetchone()
+        cur.execute("INSERT INTO destination_configs (id, tenant_id, name, connector, config) "
+                    "VALUES (gen_random_uuid(), %s, 'd', 'postgres', '{}') RETURNING id", (tenant,))
+        (dc,) = cur.fetchone()
+        pipelines = []
+        for name in ("a", "b"):
+            cur.execute(
+                "INSERT INTO pipelines (id, tenant_id, name, source_config_id, destination_config_id, "
+                "stream, read_strategy, primary_key_columns, write_mode, delete_strategy, "
+                "schedule_type, status) VALUES (gen_random_uuid(), %s, %s, %s, %s, 't', "
+                "'FULL_LOAD', '[\"id\"]', 'MERGE', 'IGNORE', 'MANUAL', 'ACTIVE') RETURNING id",
+                (tenant, name, sc, dc),
+            )
+            pipelines.append(cur.fetchone()[0])
+        a, b = pipelines
+        runs = {
+            "a_first": (a, "QUEUED", "2026-01-01"), "a_second": (a, "QUEUED", "2026-01-02"),
+            "a_done": (a, "SUCCEEDED", "2025-12-31"),
+            "b_running": (b, "RUNNING", "2026-01-02"), "b_queued": (b, "QUEUED", "2026-01-01"),
+        }
+        ids = {}
+        for key, (pid, status, queued) in runs.items():
+            cur.execute(
+                "INSERT INTO pipeline_runs (id, tenant_id, pipeline_id, status, queued_at) "
+                "VALUES (gen_random_uuid(), %s, %s, %s, %s) RETURNING id",
+                (tenant, pid, status, queued),
+            )
+            ids[key] = cur.fetchone()[0]
+
+    command.upgrade(cfg, "head")
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, status FROM pipeline_runs")
+        status = {str(i): s for i, s in cur.fetchall()}
+    conn.close()
+    assert status[str(ids["a_first"])] == "QUEUED"
+    assert status[str(ids["a_second"])] == "CANCELLED"
+    assert status[str(ids["a_done"])] == "SUCCEEDED"
+    assert status[str(ids["b_running"])] == "RUNNING"
+    assert status[str(ids["b_queued"])] == "CANCELLED"
