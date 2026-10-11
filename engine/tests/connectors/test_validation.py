@@ -142,7 +142,9 @@ def test_postgres_destination_declares_delete_strategies():
 from dataroute.connectors.base import SourceSchema  # noqa: E402
 from dataroute.connectors.validation import validate_source_primary_key  # noqa: E402
 
-_SRC_SCHEMA = SourceSchema(stream="public.users", columns={"id": "integer", "region": "text"})
+_SRC_SCHEMA = SourceSchema(
+    stream="public.users", columns={"id": "integer", "region": "text"}, not_null={"id", "region"}
+)
 
 
 def _src_pk(unique):
@@ -167,6 +169,21 @@ def test_source_pk_not_unique_raises():
 
 def test_source_pk_unique_passes():
     validate_source_primary_key(_pk_pipeline(["id"]), _src_pk(True), _SRC_SCHEMA)
+
+
+def test_source_pk_on_nullable_columns_raises():
+    # H-09: a unique index over a nullable column allows any number of NULLs, so it proves
+    # nothing, and the final table's primary key can't hold NULL: every run FAILED and was
+    # retried instead of stopping as a config error.
+    schema = SourceSchema(stream="public.users", columns={"id": "integer"}, not_null=set())
+    with pytest.raises(PipelineConfigError, match="NOT NULL"):
+        validate_source_primary_key(_pk_pipeline(["id"]), _src_pk(True), schema)
+
+
+def test_source_pk_nullability_unchecked_when_uniqueness_is_unknown():
+    # Views report every column nullable; they're trusted like their uniqueness.
+    schema = SourceSchema(stream="public.users", columns={"id": "integer"}, not_null=set())
+    validate_source_primary_key(_pk_pipeline(["id"]), _src_pk(None), schema)
 
 
 def test_source_pk_unknown_uniqueness_passes():

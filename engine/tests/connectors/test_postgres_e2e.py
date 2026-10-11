@@ -773,3 +773,25 @@ def test_incremental_date_and_numeric_cursors_end_to_end(pg_config, session, ten
         assert second.records_extracted == 2, "watermark must round-trip: re-read row 2 and new row 3"
         assert _ids(pg_config, "dst", stream) == _ids(pg_config, "src", stream)
     src.close()
+
+
+def test_untrustworthy_unique_keys_are_config_errors_end_to_end(pg_config, session, tenant):
+    # H-09 through the executor: both used to pass validation; one silently collapsed
+    # distinct rows, the other FAILED and retried forever on NotNullViolation.
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.dup (id int, name text)")
+        cur.execute("INSERT INTO src.dup VALUES (1, 'first'), (1, 'second')")
+        try:
+            cur.execute("CREATE UNIQUE INDEX CONCURRENTLY dup_id ON src.dup (id)")
+        except psycopg2.errors.UniqueViolation:
+            pass  # leaves an INVALID index behind
+        cur.execute("CREATE TABLE src.nul (id int UNIQUE, name text)")
+        cur.execute("INSERT INTO src.nul VALUES (NULL, 'a'), (NULL, 'b'), (1, 'c')")
+    src.close()
+    for stream, expected in (("dup", "no unique key"), ("nul", "allow NULL")):
+        run = _pipeline(session, tenant, pg_config, ReadStrategy.FULL_LOAD, f"pk-{stream}",
+                        stream=stream)
+        assert expected in run(expect=RunStatus.CONFIG_ERROR).error_message

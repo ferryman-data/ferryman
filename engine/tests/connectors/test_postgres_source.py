@@ -152,6 +152,21 @@ def test_has_unique_key_ignores_expression_unique_index(pg_config):
     assert _has_uk(pg_config, "t", ["name"]) is False
 
 
+def test_has_unique_key_ignores_an_invalid_unique_index(pg_config):
+    # H-09: a failed CREATE UNIQUE INDEX CONCURRENTLY leaves an INVALID index over duplicate
+    # rows; trusting it let DISTINCT ON silently collapse distinct rows.
+    _exec(pg_config, "CREATE TABLE dup (a int, v text); INSERT INTO dup VALUES (1, 'x'), (1, 'y')")
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        with pytest.raises(psycopg2.errors.UniqueViolation):
+            cur.execute("CREATE UNIQUE INDEX CONCURRENTLY dup_a ON dup (a)")
+        cur.execute("SELECT indisvalid FROM pg_index WHERE indexrelid = 'dup_a'::regclass")
+        assert cur.fetchone() == (False,)
+    conn.close()
+    assert _has_uk(pg_config, "dup", ["a"]) is False
+
+
 def test_has_unique_key_view_returns_none(pg_config):
     _exec(pg_config, "CREATE TABLE base (id int PRIMARY KEY, v int)")
     _exec(pg_config, "CREATE VIEW v_users AS SELECT id, v FROM base")
