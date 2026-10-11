@@ -1,6 +1,8 @@
 import uuid
 
-from pydantic import BaseModel, model_validator
+from typing import Annotated
+
+from pydantic import BaseModel, Field, model_validator
 
 
 class LoginRequest(BaseModel):
@@ -8,15 +10,22 @@ class LoginRequest(BaseModel):
     password: str
 
 
+# A shape check, not full validation (that needs email-validator): it stops empty and
+# obviously unusable addresses. Logins are by email alone, so a user can't be created
+# without one that works.
+Email = Annotated[str, Field(min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+$")]
+NewPassword = Annotated[str, Field(min_length=8, max_length=1024)]
+
+
 class UserCreate(BaseModel):
-    email: str
-    password: str
+    email: Email
+    password: NewPassword
     role: str = "MEMBER"
 
 
 class UserUpdate(BaseModel):
     role: str | None = None
-    password: str | None = None
+    password: NewPassword | None = None
 
 
 class UserOut(BaseModel):

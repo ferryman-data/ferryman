@@ -1,5 +1,6 @@
 import uuid
 
+import pytest
 from sqlalchemy.orm import Session
 
 from dataroute.db.models.tenant import Tenant
@@ -21,7 +22,7 @@ def test_members_are_forbidden_from_every_admin_route(client, member, user):
     _login(client, member)
     assert client.get("/users").status_code == 403
     assert client.post(
-        "/users", json={"email": "x@y.com", "password": "pw", "role": "MEMBER"}
+        "/users", json={"email": "x@y.com", "password": "password-1", "role": "MEMBER"}
     ).status_code == 403
     assert client.patch(f"/users/{user.id}", json={"role": "MEMBER"}).status_code == 403
     assert client.delete(f"/users/{user.id}").status_code == 403
@@ -51,33 +52,33 @@ def test_admin_lists_only_their_own_tenant(client, user, member, api_engine):
 def test_create_user_can_then_log_in(client, user):
     _login(client, user)
     created = client.post(
-        "/users", json={"email": "new@b.com", "password": "s3cret", "role": "MEMBER"}
+        "/users", json={"email": "new@b.com", "password": "s3cret-pass", "role": "MEMBER"}
     )
     assert created.status_code == 201
     assert created.json()["role"] == "MEMBER"
 
     client.post("/auth/logout")
     assert client.post(
-        "/auth/login", json={"email": "new@b.com", "password": "s3cret"}
+        "/auth/login", json={"email": "new@b.com", "password": "s3cret-pass"}
     ).status_code == 200
 
 
 def test_create_duplicate_email_conflicts(client, user):
     _login(client, user)
     assert client.post(
-        "/users", json={"email": "a@b.com", "password": "pw", "role": "MEMBER"}
+        "/users", json={"email": "a@b.com", "password": "password-1", "role": "MEMBER"}
     ).status_code == 409
 
 
 def test_patch_changes_role_and_password(client, user, member):
     _login(client, user)
-    res = client.patch(f"/users/{member.id}", json={"role": "ADMIN", "password": "newpw"})
+    res = client.patch(f"/users/{member.id}", json={"role": "ADMIN", "password": "new-password"})
     assert res.status_code == 200
     assert res.json()["role"] == "ADMIN"
 
     client.post("/auth/logout")
     assert client.post(
-        "/auth/login", json={"email": member.email, "password": "newpw"}
+        "/auth/login", json={"email": member.email, "password": "new-password"}
     ).status_code == 200
 
 
@@ -133,3 +134,22 @@ def test_patch_and_delete_are_tenant_scoped(client, user, api_engine):
     _login(client, user)
     assert client.patch(f"/users/{outsider_id}", json={"role": "ADMIN"}).status_code == 404
     assert client.delete(f"/users/{outsider_id}").status_code == 404
+
+
+@pytest.mark.parametrize("body", [
+    {"email": "", "password": "password-1"},
+    {"email": "not-an-email", "password": "password-1"},
+    {"email": "ok@b.com", "password": ""},
+    {"email": "ok@b.com", "password": "short"},
+])
+def test_create_user_rejects_an_unusable_email_or_password(client, user, body):
+    # L-10: an empty email and password were accepted (201).
+    _login(client, user)
+    assert client.post("/users", json={**body, "role": "MEMBER"}).status_code == 422
+
+
+@pytest.mark.parametrize("password", ["", "short"])
+def test_password_reset_rejects_an_unusable_password(client, user, member, password):
+    # L-10: "" was silently ignored with a 200, so the admin believed it was reset.
+    _login(client, user)
+    assert client.patch(f"/users/{member.id}", json={"password": password}).status_code == 422

@@ -346,6 +346,7 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
   429 + `Retry-After`; a success resets the key. Keyed on both so nobody can lock a victim out from elsewhere.
   It is **in-process**: each API replica has its own budget, a restart clears it, and behind a reverse proxy the
   client address is the proxy's unless uvicorn trusts it (`--forwarded-allow-ips`).
+- **User input** (review L-10): `UserCreate`/`UserUpdate` require an email of shape `local@domain` (a pattern, not full validation — that needs `email-validator`) and a password of at least 8 characters (`schemas.NewPassword`, mirrored by `AdminUsers.tsx`'s `MIN_PASSWORD`); `""` was accepted on create and silently ignored on reset. **Known limit:** emails are unique across tenants because login is by email alone, so a 409 on `POST /users` tells an admin that address exists in *some* tenant. No message wording hides that; fixing it needs tenant-scoped logins.
 - **Deps:** `fastapi`, `uvicorn[standard]`, `argon2-cffi`, `itsdangerous` are the **`[api]`
   optional extra** (prod / API image) **and** the dev group (so `uv run pytest` has them);
   `httpx` (dev) for `TestClient`.

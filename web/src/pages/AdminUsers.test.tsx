@@ -51,11 +51,11 @@ describe('AdminUsers actions', () => {
 
     fireEvent.click(screen.getByText('+ New user'))
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@x.dev' } })
-    fireEvent.change(screen.getByLabelText('Initial password'), { target: { value: 'pw' } })
+    fireEvent.change(screen.getByLabelText('Initial password'), { target: { value: 'password-1' } })
     fireEvent.click(screen.getByText('Create user'))
 
     await waitFor(() =>
-      expect(create).toHaveBeenCalledWith({ email: 'new@x.dev', password: 'pw', role: 'MEMBER' }),
+      expect(create).toHaveBeenCalledWith({ email: 'new@x.dev', password: 'password-1', role: 'MEMBER' }),
     )
   })
 
@@ -63,6 +63,15 @@ describe('AdminUsers actions', () => {
     renderPage([me])
     await waitFor(() => expect(screen.getByText('+ New user')).toBeInTheDocument())
     fireEvent.click(screen.getByText('+ New user'))
+    expect(screen.getByText('Create user')).toBeDisabled()
+  })
+
+  it('will not submit a password the API would reject as too short', async () => {
+    renderPage([me])
+    await waitFor(() => expect(screen.getByText('+ New user')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('+ New user'))
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@x.dev' } })
+    fireEvent.change(screen.getByLabelText('Initial password'), { target: { value: 'short' } })
     expect(screen.getByText('Create user')).toBeDisabled()
   })
 
