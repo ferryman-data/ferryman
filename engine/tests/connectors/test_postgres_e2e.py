@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime, timezone
 
 import psycopg2
+import pytest
 import sqlalchemy as sa
 
 from dataroute.connectors.destinations.postgres import PostgresDestination
@@ -907,3 +908,76 @@ def test_an_infinite_cursor_value_never_becomes_the_watermark(pg_config, session
     first = run()
     assert first.checkpoint_data["cursor_value"] == "2026-01-01T00:00:00+00:00"
     assert _ids(pg_config, "dst") == [(1, "a"), (2, "b")]
+
+
+@pytest.mark.parametrize("write_mode, re_read", [(WriteMode.MERGE, 2), (WriteMode.APPEND, 1)])
+@pytest.mark.parametrize("column_type, values, watermarks", [
+    ("date", ("'2026-01-01'", "'2026-01-02'", "'2026-01-03'"), ("2026-01-02", "2026-01-03")),
+    ("timestamp", ("'2026-01-01 00:00'", "'2026-01-02 00:00:00.5'", "'2026-01-03 00:00'"),
+     ("2026-01-02T00:00:00.500000", "2026-01-03T00:00:00")),
+    ("numeric(10,2)", ("1.50", "2.25", "3.00"), ("2.25", "3.00")),
+    ("bigint", ("10", "20", "30"), (20, 30)),
+    ("text", ("'a'", "'b'", "'c'"), ("b", "c")),
+    ("uuid", tuple(f"'00000000-0000-0000-0000-00000000000{i}'" for i in (1, 2, 3)),
+     ("00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003")),
+])
+def test_incremental_watermark_round_trips_end_to_end(
+    pg_config, session, tenant, column_type, values, watermarks, write_mode, re_read
+):
+    # L-22: executor tests used mocks, so no test stored a real cursor type and read it
+    # back; date and numeric cursors crashed at the commit after the merge (H-06).
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute(f"CREATE TABLE src.items (id int PRIMARY KEY, c {column_type})")
+        cur.execute(f"INSERT INTO src.items VALUES (1, {values[0]}), (2, {values[1]})")
+    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+                      config={**pg_config, "schema": "src"})
+    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+                           config={**pg_config, "schema": "dst"})
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="wm-e2e",
+        source_config_id=sc.id, destination_config_id=dc.id, stream="items",
+        read_strategy=ReadStrategy.INCREMENTAL, primary_key_columns=["id"],
+        write_mode=write_mode, delete_strategy=DeleteStrategy.IGNORE,
+        read_config={"cursor_column": "c"},
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+    registry = ConnectorRegistry()
+    registry.register_source(PostgresSource)
+    registry.register_destination(PostgresDestination)
+    executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
+
+    def _run():
+        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+                          status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
+                          worker_id="w0")
+        session.add(run)
+        session.commit()
+        session.add(RunClaim(run_id=run.id, worker_id="w0"))
+        session.commit()
+        executor.execute(run.id)
+        session.refresh(run)
+        return run
+
+    run1 = _run()
+    assert run1.status == RunStatus.SUCCEEDED, run1.error_message
+    assert run1.checkpoint_data["cursor_value"] == watermarks[0]
+    with src.cursor() as cur:
+        cur.execute(f"INSERT INTO src.items VALUES (3, {values[2]})")
+    src.close()
+
+    run2 = _run()
+    assert run2.status == RunStatus.SUCCEEDED, run2.error_message
+    assert run2.records_extracted == re_read
+    assert run2.checkpoint_data["cursor_value"] == watermarks[1]
+    check = psycopg2.connect(**pg_config)
+    with check.cursor() as cur:
+        cur.execute("SELECT id FROM dst.items ORDER BY id")
+        assert [r[0] for r in cur.fetchall()] == [1, 2, 3]
+    check.close()
