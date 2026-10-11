@@ -66,3 +66,31 @@ def test_session_cookie_is_secure_and_short_lived(client, user):
     assert "secure" in cookie
     assert "httponly" in cookie
     assert "max-age=43200" in cookie
+
+
+def test_login_is_throttled_after_repeated_failures(client, user):
+    # M-02: unlimited attempts per account.
+    for _ in range(5):
+        assert client.post("/auth/login", json={"email": user.email, "password": "nope"}).status_code == 401
+    r = client.post("/auth/login", json={"email": user.email, "password": user.password})
+    assert r.status_code == 429
+    assert int(r.headers["retry-after"]) > 0
+
+
+def test_a_successful_login_resets_the_failure_count(client, user):
+    for _ in range(4):
+        client.post("/auth/login", json={"email": user.email, "password": "nope"})
+    assert client.post("/auth/login", json={"email": user.email, "password": user.password}).status_code == 200
+    for _ in range(4):
+        assert client.post("/auth/login", json={"email": user.email, "password": "nope"}).status_code == 401
+
+
+def test_unknown_email_costs_a_password_verification(client, mocker):
+    # M-02: argon2 ran only for existing accounts (~30ms vs ~1ms), so response time told
+    # an attacker which emails exist.
+    import dataroute.api.routes.auth as auth_routes
+
+    spy = mocker.spy(auth_routes, "verify_password")
+    r = client.post("/auth/login", json={"email": "nobody@x.com", "password": "pw"})
+    assert r.status_code == 401
+    assert spy.call_count == 1

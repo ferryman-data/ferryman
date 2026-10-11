@@ -324,6 +324,12 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
   false for plain-http dev) and live `api_session_max_age_seconds` (12h). API tests use
   `base_url="https://testserver"` because a client won't return a Secure cookie over http.
   `Settings.secret_key` is the Fernet key for secrets.
+- **Login hardening** (review M-02): an unknown email is verified against `security.DUMMY_HASH`, so a miss costs the
+  same argon2 work as a wrong password (it was ~1ms vs ~30ms, enumerating accounts). `api/throttle.py:LoginThrottle`
+  (on `app.state.login_throttle`) allows 5 failures per (client address, lower-cased email) per 15 minutes, then
+  429 + `Retry-After`; a success resets the key. Keyed on both so nobody can lock a victim out from elsewhere.
+  It is **in-process**: each API replica has its own budget, a restart clears it, and behind a reverse proxy the
+  client address is the proxy's unless uvicorn trusts it (`--forwarded-allow-ips`).
 - **Deps:** `fastapi`, `uvicorn[standard]`, `argon2-cffi`, `itsdangerous` are the **`[api]`
   optional extra** (prod / API image) **and** the dev group (so `uv run pytest` has them);
   `httpx` (dev) for `TestClient`.
