@@ -498,6 +498,46 @@ def test_cdc_delete_reclaims_the_replication_slot(client, user, mocker):
     fake_src.close.assert_called_once()
 
 
+def test_cdc_delete_keeps_other_tenants_slots(client, user, mocker, api_engine):
+    # H-05: only this tenant's CDC pipelines were passed as "keep", so cleanup dropped every
+    # other tenant's (inactive, between-runs) slot on the same source database.
+    from sqlalchemy.orm import Session
+
+    from dataroute.db.models.destination_config import DestinationConfig
+    from dataroute.db.models.pipeline import Pipeline
+    from dataroute.db.models.source_config import SourceConfig
+    from dataroute.db.models.tenant import Tenant
+
+    with Session(api_engine) as s:
+        other = Tenant(id=uuid.uuid4(), name="other")
+        sc = SourceConfig(id=uuid.uuid4(), tenant_id=other.id, name="s", connector="postgres", config={})
+        dc = DestinationConfig(id=uuid.uuid4(), tenant_id=other.id, name="d", connector="postgres", config={})
+        theirs = Pipeline(
+            id=uuid.uuid4(), tenant_id=other.id, name="theirs", source_config_id=sc.id,
+            destination_config_id=dc.id, stream="t", read_strategy="CDC",
+            primary_key_columns=["id"], write_mode="MERGE", delete_strategy="IGNORE",
+            schedule_type="MANUAL", status="ACTIVE",
+        )
+        s.add_all([other, sc, dc, theirs])
+        s.commit()
+        their_hex = theirs.id.hex
+
+    _fake_dest(mocker)
+    fake_src = mocker.Mock()
+    fake_src.cleanup_stale_slots = mocker.Mock(return_value=0)
+    mocker.patch("dataroute.api.pipelines._connected_source_for_slots", return_value=fake_src)
+    _login(client, user)
+    src, dst = _connections(client)
+    created = client.post(
+        "/pipelines",
+        json=_payload(src, dst, read_strategy="CDC", write_mode="MERGE", read_config=None),
+    ).json()
+
+    assert client.delete(f"/pipelines/{created['id']}").status_code == 204
+    (hexes,) = fake_src.cleanup_stale_slots.call_args.args
+    assert their_hex in hexes
+
+
 def test_slot_cleanup_failure_is_only_a_warning(client, user, mocker):
     _fake_dest(mocker)
     mocker.patch(
