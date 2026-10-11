@@ -37,3 +37,8 @@ def list_pipeline_runs(
 def trigger_run(pipeline_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
     return svc.trigger_run(db, user.tenant_id, pipeline_id)
 
+
+
+@router.post("/runs/{run_id}/cancel", response_model=RunOut)
+def cancel_run(run_id: uuid.UUID, user=Depends(current_user), db=Depends(get_session)):
+    return svc.cancel_run(db, user.tenant_id, run_id, user)
