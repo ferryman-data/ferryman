@@ -555,3 +555,63 @@ def test_slot_cleanup_failure_is_only_a_warning(client, user, mocker):
     assert r.status_code == 200
     assert "source unreachable" in r.json()["warnings"][0]
     assert client.get(f"/pipelines/{created['id']}").status_code == 404
+
+
+# --- schedule_config validation (H-07) ---
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("schedule_type, config", [
+    ("FIXED_INTERVAL", {"interval_seconds": "1h"}),
+    ("FIXED_INTERVAL", {"interval_seconds": "3600"}),
+    ("FIXED_INTERVAL", {"interval_seconds": True}),
+    ("FIXED_INTERVAL", {"interval_seconds": 0}),
+    ("FIXED_INTERVAL", {"interval_seconds": -60}),
+    ("FIXED_INTERVAL", {"interval_seconds": 10**15}),
+    ("FIXED_INTERVAL", {"interval": 3600}),
+    ("SLA_DRIVEN", {"sla_seconds": None}),
+    ("SLA_DRIVEN", {"sla_seconds": 3600, "min_interval_seconds": 0}),
+    ("SLA_DRIVEN", {"interval_seconds": 3600}),
+    ("MANUAL", {"interval_seconds": 3600}),
+])
+def test_create_rejects_a_bad_schedule_config(client, user, schedule_type, config):
+    # One such row used to raise inside the scheduler's tick and kill scheduling for every
+    # tenant ("unsupported type for timedelta seconds component: str").
+    _login(client, user)
+    s, d = _connections(client)
+    r = client.post("/pipelines", json=_payload(s, d, schedule_type=schedule_type, schedule_config=config))
+    assert r.status_code == 400, r.text
+    assert "schedule_config" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("schedule_type, config", [
+    ("FIXED_INTERVAL", {"interval_seconds": 900}),
+    ("FIXED_INTERVAL", None),
+    ("SLA_DRIVEN", {"sla_seconds": 3600, "min_interval_seconds": 60}),
+    ("SLA_DRIVEN", {}),
+    ("MANUAL", None),
+])
+def test_create_accepts_a_valid_schedule_config(client, user, schedule_type, config):
+    _login(client, user)
+    s, d = _connections(client)
+    r = client.post("/pipelines", json=_payload(s, d, schedule_type=schedule_type, schedule_config=config))
+    assert r.status_code == 201, r.text
+    assert r.json()["schedule_config"] == config
+
+
+def test_update_rejects_a_bad_schedule_config(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    r = client.patch(f"/pipelines/{created['id']}", json={"schedule_config": {"interval_seconds": "1h"}})
+    assert r.status_code == 400
+    assert client.get(f"/pipelines/{created['id']}").json()["schedule_config"] == {"interval_seconds": 900}
+
+
+def test_update_validates_the_config_against_a_new_schedule_type(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    r = client.patch(f"/pipelines/{created['id']}", json={"schedule_type": "SLA_DRIVEN"})
+    assert r.status_code == 400  # the stored {"interval_seconds": 900} isn't an SLA config

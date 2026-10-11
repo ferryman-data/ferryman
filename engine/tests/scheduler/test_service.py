@@ -316,3 +316,40 @@ def test_sweep_does_not_requeue_a_run_that_finished_meanwhile(session, tenant, m
     monkeypatch.undo()
     session.expire_all()
     assert session.get(PipelineRun, run.id).status == RunStatus.SUCCEEDED
+
+
+def test_one_bad_schedule_config_does_not_stop_the_others(session, tenant):
+    # Rows written before the API validated schedule_config: a tick that raised on one of
+    # them stopped scheduling for every tenant, and the process exited.
+    bad = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="bad")
+    bad.schedule_config = {"interval_seconds": "1h"}
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=bad.id, status=RunStatus.SUCCEEDED,
+        queued_at=datetime.now(timezone.utc), started_at=datetime.now(timezone.utc),
+        completed_at=datetime.now(timezone.utc),
+    ))
+    good = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="good")
+    session.commit()
+
+    SchedulerService(session=session).tick()
+
+    queued = session.scalar(
+        sa.select(sa.func.count()).select_from(PipelineRun)
+        .where(PipelineRun.pipeline_id == good.id, PipelineRun.status == RunStatus.QUEUED)
+    )
+    assert queued == 1
+
+
+def test_run_loop_survives_a_failing_tick(session, monkeypatch):
+    svc = SchedulerService(session=session)
+    calls = []
+
+    def tick():
+        calls.append(1)
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(svc, "tick", tick)
+    flag = _OneShotFlag()
+    flag._calls = -3  # two iterations
+    svc.run(interval_seconds=0, shutdown=flag)
+    assert len(calls) >= 2
