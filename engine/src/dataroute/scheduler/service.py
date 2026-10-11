@@ -61,12 +61,16 @@ class SchedulerService:
         if pipeline.schedule_type == ScheduleType.MANUAL:
             return
 
-        last_run = self._session.scalar(
-            sa.select(PipelineRun)
-            .where(PipelineRun.pipeline_id == pipeline.id)
-            .order_by(PipelineRun.queued_at.desc())
-            .limit(1)
-        )
+        last_run = self._latest_run(pipeline.id)
+        if (
+            last_run is not None
+            and last_run.status == RunStatus.FAILED
+            and last_run.attempt <= pipeline.max_retries
+        ):
+            # A failure with retries left belongs to the retry pass and its backoff. This
+            # pass runs first in the tick, and with the SLA already breached it used to
+            # queue attempt 1 at once, so backoff and max_retries never applied.
+            return
 
         has_active_run = self._session.scalar(
             sa.select(sa.func.count()).select_from(PipelineRun).where(
