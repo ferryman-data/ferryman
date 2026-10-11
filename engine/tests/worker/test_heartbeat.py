@@ -48,8 +48,10 @@ def _claimed_run(engine, token):
             id=uuid.uuid4(), tenant_id=t.id, pipeline_id=p.id, status=RunStatus.RUNNING,
             worker_id="w", claim_token=token, queued_at=datetime.now(timezone.utc),
         )
-        s.add_all([t, sc, dc, p, run])
-        s.flush()
+        # In FK order: with no relationship() declared, add_all doesn't order the inserts.
+        for row in (t, sc, dc, p, run):
+            s.add(row)
+            s.flush()
         s.add(RunClaim(run_id=run.id, worker_id="w", claimed_at=_STALE))
         s.commit()
         return run.id

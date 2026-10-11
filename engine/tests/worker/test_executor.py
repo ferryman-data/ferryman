@@ -938,6 +938,9 @@ def test_executor_fails_on_unknown_connector(session, tenant):
 
 
 def test_executor_fails_when_pipeline_missing(session, tenant):
+    # A state Postgres's foreign key forbids; the executor still must not crash on it.
+    session.commit()
+    session.execute(sa.text("PRAGMA foreign_keys=OFF"))
     run = PipelineRun(
         id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=uuid.uuid4(),
         status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),

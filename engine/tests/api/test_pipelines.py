@@ -526,7 +526,10 @@ def test_cdc_delete_keeps_other_tenants_slots(client, user, mocker, api_engine):
             primary_key_columns=["id"], write_mode="MERGE", delete_strategy="IGNORE",
             schedule_type="MANUAL", status="ACTIVE",
         )
-        s.add_all([other, sc, dc, theirs])
+        # In FK order: with no relationship() declared, add_all doesn't order the inserts.
+        for row in (other, sc, dc, theirs):
+            s.add(row)
+            s.flush()
         s.commit()
         their_hex = theirs.id.hex
 
