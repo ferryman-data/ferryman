@@ -10,7 +10,7 @@ from typing import Iterator
 import psycopg2
 from psycopg2 import errors, sql
 
-from dataroute.connectors.base import BaseDestination, SourceSchema, WriteResult
+from dataroute.connectors.base import BaseDestination, JsonText, SourceSchema, WriteResult
 from dataroute.enums import DeleteStrategy, WriteMode
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
@@ -167,6 +167,8 @@ def _copy_field(value, kind: str) -> str:
         return "t" if value else "f"
     if isinstance(value, (bytes, memoryview)):
         return _escape("\\x" + bytes(value).hex())
+    if isinstance(value, JsonText):
+        return _escape(value)
     if kind == "json":
         return _escape(json.dumps(value, default=str))
     if kind == "array" and isinstance(value, (list, tuple)):

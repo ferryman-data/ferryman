@@ -84,3 +84,21 @@ def test_datetime_array_element():
 def test_uuid_array_element():
     u = uuid.UUID("12345678-1234-5678-1234-567812345678")
     assert _copy_field([u], "array") == '{"12345678-1234-5678-1234-567812345678"}'
+
+
+def test_json_text_is_written_verbatim():
+    # Already-serialized JSON (wal2json's rendering, or the source's typecaster) must not be
+    # json.dumps'ed again: that stored '"{\"a\": 1}"', a JSON string, instead of an object.
+    from dataroute.connectors.base import JsonText
+
+    assert _copy_field(JsonText('{"a": 1}'), "json") == '{"a": 1}'
+    assert _copy_field(JsonText('"hello"'), "json") == '"hello"'
+    assert _copy_field(JsonText('{"n": 1.10}'), "json") == '{"n": 1.10}'
+
+
+def test_json_text_array_elements():
+    from dataroute.connectors.base import JsonText
+
+    assert _copy_field([JsonText('{"k": "v"}'), JsonText("[1, 2]")], "array") == (
+        '{"{\\\\"k\\\\": \\\\"v\\\\"}","[1, 2]"}'
+    )

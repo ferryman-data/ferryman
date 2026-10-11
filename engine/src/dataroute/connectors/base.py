@@ -6,6 +6,13 @@ from dataroute.enums import DeleteStrategy, WriteMode
 from dataroute.records import Record
 
 
+class JsonText(str):
+    # A json/jsonb value as JSON text, exactly as the source rendered it. Destinations write
+    # it verbatim: decoding it to Python turns numbers into floats, and re-encoding a str
+    # nests the document inside a JSON string.
+    pass
+
+
 @dataclass
 class SourceSchema:
     stream: str
