@@ -261,6 +261,22 @@ describe('Wizard going Back to change the route', () => {
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('refuses a blank name and trims the one it sends', async () => {
+    // L-26: the wizard checked !name, so "   " was accepted; the edit form trimmed.
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await chooseCdcThenSwitchToAzure()
+    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    const button = (await screen.findByText('Create pipeline')) as HTMLButtonElement
+    fireEvent.change(screen.getByLabelText(/Pipeline name/), { target: { value: '   ' } })
+    expect(button.disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText(/Pipeline name/), { target: { value: '  orders  ' } })
+    fireEvent.click(button)
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].name).toBe('orders')
+  })
+
   it('submits only choices that belong to the current route', async () => {
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
     await chooseCdcThenSwitchToAzure()

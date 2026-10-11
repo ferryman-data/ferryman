@@ -127,7 +127,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     setBusy(true)
     try {
       await api.updatePipeline(pipeline.id, {
-        name,
+        name: name.trim(),
         description: description.trim() ? description : null,
         read_strategy: readStrategy,
         read_config: readStrategy === 'INCREMENTAL' ? { cursor_column: cursorColumn } : null,

@@ -134,7 +134,7 @@ describe('PipelineEditForm', () => {
     renderForm(pipeline(), onSaved)
     await waitFor(() => expect(screen.getByDisplayValue('Demo')).toBeTruthy())
 
-    fireEvent.change(screen.getByDisplayValue('Demo'), { target: { value: 'Renamed' } })
+    fireEvent.change(screen.getByDisplayValue('Demo'), { target: { value: '  Renamed ' } })
     fireEvent.click(screen.getByRole('button', { name: '1h' }))
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
 

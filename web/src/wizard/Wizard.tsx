@@ -178,7 +178,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setError(null)
     try {
       await api.createPipeline({
-        name,
+        name: name.trim(),
         source_connection_id: sourceConnId,
         destination_connection_id: destConnId,
         stream,
@@ -289,7 +289,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
             Next
           </button>
         ) : (
-          <button type="button" disabled={!name} onClick={() => void doCreate()}>
+          <button type="button" disabled={!name.trim()} onClick={() => void doCreate()}>
             Create pipeline
           </button>
         )}
