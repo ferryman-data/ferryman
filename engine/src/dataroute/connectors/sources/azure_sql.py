@@ -4,10 +4,14 @@ from typing import Iterator
 from dataroute.connectors.base import BaseSource, SourceSchema
 from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from dataroute.enums import ReadStrategy
+from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 
 _FETCH_SIZE = 1000
 _DEFAULT_DRIVER = "ODBC Driver 18 for SQL Server"
+# unixODBC treats DRIVER={/some/path} as a shared library to load, so a free-text driver let
+# any user make the API process load any file on the host. Microsoft's drivers only.
+_ALLOWED_DRIVERS = (_DEFAULT_DRIVER, "ODBC Driver 17 for SQL Server")
 
 
 def _qi(ident: str) -> str:
@@ -62,8 +66,15 @@ def _sqlserver_to_pg_type(data_type, char_len, precision, scale) -> str:
 
 
 def _build_connection_string(config: dict) -> str:
+    # Checked here as well as in config_schema: /test connects a stored config without
+    # re-validating it.
+    driver = config.get("odbc_driver", _DEFAULT_DRIVER)
+    if driver not in _ALLOWED_DRIVERS:
+        raise PipelineConfigError(
+            f"odbc_driver must be one of {list(_ALLOWED_DRIVERS)}, not {driver!r}"
+        )
     parts = [
-        f"DRIVER={{{config.get('odbc_driver', _DEFAULT_DRIVER)}}}",
+        f"DRIVER={{{driver}}}",
         f"SERVER={config['server']},{config.get('port', 1433)}",
         f"DATABASE={config['database']}",
         f"UID={config['user']}",
@@ -115,6 +126,7 @@ class AzureSqlSource(BaseSource):
             },
             "odbc_driver": {
                 "type": "string",
+                "enum": list(_ALLOWED_DRIVERS),
                 "default": _DEFAULT_DRIVER,
                 "description": "ODBC driver name.",
             },
