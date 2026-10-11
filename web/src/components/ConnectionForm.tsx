@@ -36,6 +36,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const [connector, setConnector] = useState('')
   const [name, setName] = useState('')
   const [config, setConfig] = useState<Record<string, string>>({})
+  const [initialConfig, setInitialConfig] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [initDone, setInitDone] = useState(false)
@@ -66,6 +67,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     setConnector(existing.connector)
     setName(existing.name)
     setConfig(cfg)
+    setInitialConfig(cfg)
     setInitDone(true)
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [existing, catalog, initDone])
@@ -88,9 +90,21 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     setPickerOpen(false)
   }
 
-  const keptSecret = (k: string) => editing && existing != null && isKeptSecret(existing.config[k])
-  const missingRequired = required.filter((k) => {
+  // The server keeps a stored secret only while every other setting is unchanged; otherwise
+  // whoever can edit a connection could repoint it and receive the stored password.
+  const settingsChanged =
+    editing &&
+    [...new Set([...Object.keys(config), ...Object.keys(initialConfig)])].some(
+      (k) => !props[k]?.['x-secret'] && (config[k] ?? '') !== (initialConfig[k] ?? ''),
+    )
+  const storedSecret = (k: string) => editing && existing != null && isKeptSecret(existing.config[k])
+  const keptSecret = (k: string) => storedSecret(k) && !settingsChanged
+  const mustReenter = (k: string) =>
+    Boolean(props[k]?.['x-secret']) && storedSecret(k) && settingsChanged
+  const missingRequired = Object.keys(props).filter((k) => {
     if ((config[k] ?? '').trim()) return false
+    if (mustReenter(k)) return true
+    if (!required.includes(k)) return false
     if (props[k]?.['x-secret'] && keptSecret(k)) return false // existing secret kept
     return true
   })
@@ -191,8 +205,13 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           value={config[key] ?? ''}
           placeholder={secretKept ? '•••••••• unchanged' : undefined}
           onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.value }))}
-          required={required.includes(key) && !secretKept}
+          required={(required.includes(key) && !secretKept) || mustReenter(key)}
         />
+        {mustReenter(key) && (
+          <span className="muted small">
+            Re-enter the {labelText(key).toLowerCase()} — connection settings changed.
+          </span>
+        )}
       </label>
     )
   }

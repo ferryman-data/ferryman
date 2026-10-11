@@ -25,15 +25,28 @@ def _connector_for(role: str, connector: str):
         raise HTTPException(status_code=400, detail=f"Unknown {role} connector: {connector}")
 
 
+def _settings(config: dict, config_schema: dict) -> dict:
+    # The declared non-secret fields (connectors ignore anything else). Unset, null and ""
+    # are the same setting: the SPA omits empty optionals on save.
+    declared = set(config_schema.get("properties", {})) - secret_fields(config_schema)
+    return {k: v for k, v in config.items() if k in declared and v not in (None, "")}
+
+
 def _store_secrets(
     config: dict, config_schema: dict, tenant_id, fernet, session, existing: dict | None = None
 ) -> dict:
     # Replace x-secret plaintext values with kv:<secret-id-hex>; the ciphertext lives in
     # the secrets table. A kv: value is accepted only as this connection's own unchanged
     # ref: a client-chosen ref would let anyone point a connection at a secret they
-    # cannot read.
+    # cannot read. The ref is kept only while every other setting is unchanged, or
+    # whoever can edit the connection repoints host (or sslmode, driver, ...) and the
+    # stored secret is sent wherever they chose.
+    secrets = secret_fields(config_schema)
+    settings_changed = existing is not None and (
+        _settings(config, config_schema) != _settings(existing, config_schema)
+    )
     out = dict(config)
-    for name in secret_fields(config_schema):
+    for name in secrets:
         val = out.get(name)
         if not isinstance(val, str) or not val:
             continue
@@ -42,6 +55,11 @@ def _store_secrets(
                 raise HTTPException(
                     status_code=400,
                     detail=f"{name}: a secret reference cannot be set directly; enter the value",
+                )
+            if settings_changed:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{name}: re-enter the value; connection settings changed",
                 )
             continue
         secret = Secret(tenant_id=tenant_id, name=name, ciphertext=fernet.encrypt(val.encode()))

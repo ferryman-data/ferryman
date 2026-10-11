@@ -94,22 +94,70 @@ def test_update_missing_connection_404(client, user):
     assert r.status_code == 404
 
 
-def test_update_changes_name_and_nonsecret_field(client, user):
+def test_update_renames_and_keeps_secret(client, user):
     _login(client, user)
     created = client.post("/connections", json=_PG).json()
     kept_secret = created["config"]["password"]  # kv: ref
     r = client.patch(
         f"/connections/{created['id']}",
-        json={"name": "renamed", "config": {**created["config"], "host": "newhost"}},
+        json={"name": "renamed", "config": created["config"]},
     )
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["name"] == "renamed"
-    assert body["config"]["host"] == "newhost"
     # role/connector unchanged; passing the existing kv: ref keeps the same secret
     assert body["role"] == "source"
     assert body["connector"] == "postgres"
     assert body["config"]["password"] == kept_secret
+
+
+def test_update_changing_settings_requires_reentering_the_secret(client, user):
+    # Otherwise anyone who can edit a connection points its host at a server they run and
+    # receives the stored password on the next /test or run.
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    r = client.patch(
+        f"/connections/{created['id']}",
+        json={"name": _PG["name"], "config": {**created["config"], "host": "attacker.example"}},
+    )
+    assert r.status_code == 400
+    assert "re-enter" in r.json()["detail"]
+    assert client.get(f"/connections/{created['id']}").json()["config"]["host"] == "h"
+
+
+def test_update_settings_with_a_reentered_secret(client, user):
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    r = client.patch(
+        f"/connections/{created['id']}",
+        json={"name": _PG["name"], "config": {**created["config"], "host": "h2", "password": "s3cret"}},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["config"]["host"] == "h2"
+    assert r.json()["config"]["password"] != created["config"]["password"]
+
+
+def test_update_treats_unset_empty_and_null_alike(client, user):
+    # The SPA drops empty optionals, so a stored null/"" comes back omitted.
+    _login(client, user)
+    created = client.post(
+        "/connections", json={**_PG, "config": {**_PG["config"], "sslmode": ""}}
+    ).json()
+    config = {k: v for k, v in created["config"].items() if k != "sslmode"}
+    r = client.patch(f"/connections/{created['id']}", json={"name": _PG["name"], "config": config})
+    assert r.status_code == 200, r.text
+
+
+def test_update_ignores_undeclared_keys(client, user):
+    # The SPA only sends schema-declared fields; an extra key stored via the API must not
+    # read as a settings change on a rename. Connectors never read undeclared keys.
+    _login(client, user)
+    created = client.post(
+        "/connections", json={**_PG, "config": {**_PG["config"], "legacy": "x"}}
+    ).json()
+    config = {k: v for k, v in created["config"].items() if k != "legacy"}
+    r = client.patch(f"/connections/{created['id']}", json={"name": "renamed", "config": config})
+    assert r.status_code == 200, r.text
 
 
 def test_update_keeps_existing_secret_decryptable(client, user, api_engine, fernet_key):
@@ -117,7 +165,7 @@ def test_update_keeps_existing_secret_decryptable(client, user, api_engine, fern
     created = client.post("/connections", json=_PG).json()
     updated = client.patch(
         f"/connections/{created['id']}",
-        json={"name": _PG["name"], "config": {**created["config"], "host": "h2"}},
+        json={"name": "renamed", "config": created["config"]},
     ).json()
     kv_ref = updated["config"]["password"][len("kv:"):]
     with Session(api_engine) as s:
@@ -190,19 +238,20 @@ def test_update_rejects_a_ref_copied_from_another_connection(client, user):
 
 
 def test_secret_ref_in_a_non_secret_field_is_never_decrypted(client, user):
-    # host = the connection's own password ref: before the fix /test answered
+    # host = another connection's password ref: before the fix /test answered
     # 'could not translate host name "s3cret"'.
     _login(client, user)
-    created = client.post("/connections", json=_PG).json()
-    patched = client.patch(
-        f"/connections/{created['id']}",
-        json={"name": _PG["name"], "config": {**created["config"], "host": created["config"]["password"]}},
+    victim = client.post("/connections", json=_PG).json()
+    probe = client.post(
+        "/connections",
+        json={**_PG, "name": "probe", "config": {**_PG["config"], "host": victim["config"]["password"], "password": "x"}},
     )
-    assert patched.status_code == 200, patched.text
-    r = client.post(f"/connections/{created['id']}/test")
+    assert probe.status_code == 201, probe.text
+    probe_id = probe.json()["id"]
+    r = client.post(f"/connections/{probe_id}/test")
     assert r.json()["ok"] is False
     assert "s3cret" not in r.text
-    assert "s3cret" not in client.get(f"/connections/{created['id']}/streams").text
+    assert "s3cret" not in client.get(f"/connections/{probe_id}/streams").text
 
 
 def test_update_invalid_config_rejected(client, user):
