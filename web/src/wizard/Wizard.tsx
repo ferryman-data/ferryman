@@ -12,6 +12,7 @@ import RouteStep from './RouteStep'
 import BehaviorStep from './BehaviorStep'
 import ScheduleStep from './ScheduleStep'
 import { buildScheduleConfig } from '../lib/schedule'
+import { useLatestRequest } from '../lib/latest'
 
 const STEPS = ['Route', 'Behavior', 'Schedule & review']
 
@@ -40,6 +41,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [validation, setValidation] = useState<ValidateResult | null>(null)
   const [validationWarning, setValidationWarning] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const beginStreamsRequest = useLatestRequest()
+  const beginSchemaRequest = useLatestRequest()
 
   useEffect(() => {
     void api.listConnections().then(setConnections)
@@ -118,11 +121,15 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const supported =
       connectors.find((c) => c.role === 'source' && c.name === conn?.connector)?.supported_strategies ?? []
     if (supported.length > 0 && !supported.includes(readStrategy)) setReadStrategy(supported[0])
+    // A source picked after this one supersedes it, and a stream picked under it is stale.
+    const isCurrent = beginStreamsRequest()
+    beginSchemaRequest()
     if (id) {
       try {
-        setStreams((await api.listStreams(id)).streams)
+        const { streams } = await api.listStreams(id)
+        if (isCurrent()) setStreams(streams)
       } catch (e) {
-        setError(String(e))
+        if (isCurrent()) setError(String(e))
       }
     }
   }
@@ -130,11 +137,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setStream(s)
     setPrimaryKey([])
     setCursorColumn('')
+    const isCurrent = beginSchemaRequest()
     if (sourceConnId && s) {
       try {
-        setColumns((await api.streamSchema(sourceConnId, s)).columns)
+        const { columns } = await api.streamSchema(sourceConnId, s)
+        if (isCurrent()) setColumns(columns)
       } catch (e) {
-        setError(String(e))
+        if (isCurrent()) setError(String(e))
       }
     }
   }

@@ -5,6 +5,7 @@ import Pagination from '../components/Pagination'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import RunFilters from '../components/RunFilters'
 import { loadFailed } from '../lib/errors'
+import { useLatestRequest } from '../lib/latest'
 
 export default function Runs() {
   const [runs, setRuns] = useState<Run[]>([])
@@ -17,8 +18,10 @@ export default function Runs() {
   const [pipelineId, setPipelineId] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [refresh, setRefresh] = useState(0)
+  const beginRequest = useLatestRequest()
 
   useEffect(() => {
+    const isCurrent = beginRequest()
     api
       .listRuns({
         limit: pageSize,
@@ -27,12 +30,15 @@ export default function Runs() {
         pipeline_id: pipelineId || undefined,
       })
       .then((p) => {
+        if (!isCurrent()) return
         setRuns(p.items)
         setTotal(p.total)
         setError(null)
       })
-      .catch((e) => setError(loadFailed('runs', e)))
-  }, [page, pageSize, status, pipelineId, refresh])
+      .catch((e) => {
+        if (isCurrent()) setError(loadFailed('runs', e))
+      })
+  }, [page, pageSize, status, pipelineId, refresh, beginRequest])
 
   useEffect(() => {
     api.listPipelines().then(setPipelines).catch((e) => setError(loadFailed('pipelines', e)))

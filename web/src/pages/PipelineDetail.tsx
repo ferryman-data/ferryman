@@ -8,6 +8,7 @@ import RunFilters from '../components/RunFilters'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { pipelineStatusClass, statusLabel } from '../lib/runs'
 import { loadFailed } from '../lib/errors'
+import { useLatestRequest } from '../lib/latest'
 
 export default function PipelineDetail() {
   const { id } = useParams<{ id: string }>()
@@ -21,9 +22,11 @@ export default function PipelineDetail() {
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connections, setConnections] = useState<Connection[]>([])
   const [error, setError] = useState<string | null>(null)
+  const beginRequest = useLatestRequest()
 
   const load = useCallback(() => {
     if (!id) return
+    const isCurrent = beginRequest()
     api.getPipeline(id).then(setPipeline).catch((e) => setError(loadFailed('this pipeline', e)))
     api
       .pipelineRuns(id, {
@@ -32,11 +35,14 @@ export default function PipelineDetail() {
         status: status || undefined,
       })
       .then((p) => {
+        if (!isCurrent()) return
         setRuns(p.items)
         setTotal(p.total)
       })
-      .catch((e) => setError(loadFailed('runs', e)))
-  }, [id, page, pageSize, status])
+      .catch((e) => {
+        if (isCurrent()) setError(loadFailed('runs', e))
+      })
+  }, [id, page, pageSize, status, beginRequest])
 
   useEffect(() => {
     load()

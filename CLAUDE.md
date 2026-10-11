@@ -289,7 +289,11 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
   - **Dev:** `cd web && npm run dev` (Vite :5173 **proxies `/api` only** → `:8000`, stripping
     the prefix, so cookies are same-origin, no CORS; target overridable via
     `VITE_API_TARGET`). **All SPA API calls go under `/api`** (single prefix applied in
-    `api/client.ts`; API routes themselves stay unprefixed). Proxying bare paths like
+    `api/client.ts`; API routes themselves stay unprefixed).
+    **Async state is latest-request-wins** (`lib/latest.ts:useLatestRequest`): each fetch takes
+    a ticket and only the newest may set state — a slower response for a page, filter or source
+    the user had already left overwrote the newer one (review M-22). Use it for any fetch whose
+    inputs can change while it's in flight. Proxying bare paths like
     `/pipelines` shadowed the SPA's own routes — a hard refresh returned the API's JSON
     instead of `index.html`; any prod reverse proxy must forward `/api/*` with the prefix
     stripped and serve `index.html` for everything else. `npm run build`, `npm test`

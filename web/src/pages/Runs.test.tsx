@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Runs from './Runs'
 import { api, type CatalogOptions, type Pipeline, type Run } from '../api/client'
@@ -91,5 +91,25 @@ describe('Runs page', () => {
     vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
     render(<Runs />)
     await waitFor(() => expect(screen.getByText(/gateway timeout/)).toBeInTheDocument())
+  })
+
+  it('ignores a slow response for a page the user has already left', async () => {
+    // M-22: page 2 resolving after page 3 replaced page 3's rows while the pager said 3.
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
+    let releasePage2: (v: { items: Run[]; total: number }) => void = () => {}
+    vi.spyOn(api, 'listRuns').mockImplementation((p) => {
+      const page = (p?.offset ?? 0) / 10 + 1
+      if (page === 2) return new Promise((resolve) => (releasePage2 = resolve))
+      return Promise.resolve({ items: [run({ id: `r${page}`, records_extracted: page * 100 })], total: 100 })
+    })
+    render(<Runs />)
+    await screen.findByText('100')
+    fireEvent.click(screen.getByText('Next'))
+    fireEvent.click(screen.getByText('Next'))
+    await screen.findByText('300')
+    await act(async () => releasePage2({ items: [run({ id: 'r2', records_extracted: 200 })], total: 100 }))
+    expect(screen.getByText('300')).toBeInTheDocument()
+    expect(screen.queryByText('200')).toBeNull()
   })
 })
