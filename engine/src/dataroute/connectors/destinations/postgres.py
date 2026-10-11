@@ -273,13 +273,19 @@ class PostgresDestination(BaseDestination):
         return {name: dtype for name, dtype in cur.fetchall()}
 
     def _has_unique_on(self, cur, schema: str, table: str, pk_cols: list[str]) -> bool:
+        # Only an index ON CONFLICT (pk) can infer: unique, valid, not partial, no
+        # expressions. Comparing key columns only (the first indnkeyatts), so INCLUDE columns
+        # don't hide a usable index. A partial index used to pass, no index got created, and
+        # every merge failed.
         cur.execute(
             "SELECT array_agg(a.attname) "
             "FROM pg_index i "
             "JOIN pg_class c ON c.oid = i.indrelid "
             "JOIN pg_namespace n ON n.oid = c.relnamespace "
-            "JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY(i.indkey) "
+            "JOIN pg_attribute a ON a.attrelid = c.oid "
+            "AND a.attnum = ANY((i.indkey::int2[])[0:i.indnkeyatts - 1]) "
             "WHERE n.nspname = %s AND c.relname = %s AND i.indisunique "
+            "AND i.indisvalid AND i.indisready AND i.indpred IS NULL AND i.indexprs IS NULL "
             "GROUP BY i.indexrelid",
             (schema, table),
         )
