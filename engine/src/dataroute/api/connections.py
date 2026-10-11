@@ -1,6 +1,7 @@
 import uuid
 
 from fastapi import HTTPException
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -71,6 +72,35 @@ def _store_secrets(
     return out
 
 
+def _secret_refs(config: dict) -> set[uuid.UUID]:
+    refs = set()
+    for value in config.values():
+        if isinstance(value, str) and value.startswith("kv:"):
+            try:
+                refs.add(uuid.UUID(value[len("kv:"):]))
+            except ValueError:
+                pass  # a legacy kv:<name> env reference, not a secrets row
+    return refs
+
+
+def _drop_unreferenced_secrets(session, tenant_id, candidates: set[uuid.UUID]) -> None:
+    # A secret leaves a connection when its password is replaced or the connection is
+    # deleted; without this the ciphertext stayed decryptable forever. Rows written before
+    # refs were tied to one connection may be shared, so keep any still referenced.
+    if not candidates:
+        return
+    session.flush()
+    in_use = set()
+    for model in _MODELS.values():
+        for config in session.scalars(select(model.config).where(model.tenant_id == tenant_id)):
+            in_use |= _secret_refs(config)
+    orphaned = candidates - in_use
+    if orphaned:
+        session.execute(
+            sa_delete(Secret).where(Secret.tenant_id == tenant_id, Secret.id.in_(orphaned))
+        )
+
+
 def _serialize(row, role: str) -> dict:
     return {
         "id": str(row.id),
@@ -132,8 +162,10 @@ def update_connection(session, fernet, tenant_id, conn_id, payload) -> dict:
     stored = _store_secrets(
         payload.config, connector.config_schema, tenant_id, fernet, session, existing=row.config
     )
+    replaced = _secret_refs(row.config) - _secret_refs(stored)
     row.name = payload.name
     row.config = stored
+    _drop_unreferenced_secrets(session, tenant_id, replaced)
     session.commit()
     session.refresh(row)
     return _serialize(row, role)
@@ -155,8 +187,10 @@ def delete_connection(session, tenant_id, conn_id) -> None:
             detail=f"Used by pipelines: {', '.join(sorted(in_use))}. "
             f"Delete or repoint them first.",
         )
-    session.delete(row)
+    refs = _secret_refs(row.config)
     try:
+        session.delete(row)
+        _drop_unreferenced_secrets(session, tenant_id, refs)
         session.commit()
     except IntegrityError:
         session.rollback()
