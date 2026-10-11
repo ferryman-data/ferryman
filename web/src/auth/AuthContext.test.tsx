@@ -8,13 +8,19 @@ afterEach(() => vi.restoreAllMocks())
 const admin: User = { id: 'u1', email: 'a@b.com', tenant_id: 't1', role: 'ADMIN' }
 
 let ctx: ReturnType<typeof useAuth>
+// Assigned outside the component: a component reassigning a module variable breaks the
+// rules of hooks (react-hooks/globals).
+const capture = (c: ReturnType<typeof useAuth>) => {
+  ctx = c
+}
 
 function Probe() {
-  ctx = useAuth()
+  const auth = useAuth()
+  capture(auth)
   return (
     <div>
-      <span data-testid="loading">{String(ctx.loading)}</span>
-      <span data-testid="user">{ctx.user?.email ?? 'anonymous'}</span>
+      <span data-testid="loading">{String(auth.loading)}</span>
+      <span data-testid="user">{auth.user?.email ?? 'anonymous'}</span>
     </div>
   )
 }

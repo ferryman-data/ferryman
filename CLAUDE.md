@@ -310,7 +310,10 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
     `/pipelines` shadowed the SPA's own routes — a hard refresh returned the API's JSON
     instead of `index.html`; any prod reverse proxy must forward `/api/*` with the prefix
     stripped and serve `index.html` for everything else. `npm run build`, `npm test`
-    (vitest). `node_modules`/`dist` gitignored. Note: tsconfig has `erasableSyntaxOnly`
+    (vitest), `npm run lint` (clean as of review L-30 — keep it that way; there is no CI to gate it, so
+    run it before committing SPA changes). The two auto-correct effects carry a reasoned
+    `react-hooks/set-state-in-effect` disable; `only-export-components` allows the `useAuth`/`useToast`
+    hooks and `navItemsFor` beside their components. `node_modules`/`dist` gitignored. Note: tsconfig has `erasableSyntaxOnly`
     (no TS param-properties).
   - **Whole-stack:** `docker compose up --build` (repo root) → db/migrate/api/worker/
     scheduler/web. SPA at **http://localhost:5180**, sign in `admin@dataroute.dev` /

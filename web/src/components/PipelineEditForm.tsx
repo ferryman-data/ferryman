@@ -100,6 +100,9 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     if (!options) return
     if (writeReason(writeMode)) {
       const ok = options.write_modes.find((m) => !writeReason(m.value))
+      // Deliberate: the correction depends on options that arrive asynchronously, so it
+      // can't live only in the change handlers (see "Settled decisions" in CLAUDE.md).
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       if (ok) setWriteMode(ok.value)
     }
     if (deleteReason(deleteStrategy)) {
