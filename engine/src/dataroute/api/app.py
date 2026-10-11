@@ -1,5 +1,6 @@
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import Engine
 from starlette.middleware.sessions import SessionMiddleware
@@ -45,6 +46,13 @@ def create_app(
             "Set DATAROUTE_API_SESSION_SECRET to a private random value: session cookies are "
             "signed with it, and anyone who knows it can sign in as any user."
         )
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError):
+        # FastAPI's default handler echoes each error's `input`: a malformed connection
+        # create returned its plaintext password, which proxy and APM logs then captured.
+        detail = [{k: e[k] for k in ("loc", "msg", "type") if k in e} for e in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": detail})
+
     @app.middleware("http")
     async def require_csrf_header(request: Request, call_next):
         if request.method not in _SAFE_METHODS and CSRF_HEADER not in request.headers:
