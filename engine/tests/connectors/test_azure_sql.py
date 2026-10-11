@@ -170,14 +170,14 @@ def test_extract_query_full_load():
 def test_extract_query_incremental_inclusive():
     assert (
         _build_extract_query("dbo", "events", "updated_at", True)
-        == "SELECT * FROM [dbo].[events] WHERE [updated_at] >= ?"
+        == "SELECT * FROM [dbo].[events] WHERE ([updated_at] >= ? OR [updated_at] IS NULL)"
     )
 
 
 def test_extract_query_incremental_exclusive():
     assert (
         _build_extract_query("dbo", "events", "updated_at", False)
-        == "SELECT * FROM [dbo].[events] WHERE [updated_at] > ?"
+        == "SELECT * FROM [dbo].[events] WHERE ([updated_at] > ? OR [updated_at] IS NULL)"
     )
 
 
@@ -187,7 +187,8 @@ def test_extract_query_casts_sql_variant_columns_to_text():
         "dbo", "t", "v", True, columns=[("id", "int"), ("v", "sql_variant"), ("x]y", "int")]
     )
     assert q == (
-        "SELECT [id], CAST([v] AS nvarchar(4000)) AS [v], [x]]y] FROM [dbo].[t] WHERE [v] >= ?"
+        "SELECT [id], CAST([v] AS nvarchar(4000)) AS [v], [x]]y] FROM [dbo].[t] "
+        "WHERE ([v] >= ? OR [v] IS NULL)"
     )
 
 

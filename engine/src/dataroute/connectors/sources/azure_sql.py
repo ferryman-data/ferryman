@@ -135,7 +135,9 @@ def _build_extract_query(
     query = f"SELECT {select} FROM {_qi(schema)}.{_qi(table)}"
     if cursor_column:
         operator = ">=" if inclusive else ">"
-        query += f" WHERE {_qi(cursor_column)} {operator} ?"
+        # NULL never compares past a watermark; re-reading such rows is harmless (writes
+        # dedup on the PK) and is the only way they ever get synced.
+        query += f" WHERE ({_qi(cursor_column)} {operator} ? OR {_qi(cursor_column)} IS NULL)"
     return query
 
 

@@ -184,8 +184,10 @@ class PostgresSource(BaseSource):
         params: list = []
         if state and state.get("cursor_value") is not None:
             operator = sql.SQL(">=") if state.get("inclusive") else sql.SQL(">")
-            query = query + sql.SQL(" WHERE {} {} %s").format(
-                sql.Identifier(state["cursor_column"]), operator
+            # NULL never compares past a watermark; re-reading such rows is harmless (writes
+            # dedup on the PK) and is the only way they ever get synced.
+            query = query + sql.SQL(" WHERE ({col} {op} %s OR {col} IS NULL)").format(
+                col=sql.Identifier(state["cursor_column"]), op=operator
             )
             params.append(state["cursor_value"])
         yield from self._yield_rows(stream, query, params, None, "dr_extract")
