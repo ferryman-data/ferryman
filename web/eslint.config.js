@@ -18,5 +18,13 @@ export default defineConfig([
     languageOptions: {
       globals: globals.browser,
     },
+    rules: {
+      // A context's hook and a layout's tested helper live beside their component on
+      // purpose; editing those files does a full reload instead of a hot swap, which is fine.
+      'react-refresh/only-export-components': [
+        'error',
+        { allowConstantExport: true, allowExportNames: ['useAuth', 'useToast', 'navItemsFor'] },
+      ],
+    },
   },
 ])

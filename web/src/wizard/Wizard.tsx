@@ -94,6 +94,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (!options) return
     if (writeReason(writeMode)) {
       const ok = options.write_modes.find((m) => !writeReason(m.value))
+      // Deliberate: the correction depends on options that arrive asynchronously, so it
+      // can't live only in the change handlers (see "Settled decisions" in CLAUDE.md).
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       if (ok) setWriteMode(ok.value)
     }
     if (deleteReason(deleteStrategy)) {
@@ -103,12 +106,19 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readStrategy, destConnId, writeMode, options])
 
-  // Entering Schedule & review: suggest a name (until the user edits it) and auto-run validation.
+  const next = () => {
+    if (step === 1) {
+      // Entering Schedule & review: suggest a name (until the user edits it) and clear the
+      // previous validation; the effect below runs it again.
+      if (!nameTouched && !name) setName(suggestName(stream, destConn?.name ?? ''))
+      setValidation(null)
+      setValidationWarning(null)
+    }
+    setStep((s) => s + 1)
+  }
+
   useEffect(() => {
     if (step !== 2) return
-    if (!nameTouched && !name) setName(suggestName(stream, destConn?.name ?? ''))
-    setValidation(null)
-    setValidationWarning(null)
     api
       .validatePipeline({
         source_connection_id: sourceConnId,
@@ -296,7 +306,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           </button>
         )}
         {step < STEPS.length - 1 ? (
-          <button type="button" disabled={!canNext()} onClick={() => setStep((s) => s + 1)}>
+          <button type="button" disabled={!canNext()} onClick={next}>
             Next
           </button>
         ) : (
