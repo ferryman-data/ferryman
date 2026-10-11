@@ -181,6 +181,20 @@ def test_extract_query_incremental_exclusive():
     )
 
 
+def test_extract_query_casts_sql_variant_columns_to_text():
+    # M-10: pyodbc can't read sql_variant (ODBC type -150) at all.
+    q = _build_extract_query(
+        "dbo", "t", "v", True, columns=[("id", "int"), ("v", "sql_variant"), ("x]y", "int")]
+    )
+    assert q == (
+        "SELECT [id], CAST([v] AS nvarchar(4000)) AS [v], [x]]y] FROM [dbo].[t] WHERE [v] >= ?"
+    )
+
+
+def test_extract_query_keeps_select_star_without_columns():
+    assert _build_extract_query("dbo", "t", None, False) == "SELECT * FROM [dbo].[t]"
+
+
 def test_extract_query_escapes_bracket_in_identifier():
     assert _build_extract_query("dbo", "we]ird", None, False) == "SELECT * FROM [dbo].[we]]ird]"
 
@@ -311,6 +325,36 @@ def test_has_unique_key_counts_only_usable_key_columns(mssql_config):
         assert src.has_unique_key("my.t", ["id"]) is True
     finally:
         src.close()
+
+
+def test_extracts_datetimeoffset_and_sql_variant(mssql_config):
+    # M-10: both types were mapped by discover but pyodbc can't read them ("ODBC SQL type
+    # -155 / -150 is not yet supported"), so every extract of such a table failed.
+    from datetime import datetime, timedelta, timezone
+
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.odd_t",
+        "CREATE TABLE dbo.odd_t (id int NOT NULL PRIMARY KEY, ts datetimeoffset(7), v sql_variant)",
+        "INSERT INTO dbo.odd_t VALUES "
+        "(1, '2026-01-02 03:04:05.1234567 +05:30', CAST(CAST(42 AS int) AS sql_variant)), "
+        "(2, NULL, CAST(N'text' AS sql_variant))",
+    )
+    src = AzureSqlSource()
+    src.connect(mssql_config)
+    try:
+        schema = src.discover("odd_t")
+        rows = sorted((r.data for r in src.extract("odd_t", None)), key=lambda d: d["id"])
+    finally:
+        src.close()
+    assert schema.columns["ts"] == "timestamp with time zone"
+    assert schema.columns["v"] == "text"
+    assert rows[0]["ts"] == datetime(
+        2026, 1, 2, 3, 4, 5, 123456, tzinfo=timezone(timedelta(hours=5, minutes=30))
+    )
+    assert rows[0]["v"] == "42"
+    assert rows[1]["ts"] is None
+    assert rows[1]["v"] == "text"
 
 
 def test_list_streams(mssql_config):

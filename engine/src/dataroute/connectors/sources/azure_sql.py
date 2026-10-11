@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+import struct
+from datetime import datetime, timedelta, timezone
 from typing import Iterator
 
 from dataroute.connectors.base import BaseSource, SourceSchema
@@ -92,8 +93,33 @@ def _build_connection_string(config: dict) -> str:
     return ";".join(parts) + ";"
 
 
-def _build_extract_query(schema: str, table: str, cursor_column, inclusive: bool) -> str:
-    query = f"SELECT * FROM {_qi(schema)}.{_qi(table)}"
+_SQL_SS_TIMESTAMPOFFSET = -155
+
+
+def _datetimeoffset(raw: bytes) -> datetime:
+    # pyodbc has no decoder for datetimeoffset (ODBC type -155) and fails the whole fetch;
+    # the driver hands over SQL_SS_TIMESTAMPOFFSET_STRUCT: year, month, day, hour, minute,
+    # second (shorts), fraction in nanoseconds (uint), timezone hour/minute (shorts).
+    year, month, day, hour, minute, second, nanos, tz_h, tz_m = struct.unpack("<6hI2h", raw)
+    tz = timezone(timedelta(hours=tz_h, minutes=tz_m))
+    return datetime(year, month, day, hour, minute, second, nanos // 1000, tz)
+
+
+def _select_list(columns) -> str:
+    # pyodbc can't read sql_variant either (-150); its widest value fits nvarchar(4000).
+    return ", ".join(
+        f"CAST({_qi(name)} AS nvarchar(4000)) AS {_qi(name)}"
+        if dtype == "sql_variant"
+        else _qi(name)
+        for name, dtype in columns
+    )
+
+
+def _build_extract_query(
+    schema: str, table: str, cursor_column, inclusive: bool, columns=None
+) -> str:
+    select = _select_list(columns) if columns else "*"
+    query = f"SELECT {select} FROM {_qi(schema)}.{_qi(table)}"
     if cursor_column:
         operator = ">=" if inclusive else ">"
         query += f" WHERE {_qi(cursor_column)} {operator} ?"
@@ -157,6 +183,7 @@ class AzureSqlSource(BaseSource):
         self._conn = pyodbc.connect(
             _build_connection_string(config), timeout=CONNECT_TIMEOUT_SECONDS
         )
+        self._conn.add_output_converter(_SQL_SS_TIMESTAMPOFFSET, _datetimeoffset)
 
     def _locate(self, stream: str) -> tuple[str, str]:
         # A stream is a bare table name in the connection's schema; a dot is part of the
@@ -203,8 +230,18 @@ class AzureSqlSource(BaseSource):
         if state and state.get("cursor_value") is not None:
             cursor_column = state["cursor_column"]
             params.append(state["cursor_value"])
+        cur = self._conn.cursor()
+        cur.execute(
+            "SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS "
+            "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
+            schema_name,
+            table,
+        )
+        columns = [tuple(row) for row in cur.fetchall()]
+        cur.close()
         query = _build_extract_query(
-            schema_name, table, cursor_column, bool(state and state.get("inclusive"))
+            schema_name, table, cursor_column, bool(state and state.get("inclusive")),
+            columns=columns if any(dtype == "sql_variant" for _, dtype in columns) else None,
         )
         cur = self._conn.cursor()
         try:
