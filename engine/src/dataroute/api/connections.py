@@ -155,12 +155,18 @@ def update_connection(session, fernet, tenant_id, conn_id, payload) -> dict:
     # existing kv: ref pass straight through _store_secrets; a new plaintext value is re-encrypted.
     row, role = _find_row(session, tenant_id, conn_id)
     connector = _connector_for(role, row.connector)
+    # An omitted secret field means "keep the stored one" (it was deleted). It is merged as
+    # the stored ref, so _store_secrets still demands re-entry if any setting changed.
+    config = {
+        **{k: v for k, v in row.config.items() if k in secret_fields(connector.config_schema)},
+        **payload.config,
+    }
     try:
-        validate_connector_config(connector, payload.config)
+        validate_connector_config(connector, config)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     stored = _store_secrets(
-        payload.config, connector.config_schema, tenant_id, fernet, session, existing=row.config
+        config, connector.config_schema, tenant_id, fernet, session, existing=row.config
     )
     replaced = _secret_refs(row.config) - _secret_refs(stored)
     row.name = payload.name
