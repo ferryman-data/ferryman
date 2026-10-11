@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   api,
   type CatalogOptions,
@@ -19,6 +19,15 @@ const STEPS = ['Route', 'Behavior', 'Schedule & review']
 
 export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const [step, setStep] = useState(0)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const shownStep = useRef(step)
+  // A step change replaces the form under the focused button; moving focus to the new
+  // heading keeps the user's place and makes screen readers announce the step.
+  useEffect(() => {
+    if (shownStep.current === step) return
+    shownStep.current = step
+    heading.current?.focus()
+  }, [step])
   const [connections, setConnections] = useState<Connection[]>([])
   const [connectors, setConnectors] = useState<ConnectorCatalogEntry[]>([])
   const [options, setOptions] = useState<CatalogOptions | null>(null)
@@ -203,7 +212,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   return (
     <div className="card form wizard">
       <div className="steps-head">
-        <h3>{STEPS[step]}</h3>
+        <h3 ref={heading} tabIndex={-1}>
+          {STEPS[step]}
+        </h3>
         <span className="crumb">
           {stream && `${sourceConn?.name ?? '…'}.${stream} → ${destConn?.name ?? '…'} · `}step {step + 1}/
           {STEPS.length}

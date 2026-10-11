@@ -17,8 +17,9 @@ function setup(login = vi.fn().mockResolvedValue(undefined)) {
 }
 
 const submit = () => fireEvent.submit(document.querySelector('form') as HTMLFormElement)
-const type = (placeholder: string, value: string) =>
-  fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value } })
+// By label: L-27 replaced placeholder-only inputs, which screen readers can't name reliably.
+const type = (label: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } })
 
 describe('Login', () => {
   it('passes the typed credentials to login', async () => {
