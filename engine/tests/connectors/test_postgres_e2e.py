@@ -834,3 +834,28 @@ def test_a_dotted_table_name_runs_end_to_end(pg_config, session, tenant):
         cur.execute('SELECT id, name FROM dst."my.table"')
         assert cur.fetchall() == [(1, "a")]
     check.close()
+
+
+def test_incremental_picks_up_rows_with_a_null_cursor_end_to_end(pg_config, session, tenant):
+    # M-12: WHERE c >= :watermark excludes NULL, so after the first run a row whose cursor
+    # was NULL was never synced, and every run still reported SUCCEEDED.
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text, c int)")
+        cur.execute("INSERT INTO src.items VALUES (1, 'a', 10)")
+    run = _pipeline(session, tenant, pg_config, ReadStrategy.INCREMENTAL, "inc-null", stream="items")
+    pipeline = session.scalars(sa.select(Pipeline).where(Pipeline.name == "inc-null")).one()
+    pipeline.read_config = {"cursor_column": "c"}
+    session.commit()
+    run()
+    with src.cursor() as cur:
+        cur.execute("INSERT INTO src.items VALUES (2, 'b', NULL), (3, 'c', 20)")
+    second = run()
+    assert second.checkpoint_data["cursor_value"] == 20
+    with src.cursor() as cur:
+        cur.execute("UPDATE src.items SET name = 'b2' WHERE id = 2")
+    run()
+    src.close()
+    assert _ids(pg_config, "dst") == _ids(pg_config, "src") == [(1, "a"), (2, "b2"), (3, "c")]
