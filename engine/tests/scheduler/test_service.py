@@ -455,3 +455,58 @@ def test_scheduled_runs_resume_once_retries_are_exhausted(session, tenant):
         )
     ).all()
     assert [r.attempt for r in queued] == [1]
+
+
+def _finish_all(session, pipeline):
+    session.execute(
+        sa.update(PipelineRun)
+        .where(PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED)
+        .values(status=RunStatus.SUCCEEDED, completed_at=datetime.now(timezone.utc))
+    )
+    session.commit()
+
+
+def _run_count(session, pipeline):
+    return session.scalar(
+        sa.select(sa.func.count()).select_from(PipelineRun)
+        .where(PipelineRun.pipeline_id == pipeline.id)
+    )
+
+
+@pytest.mark.parametrize("schedule_type", [ScheduleType.SLA_DRIVEN, ScheduleType.FIXED_INTERVAL])
+def test_a_second_scheduler_with_a_stale_view_cannot_requeue_a_first_run(
+    session, tenant, schedule_type
+):
+    # L-02: due runs were scheduled_for=now, which never repeats, so the dedup index never
+    # fired. A scheduler that read "no runs yet" before another one's run finished queued a
+    # second first run. The slot is now derived from state every scheduler sees alike.
+    pipeline = _make_pipeline(session, tenant, schedule_type=schedule_type)
+    SchedulerService(session=session, stale_claim_threshold_seconds=600)._enqueue_if_due(pipeline)
+    _finish_all(session, pipeline)
+
+    stale = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    with patch.object(stale, "_latest_run", return_value=None):
+        stale._enqueue_if_due(pipeline)
+
+    assert _run_count(session, pipeline) == 1
+
+
+def test_a_second_scheduler_with_a_stale_view_cannot_requeue_a_breached_sla_run(session, tenant):
+    pipeline = _make_pipeline(session, tenant)
+    old = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=5),
+        started_at=datetime.now(timezone.utc) - timedelta(hours=5),
+        completed_at=datetime.now(timezone.utc) - timedelta(hours=5),
+    )
+    session.add(old)
+    session.commit()
+    SchedulerService(session=session, stale_claim_threshold_seconds=600)._enqueue_if_due(pipeline)
+    assert _run_count(session, pipeline) == 2
+    _finish_all(session, pipeline)
+
+    stale = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    with patch.object(stale, "_latest_run", return_value=old):
+        stale._enqueue_if_due(pipeline)
+
+    assert _run_count(session, pipeline) == 2
