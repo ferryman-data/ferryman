@@ -305,3 +305,37 @@ def test_soft_delete_requires_merge(mode):
 
 def test_postgres_destination_declares_soft_delete():
     assert DeleteStrategy.SOFT_DELETE in PostgresDestination.supported_delete_strategies
+
+
+# --- config_schema strictness (M-21) ---
+
+from dataroute.connectors.destinations.postgres import PostgresDestination  # noqa: E402
+from dataroute.connectors.sources.azure_sql import AzureSqlSource  # noqa: E402
+
+_PG_OK = {"host": "h", "dbname": "d", "user": "u"}
+_AZ_OK = {"server": "h", "database": "d", "user": "u"}
+
+
+@pytest.mark.parametrize("connector, config", [
+    (PostgresSource(), {**_PG_OK, "ssl_mode": "verify-full"}),  # typo: TLS silently dropped
+    (PostgresSource(), {**_PG_OK, "pasword": "x"}),
+    (PostgresSource(), {**_PG_OK, "sslmode": "verify-ful"}),
+    (PostgresSource(), {**_PG_OK, "port": 0}),
+    (PostgresSource(), {**_PG_OK, "port": 70000}),
+    (PostgresDestination(), {**_PG_OK, "ssl_mode": "require"}),
+    (PostgresDestination(), {**_PG_OK, "sslmode": "on"}),
+    (AzureSqlSource(), {**_AZ_OK, "encryption": "yes"}),
+    (AzureSqlSource(), {**_AZ_OK, "port": -1}),
+])
+def test_config_schema_rejects_typos_and_bad_values(connector, config):
+    with pytest.raises(PipelineConfigError):
+        validate_connector_config(connector, config)
+
+
+@pytest.mark.parametrize("connector, config", [
+    (PostgresSource(), {**_PG_OK, "port": 5432, "sslmode": "verify-full", "schema": "s", "password": "p"}),
+    (PostgresDestination(), {**_PG_OK, "sslmode": "disable"}),
+    (AzureSqlSource(), {**_AZ_OK, "port": 1433, "encrypt": "yes", "trust_server_certificate": "no"}),
+])
+def test_config_schema_accepts_valid_configs(connector, config):
+    validate_connector_config(connector, config)

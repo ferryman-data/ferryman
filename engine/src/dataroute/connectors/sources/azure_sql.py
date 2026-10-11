@@ -152,7 +152,12 @@ class AzureSqlSource(BaseSource):
                 "type": "string",
                 "description": "SQL Server / Azure SQL hostname (e.g. myserver.database.windows.net).",
             },
-            "port": {"type": "integer", "description": "Server port. Defaults to 1433."},
+            "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535,
+                "description": "Server port. Defaults to 1433.",
+            },
             "database": {"type": "string", "description": "Name of the database to connect to."},
             "user": {"type": "string", "description": "SQL login username."},
             "password": {
@@ -184,6 +189,8 @@ class AzureSqlSource(BaseSource):
             },
         },
         "required": ["server", "database", "user"],
+        # A misspelled key was silently ignored, falling back to the default.
+        "additionalProperties": False,
     }
 
     def __init__(self) -> None:
