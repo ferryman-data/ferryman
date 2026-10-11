@@ -116,3 +116,17 @@ describe('RunsTable cancel', () => {
     expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
   })
 })
+
+describe('RunsTable keyboard access', () => {
+  it('expands a run from a real button that reports its state', () => {
+    // M-24: only the <tr> was clickable, so run details (errors, Cancel) were mouse-only.
+    render(<RunsTable runs={[run({ status: 'FAILED', error_message: 'boom' })]} />)
+    const toggle = screen.getByRole('button', { name: /Failed/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('boom')).toBeInTheDocument()
+    fireEvent.click(toggle)
+    expect(screen.queryByText('boom')).toBeNull()
+  })
+})

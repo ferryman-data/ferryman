@@ -108,7 +108,18 @@ function RunRows({
       <tr className="clickable" onClick={onToggle}>
         {pipelineName && <td className="mono">{pipelineName(r.pipeline_id)}</td>}
         <td>
-          <span className={statusClass(r.status)}>{statusLabel(r.status)}</span>
+          <button
+            type="button"
+            className="row-toggle"
+            aria-expanded={isOpen}
+            aria-controls={`run-${r.id}`}
+            onClick={(e) => {
+              e.stopPropagation()
+              onToggle()
+            }}
+          >
+            <span className={statusClass(r.status)}>{statusLabel(r.status)}</span>
+          </button>
           {isRetryable(r.status) && <span className="muted small"> · retry {r.attempt}</span>}
         </td>
         <td>{when(r.started_at ?? r.queued_at)}</td>
@@ -118,7 +129,7 @@ function RunRows({
         <td className="num">{r.records_skipped || '—'}</td>
       </tr>
       {isOpen && (
-        <tr>
+        <tr id={`run-${r.id}`}>
           <td colSpan={cols}>
             <div className="run-detail">
               <div className="phases">
