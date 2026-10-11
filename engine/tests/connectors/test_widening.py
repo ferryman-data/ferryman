@@ -97,3 +97,19 @@ def test_integer_family_widens_up_only_property(lo, hi):
 def test_array_types_never_widen(t, arr):
     assert _is_widening(arr, t) is False
     assert _is_widening(t, arr) is False
+
+
+@pytest.mark.parametrize("zone", ["without time zone", "with time zone"])
+@pytest.mark.parametrize("family", ["timestamp", "time"])
+def test_fractional_second_precision_widens_up_only(family, zone):
+    # M-14: timestamp(0) -> timestamp(6) was rejected as an incompatible type change
+    # (CONFIG_ERROR); _base_type cut "timestamp(0) without time zone" down to "timestamp".
+    assert _is_widening(f"{family}(0) {zone}", f"{family}(3) {zone}")
+    assert _is_widening(f"{family}(0) {zone}", f"{family} {zone}")  # no precision = 6
+    assert not _is_widening(f"{family} {zone}", f"{family}(3) {zone}")
+    assert not _is_widening(f"{family}(3) {zone}", f"{family}(0) {zone}")
+
+
+def test_precision_never_crosses_a_time_zone_or_family():
+    assert not _is_widening("timestamp(0) without time zone", "timestamp(6) with time zone")
+    assert not _is_widening("time(0) without time zone", "timestamp(6) without time zone")

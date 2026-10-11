@@ -1140,3 +1140,15 @@ def test_a_not_null_column_the_source_dropped_is_relaxed(pg_config):
     assert _rows(pg_config, "SELECT id, name, legacy FROM users") == [(1, "a", None)]
     assert _rows(pg_config, "SELECT attnotnull FROM pg_attribute WHERE attrelid = 'users'::regclass "
                             "AND attname = '_extracted_at'")[0][0] is False, "curated column untouched"
+
+
+def test_timestamp_precision_is_widened_in_place(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id integer PRIMARY KEY, ts timestamp(0) without time zone)")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "ts": "timestamp without time zone"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+    assert _col_type(pg_config, "users", "ts") == "timestamp without time zone"
