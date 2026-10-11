@@ -449,3 +449,24 @@ def test_test_resolves_secrets_the_way_the_worker_does(client, user, api_engine,
     r = client.post(f"/connections/{created['id']}/test")
     assert r.json() == {"ok": True, "error": None}
     assert seen["password"] == "from-env"
+
+
+def test_update_without_a_secret_keeps_the_stored_one(client, user):
+    # L-09: PATCH behaved like PUT; omitting the password deleted it.
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    config = {k: v for k, v in created["config"].items() if k != "password"}
+    r = client.patch(f"/connections/{created['id']}", json={"name": "renamed", "config": config})
+    assert r.status_code == 200, r.text
+    assert r.json()["config"]["password"] == created["config"]["password"]
+
+
+def test_update_without_a_secret_after_changing_a_setting_must_reenter_it(client, user):
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    config = {k: v for k, v in created["config"].items() if k != "password"}
+    r = client.patch(
+        f"/connections/{created['id']}", json={"name": "x", "config": {**config, "host": "elsewhere"}}
+    )
+    assert r.status_code == 400
+    assert "re-enter" in r.json()["detail"]
