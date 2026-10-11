@@ -192,6 +192,14 @@ def test_update_rejects_empty_primary_key(client, user):
     assert client.patch(f"/pipelines/{p['id']}", json={"primary_key_columns": []}).status_code == 400
 
 
+def test_update_rejects_a_repeated_primary_key_column(client, user):
+    _login(client, user)
+    p = _make(client)
+    res = client.patch(f"/pipelines/{p['id']}", json={"primary_key_columns": ["id", "id"]})
+    assert res.status_code == 400
+    assert "more than once" in res.json()["detail"]
+
+
 def test_update_ignores_locked_route_fields(client, user):
     _login(client, user)
     p = _make(client)

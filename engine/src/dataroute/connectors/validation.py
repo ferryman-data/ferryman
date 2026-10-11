@@ -44,6 +44,10 @@ def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestina
     # APPEND/REPLACE skip existing keys) so reprocessing never produces duplicate rows.
     if not pipeline.primary_key_columns:
         raise PipelineConfigError("primary_key_columns is required (non-empty) for all pipelines")
+    pk = pipeline.primary_key_columns
+    repeated = sorted({c for c in pk if pk.count(c) > 1})
+    if repeated:
+        raise PipelineConfigError(f"primary_key_columns lists a column more than once: {repeated}")
     # REPLACE replaces the whole table with the staged set, so it needs a complete
     # snapshot — only FULL_LOAD provides one. With a partial set (INCREMENTAL) it
     # would discard every unchanged row.
