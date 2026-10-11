@@ -213,7 +213,7 @@ def test_discover_maps_sqlserver_types(mssql_config):
     src = AzureSqlSource()
     src.connect(mssql_config)
     try:
-        schema = src.discover("dbo.things")
+        schema = src.discover(\"things\")
     finally:
         src.close()
     assert schema.columns == {
@@ -238,7 +238,7 @@ def test_extract_full_load(mssql_config):
     src = AzureSqlSource()
     src.connect(mssql_config)
     try:
-        rows = list(src.extract("dbo.users", None))
+        rows = list(src.extract(\"users\", None))
     finally:
         src.close()
     assert {r.data["id"]: r.data["name"] for r in rows} == {1: "Alice", 2: "Bob"}
@@ -256,10 +256,10 @@ def test_extract_incremental(mssql_config):
     src.connect(mssql_config)
     try:
         inclusive = list(src.extract(
-            "dbo.events", {"cursor_column": "v", "cursor_value": 20, "inclusive": True}
+            \"events\", {"cursor_column": "v", "cursor_value": 20, "inclusive": True}
         ))
         exclusive = list(src.extract(
-            "dbo.events", {"cursor_column": "v", "cursor_value": 20, "inclusive": False}
+            \"events\", {"cursor_column": "v", "cursor_value": 20, "inclusive": False}
         ))
     finally:
         src.close()
@@ -278,10 +278,10 @@ def test_has_unique_key(mssql_config):
     src = AzureSqlSource()
     src.connect(mssql_config)
     try:
-        assert src.has_unique_key("dbo.pk_t", ["id"]) is True
-        assert src.has_unique_key("dbo.pk_t", ["id", "region"]) is True  # subset covers
-        assert src.has_unique_key("dbo.no_pk_t", ["id"]) is False
-        assert src.has_unique_key("dbo.missing", ["id"]) is None
+        assert src.has_unique_key(\"pk_t\", ["id"]) is True
+        assert src.has_unique_key(\"pk_t\", ["id", "region"]) is True  # subset covers
+        assert src.has_unique_key(\"no_pk_t\", ["id"]) is False
+        assert src.has_unique_key(\"missing\", ["id"]) is None
     finally:
         src.close()
 
