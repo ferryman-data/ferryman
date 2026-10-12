@@ -51,7 +51,8 @@ describe('RunFilters', () => {
   it('offers an all-statuses escape hatch alongside each status', async () => {
     render(<RunFilters statuses={statuses} status="" onStatus={() => {}} />)
     await open('Filter by status')
-    expect(optionText()).toEqual(['All statuses', 'SUCCEEDED', 'FAILED'])
+    // UX-25: options were raw enums while the table says "Failed".
+    expect(optionText()).toEqual(['All statuses', 'Succeeded', 'Failed'])
   })
 
   it('reports the chosen status, and empty string for all', async () => {
@@ -59,7 +60,7 @@ describe('RunFilters', () => {
     render(<RunFilters statuses={statuses} status="" onStatus={onStatus} />)
 
     await open('Filter by status')
-    clickOption('FAILED')
+    clickOption('Failed')
     expect(onStatus).toHaveBeenCalledWith('FAILED')
 
     await open('Filter by status')

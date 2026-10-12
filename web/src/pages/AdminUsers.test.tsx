@@ -100,11 +100,20 @@ describe('AdminUsers actions', () => {
     fireEvent.click(screen.getByLabelText('Role for member@x.dev'))
     await waitFor(() => expect(document.querySelectorAll('[role=option]').length).toBe(2))
     const adminOpt = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
-      (o) => o.textContent === 'ADMIN',
+      (o) => o.textContent === 'Admin',
     )
     fireEvent.click(adminOpt as HTMLElement)
 
     await waitFor(() => expect(update).toHaveBeenCalledWith('u2', { role: 'ADMIN' }))
+  })
+
+  it('names roles in sentence case, not as enums', async () => {
+    // UX-25: the role select and the self tag showed ADMIN / MEMBER.
+    renderPage()
+    await waitFor(() => expect(screen.getByText('admin@x.dev')).toBeInTheDocument())
+    expect(screen.getByText('Admin', { selector: '.tag' })).toBeInTheDocument()
+    expect(screen.queryByText('ADMIN')).toBeNull()
+    expect(screen.queryByText('MEMBER')).toBeNull()
   })
 
   it('confirms before deleting another user', async () => {

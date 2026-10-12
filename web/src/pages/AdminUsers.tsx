@@ -8,9 +8,10 @@ import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 
 const ROLES = [
-  { value: 'ADMIN', label: 'ADMIN' },
-  { value: 'MEMBER', label: 'MEMBER' },
+  { value: 'ADMIN', label: 'Admin' },
+  { value: 'MEMBER', label: 'Member' },
 ]
+const roleLabel = (role: string) => ROLES.find((r) => r.value === role)?.label ?? role
 
 // Mirrors NewPassword in engine/src/dataroute/api/schemas.py.
 const MIN_PASSWORD = 8
@@ -162,14 +163,14 @@ export default function AdminUsers() {
                   <td>
                     {isSelf ? (
                       // The server refuses self-role changes; don't offer the control.
-                      <span className="tag">{u.role}</span>
+                      <span className="tag">{roleLabel(u.role)}</span>
                     ) : (
                       <Select
                         ariaLabel={`Role for ${u.email}`}
                         value={u.role}
                         options={ROLES}
                         onChange={(v) =>
-                          void act(() => api.updateUser(u.id, { role: v }), `${u.email}: now ${v}`)
+                          void act(() => api.updateUser(u.id, { role: v }), `${u.email}: now ${roleLabel(v)}`)
                         }
                       />
                     )}
