@@ -77,7 +77,7 @@ function DurationField({
           <input
             type="number"
             min={1}
-            placeholder="—"
+            placeholder="e.g. 45"
             value={customValue}
             onChange={(e) => applyCustom(e.target.value, unit)}
           />
