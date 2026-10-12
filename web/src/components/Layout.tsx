@@ -69,7 +69,10 @@ export default function Layout() {
           ))}
         </nav>
         <div className="sidebar-footer">
-          <span className="email">{user?.email}</span>
+          <div className="who">
+            {user?.tenant_name && <span className="tenant">{user.tenant_name}</span>}
+            <span className="email">{user?.email}</span>
+          </div>
           <button className="link" onClick={toggle}>
             {theme === 'dark' ? 'Light mode' : 'Dark mode'}
           </button>

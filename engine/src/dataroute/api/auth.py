@@ -2,6 +2,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from dataroute.api.security import DUMMY_HASH, verify_password
+from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User
 
 
@@ -29,3 +30,14 @@ def end_sessions(session, user: User) -> None:
     # it expires; bumping the version invalidates every session the user holds.
     user.session_version += 1
     session.commit()
+
+
+def me(session, user: User) -> dict:
+    tenant = session.get(Tenant, user.tenant_id)
+    return {
+        "id": user.id,
+        "email": user.email,
+        "tenant_id": user.tenant_id,
+        "role": user.role.value,
+        "tenant_name": tenant.name,
+    }

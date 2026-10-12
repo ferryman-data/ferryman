@@ -473,7 +473,8 @@ typography of any older mockup before treating it as a spec.
   engine for tests); `routes/` (one router per resource, included in `create_app`);
   `deps.py` (`get_session` yields from `app.state.session_factory`; `current_user` reads
   `request.session["user_id"]`, 401 otherwise, **tenant_id comes from the user, never the
-  client**); `security.py` (argon2 hash/verify); `schemas.py` (Pydantic, `from_attributes`);
+  client**; `/me` and login return `MeOut` — the user plus `tenant_name`, which the sidebar footer
+  shows above the email, UX review UX-35); `security.py` (argon2 hash/verify); `schemas.py` (Pydantic, `from_attributes`);
   `catalog.py` (tooltip copy + matrix constraints — **the single source of truth** for the
   wizard; mirror `connectors/validation.py`). The three are tied by
   `web/src/wizard/matrix.contract.json` (published constraints + the enforced verdict for every

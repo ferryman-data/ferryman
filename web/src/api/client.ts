@@ -3,6 +3,8 @@ export interface User {
   email: string
   tenant_id: string
   role: string
+  // /me and login only (MeOut): the tenant the user works in.
+  tenant_name?: string
 }
 
 export interface JsonSchemaProp {

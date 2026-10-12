@@ -46,6 +46,27 @@ describe('Layout sign out', () => {
   })
 })
 
+describe('Layout footer', () => {
+  it('names the tenant above the signed-in user', () => {
+    // UX-35: the IA spec puts the team in the sidebar footer; it showed only the email.
+    vi.spyOn(auth, 'useAuth').mockReturnValue({
+      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN', tenant_name: 'acme' },
+      loading: false,
+      login: vi.fn(),
+      logout: vi.fn(),
+    } as never)
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <Layout />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    const who = screen.getByText('acme').closest('.who')
+    expect(who?.textContent).toBe('acmea@b.com')
+  })
+})
+
 describe('Layout skip link', () => {
   it('offers a skip link to the main content as the first stop', () => {
     // UX-04: seven tab stops (nav, theme toggle, sign out) came before the content on
