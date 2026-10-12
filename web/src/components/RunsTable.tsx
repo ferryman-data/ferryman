@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, type Run } from '../api/client'
 import {
   errorHeadline,
@@ -128,7 +129,13 @@ function RunRows({
   return (
     <>
       <tr className="clickable" onClick={onToggle}>
-        {pipelineName && <td className="pipeline-cell">{pipelineName(r.pipeline_id)}</td>}
+        {pipelineName && (
+          <td className="pipeline-cell">
+            <Link to={`/pipelines/${r.pipeline_id}`} className="link" onClick={(e) => e.stopPropagation()}>
+              {pipelineName(r.pipeline_id)}
+            </Link>
+          </td>
+        )}
         <td>
           <button
             type="button"

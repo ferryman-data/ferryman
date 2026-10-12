@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, type Connection, type ConnectorCatalogEntry } from '../api/client'
 import ConnectionForm from '../components/ConnectionForm'
+import Breadcrumb from '../components/Breadcrumb'
 import { loadFailed } from '../lib/errors'
 
 export default function ConnectionEdit() {
@@ -27,12 +28,9 @@ export default function ConnectionEdit() {
   return (
     <div>
       <div className="page-head">
-        <div className="titles">
-          <h2>Edit connection</h2>
-          <span className="subtitle">
-            <span className="mono">{existing.name}</span>
-          </span>
-        </div>
+        <Breadcrumb
+          trail={[{ label: 'Connections', to: '/connections' }, { label: existing.name }, { label: 'Edit' }]}
+        />
       </div>
       <ConnectionForm
         catalog={catalog}

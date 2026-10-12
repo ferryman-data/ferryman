@@ -381,6 +381,12 @@ typography of any older mockup before treating it as a spec.
     failed" (FAILED + CONFIG_ERROR) from its own `limit: 20` runs request, separate from the paged,
     filterable table. Not built: "next run in ~Xm" — it needs `scheduler/evaluator.py:next_run_time`
     and the scheduler's guards exposed through the API, not re-derived in the SPA.
+    **One breadcrumb, and related objects link to each other** (UX review UX-13): every detail, edit
+    and new page heads itself with `components/Breadcrumb` — `Section / Object / Action` (Pipelines /
+    name / Edit, Connections / name / Edit, Pipelines / New pipeline), the last crumb
+    `aria-current="page"`; list pages keep a plain title. A run's pipeline name links to the
+    pipeline (the link stops propagation so it doesn't toggle the row), and pipeline detail's source
+    and destination link to their connection pages. `RunsTable` now needs a router in tests.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting

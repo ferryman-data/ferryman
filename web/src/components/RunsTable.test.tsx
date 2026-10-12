@@ -1,7 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import RunsTable from './RunsTable'
 import { api, ApiError, type Run } from '../api/client'
+
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: MemoryRouter })
 
 function run(over: Partial<Run> = {}): Run {
   return {
@@ -45,6 +49,15 @@ describe('RunsTable', () => {
     const started = screen.getAllByRole('cell')[2]
     expect(started).toHaveClass('when')
     expect(started.textContent).not.toMatch(/2026/)
+  })
+
+  it("links a run's pipeline without toggling the row", () => {
+    // UX-13: the name was plain text, so run -> pipeline meant the sidebar and a search by eye.
+    render(<RunsTable runs={[run()]} pipelineName={() => 'Demo'} />)
+    const link = screen.getByRole('link', { name: 'Demo' })
+    expect(link).toHaveAttribute('href', '/pipelines/p1')
+    fireEvent.click(link)
+    expect(screen.queryByText(/worker w1/)).toBeNull()
   })
 
   it('renders record counts, using a dash for zero', () => {

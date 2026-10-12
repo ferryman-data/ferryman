@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
 import PipelineEditForm from '../components/PipelineEditForm'
+import Breadcrumb from '../components/Breadcrumb'
 import { loadFailed } from '../lib/errors'
 
 export default function PipelineEdit() {
@@ -22,12 +23,13 @@ export default function PipelineEdit() {
   return (
     <div>
       <div className="page-head">
-        <h2>
-          <Link to={`/pipelines/${pipeline.id}`} className="link">
-            {pipeline.name}
-          </Link>{' '}
-          <span className="muted">/</span> Edit
-        </h2>
+        <Breadcrumb
+          trail={[
+            { label: 'Pipelines', to: '/pipelines' },
+            { label: pipeline.name, to: `/pipelines/${pipeline.id}` },
+            { label: 'Edit' },
+          ]}
+        />
       </div>
       <PipelineEditForm pipeline={pipeline} onSaved={back} onCancel={back} />
     </div>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, type CatalogOptions, type Connection, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
+import Breadcrumb from '../components/Breadcrumb'
 import PipelineActions from '../components/PipelineActions'
 import Pagination from '../components/Pagination'
 import RunFilters from '../components/RunFilters'
@@ -101,11 +102,7 @@ export default function PipelineDetail() {
     return error ? (
       <div>
         <div className="page-head">
-          <h2>
-            <Link to="/pipelines" className="link">
-              Pipelines
-            </Link>
-          </h2>
+          <Breadcrumb trail={[{ label: 'Pipelines', to: '/pipelines' }]} />
         </div>
         <p className="error">{error}</p>
       </div>
@@ -124,12 +121,7 @@ export default function PipelineDetail() {
   return (
     <div>
       <div className="page-head">
-        <h2>
-          <Link to="/pipelines" className="link">
-            Pipelines
-          </Link>{' '}
-          <span className="muted">/</span> <span className="mono">{pipeline.name}</span>
-        </h2>
+        <Breadcrumb trail={[{ label: 'Pipelines', to: '/pipelines' }, { label: pipeline.name }]} />
         <div className="row-actions">
           <Link
             to={`/pipelines/${pipeline.id}/edit`}
@@ -154,10 +146,14 @@ export default function PipelineDetail() {
 
       <div className="card detail-card">
         <div className="spec">
-          <span className="node">{src}</span>
+          <Link to={`/connections/${pipeline.source_connection_id}/edit`} className="node">
+            {src}
+          </Link>
           <span className="tag">{pipeline.stream}</span>
           <span className="arrow">──▸</span>
-          <span className="node">{dst}</span>
+          <Link to={`/connections/${pipeline.destination_connection_id}/edit`} className="node">
+            {dst}
+          </Link>
         </div>
         <dl className="kv">
           <dt>Read</dt>

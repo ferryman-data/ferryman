@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, type ConnectorCatalogEntry } from '../api/client'
 import ConnectionForm from '../components/ConnectionForm'
+import Breadcrumb from '../components/Breadcrumb'
 import { loadFailed } from '../lib/errors'
 
 export default function ConnectionNew() {
@@ -23,7 +24,7 @@ export default function ConnectionNew() {
   return (
     <div>
       <div className="page-head">
-        <h2>New connection</h2>
+        <Breadcrumb trail={[{ label: 'Connections', to: '/connections' }, { label: 'New connection' }]} />
       </div>
       {error && <p className="error">{error}</p>}
       <ConnectionForm

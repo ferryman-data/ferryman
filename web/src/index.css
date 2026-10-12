@@ -115,6 +115,17 @@ h2 {
   letter-spacing: -0.025em;
   margin: 0;
 }
+/* Section / Object / Action (components/Breadcrumb). */
+h2.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+}
+h2.crumbs .sep {
+  color: var(--muted);
+  font-weight: 400;
+}
 h3 {
   font-size: 1rem;
   font-weight: 600;
@@ -661,6 +672,9 @@ table.grid th.num {
 table.grid td.pipeline-cell {
   color: var(--text);
   font-weight: 600;
+}
+table.grid td.pipeline-cell .link {
+  font-weight: inherit;
 }
 table.grid td.when {
   font-family: var(--font-mono);
@@ -1655,6 +1669,10 @@ td.empty .empty-t {
   font-family: var(--font-mono);
   font-weight: 600;
   color: var(--text);
+  text-decoration: none;
+}
+.spec .node:hover {
+  color: var(--accent);
 }
 .detail-card {
   display: flex;

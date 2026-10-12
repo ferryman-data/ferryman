@@ -103,6 +103,17 @@ describe('ConnectionEdit', () => {
     await waitFor(() => expect(screen.getByText(/localhost/)).toBeInTheDocument())
   })
 
+  // UX-13: this page had "Edit connection" and a subtitle; the pipeline pages had crumbs.
+  it('uses the Section / Object / Action breadcrumb', async () => {
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
+    vi.spyOn(api, 'getConnection').mockResolvedValue(conn)
+    wrap(<ConnectionEdit />)
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Connections/localhost/Edit'),
+    )
+    expect(screen.getByRole('link', { name: 'Connections' })).toHaveAttribute('href', '/connections')
+  })
+
   it('reports a failure to load the connection', async () => {
     vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
     vi.spyOn(api, 'getConnection').mockRejectedValue(new Error('404 not found'))
@@ -126,7 +137,9 @@ describe('PipelineEdit', () => {
     vi.spyOn(api, 'streamSchema').mockImplementation(() => new Promise(() => {}))
     wrap(<PipelineEdit />)
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
-    expect(screen.getByText('Edit')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Pipelines/Demo/Edit')
+    expect(screen.getByRole('link', { name: 'Pipelines' })).toHaveAttribute('href', '/pipelines')
+    expect(screen.getByRole('link', { name: 'Demo' })).toHaveAttribute('href', '/pipelines/x1')
   })
 
   it('shows the error instead of the form when the pipeline cannot load', async () => {

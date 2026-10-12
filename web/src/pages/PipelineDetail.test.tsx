@@ -145,6 +145,20 @@ describe('PipelineDetail', () => {
     expect(screen.getByText(/pg-dst/)).toBeInTheDocument()
   })
 
+  it('links the source and destination to their connections', async () => {
+    stub()
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'pg-src' })).toHaveAttribute('href', '/connections/s1/edit')
+    expect(screen.getByRole('link', { name: 'pg-dst' })).toHaveAttribute('href', '/connections/d1/edit')
+  })
+
+  it('heads the page with the shared breadcrumb', async () => {
+    stub()
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Pipelines/Demo')
+  })
+
   it('requests only this pipeline runs, paged', async () => {
     const pr = stub()
     renderPage()
