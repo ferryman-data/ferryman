@@ -66,6 +66,14 @@ describe('RunsTable', () => {
     expect(document.querySelector('table.grid')?.parentElement).toHaveClass('table-scroll')
   })
 
+  it('marks a time as the queue time when the run never started', () => {
+    // UX-23: Started fell back to queued_at with nothing saying so.
+    render(<RunsTable runs={[run({ status: 'QUEUED', started_at: null, completed_at: null })]} />)
+    const cell = screen.getAllByRole('cell')[1]
+    expect(cell.textContent).toMatch(/^queued /)
+    expect(cell.querySelector('.muted')).not.toBeNull()
+  })
+
   it('renders record counts, using a dash for zero', () => {
     render(<RunsTable runs={[run({ records_extracted: 0, records_written: 5, records_skipped: 0 })]} />)
     expect(screen.getByText('5')).toBeInTheDocument()

@@ -169,7 +169,9 @@ function RunRows({
             </span>
           )}
         </td>
-        <td className="when">{shortWhen(r.started_at ?? r.queued_at)}</td>
+        <td className="when">
+          {r.started_at ? shortWhen(r.started_at) : <span className="muted">queued {shortWhen(r.queued_at)}</span>}
+        </td>
         <td>{formatDuration(r)}</td>
         <td className="num">{r.records_extracted || '—'}</td>
         <td className="num">{r.records_written || '—'}</td>
