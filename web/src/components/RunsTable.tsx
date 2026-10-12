@@ -22,13 +22,15 @@ interface Props {
   pipelineName?: (id: string) => string
   // Supplying it offers Cancel on active runs; called after a run is cancelled.
   onCancelled?: () => void
+  // Passed while a filter is set: an empty result then means "nothing matches", not "no runs".
+  onClearFilters?: () => void
 }
 
 function when(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : '—'
 }
 
-export default function RunsTable({ runs, error = null, pipelineName, onCancelled }: Props) {
+export default function RunsTable({ runs, error = null, pipelineName, onCancelled, onClearFilters }: Props) {
   const [open, setOpen] = useState<string | null>(null)
   const [cancelling, setCancelling] = useState<Run | null>(null)
   const [busy, setBusy] = useState(false)
@@ -85,7 +87,16 @@ export default function RunsTable({ runs, error = null, pipelineName, onCancelle
             {listStatus(runs, error) === 'empty' && (
               <tr>
                 <td colSpan={pipelineName ? 7 : 6} className="muted">
-                  No runs yet.
+                  {onClearFilters ? (
+                    <>
+                      No runs match these filters ·{' '}
+                      <button type="button" className="link" onClick={onClearFilters}>
+                        Clear filters
+                      </button>
+                    </>
+                  ) : (
+                    'No runs yet.'
+                  )}
                 </td>
               </tr>
             )}

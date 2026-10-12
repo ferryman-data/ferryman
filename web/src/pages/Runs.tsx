@@ -78,6 +78,15 @@ export default function Runs() {
         error={error}
         pipelineName={(id) => names[id] ?? id.slice(0, 8)}
         onCancelled={() => setRefresh((n) => n + 1)}
+        onClearFilters={
+          status || pipelineId
+            ? () => {
+                setStatus('')
+                setPipelineId('')
+                setPage(1)
+              }
+            : undefined
+        }
       />
       <Pagination
         page={page}

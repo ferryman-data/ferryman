@@ -430,7 +430,9 @@ typography of any older mockup before treating it as a spec.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting
-    lists at `[]` showed "No pipelines yet" while loading and beside load errors.
+    lists at `[]` showed "No pipelines yet" while loading and beside load errors. An empty result
+    under an active filter is a third state: `RunsTable` takes `onClearFilters`, passed only while a
+    filter is set, and then says "No runs match these filters · Clear filters" (UX review UX-21).
     `request()` turns FastAPI's 422 `detail` list into `field: msg; …` (it rendered
     `[object Object]`), and reports any 401 except from `/auth/login` through `onUnauthorized`,
     which `AuthContext` uses to drop the user — a session revoked mid-use (M-01 makes logout and
