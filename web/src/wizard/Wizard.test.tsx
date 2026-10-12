@@ -268,6 +268,20 @@ describe('Wizard going Back to change the route', () => {
     expect(document.activeElement?.tagName).toBe('H3')
   })
 
+  it('sends the table to pre-flight so the source itself is checked', async () => {
+    // UX-05: without the stream, pre-flight could only check the strategy matrix and said
+    // "passed" for a primary key the first run then rejected.
+    await chooseCdcThenSwitchToAzure()
+    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    await waitFor(() => expect(api.validatePipeline).toHaveBeenCalled())
+    expect(vi.mocked(api.validatePipeline).mock.calls[0][0]).toMatchObject({
+      stream: 'customers',
+      read_config: null,
+    })
+  })
+
   it('refuses a blank name and trims the one it sends', async () => {
     // L-26: the wizard checked !name, so "   " was accepted; the edit form trimmed.
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)

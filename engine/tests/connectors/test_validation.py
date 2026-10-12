@@ -350,3 +350,47 @@ def test_config_schema_rejects_typos_and_bad_values(connector, config):
 ])
 def test_config_schema_accepts_valid_configs(connector, config):
     validate_connector_config(connector, config)
+
+
+# --- validate_source_stream: the live-source checks shared by pre-flight and the worker ---
+
+from dataroute.connectors.validation import validate_source_stream  # noqa: E402
+
+
+def _stream_pipeline(read_strategy=ReadStrategy.FULL_LOAD, cursor=None, pk=("id",)):
+    return SimpleNamespace(
+        primary_key_columns=list(pk), stream="users", read_strategy=read_strategy,
+        read_config={"cursor_column": cursor} if cursor else None,
+    )
+
+
+def _stream_source(unique=True, cdc_problems=()):
+    return SimpleNamespace(
+        has_unique_key=lambda stream, cols: unique,
+        replica_identity_columns=lambda stream: {"id"},
+        cdc_prerequisite_problems=lambda: list(cdc_problems),
+    )
+
+
+def test_stream_check_reports_a_missing_stream():
+    with pytest.raises(PipelineConfigError, match="'users' not found"):
+        validate_source_stream(_stream_pipeline(), _stream_source(), SourceSchema("users", {}))
+
+
+def test_stream_check_reports_a_missing_cursor_column():
+    with pytest.raises(PipelineConfigError, match="cursor_column 'updated_at' does not exist"):
+        validate_source_stream(
+            _stream_pipeline(ReadStrategy.INCREMENTAL, cursor="updated_at"), _stream_source(), _SRC_SCHEMA
+        )
+
+
+def test_stream_check_runs_the_primary_key_check():
+    with pytest.raises(PipelineConfigError, match="no unique key"):
+        validate_source_stream(_stream_pipeline(), _stream_source(unique=False), _SRC_SCHEMA)
+
+
+def test_stream_check_reports_cdc_prerequisites_only_for_cdc():
+    source = _stream_source(cdc_problems=["wal_level is 'replica'; CDC needs 'logical'"])
+    validate_source_stream(_stream_pipeline(), source, _SRC_SCHEMA)
+    with pytest.raises(PipelineConfigError, match="wal_level"):
+        validate_source_stream(_stream_pipeline(ReadStrategy.CDC), source, _SRC_SCHEMA)

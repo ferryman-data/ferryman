@@ -411,6 +411,31 @@ class PostgresSource(BaseSource):
         # A unique key on a subset of `columns` proves `columns` is unique.
         return any(set(cols) <= target for cols in found)
 
+    def cdc_prerequisite_problems(self) -> list[str]:
+        with self._conn.cursor() as cur:
+            # output_plugin_libraries only exists from Postgres 16.15; missing_ok gives NULL.
+            cur.execute(
+                "SELECT current_setting('wal_level'), "
+                "current_setting('output_plugin_libraries', true), "
+                "(SELECT rolreplication OR rolsuper FROM pg_roles WHERE rolname = current_user)"
+            )
+            wal_level, plugins, can_replicate = cur.fetchone()
+        self._conn.rollback()
+        problems = []
+        if wal_level != "logical":
+            problems.append(
+                f"wal_level is {wal_level!r} on the source; CDC needs 'logical' "
+                f"(set it and restart the server)"
+            )
+        if plugins is not None and "wal2json" not in [p.strip() for p in plugins.split(",")]:
+            problems.append(
+                "output_plugin_libraries on the source does not include wal2json; "
+                "add it and reload the configuration"
+            )
+        if not can_replicate:
+            problems.append("the source user needs the REPLICATION attribute for CDC")
+        return problems
+
     def replica_identity_columns(self, stream: str) -> set[str] | None:
         schema_name, table = self._locate(stream)
         with self._conn.cursor() as cur:

@@ -267,3 +267,15 @@ def test_has_unique_key_ignores_include_columns(pg_config):
     _exec(pg_config, "CREATE TABLE inc (a int NOT NULL, b int); "
                      "CREATE UNIQUE INDEX inc_a ON inc (a) INCLUDE (b)")
     assert _has_uk(pg_config, "inc", ["a"]) is True
+
+
+def test_cdc_prerequisites_report_a_server_without_logical_decoding(pg_config):
+    # The default wal_level is 'replica': every CDC run failed, and was retried, until the
+    # DBA changed it. Pre-flight and the worker now report it as configuration.
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        problems = src.cdc_prerequisite_problems()
+    finally:
+        src.close()
+    assert any("wal_level" in p and "logical" in p for p in problems)

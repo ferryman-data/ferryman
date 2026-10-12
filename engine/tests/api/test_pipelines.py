@@ -492,7 +492,7 @@ def test_cdc_delete_reclaims_the_replication_slot(client, user, mocker):
     fake_src = mocker.Mock()
     fake_src.cleanup_stale_slots = mocker.Mock(return_value=1)
     fake_src.close = mocker.Mock()
-    mocker.patch("dataroute.api.pipelines._connected_source_for_slots", return_value=fake_src)
+    mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
     _login(client, user)
     s, d = _connections(client)
     created = client.post(
@@ -536,7 +536,7 @@ def test_cdc_delete_keeps_other_tenants_slots(client, user, mocker, api_engine):
     _fake_dest(mocker)
     fake_src = mocker.Mock()
     fake_src.cleanup_stale_slots = mocker.Mock(return_value=0)
-    mocker.patch("dataroute.api.pipelines._connected_source_for_slots", return_value=fake_src)
+    mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
     _login(client, user)
     src, dst = _connections(client)
     created = client.post(
@@ -552,7 +552,7 @@ def test_cdc_delete_keeps_other_tenants_slots(client, user, mocker, api_engine):
 def test_slot_cleanup_failure_is_only_a_warning(client, user, mocker):
     _fake_dest(mocker)
     mocker.patch(
-        "dataroute.api.pipelines._connected_source_for_slots",
+        "dataroute.api.pipelines._connected_source",
         side_effect=RuntimeError("source unreachable"),
     )
     _login(client, user)
@@ -733,3 +733,72 @@ def test_enable_does_not_unpause_a_paused_pipeline(client, user):
     client.post(f"/pipelines/{p['id']}/pause")
     assert client.post(f"/pipelines/{p['id']}/enable").status_code == 409
     assert client.get(f"/pipelines/{p['id']}").json()["status"] == "PAUSED"
+
+
+def _live_pair(client, live_pg, table_sql):
+    import psycopg2
+
+    conn = psycopg2.connect(**live_pg)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute(table_sql)
+    conn.close()
+    cfg = dict(live_pg)
+    src = client.post("/connections", json={
+        "name": "live-src", "role": "source", "connector": "postgres", "config": cfg,
+    }).json()["id"]
+    dst = client.post("/connections", json={
+        "name": "live-dst", "role": "destination", "connector": "postgres", "config": cfg,
+    }).json()["id"]
+    return src, dst
+
+
+def _validate(client, src, dst, **over):
+    body = {
+        "source_connection_id": src, "destination_connection_id": dst,
+        "read_strategy": "FULL_LOAD", "write_mode": "MERGE", "delete_strategy": "IGNORE",
+        "primary_key_columns": ["id"], "stream": "people",
+    } | over
+    return client.post("/pipelines/validate", json=body).json()
+
+
+def test_preflight_checks_the_source_key_against_the_live_table(client, user, live_pg):
+    # UX-05: pre-flight only checked the strategy matrix, so a non-unique primary key
+    # "passed" and the first run ended CONFIG_ERROR.
+    _login(client, user)
+    src, dst = _live_pair(client, live_pg, "CREATE TABLE people (id int PRIMARY KEY, name text)")
+    assert _validate(client, src, dst) == {"valid": True, "errors": []}
+    bad = _validate(client, src, dst, primary_key_columns=["name"])
+    assert bad["valid"] is False
+    assert "no unique key" in bad["errors"][0]
+
+
+def test_preflight_reports_a_missing_table_and_cursor(client, user, live_pg):
+    _login(client, user)
+    src, dst = _live_pair(client, live_pg, "CREATE TABLE people (id int PRIMARY KEY, name text)")
+    assert "not found" in _validate(client, src, dst, stream="nobody")["errors"][0]
+    bad = _validate(client, src, dst, read_strategy="INCREMENTAL",
+                    read_config={"cursor_column": "updated_at"})
+    assert "cursor_column 'updated_at' does not exist" in bad["errors"][0]
+
+
+def test_preflight_checks_cdc_prerequisites(client, user, live_pg):
+    # The CDC pipeline in the UX review "passed" against a server with wal_level=replica
+    # and failed on its first run.
+    _login(client, user)
+    src, dst = _live_pair(client, live_pg, "CREATE TABLE people (id int PRIMARY KEY, name text)")
+    bad = _validate(client, src, dst, read_strategy="CDC")
+    assert bad["valid"] is False
+    assert "wal_level" in bad["errors"][0]
+
+
+def test_preflight_reports_an_unreachable_source(client, user):
+    _login(client, user)
+    cfg = {"host": "127.0.0.1", "port": 1, "dbname": "d", "user": "u", "password": "p"}
+    src = client.post("/connections", json={
+        "name": "down", "role": "source", "connector": "postgres", "config": cfg}).json()["id"]
+    dst = client.post("/connections", json={
+        "name": "down-dst", "role": "destination", "connector": "postgres", "config": cfg}).json()["id"]
+    bad = _validate(client, src, dst)
+    assert bad["valid"] is False
+    assert bad["errors"][0].startswith("Could not check the source:")

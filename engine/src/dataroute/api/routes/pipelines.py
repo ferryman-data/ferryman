@@ -22,8 +22,13 @@ def create(body: PipelineCreate, user=Depends(current_user), db=Depends(get_sess
 
 
 @router.post("/pipelines/validate", response_model=ValidationOut)
-def validate(body: PipelineValidateRequest, user=Depends(current_user), db=Depends(get_session)):
-    return svc.validate_pipeline(db, user.tenant_id, body)
+def validate(
+    body: PipelineValidateRequest,
+    user=Depends(current_user),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    return svc.validate_pipeline(db, fernet, user.tenant_id, body)
 
 
 @router.get("/pipelines", response_model=list[PipelineOut])
