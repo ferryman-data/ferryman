@@ -5,7 +5,7 @@ export default function NotFound() {
     <div>
       <div className="page-head">
         <div className="titles">
-          <h2>Page not found</h2>
+          <h1>Page not found</h1>
           <span className="subtitle">Nothing lives at this address — the link may be stale or mistyped.</span>
         </div>
       </div>

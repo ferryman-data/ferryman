@@ -79,7 +79,7 @@ export default function ConfirmDialog({
         ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
       >
-        <h3 className="modal-title">{title}</h3>
+        <h2 className="modal-title">{title}</h2>
         {body && <div className="modal-body">{body}</div>}
         {children}
         {requireTyped !== undefined && (

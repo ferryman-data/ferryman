@@ -54,7 +54,7 @@ export default function Login() {
             <circle cx="34" cy="12" r="4" fill="var(--accent)" />
             <circle cx="34" cy="36" r="4" fill="var(--accent)" />
           </svg>
-          <span className="word">DataRoute</span>
+          <h1 className="word">DataRoute</h1>
         </div>
         <p className="login-tag">Move data between systems, on a schedule you trust.</p>
         {signedOutReason && (

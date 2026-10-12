@@ -76,6 +76,14 @@ describe('App routing', () => {
     expect(screen.getByRole('link', { name: 'Go to the overview' })).toHaveAttribute('href', '/')
   })
 
+  it('gives every page one h1, its title', async () => {
+    // UX-33: page titles were h2 and no page had an h1.
+    mockAuth(admin)
+    at('/pipelines')
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Pipelines' })).toBeInTheDocument())
+    expect(document.querySelectorAll('h1')).toHaveLength(1)
+  })
+
   it('lets an admin reach the users page', async () => {
     mockAuth(admin)
     at('/admin/users')

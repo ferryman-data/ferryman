@@ -325,7 +325,7 @@ describe('Wizard going Back to change the route', () => {
     // L-27: changing step left focus on a button that no longer existed.
     await chooseCdcThenSwitchToAzure()
     expect(document.activeElement).toHaveTextContent('Behavior')
-    expect(document.activeElement?.tagName).toBe('H3')
+    expect(document.activeElement?.tagName).toBe('H2')
   })
 
   it('sends the table to pre-flight so the source itself is checked', async () => {

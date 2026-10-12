@@ -10,7 +10,7 @@ describe('Breadcrumb', () => {
         <Breadcrumb trail={[{ label: 'Pipelines', to: '/pipelines' }, { label: 'orders', to: '/pipelines/p1' }, { label: 'Edit' }]} />
       </MemoryRouter>,
     )
-    const heading = screen.getByRole('heading', { level: 2 })
+    const heading = screen.getByRole('heading', { level: 1 })
     expect(heading.textContent).toBe('Pipelines/orders/Edit')
     expect(screen.getByRole('link', { name: 'Pipelines' })).toHaveAttribute('href', '/pipelines')
     expect(screen.getByRole('link', { name: 'orders' })).toHaveAttribute('href', '/pipelines/p1')

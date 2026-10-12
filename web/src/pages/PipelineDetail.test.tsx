@@ -156,7 +156,7 @@ describe('PipelineDetail', () => {
     stub()
     renderPage()
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
-    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Pipelines/Demo')
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Pipelines/Demo')
   })
 
   it('requests only this pipeline runs, paged', async () => {

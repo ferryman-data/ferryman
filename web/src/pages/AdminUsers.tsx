@@ -94,7 +94,7 @@ export default function AdminUsers() {
     <div>
       <div className="page-head">
         <div className="titles">
-          <h2>Users</h2>
+          <h1>Users</h1>
           <span className="subtitle">
             Admins can manage users and roles. Members use the app but cannot see this page.
           </span>

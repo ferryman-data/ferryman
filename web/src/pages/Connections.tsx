@@ -82,7 +82,7 @@ export default function Connections() {
     <div>
       <div className="page-head">
         <div className="titles">
-          <h2>Connections</h2>
+          <h1>Connections</h1>
           <span className="subtitle">Reusable source and destination credentials.</span>
         </div>
         <Link to="/connections/new" className="btn">

@@ -33,7 +33,7 @@ export default function Overview() {
   return (
     <div>
       <div className="page-head">
-        <h2>Overview</h2>
+        <h1>Overview</h1>
         <span className="muted small mono">last {runs.length} runs</span>
       </div>
       {error && <p className="error">{error}</p>}

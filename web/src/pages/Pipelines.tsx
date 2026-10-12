@@ -25,7 +25,7 @@ export default function Pipelines() {
     <div>
       <div className="page-head">
         <div className="titles">
-          <h2>Pipelines</h2>
+          <h1>Pipelines</h1>
           <span className="subtitle">Configured data routes from source to destination.</span>
         </div>
         <Link to="/pipelines/new" className="btn">
