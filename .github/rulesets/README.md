@@ -1,7 +1,7 @@
 # Branch rulesets
 
 `master.json` is the ruleset that protects the default branch: pull request required,
-no force-push, no deletion.
+CI green, no force-push, no deletion.
 
 ## It is not applied yet
 
@@ -36,19 +36,10 @@ your own pull request, so requiring one approval on a repo with a single collabo
 every merge impossible. Zero still forces changes through a PR; it just does not demand a
 reviewer who does not exist. Raise it when there is a second maintainer.
 
-**There is no `required_status_checks` rule** because there is no CI yet — a required check
-that never reports blocks the merge button permanently. Add this once a workflow exists,
-with the context name matching the job:
-
-```json
-{
-  "type": "required_status_checks",
-  "parameters": {
-    "strict_required_status_checks_policy": true,
-    "required_status_checks": [{ "context": "test" }]
-  }
-}
-```
+**`required_status_checks` names the four jobs in `.github/workflows/ci.yml`** (`engine`,
+`azure-sql`, `images`, `web`). The contexts must match the job ids: a required check that
+never reports blocks the merge button permanently, so rename both together. `strict` means a
+branch must be up to date with `master` before it can merge.
 
 **`bypass_actors` is empty**, so nobody circumvents the rules, including the owner. An
 emergency direct push means flipping `enforcement` to `"disabled"` and back, which is

@@ -14,6 +14,8 @@ from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User
 from dataroute.enums import UserRole
 
+from tests.conftest import unavailable
+
 
 @pytest.fixture
 def api_engine():
@@ -75,12 +77,12 @@ def _api_pg_container():
     try:
         from testcontainers.postgres import PostgresContainer
     except ImportError:
-        pytest.skip("testcontainers not installed")
+        unavailable("DOCKER", "testcontainers not installed")
     try:
         container = PostgresContainer("postgres:16-alpine")
         container.start()
     except Exception as exc:
-        pytest.skip(f"Postgres container unavailable (is Docker running?): {exc}")
+        unavailable("DOCKER", f"Postgres container unavailable (is Docker running?): {exc}")
     try:
         yield container
     finally:
