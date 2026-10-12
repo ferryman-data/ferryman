@@ -152,8 +152,11 @@ describe('PipelineDetail loading', () => {
   it('fetches only the runs again when the page changes', async () => {
     const pr = stub({ total: 25 })
     renderPage()
-    await waitFor(() => expect(pr).toHaveBeenCalledTimes(1))
-    fireEvent.click(screen.getByText('Next'))
+    // The pager renders once the pipeline has loaded and is enabled once the total is in.
+    const next = await screen.findByText('Next')
+    await waitFor(() => expect(next).toBeEnabled())
+    expect(pr).toHaveBeenCalledTimes(1)
+    fireEvent.click(next)
     await waitFor(() => expect(pr).toHaveBeenCalledTimes(2))
     expect(api.getPipeline).toHaveBeenCalledTimes(1)
     expect(api.listConnections).toHaveBeenCalledTimes(1)
