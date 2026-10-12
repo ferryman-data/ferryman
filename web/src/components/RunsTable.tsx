@@ -7,6 +7,7 @@ import {
   isActive,
   isRetryable,
   retryLine,
+  shortWhen,
   statusClass,
   statusLabel,
 } from '../lib/runs'
@@ -127,7 +128,7 @@ function RunRows({
   return (
     <>
       <tr className="clickable" onClick={onToggle}>
-        {pipelineName && <td className="mono">{pipelineName(r.pipeline_id)}</td>}
+        {pipelineName && <td className="pipeline-cell">{pipelineName(r.pipeline_id)}</td>}
         <td>
           <button
             type="button"
@@ -148,7 +149,7 @@ function RunRows({
             </span>
           )}
         </td>
-        <td>{when(r.started_at ?? r.queued_at)}</td>
+        <td className="when">{shortWhen(r.started_at ?? r.queued_at)}</td>
         <td>{formatDuration(r)}</td>
         <td className="num">{r.records_extracted || '—'}</td>
         <td className="num">{r.records_written || '—'}</td>

@@ -7,6 +7,7 @@ import {
   isRetryable,
   pipelineStatusClass,
   retryLine,
+  shortWhen,
   statusClass,
   statusLabel,
 } from './runs'
@@ -171,5 +172,24 @@ describe('retryLine', () => {
 
   it('says nothing for other statuses', () => {
     expect(retryLine(run({ status: 'SUCCEEDED' }))).toBeNull()
+  })
+})
+
+describe('shortWhen', () => {
+  // UX-09: the table showed "10/11/2026, 9:40:39 PM"; the approved design is "Oct 11, 9:40 PM".
+  it('formats month, day and minute, without seconds or year', () => {
+    const iso = '2026-10-11T21:40:39Z'
+    const expected = new Date(iso).toLocaleString([], {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    })
+    expect(shortWhen(iso)).toBe(expected)
+    expect(shortWhen(iso)).not.toMatch(/2026|:39/)
+  })
+
+  it('dashes a missing time', () => {
+    expect(shortWhen(null)).toBe('—')
   })
 })

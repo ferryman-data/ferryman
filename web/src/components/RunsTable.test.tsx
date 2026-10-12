@@ -37,6 +37,16 @@ describe('RunsTable', () => {
     expect(screen.getByText('Demo')).toBeInTheDocument()
   })
 
+  it('sets pipeline names in the UI face and times as short mono dates', () => {
+    // UX-09: names were mono, the column took 60% of the table, and times carried seconds.
+    render(<RunsTable runs={[run()]} pipelineName={() => 'Demo'} />)
+    expect(screen.getByText('Demo').closest('td')).toHaveClass('pipeline-cell')
+    expect(screen.getByText('Demo').closest('td')).not.toHaveClass('mono')
+    const started = screen.getAllByRole('cell')[2]
+    expect(started).toHaveClass('when')
+    expect(started.textContent).not.toMatch(/2026/)
+  })
+
   it('renders record counts, using a dash for zero', () => {
     render(<RunsTable runs={[run({ records_extracted: 0, records_written: 5, records_skipped: 0 })]} />)
     expect(screen.getByText('5')).toBeInTheDocument()

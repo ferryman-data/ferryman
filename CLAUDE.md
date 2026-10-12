@@ -357,6 +357,10 @@ typography of any older mockup before treating it as a spec.
     `inactive`) and `next_attempt_at`, computed by `api/runs.py:_retry_state` beside the scheduler's
     rule (only the latest run of an ACTIVE pipeline is retried, while `attempt <= max_retries`, and
     the retry is the very next run, at `attempt + 1`). Change one, change the other.
+    **Runs table typography follows the approved `table-status` design** (UX review UX-09): pipeline
+    names in the UI face at weight 600 (`td.pipeline-cell`), Started as a short mono date
+    (`lib/runs.ts:shortWhen`, "Oct 11, 8:50 PM" — the expanded panel keeps full timestamps), and
+    `th.num` headers in the UI face; only the numbers themselves are mono.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting

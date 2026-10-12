@@ -48,6 +48,11 @@ export function errorHeadline(message: string): string {
   return m[1] === 'PipelineConfigError' ? m[2] : `${m[1]}: ${m[2]}`
 }
 
+export function shortWhen(iso: string | null): string {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
+
 function clock(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }

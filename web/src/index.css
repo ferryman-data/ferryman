@@ -654,6 +654,18 @@ table.grid tbody tr:hover {
 table.grid td.mono {
   color: var(--text);
 }
+/* Numbers are mono for alignment; their headers are labels and stay in the UI face. */
+table.grid th.num {
+  font-family: var(--font-ui);
+}
+table.grid td.pipeline-cell {
+  color: var(--text);
+  font-weight: 600;
+}
+table.grid td.when {
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
 table.grid tr.clickable {
   cursor: pointer;
 }
