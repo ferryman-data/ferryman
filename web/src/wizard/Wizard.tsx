@@ -127,6 +127,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         write_mode: writeMode,
         delete_strategy: deleteStrategy,
         primary_key_columns: primaryKey,
+        stream,
+        read_config: readStrategy === 'INCREMENTAL' ? { cursor_column: cursorColumn } : null,
       })
       .then(setValidation)
       .catch(() =>

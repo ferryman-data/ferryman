@@ -321,3 +321,12 @@ def test_cdc_streams_tables_whose_names_need_escaping(cdc_pg_config, table):
     conn.close()
     recs, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream=table)
     assert [r.data["id"] for r in recs] == [1]
+
+
+def test_cdc_prerequisites_pass_on_a_ready_server(cdc_pg_config):
+    src = PostgresSource()
+    src.connect(cdc_pg_config)
+    try:
+        assert src.cdc_prerequisite_problems() == []
+    finally:
+        src.close()

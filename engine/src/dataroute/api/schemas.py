@@ -64,6 +64,10 @@ class PipelineValidateRequest(BaseModel):
     write_mode: str
     delete_strategy: str
     primary_key_columns: list[str]
+    # With a stream, pre-flight also connects to the source and runs the worker's checks
+    # (table exists, cursor column, unique key, CDC server settings).
+    stream: str | None = None
+    read_config: dict | None = None
 
 
 class PipelineCreate(BaseModel):

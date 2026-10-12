@@ -124,3 +124,27 @@ def validate_source_primary_key(pipeline, source: BaseSource, schema: SourceSche
                 f"applied. Set REPLICA IDENTITY FULL (or USING INDEX on a unique index over "
                 f"{pk}), or use the table's replica-identity key as primary_key_columns."
             )
+
+
+def validate_source_stream(pipeline, source: BaseSource, schema: SourceSchema) -> None:
+    # Every check that needs the live source, in one place: the worker runs it before any
+    # staging table is created, and /pipelines/validate runs it so the wizard's pre-flight
+    # reports what the first run would otherwise fail on.
+    if not schema.columns:
+        raise PipelineConfigError(f"source stream {pipeline.stream!r} not found or has no columns")
+    cursor_column = (
+        (pipeline.read_config or {}).get("cursor_column")
+        if pipeline.read_strategy == ReadStrategy.INCREMENTAL else None
+    )
+    if cursor_column is not None and cursor_column not in schema.columns:
+        # Never extracted, so the watermark would stay unset and every run would silently
+        # re-read the whole table.
+        raise PipelineConfigError(
+            f"cursor_column {cursor_column!r} does not exist in source "
+            f"{pipeline.stream!r} (columns: {sorted(schema.columns)})"
+        )
+    validate_source_primary_key(pipeline, source, schema)
+    if pipeline.read_strategy == ReadStrategy.CDC:
+        problems = list(source.cdc_prerequisite_problems())
+        if problems:
+            raise PipelineConfigError("; ".join(problems))

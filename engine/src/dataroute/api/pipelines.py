@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from dataroute.connectors.registry import get_registry
-from dataroute.connectors.validation import validate_capabilities
+from dataroute.connectors.validation import validate_capabilities, validate_source_stream
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
@@ -137,7 +137,7 @@ def _serialize(p) -> dict:
     }
 
 
-def validate_pipeline(session, tenant_id, payload) -> dict:
+def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
     src, dst = _connectors(
         session, tenant_id, payload.source_connection_id, payload.destination_connection_id
     )
@@ -154,7 +154,31 @@ def validate_pipeline(session, tenant_id, payload) -> dict:
         validate_capabilities(spec, src, dst)
     except PipelineConfigError as exc:
         return {"valid": False, "errors": [str(exc)]}
+    if payload.stream:
+        problem = _source_stream_problem(session, fernet, tenant_id, payload, spec)
+        if problem:
+            return {"valid": False, "errors": [problem]}
     return {"valid": True, "errors": []}
+
+
+def _source_stream_problem(session, fernet, tenant_id, payload, spec) -> str | None:
+    row = _config_row(session, SourceConfig, tenant_id, payload.source_connection_id, "source")
+    pipeline = SimpleNamespace(**vars(spec), stream=payload.stream, read_config=payload.read_config)
+    src = None
+    try:
+        src = _connected_source(session, fernet, row)
+        validate_source_stream(pipeline, src, src.discover(payload.stream))
+    except PipelineConfigError as exc:
+        return str(exc)
+    except Exception as exc:
+        return f"Could not check the source: {exc}"
+    finally:
+        if src is not None:
+            try:
+                src.close()
+            except Exception:
+                pass
+    return None
 
 
 def create_pipeline(session, tenant_id, payload) -> dict:
@@ -340,7 +364,7 @@ def _connected_destination(session, fernet, dest_row):
     return dest
 
 
-def _connected_source_for_slots(session, fernet, src_row):
+def _connected_source(session, fernet, src_row):
     src = get_registry().get_source(src_row.connector)
     resolved = resolve_config(
         src_row.config, db_then_env_resolver(session, fernet),
@@ -389,7 +413,7 @@ def _cleanup_slots(session, fernet, row) -> list[str]:
     src = None
     try:
         src_row = session.get(SourceConfig, row.source_config_id)
-        src = _connected_source_for_slots(session, fernet, src_row)
+        src = _connected_source(session, fernet, src_row)
         hexes = [
             pid.hex
             for pid in session.scalars(
