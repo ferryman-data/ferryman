@@ -279,6 +279,16 @@ always leaves one (see `test_at_least_one_admin_always_remains`). Custom roles /
 permission matrices are a later slice. **OAuth/SSO is a later add** (the `current_user`
 dep is mechanism-agnostic, so new login routes slot in without touching the rest). Secrets = **encrypted DB table** (Fernet).
 
+**Visual mockups must render in the app's real fonts** (UX review UX-01). The brainstorm
+companion's frame template sets only `font-family: system-ui` and loads no web fonts, and none of
+Bricolage Grotesque, Hanken Grotesk or JetBrains Mono is installed locally — so every mockup
+approved before 2026-10-11 was seen in SF / Helvetica / Courier, and its typography was never
+really approved. Every mockup fragment must start with the Google Fonts `<link>` copied from
+`web/index.html` (the single source; don't paraphrase the URL), and use the token hex values from
+`web/src/index.css`. Check the result with Chrome's `CSS.getPlatformFontsForNode` (via CDP), not
+`document.fonts.check()`, which returns true when no face is registered at all. Re-approve the
+typography of any older mockup before treating it as a spec.
+
 **Phase plan & status** (build in small TDD-committed slices):
 - **Phase 1 — engine additions: DONE.** `BaseSource.list_streams()` (Postgres + Azure SQL);
   `secrets` table + `DbSecretResolver` (migration `0003`).
