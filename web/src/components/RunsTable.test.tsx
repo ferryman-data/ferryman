@@ -74,6 +74,17 @@ describe('RunsTable', () => {
     expect(cell.querySelector('.muted')).not.toBeNull()
   })
 
+  it('labels only the phases the run reached', () => {
+    // UX-24: a run that never started read "— queue wait / — extract + stage / — merge".
+    render(
+      <RunsTable
+        runs={[run({ status: 'CONFIG_ERROR', started_at: null, staged_at: null, completed_at: '2026-08-08T10:00:01Z' })]}
+      />,
+    )
+    fireEvent.click(screen.getByText('Config error'))
+    expect(screen.queryByText(/queue wait|extract \+ stage|merge$/)).toBeNull()
+  })
+
   it('renders record counts, using a dash for zero', () => {
     render(<RunsTable runs={[run({ records_extracted: 0, records_written: 5, records_skipped: 0 })]} />)
     expect(screen.getByText('5')).toBeInTheDocument()

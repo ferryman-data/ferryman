@@ -67,6 +67,11 @@ describe('formatBetween', () => {
     expect(formatBetween('2026-01-01T00:00:00Z', '2026-01-01T00:00:04Z')).toBe('4s')
     expect(formatBetween('2026-01-01T00:00:00Z', '2026-01-01T00:01:05Z')).toBe('1m 5s')
   })
+  it('says a sub-second span is under a second, not 0s', () => {
+    // UX-24: fast runs read "0s".
+    expect(formatBetween('2026-01-01T00:00:00Z', '2026-01-01T00:00:00.400Z')).toBe('<1s')
+    expect(formatBetween('2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')).toBe('<1s')
+  })
   it('dashes on missing or negative', () => {
     expect(formatBetween(null, '2026-01-01T00:00:00Z')).toBe('—')
     expect(formatBetween('2026-01-01T00:00:00Z', null)).toBe('—')

@@ -92,6 +92,7 @@ export function formatBetween(startIso: string | null, endIso: string | null): s
   if (!startIso || !endIso) return '—'
   const ms = new Date(endIso).getTime() - new Date(startIso).getTime()
   if (!Number.isFinite(ms) || ms < 0) return '—'
+  if (ms < 1000) return '<1s'
   const s = Math.round(ms / 1000)
   if (s < 60) return `${s}s`
   return `${Math.floor(s / 60)}m ${s % 60}s`

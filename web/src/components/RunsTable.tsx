@@ -195,17 +195,17 @@ function RunRows({
                 <div>
                   <span className="k">Started</span>
                   <span className="v">{when(r.started_at)}</span>
-                  <span className="d">{formatBetween(r.queued_at, r.started_at)} queue wait</span>
+                  <Phase from={r.queued_at} to={r.started_at} label="queue wait" />
                 </div>
                 <div>
                   <span className="k">Staged</span>
                   <span className="v">{when(r.staged_at)}</span>
-                  <span className="d">{formatBetween(r.started_at, r.staged_at)} extract + stage</span>
+                  <Phase from={r.started_at} to={r.staged_at} label="extract + stage" />
                 </div>
                 <div>
                   <span className="k">Completed</span>
                   <span className="v">{when(r.completed_at)}</span>
-                  <span className="d">{formatBetween(r.staged_at, r.completed_at)} merge</span>
+                  <Phase from={r.staged_at} to={r.completed_at} label="merge" />
                 </div>
               </div>
               <div className="meta">
@@ -235,5 +235,15 @@ function RunRows({
         </tr>
       )}
     </>
+  )
+}
+
+// A phase the run never reached has no duration, so it gets no label either.
+function Phase({ from, to, label }: { from: string | null; to: string | null; label: string }) {
+  const span = formatBetween(from, to)
+  return span === '—' ? null : (
+    <span className="d">
+      {span} {label}
+    </span>
   )
 }
