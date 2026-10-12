@@ -9,6 +9,10 @@ function run(over: Partial<Run> = {}): Run {
     pipeline_id: 'p1',
     status: 'SUCCEEDED',
     attempt: 1,
+    max_attempts: 4,
+    retry: null,
+    next_attempt_at: null,
+    scheduled_for: null,
     worker_id: 'w1',
     queued_at: '2026-08-08T10:00:00Z',
     started_at: '2026-08-08T10:00:05Z',
@@ -66,6 +70,29 @@ describe('RunsTable', () => {
     render(<RunsTable runs={[run({ status: 'FAILED', error_message: 'boom: connection refused' })]} />)
     fireEvent.click(screen.getByText('Failed'))
     expect(screen.getByText(/connection refused/)).toBeInTheDocument()
+  })
+
+  it('leads a failure with its verdict and folds the traceback away', () => {
+    // UX-08: the actionable line was the last of a 12-line traceback, and nothing said
+    // whether the run would be retried.
+    const trace =
+      'Traceback (most recent call last):\n  File "x.py", line 1, in run\n    go()\n' +
+      'dataroute.errors.PipelineConfigError: logical decoding requires wal_level >= logical\n'
+    render(<RunsTable runs={[run({ status: 'CONFIG_ERROR', error_message: trace })]} />)
+    fireEvent.click(screen.getByText('Config error'))
+    expect(screen.getByText('logical decoding requires wal_level >= logical')).toHaveClass('err-headline')
+    expect(screen.getByText(/won't be retried/)).toBeInTheDocument()
+    const details = screen.getByText('Details').closest('details')
+    expect(details).not.toHaveAttribute('open')
+    expect(details?.querySelector('pre')?.textContent).toBe(trace)
+  })
+
+  it('shows the attempt count and retry state of a failed run', () => {
+    render(<RunsTable runs={[run({ status: 'FAILED', attempt: 4, retry: 'exhausted', error_message: 'x' })]} />)
+    expect(screen.getByText(/attempt 4 of 4/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Failed'))
+    expect(screen.getByText('Attempt 4 of 4 · retries exhausted')).toBeInTheDocument()
+    expect(screen.queryByText('Details')).toBeNull()
   })
 
   it('renders checkpoint data when present', () => {

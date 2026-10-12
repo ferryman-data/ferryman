@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { Run } from '../api/client'
 import {
+  errorHeadline,
   formatBetween,
   formatDuration,
   isRetryable,
   pipelineStatusClass,
+  retryLine,
   statusClass,
   statusLabel,
 } from './runs'
@@ -15,6 +17,10 @@ function run(over: Partial<Run>): Run {
     pipeline_id: 'p',
     status: 'SUCCEEDED',
     attempt: 1,
+    max_attempts: 4,
+    retry: null,
+    next_attempt_at: null,
+    scheduled_for: null,
     worker_id: null,
     queued_at: null,
     started_at: null,
@@ -94,5 +100,76 @@ describe('pipelineStatusClass — disabled', () => {
     expect(pipelineStatusClass('DISABLED')).toBe('pill disabled')
     expect(pipelineStatusClass('PAUSED')).toBe('pill paused')
     expect(pipelineStatusClass('ARCHIVED')).toBe('pill cancelled')
+  })
+})
+
+// UX-08: the run detail showed a whole traceback, with the one line that says what went wrong
+// at the bottom, and "retry 3" with no word on whether another attempt was coming.
+const TRACE = `Traceback (most recent call last):
+  File "/app/src/dataroute/worker/executor.py", line 210, in execute
+    source.connect(config)
+  File "/app/src/dataroute/connectors/sources/postgres.py", line 88, in connect
+    raise PipelineConfigError(msg)
+dataroute.errors.PipelineConfigError: logical decoding requires wal_level >= logical
+`
+
+describe('errorHeadline', () => {
+  it('takes the exception line from a traceback, without the module path', () => {
+    expect(errorHeadline(TRACE)).toBe('logical decoding requires wal_level >= logical')
+  })
+
+  it('keeps the exception name when it is not a config error', () => {
+    const t = TRACE.replace(
+      'dataroute.errors.PipelineConfigError: logical decoding requires wal_level >= logical',
+      'psycopg2.OperationalError: connection to server at "db" failed: Connection refused\n\tIs the server running?',
+    )
+    expect(errorHeadline(t)).toBe('OperationalError: connection to server at "db" failed: Connection refused')
+  })
+
+  it('uses the last exception of a chained traceback', () => {
+    const chained = `${TRACE}\nDuring handling of the above exception, another exception occurred:\n\n${TRACE.replace(
+      'dataroute.errors.PipelineConfigError: logical decoding requires wal_level >= logical',
+      'RuntimeError: could not acquire the staging lock',
+    )}`
+    expect(errorHeadline(chained)).toBe('RuntimeError: could not acquire the staging lock')
+  })
+
+  it('returns a plain message unchanged', () => {
+    expect(errorHeadline('Cancelled by admin@dataroute.dev')).toBe('Cancelled by admin@dataroute.dev')
+  })
+})
+
+describe('retryLine', () => {
+  it('says a config error is terminal', () => {
+    expect(retryLine(run({ status: 'CONFIG_ERROR' }))).toMatch(/won't be retried/)
+  })
+
+  it('counts attempts and reports exhaustion', () => {
+    expect(retryLine(run({ status: 'FAILED', attempt: 4, retry: 'exhausted' }))).toBe(
+      'Attempt 4 of 4 · retries exhausted',
+    )
+  })
+
+  it('gives the time of a queued retry', () => {
+    const at = '2026-10-12T21:46:00Z'
+    const line = retryLine(run({ status: 'FAILED', retry: 'retried', next_attempt_at: at }))
+    const time = new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    expect(line).toBe(`Attempt 1 of 4 · next attempt at ${time}`)
+  })
+
+  it('names the attempt that already retried it', () => {
+    expect(retryLine(run({ status: 'FAILED', attempt: 2, retry: 'retried' }))).toBe(
+      'Attempt 2 of 4 · retried as attempt 3',
+    )
+  })
+
+  it('explains each reason a failure is not retried', () => {
+    expect(retryLine(run({ status: 'FAILED', retry: 'pending' }))).toMatch(/will be retried shortly/)
+    expect(retryLine(run({ status: 'FAILED', retry: 'superseded' }))).toMatch(/a later run replaced it/)
+    expect(retryLine(run({ status: 'FAILED', retry: 'inactive' }))).toMatch(/paused or disabled/)
+  })
+
+  it('says nothing for other statuses', () => {
+    expect(retryLine(run({ status: 'SUCCEEDED' }))).toBeNull()
   })
 })

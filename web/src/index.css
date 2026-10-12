@@ -1130,6 +1130,28 @@ table.grid.col-table input[type='checkbox'] {
   margin-bottom: 4px;
 }
 
+/* The verdict leads the panel: what went wrong, then whether it will be retried. */
+.run-detail .triage {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.run-detail .triage p {
+  margin: 0;
+}
+.run-detail .err-headline {
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.run-detail .err-more summary {
+  cursor: pointer;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
 /* ---------- Overview metrics ---------- */
 .metric-strip {
   display: flex;

@@ -31,6 +31,49 @@ export function isRetryable(status: string): boolean {
   return status === 'FAILED'
 }
 
+const TRACEBACK = 'Traceback (most recent call last):'
+
+// The executor stores traceback.format_exc(). Its last exception line is the one that says
+// what went wrong; a config error's message is written for the user, so it stands alone.
+export function errorHeadline(message: string): string {
+  const lines = message.split('\n')
+  const start = lines.map((l) => l.startsWith(TRACEBACK)).lastIndexOf(true)
+  const line =
+    start === -1
+      ? lines.find((l) => l.trim())
+      : lines.slice(start + 1).find((l) => l.trim() && !/^\s/.test(l))
+  if (!line) return message.trim()
+  const m = /^(?:[A-Za-z_][\w]*\.)*([A-Za-z_]\w*): (.*)$/.exec(line.trim())
+  if (start === -1 || !m) return line.trim()
+  return m[1] === 'PipelineConfigError' ? m[2] : `${m[1]}: ${m[2]}`
+}
+
+function clock(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
+
+export function retryLine(run: Run): string | null {
+  if (run.status === 'CONFIG_ERROR') return "Terminal — fix the pipeline configuration; this run won't be retried."
+  if (run.status !== 'FAILED') return null
+  const count = `Attempt ${run.attempt} of ${run.max_attempts}`
+  switch (run.retry) {
+    case 'exhausted':
+      return `${count} · retries exhausted`
+    case 'retried':
+      return run.next_attempt_at
+        ? `${count} · next attempt at ${clock(run.next_attempt_at)}`
+        : `${count} · retried as attempt ${run.attempt + 1}`
+    case 'pending':
+      return `${count} · will be retried shortly`
+    case 'superseded':
+      return `${count} · not retried — a later run replaced it`
+    case 'inactive':
+      return `${count} · not retried while the pipeline is paused or disabled`
+    default:
+      return count
+  }
+}
+
 export function formatBetween(startIso: string | null, endIso: string | null): string {
   if (!startIso || !endIso) return '—'
   const ms = new Date(endIso).getTime() - new Date(startIso).getTime()

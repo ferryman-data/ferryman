@@ -115,6 +115,11 @@ export interface Run {
   pipeline_id: string
   status: string
   attempt: number
+  max_attempts: number
+  // FAILED runs only, worked out by the API beside the scheduler's retry rule.
+  retry: 'exhausted' | 'retried' | 'pending' | 'superseded' | 'inactive' | null
+  next_attempt_at: string | null
+  scheduled_for: string | null
   worker_id: string | null
   queued_at: string | null
   started_at: string | null

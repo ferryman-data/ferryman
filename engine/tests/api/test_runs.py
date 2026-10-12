@@ -298,3 +298,106 @@ def test_cancel_another_tenants_run_is_404(client, user, api_engine):
     run_id = _active_run(api_engine, SimpleNamespace(tenant_id=other_id))
     _login(client, user)
     assert client.post(f"/runs/{run_id}/cancel").status_code == 404
+
+
+# UX-08: a FAILED run said "retry 3" with nothing about whether another attempt was coming.
+# The retry state is worked out here, beside the scheduler's rule, not guessed by the SPA.
+def _retry_fixture(api_engine, tenant_id, runs, pipeline_status=PipelineStatus.ACTIVE, max_retries=2):
+    now = datetime.now(timezone.utc)
+    with Session(api_engine) as s:
+        sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant_id, name="s", connector="postgres", config={})
+        dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant_id, name="d", connector="postgres", config={})
+        s.add_all([sc, dc])
+        s.flush()
+        p = Pipeline(
+            id=uuid.uuid4(), tenant_id=tenant_id, name="p", source_config_id=sc.id,
+            destination_config_id=dc.id, stream="orders", read_strategy=ReadStrategy.FULL_LOAD,
+            primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE, schedule_type=ScheduleType.MANUAL,
+            status=pipeline_status, max_retries=max_retries,
+        )
+        s.add(p)
+        s.flush()
+        ids = []
+        for i, (status, attempt, scheduled_in) in enumerate(runs):
+            r = PipelineRun(
+                id=uuid.uuid4(), tenant_id=tenant_id, pipeline_id=p.id, status=status,
+                attempt=attempt, queued_at=now - timedelta(minutes=10 - i),
+                scheduled_for=None if scheduled_in is None else now + timedelta(seconds=scheduled_in),
+            )
+            s.add(r)
+            ids.append(str(r.id))
+        s.commit()
+        return ids
+
+
+def _by_id(client):
+    return {r["id"]: r for r in client.get("/runs").json()["items"]}
+
+
+def test_failed_run_reports_the_queued_retry(client, user, api_engine):
+    failed, retry = _retry_fixture(
+        api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None), (RunStatus.QUEUED, 2, 120)]
+    )
+    _login(client, user)
+    runs = _by_id(client)
+    assert runs[failed]["max_attempts"] == 3
+    assert runs[failed]["retry"] == "retried"
+    assert runs[failed]["next_attempt_at"] == runs[retry]["scheduled_for"]
+    assert runs[retry]["scheduled_for"] is not None
+    assert runs[retry]["retry"] is None
+
+
+def test_failed_run_whose_retry_already_ran_has_no_next_time(client, user, api_engine):
+    failed, _ = _retry_fixture(
+        api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None), (RunStatus.SUCCEEDED, 2, None)]
+    )
+    _login(client, user)
+    run = _by_id(client)[failed]
+    assert run["retry"] == "retried"
+    assert run["next_attempt_at"] is None
+
+
+def test_latest_failed_run_of_an_active_pipeline_is_pending(client, user, api_engine):
+    (failed,) = _retry_fixture(api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None)])
+    _login(client, user)
+    assert _by_id(client)[failed]["retry"] == "pending"
+
+
+def test_failed_run_past_max_retries_is_exhausted(client, user, api_engine):
+    (failed,) = _retry_fixture(api_engine, user.tenant_id, [(RunStatus.FAILED, 3, None)])
+    _login(client, user)
+    assert _by_id(client)[failed]["retry"] == "exhausted"
+
+
+def test_failed_run_of_a_paused_pipeline_is_not_retried(client, user, api_engine):
+    (failed,) = _retry_fixture(
+        api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None)], pipeline_status=PipelineStatus.PAUSED
+    )
+    _login(client, user)
+    assert _by_id(client)[failed]["retry"] == "inactive"
+
+
+def test_failed_run_followed_by_an_unrelated_run_is_superseded(client, user, api_engine):
+    failed, _ = _retry_fixture(
+        api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None), (RunStatus.SUCCEEDED, 1, None)]
+    )
+    _login(client, user)
+    assert _by_id(client)[failed]["retry"] == "superseded"
+
+
+def test_retry_matches_the_attempt_that_followed_this_run(client, user, api_engine):
+    # Two failure sequences: the first run's retry is the attempt-2 run right after it, not
+    # the later sequence's attempt-2 run.
+    first, first_retry, second, second_retry = _retry_fixture(
+        api_engine, user.tenant_id,
+        [(RunStatus.FAILED, 1, None), (RunStatus.FAILED, 2, None),
+         (RunStatus.FAILED, 1, None), (RunStatus.QUEUED, 2, 300)],
+        max_retries=1,
+    )
+    _login(client, user)
+    runs = _by_id(client)
+    assert runs[first]["retry"] == "retried"
+    assert runs[first]["next_attempt_at"] is None
+    assert runs[first_retry]["retry"] == "exhausted"
+    assert runs[second]["next_attempt_at"] == runs[second_retry]["scheduled_for"]

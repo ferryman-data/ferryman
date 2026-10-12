@@ -144,6 +144,11 @@ class RunOut(BaseModel):
     pipeline_id: str
     status: str
     attempt: int
+    max_attempts: int
+    # FAILED runs only: exhausted | retried | pending | superseded | inactive.
+    retry: str | None
+    next_attempt_at: str | None
+    scheduled_for: str | None
     worker_id: str | None
     queued_at: str | None
     started_at: str | None

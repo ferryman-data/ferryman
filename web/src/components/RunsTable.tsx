@@ -1,6 +1,15 @@
 import { useState } from 'react'
 import { api, type Run } from '../api/client'
-import { formatBetween, formatDuration, isActive, isRetryable, statusClass, statusLabel } from '../lib/runs'
+import {
+  errorHeadline,
+  formatBetween,
+  formatDuration,
+  isActive,
+  isRetryable,
+  retryLine,
+  statusClass,
+  statusLabel,
+} from '../lib/runs'
 import ConfirmDialog from './ConfirmDialog'
 import { listStatus } from '../lib/listState'
 
@@ -113,6 +122,8 @@ function RunRows({
   onCancel?: () => void
 }) {
   const cols = pipelineName ? 7 : 6
+  const headline = r.error_message ? errorHeadline(r.error_message) : null
+  const verdict = retryLine(r)
   return (
     <>
       <tr className="clickable" onClick={onToggle}>
@@ -130,7 +141,12 @@ function RunRows({
           >
             <span className={statusClass(r.status)}>{statusLabel(r.status)}</span>
           </button>
-          {isRetryable(r.status) && <span className="muted small"> · retry {r.attempt}</span>}
+          {isRetryable(r.status) && (
+            <span className="muted small">
+              {' '}
+              · attempt {r.attempt} of {r.max_attempts}
+            </span>
+          )}
         </td>
         <td>{when(r.started_at ?? r.queued_at)}</td>
         <td>{formatDuration(r)}</td>
@@ -142,6 +158,12 @@ function RunRows({
         <tr id={`run-${r.id}`}>
           <td colSpan={cols}>
             <div className="run-detail">
+              {(headline || verdict) && (
+                <div className="triage">
+                  {headline && <p className="err-headline">{headline}</p>}
+                  {verdict && <p className="muted small">{verdict}</p>}
+                </div>
+              )}
               <div className="phases">
                 <div>
                   <span className="k">Queued</span>
@@ -179,11 +201,11 @@ function RunRows({
                   <pre className="err-detail">{JSON.stringify(r.checkpoint_data, null, 2)}</pre>
                 </div>
               )}
-              {r.error_message && (
-                <div>
-                  <div className="sect">Error</div>
+              {r.error_message && r.error_message.trim() !== headline && (
+                <details className="err-more">
+                  <summary>Details</summary>
                   <pre className="err-detail">{r.error_message}</pre>
-                </div>
+                </details>
               )}
             </div>
           </td>

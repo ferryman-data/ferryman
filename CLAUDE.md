@@ -347,6 +347,16 @@ typography of any older mockup before treating it as a spec.
     the table, key and cursor that hung off it. "Add a connection" links to
     `/connections/new?from=wizard`, which returns to the wizard. It used to be state inside
     `/pipelines`, so a reload, browser Back or that link threw every choice away.
+    **Run triage leads with the verdict** (UX review UX-08): the expanded run shows
+    `lib/runs.ts:errorHeadline` (the last exception line of the stored `traceback.format_exc()`,
+    module path dropped, and the class name too for `PipelineConfigError`, whose message is written
+    for the user), then `retryLine` (CONFIG_ERROR is terminal; FAILED gives "Attempt N of M" and
+    whether another attempt is coming), with the full traceback in a closed `<details>`. The retry
+    state comes from the API, not the SPA: `RunOut` carries `max_attempts` (`max_retries + 1`),
+    `scheduled_for`, and for FAILED runs `retry` (`exhausted` | `retried` | `pending` | `superseded` |
+    `inactive`) and `next_attempt_at`, computed by `api/runs.py:_retry_state` beside the scheduler's
+    rule (only the latest run of an ACTIVE pipeline is retried, while `attempt <= max_retries`, and
+    the retry is the very next run, at `attempt + 1`). Change one, change the other.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting
