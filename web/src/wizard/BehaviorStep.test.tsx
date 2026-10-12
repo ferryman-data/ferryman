@@ -100,6 +100,20 @@ describe('BehaviorStep interaction', () => {
     expect(screen.getAllByText('Required')).toHaveLength(2)
   })
 
+  // UX-19: CDC was offered with nothing about what the source database must provide.
+  it('lists the source prerequisites while CDC is picked', () => {
+    const cdcPrerequisites = ['wal_level = logical', 'A REPLICATION user']
+    setup({ readStrategy: 'CDC', cdcPrerequisites })
+    const note = screen.getByRole('note')
+    expect(note).toHaveTextContent('CDC needs')
+    expect([...note.querySelectorAll('li')].map((l) => l.textContent)).toEqual(cdcPrerequisites)
+  })
+
+  it('shows no prerequisites for other strategies', () => {
+    setup({ readStrategy: 'FULL_LOAD', cdcPrerequisites: ['wal_level = logical'] })
+    expect(screen.queryByRole('note')).toBeNull()
+  })
+
   it('reports primary key toggles', () => {
     const p = setup()
     fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)

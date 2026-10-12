@@ -107,6 +107,12 @@ class PostgresSource(BaseSource):
     name = "postgres"
     version = "1.0.0"
     supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL, ReadStrategy.CDC]
+    cdc_prerequisites = [
+        "wal_level = logical on the source server (changing it needs a restart).",
+        "The wal2json output plugin installed on the source server.",
+        "From Postgres 16.15, wal2json listed in output_plugin_libraries.",
+        "A source user with the REPLICATION attribute.",
+    ]
     config_schema = {
         "type": "object",
         "properties": {

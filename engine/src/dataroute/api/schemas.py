@@ -190,6 +190,7 @@ class CatalogConnectorOut(BaseModel):
     role: str
     config_schema: dict
     supported_strategies: list[str] | None = None
+    cdc_prerequisites: list[str] | None = None
     supported_write_modes: list[str] | None = None
     supported_delete_strategies: list[str] | None = None
 

@@ -413,6 +413,13 @@ typography of any older mockup before treating it as a spec.
     reference with `aria-describedby`. One function, so the button and its reason can't disagree.
     The primary key and cursor carry a `.req` "Required" tag. Not done: pre-filling the key from the
     source's own primary key — the schema endpoint doesn't return it.
+    **Picking CDC lists the source's prerequisites** (UX review UX-19): a source declares
+    `BaseSource.cdc_prerequisites: list[str]` (default `[]`; `PostgresSource`: wal_level=logical,
+    wal2json installed, wal2json in `output_plugin_libraries` from 16.15, a REPLICATION user),
+    `/catalog/connectors` publishes it for sources that offer CDC, and `BehaviorStep` shows it in a
+    `role="note"` under the read strategies while CDC is selected (wizard and edit form). It is the
+    human-readable twin of `cdc_prerequisite_problems()`, which checks the live source at
+    pre-flight — keep the two in step.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting

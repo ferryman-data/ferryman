@@ -73,6 +73,7 @@ const connectors: ConnectorCatalogEntry[] = [
     role: 'source',
     config_schema: {},
     supported_strategies: ['FULL_LOAD', 'INCREMENTAL', 'CDC'],
+    cdc_prerequisites: ['wal_level = logical on the source server.'],
   },
   // Azure SQL has no CDC — the read strategy must not be offered for it at all.
   { name: 'azuresql', role: 'source', config_schema: {}, supported_strategies: ['FULL_LOAD', 'INCREMENTAL'] },
@@ -198,6 +199,14 @@ describe('Wizard behavior step — only available options are offered', () => {
     await waitFor(() => expect(offered('delete')).not.toContain('SOFT_DELETE'))
     expect(offered('write')).toEqual(['APPEND', 'MERGE', 'REPLACE'])
     expect(selected('delete')).not.toBe('SOFT_DELETE')
+  })
+
+  it("shows the source connector's CDC prerequisites when CDC is picked", async () => {
+    await toBehaviorStep()
+    await waitFor(() => expect(offered('read')).toContain('CDC'))
+    expect(screen.queryByRole('note')).toBeNull()
+    pick('read', 'CDC')
+    expect(await screen.findByRole('note')).toHaveTextContent('wal_level = logical on the source server.')
   })
 
   it('forces MERGE for CDC', async () => {

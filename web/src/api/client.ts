@@ -29,6 +29,8 @@ export interface ConnectorCatalogEntry {
   name: string
   role: 'source' | 'destination'
   config_schema: JsonSchema
+  // Sources offering CDC: what the source database must provide.
+  cdc_prerequisites?: string[]
   supported_strategies?: string[]
   supported_write_modes?: string[]
   supported_delete_strategies?: string[]

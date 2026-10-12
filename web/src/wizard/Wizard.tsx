@@ -349,6 +349,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onDelete={setDeleteStrategy}
           onCursor={setCursorColumn}
           onTogglePk={togglePk}
+          cdcPrerequisites={sourceConnector?.cdc_prerequisites}
         />
       )}
       {step === 2 && options && (

@@ -1186,6 +1186,26 @@ table.grid td.last-run {
   margin-bottom: 4px;
 }
 
+/* What the source must provide for CDC, under the read strategy cards (UX-19). */
+.prereq-note {
+  margin: 4px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--warn);
+  border-radius: var(--r);
+  background: var(--surface-2);
+  font-size: 0.8rem;
+  color: var(--text-2);
+}
+.prereq-note .prereq-t {
+  font-weight: 600;
+  color: var(--text);
+}
+.prereq-note ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
 /* Section-label tag for a choice the step can't continue without (UX-18). */
 .req {
   margin-left: 6px;
