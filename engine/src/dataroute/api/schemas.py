@@ -117,6 +117,13 @@ _UPDATE_REQUIRED = frozenset({
 })
 
 
+class LastRunOut(BaseModel):
+    id: str
+    status: str
+    queued_at: str | None
+    completed_at: str | None
+
+
 class PipelineOut(BaseModel):
     id: str
     name: str
@@ -132,6 +139,7 @@ class PipelineOut(BaseModel):
     schedule_type: str
     schedule_config: dict | None
     status: str
+    last_run: LastRunOut | None = None
 
 
 class RunPage(BaseModel):

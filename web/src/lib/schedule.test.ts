@@ -4,6 +4,8 @@ import {
   MIN_INTERVAL_PRESETS,
   SLA_PRESETS,
   buildScheduleConfig,
+  formatSeconds,
+  scheduleText,
   suggestName,
   toSeconds,
 } from './schedule'
@@ -61,5 +63,29 @@ describe('SLA presets', () => {
   it('offers staleness targets and a run floor', () => {
     expect(SLA_PRESETS.map((p) => p.seconds)).toEqual([3600, 14400, 43200, 86400])
     expect(MIN_INTERVAL_PRESETS.map((p) => p.seconds)).toEqual([60, 300, 900, 3600])
+  })
+})
+
+// UX-11: the Pipelines list showed the enum (FIXED_INTERVAL), not the cadence.
+describe('scheduleText', () => {
+  it('reads each schedule type as its cadence', () => {
+    expect(scheduleText('FIXED_INTERVAL', { interval_seconds: 900 })).toBe('every 15m')
+    expect(scheduleText('SLA_DRIVEN', { sla_seconds: 3600, min_interval_seconds: 60 })).toBe('SLA 1h')
+    expect(scheduleText('MANUAL', null)).toBe('Manual')
+  })
+
+  it("uses the scheduler's defaults for an omitted key", () => {
+    expect(scheduleText('FIXED_INTERVAL', {})).toBe('every 1h')
+    expect(scheduleText('SLA_DRIVEN', null)).toBe('SLA 1h')
+  })
+})
+
+describe('formatSeconds', () => {
+  it('uses the largest unit that divides evenly', () => {
+    expect(formatSeconds(45)).toBe('45s')
+    expect(formatSeconds(900)).toBe('15m')
+    expect(formatSeconds(5400)).toBe('1h 30m')
+    expect(formatSeconds(86400)).toBe('24h')
+    expect(formatSeconds(172800)).toBe('2d')
   })
 })

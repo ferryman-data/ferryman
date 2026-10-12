@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
-import { pipelineStatusClass, statusLabel } from '../lib/runs'
+import { pipelineStatusClass, relativeTime, statusClass, statusLabel } from '../lib/runs'
+import { scheduleText } from '../lib/schedule'
 import PipelineActions from '../components/PipelineActions'
 import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
@@ -10,11 +11,15 @@ export default function Pipelines() {
   const navigate = useNavigate()
   const [pipelines, setPipelines] = useState<Pipeline[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [filter, setFilter] = useState('')
 
   const load = () => {
     api.listPipelines().then(setPipelines).catch((e) => setError(loadFailed('pipelines', e)))
   }
   useEffect(load, [])
+
+  const needle = filter.trim().toLowerCase()
+  const shown = (pipelines ?? []).filter((p) => p.name.toLowerCase().includes(needle))
 
   return (
     <div>
@@ -28,6 +33,16 @@ export default function Pipelines() {
         </Link>
       </div>
       {error && <p className="error">{error}</p>}
+      <div className="table-filters">
+        <input
+          type="search"
+          className="name-filter"
+          placeholder="Filter by name"
+          aria-label="Filter pipelines by name"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+      </div>
       <table className="grid">
         <thead>
           <tr>
@@ -36,12 +51,13 @@ export default function Pipelines() {
             <th>Read</th>
             <th>Write</th>
             <th>Schedule</th>
+            <th>Last run</th>
             <th>Status</th>
             <th className="actions-cell" />
           </tr>
         </thead>
         <tbody>
-          {(pipelines ?? []).map((p) => (
+          {shown.map((p) => (
             <tr
               key={p.id}
               className="clickable"
@@ -55,7 +71,17 @@ export default function Pipelines() {
               <td className="mono">{p.stream}</td>
               <td><span className="tag">{p.read_strategy}</span></td>
               <td><span className="tag">{p.write_mode}</span></td>
-              <td><span className="tag">{p.schedule_type}</span></td>
+              <td>{scheduleText(p.schedule_type, p.schedule_config)}</td>
+              <td className="last-run">
+                {p.last_run ? (
+                  <>
+                    <span className={statusClass(p.last_run.status)}>{statusLabel(p.last_run.status)}</span>{' '}
+                    <span className="muted small">{relativeTime(p.last_run.queued_at)}</span>
+                  </>
+                ) : (
+                  <span className="muted">Never</span>
+                )}
+              </td>
               <td><span className={pipelineStatusClass(p.status)}>{statusLabel(p.status)}</span></td>
               <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                 <PipelineActions pipeline={p} onChanged={load} />
@@ -64,14 +90,21 @@ export default function Pipelines() {
           ))}
           {listStatus(pipelines, error) === 'loading' && (
             <tr>
-              <td colSpan={7} className="muted">
+              <td colSpan={8} className="muted">
                 Loading…
+              </td>
+            </tr>
+          )}
+          {pipelines && pipelines.length > 0 && shown.length === 0 && (
+            <tr>
+              <td colSpan={8} className="muted">
+                No pipelines match “{filter}”.
               </td>
             </tr>
           )}
           {listStatus(pipelines, error) === 'empty' && (
             <tr>
-              <td colSpan={7} className="empty">
+              <td colSpan={8} className="empty">
                 <span className="empty-t">No pipelines yet</span>
                 Create one to start routing data.
               </td>

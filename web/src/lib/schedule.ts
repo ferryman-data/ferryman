@@ -47,3 +47,20 @@ export function toSeconds(value: number, unit: 'minutes' | 'hours'): number {
 export function suggestName(stream: string, destName: string): string {
   return stream && destName ? `${stream} → ${destName}` : ''
 }
+
+export function formatSeconds(total: number): string {
+  if (total >= 172800 && total % 86400 === 0) return `${total / 86400}d`
+  if (total % 3600 === 0) return `${total / 3600}h`
+  if (total > 3600 && total % 60 === 0) return `${Math.floor(total / 3600)}h ${(total % 3600) / 60}m`
+  if (total % 60 === 0) return `${total / 60}m`
+  return `${total}s`
+}
+
+// Omitted keys fall back to scheduler/evaluator.py's defaults, as the scheduler does.
+export function scheduleText(scheduleType: string, config: Record<string, unknown> | null): string {
+  const n = (key: string, fallback: number) => (typeof config?.[key] === 'number' ? (config[key] as number) : fallback)
+  if (scheduleType === 'FIXED_INTERVAL') return `every ${formatSeconds(n('interval_seconds', 3600))}`
+  if (scheduleType === 'SLA_DRIVEN') return `SLA ${formatSeconds(n('sla_seconds', 3600))}`
+  if (scheduleType === 'MANUAL') return 'Manual'
+  return scheduleType
+}

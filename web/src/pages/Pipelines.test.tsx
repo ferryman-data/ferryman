@@ -52,6 +52,40 @@ describe('Pipelines page', () => {
     expect(screen.getByText('Active')).toBeInTheDocument()
   })
 
+  // UX-11: the list had no last run and showed the schedule enum, so nobody could see from it
+  // which pipelines were failing.
+  it("shows each pipeline's last run and its schedule as a cadence", async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline({
+        last_run: { id: 'r1', status: 'FAILED', queued_at: new Date(Date.now() - 5 * 60_000).toISOString(), completed_at: null },
+      }),
+      pipeline({ id: 'p2', name: 'Fresh', schedule_type: 'MANUAL', schedule_config: null, last_run: null }),
+    ])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    expect(screen.getByText('Last run')).toBeInTheDocument()
+    expect(screen.getByText('Failed')).toHaveClass('pill', 'fail')
+    expect(screen.getByText('5m ago')).toBeInTheDocument()
+    expect(screen.getByText('Never')).toBeInTheDocument()
+    expect(screen.getByText('every 15m')).toBeInTheDocument()
+    expect(screen.getByText('Manual')).toBeInTheDocument()
+    expect(screen.queryByText('FIXED_INTERVAL')).toBeNull()
+  })
+
+  it('filters the list by name', async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline(),
+      pipeline({ id: 'p2', name: 'Orders nightly' }),
+    ])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    fireEvent.change(screen.getByLabelText('Filter pipelines by name'), { target: { value: 'ORDERS' } })
+    expect(screen.queryByText('Demo')).toBeNull()
+    expect(screen.getByText('Orders nightly')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Filter pipelines by name'), { target: { value: 'zzz' } })
+    expect(screen.getByText(/No pipelines match/)).toBeInTheDocument()
+  })
+
   it('shows an empty state rather than a bare table', async () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     renderPage()

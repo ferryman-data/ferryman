@@ -6,6 +6,7 @@ import {
   formatDuration,
   isRetryable,
   pipelineStatusClass,
+  relativeTime,
   retryLine,
   shortWhen,
   statusClass,
@@ -191,5 +192,19 @@ describe('shortWhen', () => {
 
   it('dashes a missing time', () => {
     expect(shortWhen(null)).toBe('—')
+  })
+})
+
+describe('relativeTime', () => {
+  const now = new Date('2026-10-12T12:00:00Z')
+  it('counts back in the largest whole unit', () => {
+    expect(relativeTime('2026-10-12T11:59:40Z', now)).toBe('just now')
+    expect(relativeTime('2026-10-12T11:55:00Z', now)).toBe('5m ago')
+    expect(relativeTime('2026-10-12T09:00:00Z', now)).toBe('3h ago')
+    expect(relativeTime('2026-10-09T12:00:00Z', now)).toBe('3d ago')
+  })
+
+  it('dashes a missing time', () => {
+    expect(relativeTime(null, now)).toBe('—')
   })
 })

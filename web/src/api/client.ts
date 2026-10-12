@@ -95,6 +95,7 @@ export interface Pipeline {
   schedule_type: string
   schedule_config: Record<string, unknown> | null
   status: string
+  last_run?: { id: string; status: string; queued_at: string | null; completed_at: string | null } | null
 }
 
 export interface PipelineCreate {

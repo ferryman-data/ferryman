@@ -804,6 +804,12 @@ table.grid.col-table input[type='checkbox'] {
   flex-wrap: wrap;
   margin-bottom: 10px;
 }
+.table-filters .name-filter {
+  max-width: 260px;
+}
+table.grid td.last-run {
+  white-space: nowrap;
+}
 .pager .pager-range {
   font-size: 0.78rem;
 }

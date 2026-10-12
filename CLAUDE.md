@@ -369,6 +369,12 @@ typography of any older mockup before treating it as a spec.
     property order is layout order. `tests/connectors/test_validation.py` holds every connector to
     this. JSON Schema ignores these keywords, so validation is unchanged. Single column, max-width
     460px; `Name *`; roles read Source/Destination.
+    **The Pipelines list shows health** (UX review UX-11): a Last run column (status pill + relative
+    time, "Never" without one), the schedule as a cadence (`lib/schedule.ts:scheduleText` — "every
+    15m", "SLA 1h", "Manual", with `scheduler/evaluator.py`'s defaults for omitted keys) and a
+    client-side name filter. `PipelineOut.last_run` (`{id, status, queued_at, completed_at}`) comes
+    from one latest-run-per-pipeline window query (`api/pipelines.py:_latest_runs`); every endpoint
+    that returns a pipeline includes it.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting
