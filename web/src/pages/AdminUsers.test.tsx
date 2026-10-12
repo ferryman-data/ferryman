@@ -46,7 +46,9 @@ describe('AdminUsers self-protection', () => {
   it('offers delete for others but not for yourself', async () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('member@x.dev')).toBeInTheDocument())
-    expect(screen.getAllByText('Delete').length).toBe(1)
+    // UX-26: delete was a red text link here and an icon button everywhere else.
+    expect(screen.getByRole('button', { name: 'Delete member@x.dev' })).toHaveClass('btn-icon', 'danger')
+    expect(screen.queryByRole('button', { name: 'Delete admin@x.dev' })).toBeNull()
   })
 })
 
@@ -121,11 +123,11 @@ describe('AdminUsers actions', () => {
     const del = vi.spyOn(api, 'deleteUser').mockResolvedValue(undefined)
     await waitFor(() => expect(screen.getByText('member@x.dev')).toBeInTheDocument())
 
-    fireEvent.click(screen.getByText('Delete'))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete member@x.dev' }))
     expect(screen.getByText('Delete user')).toBeInTheDocument()
     expect(del).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[1])
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(del).toHaveBeenCalledWith('u2'))
   })
 

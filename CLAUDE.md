@@ -391,7 +391,9 @@ typography of any older mockup before treating it as a spec.
     **Row actions name their object** (UX review UX-14): an icon button repeated per row carries the
     row's name in its `aria-label` — "Run orders now", "Pause schedule for orders", "Disable orders",
     "Delete orders", like Connections' "Test demo-src" — while `title` keeps the short visible
-    tooltip. Identical names made a screen reader announce five "Run now" buttons in a row.
+    tooltip. Identical names made a screen reader announce five "Run now" buttons in a row. Every
+    row delete is `components/DeleteButton` (trash `btn-icon danger`, `label` + `title`) — Users had a
+    red text link and the icon was copied per file (UX review UX-26).
     **ⓘ tips are buttons beside the label, not inside it** (UX review UX-15): each connection-form
     field is a `div.field` holding a `<label htmlFor class="field-label">` (title only; the `*` is
     `aria-hidden`, `required` carries it), a `<button class="tip" aria-label="About <title>">`

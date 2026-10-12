@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 import { useToast } from '../toast/ToastContext'
 import Select from '../components/Select'
 import ConfirmDialog from '../components/ConfirmDialog'
+import DeleteButton from '../components/DeleteButton'
 import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 
@@ -181,13 +182,12 @@ export default function AdminUsers() {
                         Reset password
                       </button>
                       {!isSelf && (
-                        <button
-                          className="danger-link"
+                        <DeleteButton
+                          label={`Delete ${u.email}`}
+                          title="Delete user"
                           disabled={busy}
                           onClick={() => setPendingDelete(u)}
-                        >
-                          Delete
-                        </button>
+                        />
                       )}
                     </div>
                   </td>
