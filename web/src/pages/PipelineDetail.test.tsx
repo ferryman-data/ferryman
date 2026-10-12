@@ -89,6 +89,55 @@ describe('PipelineDetail', () => {
     expect(tags).toEqual(['id', 'region'])
   })
 
+  // UX-12: the card omitted the cursor, the cadence and the description, set its keys in
+  // tracked capitals, and flowed them as one wrapping line.
+  it('lays the configuration out as sentence-case key/value pairs', async () => {
+    stub({
+      pipeline: {
+        ...pipeline,
+        description: 'Orders for the finance mart',
+        read_strategy: 'INCREMENTAL',
+        read_config: { cursor_column: 'updated_at' },
+      },
+    })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    const keys = [...document.querySelectorAll('.detail-card dl dt')].map((d) => d.textContent)
+    expect(keys).toEqual(['Read', 'Write', 'Delete', 'Primary key', 'Cursor', 'Schedule', 'Description'])
+    const value = (k: string) =>
+      [...document.querySelectorAll('.detail-card dl dt')].find((d) => d.textContent === k)?.nextElementSibling
+        ?.textContent
+    expect(value('Cursor')).toBe('updated_at')
+    expect(value('Schedule')).toBe('every 15m')
+    expect(value('Description')).toBe('Orders for the finance mart')
+  })
+
+  it('leaves out rows that do not apply', async () => {
+    stub()
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    const keys = [...document.querySelectorAll('.detail-card dl dt')].map((d) => d.textContent)
+    expect(keys).not.toContain('Cursor')
+    expect(keys).not.toContain('Description')
+  })
+
+  it('sums up health from the last run and the recent failures', async () => {
+    const pr = stub({
+      pipeline: {
+        ...pipeline,
+        last_run: { id: 'r9', status: 'FAILED', queued_at: new Date(Date.now() - 2 * 60_000).toISOString(), completed_at: null },
+      },
+    })
+    pr.mockImplementation(async (_id, p) =>
+      p?.limit === 20
+        ? { items: [{ ...run, status: 'FAILED' }, { ...run, status: 'CONFIG_ERROR' }, run], total: 3 }
+        : { items: [run], total: 1 },
+    )
+    renderPage()
+    const health = await screen.findByText(/2 of the last 3 runs failed/)
+    expect(health.closest('.health')?.textContent).toMatch(/Last run.*Failed.*2m ago/)
+  })
+
   it('resolves the source and destination connection names', async () => {
     stub()
     renderPage()
@@ -151,13 +200,16 @@ describe('PipelineDetail loading', () => {
   // cleared once a later request succeeded.
   it('fetches only the runs again when the page changes', async () => {
     const pr = stub({ total: 25 })
+    const pageCalls = () => pr.mock.calls.filter(([, p]) => p?.limit === 10).length
     renderPage()
     // The pager renders once the pipeline has loaded and is enabled once the total is in.
     const next = await screen.findByText('Next')
     await waitFor(() => expect(next).toBeEnabled())
-    expect(pr).toHaveBeenCalledTimes(1)
+    expect(pageCalls()).toBe(1)
+    const healthCalls = pr.mock.calls.length - pageCalls()
     fireEvent.click(next)
-    await waitFor(() => expect(pr).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(pageCalls()).toBe(2))
+    expect(pr.mock.calls.length - pageCalls()).toBe(healthCalls)
     expect(api.getPipeline).toHaveBeenCalledTimes(1)
     expect(api.listConnections).toHaveBeenCalledTimes(1)
     expect(api.catalogOptions).toHaveBeenCalledTimes(1)
@@ -165,10 +217,14 @@ describe('PipelineDetail loading', () => {
 
   it('clears a runs error once the runs load', async () => {
     const pr = stub({ total: 25 })
-    pr.mockRejectedValueOnce(new Error('gateway timeout'))
+    let failPage = true
+    pr.mockImplementation(async (_id, p) => {
+      if (p?.limit === 10 && failPage) throw new Error('gateway timeout')
+      return { items: [run], total: 25 }
+    })
     renderPage()
     expect(await screen.findByText(/gateway timeout/)).toBeInTheDocument()
-    pr.mockResolvedValue({ items: [run], total: 25 })
+    failPage = false
     fireEvent.click(screen.getByLabelText('Filter by status'))
     await waitFor(() => expect(document.querySelectorAll('[role=option]').length).toBeGreaterThan(1))
     const failed = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(

@@ -1661,20 +1661,32 @@ td.empty .empty-t {
   flex-direction: column;
   gap: 16px;
 }
-.detail-card .row {
+/* Sentence-case keys in a two-column grid (modernization spec: no tracked capitals). */
+.detail-card .kv {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 10px 16px;
+  align-items: center;
+  margin: 0;
+}
+.detail-card .kv dt {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.detail-card .kv dd {
+  margin: 0;
+  font-size: 0.84rem;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
 }
-.detail-card .row > .k {
-  font-size: 0.7rem;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-  width: 96px;
-  flex-shrink: 0;
+.detail-card .health {
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+  font-size: 0.82rem;
 }
 
 @keyframes pulse {

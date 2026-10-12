@@ -375,6 +375,12 @@ typography of any older mockup before treating it as a spec.
     client-side name filter. `PipelineOut.last_run` (`{id, status, queued_at, completed_at}`) comes
     from one latest-run-per-pipeline window query (`api/pipelines.py:_latest_runs`); every endpoint
     that returns a pipeline includes it.
+    **Pipeline detail is a key/value grid** (UX review UX-12): a `<dl class="kv">` with sentence-case
+    keys — Read, Write, Delete, Primary key, Cursor (INCREMENTAL only), Schedule (as a cadence),
+    Description (when set) — and a health line: the pipeline's `last_run` plus "N of the last M runs
+    failed" (FAILED + CONFIG_ERROR) from its own `limit: 20` runs request, separate from the paged,
+    filterable table. Not built: "next run in ~Xm" — it needs `scheduler/evaluator.py:next_run_time`
+    and the scheduler's guards exposed through the API, not re-derived in the SPA.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting

@@ -6,9 +6,13 @@ import PipelineActions from '../components/PipelineActions'
 import Pagination from '../components/Pagination'
 import RunFilters from '../components/RunFilters'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
-import { pipelineStatusClass, statusLabel } from '../lib/runs'
+import { pipelineStatusClass, relativeTime, statusClass, statusLabel } from '../lib/runs'
+import { scheduleText } from '../lib/schedule'
 import { loadFailed } from '../lib/errors'
 import { useLatestRequest } from '../lib/latest'
+
+const HEALTH_WINDOW = 20
+const FAILURES = new Set(['FAILED', 'CONFIG_ERROR'])
 
 export default function PipelineDetail() {
   const { id } = useParams<{ id: string }>()
@@ -21,6 +25,8 @@ export default function PipelineDetail() {
   const [status, setStatus] = useState('')
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connections, setConnections] = useState<Connection[]>([])
+  // The health line's own window: the last runs, whatever the table below is filtered to.
+  const [recent, setRecent] = useState<Run[] | null>(null)
   // One slot per request, so a request that succeeds clears only its own earlier failure.
   const [errors, setErrors] = useState<Record<string, string | null>>({})
   const setErrorFor = (key: string, message: string | null) =>
@@ -37,6 +43,13 @@ export default function PipelineDetail() {
         setErrorFor('pipeline', null)
       })
       .catch((e) => setErrorFor('pipeline', loadFailed('this pipeline', e)))
+    api
+      .pipelineRuns(id, { limit: HEALTH_WINDOW })
+      .then((p) => {
+        setRecent(p.items)
+        setErrorFor('health', null)
+      })
+      .catch((e) => setErrorFor('health', loadFailed('recent runs', e)))
   }, [id])
 
   const loadRuns = useCallback(() => {
@@ -103,6 +116,10 @@ export default function PipelineDetail() {
 
   const src = names[pipeline.source_connection_id] ?? pipeline.source_connection_id.slice(0, 8)
   const dst = names[pipeline.destination_connection_id] ?? pipeline.destination_connection_id.slice(0, 8)
+  const cursor =
+    pipeline.read_strategy === 'INCREMENTAL' && typeof pipeline.read_config?.cursor_column === 'string'
+      ? pipeline.read_config.cursor_column
+      : null
 
   return (
     <div>
@@ -142,22 +159,61 @@ export default function PipelineDetail() {
           <span className="arrow">──▸</span>
           <span className="node">{dst}</span>
         </div>
-        <div className="row">
-          <span className="k">Read</span>
-          <span className="tag">{pipeline.read_strategy}</span>
-          <span className="k">Write</span>
-          <span className="tag">{pipeline.write_mode}</span>
-          <span className="k">Delete</span>
-          <span className="tag">{pipeline.delete_strategy}</span>
-          <span className="k">Schedule</span>
-          <span className="tag">{pipeline.schedule_type}</span>
-        </div>
-        <div className="row">
-          <span className="k">Primary key</span>
-          {pipeline.primary_key_columns.map((c) => (
-            <span key={c} className="tag accent">{c}</span>
-          ))}
-        </div>
+        <dl className="kv">
+          <dt>Read</dt>
+          <dd>
+            <span className="tag">{pipeline.read_strategy}</span>
+          </dd>
+          <dt>Write</dt>
+          <dd>
+            <span className="tag">{pipeline.write_mode}</span>
+          </dd>
+          <dt>Delete</dt>
+          <dd>
+            <span className="tag">{pipeline.delete_strategy}</span>
+          </dd>
+          <dt>Primary key</dt>
+          <dd>
+            {pipeline.primary_key_columns.map((c) => (
+              <span key={c} className="tag accent">
+                {c}
+              </span>
+            ))}
+          </dd>
+          {cursor && (
+            <>
+              <dt>Cursor</dt>
+              <dd>
+                <span className="tag">{cursor}</span>
+              </dd>
+            </>
+          )}
+          <dt>Schedule</dt>
+          <dd>{scheduleText(pipeline.schedule_type, pipeline.schedule_config)}</dd>
+          {pipeline.description && (
+            <>
+              <dt>Description</dt>
+              <dd>{pipeline.description}</dd>
+            </>
+          )}
+        </dl>
+        {(pipeline.last_run || (recent && recent.length > 0)) && (
+          <p className="health">
+            {pipeline.last_run && (
+              <>
+                <span className="muted">Last run</span>{' '}
+                <span className={statusClass(pipeline.last_run.status)}>{statusLabel(pipeline.last_run.status)}</span>{' '}
+                <span className="muted">{relativeTime(pipeline.last_run.queued_at)}</span>
+              </>
+            )}
+            {pipeline.last_run && recent && recent.length > 0 && <span className="muted"> · </span>}
+            {recent && recent.length > 0 && (
+              <span className="muted">
+                {recent.filter((r) => FAILURES.has(r.status)).length} of the last {recent.length} runs failed
+              </span>
+            )}
+          </p>
+        )}
       </div>
 
       <div className="label">Run history</div>
