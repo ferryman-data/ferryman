@@ -59,6 +59,16 @@ describe('AdminUsers actions', () => {
     )
   })
 
+  it('creates through a real form submit, so the primary style applies', async () => {
+    // UX-02: "Create user" was a type="button" and rendered as an unstyled browser button.
+    renderPage([me])
+    await waitFor(() => expect(screen.getByText('+ New user')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('+ New user'))
+    const button = screen.getByRole('button', { name: 'Create user' })
+    expect(button).toHaveAttribute('type', 'submit')
+    expect(button.closest('form')).not.toBeNull()
+  })
+
   it('will not submit an incomplete new user', async () => {
     renderPage([me])
     await waitFor(() => expect(screen.getByText('+ New user')).toBeInTheDocument())
