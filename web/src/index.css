@@ -856,7 +856,8 @@ table.grid td.last-run {
 /* .opt and .chip lay their own contents out in a row; without excluding them here
    this rule's higher specificity forces them into a column, stacking each radio
    above its label. */
-.form label:not(.option-card):not(.toggle-field):not(.opt):not(.chip) {
+.form label:not(.option-card):not(.toggle-field):not(.opt):not(.chip):not(.field-label),
+.form .field {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -954,13 +955,13 @@ table.grid td.last-run {
   display: flex;
   gap: 12px;
 }
-.field-pair > label:first-child {
+.field-pair > :first-child {
   flex: 1;
 }
-.field-pair > label:last-child {
+.field-pair > :last-child {
   flex: 0 0 110px;
 }
-.field-pair > label.toggle-field {
+.field-pair > .toggle-field {
   flex: 1;
 }
 /* The approved stacked layout: one column, 460px (spec 2026-07-18). */
@@ -1361,15 +1362,30 @@ table.grid td.last-run {
   align-items: center;
   gap: 6px;
 }
-.tip {
+.field-label {
+  cursor: pointer;
+}
+.tip-wrap {
   position: relative;
   display: inline-flex;
+}
+.tip {
+  display: inline-flex;
+  padding: 0 2px;
+  background: none;
+  border: 0;
+  border-radius: 4px;
   font-size: 0.72rem;
+  line-height: 1;
   color: var(--muted);
   cursor: help;
 }
-.tip::after {
-  content: attr(data-tip);
+.tip:hover {
+  color: var(--text);
+}
+/* Shown on hover and focus, so keyboard and touch (a tap focuses) reach it too. Hidden with
+   visibility, not display: aria-describedby still reads hidden text. */
+.tip-text {
   position: absolute;
   left: 0;
   bottom: calc(100% + 6px);
@@ -1386,11 +1402,14 @@ table.grid td.last-run {
   line-height: 1.45;
   white-space: normal;
   box-shadow: var(--shadow);
+  visibility: hidden;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--t);
+  transition: opacity var(--t), visibility var(--t);
 }
-.tip:hover::after {
+.tip:hover + .tip-text,
+.tip:focus + .tip-text {
+  visibility: visible;
   opacity: 1;
 }
 
@@ -1442,7 +1461,7 @@ table.grid td.last-run {
 
 /* Toggle-switch field (yes/no enums). Label sits above the control, matching the
    other form labels; the switch's own track is the visible control. */
-.form label.toggle-field {
+.form .toggle-field {
   display: flex;
   flex-direction: column;
   align-items: flex-start;

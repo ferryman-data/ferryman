@@ -57,13 +57,13 @@ describe('ConnectionForm single page', () => {
   it('shows connector cards and no fields until one is picked', () => {
     render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
     expect(screen.getByRole('button', { name: /postgres/ })).toBeInTheDocument()
-    expect(screen.queryByText('Host *')).not.toBeInTheDocument()
+    expect(screen.queryByText('Host', { selector: 'label' })).not.toBeInTheDocument()
     expect(screen.queryByText('Create connection')).not.toBeInTheDocument()
   })
 
   it('picking a connector collapses the picker and reveals fields', () => {
     pick(catalog, 'postgres')
-    expect(screen.getByText('Host *')).toBeInTheDocument()
+    expect(screen.getByText('Host', { selector: 'label' })).toHaveTextContent('Host *')
     expect(screen.getByText('Change')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /PostgreSQL database/ })).not.toBeInTheDocument()
   })
@@ -117,7 +117,7 @@ describe('ConnectionForm single page', () => {
     expect(screen.getByRole('button', { name: 'Source' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Destination' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /postgres/ }))
-    expect(screen.getByText('Name *')).toBeInTheDocument()
+    expect(screen.getByText('Name', { selector: 'label' })).toHaveTextContent('Name *')
   })
 
   it('submits as a form: the primary button is a submit button and Enter creates', async () => {
@@ -161,7 +161,34 @@ describe('ConnectionForm single page', () => {
     ]
     render(<ConnectionForm catalog={withDesc} onCreated={() => {}} onCancel={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: /postgres/ }))
-    expect(screen.getByText('ⓘ')).toHaveAttribute('data-tip', 'Database server hostname.')
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Database server hostname.')
+  })
+
+  // UX-15: the tip was a hover-only <span> keyboard and touch users couldn't open, carried a
+  // native title on top of the custom one, and its text sat inside the label, so the input's
+  // name was "Host * ⓘ Database server hostname or IP address."
+  it('makes the tip a focusable button and keeps its text out of the field name', () => {
+    const withDesc: ConnectorCatalogEntry[] = [
+      {
+        name: 'postgres',
+        role: 'source',
+        config_schema: {
+          type: 'object',
+          properties: { host: { type: 'string', title: 'Host', description: 'Database server hostname.' } },
+          required: ['host'],
+        },
+        supported_strategies: ['FULL_LOAD'],
+      },
+    ]
+    render(<ConnectionForm catalog={withDesc} onCreated={() => {}} onCancel={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: /postgres/ }))
+    const tip = screen.getByRole('button', { name: 'About Host' })
+    expect(tip).toHaveAttribute('type', 'button')
+    expect(tip).toHaveAccessibleDescription('Database server hostname.')
+    expect(document.querySelector('[title]')).toBeNull()
+    const input = screen.getByRole('textbox', { name: 'Host' })
+    expect(input).toBeRequired()
+    expect(input).toHaveAccessibleDescription('Database server hostname.')
   })
 
   it('renders yes/no enums as toggles and prepopulates defaults', () => {

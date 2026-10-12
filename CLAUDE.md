@@ -391,6 +391,15 @@ typography of any older mockup before treating it as a spec.
     row's name in its `aria-label` — "Run orders now", "Pause schedule for orders", "Disable orders",
     "Delete orders", like Connections' "Test demo-src" — while `title` keeps the short visible
     tooltip. Identical names made a screen reader announce five "Run now" buttons in a row.
+    **ⓘ tips are buttons beside the label, not inside it** (UX review UX-15): each connection-form
+    field is a `div.field` holding a `<label htmlFor class="field-label">` (title only; the `*` is
+    `aria-hidden`, `required` carries it), a `<button class="tip" aria-label="About <title>">`
+    followed by a `role="tooltip"` `.tip-text` shown on `:hover` and `:focus` (hidden with
+    `visibility`, so `aria-describedby` still reads it), and the input with `aria-describedby`
+    pointing at that text. No `title`. Inside the label the tip's text became part of every field's
+    accessible name ("Host * ⓘ Database server hostname…"), a hover-only span shut out keyboard and
+    touch users, and `title` doubled the tooltip. A button can't sit inside a `<label>`, which is
+    why the field is a `div`; `.field-pair` children are matched by position, not as `label`.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting
