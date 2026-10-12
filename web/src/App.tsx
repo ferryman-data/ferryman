@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Route, Routes } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
 import Login from './auth/Login'
 import Layout from './components/Layout'
@@ -13,6 +13,7 @@ import ConnectionEdit from './pages/ConnectionEdit'
 import Runs from './pages/Runs'
 import AdminUsers from './pages/AdminUsers'
 import RequireAdmin from './components/RequireAdmin'
+import NotFound from './pages/NotFound'
 
 export default function App() {
   const { user, loading } = useAuth()
@@ -45,7 +46,7 @@ export default function App() {
             </RequireAdmin>
           }
         />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
   )
