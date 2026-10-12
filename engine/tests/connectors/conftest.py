@@ -1,4 +1,7 @@
+import time
+
 import psycopg2
+import psycopg2.errors
 import pytest
 
 
@@ -31,16 +34,38 @@ def _container_config(container) -> dict:
     }
 
 
+def _drop_slots(cur) -> None:
+    # A walsender can outlive its client: after a timed-out drain it keeps decoding a large
+    # transaction, holding the slot active, and dropping an active slot fails. That failed
+    # every later CDC test, depending on timing. End the holder, then drop.
+    deadline = time.monotonic() + 30
+    while True:
+        cur.execute(
+            "SELECT slot_name, active_pid FROM pg_replication_slots "
+            "WHERE slot_name LIKE 'dr_slot_%'"
+        )
+        slots = cur.fetchall()
+        if not slots:
+            return
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"replication slots still held: {slots}")
+        for slot, pid in slots:
+            if pid is not None:
+                cur.execute("SELECT pg_terminate_backend(%s)", (pid,))
+                continue
+            try:
+                cur.execute("SELECT pg_drop_replication_slot(%s)", (slot,))
+            except psycopg2.errors.ObjectInUse:
+                pass
+        time.sleep(0.2)
+
+
 def _reset_database(config, drop_slots=False) -> None:
     conn = psycopg2.connect(**config)
     conn.autocommit = True
     with conn.cursor() as cur:
         if drop_slots:
-            cur.execute(
-                "SELECT slot_name FROM pg_replication_slots WHERE slot_name LIKE 'dr_slot_%'"
-            )
-            for (slot,) in cur.fetchall():
-                cur.execute("SELECT pg_drop_replication_slot(%s)", (slot,))
+            _drop_slots(cur)
         cur.execute(
             "SELECT nspname FROM pg_namespace "
             "WHERE nspname NOT LIKE 'pg_%' AND nspname <> 'information_schema'"
