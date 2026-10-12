@@ -1234,3 +1234,46 @@ def test_a_failed_cleanup_leaves_the_connection_usable(pg_config):
         dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
     finally:
         dest.close()
+
+
+def _as_control_plane(monkeypatch, pg_config, allow):
+    monkeypatch.setenv(
+        "DATAROUTE_DB_URL",
+        f"postgresql://{pg_config['user']}:{pg_config['password']}"
+        f"@{pg_config['host']}:{pg_config['port']}/{pg_config['dbname']}",
+    )
+    if allow:
+        monkeypatch.setenv("DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION", "true")
+    # DataRoute's own tables live wherever alembic_version is.
+    _exec(pg_config, "CREATE TABLE public.alembic_version (version_num varchar(32))",
+          "CREATE SCHEMA dst")
+
+
+def test_a_destination_on_the_control_plane_is_refused_unless_allowed(pg_config, monkeypatch):
+    _as_control_plane(monkeypatch, pg_config, allow=False)
+    with pytest.raises(PipelineConfigError, match="DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION"):
+        PostgresDestination().connect({**pg_config, "schema": "dst"})
+
+
+def test_an_allowed_control_plane_destination_writes_outside_dataroutes_schema(pg_config, monkeypatch):
+    _as_control_plane(monkeypatch, pg_config, allow=True)
+    dest = PostgresDestination()
+    dest.connect({**pg_config, "schema": "dst"})
+    try:
+        schema = SourceSchema(stream="users", columns={"id": "integer", "name": "text"})
+        dest.prepare_staging_table("_dr_staging_x", "users", schema, ["id"])
+        dest.write_staging("_dr_staging_x", iter([_rec(1, "a")]))
+        dest.merge_to_final("_dr_staging_x", "users", ["id"], WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT id, name FROM dst.users") == [(1, "a")]
+
+
+def test_an_allowed_control_plane_destination_never_targets_dataroutes_own_schema(pg_config, monkeypatch):
+    # With schema public and stream "users", a REPLACE pipeline would truncate DataRoute's
+    # own users table; MERGE would overwrite secrets or pipeline_runs.
+    _as_control_plane(monkeypatch, pg_config, allow=True)
+    dest = PostgresDestination()
+    with pytest.raises(PipelineConfigError, match="DataRoute's own tables"):
+        dest.connect({**pg_config, "schema": "public"})
+    assert dest._conn is None or dest._conn.closed
