@@ -436,7 +436,8 @@ describe('Wizard survives leaving the page', () => {
     await waitFor(() =>
       expect(document.querySelector<HTMLInputElement>('table input[type=checkbox]')?.checked).toBe(true),
     )
-    expect(screen.getByText(/pg-src\.orders → pg-dst/)).toBeInTheDocument()
+    // UX-29: "pg-src.orders" read as schema.table, a concept H-10 removed.
+    expect(screen.getByText(/pg-src · orders → pg-dst/)).toBeInTheDocument()
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
   })
 

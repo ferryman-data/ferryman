@@ -306,7 +306,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           {STEPS[step]}
         </h3>
         <span className="crumb">
-          {stream && `${sourceConn?.name ?? '…'}.${stream} → ${destConn?.name ?? '…'} · `}step {step + 1}/
+          {stream && `${sourceConn?.name ?? '…'} · ${stream} → ${destConn?.name ?? '…'} · `}step {step + 1}/
           {STEPS.length}
         </span>
       </div>
