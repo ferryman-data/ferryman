@@ -11,7 +11,8 @@
 
   --text: #f3f4f6;
   --text-2: #aab1bd;
-  --muted: #6a727f;
+  /* ≥4.5:1 on --bg, --surface and --surface-2 (WCAG AA); the approved mockups' label colour. */
+  --muted: #828a96;
 
   /* Signal lime — the route is live */
   --accent: #b6f53d;
@@ -65,7 +66,7 @@
 
   --text: #14160f;
   --text-2: #43463c;
-  --muted: #6f7268;
+  --muted: #6c6f66; /* ≥4.5:1 on --surface-2, the table-header background */
 
   --accent: #4d7c0f;
   --accent-2: #3f6212;
@@ -75,7 +76,7 @@
 
   --ok: #15803d;
   --warn: #b45309;
-  --danger: #dc2626;
+  --danger: #d62323; /* ≥4.5:1 on --surface-2 */
   --info: #0369a1;
   --code-bg: #f2f2ee;
 

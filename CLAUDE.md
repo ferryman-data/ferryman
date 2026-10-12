@@ -314,6 +314,10 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
     a ticket and only the newest may set state — a slower response for a page, filter or source
     the user had already left overwrote the newer one (review M-22). Use it for any fetch whose
     inputs can change while it's in flight.
+    **Text tokens meet WCAG AA** (UX review UX-03): `--text`, `--text-2`, `--muted` and the status
+    colours keep ≥4.5:1 on `--bg`, `--surface` and `--surface-2` in both themes — dark `--muted` was
+    3.55:1 on table headers. Check a new or changed token against all three. The one known miss is
+    the brand-pinned light `--accent` `#4d7c0f` at 4.49:1 on `--surface-2`.
     **A form's primary action is a `type="submit"` button inside a real `<form onSubmit>`** (UX review
     UX-02): the primary style is `.form .actions button[type='submit']`, so a `type="button"` primary
     rendered as an unstyled browser button (connection form, create user). Use `noValidate` and gate
