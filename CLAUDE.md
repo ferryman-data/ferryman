@@ -442,7 +442,9 @@ typography of any older mockup before treating it as a spec.
     `request()` turns FastAPI's 422 `detail` list into `field: msg; …` (it rendered
     `[object Object]`), and reports any 401 except from `/auth/login` through `onUnauthorized`,
     which `AuthContext` uses to drop the user — a session revoked mid-use (M-01 makes logout and
-    password resets do that) used to leave a signed-in shell erroring on every page (review M-23). Proxying bare paths like
+    password resets do that) used to leave a signed-in shell erroring on every page (review M-23).
+    When it drops a user who *was* signed in it sets `signedOutReason`, which Login shows as a
+    `role="status"` notice; a never-signed-in 401 or a deliberate sign-out sets none (UX review UX-31). Proxying bare paths like
     `/pipelines` shadowed the SPA's own routes — a hard refresh returned the API's JSON
     instead of `index.html`; any prod reverse proxy must forward `/api/*` with the prefix
     stripped and serve `index.html` for everything else. `npm run build`, `npm test`

@@ -14,7 +14,7 @@ const HEX_ZONES: Record<string, string>[] = [
 ]
 
 export default function Login() {
-  const { login } = useAuth()
+  const { login, signedOutReason } = useAuth()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -57,6 +57,11 @@ export default function Login() {
           <span className="word">DataRoute</span>
         </div>
         <p className="login-tag">Move data between systems, on a schedule you trust.</p>
+        {signedOutReason && (
+          <p className="login-notice" role="status">
+            {signedOutReason}
+          </p>
+        )}
         <label className="login-field">
           Email
           <input

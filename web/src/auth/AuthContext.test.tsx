@@ -21,6 +21,7 @@ function Probe() {
     <div>
       <span data-testid="loading">{String(auth.loading)}</span>
       <span data-testid="user">{auth.user?.email ?? 'anonymous'}</span>
+      <span data-testid="reason">{auth.signedOutReason ?? ''}</span>
     </div>
   )
 }
@@ -129,6 +130,15 @@ describe('AuthProvider session loss', () => {
       await api.listPipelines().catch(() => {})
     })
     expect(screen.getByTestId('user').textContent).toBe('anonymous')
+    // UX-31: it dropped to a bare login screen with no word on why.
+    expect(screen.getByTestId('reason').textContent).toMatch(/session ended/)
     vi.unstubAllGlobals()
+  })
+
+  it('gives no reason to a visitor who was never signed in, or who signed out', async () => {
+    vi.spyOn(api, 'me').mockRejectedValue(new ApiError(401, 'Not authenticated'))
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
+    expect(screen.getByTestId('reason').textContent).toBe('')
   })
 })

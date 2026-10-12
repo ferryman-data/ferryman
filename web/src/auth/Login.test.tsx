@@ -5,10 +5,11 @@ import * as auth from './AuthContext'
 
 afterEach(() => vi.restoreAllMocks())
 
-function setup(login = vi.fn().mockResolvedValue(undefined)) {
+function setup(login = vi.fn().mockResolvedValue(undefined), signedOutReason: string | null = null) {
   vi.spyOn(auth, 'useAuth').mockReturnValue({
     user: null,
     loading: false,
+    signedOutReason,
     login,
     logout: vi.fn(),
   } as never)
@@ -22,6 +23,11 @@ const type = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } })
 
 describe('Login', () => {
+  it('explains why the user was signed out', () => {
+    setup(undefined, 'Your session ended. Sign in again.')
+    expect(screen.getByRole('status')).toHaveTextContent('Your session ended. Sign in again.')
+  })
+
   it('passes the typed credentials to login', async () => {
     const login = setup()
     type('Email', 'a@b.com')

@@ -419,6 +419,16 @@ input::placeholder {
   font-weight: var(--fw-bold);
   letter-spacing: -0.03em;
 }
+.login-notice {
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--warn);
+  border-radius: var(--r);
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
 .login-tag {
   margin: -6px 0 6px;
   color: var(--muted);
