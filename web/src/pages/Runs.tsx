@@ -55,7 +55,7 @@ export default function Runs() {
       <div className="page-head">
         <div className="titles">
           <h2>Runs</h2>
-          <span className="subtitle">Execution history across all pipelines. Click a failed run for details.</span>
+          <span className="subtitle">Execution history across all pipelines. Click a run for its timeline and errors.</span>
         </div>
       </div>
       {error && <p className="error">{error}</p>}
