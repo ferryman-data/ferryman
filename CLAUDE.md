@@ -334,8 +334,9 @@ typography of any older mockup before treating it as a spec.
     the OS, so radios, checkboxes, spinners and scrollbars rendered white on a dark app.
     **Text tokens meet WCAG AA** (UX review UX-03): `--text`, `--text-2`, `--muted` and the status
     colours keep ≥4.5:1 on `--bg`, `--surface` and `--surface-2` in both themes — dark `--muted` was
-    3.55:1 on table headers. Check a new or changed token against all three. The one known miss is
-    the brand-pinned light `--accent` `#4d7c0f` at 4.49:1 on `--surface-2`.
+    3.55:1 on table headers. Check a new or changed token against all three. Light `--accent` is
+    `#4b790f` (was `#4d7c0f`: 4.49:1 on `--surface-2` and 4.39:1 on the primary-key tag's
+    `--accent-soft` fill); its only text use is that tag, so check accent text on `--accent-soft` too.
     **A form's primary action is a `type="submit"` button inside a real `<form onSubmit>`** (UX review
     UX-02): the primary style is `.form .actions button[type='submit']`, so a `type="button"` primary
     rendered as an unstyled browser button (connection form, create user). Use `noValidate` and gate

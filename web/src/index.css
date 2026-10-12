@@ -81,11 +81,11 @@
   --text-2: #43463c;
   --muted: #6c6f66; /* ≥4.5:1 on --surface-2, the table-header background */
 
-  --accent: #4d7c0f;
+  --accent: #4b790f; /* ≥4.5:1 on --surface-2 and on the --accent-soft tag fill */
   --accent-2: #3f6212;
   --accent-contrast: #ffffff;
-  --accent-soft: rgba(77, 124, 15, 0.1);
-  --accent-line: rgba(77, 124, 15, 0.3);
+  --accent-soft: rgba(75, 121, 15, 0.1);
+  --accent-line: rgba(75, 121, 15, 0.3);
 
   --ok: #15803d;
   --warn: #b45309;
@@ -96,7 +96,7 @@
   --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.05);
   --shadow: 0 1px 3px rgba(24, 24, 27, 0.08);
 
-  --hex-pattern-accent: url("data:image/svg+xml,%3Csvg width='56' height='100' viewBox='0 0 56 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%234d7c0f' stroke-width='1.5'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100'/%3E%3Cpath d='M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34'/%3E%3C/g%3E%3C/svg%3E");
+  --hex-pattern-accent: url("data:image/svg+xml,%3Csvg width='56' height='100' viewBox='0 0 56 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%234b790f' stroke-width='1.5'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100'/%3E%3Cpath d='M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34'/%3E%3C/g%3E%3C/svg%3E");
   --hex-pattern: url("data:image/svg+xml,%3Csvg width='56' height='100' viewBox='0 0 56 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%230f120c' stroke-width='1.5'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100'/%3E%3Cpath d='M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34'/%3E%3C/g%3E%3C/svg%3E");
 }
 
