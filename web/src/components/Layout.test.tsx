@@ -45,3 +45,27 @@ describe('Layout sign out', () => {
     expect(await screen.findByText(/Sign out failed: gateway timeout/)).toBeInTheDocument()
   })
 })
+
+describe('Layout skip link', () => {
+  it('offers a skip link to the main content as the first stop', () => {
+    // UX-04: seven tab stops (nav, theme toggle, sign out) came before the content on
+    // every page.
+    vi.spyOn(auth, 'useAuth').mockReturnValue({
+      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN' },
+      loading: false,
+      login: vi.fn(),
+      logout: vi.fn(),
+    } as never)
+    const { container } = render(
+      <MemoryRouter>
+        <ToastProvider>
+          <Layout />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    const first = container.querySelector('a, button') as HTMLAnchorElement
+    expect(first).toHaveTextContent('Skip to content')
+    expect(first.getAttribute('href')).toBe('#main')
+    expect(container.querySelector('main#main')).not.toBeNull()
+  })
+})

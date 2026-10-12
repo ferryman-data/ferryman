@@ -48,6 +48,9 @@ export default function Layout() {
     logout().catch((e) => toast.error(`Sign out failed: ${e instanceof Error ? e.message : e}`))
   return (
     <div className="app">
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
       <aside className="sidebar">
         <div className="brand">DataRoute</div>
         <nav>
@@ -75,7 +78,7 @@ export default function Layout() {
           </button>
         </div>
       </aside>
-      <main className="content">
+      <main className="content" id="main" tabIndex={-1}>
         <Outlet />
       </main>
     </div>

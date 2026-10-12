@@ -314,6 +314,11 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
     a ticket and only the newest may set state — a slower response for a page, filter or source
     the user had already left overwrote the newer one (review M-22). Use it for any fetch whose
     inputs can change while it's in flight.
+    **One focus indicator** (UX review UX-04): a global `:focus-visible` 2px solid `--accent` outline at
+    2px offset (≥3:1 on every surface in both themes); destructive confirm buttons recolour it to
+    `--danger`. Don't add per-component focus rings or `outline: none` on controls — the old
+    button-only halo measured 1.1–2.2:1 and links fell back to the browser's blue ring. The shell
+    starts with a "Skip to content" link to `<main id="main" tabIndex={-1}>`.
     **Text tokens meet WCAG AA** (UX review UX-03): `--text`, `--text-2`, `--muted` and the status
     colours keep ≥4.5:1 on `--bg`, `--surface` and `--surface-2` in both themes — dark `--muted` was
     3.55:1 on table headers. Check a new or changed token against all three. The one known miss is
