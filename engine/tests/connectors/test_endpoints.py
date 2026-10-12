@@ -41,6 +41,32 @@ def test_control_plane_url_without_a_port_means_5432(monkeypatch):
         check_endpoint("127.0.0.1", 5432)
 
 
+def test_a_destination_on_the_control_plane_is_refused_by_default():
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint("127.0.0.1", 5999, destination=True)
+
+
+def test_the_deployment_can_allow_destinations_on_the_control_plane(monkeypatch):
+    # Self-hosted users may want results next to DataRoute's own tables. Opt-in, per
+    # deployment (environment), and for destinations only.
+    monkeypatch.setenv("DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION", "true")
+    assert check_endpoint("127.0.0.1", 5999, destination=True) is True
+    assert check_endpoint("10.0.0.5", 5999, destination=True) is False
+
+
+def test_allowing_destinations_never_opens_the_control_plane_to_sources(monkeypatch):
+    # A source there would stream users and secrets out; the flag must not change that.
+    monkeypatch.setenv("DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION", "true")
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint("127.0.0.1", 5999)
+
+
+def test_link_local_stays_refused_for_destinations_when_allowed(monkeypatch):
+    monkeypatch.setenv("DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION", "true")
+    with pytest.raises(PipelineConfigError, match="link-local"):
+        check_endpoint("169.254.169.254", 5432, destination=True)
+
+
 def test_an_unresolvable_host_is_left_to_the_driver():
     check_endpoint("no-such-host.invalid", 5432)
 

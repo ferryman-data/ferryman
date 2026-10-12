@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     api_session_max_age_seconds: int = 12 * 3600
     # Secure cookie flag; set false only for plain-http local development.
     api_session_https_only: bool = True
+    # Lets destination connections use DataRoute's own database server (never sources, and
+    # never the schema holding DataRoute's tables). Deployment-wide and read from the
+    # environment, so the API and the worker agree; off by default.
+    allow_control_plane_destination: bool = False
 
     model_config = {"env_prefix": "DATAROUTE_"}
 

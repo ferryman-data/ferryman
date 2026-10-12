@@ -242,7 +242,9 @@ class PostgresDestination(BaseDestination):
         self._schema = "public"
 
     def connect(self, config: dict) -> None:
-        check_endpoint(config["host"], config.get("port", 5432))
+        on_control_plane = check_endpoint(
+            config["host"], config.get("port", 5432), destination=True
+        )
         self._schema = config.get("schema", "public")
         self._conn = psycopg2.connect(
             host=config["host"],
@@ -253,6 +255,26 @@ class PostgresDestination(BaseDestination):
             sslmode=config.get("sslmode"),
             connect_timeout=CONNECT_TIMEOUT_SECONDS,
         )
+        if on_control_plane:
+            self._refuse_dataroutes_own_schema()
+
+    def _refuse_dataroutes_own_schema(self) -> None:
+        # Allowed onto the control-plane server, a destination must still not write where
+        # DataRoute's tables live (wherever alembic_version is): schema public + stream
+        # "users" under REPLACE would truncate DataRoute's users, MERGE would overwrite
+        # secrets or pipeline_runs.
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT to_regclass(format('%%I.alembic_version', %s::text))", (self._schema,)
+            )
+            (owned,) = cur.fetchone()
+        self._conn.rollback()
+        if owned is not None:
+            self._conn.close()
+            raise PipelineConfigError(
+                f"schema {self._schema!r} holds DataRoute's own tables; a destination on the "
+                f"control-plane database must use another schema"
+            )
 
     def _locate(self, stream: str) -> tuple[str, str]:
         # A stream is a bare table name in the connection's schema; a dot is part of the

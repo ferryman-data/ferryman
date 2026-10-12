@@ -19,12 +19,12 @@ def _addresses(host: str, port: int) -> set:
     return {(ipaddress.ip_address(info[4][0].split("%")[0]), int(port)) for info in infos}
 
 
-def _control_plane() -> set:
-    url = make_url(Settings().db_url)
+def _control_plane(settings: Settings) -> set:
+    url = make_url(settings.db_url)
     return _addresses(url.host, url.port or 5432) if url.host else set()
 
 
-def check_endpoint(host: str, port: int) -> None:
+def check_endpoint(host: str, port: int, *, destination: bool = False) -> bool:
     # Connections are user-supplied, so the API and worker would otherwise connect wherever
     # a member points them. Private networks stay reachable — reaching internal databases is
     # the product's job — but not link-local (cloud metadata) and not DataRoute's own
@@ -38,8 +38,20 @@ def check_endpoint(host: str, port: int) -> None:
                 f"{host} resolves to the link-local address {address}; DataRoute does not "
                 f"connect to link-local addresses"
             )
-    if resolved & _control_plane():
-        raise PipelineConfigError(
-            f"{host}:{port} is DataRoute's own control-plane database server, which "
-            f"connections may not use"
+    settings = Settings()
+    if not resolved & _control_plane(settings):
+        return False
+    # A deployment may opt in to writing results there (DATAROUTE_ALLOW_CONTROL_PLANE_
+    # DESTINATION). Never for sources: reading is how secrets and users would leave. The
+    # caller gets True and must keep the destination out of DataRoute's own schema.
+    if destination and settings.allow_control_plane_destination:
+        return True
+    raise PipelineConfigError(
+        f"{host}:{port} is DataRoute's own control-plane database server, which "
+        f"connections may not use"
+        + (
+            " (a deployment can allow it for destinations with "
+            "DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION=true)"
+            if destination else ""
         )
+    )
