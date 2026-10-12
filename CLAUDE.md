@@ -329,6 +329,9 @@ typography of any older mockup before treating it as a spec.
     `--danger`. Don't add per-component focus rings or `outline: none` on controls — the old
     button-only halo measured 1.1–2.2:1 and links fell back to the browser's blue ring. The shell
     starts with a "Skip to content" link to `<main id="main" tabIndex={-1}>`.
+    **Native controls follow the app theme** (UX review UX-06): each theme block sets `color-scheme`
+    (`dark` on `:root`, `light` on `:root[data-theme='light']`). Without it the browser picked from
+    the OS, so radios, checkboxes, spinners and scrollbars rendered white on a dark app.
     **Text tokens meet WCAG AA** (UX review UX-03): `--text`, `--text-2`, `--muted` and the status
     colours keep ≥4.5:1 on `--bg`, `--surface` and `--surface-2` in both themes — dark `--muted` was
     3.55:1 on table headers. Check a new or changed token against all three. The one known miss is

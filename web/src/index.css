@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   /* Surfaces — near-black with a faint cool tint, layered for real depth */
   --bg: #0a0b0d;
   --bg-tint: 222 14%;
@@ -56,6 +57,7 @@
 }
 
 :root[data-theme='light'] {
+  color-scheme: light;
   --bg: #fafaf8;
   --surface: #ffffff;
   --surface-2: #f3f3f0;
