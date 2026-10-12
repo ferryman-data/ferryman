@@ -340,6 +340,13 @@ typography of any older mockup before treating it as a spec.
     UX-02): the primary style is `.form .actions button[type='submit']`, so a `type="button"` primary
     rendered as an unstyled browser button (connection form, create user). Use `noValidate` and gate
     submission in `onSubmit`; every other button inside the form must be `type="button"`.
+    **The wizard has a URL** (UX review UX-07): `/pipelines/new` (`pages/PipelineNew.tsx`), with the
+    step in `?step=N` (1-based; a step the draft hasn't reached is capped to the first incomplete one,
+    replacing the URL) and the choices in a `sessionStorage` draft (`wizard/draft.ts`, type-checked on
+    load, cleared on create and Cancel). A restored connection that no longer exists is dropped with
+    the table, key and cursor that hung off it. "Add a connection" links to
+    `/connections/new?from=wizard`, which returns to the wizard. It used to be state inside
+    `/pipelines`, so a reload, browser Back or that link threw every choice away.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting

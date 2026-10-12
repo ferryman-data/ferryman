@@ -3,37 +3,18 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
 import { pipelineStatusClass, statusLabel } from '../lib/runs'
 import PipelineActions from '../components/PipelineActions'
-import Wizard from '../wizard/Wizard'
 import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 
 export default function Pipelines() {
   const navigate = useNavigate()
   const [pipelines, setPipelines] = useState<Pipeline[] | null>(null)
-  const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const load = () => {
     api.listPipelines().then(setPipelines).catch((e) => setError(loadFailed('pipelines', e)))
   }
   useEffect(load, [])
-
-  if (creating) {
-    return (
-      <div>
-        <div className="page-head">
-          <h2>New pipeline</h2>
-        </div>
-        <Wizard
-          onDone={() => {
-            setCreating(false)
-            load()
-          }}
-          onCancel={() => setCreating(false)}
-        />
-      </div>
-    )
-  }
 
   return (
     <div>
@@ -42,7 +23,9 @@ export default function Pipelines() {
           <h2>Pipelines</h2>
           <span className="subtitle">Configured data routes from source to destination.</span>
         </div>
-        <button onClick={() => setCreating(true)}>+ New pipeline</button>
+        <Link to="/pipelines/new" className="btn">
+          + New pipeline
+        </Link>
       </div>
       {error && <p className="error">{error}</p>}
       <table className="grid">

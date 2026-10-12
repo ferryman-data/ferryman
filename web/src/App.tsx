@@ -4,6 +4,7 @@ import Login from './auth/Login'
 import Layout from './components/Layout'
 import Overview from './pages/Overview'
 import Pipelines from './pages/Pipelines'
+import PipelineNew from './pages/PipelineNew'
 import PipelineDetail from './pages/PipelineDetail'
 import PipelineEdit from './pages/PipelineEdit'
 import Connections from './pages/Connections'
@@ -29,6 +30,7 @@ export default function App() {
       <Route element={<Layout />}>
         <Route path="/" element={<Overview />} />
         <Route path="/pipelines" element={<Pipelines />} />
+        <Route path="/pipelines/new" element={<PipelineNew />} />
         <Route path="/pipelines/:id" element={<PipelineDetail />} />
         <Route path="/pipelines/:id/edit" element={<PipelineEdit />} />
         <Route path="/connections" element={<Connections />} />

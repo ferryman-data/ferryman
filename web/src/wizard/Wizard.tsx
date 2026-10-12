@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   api,
   type CatalogOptions,
@@ -14,12 +15,85 @@ import ScheduleStep from './ScheduleStep'
 import { buildScheduleConfig } from '../lib/schedule'
 import { useLatestRequest } from '../lib/latest'
 import { loadFailed } from '../lib/errors'
+import { clearDraft, loadDraft, saveDraft } from './draft'
 
 const STEPS = ['Route', 'Behavior', 'Schedule & review']
 
 export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
-  const [step, setStep] = useState(0)
+  const [draft] = useState(loadDraft)
+  const [params, setParams] = useSearchParams()
   const heading = useRef<HTMLHeadingElement>(null)
+  const [connections, setConnections] = useState<Connection[]>([])
+  const [connectors, setConnectors] = useState<ConnectorCatalogEntry[]>([])
+  const [options, setOptions] = useState<CatalogOptions | null>(null)
+
+  const [sourceConnId, setSourceConnId] = useState(draft.sourceConnId ?? '')
+  const [stream, setStream] = useState(draft.stream ?? '')
+  const [streams, setStreams] = useState<string[]>([])
+  const [columns, setColumns] = useState<Record<string, string>>({})
+  const [readStrategy, setReadStrategy] = useState(draft.readStrategy ?? 'FULL_LOAD')
+  const [cursorColumn, setCursorColumn] = useState(draft.cursorColumn ?? '')
+  const [destConnId, setDestConnId] = useState(draft.destConnId ?? '')
+  const [writeMode, setWriteMode] = useState(draft.writeMode ?? 'MERGE')
+  const [deleteStrategy, setDeleteStrategy] = useState(draft.deleteStrategy ?? 'IGNORE')
+  const [primaryKey, setPrimaryKey] = useState<string[]>(draft.primaryKey ?? [])
+  const [scheduleType, setScheduleType] = useState(draft.scheduleType ?? 'FIXED_INTERVAL')
+  const [intervalSeconds, setIntervalSeconds] = useState(draft.intervalSeconds ?? 900)
+  const [slaSeconds, setSlaSeconds] = useState(draft.slaSeconds ?? 3600)
+  const [minIntervalSeconds, setMinIntervalSeconds] = useState(draft.minIntervalSeconds ?? 60)
+  const [name, setName] = useState(draft.name ?? '')
+  const [nameTouched, setNameTouched] = useState(draft.nameTouched ?? false)
+
+  useEffect(() => {
+    saveDraft({
+      sourceConnId,
+      stream,
+      destConnId,
+      readStrategy,
+      cursorColumn,
+      writeMode,
+      deleteStrategy,
+      primaryKey,
+      scheduleType,
+      intervalSeconds,
+      slaSeconds,
+      minIntervalSeconds,
+      name,
+      nameTouched,
+    })
+  }, [
+    sourceConnId,
+    stream,
+    destConnId,
+    readStrategy,
+    cursorColumn,
+    writeMode,
+    deleteStrategy,
+    primaryKey,
+    scheduleType,
+    intervalSeconds,
+    slaSeconds,
+    minIntervalSeconds,
+    name,
+    nameTouched,
+  ])
+
+  // The step lives in the URL (?step=2) so a reload, Back/Forward and a trip out to add a
+  // connection return to it. A URL can name a step the draft hasn't reached — a stale link,
+  // or a draft another tab cleared — so it is capped at the first incomplete step.
+  const requested = Math.min(Math.max((Number(params.get('step')) || 1) - 1, 0), STEPS.length - 1)
+  const reachable =
+    !sourceConnId || !stream || !destConnId
+      ? 0
+      : primaryKey.length === 0 || (readStrategy === 'INCREMENTAL' && !cursorColumn)
+        ? 1
+        : 2
+  const step = Math.min(requested, reachable)
+  const goTo = (n: number, replace = false) => setParams({ step: String(n + 1) }, { replace })
+  useEffect(() => {
+    if (requested !== step) setParams({ step: String(step + 1) }, { replace: true })
+  }, [requested, step, setParams])
+
   const shownStep = useRef(step)
   // A step change replaces the form under the focused button; moving focus to the new
   // heading keeps the user's place and makes screen readers announce the step.
@@ -28,26 +102,6 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     shownStep.current = step
     heading.current?.focus()
   }, [step])
-  const [connections, setConnections] = useState<Connection[]>([])
-  const [connectors, setConnectors] = useState<ConnectorCatalogEntry[]>([])
-  const [options, setOptions] = useState<CatalogOptions | null>(null)
-
-  const [sourceConnId, setSourceConnId] = useState('')
-  const [stream, setStream] = useState('')
-  const [streams, setStreams] = useState<string[]>([])
-  const [columns, setColumns] = useState<Record<string, string>>({})
-  const [readStrategy, setReadStrategy] = useState('FULL_LOAD')
-  const [cursorColumn, setCursorColumn] = useState('')
-  const [destConnId, setDestConnId] = useState('')
-  const [writeMode, setWriteMode] = useState('MERGE')
-  const [deleteStrategy, setDeleteStrategy] = useState('IGNORE')
-  const [primaryKey, setPrimaryKey] = useState<string[]>([])
-  const [scheduleType, setScheduleType] = useState('FIXED_INTERVAL')
-  const [intervalSeconds, setIntervalSeconds] = useState(900)
-  const [slaSeconds, setSlaSeconds] = useState(3600)
-  const [minIntervalSeconds, setMinIntervalSeconds] = useState(60)
-  const [name, setName] = useState('')
-  const [nameTouched, setNameTouched] = useState(false)
   const [validation, setValidation] = useState<ValidateResult | null>(null)
   const [validationWarning, setValidationWarning] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -55,18 +109,6 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const beginSchemaRequest = useLatestRequest()
 
   const [connectionsLoaded, setConnectionsLoaded] = useState(false)
-
-  useEffect(() => {
-    api
-      .listConnections()
-      .then((c) => {
-        setConnections(c)
-        setConnectionsLoaded(true)
-      })
-      .catch((e) => setError(loadFailed('connections', e)))
-    api.catalogConnectors().then(setConnectors).catch((e) => setError(loadFailed('connectors', e)))
-    api.catalogOptions().then(setOptions).catch((e) => setError(loadFailed('pipeline options', e)))
-  }, [])
 
   const sourceConns = connections.filter((c) => c.role === 'source')
   const destConns = connections.filter((c) => c.role === 'destination')
@@ -114,7 +156,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       setValidation(null)
       setValidationWarning(null)
     }
-    setStep((s) => s + 1)
+    goTo(step + 1)
   }
 
   useEffect(() => {
@@ -151,32 +193,55 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const supported =
       connectors.find((c) => c.role === 'source' && c.name === conn?.connector)?.supported_strategies ?? []
     if (supported.length > 0 && !supported.includes(readStrategy)) setReadStrategy(supported[0])
-    // A source picked after this one supersedes it, and a stream picked under it is stale.
-    const isCurrent = beginStreamsRequest()
     beginSchemaRequest()
-    if (id) {
-      try {
-        const { streams } = await api.listStreams(id)
-        if (isCurrent()) setStreams(streams)
-      } catch (e) {
-        if (isCurrent()) setError(String(e))
-      }
-    }
+    await loadStreams(id)
   }
   const selectStream = async (s: string) => {
     setStream(s)
     setPrimaryKey([])
     setCursorColumn('')
-    const isCurrent = beginSchemaRequest()
-    if (sourceConnId && s) {
-      try {
-        const { columns } = await api.streamSchema(sourceConnId, s)
-        if (isCurrent()) setColumns(columns)
-      } catch (e) {
-        if (isCurrent()) setError(String(e))
-      }
+    await loadColumns(sourceConnId, s)
+  }
+  // A source picked after this one supersedes it, and a stream picked under it is stale.
+  async function loadStreams(id: string) {
+    const isCurrent = beginStreamsRequest()
+    if (!id) return
+    try {
+      const { streams } = await api.listStreams(id)
+      if (isCurrent()) setStreams(streams)
+    } catch (e) {
+      if (isCurrent()) setError(String(e))
     }
   }
+  async function loadColumns(id: string, s: string) {
+    const isCurrent = beginSchemaRequest()
+    if (!id || !s) return
+    try {
+      const { columns } = await api.streamSchema(id, s)
+      if (isCurrent()) setColumns(columns)
+    } catch (e) {
+      if (isCurrent()) setError(String(e))
+    }
+  }
+
+  useEffect(() => {
+    api
+      .listConnections()
+      .then((c) => {
+        setConnections(c)
+        setConnectionsLoaded(true)
+        // A restored draft can name a connection deleted since; drop it with what hung off it.
+        if (draft.sourceConnId && !c.some((x) => x.id === draft.sourceConnId)) void selectSource('')
+        if (draft.destConnId && !c.some((x) => x.id === draft.destConnId)) setDestConnId('')
+      })
+      .catch((e) => setError(loadFailed('connections', e)))
+    if (draft.sourceConnId) void loadStreams(draft.sourceConnId)
+    if (draft.sourceConnId && draft.stream) void loadColumns(draft.sourceConnId, draft.stream)
+    api.catalogConnectors().then(setConnectors).catch((e) => setError(loadFailed('connectors', e)))
+    api.catalogOptions().then(setOptions).catch((e) => setError(loadFailed('pipeline options', e)))
+    // Mount only: the restore reads the draft as it was loaded, not later edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const togglePk = (col: string) =>
     setPrimaryKey((pk) => (pk.includes(col) ? pk.filter((c) => c !== col) : [...pk, col]))
@@ -215,6 +280,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           minIntervalSeconds,
         }),
       })
+      clearDraft()
       onDone()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to create pipeline')
@@ -236,7 +302,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       {connectionsLoaded && (sourceConns.length === 0 || destConns.length === 0) && (
         <p className="muted">
           A pipeline needs a source and a destination connection.{' '}
-          <a href="/connections/new">Add a connection</a> first.
+          <Link to="/connections/new?from=wizard">Add a connection</Link> first.
         </p>
       )}
 
@@ -303,7 +369,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
 
       <div className="actions">
         {step > 0 && (
-          <button type="button" className="link" onClick={() => setStep((s) => s - 1)}>
+          <button type="button" className="link" onClick={() => goTo(step - 1)}>
             Back
           </button>
         )}
@@ -316,7 +382,14 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
             Create pipeline
           </button>
         )}
-        <button type="button" className="link" onClick={onCancel}>
+        <button
+          type="button"
+          className="link"
+          onClick={() => {
+            clearDraft()
+            onCancel()
+          }}
+        >
           Cancel
         </button>
       </div>

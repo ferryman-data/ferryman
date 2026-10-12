@@ -1,0 +1,72 @@
+export type WizardDraft = {
+  sourceConnId: string
+  stream: string
+  destConnId: string
+  readStrategy: string
+  cursorColumn: string
+  writeMode: string
+  deleteStrategy: string
+  primaryKey: string[]
+  scheduleType: string
+  intervalSeconds: number
+  slaSeconds: number
+  minIntervalSeconds: number
+  name: string
+  nameTouched: boolean
+}
+
+export const DRAFT_KEY = 'dr-pipeline-draft'
+
+const KINDS: Record<keyof WizardDraft, 'string' | 'number' | 'boolean' | 'strings'> = {
+  sourceConnId: 'string',
+  stream: 'string',
+  destConnId: 'string',
+  readStrategy: 'string',
+  cursorColumn: 'string',
+  writeMode: 'string',
+  deleteStrategy: 'string',
+  primaryKey: 'strings',
+  scheduleType: 'string',
+  intervalSeconds: 'number',
+  slaSeconds: 'number',
+  minIntervalSeconds: 'number',
+  name: 'string',
+  nameTouched: 'boolean',
+}
+
+function fits(kind: (typeof KINDS)[keyof WizardDraft], v: unknown): boolean {
+  if (kind === 'strings') return Array.isArray(v) && v.every((x) => typeof x === 'string')
+  return typeof v === kind
+}
+
+export function loadDraft(): Partial<WizardDraft> {
+  let raw: unknown
+  try {
+    raw = JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '{}')
+  } catch {
+    return {}
+  }
+  if (!raw || typeof raw !== 'object') return {}
+  const out: Record<string, unknown> = {}
+  for (const [key, kind] of Object.entries(KINDS)) {
+    const v = (raw as Record<string, unknown>)[key]
+    if (fits(kind, v)) out[key] = v
+  }
+  return out as Partial<WizardDraft>
+}
+
+export function saveDraft(draft: WizardDraft): void {
+  try {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
+  } catch {
+    // Private windows and blocked storage: the wizard still works, it just won't survive a reload.
+  }
+}
+
+export function clearDraft(): void {
+  try {
+    sessionStorage.removeItem(DRAFT_KEY)
+  } catch {
+    // See saveDraft.
+  }
+}

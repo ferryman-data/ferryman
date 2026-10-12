@@ -89,30 +89,12 @@ describe('Pipelines page', () => {
     await waitFor(() => expect(screen.getByText('Disabled')).toBeInTheDocument())
   })
 
-  it('swaps the list for the wizard when creating', async () => {
+  it('links to the wizard at its own URL', async () => {
+    // UX-07: the wizard was state inside this page, so a reload threw it away.
     vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
-    vi.spyOn(api, 'listConnections').mockResolvedValue([])
-    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
-    vi.spyOn(api, 'catalogOptions').mockResolvedValue({
-      read_strategies: [],
-      write_modes: [],
-      delete_strategies: [],
-      schedule_types: [],
-      run_statuses: [],
-      constraints: {
-        read_strategy_forces_write_mode: {},
-        write_mode_requires_read_strategy: {},
-        delete_strategy_requires_read_strategy: {},
-        delete_strategy_requires_write_mode: {},
-        primary_key_required: true,
-      },
-    })
     renderPage()
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByText('+ New pipeline'))
-    await waitFor(() => expect(screen.getByText('New pipeline')).toBeInTheDocument())
-    expect(screen.queryByText('Demo')).toBeNull()
+    expect(screen.getByText('+ New pipeline').closest('a')).toHaveAttribute('href', '/pipelines/new')
   })
 })
 
