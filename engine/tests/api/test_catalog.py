@@ -134,3 +134,14 @@ def test_primary_key_requirement_is_published_and_enforced(client, user):
                 supported_delete_strategies=list(DeleteStrategy),
             ),
         )
+
+
+# UX-19: CDC was offered for any Postgres source with nothing about what the source needs, and
+# the review's CDC pipeline failed its first run for exactly that reason.
+def test_cdc_sources_publish_their_prerequisites(client, user):
+    _login(client, user)
+    by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
+    notes = " ".join(by[("postgres", "source")]["cdc_prerequisites"])
+    for needle in ("wal_level", "wal2json", "REPLICATION", "output_plugin_libraries"):
+        assert needle in notes
+    assert "cdc_prerequisites" not in by[("azuresql", "source")]

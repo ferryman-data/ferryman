@@ -4,8 +4,9 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import aliased
 
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import validate_capabilities, validate_source_stream
@@ -118,7 +119,41 @@ def _check_schedule_config(schedule_type: ScheduleType, config: dict | None) -> 
         )
 
 
-def _serialize(p) -> dict:
+def _latest_runs(session, pipeline_ids) -> dict:
+    ranked = (
+        select(
+            PipelineRun,
+            func.row_number()
+            .over(
+                partition_by=PipelineRun.pipeline_id,
+                order_by=(PipelineRun.queued_at.desc(), PipelineRun.id.desc()),
+            )
+            .label("rank"),
+        )
+        .where(PipelineRun.pipeline_id.in_(list(pipeline_ids)))
+        .subquery()
+    )
+    latest = aliased(PipelineRun, ranked)
+    rows = session.scalars(select(latest).where(ranked.c.rank == 1))
+    return {r.pipeline_id: r for r in rows}
+
+
+def _run_summary(r) -> dict | None:
+    if r is None:
+        return None
+    return {
+        "id": str(r.id),
+        "status": r.status.value,
+        "queued_at": r.queued_at.isoformat() if r.queued_at else None,
+        "completed_at": r.completed_at.isoformat() if r.completed_at else None,
+    }
+
+
+def _one(session, p) -> dict:
+    return _serialize(p, _latest_runs(session, [p.id]).get(p.id))
+
+
+def _serialize(p, last_run=None) -> dict:
     return {
         "id": str(p.id),
         "name": p.name,
@@ -134,6 +169,7 @@ def _serialize(p) -> dict:
         "schedule_type": p.schedule_type.value,
         "schedule_config": p.schedule_config,
         "status": p.status.value,
+        "last_run": _run_summary(last_run),
     }
 
 
@@ -227,19 +263,20 @@ def create_pipeline(session, tenant_id, payload) -> dict:
         session.rollback()
         raise HTTPException(status_code=409, detail="A pipeline with this name already exists")
     session.refresh(row)
-    return _serialize(row)
+    return _one(session, row)
 
 
 def list_pipelines(session, tenant_id) -> list[dict]:
-    rows = session.scalars(select(Pipeline).where(Pipeline.tenant_id == tenant_id))
-    return [_serialize(p) for p in rows]
+    rows = session.scalars(select(Pipeline).where(Pipeline.tenant_id == tenant_id)).all()
+    latest = _latest_runs(session, [p.id for p in rows])
+    return [_serialize(p, latest.get(p.id)) for p in rows]
 
 
 def get_pipeline(session, tenant_id, pipeline_id) -> dict:
     row = session.get(Pipeline, pipeline_id)
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
-    return _serialize(row)
+    return _one(session, row)
 
 
 _BEHAVIOUR_FIELDS = (
@@ -324,7 +361,7 @@ def update_pipeline(session, tenant_id, pipeline_id, payload) -> dict:
         session.rollback()
         raise HTTPException(status_code=409, detail="A pipeline with this name already exists")
     session.refresh(row)
-    return _serialize(row)
+    return _one(session, row)
 
 
 _ACTIVE, _PAUSED, _DISABLED = PipelineStatus.ACTIVE, PipelineStatus.PAUSED, PipelineStatus.DISABLED
@@ -351,7 +388,7 @@ def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
     row.status = status
     session.commit()
     session.refresh(row)
-    return _serialize(row)
+    return _one(session, row)
 
 
 def _connected_destination(session, fernet, dest_row):

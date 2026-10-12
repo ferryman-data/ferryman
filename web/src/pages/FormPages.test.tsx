@@ -1,9 +1,10 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import ConnectionNew from './ConnectionNew'
 import ConnectionEdit from './ConnectionEdit'
 import PipelineEdit from './PipelineEdit'
+import PipelineNew from './PipelineNew'
 import { api, type Connection, type Pipeline } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 
@@ -56,6 +57,23 @@ describe('ConnectionNew', () => {
     await waitFor(() => expect(screen.getByText('New connection')).toBeInTheDocument())
   })
 
+  it('returns to the pipeline wizard when the wizard sent the user here', async () => {
+    // UX-07: the wizard's "Add a connection" link used to end the wizard.
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([
+      { name: 'postgres', role: 'source', config_schema: { type: 'object', properties: {} } },
+    ])
+    render(
+      <MemoryRouter initialEntries={['/connections/new?from=wizard']}>
+        <ToastProvider>
+          <ConnectionNew />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByText('postgres'))
+    fireEvent.click(await screen.findByText('Cancel'))
+    expect(navigate).toHaveBeenCalledWith('/pipelines/new')
+  })
+
   it('reports a catalog load failure', async () => {
     vi.spyOn(api, 'catalogConnectors').mockRejectedValue(new Error('offline'))
     wrap(<ConnectionNew />)
@@ -65,12 +83,35 @@ describe('ConnectionNew', () => {
   })
 })
 
+describe('PipelineNew', () => {
+  it('hosts the wizard and leaves for the list on cancel', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([])
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
+    vi.spyOn(api, 'catalogOptions').mockReturnValue(new Promise<never>(() => {}))
+    wrap(<PipelineNew />)
+    expect(screen.getByText('New pipeline')).toBeInTheDocument()
+    fireEvent.click(await screen.findByText('Cancel'))
+    expect(navigate).toHaveBeenCalledWith('/pipelines')
+  })
+})
+
 describe('ConnectionEdit', () => {
   it('shows the connection name once loaded', async () => {
     vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
     vi.spyOn(api, 'getConnection').mockResolvedValue(conn)
     wrap(<ConnectionEdit />)
     await waitFor(() => expect(screen.getByText(/localhost/)).toBeInTheDocument())
+  })
+
+  // UX-13: this page had "Edit connection" and a subtitle; the pipeline pages had crumbs.
+  it('uses the Section / Object / Action breadcrumb', async () => {
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
+    vi.spyOn(api, 'getConnection').mockResolvedValue(conn)
+    wrap(<ConnectionEdit />)
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Connections/localhost/Edit'),
+    )
+    expect(screen.getByRole('link', { name: 'Connections' })).toHaveAttribute('href', '/connections')
   })
 
   it('reports a failure to load the connection', async () => {
@@ -96,7 +137,9 @@ describe('PipelineEdit', () => {
     vi.spyOn(api, 'streamSchema').mockImplementation(() => new Promise(() => {}))
     wrap(<PipelineEdit />)
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
-    expect(screen.getByText('Edit')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Pipelines/Demo/Edit')
+    expect(screen.getByRole('link', { name: 'Pipelines' })).toHaveAttribute('href', '/pipelines')
+    expect(screen.getByRole('link', { name: 'Demo' })).toHaveAttribute('href', '/pipelines/x1')
   })
 
   it('shows the error instead of the form when the pipeline cannot load', async () => {

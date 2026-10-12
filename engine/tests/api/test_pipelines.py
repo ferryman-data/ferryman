@@ -802,3 +802,31 @@ def test_preflight_reports_an_unreachable_source(client, user):
     bad = _validate(client, src, dst)
     assert bad["valid"] is False
     assert bad["errors"][0].startswith("Could not check the source:")
+
+
+# UX-11: the Pipelines list couldn't show which pipelines were failing without a runs request
+# per pipeline, so each pipeline carries its latest run.
+def test_pipelines_carry_their_latest_run(client, user, api_engine):
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy.orm import Session
+    from dataroute.db.models.pipeline_run import PipelineRun
+    from dataroute.enums import RunStatus
+
+    _login(client, user)
+    s, d = _connections(client)
+    busy = client.post("/pipelines", json=_payload(s, d, name="busy")).json()
+    idle = client.post("/pipelines", json=_payload(s, d, name="idle")).json()
+    now = datetime.now(timezone.utc)
+    with Session(api_engine) as session:
+        for minutes, status in ((30, RunStatus.SUCCEEDED), (5, RunStatus.FAILED)):
+            session.add(PipelineRun(
+                id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(busy["id"]),
+                status=status, attempt=1, queued_at=now - timedelta(minutes=minutes),
+            ))
+        session.commit()
+
+    listed = {p["name"]: p for p in client.get("/pipelines").json()}
+    assert listed["busy"]["last_run"]["status"] == "FAILED"
+    assert listed["busy"]["last_run"]["queued_at"] is not None
+    assert listed["idle"]["last_run"] is None
+    assert client.get(f"/pipelines/{busy['id']}").json()["last_run"]["status"] == "FAILED"

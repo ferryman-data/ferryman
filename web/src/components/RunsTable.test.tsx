@@ -1,7 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import RunsTable from './RunsTable'
 import { api, ApiError, type Run } from '../api/client'
+
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: MemoryRouter })
 
 function run(over: Partial<Run> = {}): Run {
   return {
@@ -9,6 +13,10 @@ function run(over: Partial<Run> = {}): Run {
     pipeline_id: 'p1',
     status: 'SUCCEEDED',
     attempt: 1,
+    max_attempts: 4,
+    retry: null,
+    next_attempt_at: null,
+    scheduled_for: null,
     worker_id: 'w1',
     queued_at: '2026-08-08T10:00:00Z',
     started_at: '2026-08-08T10:00:05Z',
@@ -31,6 +39,31 @@ describe('RunsTable', () => {
     rerender(<RunsTable runs={[run()]} pipelineName={() => 'Demo'} />)
     expect(screen.getByText('Pipeline')).toBeInTheDocument()
     expect(screen.getByText('Demo')).toBeInTheDocument()
+  })
+
+  it('sets pipeline names in the UI face and times as short mono dates', () => {
+    // UX-09: names were mono, the column took 60% of the table, and times carried seconds.
+    render(<RunsTable runs={[run()]} pipelineName={() => 'Demo'} />)
+    expect(screen.getByText('Demo').closest('td')).toHaveClass('pipeline-cell')
+    expect(screen.getByText('Demo').closest('td')).not.toHaveClass('mono')
+    const started = screen.getAllByRole('cell')[2]
+    expect(started).toHaveClass('when')
+    expect(started.textContent).not.toMatch(/2026/)
+  })
+
+  it("links a run's pipeline without toggling the row", () => {
+    // UX-13: the name was plain text, so run -> pipeline meant the sidebar and a search by eye.
+    render(<RunsTable runs={[run()]} pipelineName={() => 'Demo'} />)
+    const link = screen.getByRole('link', { name: 'Demo' })
+    expect(link).toHaveAttribute('href', '/pipelines/p1')
+    fireEvent.click(link)
+    expect(screen.queryByText(/worker w1/)).toBeNull()
+  })
+
+  it('scrolls the table inside its own wrapper', () => {
+    // UX-17: without a wrapper a wide table scrolled the whole content pane sideways at 375px.
+    render(<RunsTable runs={[run()]} />)
+    expect(document.querySelector('table.grid')?.parentElement).toHaveClass('table-scroll')
   })
 
   it('renders record counts, using a dash for zero', () => {
@@ -66,6 +99,29 @@ describe('RunsTable', () => {
     render(<RunsTable runs={[run({ status: 'FAILED', error_message: 'boom: connection refused' })]} />)
     fireEvent.click(screen.getByText('Failed'))
     expect(screen.getByText(/connection refused/)).toBeInTheDocument()
+  })
+
+  it('leads a failure with its verdict and folds the traceback away', () => {
+    // UX-08: the actionable line was the last of a 12-line traceback, and nothing said
+    // whether the run would be retried.
+    const trace =
+      'Traceback (most recent call last):\n  File "x.py", line 1, in run\n    go()\n' +
+      'dataroute.errors.PipelineConfigError: logical decoding requires wal_level >= logical\n'
+    render(<RunsTable runs={[run({ status: 'CONFIG_ERROR', error_message: trace })]} />)
+    fireEvent.click(screen.getByText('Config error'))
+    expect(screen.getByText('logical decoding requires wal_level >= logical')).toHaveClass('err-headline')
+    expect(screen.getByText(/won't be retried/)).toBeInTheDocument()
+    const details = screen.getByText('Details').closest('details')
+    expect(details).not.toHaveAttribute('open')
+    expect(details?.querySelector('pre')?.textContent).toBe(trace)
+  })
+
+  it('shows the attempt count and retry state of a failed run', () => {
+    render(<RunsTable runs={[run({ status: 'FAILED', attempt: 4, retry: 'exhausted', error_message: 'x' })]} />)
+    expect(screen.getByText(/attempt 4 of 4/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Failed'))
+    expect(screen.getByText('Attempt 4 of 4 · retries exhausted')).toBeInTheDocument()
+    expect(screen.queryByText('Details')).toBeNull()
   })
 
   it('renders checkpoint data when present', () => {

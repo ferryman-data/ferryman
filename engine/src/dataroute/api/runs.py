@@ -18,12 +18,16 @@ def _iso(dt):
     return dt.isoformat() if dt is not None else None
 
 
-def _serialize(r) -> dict:
+def _serialize(r, pipeline, retry=None, next_attempt_at=None) -> dict:
     return {
         "id": str(r.id),
         "pipeline_id": str(r.pipeline_id),
         "status": r.status.value,
         "attempt": r.attempt,
+        "max_attempts": pipeline.max_retries + 1,
+        "retry": retry,
+        "next_attempt_at": _iso(next_attempt_at),
+        "scheduled_for": _iso(r.scheduled_for),
         "worker_id": r.worker_id,
         "queued_at": _iso(r.queued_at),
         "started_at": _iso(r.started_at),
@@ -35,6 +39,40 @@ def _serialize(r) -> dict:
         "error_message": r.error_message,
         "checkpoint_data": r.checkpoint_data,
     }
+
+
+def _retry_state(session, run, pipeline):
+    # Mirrors SchedulerService._retry_if_failed: only the latest run of an ACTIVE pipeline is
+    # retried, while attempt <= max_retries, and the retry is the very next run, at attempt + 1.
+    if run.status != RunStatus.FAILED:
+        return None, None
+    if run.attempt > pipeline.max_retries:
+        return "exhausted", None
+    following = session.scalar(
+        select(PipelineRun)
+        .where(PipelineRun.pipeline_id == run.pipeline_id, PipelineRun.queued_at > run.queued_at)
+        .order_by(PipelineRun.queued_at, PipelineRun.id)
+        .limit(1)
+    )
+    if following is not None and following.attempt == run.attempt + 1:
+        pending = following.status == RunStatus.QUEUED
+        return "retried", following.scheduled_for if pending else None
+    if following is not None:
+        return "superseded", None
+    if pipeline.status != PipelineStatus.ACTIVE:
+        return "inactive", None
+    return "pending", None
+
+
+def _serialize_page(session, runs) -> list[dict]:
+    pipelines = {
+        p.id: p
+        for p in session.scalars(select(Pipeline).where(Pipeline.id.in_({r.pipeline_id for r in runs})))
+    }
+    return [
+        _serialize(r, pipelines[r.pipeline_id], *_retry_state(session, r, pipelines[r.pipeline_id]))
+        for r in runs
+    ]
 
 
 def list_runs(
@@ -61,7 +99,7 @@ def list_runs(
         .limit(limit)
         .offset(offset)
     )
-    return {"items": [_serialize(r) for r in session.scalars(stmt)], "total": total or 0}
+    return {"items": _serialize_page(session, session.scalars(stmt).all()), "total": total or 0}
 
 
 def list_pipeline_runs(
@@ -118,8 +156,7 @@ def trigger_run(session, tenant_id, pipeline_id) -> dict:
         session.rollback()
         raise HTTPException(status_code=409, detail="A run is already in progress")
     session.refresh(run)
-    return _serialize(run)
-
+    return _serialize(run, pipeline)
 
 
 def cancel_run(session, tenant_id, run_id, actor) -> dict:
@@ -147,4 +184,4 @@ def cancel_run(session, tenant_id, run_id, actor) -> dict:
     session.execute(delete(RunClaim).where(RunClaim.run_id == run_id))
     session.commit()
     session.refresh(run)
-    return _serialize(run)
+    return _serialize(run, session.get(Pipeline, run.pipeline_id))

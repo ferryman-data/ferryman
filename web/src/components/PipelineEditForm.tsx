@@ -189,6 +189,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             onDelete={setDeleteStrategy}
             onCursor={setCursorColumn}
             onTogglePk={togglePk}
+            cdcPrerequisites={sourceConnector?.cdc_prerequisites}
           />
           {pkChanged && (
             <p className="error small">

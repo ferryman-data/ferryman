@@ -12,6 +12,12 @@ describe('ColumnTable', () => {
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
   })
 
+  it('scrolls the table inside its own wrapper', () => {
+    // UX-17: without a wrapper a wide table scrolled the whole content pane sideways at 375px.
+    render(<ColumnTable columns={columns} />)
+    expect(document.querySelector('table.grid')?.parentElement).toHaveClass('table-scroll')
+  })
+
   it('renders nothing for an empty schema', () => {
     const { container } = render(<ColumnTable columns={{}} />)
     expect(container.firstChild).toBeNull()

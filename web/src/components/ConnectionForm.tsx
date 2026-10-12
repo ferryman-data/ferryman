@@ -1,9 +1,16 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, type Connection, type ConnectorCatalogEntry, type JsonSchemaProp } from '../api/client'
 
-// "host" -> "Host", "connection_string" -> "Connection String" — consistent with "Name".
-const labelText = (key: string) =>
-  key.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase())
+// The schema's title, else the key: "connection_string" -> "Connection string".
+const labelText = (key: string, prop?: JsonSchemaProp) => {
+  if (prop?.title) return prop.title
+  const words = key.replace(/_/g, ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+const isCredential = (prop: JsonSchemaProp) => Boolean(prop['x-secret']) || prop['x-group'] === 'credentials'
+
+const ROLE_LABELS: Record<string, string> = { source: 'Source', destination: 'Destination' }
 
 const isKeptSecret = (v: unknown): v is string => typeof v === 'string' && v.startsWith('kv:')
 
@@ -137,18 +144,32 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     }
   }
 
-  const fieldTip = (prop: JsonSchemaProp) =>
+  // The tip sits beside the label, not inside it: inside, its text became part of the
+  // field's name. It is a button so keyboard and touch can open it (CSS shows the tooltip on
+  // hover and focus), and the field points at the same text with aria-describedby.
+  const fieldId = (key: string) => `cf-${key}`
+  const tipId = (key: string) => `cf-${key}-tip`
+  const describedBy = (key: string, prop: JsonSchemaProp) => (prop.description ? tipId(key) : undefined)
+  const fieldTip = (key: string, prop: JsonSchemaProp) =>
     prop.description ? (
-      <span className="tip" data-tip={prop.description} title={prop.description}>
-        ⓘ
+      <span className="tip-wrap">
+        <button type="button" className="tip" aria-label={`About ${labelText(key, prop)}`} aria-describedby={tipId(key)}>
+          ⓘ
+        </button>
+        <span role="tooltip" id={tipId(key)} className="tip-text">
+          {prop.description}
+        </span>
       </span>
     ) : null
+  const requiredMark = (key: string) => (required.includes(key) ? <span aria-hidden="true"> *</span> : null)
 
   const fieldLabel = (key: string, prop: JsonSchemaProp) => (
     <span className="field-name">
-      {labelText(key)}
-      {required.includes(key) ? ' *' : ''}
-      {fieldTip(prop)}
+      <label htmlFor={fieldId(key)} className="field-label">
+        {labelText(key, prop)}
+        {requiredMark(key)}
+      </label>
+      {fieldTip(key, prop)}
     </span>
   )
 
@@ -159,12 +180,14 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     if (isToggleProp(prop)) {
       const on = (config[key] ?? '') === 'yes'
       return (
-        <label key={key} className="toggle-field">
+        <div key={key} className="field toggle-field">
           {fieldLabel(key, prop)}
           <span className="switch">
             <input
+              id={fieldId(key)}
               type="checkbox"
               role="switch"
+              aria-describedby={describedBy(key, prop)}
               checked={on}
               onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.checked ? 'yes' : 'no' }))}
             />
@@ -172,13 +195,24 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
               <span className="knob" />
             </span>
           </span>
-        </label>
+        </div>
       )
     }
     if (prop.enum) {
       return (
-        <fieldset key={key} className="enum-field" aria-label={key}>
-          <legend>{fieldLabel(key, prop)}</legend>
+        <fieldset
+          key={key}
+          className="enum-field"
+          aria-label={labelText(key, prop)}
+          aria-describedby={describedBy(key, prop)}
+        >
+          <legend>
+            <span className="field-name">
+              {labelText(key, prop)}
+              {requiredMark(key)}
+              {fieldTip(key, prop)}
+            </span>
+          </legend>
           <div className="radio-row">
             {prop.enum.map((opt) => (
               <label key={opt} className="radio-inline">
@@ -198,32 +232,34 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     }
     const secretKept = Boolean(prop['x-secret']) && keptSecret(key)
     return (
-      <label key={key}>
+      <div key={key} className="field">
         {fieldLabel(key, prop)}
         <input
+          id={fieldId(key)}
+          aria-describedby={describedBy(key, prop)}
           type={inputType(prop)}
           value={config[key] ?? ''}
-          placeholder={secretKept ? '•••••••• unchanged' : undefined}
+          placeholder={secretKept ? '•••••••• unchanged' : prop.examples?.length ? String(prop.examples[0]) : undefined}
           onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.value }))}
           required={(required.includes(key) && !secretKept) || mustReenter(key)}
         />
         {mustReenter(key) && (
           <span className="muted small">
-            Re-enter the {labelText(key).toLowerCase()} — connection settings changed.
+            Re-enter the {labelText(key, prop).toLowerCase()} — connection settings changed.
           </span>
         )}
-      </label>
+      </div>
     )
   }
 
   const entries = Object.entries(props)
-  const connectionEntries = entries.filter(([, p]) => !p['x-secret'])
-  const credentialEntries = entries.filter(([, p]) => p['x-secret'])
+  const connectionEntries = entries.filter(([, p]) => !isCredential(p))
+  const credentialEntries = entries.filter(([, p]) => isCredential(p))
   const rows: [string, JsonSchemaProp][][] = []
   for (let i = 0; i < connectionEntries.length; i++) {
     const cur = connectionEntries[i]
     const next = connectionEntries[i + 1]
-    const pairable = next && (next[0] === 'port' || (isToggleProp(cur[1]) && isToggleProp(next[1])))
+    const pairable = next && (next[1]['x-pair'] || (isToggleProp(cur[1]) && isToggleProp(next[1])))
     if (pairable) {
       rows.push([cur, next])
       i++
@@ -255,7 +291,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                 className={role === r ? 'on' : ''}
                 onClick={() => changeRole(r)}
               >
-                {r}
+                {ROLE_LABELS[r]}
               </button>
             ))}
           </div>
@@ -286,7 +322,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
         connector && (
           <div className="picker-summary">
             <span>
-              <span className="muted">{role === 'source' ? 'Source' : 'Destination'} · </span>
+              <span className="muted">{ROLE_LABELS[role]} · </span>
               <strong className="mono">{connector}</strong>
             </span>
             {!editing && (
@@ -300,10 +336,14 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
 
       {connector && !pickerOpen && (
         <>
-          <label>
-            Name
-            <input value={name} onChange={(e) => setName(e.target.value)} required />
-          </label>
+          <div className="field">
+            <span className="field-name">
+              <label htmlFor="cf-name" className="field-label">
+                Name<span aria-hidden="true"> *</span>
+              </label>
+            </span>
+            <input id="cf-name" value={name} onChange={(e) => setName(e.target.value)} required />
+          </div>
           {connectionEntries.length > 0 && <div className="form-section">Connection</div>}
           {rows.map((row) =>
             row.length === 2 ? (

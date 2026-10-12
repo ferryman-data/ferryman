@@ -41,6 +41,9 @@ class BaseSource(ABC):
     supports_streaming: bool = False  # reserved for future
     supported_strategies: list
     config_schema: dict
+    # What the source database must provide before CDC can work, shown when CDC is picked.
+    # cdc_prerequisite_problems() checks them against the live source at pre-flight.
+    cdc_prerequisites: list[str] = []
 
     @abstractmethod
     def connect(self, config: dict) -> None: ...

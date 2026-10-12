@@ -1,6 +1,17 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, type Run } from '../api/client'
-import { formatBetween, formatDuration, isActive, isRetryable, statusClass, statusLabel } from '../lib/runs'
+import {
+  errorHeadline,
+  formatBetween,
+  formatDuration,
+  isActive,
+  isRetryable,
+  retryLine,
+  shortWhen,
+  statusClass,
+  statusLabel,
+} from '../lib/runs'
 import ConfirmDialog from './ConfirmDialog'
 import { listStatus } from '../lib/listState'
 
@@ -39,46 +50,48 @@ export default function RunsTable({ runs, error = null, pipelineName, onCancelle
 
   return (
     <>
-      <table className="grid">
-        <thead>
-          <tr>
-            {pipelineName && <th>Pipeline</th>}
-            <th>Status</th>
-            <th>Started</th>
-            <th>Duration</th>
-            <th className="num">Extract</th>
-            <th className="num">Write</th>
-            <th className="num">Skip</th>
-          </tr>
-        </thead>
-        <tbody>
-          {(runs ?? []).map((r) => (
-            <RunRows
-              key={r.id}
-              run={r}
-              pipelineName={pipelineName}
-              isOpen={open === r.id}
-              onToggle={() => setOpen(open === r.id ? null : r.id)}
-              when={when}
-              onCancel={onCancelled && isActive(r.status) ? () => setCancelling(r) : undefined}
-            />
-          ))}
-          {listStatus(runs, error) === 'loading' && (
+      <div className="table-scroll">
+        <table className="grid">
+          <thead>
             <tr>
-              <td colSpan={pipelineName ? 7 : 6} className="muted">
-                Loading…
-              </td>
+              {pipelineName && <th>Pipeline</th>}
+              <th>Status</th>
+              <th>Started</th>
+              <th>Duration</th>
+              <th className="num">Extract</th>
+              <th className="num">Write</th>
+              <th className="num">Skip</th>
             </tr>
-          )}
-          {listStatus(runs, error) === 'empty' && (
-            <tr>
-              <td colSpan={pipelineName ? 7 : 6} className="muted">
-                No runs yet.
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {(runs ?? []).map((r) => (
+              <RunRows
+                key={r.id}
+                run={r}
+                pipelineName={pipelineName}
+                isOpen={open === r.id}
+                onToggle={() => setOpen(open === r.id ? null : r.id)}
+                when={when}
+                onCancel={onCancelled && isActive(r.status) ? () => setCancelling(r) : undefined}
+              />
+            ))}
+            {listStatus(runs, error) === 'loading' && (
+              <tr>
+                <td colSpan={pipelineName ? 7 : 6} className="muted">
+                  Loading…
+                </td>
+              </tr>
+            )}
+            {listStatus(runs, error) === 'empty' && (
+              <tr>
+                <td colSpan={pipelineName ? 7 : 6} className="muted">
+                  No runs yet.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
       {cancelling && (
         <ConfirmDialog
           title="Cancel run"
@@ -113,10 +126,18 @@ function RunRows({
   onCancel?: () => void
 }) {
   const cols = pipelineName ? 7 : 6
+  const headline = r.error_message ? errorHeadline(r.error_message) : null
+  const verdict = retryLine(r)
   return (
     <>
       <tr className="clickable" onClick={onToggle}>
-        {pipelineName && <td className="mono">{pipelineName(r.pipeline_id)}</td>}
+        {pipelineName && (
+          <td className="pipeline-cell">
+            <Link to={`/pipelines/${r.pipeline_id}`} className="link" onClick={(e) => e.stopPropagation()}>
+              {pipelineName(r.pipeline_id)}
+            </Link>
+          </td>
+        )}
         <td>
           <button
             type="button"
@@ -130,9 +151,14 @@ function RunRows({
           >
             <span className={statusClass(r.status)}>{statusLabel(r.status)}</span>
           </button>
-          {isRetryable(r.status) && <span className="muted small"> · retry {r.attempt}</span>}
+          {isRetryable(r.status) && (
+            <span className="muted small">
+              {' '}
+              · attempt {r.attempt} of {r.max_attempts}
+            </span>
+          )}
         </td>
-        <td>{when(r.started_at ?? r.queued_at)}</td>
+        <td className="when">{shortWhen(r.started_at ?? r.queued_at)}</td>
         <td>{formatDuration(r)}</td>
         <td className="num">{r.records_extracted || '—'}</td>
         <td className="num">{r.records_written || '—'}</td>
@@ -142,6 +168,12 @@ function RunRows({
         <tr id={`run-${r.id}`}>
           <td colSpan={cols}>
             <div className="run-detail">
+              {(headline || verdict) && (
+                <div className="triage">
+                  {headline && <p className="err-headline">{headline}</p>}
+                  {verdict && <p className="muted small">{verdict}</p>}
+                </div>
+              )}
               <div className="phases">
                 <div>
                   <span className="k">Queued</span>
@@ -179,11 +211,11 @@ function RunRows({
                   <pre className="err-detail">{JSON.stringify(r.checkpoint_data, null, 2)}</pre>
                 </div>
               )}
-              {r.error_message && (
-                <div>
-                  <div className="sect">Error</div>
+              {r.error_message && r.error_message.trim() !== headline && (
+                <details className="err-more">
+                  <summary>Details</summary>
                   <pre className="err-detail">{r.error_message}</pre>
-                </div>
+                </details>
               )}
             </div>
           </td>

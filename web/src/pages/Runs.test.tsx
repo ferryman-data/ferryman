@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
 import Runs from './Runs'
 import { api, type CatalogOptions, type Pipeline, type Run } from '../api/client'
 
@@ -43,7 +44,7 @@ function stub(total = 1, items = [run()]) {
 describe('Runs page', () => {
   it('requests the first page with the default size', async () => {
     const listRuns = stub()
-    render(<Runs />)
+    render(<Runs />, { wrapper: MemoryRouter })
     await waitFor(() =>
       expect(listRuns).toHaveBeenCalledWith(
         expect.objectContaining({ limit: 10, offset: 0, status: undefined, pipeline_id: undefined }),
@@ -53,13 +54,13 @@ describe('Runs page', () => {
 
   it('resolves the pipeline name for each run', async () => {
     stub()
-    render(<Runs />)
+    render(<Runs />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
   })
 
   it('passes a status filter through to the API', async () => {
     const listRuns = stub()
-    render(<Runs />)
+    render(<Runs />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByLabelText('Filter by status')).toBeInTheDocument())
 
     fireEvent.click(screen.getByLabelText('Filter by status'))
@@ -76,7 +77,7 @@ describe('Runs page', () => {
 
   it('offsets the request when paging forward', async () => {
     const listRuns = stub(25, [run()])
-    render(<Runs />)
+    render(<Runs />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
 
     fireEvent.click(screen.getByText('Next'))
@@ -89,7 +90,7 @@ describe('Runs page', () => {
     vi.spyOn(api, 'listRuns').mockRejectedValue(new Error('gateway timeout'))
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
-    render(<Runs />)
+    render(<Runs />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText(/gateway timeout/)).toBeInTheDocument())
   })
 
@@ -103,7 +104,7 @@ describe('Runs page', () => {
       if (page === 2) return new Promise((resolve) => (releasePage2 = resolve))
       return Promise.resolve({ items: [run({ id: `r${page}`, records_extracted: page * 100 })], total: 100 })
     })
-    render(<Runs />)
+    render(<Runs />, { wrapper: MemoryRouter })
     await screen.findByText('100')
     fireEvent.click(screen.getByText('Next'))
     fireEvent.click(screen.getByText('Next'))
@@ -119,7 +120,7 @@ describe('Runs empty state', () => {
     vi.spyOn(api, 'listRuns').mockReturnValue(new Promise<never>(() => {}))
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
-    render(<Runs />)
+    render(<Runs />, { wrapper: MemoryRouter })
     expect(screen.getByText('Loading…')).toBeInTheDocument()
     expect(screen.queryByText('No runs yet.')).toBeNull()
   })
@@ -128,7 +129,7 @@ describe('Runs empty state', () => {
     vi.spyOn(api, 'listRuns').mockRejectedValue(new Error('gateway timeout'))
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
-    render(<Runs />)
+    render(<Runs />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText(/gateway timeout/)).toBeInTheDocument())
     expect(screen.queryByText('No runs yet.')).toBeNull()
   })

@@ -23,6 +23,7 @@ interface Props {
   onDelete: (v: string) => void
   onCursor: (v: string) => void
   onTogglePk: (col: string) => void
+  cdcPrerequisites?: string[]
 }
 
 function OptionCard({
@@ -96,9 +97,21 @@ export default function BehaviorStep(p: Props) {
           reason={p.readReason}
           onPick={p.onRead}
         />
+        {p.readStrategy === 'CDC' && p.cdcPrerequisites && p.cdcPrerequisites.length > 0 && (
+          <div className="prereq-note" role="note">
+            <span className="prereq-t">CDC needs, on the source:</span>
+            <ul>
+              {p.cdcPrerequisites.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         {p.readStrategy === 'INCREMENTAL' && (
           <label>
-            Cursor column
+            <span>
+              Cursor column <span className="req">Required</span>
+            </span>
             <Select
               value={p.cursorColumn}
               placeholder="Select a column…"
@@ -125,7 +138,9 @@ export default function BehaviorStep(p: Props) {
         />
       </div>
       <div className="behavior-right">
-        <div className="label">Primary key — the dedup key</div>
+        <div className="label">
+          Primary key — the dedup key <span className="req">Required</span>
+        </div>
         <ColumnTable columns={p.columns} selectable selected={p.primaryKey} onToggle={p.onTogglePk} />
       </div>
     </div>

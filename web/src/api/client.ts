@@ -7,10 +7,16 @@ export interface User {
 
 export interface JsonSchemaProp {
   type?: string
+  title?: string
   'x-secret'?: boolean
+  // Presentation hints from the connector's schema: file under Credentials, and share a row
+  // with the field before.
+  'x-group'?: 'credentials'
+  'x-pair'?: boolean
   description?: string
   enum?: string[]
   default?: string
+  examples?: (string | number)[]
 }
 
 export interface JsonSchema {
@@ -23,6 +29,8 @@ export interface ConnectorCatalogEntry {
   name: string
   role: 'source' | 'destination'
   config_schema: JsonSchema
+  // Sources offering CDC: what the source database must provide.
+  cdc_prerequisites?: string[]
   supported_strategies?: string[]
   supported_write_modes?: string[]
   supported_delete_strategies?: string[]
@@ -89,6 +97,7 @@ export interface Pipeline {
   schedule_type: string
   schedule_config: Record<string, unknown> | null
   status: string
+  last_run?: { id: string; status: string; queued_at: string | null; completed_at: string | null } | null
 }
 
 export interface PipelineCreate {
@@ -115,6 +124,11 @@ export interface Run {
   pipeline_id: string
   status: string
   attempt: number
+  max_attempts: number
+  // FAILED runs only, worked out by the API beside the scheduler's retry rule.
+  retry: 'exhausted' | 'retried' | 'pending' | 'superseded' | 'inactive' | null
+  next_attempt_at: string | null
+  scheduled_for: string | null
   worker_id: string | null
   queued_at: string | null
   started_at: string | null

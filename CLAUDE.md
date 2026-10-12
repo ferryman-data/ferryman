@@ -329,6 +329,9 @@ typography of any older mockup before treating it as a spec.
     `--danger`. Don't add per-component focus rings or `outline: none` on controls — the old
     button-only halo measured 1.1–2.2:1 and links fell back to the browser's blue ring. The shell
     starts with a "Skip to content" link to `<main id="main" tabIndex={-1}>`.
+    **Native controls follow the app theme** (UX review UX-06): each theme block sets `color-scheme`
+    (`dark` on `:root`, `light` on `:root[data-theme='light']`). Without it the browser picked from
+    the OS, so radios, checkboxes, spinners and scrollbars rendered white on a dark app.
     **Text tokens meet WCAG AA** (UX review UX-03): `--text`, `--text-2`, `--muted` and the status
     colours keep ≥4.5:1 on `--bg`, `--surface` and `--surface-2` in both themes — dark `--muted` was
     3.55:1 on table headers. Check a new or changed token against all three. The one known miss is
@@ -337,6 +340,92 @@ typography of any older mockup before treating it as a spec.
     UX-02): the primary style is `.form .actions button[type='submit']`, so a `type="button"` primary
     rendered as an unstyled browser button (connection form, create user). Use `noValidate` and gate
     submission in `onSubmit`; every other button inside the form must be `type="button"`.
+    **The wizard has a URL** (UX review UX-07): `/pipelines/new` (`pages/PipelineNew.tsx`), with the
+    step in `?step=N` (1-based; a step the draft hasn't reached is capped to the first incomplete one,
+    replacing the URL) and the choices in a `sessionStorage` draft (`wizard/draft.ts`, type-checked on
+    load, cleared on create and Cancel). A restored connection that no longer exists is dropped with
+    the table, key and cursor that hung off it. "Add a connection" links to
+    `/connections/new?from=wizard`, which returns to the wizard. It used to be state inside
+    `/pipelines`, so a reload, browser Back or that link threw every choice away.
+    **Run triage leads with the verdict** (UX review UX-08): the expanded run shows
+    `lib/runs.ts:errorHeadline` (the last exception line of the stored `traceback.format_exc()`,
+    module path dropped, and the class name too for `PipelineConfigError`, whose message is written
+    for the user), then `retryLine` (CONFIG_ERROR is terminal; FAILED gives "Attempt N of M" and
+    whether another attempt is coming), with the full traceback in a closed `<details>`. The retry
+    state comes from the API, not the SPA: `RunOut` carries `max_attempts` (`max_retries + 1`),
+    `scheduled_for`, and for FAILED runs `retry` (`exhausted` | `retried` | `pending` | `superseded` |
+    `inactive`) and `next_attempt_at`, computed by `api/runs.py:_retry_state` beside the scheduler's
+    rule (only the latest run of an ACTIVE pipeline is retried, while `attempt <= max_retries`, and
+    the retry is the very next run, at `attempt + 1`). Change one, change the other.
+    **Runs table typography follows the approved `table-status` design** (UX review UX-09): pipeline
+    names in the UI face at weight 600 (`td.pipeline-cell`), Started as a short mono date
+    (`lib/runs.ts:shortWhen`, "Oct 11, 8:50 PM" — the expanded panel keeps full timestamps), and
+    `th.num` headers in the UI face; only the numbers themselves are mono.
+    **The connection form renders the connector's `config_schema`** (UX review UX-10), so presentation
+    lives in the schema: every property has a `title` (the label; the key, sentence-cased, is only a
+    fallback), free-text fields have `examples` (the first is the placeholder), `user` carries
+    `"x-group": "credentials"` (filed with the `x-secret` password under Credentials), and
+    `"x-pair": true` puts a field on the row of the one before it (Host+Port, Database+Schema), so
+    property order is layout order. `tests/connectors/test_validation.py` holds every connector to
+    this. JSON Schema ignores these keywords, so validation is unchanged. Single column, max-width
+    460px; `Name *`; roles read Source/Destination.
+    **The Pipelines list shows health** (UX review UX-11): a Last run column (status pill + relative
+    time, "Never" without one), the schedule as a cadence (`lib/schedule.ts:scheduleText` — "every
+    15m", "SLA 1h", "Manual", with `scheduler/evaluator.py`'s defaults for omitted keys) and a
+    client-side name filter. `PipelineOut.last_run` (`{id, status, queued_at, completed_at}`) comes
+    from one latest-run-per-pipeline window query (`api/pipelines.py:_latest_runs`); every endpoint
+    that returns a pipeline includes it.
+    **Pipeline detail is a key/value grid** (UX review UX-12): a `<dl class="kv">` with sentence-case
+    keys — Read, Write, Delete, Primary key, Cursor (INCREMENTAL only), Schedule (as a cadence),
+    Description (when set) — and a health line: the pipeline's `last_run` plus "N of the last M runs
+    failed" (FAILED + CONFIG_ERROR) from its own `limit: 20` runs request, separate from the paged,
+    filterable table. Not built: "next run in ~Xm" — it needs `scheduler/evaluator.py:next_run_time`
+    and the scheduler's guards exposed through the API, not re-derived in the SPA.
+    **One breadcrumb, and related objects link to each other** (UX review UX-13): every detail, edit
+    and new page heads itself with `components/Breadcrumb` — `Section / Object / Action` (Pipelines /
+    name / Edit, Connections / name / Edit, Pipelines / New pipeline), the last crumb
+    `aria-current="page"`; list pages keep a plain title. A run's pipeline name links to the
+    pipeline (the link stops propagation so it doesn't toggle the row), and pipeline detail's source
+    and destination link to their connection pages. `RunsTable` now needs a router in tests.
+    **Row actions name their object** (UX review UX-14): an icon button repeated per row carries the
+    row's name in its `aria-label` — "Run orders now", "Pause schedule for orders", "Disable orders",
+    "Delete orders", like Connections' "Test demo-src" — while `title` keeps the short visible
+    tooltip. Identical names made a screen reader announce five "Run now" buttons in a row.
+    **ⓘ tips are buttons beside the label, not inside it** (UX review UX-15): each connection-form
+    field is a `div.field` holding a `<label htmlFor class="field-label">` (title only; the `*` is
+    `aria-hidden`, `required` carries it), a `<button class="tip" aria-label="About <title>">`
+    followed by a `role="tooltip"` `.tip-text` shown on `:hover` and `:focus` (hidden with
+    `visibility`, so `aria-describedby` still reads it), and the input with `aria-describedby`
+    pointing at that text. No `title`. Inside the label the tip's text became part of every field's
+    accessible name ("Host * ⓘ Database server hostname…"), a hover-only span shut out keyboard and
+    touch users, and `title` doubled the tooltip. A button can't sit inside a `<label>`, which is
+    why the field is a `div`; `.field-pair` children are matched by position, not as `label`.
+    **Every `table.grid` sits in a `div.table-scroll`** (UX review UX-17): the wrapper scrolls
+    sideways, clips the corners and carries the shadow, so a wide table pans inside its box instead
+    of the whole content pane (at 375px Pipelines measured 807px wide). The table itself must not be
+    `overflow: hidden`, or a sticky cell inside it never sticks. At the 640px breakpoint, columns
+    marked `opt-col` (Pipelines: Stream, Write, Schedule) are hidden and `actions-cell` is sticky on
+    the right. New tables get the wrapper; mark low-value columns `opt-col`.
+    **A disabled wizard button says why** (UX review UX-18): `Wizard.tsx:blocker` returns the first
+    unmet requirement in the order the step shows its fields ("Pick a cursor column for
+    INCREMENTAL.", "Pick at least one primary-key column.", "Give the pipeline a name."); it is
+    both the gate (`disabled={Boolean(why)}`) and the text under the buttons, which Next/Create
+    reference with `aria-describedby`. One function, so the button and its reason can't disagree.
+    The primary key and cursor carry a `.req` "Required" tag. Not done: pre-filling the key from the
+    source's own primary key — the schema endpoint doesn't return it.
+    **Picking CDC lists the source's prerequisites** (UX review UX-19): a source declares
+    `BaseSource.cdc_prerequisites: list[str]` (default `[]`; `PostgresSource`: wal_level=logical,
+    wal2json installed, wal2json in `output_plugin_libraries` from 16.15, a REPLICATION user),
+    `/catalog/connectors` publishes it for sources that offer CDC, and `BehaviorStep` shows it in a
+    `role="note"` under the read strategies while CDC is selected (wizard and edit form). It is the
+    human-readable twin of `cdc_prerequisite_problems()`, which checks the live source at
+    pre-flight — keep the two in step.
+    **One type scale** (UX review UX-16): sizes are `--fs-xs` 11 · `--fs-sm` 12 · `--fs-base` 14 ·
+    `--fs-lg` 16 · `--fs-xl` 22 · `--fs-2xl` 26 (px) and weights `--fw-regular` 400 ·
+    `--fw-semibold` 600 · `--fw-bold` 700, defined at the top of `:root`. Every `font-size` /
+    `font-weight` in `index.css` uses one; don't add a literal (`0.78rem`, `550`). 11px is the
+    floor. `.mono` no longer shrinks to `0.9em` — that alone produced most of the off-scale rendered
+    sizes. Before: 12 rendered sizes and 7 weights across the main pages, 102 text nodes under 11px.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting

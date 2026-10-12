@@ -117,6 +117,13 @@ _UPDATE_REQUIRED = frozenset({
 })
 
 
+class LastRunOut(BaseModel):
+    id: str
+    status: str
+    queued_at: str | None
+    completed_at: str | None
+
+
 class PipelineOut(BaseModel):
     id: str
     name: str
@@ -132,6 +139,7 @@ class PipelineOut(BaseModel):
     schedule_type: str
     schedule_config: dict | None
     status: str
+    last_run: LastRunOut | None = None
 
 
 class RunPage(BaseModel):
@@ -144,6 +152,11 @@ class RunOut(BaseModel):
     pipeline_id: str
     status: str
     attempt: int
+    max_attempts: int
+    # FAILED runs only: exhausted | retried | pending | superseded | inactive.
+    retry: str | None
+    next_attempt_at: str | None
+    scheduled_for: str | None
     worker_id: str | None
     queued_at: str | None
     started_at: str | None
@@ -177,6 +190,7 @@ class CatalogConnectorOut(BaseModel):
     role: str
     config_schema: dict
     supported_strategies: list[str] | None = None
+    cdc_prerequisites: list[str] | None = None
     supported_write_modes: list[str] | None = None
     supported_delete_strategies: list[str] | None = None
 

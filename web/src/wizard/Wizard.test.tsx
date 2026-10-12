@@ -1,9 +1,35 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useEffect } from 'react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import Wizard from './Wizard'
+import { DRAFT_KEY } from './draft'
 import { api, type CatalogOptions, type Connection, type ConnectorCatalogEntry } from '../api/client'
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  sessionStorage.clear()
+})
+
+let location = ''
+function LocationProbe() {
+  const { pathname, search } = useLocation()
+  useEffect(() => {
+    location = pathname + search
+  }, [pathname, search])
+  return null
+}
+
+function renderWizard(at = '/pipelines/new', onCancel = () => {}) {
+  return render(
+    <MemoryRouter initialEntries={[at]}>
+      <Routes>
+        <Route path="/pipelines/new" element={<Wizard onDone={() => {}} onCancel={onCancel} />} />
+      </Routes>
+      <LocationProbe />
+    </MemoryRouter>,
+  )
+}
 
 const options: CatalogOptions = {
   read_strategies: [
@@ -47,6 +73,7 @@ const connectors: ConnectorCatalogEntry[] = [
     role: 'source',
     config_schema: {},
     supported_strategies: ['FULL_LOAD', 'INCREMENTAL', 'CDC'],
+    cdc_prerequisites: ['wal_level = logical on the source server.'],
   },
   // Azure SQL has no CDC — the read strategy must not be offered for it at all.
   { name: 'azuresql', role: 'source', config_schema: {}, supported_strategies: ['FULL_LOAD', 'INCREMENTAL'] },
@@ -117,7 +144,7 @@ function pick(group: string, value: string) {
 }
 
 async function toBehaviorStep(sourceName = 'pg-src') {
-  render(<Wizard onDone={() => {}} onCancel={() => {}} />)
+  renderWizard()
   await screen.findByText('Route')
   await choose('Source connection', `${sourceName} (${sourceName === 'pg-src' ? 'postgres' : 'azuresql'})`)
   await choose('Table / stream', 'orders')
@@ -174,6 +201,14 @@ describe('Wizard behavior step — only available options are offered', () => {
     expect(selected('delete')).not.toBe('SOFT_DELETE')
   })
 
+  it("shows the source connector's CDC prerequisites when CDC is picked", async () => {
+    await toBehaviorStep()
+    await waitFor(() => expect(offered('read')).toContain('CDC'))
+    expect(screen.queryByRole('note')).toBeNull()
+    pick('read', 'CDC')
+    expect(await screen.findByRole('note')).toHaveTextContent('wal_level = logical on the source server.')
+  })
+
   it('forces MERGE for CDC', async () => {
     await toBehaviorStep()
     await waitFor(() => expect(offered('read')).toContain('CDC'))
@@ -185,7 +220,7 @@ describe('Wizard behavior step — only available options are offered', () => {
 
 describe('Wizard gating', () => {
   it('blocks Next on the route step until source, stream and destination are set', async () => {
-    render(<Wizard onDone={() => {}} onCancel={() => {}} />)
+    renderWizard()
     await screen.findByText('Route')
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
 
@@ -204,6 +239,31 @@ describe('Wizard gating', () => {
 
     fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  it('says what is missing while Next is disabled', async () => {
+    // UX-18: Next went dim with no word on why.
+    await toBehaviorStep()
+    await waitFor(() => expect(offered('read').length).toBeGreaterThan(0))
+    const next = screen.getByText('Next')
+    const why = await screen.findByText('Pick at least one primary-key column.')
+    expect(next).toHaveAttribute('aria-describedby', why.id)
+
+    pick('read', 'INCREMENTAL')
+    expect(await screen.findByText('Pick a cursor column for INCREMENTAL.')).toBeInTheDocument()
+
+    pick('read', 'FULL_LOAD')
+    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
+    await waitFor(() => expect(next).not.toBeDisabled())
+    expect(screen.queryByText(/^Pick /)).toBeNull()
+    expect(next).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('names the first missing route choice', async () => {
+    renderWizard()
+    expect(await screen.findByText('Pick a source connection.')).toBeInTheDocument()
+    await choose('Source connection', 'pg-src (postgres)')
+    expect(await screen.findByText('Pick a table.')).toBeInTheDocument()
   })
 
   it('requires a cursor column for INCREMENTAL', async () => {
@@ -327,7 +387,7 @@ describe('Wizard request races', () => {
         ? new Promise((resolve) => (releaseFirst = resolve))
         : Promise.resolve({ streams: ['customers'] }),
     )
-    render(<Wizard onDone={() => {}} onCancel={() => {}} />)
+    renderWizard()
     await screen.findByText('Route')
     await choose('Source connection', 'pg-src (postgres)')
     await choose('Source connection', 'sql-src (azuresql)')
@@ -343,14 +403,71 @@ describe('Wizard initial load', () => {
     // M-25: the initial loads had no error handling: an unhandled rejection and a blank
     // Behavior step with Next permanently disabled, and no message.
     vi.spyOn(api, 'catalogOptions').mockRejectedValue(new Error('server down'))
-    render(<Wizard onDone={() => {}} onCancel={() => {}} />)
+    renderWizard()
     expect(await screen.findByText(/Could not load .*server down/)).toBeInTheDocument()
   })
 
   it('explains that connections are needed when there are none', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([])
-    render(<Wizard onDone={() => {}} onCancel={() => {}} />)
+    renderWizard()
     const hint = await screen.findByText(/needs a source and a destination connection/)
-    expect(hint.closest('p')?.querySelector('a')).toHaveAttribute('href', '/connections/new')
+    expect(hint.closest('p')?.querySelector('a')).toHaveAttribute('href', '/connections/new?from=wizard')
+  })
+})
+
+describe('Wizard survives leaving the page', () => {
+  // UX-07: the wizard was state inside /pipelines, so a reload, browser Back, or following
+  // its own "Add a connection" link threw every choice away.
+  it('keeps the step in the URL', async () => {
+    await toBehaviorStep()
+    expect(location).toBe('/pipelines/new?step=2')
+    fireEvent.click(screen.getByText('Back'))
+    await screen.findByText('Route')
+    expect(location).toBe('/pipelines/new?step=1')
+  })
+
+  it('restores the draft and the step after a reload', async () => {
+    await toBehaviorStep()
+    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
+    cleanup()
+
+    renderWizard('/pipelines/new?step=2')
+    await screen.findByText('Behavior')
+    await waitFor(() =>
+      expect(document.querySelector<HTMLInputElement>('table input[type=checkbox]')?.checked).toBe(true),
+    )
+    expect(screen.getByText(/pg-src\.orders → pg-dst/)).toBeInTheDocument()
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  it('caps a step the draft has not reached', async () => {
+    renderWizard('/pipelines/new?step=3')
+    await screen.findByText('Route')
+    await waitFor(() => expect(location).toBe('/pipelines/new?step=1'))
+  })
+
+  it('discards the draft on cancel', async () => {
+    const onCancel = vi.fn()
+    renderWizard('/pipelines/new', onCancel)
+    await choose('Source connection', 'pg-src (postgres)')
+    expect(sessionStorage.getItem(DRAFT_KEY)).toContain('s1')
+    fireEvent.click(screen.getByText('Cancel'))
+    expect(onCancel).toHaveBeenCalled()
+    expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull()
+  })
+
+  it('drops a restored connection that no longer exists', async () => {
+    sessionStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({ sourceConnId: 'gone', stream: 'orders', destConnId: 'd1', primaryKey: ['id'] }),
+    )
+    renderWizard('/pipelines/new?step=2')
+    await screen.findByText('Route')
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '{}')).toMatchObject({
+      sourceConnId: '',
+      stream: '',
+      primaryKey: [],
+      destConnId: 'd1',
+    }))
   })
 })

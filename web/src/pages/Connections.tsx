@@ -96,77 +96,79 @@ export default function Connections() {
       </div>
       {error && <p className="error">{error}</p>}
 
-      <table className="grid">
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th>Role</th>
-            <th>Connector</th>
-            <th>Server</th>
-            <th>Schema</th>
-            <th className="actions-cell" />
-          </tr>
-        </thead>
-        <tbody>
-          {(connections ?? []).map((c) => {
-            const isTesting = testing.has(c.id)
-            return (
-              <tr
-                key={c.id}
-                className="clickable"
-                onClick={() => navigate(`/connections/${c.id}/edit`)}
-              >
-                <td>
-                  <Link to={`/connections/${c.id}/edit`} className="link">
-                    {c.name}
-                  </Link>
-                </td>
-                <td><span className={c.role === 'source' ? 'tag accent' : 'tag'}>{c.role}</span></td>
-                <td><span className="tag">{c.connector}</span></td>
-                <td className="mono">{serverOf(c.config)}</td>
-                <td className="mono">{schemaOf(c.config)}</td>
-                <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
-                  <div className="row-actions">
-                    <button
-                      className={isTesting ? 'btn-icon busy' : 'btn-icon'}
-                      disabled={isTesting}
-                      aria-busy={isTesting}
-                      aria-label={`Test ${c.name}`}
-                      title={isTesting ? 'Testing…' : 'Test connection'}
-                      onClick={() => void runTest(c.id, c.name)}
-                    >
-                      {isTesting ? <SpinnerIcon /> : <TestIcon />}
-                    </button>
-                    <button
-                      className="btn-icon danger"
-                      aria-label={`Delete ${c.name}`}
-                      title="Delete connection"
-                      onClick={() => setPendingDelete(c)}
-                    >
-                      <DeleteIcon />
-                    </button>
-                  </div>
+      <div className="table-scroll">
+        <table className="grid">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Role</th>
+              <th>Connector</th>
+              <th>Server</th>
+              <th>Schema</th>
+              <th className="actions-cell" />
+            </tr>
+          </thead>
+          <tbody>
+            {(connections ?? []).map((c) => {
+              const isTesting = testing.has(c.id)
+              return (
+                <tr
+                  key={c.id}
+                  className="clickable"
+                  onClick={() => navigate(`/connections/${c.id}/edit`)}
+                >
+                  <td>
+                    <Link to={`/connections/${c.id}/edit`} className="link">
+                      {c.name}
+                    </Link>
+                  </td>
+                  <td><span className={c.role === 'source' ? 'tag accent' : 'tag'}>{c.role}</span></td>
+                  <td><span className="tag">{c.connector}</span></td>
+                  <td className="mono">{serverOf(c.config)}</td>
+                  <td className="mono">{schemaOf(c.config)}</td>
+                  <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
+                    <div className="row-actions">
+                      <button
+                        className={isTesting ? 'btn-icon busy' : 'btn-icon'}
+                        disabled={isTesting}
+                        aria-busy={isTesting}
+                        aria-label={`Test ${c.name}`}
+                        title={isTesting ? 'Testing…' : 'Test connection'}
+                        onClick={() => void runTest(c.id, c.name)}
+                      >
+                        {isTesting ? <SpinnerIcon /> : <TestIcon />}
+                      </button>
+                      <button
+                        className="btn-icon danger"
+                        aria-label={`Delete ${c.name}`}
+                        title="Delete connection"
+                        onClick={() => setPendingDelete(c)}
+                      >
+                        <DeleteIcon />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )
+            })}
+            {listStatus(connections, error) === 'loading' && (
+              <tr>
+                <td colSpan={6} className="muted">
+                  Loading…
                 </td>
               </tr>
-            )
-          })}
-          {listStatus(connections, error) === 'loading' && (
-            <tr>
-              <td colSpan={6} className="muted">
-                Loading…
-              </td>
-            </tr>
-          )}
-          {listStatus(connections, error) === 'empty' && (
-            <tr>
-              <td colSpan={6} className="empty">
-                <span className="empty-t">No connections yet</span>
-                Add a source or destination to get started.
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+            )}
+            {listStatus(connections, error) === 'empty' && (
+              <tr>
+                <td colSpan={6} className="empty">
+                  <span className="empty-t">No connections yet</span>
+                  Add a source or destination to get started.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
 
       {pendingDelete && (
         <ConfirmDialog

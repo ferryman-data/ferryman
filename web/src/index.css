@@ -1,4 +1,16 @@
 :root {
+  color-scheme: dark;
+  /* Type scale (UX-16): six sizes and three weights. Use these, never a per-rule literal;
+     11px is the floor. */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 22px;
+  --fs-2xl: 26px;
+  --fw-regular: 400;
+  --fw-semibold: 600;
+  --fw-bold: 700;
   /* Surfaces — near-black with a faint cool tint, layered for real depth */
   --bg: #0a0b0d;
   --bg-tint: 222 14%;
@@ -46,7 +58,7 @@
   --hex-pattern: url("data:image/svg+xml,%3Csvg width='56' height='100' viewBox='0 0 56 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='1.5'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100'/%3E%3Cpath d='M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34'/%3E%3C/g%3E%3C/svg%3E");
 
   font-family: var(--font-ui);
-  font-size: 14px;
+  font-size: var(--fs-base);
   line-height: 1.5;
   color: var(--text);
   background: var(--bg);
@@ -56,6 +68,7 @@
 }
 
 :root[data-theme='light'] {
+  color-scheme: light;
   --bg: #fafaf8;
   --surface: #ffffff;
   --surface-2: #f3f3f0;
@@ -108,21 +121,31 @@ h3 {
   font-family: var(--font-display);
 }
 h2 {
-  font-size: 1.55rem;
-  font-weight: 700;
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
   letter-spacing: -0.025em;
   margin: 0;
 }
+/* Section / Object / Action (components/Breadcrumb). */
+h2.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+}
+h2.crumbs .sep {
+  color: var(--muted);
+  font-weight: var(--fw-regular);
+}
 h3 {
-  font-size: 1rem;
-  font-weight: 600;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-semibold);
   margin: 0 0 4px;
   letter-spacing: -0.01em;
 }
 code,
 .mono {
   font-family: var(--font-mono);
-  font-size: 0.9em;
   letter-spacing: -0.01em;
 }
 a {
@@ -137,11 +160,11 @@ a {
   color: var(--muted);
 }
 .small {
-  font-size: 0.82rem;
+  font-size: var(--fs-sm);
 }
 .error {
   color: var(--danger);
-  font-size: 0.88rem;
+  font-size: var(--fs-sm);
 }
 .ok {
   color: var(--ok);
@@ -174,7 +197,7 @@ button {
   background: var(--accent);
   color: var(--accent-contrast);
   border-radius: var(--r);
-  font-weight: 650;
+  font-weight: var(--fw-semibold);
   text-decoration: none;
 }
 .skip-link:focus {
@@ -192,7 +215,7 @@ button {
   color: var(--accent-contrast);
   border: 1px solid transparent;
   border-radius: var(--r);
-  font-weight: 650;
+  font-weight: var(--fw-semibold);
   letter-spacing: -0.01em;
 }
 .btn {
@@ -226,7 +249,7 @@ button {
   color: var(--text);
   border: 1px solid var(--border);
   font-size: inherit;
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .modal-actions .btn-ghost:hover {
   background: var(--surface-3);
@@ -245,7 +268,7 @@ button:disabled {
   padding: 0;
   text-align: left;
   border-radius: 4px;
-  font-weight: 550;
+  font-weight: var(--fw-semibold);
   text-decoration: none;
 }
 .link:hover {
@@ -392,21 +415,21 @@ input::placeholder {
 }
 .login-mark .word {
   font-family: var(--font-display);
-  font-size: 1.4rem;
-  font-weight: 750;
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
   letter-spacing: -0.03em;
 }
 .login-tag {
   margin: -6px 0 6px;
   color: var(--muted);
-  font-size: 0.86rem;
+  font-size: var(--fs-sm);
 }
 .login-field {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
   color: var(--text-2);
 }
 .login-card input {
@@ -439,8 +462,8 @@ input::placeholder {
   align-items: center;
   gap: 10px;
   font-family: var(--font-display);
-  font-weight: 750;
-  font-size: 1.12rem;
+  font-weight: var(--fw-bold);
+  font-size: var(--fs-lg);
   letter-spacing: -0.03em;
   color: var(--text);
   padding: 0 18px 18px;
@@ -469,7 +492,7 @@ input::placeholder {
   color: var(--text-2);
   text-decoration: none;
   border-radius: var(--r);
-  font-weight: 550;
+  font-weight: var(--fw-semibold);
   letter-spacing: -0.005em;
   transition: background var(--t), color var(--t);
 }
@@ -492,7 +515,7 @@ input::placeholder {
 .nav-item.active {
   color: var(--text);
   background: var(--surface-2);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .nav-item.active .nav-icon {
   color: var(--accent);
@@ -503,7 +526,7 @@ input::placeholder {
   margin-left: 12px;
   margin-right: 12px;
   border-top: 1px solid var(--border);
-  font-size: 0.84rem;
+  font-size: var(--fs-sm);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -511,7 +534,7 @@ input::placeholder {
 .sidebar-footer .email {
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -608,7 +631,7 @@ table.grid {
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   overflow: hidden;
-  font-size: 0.84rem;
+  font-size: var(--fs-sm);
   box-shadow: var(--shadow-sm);
 }
 table.grid th {
@@ -616,8 +639,8 @@ table.grid th {
   padding: 8px 14px;
   background: var(--surface-2);
   color: var(--muted);
-  font-weight: 500;
-  font-size: 0.74rem;
+  font-weight: var(--fw-regular);
+  font-size: var(--fs-xs);
   border-bottom: 1px solid var(--border);
 }
 table.grid td {
@@ -652,11 +675,26 @@ table.grid tbody tr:hover {
 table.grid td.mono {
   color: var(--text);
 }
+/* Numbers are mono for alignment; their headers are labels and stay in the UI face. */
+table.grid th.num {
+  font-family: var(--font-ui);
+}
+table.grid td.pipeline-cell {
+  color: var(--text);
+  font-weight: var(--fw-semibold);
+}
+table.grid td.pipeline-cell .link {
+  font-weight: inherit;
+}
+table.grid td.when {
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
 table.grid tr.clickable {
   cursor: pointer;
 }
 table.grid.col-table {
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
   max-width: 460px;
 }
 table.grid.col-table td,
@@ -738,7 +776,7 @@ table.grid.col-table input[type='checkbox'] {
 .select-option {
   padding: 7px 10px;
   border-radius: var(--r);
-  font-size: 0.9rem;
+  font-size: var(--fs-sm);
   color: var(--text-2);
   cursor: pointer;
   white-space: nowrap;
@@ -751,7 +789,7 @@ table.grid.col-table input[type='checkbox'] {
 }
 .select-option.selected {
   color: var(--accent);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 
 /* Table pager */
@@ -761,7 +799,7 @@ table.grid.col-table input[type='checkbox'] {
   gap: 16px;
   flex-wrap: wrap;
   margin-top: 12px;
-  font-size: 0.82rem;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 /* display must be set here: a <label> is inline by default, so gap/align would be
@@ -773,14 +811,14 @@ table.grid.col-table input[type='checkbox'] {
   flex-direction: row;
   align-items: center;
   gap: 8px;
-  font-size: 0.82rem;
-  font-weight: 500;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-regular);
   color: var(--muted);
 }
 .pager .pager-size select,
 .pager-filter select {
   padding: 4px 8px;
-  font-size: 0.82rem;
+  font-size: var(--fs-sm);
 }
 /* Filters sit above the table; the pager row sits below it. */
 .table-filters {
@@ -790,8 +828,14 @@ table.grid.col-table input[type='checkbox'] {
   flex-wrap: wrap;
   margin-bottom: 10px;
 }
+.table-filters .name-filter {
+  max-width: 260px;
+}
+table.grid td.last-run {
+  white-space: nowrap;
+}
 .pager .pager-range {
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
 }
 .pager .pager-nav {
   display: flex;
@@ -800,7 +844,7 @@ table.grid.col-table input[type='checkbox'] {
   margin-left: auto;
 }
 .pager .pager-page {
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   padding: 0 4px;
 }
 
@@ -822,12 +866,13 @@ table.grid.col-table input[type='checkbox'] {
 /* .opt and .chip lay their own contents out in a row; without excluding them here
    this rule's higher specificity forces them into a column, stacking each radio
    above its label. */
-.form label:not(.option-card):not(.toggle-field):not(.opt):not(.chip) {
+.form label:not(.option-card):not(.toggle-field):not(.opt):not(.chip):not(.field-label),
+.form .field {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
   color: var(--text-2);
 }
 .form .actions {
@@ -854,8 +899,8 @@ table.grid.col-table input[type='checkbox'] {
   background: none;
   border-radius: calc(var(--r) - 2px);
   color: var(--text-2);
-  font-weight: 600;
-  font-size: 0.85rem;
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-sm);
 }
 .seg button.on {
   background: var(--surface-3);
@@ -892,10 +937,10 @@ table.grid.col-table input[type='checkbox'] {
   background: var(--accent-soft);
 }
 .picker-card .t {
-  font-weight: 650;
+  font-weight: var(--fw-semibold);
 }
 .picker-card .s {
-  font-size: 0.76rem;
+  font-size: var(--fs-xs);
   color: var(--muted);
 }
 .picker-summary {
@@ -910,8 +955,8 @@ table.grid.col-table input[type='checkbox'] {
 
 /* Form sections & pairs */
 .form-section {
-  font-size: 0.78rem;
-  font-weight: 600;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
   color: var(--muted);
   padding-top: 12px;
   border-top: 1px solid var(--border);
@@ -920,17 +965,18 @@ table.grid.col-table input[type='checkbox'] {
   display: flex;
   gap: 12px;
 }
-.field-pair > label:first-child {
+.field-pair > :first-child {
   flex: 1;
 }
-.field-pair > label:last-child {
+.field-pair > :last-child {
   flex: 0 0 110px;
 }
-.field-pair > label.toggle-field {
+.field-pair > .toggle-field {
   flex: 1;
 }
+/* The approved stacked layout: one column, 460px (spec 2026-07-18). */
 .form-page {
-  max-width: 640px;
+  max-width: 460px;
 }
 
 /* Status: colored dot + plain text */
@@ -948,8 +994,8 @@ table.grid.col-table input[type='checkbox'] {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 0.8rem;
-  font-weight: 500;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
   color: var(--text-2);
 }
 .pill::before {
@@ -991,7 +1037,7 @@ table.grid.col-table input[type='checkbox'] {
   background: var(--code-bg);
   border: 1px solid var(--border);
   border-radius: var(--r);
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   font-family: var(--font-mono);
   color: var(--text-2);
   white-space: pre-wrap;
@@ -1018,7 +1064,7 @@ table.grid.col-table input[type='checkbox'] {
   border: 1px solid var(--border);
   border-radius: var(--r);
   box-shadow: var(--shadow);
-  font-size: 0.84rem;
+  font-size: var(--fs-sm);
   color: var(--text);
   animation: toast-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -1064,7 +1110,7 @@ table.grid.col-table input[type='checkbox'] {
   border: 0;
   padding: 0;
   color: var(--muted);
-  font-size: 1rem;
+  font-size: var(--fs-base);
   line-height: 1;
   flex-shrink: 0;
 }
@@ -1103,29 +1149,86 @@ table.grid.col-table input[type='checkbox'] {
   gap: 2px;
 }
 .run-detail .phases .k {
-  font-size: 0.7rem;
-  font-weight: 600;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
   color: var(--muted);
 }
 .run-detail .phases .v {
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
 }
 .run-detail .phases .d {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   color: var(--muted);
 }
 .run-detail .meta {
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   color: var(--muted);
 }
 .run-detail .sect {
-  font-size: 0.72rem;
-  font-weight: 600;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
   color: var(--muted);
   margin-bottom: 4px;
+}
+
+/* The verdict leads the panel: what went wrong, then whether it will be retried. */
+.run-detail .triage {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.run-detail .triage p {
+  margin: 0;
+}
+.run-detail .err-headline {
+  color: var(--text);
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+.run-detail .err-more summary {
+  cursor: pointer;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+/* What the source must provide for CDC, under the read strategy cards (UX-19). */
+.prereq-note {
+  margin: 4px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--warn);
+  border-radius: var(--r);
+  background: var(--surface-2);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.prereq-note .prereq-t {
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+.prereq-note ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+/* Section-label tag for a choice the step can't continue without (UX-18). */
+.req {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  color: var(--text-2);
+  vertical-align: middle;
+}
+.wizard-why {
+  margin: 0;
 }
 
 /* ---------- Overview metrics ---------- */
@@ -1147,14 +1250,14 @@ table.grid.col-table input[type='checkbox'] {
   border-left: 0;
 }
 .metric-strip .k {
-  font-size: 0.74rem;
-  font-weight: 500;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
   color: var(--muted);
 }
 .metric-strip .n {
   font-family: var(--font-display);
-  font-size: 1.7rem;
-  font-weight: 700;
+  font-size: var(--fs-2xl);
+  font-weight: var(--fw-bold);
   letter-spacing: -0.03em;
   line-height: 1.15;
   margin-top: 2px;
@@ -1167,13 +1270,13 @@ table.grid.col-table input[type='checkbox'] {
   color: var(--danger);
 }
 .metric-strip .sub {
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   color: var(--muted);
   margin-top: 1px;
 }
 .label {
-  font-size: 0.78rem;
-  font-weight: 600;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
   color: var(--muted);
   margin: 22px 0 10px;
 }
@@ -1196,7 +1299,7 @@ table.grid.col-table input[type='checkbox'] {
 }
 .crumb {
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: var(--fs-xs);
   color: var(--muted);
 }
 .option-card {
@@ -1229,18 +1332,18 @@ table.grid.col-table input[type='checkbox'] {
 }
 .option-card .t {
   display: block;
-  font-weight: 600;
-  font-size: 0.82rem;
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-sm);
 }
 .option-card .d {
   display: block;
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: var(--fs-xs);
 }
 .option-card .why {
   display: block;
   color: var(--danger);
-  font-size: 0.76rem;
+  font-size: var(--fs-xs);
   margin-top: 2px;
 }
 .behavior-cols {
@@ -1266,8 +1369,8 @@ table.grid.col-table input[type='checkbox'] {
   border: 1px solid var(--border);
   border-radius: var(--r-pill);
   color: var(--text-2);
-  font-weight: 600;
-  font-size: 0.82rem;
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-sm);
 }
 .chip-presets .preset.on {
   border-color: var(--accent);
@@ -1304,15 +1407,30 @@ table.grid.col-table input[type='checkbox'] {
   align-items: center;
   gap: 6px;
 }
-.tip {
+.field-label {
+  cursor: pointer;
+}
+.tip-wrap {
   position: relative;
   display: inline-flex;
-  font-size: 0.72rem;
+}
+.tip {
+  display: inline-flex;
+  padding: 0 2px;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  font-size: var(--fs-xs);
+  line-height: 1;
   color: var(--muted);
   cursor: help;
 }
-.tip::after {
-  content: attr(data-tip);
+.tip:hover {
+  color: var(--text);
+}
+/* Shown on hover and focus, so keyboard and touch (a tap focuses) reach it too. Hidden with
+   visibility, not display: aria-describedby still reads hidden text. */
+.tip-text {
   position: absolute;
   left: 0;
   bottom: calc(100% + 6px);
@@ -1324,16 +1442,19 @@ table.grid.col-table input[type='checkbox'] {
   color: var(--text);
   border: 1px solid var(--border-strong);
   border-radius: var(--r);
-  font-size: 0.78rem;
-  font-weight: 400;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
   line-height: 1.45;
   white-space: normal;
   box-shadow: var(--shadow);
+  visibility: hidden;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--t);
+  transition: opacity var(--t), visibility var(--t);
 }
-.tip:hover::after {
+.tip:hover + .tip-text,
+.tip:focus + .tip-text {
+  visibility: visible;
   opacity: 1;
 }
 
@@ -1348,8 +1469,8 @@ table.grid.col-table input[type='checkbox'] {
 }
 .form fieldset.enum-field legend {
   padding: 0;
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
   color: var(--text-2);
 }
 .radio-row {
@@ -1361,9 +1482,11 @@ table.grid.col-table input[type='checkbox'] {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: 1;
+  /* Wraps a long enum (sslmode's six values) into even rows instead of breaking words. */
+  flex: 1 1 116px;
+  white-space: nowrap;
   padding: 9px 12px;
-  font-size: 0.85rem;
+  font-size: var(--fs-sm);
   border: 1px solid var(--border);
   border-radius: var(--r);
   background: var(--surface-2);
@@ -1383,14 +1506,14 @@ table.grid.col-table input[type='checkbox'] {
 
 /* Toggle-switch field (yes/no enums). Label sits above the control, matching the
    other form labels; the switch's own track is the visible control. */
-.form label.toggle-field {
+.form .toggle-field {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
   cursor: pointer;
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
   color: var(--text-2);
 }
 .switch {
@@ -1448,7 +1571,7 @@ table.grid.col-table input[type='checkbox'] {
 }
 .subtitle {
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: var(--fs-sm);
 }
 
 /* Inline badge for enum-ish values (read strategy, write mode, role, connector) */
@@ -1457,8 +1580,8 @@ table.grid.col-table input[type='checkbox'] {
   padding: 3px 8px;
   border-radius: 6px;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 500;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
   letter-spacing: -0.01em;
   color: var(--text-2);
   background: var(--surface-2);
@@ -1479,8 +1602,8 @@ table.grid.col-table input[type='checkbox'] {
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--r);
-  font-weight: 600;
-  font-size: 0.82rem;
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-sm);
   box-shadow: none;
 }
 .btn-ghost:hover,
@@ -1492,6 +1615,19 @@ table.grid.col-table input[type='checkbox'] {
 table.grid th.actions-cell,
 table.grid td.actions-cell {
   text-align: right;
+}
+
+/* A wide table pans inside its own box, not the whole content pane (UX-17). The wrapper
+   clips the corners and carries the shadow: left on the table, overflow: hidden made the
+   table its own scroll container, so a sticky column inside it never stuck. */
+.table-scroll {
+  overflow-x: auto;
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-sm);
+}
+.table-scroll > table.grid {
+  overflow: visible;
+  box-shadow: none;
 }
 table.grid td.actions-cell .row-actions {
   display: inline-flex;
@@ -1566,7 +1702,7 @@ table.grid td.actions-cell .row-actions {
   background: none;
   border: 0;
   padding: 0;
-  font-weight: 550;
+  font-weight: var(--fw-semibold);
 }
 .danger-link:hover {
   text-decoration: underline;
@@ -1579,7 +1715,7 @@ table.grid td.actions-cell .row-actions {
 }
 .test-result {
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
 }
 
 /* Empty-state cell */
@@ -1591,7 +1727,7 @@ td.empty {
 td.empty .empty-t {
   display: block;
   color: var(--text-2);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   margin-bottom: 2px;
 }
 
@@ -1608,28 +1744,44 @@ td.empty .empty-t {
 }
 .spec .node {
   font-family: var(--font-mono);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--text);
+  text-decoration: none;
+}
+.spec .node:hover {
+  color: var(--accent);
 }
 .detail-card {
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
-.detail-card .row {
+/* Sentence-case keys in a two-column grid (modernization spec: no tracked capitals). */
+.detail-card .kv {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 10px 16px;
+  align-items: center;
+  margin: 0;
+}
+.detail-card .kv dt {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  color: var(--muted);
+}
+.detail-card .kv dd {
+  margin: 0;
+  font-size: var(--fs-sm);
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
 }
-.detail-card .row > .k {
-  font-size: 0.7rem;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-  width: 96px;
-  flex-shrink: 0;
+.detail-card .health {
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--fs-sm);
 }
 
 @keyframes pulse {
@@ -1726,6 +1878,19 @@ td.empty .empty-t {
   .page-head {
     flex-wrap: wrap;
   }
+  table.grid .opt-col {
+    display: none;
+  }
+  /* Row actions stay in reach while the rest of the row pans. */
+  table.grid th.actions-cell,
+  table.grid td.actions-cell {
+    position: sticky;
+    right: 0;
+    background: var(--surface);
+  }
+  table.grid th.actions-cell {
+    background: var(--surface-2);
+  }
 }
 /* ---- Modal ---- */
 .modal-backdrop {
@@ -1749,18 +1914,18 @@ td.empty .empty-t {
   /* The trigger lives inside td.actions-cell, so the dialog inherits the table's
      text-align: right and its 0.84rem font. Reset both — the modal is not table content. */
   text-align: left;
-  font-size: 1rem;
+  font-size: var(--fs-base);
 }
 .modal:focus {
   outline: none;
 }
 .modal-title {
   margin: 0 0 8px;
-  font-size: 1rem;
+  font-size: var(--fs-base);
 }
 .modal-body {
   margin-bottom: 14px;
-  font-size: 0.85rem;
+  font-size: var(--fs-sm);
   color: var(--text-2);
   line-height: 1.5;
 }
@@ -1769,8 +1934,8 @@ td.empty .empty-t {
   flex-direction: column;
   gap: 6px;
   margin-top: 14px;
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
   color: var(--text-2);
 }
 .modal-typed input {
@@ -1798,13 +1963,13 @@ td.empty .empty-t {
   align-items: flex-start;
   gap: 6px;
   cursor: pointer;
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
   color: var(--text-2);
 }
 .warn-line {
   margin: 10px 0 0;
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   line-height: 1.45;
   color: var(--warn);
 }

@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
 import Overview from './Overview'
 import { api, type Pipeline, type Run } from '../api/client'
 
@@ -31,7 +32,7 @@ describe('Overview metrics', () => {
       total: 2,
     })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
-    render(<Overview />)
+    render(<Overview />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText('150')).toBeInTheDocument())
     expect(screen.getByText('115')).toBeInTheDocument()
   })
@@ -46,7 +47,7 @@ describe('Overview metrics', () => {
       total: 3,
     })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
-    render(<Overview />)
+    render(<Overview />, { wrapper: MemoryRouter })
     // A terminal config error is a failure for triage purposes even though it never retries.
     await waitFor(() => expect(screen.getByText('last 3 runs')).toBeInTheDocument())
   })
@@ -54,21 +55,21 @@ describe('Overview metrics', () => {
   it('renders zeros rather than blanks when there are no runs', async () => {
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
-    render(<Overview />)
+    render(<Overview />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getAllByText('0').length).toBeGreaterThan(0))
   })
 
   it('surfaces a load failure instead of showing an empty dashboard', async () => {
     vi.spyOn(api, 'listRuns').mockRejectedValue(new Error('backend down'))
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
-    render(<Overview />)
+    render(<Overview />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText(/backend down/)).toBeInTheDocument())
   })
 
   it('resolves pipeline names for the recent-runs table', async () => {
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1 })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([{ id: 'p1', name: 'Demo' } as Pipeline])
-    render(<Overview />)
+    render(<Overview />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
   })
 })

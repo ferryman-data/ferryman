@@ -32,12 +32,14 @@ const catalog: ConnectorCatalogEntry[] = [
     role: 'source',
     config_schema: {
       type: 'object',
+      // Shaped like the server's: titles, examples and layout hints live in the schema.
       properties: {
-        host: { type: 'string' },
-        port: { type: 'integer' },
-        dbname: { type: 'string' },
-        user: { type: 'string' },
-        password: { type: 'string', 'x-secret': true },
+        host: { type: 'string', title: 'Host', examples: ['db.internal'] },
+        port: { type: 'integer', title: 'Port', examples: [5432], 'x-pair': true },
+        dbname: { type: 'string', title: 'Database', examples: ['app'] },
+        schema: { type: 'string', title: 'Schema', examples: ['public'], 'x-pair': true },
+        user: { type: 'string', title: 'User', 'x-group': 'credentials' },
+        password: { type: 'string', title: 'Password', 'x-secret': true },
       },
       required: ['host', 'dbname', 'user'],
     },
@@ -55,13 +57,13 @@ describe('ConnectionForm single page', () => {
   it('shows connector cards and no fields until one is picked', () => {
     render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
     expect(screen.getByRole('button', { name: /postgres/ })).toBeInTheDocument()
-    expect(screen.queryByText('Host *')).not.toBeInTheDocument()
+    expect(screen.queryByText('Host', { selector: 'label' })).not.toBeInTheDocument()
     expect(screen.queryByText('Create connection')).not.toBeInTheDocument()
   })
 
   it('picking a connector collapses the picker and reveals fields', () => {
     pick(catalog, 'postgres')
-    expect(screen.getByText('Host *')).toBeInTheDocument()
+    expect(screen.getByText('Host', { selector: 'label' })).toHaveTextContent('Host *')
     expect(screen.getByText('Change')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /PostgreSQL database/ })).not.toBeInTheDocument()
   })
@@ -79,12 +81,43 @@ describe('ConnectionForm single page', () => {
     expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password')
   })
 
-  it('pairs host and port on one row', () => {
+  it('pairs the fields the schema marks x-pair with the one before', () => {
     const { container } = pick(catalog, 'postgres')
-    const pair = container.querySelector('.field-pair')
-    expect(pair).not.toBeNull()
-    expect(pair!.textContent).toContain('Host')
-    expect(pair!.textContent).toContain('Port')
+    const pairs = [...container.querySelectorAll('.field-pair')].map((p) => p.textContent)
+    expect(pairs).toHaveLength(2)
+    expect(pairs[0]).toMatch(/Host.*Port/)
+    expect(pairs[1]).toMatch(/Database.*Schema/)
+  })
+
+  // UX-10: labels were raw keys title-cased ("Dbname"), there were no placeholders, User sat
+  // under Connection, Name had no required marker and the roles read "source"/"destination".
+  it('labels fields with the schema title and shows its example as a placeholder', () => {
+    pick(catalog, 'postgres')
+    expect(screen.getByLabelText(/^Database/)).toHaveAttribute('placeholder', 'app')
+    expect(screen.getByLabelText(/^Port/)).toHaveAttribute('placeholder', '5432')
+    expect(screen.queryByText(/Dbname/)).toBeNull()
+  })
+
+  it('falls back to the key when a field has no title', () => {
+    pick(azure, 'azuresql')
+    expect(screen.getByLabelText(/^Server/)).toBeInTheDocument()
+  })
+
+  it('files the user with the password under Credentials', () => {
+    const { container } = pick(catalog, 'postgres')
+    const labels = [...container.querySelectorAll('.form-section, label')].map((e) =>
+      e.classList.contains('form-section') ? `[${e.textContent}]` : e.textContent?.split(' ')[0],
+    )
+    expect(labels.indexOf('[Credentials]')).toBeLessThan(labels.indexOf('User'))
+    expect(labels.indexOf('User')).toBeLessThan(labels.indexOf('Password'))
+  })
+
+  it('marks Name required and names the roles in sentence case', () => {
+    render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
+    expect(screen.getByRole('button', { name: 'Source' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Destination' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /postgres/ }))
+    expect(screen.getByText('Name', { selector: 'label' })).toHaveTextContent('Name *')
   })
 
   it('submits as a form: the primary button is a submit button and Enter creates', async () => {
@@ -97,7 +130,7 @@ describe('ConnectionForm single page', () => {
     expect(button.closest('form')).not.toBeNull()
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'pg' } })
     fireEvent.change(screen.getByLabelText(/^Host/), { target: { value: 'h' } })
-    fireEvent.change(screen.getByLabelText(/^Dbname/), { target: { value: 'd' } })
+    fireEvent.change(screen.getByLabelText(/^Database/), { target: { value: 'd' } })
     fireEvent.change(screen.getByLabelText(/^User/), { target: { value: 'u' } })
     fireEvent.submit(button.closest('form')!)
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
@@ -108,7 +141,7 @@ describe('ConnectionForm single page', () => {
     expect(screen.getByText('Create connection')).toBeDisabled()
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'db' } })
     fireEvent.change(screen.getByLabelText(/Host/), { target: { value: 'h' } })
-    fireEvent.change(screen.getByLabelText(/Dbname/), { target: { value: 'd' } })
+    fireEvent.change(screen.getByLabelText(/Database/), { target: { value: 'd' } })
     fireEvent.change(screen.getByLabelText(/User/), { target: { value: 'u' } })
     expect(screen.getByText('Create connection')).not.toBeDisabled()
   })
@@ -128,7 +161,34 @@ describe('ConnectionForm single page', () => {
     ]
     render(<ConnectionForm catalog={withDesc} onCreated={() => {}} onCancel={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: /postgres/ }))
-    expect(screen.getByText('ⓘ')).toHaveAttribute('data-tip', 'Database server hostname.')
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Database server hostname.')
+  })
+
+  // UX-15: the tip was a hover-only <span> keyboard and touch users couldn't open, carried a
+  // native title on top of the custom one, and its text sat inside the label, so the input's
+  // name was "Host * ⓘ Database server hostname or IP address."
+  it('makes the tip a focusable button and keeps its text out of the field name', () => {
+    const withDesc: ConnectorCatalogEntry[] = [
+      {
+        name: 'postgres',
+        role: 'source',
+        config_schema: {
+          type: 'object',
+          properties: { host: { type: 'string', title: 'Host', description: 'Database server hostname.' } },
+          required: ['host'],
+        },
+        supported_strategies: ['FULL_LOAD'],
+      },
+    ]
+    render(<ConnectionForm catalog={withDesc} onCreated={() => {}} onCancel={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: /postgres/ }))
+    const tip = screen.getByRole('button', { name: 'About Host' })
+    expect(tip).toHaveAttribute('type', 'button')
+    expect(tip).toHaveAccessibleDescription('Database server hostname.')
+    expect(document.querySelector('[title]')).toBeNull()
+    const input = screen.getByRole('textbox', { name: 'Host' })
+    expect(input).toBeRequired()
+    expect(input).toHaveAccessibleDescription('Database server hostname.')
   })
 
   it('renders yes/no enums as toggles and prepopulates defaults', () => {
@@ -148,6 +208,7 @@ describe('ConnectionForm single page', () => {
           properties: {
             sslmode: {
               type: 'string',
+              title: 'SSL mode',
               enum: ['disable', 'require', 'verify-full'],
               default: 'require',
               description: 'ssl',
@@ -159,7 +220,7 @@ describe('ConnectionForm single page', () => {
       },
     ]
     pick(sslCatalog, 'postgres')
-    const group = screen.getByRole('group', { name: /sslmode/ })
+    const group = screen.getByRole('group', { name: /SSL mode/ })
     expect(within(group).getByRole('radio', { name: 'require' })).toBeChecked()
   })
 

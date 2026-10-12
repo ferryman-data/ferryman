@@ -70,11 +70,13 @@ def build_connectors(registry) -> list[dict]:
     out = []
     for name in registry.list_sources():
         src = registry.get_source(name)
+        offers_cdc = ReadStrategy.CDC in src.supported_strategies
         out.append({
             "name": name,
             "role": "source",
             "config_schema": src.config_schema,
             "supported_strategies": [s.value for s in src.supported_strategies],
+            "cdc_prerequisites": list(src.cdc_prerequisites) if offers_cdc and src.cdc_prerequisites else None,
         })
     for name in registry.list_destinations():
         dst = registry.get_destination(name)

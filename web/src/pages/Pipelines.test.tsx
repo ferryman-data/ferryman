@@ -52,6 +52,51 @@ describe('Pipelines page', () => {
     expect(screen.getByText('Active')).toBeInTheDocument()
   })
 
+  // UX-11: the list had no last run and showed the schedule enum, so nobody could see from it
+  // which pipelines were failing.
+  it("shows each pipeline's last run and its schedule as a cadence", async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline({
+        last_run: { id: 'r1', status: 'FAILED', queued_at: new Date(Date.now() - 5 * 60_000).toISOString(), completed_at: null },
+      }),
+      pipeline({ id: 'p2', name: 'Fresh', schedule_type: 'MANUAL', schedule_config: null, last_run: null }),
+    ])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    expect(screen.getByText('Last run')).toBeInTheDocument()
+    expect(screen.getByText('Failed')).toHaveClass('pill', 'fail')
+    expect(screen.getByText('5m ago')).toBeInTheDocument()
+    expect(screen.getByText('Never')).toBeInTheDocument()
+    expect(screen.getByText('every 15m')).toBeInTheDocument()
+    expect(screen.getByText('Manual')).toBeInTheDocument()
+    expect(screen.queryByText('FIXED_INTERVAL')).toBeNull()
+  })
+
+  it('scrolls the table inside its own wrapper and marks the columns a phone can drop', async () => {
+    // UX-17: without a wrapper a wide table scrolled the whole content pane sideways at 375px.
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    expect(document.querySelector('table.grid')?.parentElement).toHaveClass('table-scroll')
+    const optional = [...document.querySelectorAll('th.opt-col')].map((t) => t.textContent)
+    expect(optional).toEqual(['Stream', 'Write', 'Schedule'])
+    expect(document.querySelectorAll('td.opt-col')).toHaveLength(3)
+  })
+
+  it('filters the list by name', async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline(),
+      pipeline({ id: 'p2', name: 'Orders nightly' }),
+    ])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    fireEvent.change(screen.getByLabelText('Filter pipelines by name'), { target: { value: 'ORDERS' } })
+    expect(screen.queryByText('Demo')).toBeNull()
+    expect(screen.getByText('Orders nightly')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Filter pipelines by name'), { target: { value: 'zzz' } })
+    expect(screen.getByText(/No pipelines match/)).toBeInTheDocument()
+  })
+
   it('shows an empty state rather than a bare table', async () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     renderPage()
@@ -79,7 +124,7 @@ describe('Pipelines page', () => {
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
     navigate.mockClear()
 
-    fireEvent.click(screen.getByLabelText('Pause schedule'))
+    fireEvent.click(screen.getByLabelText('Pause schedule for Demo'))
     expect(navigate).not.toHaveBeenCalled()
   })
 
@@ -89,30 +134,12 @@ describe('Pipelines page', () => {
     await waitFor(() => expect(screen.getByText('Disabled')).toBeInTheDocument())
   })
 
-  it('swaps the list for the wizard when creating', async () => {
+  it('links to the wizard at its own URL', async () => {
+    // UX-07: the wizard was state inside this page, so a reload threw it away.
     vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
-    vi.spyOn(api, 'listConnections').mockResolvedValue([])
-    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
-    vi.spyOn(api, 'catalogOptions').mockResolvedValue({
-      read_strategies: [],
-      write_modes: [],
-      delete_strategies: [],
-      schedule_types: [],
-      run_statuses: [],
-      constraints: {
-        read_strategy_forces_write_mode: {},
-        write_mode_requires_read_strategy: {},
-        delete_strategy_requires_read_strategy: {},
-        delete_strategy_requires_write_mode: {},
-        primary_key_required: true,
-      },
-    })
     renderPage()
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByText('+ New pipeline'))
-    await waitFor(() => expect(screen.getByText('New pipeline')).toBeInTheDocument())
-    expect(screen.queryByText('Demo')).toBeNull()
+    expect(screen.getByText('+ New pipeline').closest('a')).toHaveAttribute('href', '/pipelines/new')
   })
 })
 
