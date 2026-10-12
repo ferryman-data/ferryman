@@ -30,6 +30,31 @@ function pipeline(over: Partial<Pipeline> = {}): Pipeline {
 }
 
 describe('PipelineActions', () => {
+  // UX-14: every row's buttons were "Run now", "Pause schedule", ... so a screen reader tabbing
+  // the Pipelines table heard the same five names over and over.
+  it('names each action after its pipeline', () => {
+    render(
+      withToasts(
+        <>
+          <PipelineActions pipeline={pipeline()} onChanged={() => {}} />
+          <PipelineActions pipeline={pipeline({ id: 'p2', name: 'Orders', status: 'DISABLED' })} onChanged={() => {}} />
+        </>,
+      ),
+    )
+    for (const name of [
+      'Run Demo now',
+      'Pause schedule for Demo',
+      'Disable Demo',
+      'Delete Demo',
+      'Run Orders now',
+      'Pause schedule for Orders',
+      'Enable Orders',
+      'Delete Orders',
+    ]) {
+      expect(screen.getByRole('button', { name })).toBeInTheDocument()
+    }
+  })
+
   it('offers Pause while active and Resume while paused', () => {
     const { rerender } = render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={() => {}} />))
     expect(screen.getByRole('button', { name: /pause schedule/i })).toBeTruthy()
@@ -43,7 +68,7 @@ describe('PipelineActions', () => {
     const onChanged = vi.fn()
     render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={onChanged} />))
 
-    fireEvent.click(screen.getByRole('button', { name: /run now/i }))
+    fireEvent.click(screen.getByRole('button', { name: /run demo now/i }))
 
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     expect(trigger).toHaveBeenCalledWith('p1')
@@ -56,7 +81,7 @@ describe('PipelineActions', () => {
     )
     render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={() => {}} />))
 
-    fireEvent.click(screen.getByRole('button', { name: /run now/i }))
+    fireEvent.click(screen.getByRole('button', { name: /run demo now/i }))
 
     await waitFor(() =>
       expect(screen.getByText('Demo: A run is already in progress')).toBeTruthy(),
@@ -81,7 +106,7 @@ describe('PipelineActions — disable', () => {
     const onChanged = vi.fn()
     render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={onChanged} />))
 
-    fireEvent.click(screen.getByRole('button', { name: /disable pipeline/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Disable Demo' }))
 
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     expect(disable).toHaveBeenCalledWith('p1')
@@ -90,10 +115,10 @@ describe('PipelineActions — disable', () => {
   it('blocks run and pause while disabled, and offers enable', () => {
     render(withToasts(<PipelineActions pipeline={pipeline({ status: 'DISABLED' })} onChanged={() => {}} />))
 
-    expect(screen.getByRole('button', { name: /run now/i }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: /run demo now/i }).hasAttribute('disabled')).toBe(true)
     expect(screen.getByRole('button', { name: /pause schedule/i }).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByRole('button', { name: /enable pipeline/i })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /run now/i }).getAttribute('title')).toMatch(/disabled/i)
+    expect(screen.getByRole('button', { name: 'Enable Demo' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /run demo now/i }).getAttribute('title')).toMatch(/disabled/i)
   })
 
   it('enables a disabled pipeline', async () => {
@@ -101,7 +126,7 @@ describe('PipelineActions — disable', () => {
     const onChanged = vi.fn()
     render(withToasts(<PipelineActions pipeline={pipeline({ status: 'DISABLED' })} onChanged={onChanged} />))
 
-    fireEvent.click(screen.getByRole('button', { name: /enable pipeline/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enable Demo' }))
 
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     expect(enable).toHaveBeenCalledWith('p1')
@@ -118,7 +143,7 @@ describe('PipelineActions — delete', () => {
       ),
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete pipeline' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Demo' }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
 
     await waitFor(() => expect(del).toHaveBeenCalledWith('p1', false))
@@ -129,7 +154,7 @@ describe('PipelineActions — delete', () => {
     const del = vi.spyOn(api, 'deletePipeline').mockResolvedValue(undefined)
     render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={() => {}} />))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete pipeline' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Demo' }))
     fireEvent.click(screen.getByRole('switch', { name: /destination table/i }))
 
     const confirm = screen.getByRole('button', { name: 'Delete' })
@@ -144,7 +169,7 @@ describe('PipelineActions — delete', () => {
     vi.spyOn(api, 'deletePipeline').mockRejectedValue(new Error('run in progress'))
     render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={() => {}} />))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete pipeline' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Demo' }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
 
     expect(await screen.findByText('run in progress')).toBeInTheDocument()

@@ -103,7 +103,7 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
         type="button"
         className="btn-icon"
         disabled={busy || disabled}
-        aria-label="Run now"
+        aria-label={`Run ${pipeline.name} now`}
         title={blocked ?? 'Run now'}
         onClick={() => void act(() => api.triggerRun(pipeline.id), 'run queued')}
       >
@@ -113,7 +113,7 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
         type="button"
         className="btn-icon"
         disabled={busy || disabled}
-        aria-label={toggleLabel}
+        aria-label={`${toggleLabel} for ${pipeline.name}`}
         title={blocked ?? toggleLabel}
         onClick={() =>
           void act(
@@ -128,7 +128,7 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
         type="button"
         className="btn-icon"
         disabled={busy}
-        aria-label={disabled ? 'Enable pipeline' : 'Disable pipeline'}
+        aria-label={`${disabled ? 'Enable' : 'Disable'} ${pipeline.name}`}
         title={disabled ? 'Enable pipeline' : 'Disable pipeline'}
         onClick={() =>
           void act(
@@ -143,7 +143,7 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
         type="button"
         className="btn-icon danger"
         disabled={busy}
-        aria-label="Delete pipeline"
+        aria-label={`Delete ${pipeline.name}`}
         title="Delete pipeline"
         onClick={() => {
           setDropTable(false)

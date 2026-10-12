@@ -185,8 +185,8 @@ describe('PipelineDetail', () => {
   it('offers the pipeline actions', async () => {
     stub()
     renderPage()
-    await waitFor(() => expect(screen.getByLabelText('Run now')).toBeInTheDocument())
-    expect(screen.getByLabelText('Delete pipeline')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByLabelText('Run Demo now')).toBeInTheDocument())
+    expect(screen.getByLabelText('Delete Demo')).toBeInTheDocument()
   })
 
   it('ignores a slow runs page the user has already left', async () => {

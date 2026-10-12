@@ -387,6 +387,10 @@ typography of any older mockup before treating it as a spec.
     `aria-current="page"`; list pages keep a plain title. A run's pipeline name links to the
     pipeline (the link stops propagation so it doesn't toggle the row), and pipeline detail's source
     and destination link to their connection pages. `RunsTable` now needs a router in tests.
+    **Row actions name their object** (UX review UX-14): an icon button repeated per row carries the
+    row's name in its `aria-label` — "Run orders now", "Pause schedule for orders", "Disable orders",
+    "Delete orders", like Connections' "Test demo-src" — while `title` keeps the short visible
+    tooltip. Identical names made a screen reader announce five "Run now" buttons in a row.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting

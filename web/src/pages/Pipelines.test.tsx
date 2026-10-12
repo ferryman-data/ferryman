@@ -113,7 +113,7 @@ describe('Pipelines page', () => {
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
     navigate.mockClear()
 
-    fireEvent.click(screen.getByLabelText('Pause schedule'))
+    fireEvent.click(screen.getByLabelText('Pause schedule for Demo'))
     expect(navigate).not.toHaveBeenCalled()
   })
 
