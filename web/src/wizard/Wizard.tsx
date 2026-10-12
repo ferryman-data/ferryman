@@ -246,19 +246,31 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const togglePk = (col: string) =>
     setPrimaryKey((pk) => (pk.includes(col) ? pk.filter((c) => c !== col) : [...pk, col]))
 
-  const canNext = () => {
-    if (step === 0) return Boolean(sourceConnId && stream && destConnId)
-    if (step === 1)
-      return (
-        !readReason(readStrategy) &&
-        primaryKey.length > 0 &&
-        primaryKey.every((c) => c in columns) &&
-        !writeReason(writeMode) &&
-        !deleteReason(deleteStrategy) &&
-        (readStrategy !== 'INCREMENTAL' || cursorColumn in columns)
-      )
-    return true
+  // The first unmet requirement, in the order the step shows its fields, so a disabled button
+  // says why (it went dim with no explanation).
+  const blocker = (): string | null => {
+    if (step === 0) {
+      if (!sourceConnId) return 'Pick a source connection.'
+      if (!stream) return 'Pick a table.'
+      if (!destConnId) return 'Pick a destination connection.'
+      return null
+    }
+    if (step === 1) {
+      const read = readReason(readStrategy)
+      if (read) return `Pick another read strategy: ${read}.`
+      if (readStrategy === 'INCREMENTAL' && !(cursorColumn in columns))
+        return 'Pick a cursor column for INCREMENTAL.'
+      const write = writeReason(writeMode)
+      if (write) return `Pick another write mode: ${write}.`
+      const del = deleteReason(deleteStrategy)
+      if (del) return `Pick another delete handling: ${del}.`
+      if (primaryKey.length === 0) return 'Pick at least one primary-key column.'
+      if (!primaryKey.every((c) => c in columns)) return 'Pick primary-key columns from this table.'
+      return null
+    }
+    return name.trim() ? null : 'Give the pipeline a name.'
   }
+  const why = blocker()
 
   const doCreate = async () => {
     setError(null)
@@ -374,11 +386,16 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           </button>
         )}
         {step < STEPS.length - 1 ? (
-          <button type="button" disabled={!canNext()} onClick={next}>
+          <button type="button" disabled={Boolean(why)} aria-describedby={why ? 'wizard-why' : undefined} onClick={next}>
             Next
           </button>
         ) : (
-          <button type="button" disabled={!name.trim()} onClick={() => void doCreate()}>
+          <button
+            type="button"
+            disabled={Boolean(why)}
+            aria-describedby={why ? 'wizard-why' : undefined}
+            onClick={() => void doCreate()}
+          >
             Create pipeline
           </button>
         )}
@@ -393,6 +410,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           Cancel
         </button>
       </div>
+      {why && (
+        <p id="wizard-why" className="muted small wizard-why">
+          {why}
+        </p>
+      )}
     </div>
   )
 }

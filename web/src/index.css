@@ -1186,6 +1186,21 @@ table.grid td.last-run {
   margin-bottom: 4px;
 }
 
+/* Section-label tag for a choice the step can't continue without (UX-18). */
+.req {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: var(--text-2);
+  vertical-align: middle;
+}
+.wizard-why {
+  margin: 0;
+}
+
 /* ---------- Overview metrics ---------- */
 .metric-strip {
   display: flex;

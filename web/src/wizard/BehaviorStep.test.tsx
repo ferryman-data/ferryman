@@ -92,6 +92,14 @@ describe('BehaviorStep interaction', () => {
     expect(screen.getByText('Cursor column')).toBeInTheDocument()
   })
 
+  // UX-18: Next stayed dim with nothing marking the primary key (or the cursor) as required.
+  it('marks the primary key and the cursor as required', () => {
+    setup({ readStrategy: 'INCREMENTAL' })
+    const tags = [...document.querySelectorAll('.req')].map((t) => t.parentElement?.textContent)
+    expect(tags).toEqual([expect.stringMatching(/^Cursor column/), expect.stringMatching(/^Primary key/)])
+    expect(screen.getAllByText('Required')).toHaveLength(2)
+  })
+
   it('reports primary key toggles', () => {
     const p = setup()
     fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)

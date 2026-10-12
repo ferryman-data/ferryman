@@ -232,6 +232,31 @@ describe('Wizard gating', () => {
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
   })
 
+  it('says what is missing while Next is disabled', async () => {
+    // UX-18: Next went dim with no word on why.
+    await toBehaviorStep()
+    await waitFor(() => expect(offered('read').length).toBeGreaterThan(0))
+    const next = screen.getByText('Next')
+    const why = await screen.findByText('Pick at least one primary-key column.')
+    expect(next).toHaveAttribute('aria-describedby', why.id)
+
+    pick('read', 'INCREMENTAL')
+    expect(await screen.findByText('Pick a cursor column for INCREMENTAL.')).toBeInTheDocument()
+
+    pick('read', 'FULL_LOAD')
+    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
+    await waitFor(() => expect(next).not.toBeDisabled())
+    expect(screen.queryByText(/^Pick /)).toBeNull()
+    expect(next).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('names the first missing route choice', async () => {
+    renderWizard()
+    expect(await screen.findByText('Pick a source connection.')).toBeInTheDocument()
+    await choose('Source connection', 'pg-src (postgres)')
+    expect(await screen.findByText('Pick a table.')).toBeInTheDocument()
+  })
+
   it('requires a cursor column for INCREMENTAL', async () => {
     await toBehaviorStep()
     await waitFor(() => expect(offered('read').length).toBeGreaterThan(0))

@@ -406,6 +406,13 @@ typography of any older mockup before treating it as a spec.
     `overflow: hidden`, or a sticky cell inside it never sticks. At the 640px breakpoint, columns
     marked `opt-col` (Pipelines: Stream, Write, Schedule) are hidden and `actions-cell` is sticky on
     the right. New tables get the wrapper; mark low-value columns `opt-col`.
+    **A disabled wizard button says why** (UX review UX-18): `Wizard.tsx:blocker` returns the first
+    unmet requirement in the order the step shows its fields ("Pick a cursor column for
+    INCREMENTAL.", "Pick at least one primary-key column.", "Give the pipeline a name."); it is
+    both the gate (`disabled={Boolean(why)}`) and the text under the buttons, which Next/Create
+    reference with `aria-describedby`. One function, so the button and its reason can't disagree.
+    The primary key and cursor carry a `.req` "Required" tag. Not done: pre-filling the key from the
+    source's own primary key — the schema endpoint doesn't return it.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting

@@ -98,7 +98,9 @@ export default function BehaviorStep(p: Props) {
         />
         {p.readStrategy === 'INCREMENTAL' && (
           <label>
-            Cursor column
+            <span>
+              Cursor column <span className="req">Required</span>
+            </span>
             <Select
               value={p.cursorColumn}
               placeholder="Select a column…"
@@ -125,7 +127,9 @@ export default function BehaviorStep(p: Props) {
         />
       </div>
       <div className="behavior-right">
-        <div className="label">Primary key — the dedup key</div>
+        <div className="label">
+          Primary key — the dedup key <span className="req">Required</span>
+        </div>
         <ColumnTable columns={p.columns} selectable selected={p.primaryKey} onToggle={p.onTogglePk} />
       </div>
     </div>
