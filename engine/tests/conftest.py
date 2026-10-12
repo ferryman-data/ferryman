@@ -1,3 +1,4 @@
+import os
 import sqlite3
 import uuid
 
@@ -14,6 +15,16 @@ from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.secret import Secret  # noqa: F401
 from dataroute.db.models.user import User  # noqa: F401
+
+
+def unavailable(kind: str, reason: str):
+    # Integration fixtures skip when Docker or the ODBC driver is missing, which is right on
+    # a laptop and wrong in CI, where a broken setup would otherwise pass green with the
+    # integration tests silently skipped. CI sets DATAROUTE_REQUIRE_<kind> where the
+    # dependency must exist.
+    if os.environ.get(f"DATAROUTE_REQUIRE_{kind}"):
+        pytest.fail(f"{reason} (DATAROUTE_REQUIRE_{kind} is set)", pytrace=False)
+    pytest.skip(reason)
 
 
 @event.listens_for(Engine, "connect")

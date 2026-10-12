@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+# A newer push to the same branch supersedes a run still in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.11.29"
+          enable-cache: true
+          cache-dependency-glob: engine/uv.lock
+      - run: uv sync --frozen
+      # Connector, migration and end-to-end tests use Docker (testcontainers), which the
+      # runner has. They skip without it locally; here a missing Docker fails the job. The
+      # SQL Server suite still skips (no ODBC driver) and runs in the azure-sql job.
+      - run: uv run pytest tests/ -q -rs
+        env:
+          DATAROUTE_REQUIRE_DOCKER: "1"
+
+  # pyodbc and the Microsoft ODBC driver are only in the worker image, so the SQL Server
+  # suite runs there, against a SQL Server container started next to it.
+  azure-sql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f Dockerfile.worker -t dataroute-worker:ci .
+        working-directory: engine
+      - run: >-
+          docker run --rm --user root
+          --add-host=host.docker.internal:host-gateway
+          -v /var/run/docker.sock:/var/run/docker.sock
+          -v "$PWD/engine":/app -w /app
+          -e UV_PROJECT_ENVIRONMENT=/opt/venv
+          -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal
+          -e TESTCONTAINERS_RYUK_DISABLED=true
+          -e DATAROUTE_REQUIRE_MSSQL=1
+          dataroute-worker:ci
+          uv run --extra azuresql pytest tests/connectors/test_azure_sql.py -q -rs
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f Dockerfile.scheduler -t dataroute-scheduler:ci .
+      - run: docker build -f Dockerfile.api -t dataroute-api:ci .
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build

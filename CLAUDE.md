@@ -157,7 +157,7 @@
 - Connector tests use concrete subclass implementations, not mocks of the ABC, and run against real Postgres via the `pg_config` testcontainers fixture (`engine/tests/connectors/conftest.py`); they skip without Docker.
 - Worker/scheduler tests mock only external boundaries (connectors, time) and use the real SQLite session; when the executor calls `validate_capabilities`, mock connectors must set `supported_strategies` / `supported_write_modes` / `supported_delete_strategies` (helpers `_make_fake_source` / `_make_fake_dst`).
 - A migration test (`tests/connectors/test_migrations.py`) runs `alembic upgrade head` against real Postgres and asserts **`compare_metadata(...) == []`** (types and server defaults included) — SQLite `create_all` does not exercise the migrations, and tests build their schema from the models, so the two must agree. It used to check only a few names, and six server defaults present in the migrations were missing from the models (review L-17/L-18); `pipeline_runs.queued_at` also got its missing `server_default` (migration `0011`). A model change without its migration now fails this test.
-- All tests must pass before any commit (Docker running): `uv run pytest tests/ -q`.
+- All tests must pass before any commit (Docker running): `uv run pytest tests/ -q`. CI runs the same on every PR (see CI).
 
 ### Commands
 
@@ -208,6 +208,19 @@ docker run -p 8000:8000 \
   -e DATAROUTE_API_SESSION_SECRET=... -e DATAROUTE_SECRET_KEY=<fernet-key> \
   dataroute-api:dev
 ```
+
+### CI
+
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `master`, as four jobs:
+`engine` (`uv run pytest tests/` with Docker for testcontainers), `azure-sql` (builds the worker
+image and runs `test_azure_sql.py` inside it, as in Commands), `images` (builds the scheduler and
+API images) and `web` (lint, test, build). Integration fixtures **skip** when Docker or the ODBC
+driver is missing, which would let a broken CI setup pass green, so CI sets
+`DATAROUTE_REQUIRE_DOCKER` / `DATAROUTE_REQUIRE_MSSQL` and `tests/conftest.py:unavailable` turns
+those skips into failures. Use `unavailable(kind, reason)`, not `pytest.skip`, in any new
+integration fixture. Actions are pinned (`setup-uv` publishes no floating major tag; uv is
+pinned to the same version as the Dockerfiles). Nothing enforces a green run before merging:
+the ruleset that would require it can't be applied on the current plan (see Branching).
 
 ### Branching
 

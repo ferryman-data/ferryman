@@ -4,19 +4,21 @@ import psycopg2
 import psycopg2.errors
 import pytest
 
+from tests.conftest import unavailable
+
 
 @pytest.fixture(scope="session")
 def _pg_container():
     try:
         from testcontainers.postgres import PostgresContainer
     except ImportError:
-        pytest.skip("testcontainers not installed")
+        unavailable("DOCKER", "testcontainers not installed")
 
     try:
         container = PostgresContainer("postgres:16-alpine")
         container.start()
     except Exception as exc:
-        pytest.skip(f"Postgres container unavailable (is Docker running?): {exc}")
+        unavailable("DOCKER", f"Postgres container unavailable (is Docker running?): {exc}")
 
     try:
         yield container
@@ -91,7 +93,7 @@ def _cdc_container():
         import docker
         from testcontainers.postgres import PostgresContainer
     except ImportError:
-        pytest.skip("testcontainers/docker not installed")
+        unavailable("DOCKER", "testcontainers/docker not installed")
 
     tag = "dataroute-pg-wal2json:16"
     dockerfile_dir = Path(__file__).resolve().parents[1] / "wal2json"
@@ -104,7 +106,7 @@ def _cdc_container():
         )
         container.start()
     except Exception as exc:
-        pytest.skip(f"CDC wal2json container unavailable (is Docker running?): {exc}")
+        unavailable("DOCKER", f"CDC wal2json container unavailable (is Docker running?): {exc}")
 
     try:
         yield container
@@ -132,7 +134,7 @@ def _mssql_container():
     try:
         import pyodbc
     except Exception as exc:  # ImportError or missing native libodbc
-        pytest.skip(f"pyodbc / ODBC driver unavailable: {exc}")
+        unavailable("MSSQL", f"pyodbc / ODBC driver unavailable: {exc}")
     # The tests mix autocommit helper connections with the source's own (autocommit off).
     # Through the ODBC pool a helper could get a connection still in implicit-transaction
     # mode, leave its DDL uncommitted, and block any other session touching the table.
@@ -140,14 +142,14 @@ def _mssql_container():
     try:
         from testcontainers.mssql import SqlServerContainer
     except ImportError:
-        pytest.skip("testcontainers mssql module not installed")
+        unavailable("MSSQL", "testcontainers mssql module not installed")
     try:
         container = SqlServerContainer(
             "mcr.microsoft.com/mssql/server:2022-latest", password=_MSSQL_PASSWORD
         )
         container.start()
     except Exception as exc:
-        pytest.skip(f"SQL Server container unavailable (is Docker running?): {exc}")
+        unavailable("MSSQL", f"SQL Server container unavailable (is Docker running?): {exc}")
     try:
         yield container
     finally:
