@@ -7,10 +7,16 @@ export interface User {
 
 export interface JsonSchemaProp {
   type?: string
+  title?: string
   'x-secret'?: boolean
+  // Presentation hints from the connector's schema: file under Credentials, and share a row
+  // with the field before.
+  'x-group'?: 'credentials'
+  'x-pair'?: boolean
   description?: string
   enum?: string[]
   default?: string
+  examples?: (string | number)[]
 }
 
 export interface JsonSchema {

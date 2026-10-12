@@ -943,8 +943,9 @@ table.grid.col-table input[type='checkbox'] {
 .field-pair > label.toggle-field {
   flex: 1;
 }
+/* The approved stacked layout: one column, 460px (spec 2026-07-18). */
 .form-page {
-  max-width: 640px;
+  max-width: 460px;
 }
 
 /* Status: colored dot + plain text */
@@ -1397,7 +1398,9 @@ table.grid.col-table input[type='checkbox'] {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: 1;
+  /* Wraps a long enum (sslmode's six values) into even rows instead of breaking words. */
+  flex: 1 1 116px;
+  white-space: nowrap;
   padding: 9px 12px;
   font-size: 0.85rem;
   border: 1px solid var(--border);

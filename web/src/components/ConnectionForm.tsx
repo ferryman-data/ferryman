@@ -1,9 +1,16 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, type Connection, type ConnectorCatalogEntry, type JsonSchemaProp } from '../api/client'
 
-// "host" -> "Host", "connection_string" -> "Connection String" — consistent with "Name".
-const labelText = (key: string) =>
-  key.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase())
+// The schema's title, else the key: "connection_string" -> "Connection string".
+const labelText = (key: string, prop?: JsonSchemaProp) => {
+  if (prop?.title) return prop.title
+  const words = key.replace(/_/g, ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+const isCredential = (prop: JsonSchemaProp) => Boolean(prop['x-secret']) || prop['x-group'] === 'credentials'
+
+const ROLE_LABELS: Record<string, string> = { source: 'Source', destination: 'Destination' }
 
 const isKeptSecret = (v: unknown): v is string => typeof v === 'string' && v.startsWith('kv:')
 
@@ -146,7 +153,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
 
   const fieldLabel = (key: string, prop: JsonSchemaProp) => (
     <span className="field-name">
-      {labelText(key)}
+      {labelText(key, prop)}
       {required.includes(key) ? ' *' : ''}
       {fieldTip(prop)}
     </span>
@@ -177,7 +184,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     }
     if (prop.enum) {
       return (
-        <fieldset key={key} className="enum-field" aria-label={key}>
+        <fieldset key={key} className="enum-field" aria-label={labelText(key, prop)}>
           <legend>{fieldLabel(key, prop)}</legend>
           <div className="radio-row">
             {prop.enum.map((opt) => (
@@ -203,13 +210,13 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
         <input
           type={inputType(prop)}
           value={config[key] ?? ''}
-          placeholder={secretKept ? '•••••••• unchanged' : undefined}
+          placeholder={secretKept ? '•••••••• unchanged' : prop.examples?.length ? String(prop.examples[0]) : undefined}
           onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.value }))}
           required={(required.includes(key) && !secretKept) || mustReenter(key)}
         />
         {mustReenter(key) && (
           <span className="muted small">
-            Re-enter the {labelText(key).toLowerCase()} — connection settings changed.
+            Re-enter the {labelText(key, prop).toLowerCase()} — connection settings changed.
           </span>
         )}
       </label>
@@ -217,13 +224,13 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   }
 
   const entries = Object.entries(props)
-  const connectionEntries = entries.filter(([, p]) => !p['x-secret'])
-  const credentialEntries = entries.filter(([, p]) => p['x-secret'])
+  const connectionEntries = entries.filter(([, p]) => !isCredential(p))
+  const credentialEntries = entries.filter(([, p]) => isCredential(p))
   const rows: [string, JsonSchemaProp][][] = []
   for (let i = 0; i < connectionEntries.length; i++) {
     const cur = connectionEntries[i]
     const next = connectionEntries[i + 1]
-    const pairable = next && (next[0] === 'port' || (isToggleProp(cur[1]) && isToggleProp(next[1])))
+    const pairable = next && (next[1]['x-pair'] || (isToggleProp(cur[1]) && isToggleProp(next[1])))
     if (pairable) {
       rows.push([cur, next])
       i++
@@ -255,7 +262,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                 className={role === r ? 'on' : ''}
                 onClick={() => changeRole(r)}
               >
-                {r}
+                {ROLE_LABELS[r]}
               </button>
             ))}
           </div>
@@ -286,7 +293,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
         connector && (
           <div className="picker-summary">
             <span>
-              <span className="muted">{role === 'source' ? 'Source' : 'Destination'} · </span>
+              <span className="muted">{ROLE_LABELS[role]} · </span>
               <strong className="mono">{connector}</strong>
             </span>
             {!editing && (
@@ -301,7 +308,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
       {connector && !pickerOpen && (
         <>
           <label>
-            Name
+            <span className="field-name">Name *</span>
             <input value={name} onChange={(e) => setName(e.target.value)} required />
           </label>
           {connectionEntries.length > 0 && <div className="form-section">Connection</div>}

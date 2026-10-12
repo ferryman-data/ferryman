@@ -110,28 +110,51 @@ class PostgresSource(BaseSource):
     config_schema = {
         "type": "object",
         "properties": {
-            "host": {"type": "string", "description": "Database server hostname or IP address."},
+            "host": {
+                "type": "string",
+                "title": "Host",
+                "examples": ["db.internal"],
+                "description": "Database server hostname or IP address.",
+            },
             "port": {
                 "type": "integer",
+                "title": "Port",
                 "minimum": 1,
                 "maximum": 65535,
+                "examples": [5432],
+                "x-pair": True,
                 "description": "Server port. Defaults to 5432.",
             },
-            "dbname": {"type": "string", "description": "Name of the database to connect to."},
-            "user": {"type": "string", "description": "Username for authentication."},
-            "password": {
+            "dbname": {
                 "type": "string",
-                "x-secret": True,
-                "description": "Password for the user. Stored encrypted; never returned.",
-            },
-            "sslmode": {
-                "type": "string",
-                "enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"],
-                "description": "libpq SSL mode. Defaults to the server's preference.",
+                "title": "Database",
+                "examples": ["app"],
+                "description": "Name of the database to connect to.",
             },
             "schema": {
                 "type": "string",
+                "title": "Schema",
+                "examples": ["public"],
+                "x-pair": True,
                 "description": "Schema to read tables from. Defaults to public.",
+            },
+            "sslmode": {
+                "type": "string",
+                "title": "SSL mode",
+                "enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"],
+                "description": "libpq SSL mode. Defaults to the server's preference.",
+            },
+            "user": {
+                "type": "string",
+                "title": "User",
+                "x-group": "credentials",
+                "description": "Username for authentication.",
+            },
+            "password": {
+                "type": "string",
+                "title": "Password",
+                "x-secret": True,
+                "description": "Password for the user. Stored encrypted; never returned.",
             },
         },
         "required": ["host", "dbname", "user"],

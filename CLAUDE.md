@@ -361,6 +361,14 @@ typography of any older mockup before treating it as a spec.
     names in the UI face at weight 600 (`td.pipeline-cell`), Started as a short mono date
     (`lib/runs.ts:shortWhen`, "Oct 11, 8:50 PM" — the expanded panel keeps full timestamps), and
     `th.num` headers in the UI face; only the numbers themselves are mono.
+    **The connection form renders the connector's `config_schema`** (UX review UX-10), so presentation
+    lives in the schema: every property has a `title` (the label; the key, sentence-cased, is only a
+    fallback), free-text fields have `examples` (the first is the placeholder), `user` carries
+    `"x-group": "credentials"` (filed with the `x-secret` password under Credentials), and
+    `"x-pair": true` puts a field on the row of the one before it (Host+Port, Database+Schema), so
+    property order is layout order. `tests/connectors/test_validation.py` holds every connector to
+    this. JSON Schema ignores these keywords, so validation is unchanged. Single column, max-width
+    460px; `Name *`; roles read Source/Destination.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting

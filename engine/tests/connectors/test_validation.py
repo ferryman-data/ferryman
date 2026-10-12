@@ -352,6 +352,41 @@ def test_config_schema_accepts_valid_configs(connector, config):
     validate_connector_config(connector, config)
 
 
+# UX-10: the connection form showed raw keys ("Dbname", "Sslmode"), no placeholders, and filed
+# User under Connection. The schema is what the form renders, so it carries the presentation.
+@pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource])
+def test_config_schema_titles_every_field(connector):
+    props = connector.config_schema["properties"]
+    assert all(p.get("title") for p in props.values()), [k for k, p in props.items() if not p.get("title")]
+
+
+@pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource])
+def test_config_schema_groups_the_login_under_credentials(connector):
+    props = connector.config_schema["properties"]
+    assert props["user"].get("x-group") == "credentials"
+    assert props["password"].get("x-secret") is True
+
+
+@pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource])
+def test_config_schema_gives_free_text_fields_an_example(connector):
+    props = connector.config_schema["properties"]
+    free = [k for k, p in props.items() if "enum" not in p and not p.get("x-secret") and k != "user"]
+    assert all(props[k].get("examples") for k in free), free
+
+
+@pytest.mark.parametrize("connector, pairs", [
+    (PostgresSource, [("host", "port"), ("dbname", "schema")]),
+    (PostgresDestination, [("host", "port"), ("dbname", "schema")]),
+    (AzureSqlSource, [("server", "port"), ("database", "schema")]),
+])
+def test_config_schema_pairs_each_field_with_the_one_before_it(connector, pairs):
+    keys = list(connector.config_schema["properties"])
+    props = connector.config_schema["properties"]
+    for first, second in pairs:
+        assert keys.index(second) == keys.index(first) + 1
+        assert props[second].get("x-pair") is True
+
+
 # --- validate_source_stream: the live-source checks shared by pre-flight and the worker ---
 
 from dataroute.connectors.validation import validate_source_stream  # noqa: E402
