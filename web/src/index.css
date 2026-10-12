@@ -1229,6 +1229,17 @@ table.grid td.last-run {
 }
 
 /* ---------- Overview metrics ---------- */
+/* An empty install's first step, in place of zeroed metrics (UX-34). */
+.first-step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 560px;
+}
+.first-step p {
+  margin: 0;
+}
 .metric-strip {
   display: flex;
   background: var(--surface);
