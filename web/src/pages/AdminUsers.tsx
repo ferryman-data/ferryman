@@ -103,7 +103,14 @@ export default function AdminUsers() {
       {error && <p className="error">{error}</p>}
 
       {creating && (
-        <div className="card form">
+        <form
+          className="card form"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!busy && email.trim() && password.length >= MIN_PASSWORD) void create()
+          }}
+        >
           <label>
             Email
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
@@ -124,18 +131,14 @@ export default function AdminUsers() {
             <Select ariaLabel="Role" value={role} options={ROLES} onChange={setRole} />
           </label>
           <div className="actions">
-            <button
-              type="button"
-              disabled={busy || !email.trim() || password.length < MIN_PASSWORD}
-              onClick={() => void create()}
-            >
+            <button type="submit" disabled={busy || !email.trim() || password.length < MIN_PASSWORD}>
               Create user
             </button>
             <button type="button" className="link" onClick={() => setCreating(false)}>
               Cancel
             </button>
           </div>
-        </div>
+        </form>
       )}
 
       <table className="grid">

@@ -314,6 +314,10 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
     a ticket and only the newest may set state — a slower response for a page, filter or source
     the user had already left overwrote the newer one (review M-22). Use it for any fetch whose
     inputs can change while it's in flight.
+    **A form's primary action is a `type="submit"` button inside a real `<form onSubmit>`** (UX review
+    UX-02): the primary style is `.form .actions button[type='submit']`, so a `type="button"` primary
+    rendered as an unstyled browser button (connection form, create user). Use `noValidate` and gate
+    submission in `onSubmit`; every other button inside the form must be `type="button"`.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting

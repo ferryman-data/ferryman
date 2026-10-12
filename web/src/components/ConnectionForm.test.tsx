@@ -87,6 +87,22 @@ describe('ConnectionForm single page', () => {
     expect(pair!.textContent).toContain('Port')
   })
 
+  it('submits as a form: the primary button is a submit button and Enter creates', async () => {
+    // UX-02: the primary rule styles `.form .actions button[type='submit']`, and this was a
+    // type="button" outside any <form>, so it rendered as an unstyled browser button.
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    pick(catalog, 'postgres')
+    const button = screen.getByRole('button', { name: 'Create connection' })
+    expect(button).toHaveAttribute('type', 'submit')
+    expect(button.closest('form')).not.toBeNull()
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'pg' } })
+    fireEvent.change(screen.getByLabelText(/^Host/), { target: { value: 'h' } })
+    fireEvent.change(screen.getByLabelText(/^Dbname/), { target: { value: 'd' } })
+    fireEvent.change(screen.getByLabelText(/^User/), { target: { value: 'u' } })
+    fireEvent.submit(button.closest('form')!)
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+  })
+
   it('disables Create until required fields are filled', () => {
     pick(catalog, 'postgres')
     expect(screen.getByText('Create connection')).toBeDisabled()

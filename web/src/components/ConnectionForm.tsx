@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, type Connection, type ConnectorCatalogEntry, type JsonSchemaProp } from '../api/client'
 
 // "host" -> "Host", "connection_string" -> "Connection String" — consistent with "Name".
@@ -233,8 +233,16 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   }
   const shown = forRole.filter((c) => c.name.toLowerCase().includes(filter.toLowerCase()))
 
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!busy && canSubmit) void save()
+  }
+
   return (
-    <div className="card form form-page">
+    // A real form: Enter submits, and the primary rule (`.form .actions
+    // button[type='submit']`) styles the action — as a type="button" it rendered unstyled.
+    // noValidate: canSubmit gates submission; browser bubbles would duplicate it.
+    <form className="card form form-page" onSubmit={submit} noValidate>
       {error && <p className="error">{error}</p>}
 
       {pickerOpen && !editing ? (
@@ -309,7 +317,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           {credentialEntries.length > 0 && <div className="form-section">Credentials</div>}
           {credentialEntries.map(([k, p]) => renderField(k, p))}
           <div className="actions">
-            <button type="button" disabled={busy || !canSubmit} onClick={() => void save()}>
+            <button type="submit" disabled={busy || !canSubmit}>
               {busy ? 'Saving…' : editing ? 'Save changes' : 'Create connection'}
             </button>
             <button type="button" className="link" onClick={onCancel}>
@@ -318,6 +326,6 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           </div>
         </>
       )}
-    </div>
+    </form>
   )
 }
