@@ -1571,6 +1571,19 @@ table.grid th.actions-cell,
 table.grid td.actions-cell {
   text-align: right;
 }
+
+/* A wide table pans inside its own box, not the whole content pane (UX-17). The wrapper
+   clips the corners and carries the shadow: left on the table, overflow: hidden made the
+   table its own scroll container, so a sticky column inside it never stuck. */
+.table-scroll {
+  overflow-x: auto;
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-sm);
+}
+.table-scroll > table.grid {
+  overflow: visible;
+  box-shadow: none;
+}
 table.grid td.actions-cell .row-actions {
   display: inline-flex;
   justify-content: flex-end;
@@ -1819,6 +1832,19 @@ td.empty .empty-t {
   }
   .page-head {
     flex-wrap: wrap;
+  }
+  table.grid .opt-col {
+    display: none;
+  }
+  /* Row actions stay in reach while the rest of the row pans. */
+  table.grid th.actions-cell,
+  table.grid td.actions-cell {
+    position: sticky;
+    right: 0;
+    background: var(--surface);
+  }
+  table.grid th.actions-cell {
+    background: var(--surface-2);
   }
 }
 /* ---- Modal ---- */

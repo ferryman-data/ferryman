@@ -36,6 +36,13 @@ describe('AdminUsers self-protection', () => {
     expect(screen.getByText('· you')).toBeInTheDocument()
   })
 
+  it('scrolls the table inside its own wrapper', async () => {
+    // UX-17: without a wrapper a wide table scrolled the whole content pane sideways at 375px.
+    renderPage()
+    await waitFor(() => expect(screen.getByText('admin@x.dev')).toBeInTheDocument())
+    expect(document.querySelector('table.grid')?.parentElement).toHaveClass('table-scroll')
+  })
+
   it('offers delete for others but not for yourself', async () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('member@x.dev')).toBeInTheDocument())

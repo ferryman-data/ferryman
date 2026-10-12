@@ -50,46 +50,48 @@ export default function RunsTable({ runs, error = null, pipelineName, onCancelle
 
   return (
     <>
-      <table className="grid">
-        <thead>
-          <tr>
-            {pipelineName && <th>Pipeline</th>}
-            <th>Status</th>
-            <th>Started</th>
-            <th>Duration</th>
-            <th className="num">Extract</th>
-            <th className="num">Write</th>
-            <th className="num">Skip</th>
-          </tr>
-        </thead>
-        <tbody>
-          {(runs ?? []).map((r) => (
-            <RunRows
-              key={r.id}
-              run={r}
-              pipelineName={pipelineName}
-              isOpen={open === r.id}
-              onToggle={() => setOpen(open === r.id ? null : r.id)}
-              when={when}
-              onCancel={onCancelled && isActive(r.status) ? () => setCancelling(r) : undefined}
-            />
-          ))}
-          {listStatus(runs, error) === 'loading' && (
+      <div className="table-scroll">
+        <table className="grid">
+          <thead>
             <tr>
-              <td colSpan={pipelineName ? 7 : 6} className="muted">
-                Loading…
-              </td>
+              {pipelineName && <th>Pipeline</th>}
+              <th>Status</th>
+              <th>Started</th>
+              <th>Duration</th>
+              <th className="num">Extract</th>
+              <th className="num">Write</th>
+              <th className="num">Skip</th>
             </tr>
-          )}
-          {listStatus(runs, error) === 'empty' && (
-            <tr>
-              <td colSpan={pipelineName ? 7 : 6} className="muted">
-                No runs yet.
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {(runs ?? []).map((r) => (
+              <RunRows
+                key={r.id}
+                run={r}
+                pipelineName={pipelineName}
+                isOpen={open === r.id}
+                onToggle={() => setOpen(open === r.id ? null : r.id)}
+                when={when}
+                onCancel={onCancelled && isActive(r.status) ? () => setCancelling(r) : undefined}
+              />
+            ))}
+            {listStatus(runs, error) === 'loading' && (
+              <tr>
+                <td colSpan={pipelineName ? 7 : 6} className="muted">
+                  Loading…
+                </td>
+              </tr>
+            )}
+            {listStatus(runs, error) === 'empty' && (
+              <tr>
+                <td colSpan={pipelineName ? 7 : 6} className="muted">
+                  No runs yet.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
       {cancelling && (
         <ConfirmDialog
           title="Cancel run"

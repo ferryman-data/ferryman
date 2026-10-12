@@ -46,6 +46,14 @@ describe('Connections page', () => {
     expect(screen.getByText('sql.example.net')).toBeInTheDocument()
   })
 
+  it('scrolls the table inside its own wrapper', async () => {
+    // UX-17: without a wrapper a wide table scrolled the whole content pane sideways at 375px.
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('db')).toBeInTheDocument())
+    expect(document.querySelector('table.grid')?.parentElement).toHaveClass('table-scroll')
+  })
+
   it('falls back to a dash when the config has neither', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([{ ...pg, config: {} }])
     renderPage()

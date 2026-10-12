@@ -43,75 +43,79 @@ export default function Pipelines() {
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
-      <table className="grid">
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th>Stream</th>
-            <th>Read</th>
-            <th>Write</th>
-            <th>Schedule</th>
-            <th>Last run</th>
-            <th>Status</th>
-            <th className="actions-cell" />
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((p) => (
-            <tr
-              key={p.id}
-              className="clickable"
-              onClick={() => navigate(`/pipelines/${p.id}`)}
-            >
-              <td>
-                <Link to={`/pipelines/${p.id}`} className="link">
-                  {p.name}
-                </Link>
-              </td>
-              <td className="mono">{p.stream}</td>
-              <td><span className="tag">{p.read_strategy}</span></td>
-              <td><span className="tag">{p.write_mode}</span></td>
-              <td>{scheduleText(p.schedule_type, p.schedule_config)}</td>
-              <td className="last-run">
-                {p.last_run ? (
-                  <>
-                    <span className={statusClass(p.last_run.status)}>{statusLabel(p.last_run.status)}</span>{' '}
-                    <span className="muted small">{relativeTime(p.last_run.queued_at)}</span>
-                  </>
-                ) : (
-                  <span className="muted">Never</span>
-                )}
-              </td>
-              <td><span className={pipelineStatusClass(p.status)}>{statusLabel(p.status)}</span></td>
-              <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
-                <PipelineActions pipeline={p} onChanged={load} />
-              </td>
-            </tr>
-          ))}
-          {listStatus(pipelines, error) === 'loading' && (
+      <div className="table-scroll">
+        <table className="grid">
+          <thead>
             <tr>
-              <td colSpan={8} className="muted">
-                Loading…
-              </td>
+              <th>Name</th>
+              <th className="opt-col">Stream</th>
+              <th>Read</th>
+              <th className="opt-col">Write</th>
+              <th className="opt-col">Schedule</th>
+              <th>Last run</th>
+              <th>Status</th>
+              <th className="actions-cell" />
             </tr>
-          )}
-          {pipelines && pipelines.length > 0 && shown.length === 0 && (
-            <tr>
-              <td colSpan={8} className="muted">
-                No pipelines match “{filter}”.
-              </td>
-            </tr>
-          )}
-          {listStatus(pipelines, error) === 'empty' && (
-            <tr>
-              <td colSpan={8} className="empty">
-                <span className="empty-t">No pipelines yet</span>
-                Create one to start routing data.
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {shown.map((p) => (
+              <tr
+                key={p.id}
+                className="clickable"
+                onClick={() => navigate(`/pipelines/${p.id}`)}
+              >
+                <td>
+                  <Link to={`/pipelines/${p.id}`} className="link">
+                    {p.name}
+                  </Link>
+                </td>
+                <td className="mono opt-col">{p.stream}</td>
+                <td><span className="tag">{p.read_strategy}</span></td>
+                <td className="opt-col">
+                  <span className="tag">{p.write_mode}</span>
+                </td>
+                <td className="opt-col">{scheduleText(p.schedule_type, p.schedule_config)}</td>
+                <td className="last-run">
+                  {p.last_run ? (
+                    <>
+                      <span className={statusClass(p.last_run.status)}>{statusLabel(p.last_run.status)}</span>{' '}
+                      <span className="muted small">{relativeTime(p.last_run.queued_at)}</span>
+                    </>
+                  ) : (
+                    <span className="muted">Never</span>
+                  )}
+                </td>
+                <td><span className={pipelineStatusClass(p.status)}>{statusLabel(p.status)}</span></td>
+                <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
+                  <PipelineActions pipeline={p} onChanged={load} />
+                </td>
+              </tr>
+            ))}
+            {listStatus(pipelines, error) === 'loading' && (
+              <tr>
+                <td colSpan={8} className="muted">
+                  Loading…
+                </td>
+              </tr>
+            )}
+            {pipelines && pipelines.length > 0 && shown.length === 0 && (
+              <tr>
+                <td colSpan={8} className="muted">
+                  No pipelines match “{filter}”.
+                </td>
+              </tr>
+            )}
+            {listStatus(pipelines, error) === 'empty' && (
+              <tr>
+                <td colSpan={8} className="empty">
+                  <span className="empty-t">No pipelines yet</span>
+                  Create one to start routing data.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

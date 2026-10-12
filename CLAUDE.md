@@ -400,6 +400,12 @@ typography of any older mockup before treating it as a spec.
     accessible name ("Host * ⓘ Database server hostname…"), a hover-only span shut out keyboard and
     touch users, and `title` doubled the tooltip. A button can't sit inside a `<label>`, which is
     why the field is a `div`; `.field-pair` children are matched by position, not as `label`.
+    **Every `table.grid` sits in a `div.table-scroll`** (UX review UX-17): the wrapper scrolls
+    sideways, clips the corners and carries the shadow, so a wide table pans inside its box instead
+    of the whole content pane (at 375px Pipelines measured 807px wide). The table itself must not be
+    `overflow: hidden`, or a sticky cell inside it never sticks. At the 640px breakpoint, columns
+    marked `opt-col` (Pipelines: Stream, Write, Schedule) are hidden and `actions-cell` is sticky on
+    the right. New tables get the wrapper; mark low-value columns `opt-col`.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting

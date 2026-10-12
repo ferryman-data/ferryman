@@ -72,6 +72,17 @@ describe('Pipelines page', () => {
     expect(screen.queryByText('FIXED_INTERVAL')).toBeNull()
   })
 
+  it('scrolls the table inside its own wrapper and marks the columns a phone can drop', async () => {
+    // UX-17: without a wrapper a wide table scrolled the whole content pane sideways at 375px.
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    expect(document.querySelector('table.grid')?.parentElement).toHaveClass('table-scroll')
+    const optional = [...document.querySelectorAll('th.opt-col')].map((t) => t.textContent)
+    expect(optional).toEqual(['Stream', 'Write', 'Schedule'])
+    expect(document.querySelectorAll('td.opt-col')).toHaveLength(3)
+  })
+
   it('filters the list by name', async () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([
       pipeline(),

@@ -141,73 +141,75 @@ export default function AdminUsers() {
         </form>
       )}
 
-      <table className="grid">
-        <thead>
-          <tr>
-            <th>Email</th>
-            <th>Role</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {(users ?? []).map((u) => {
-            const isSelf = u.id === me?.id
-            return (
-              <tr key={u.id}>
-                <td>
-                  {u.email}
-                  {isSelf && <span className="muted small"> · you</span>}
-                </td>
-                <td>
-                  {isSelf ? (
-                    // The server refuses self-role changes; don't offer the control.
-                    <span className="tag">{u.role}</span>
-                  ) : (
-                    <Select
-                      ariaLabel={`Role for ${u.email}`}
-                      value={u.role}
-                      options={ROLES}
-                      onChange={(v) =>
-                        void act(() => api.updateUser(u.id, { role: v }), `${u.email}: now ${v}`)
-                      }
-                    />
-                  )}
-                </td>
-                <td>
-                  <div className="row-actions">
-                    <button className="btn-ghost" disabled={busy} onClick={() => openReset(u)}>
-                      Reset password
-                    </button>
-                    {!isSelf && (
-                      <button
-                        className="danger-link"
-                        disabled={busy}
-                        onClick={() => setPendingDelete(u)}
-                      >
-                        Delete
-                      </button>
+      <div className="table-scroll">
+        <table className="grid">
+          <thead>
+            <tr>
+              <th>Email</th>
+              <th>Role</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {(users ?? []).map((u) => {
+              const isSelf = u.id === me?.id
+              return (
+                <tr key={u.id}>
+                  <td>
+                    {u.email}
+                    {isSelf && <span className="muted small"> · you</span>}
+                  </td>
+                  <td>
+                    {isSelf ? (
+                      // The server refuses self-role changes; don't offer the control.
+                      <span className="tag">{u.role}</span>
+                    ) : (
+                      <Select
+                        ariaLabel={`Role for ${u.email}`}
+                        value={u.role}
+                        options={ROLES}
+                        onChange={(v) =>
+                          void act(() => api.updateUser(u.id, { role: v }), `${u.email}: now ${v}`)
+                        }
+                      />
                     )}
-                  </div>
+                  </td>
+                  <td>
+                    <div className="row-actions">
+                      <button className="btn-ghost" disabled={busy} onClick={() => openReset(u)}>
+                        Reset password
+                      </button>
+                      {!isSelf && (
+                        <button
+                          className="danger-link"
+                          disabled={busy}
+                          onClick={() => setPendingDelete(u)}
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )
+            })}
+            {listStatus(users, error) === 'loading' && (
+              <tr>
+                <td colSpan={3} className="muted">
+                  Loading…
                 </td>
               </tr>
-            )
-          })}
-          {listStatus(users, error) === 'loading' && (
-            <tr>
-              <td colSpan={3} className="muted">
-                Loading…
-              </td>
-            </tr>
-          )}
-          {listStatus(users, error) === 'empty' && (
-            <tr>
-              <td colSpan={3} className="empty">
-                <span className="empty-t">No users</span>
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+            )}
+            {listStatus(users, error) === 'empty' && (
+              <tr>
+                <td colSpan={3} className="empty">
+                  <span className="empty-t">No users</span>
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
 
       {resetting && (
         <ConfirmDialog

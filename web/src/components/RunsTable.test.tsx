@@ -60,6 +60,12 @@ describe('RunsTable', () => {
     expect(screen.queryByText(/worker w1/)).toBeNull()
   })
 
+  it('scrolls the table inside its own wrapper', () => {
+    // UX-17: without a wrapper a wide table scrolled the whole content pane sideways at 375px.
+    render(<RunsTable runs={[run()]} />)
+    expect(document.querySelector('table.grid')?.parentElement).toHaveClass('table-scroll')
+  })
+
   it('renders record counts, using a dash for zero', () => {
     render(<RunsTable runs={[run({ records_extracted: 0, records_written: 5, records_skipped: 0 })]} />)
     expect(screen.getByText('5')).toBeInTheDocument()
