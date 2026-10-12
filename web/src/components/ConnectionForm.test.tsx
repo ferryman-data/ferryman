@@ -198,6 +198,39 @@ describe('ConnectionForm single page', () => {
     expect(screen.getByDisplayValue('ODBC Driver 18 for SQL Server')).toBeInTheDocument()
   })
 
+  it('lets an optional enum without a default go back to unset', async () => {
+    // UX-32: once an sslmode was picked it could not be cleared to the server default.
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    const ssl: ConnectorCatalogEntry[] = [
+      {
+        name: 'postgres',
+        role: 'source',
+        config_schema: {
+          type: 'object',
+          properties: {
+            sslmode: { type: 'string', title: 'SSL mode', enum: ['disable', 'require'] },
+            odbc: { type: 'string', title: 'Driver', enum: ['17', '18'], default: '18' },
+          },
+          required: [],
+        },
+        supported_strategies: ['FULL_LOAD'],
+      },
+    ]
+    pick(ssl, 'postgres')
+    const group = screen.getByRole('group', { name: /SSL mode/ })
+    expect(within(group).getByRole('radio', { name: 'Default' })).toBeChecked()
+    fireEvent.click(within(group).getByRole('radio', { name: 'require' }))
+    fireEvent.click(within(group).getByRole('radio', { name: 'Default' }))
+    expect(within(group).getByRole('radio', { name: 'Default' })).toBeChecked()
+    // A field with its own default has nothing to fall back to.
+    expect(within(screen.getByRole('group', { name: /Driver/ })).queryByRole('radio', { name: 'Default' })).toBeNull()
+
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'pg' } })
+    fireEvent.submit(document.querySelector('form') as HTMLFormElement)
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].config).not.toHaveProperty('sslmode')
+  })
+
   it('renders a multi-value enum as a radio group with the default selected', () => {
     const sslCatalog: ConnectorCatalogEntry[] = [
       {

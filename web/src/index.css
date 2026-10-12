@@ -1490,6 +1490,10 @@ table.grid td.last-run {
   cursor: pointer;
   transition: border-color var(--t), background var(--t);
 }
+/* Long enums sit in even thirds, so a leftover option doesn't stretch across its row. */
+.radio-row:has(> :nth-child(4)) > .radio-inline {
+  flex: 0 0 calc((100% - 16px) / 3);
+}
 .radio-inline:hover {
   border-color: var(--border-strong);
 }

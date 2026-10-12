@@ -214,7 +214,9 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
             </span>
           </legend>
           <div className="radio-row">
-            {prop.enum.map((opt) => (
+            {/* An optional field with no default of its own can go back to unset ('' is omitted
+                on save), so a radio group isn't a one-way door. */}
+            {[...(required.includes(key) || prop.default !== undefined ? [] : ['']), ...prop.enum].map((opt) => (
               <label key={opt} className="radio-inline">
                 <input
                   type="radio"
@@ -223,7 +225,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                   checked={(config[key] ?? '') === opt}
                   onChange={() => setConfig((c) => ({ ...c, [key]: opt }))}
                 />
-                {opt}
+                {opt || 'Default'}
               </label>
             ))}
           </div>
