@@ -420,6 +420,12 @@ typography of any older mockup before treating it as a spec.
     `role="note"` under the read strategies while CDC is selected (wizard and edit form). It is the
     human-readable twin of `cdc_prerequisite_problems()`, which checks the live source at
     pre-flight — keep the two in step.
+    **One type scale** (UX review UX-16): sizes are `--fs-xs` 11 · `--fs-sm` 12 · `--fs-base` 14 ·
+    `--fs-lg` 16 · `--fs-xl` 22 · `--fs-2xl` 26 (px) and weights `--fw-regular` 400 ·
+    `--fw-semibold` 600 · `--fw-bold` 700, defined at the top of `:root`. Every `font-size` /
+    `font-weight` in `index.css` uses one; don't add a literal (`0.78rem`, `550`). 11px is the
+    floor. `.mono` no longer shrinks to `0.9em` — that alone produced most of the off-scale rendered
+    sizes. Before: 12 rendered sizes and 7 weights across the main pages, 102 text nodes under 11px.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting
