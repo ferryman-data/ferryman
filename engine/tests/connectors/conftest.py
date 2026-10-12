@@ -103,6 +103,9 @@ def _cdc_container():
         docker.from_env().images.build(path=str(dockerfile_dir), tag=tag, rm=True)
         container = PostgresContainer(tag).with_command(
             "postgres -c wal_level=logical -c max_wal_senders=10 -c max_replication_slots=10"
+            # From 16.15 a slot may only use the plugins listed here (default pgoutput,
+            # test_decoding), so wal2json must be added, as on any real source server.
+            " -c output_plugin_libraries=pgoutput,test_decoding,wal2json"
         )
         container.start()
     except Exception as exc:
