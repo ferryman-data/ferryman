@@ -32,6 +32,7 @@
   --fw-medium: 500;
   --fw-semibold: 600;
   /* Control heights: every button, input and select is one of these. */
+  --h-xs: 24px;
   --h-sm: 28px;
   --h-md: 32px;
   --h-lg: 36px;
@@ -223,6 +224,9 @@ button {
 .skip-link:focus {
   top: 12px;
 }
+/* Buttons — one shape. The height comes from --h-*, and inline-flex centres the label and
+   icon; vertical padding never sizes a control (that is how 41px, 30px and 21px controls
+   ended up side by side). */
 .page-head button,
 .page-head .btn,
 .btn,
@@ -230,16 +234,20 @@ button {
 .wizard .actions button:not(.link),
 .login-card button,
 .modal-actions button {
-  padding: 9px 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: var(--h-md);
+  padding: 0 var(--space-3);
   background: var(--accent);
   color: var(--accent-contrast);
   border: 1px solid transparent;
   border-radius: var(--radius-md);
-  font-weight: var(--fw-semibold);
-  letter-spacing: -0.01em;
-}
-.btn {
-  display: inline-block;
+  font-size: var(--fs-base);
+  line-height: 1;
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
   text-decoration: none;
 }
 .page-head button:hover,
@@ -262,18 +270,28 @@ button {
 .modal-actions .btn-danger:focus-visible {
   outline-color: var(--danger);
 }
-/* Ghost keeps its own colours but must match the confirm button's size beside it. */
-.modal-actions .btn-ghost {
-  padding: 9px 16px;
-  background: var(--surface-2);
+/* Secondary: outlined, same height as the primary it sits beside. */
+.modal-actions .btn-ghost,
+.form .actions button.link,
+.wizard .actions button.link {
+  display: inline-flex;
+  align-items: center;
+  height: var(--h-md);
+  padding: 0 var(--space-3);
+  background: transparent;
   color: var(--text);
   border: 1px solid var(--border);
-  font-size: inherit;
-  font-weight: var(--fw-semibold);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-base);
+  line-height: 1;
+  font-weight: var(--fw-medium);
 }
-.modal-actions .btn-ghost:hover {
-  background: var(--surface-3);
+.modal-actions .btn-ghost:hover,
+.form .actions button.link:hover,
+.wizard .actions button.link:hover {
+  background: var(--surface-2);
   border-color: var(--border-strong);
+  color: var(--text);
 }
 button:disabled {
   opacity: 0.45;
@@ -288,24 +306,34 @@ button:disabled {
   padding: 0;
   text-align: left;
   border-radius: var(--radius-sm);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
   text-decoration: none;
 }
 .link:hover {
   color: var(--accent);
 }
 
-/* Inputs */
+/* Inputs — the same height as a button, so a filter beside a button lines up. The size is
+   set here, not inherited: a form label is 12px, and inputs inside one rendered at 11px. */
 input,
 select,
 textarea {
-  font: inherit;
+  font-family: inherit;
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
   color: var(--text);
-  background: var(--surface-2);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 9px 11px;
-  transition: border-color var(--t), box-shadow var(--t), background var(--t);
+  padding: 0 var(--space-3);
+  transition: border-color var(--t), background var(--t);
+}
+input:not([type='checkbox']):not([type='radio']),
+select {
+  height: var(--h-md);
+}
+textarea {
+  padding: var(--space-2) var(--space-3);
 }
 input:hover,
 select:hover {
@@ -462,12 +490,9 @@ input::placeholder {
   font-weight: var(--fw-semibold);
   color: var(--text-2);
 }
-.login-card input {
-  padding: 11px 13px;
-}
+.login-card input,
 .login-card button {
-  margin-top: 2px;
-  padding: 11px;
+  height: var(--h-lg);
 }
 
 /* ---------- App shell ---------- */
@@ -699,23 +724,26 @@ table.grid.col-table input[type='checkbox'] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   width: 100%;
-  font: inherit;
+  height: var(--h-md);
+  font-family: inherit;
+  font-size: var(--fs-base);
+  line-height: 1;
   text-align: left;
   color: var(--text);
-  background: var(--surface-2);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 9px 11px;
-  transition: border-color var(--t), box-shadow var(--t), background var(--t);
+  padding: 0 var(--space-3);
+  transition: border-color var(--t), background var(--t);
 }
 .select-trigger:hover:not(:disabled) {
   border-color: var(--border-strong);
 }
 .select-trigger[aria-expanded='true'] {
-  border-color: var(--accent-line);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--border-strong);
+  background: var(--surface-2);
 }
 .select-trigger.placeholder .select-value {
   color: var(--muted);
@@ -726,12 +754,12 @@ table.grid.col-table input[type='checkbox'] {
   white-space: nowrap;
 }
 .select-chevron {
-  width: 14px;
-  height: 14px;
+  width: var(--icon-md);
+  height: var(--icon-md);
   flex-shrink: 0;
   fill: none;
   stroke: var(--muted);
-  stroke-width: 1.8;
+  stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
   transition: transform var(--t);
@@ -746,7 +774,7 @@ table.grid.col-table input[type='checkbox'] {
   position: fixed;
   z-index: 200;
   margin: 0;
-  padding: 4px;
+  padding: var(--space-1);
   list-style: none;
   width: max-content; /* grow to the longest label; min-width pins it to the trigger */
   max-height: 260px;
@@ -757,9 +785,12 @@ table.grid.col-table input[type='checkbox'] {
   box-shadow: var(--shadow-overlay);
 }
 .select-option {
-  padding: 7px 10px;
-  border-radius: var(--radius-md);
-  font-size: var(--fs-sm);
+  display: flex;
+  align-items: center;
+  height: var(--h-sm);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-base);
   color: var(--text-2);
   cursor: pointer;
   white-space: nowrap;
@@ -767,21 +798,21 @@ table.grid.col-table input[type='checkbox'] {
   text-overflow: ellipsis;
 }
 .select-option.active {
-  background: var(--accent-soft);
+  background: var(--surface-3);
   color: var(--text);
 }
 .select-option.selected {
-  color: var(--accent);
-  font-weight: var(--fw-semibold);
+  color: var(--text);
+  font-weight: var(--fw-medium);
 }
 
 /* Table pager */
 .pager {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: var(--space-4);
   flex-wrap: wrap;
-  margin-top: 12px;
+  margin-top: var(--space-3);
   font-size: var(--fs-sm);
   color: var(--muted);
 }
@@ -793,14 +824,14 @@ table.grid.col-table input[type='checkbox'] {
   display: inline-flex;
   flex-direction: row;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   font-size: var(--fs-sm);
   font-weight: var(--fw-regular);
   color: var(--muted);
 }
-.pager .pager-size select,
-.pager-filter select {
-  padding: 4px 8px;
+/* The pager is secondary chrome: its controls are the small size. */
+.pager .select-trigger {
+  height: var(--h-sm);
   font-size: var(--fs-sm);
 }
 /* Filters sit above the table; the pager row sits below it. */
@@ -818,17 +849,19 @@ table.grid td.last-run {
   white-space: nowrap;
 }
 .pager .pager-range {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
 }
 .pager .pager-nav {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   margin-left: auto;
 }
 .pager .pager-page {
-  font-size: var(--fs-xs);
-  padding: 0 4px;
+  font-size: var(--fs-sm);
+  padding: 0 var(--space-2);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Cards / forms */
@@ -849,7 +882,7 @@ table.grid td.last-run {
 /* .opt and .chip lay their own contents out in a row; without excluding them here
    this rule's higher specificity forces them into a column, stacking each radio
    above its label. */
-.form label:not(.option-card):not(.toggle-field):not(.opt):not(.chip):not(.field-label),
+.form label:not(.option-card):not(.toggle-field):not(.opt):not(.chip):not(.field-label):not(.radio-inline),
 .form .field {
   display: flex;
   flex-direction: column;
@@ -871,19 +904,20 @@ table.grid td.last-run {
   display: inline-flex;
   align-self: flex-start;
   background: var(--surface-2);
-  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 2px;
-  gap: 2px;
+  padding: var(--space-1);
+  gap: var(--space-1);
 }
 .seg button {
-  padding: 6px 16px;
+  height: var(--h-xs);
+  padding: 0 var(--space-3);
   border: 0;
   background: none;
   border-radius: var(--radius-sm);
   color: var(--text-2);
-  font-weight: var(--fw-semibold);
-  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  font-size: var(--fs-base);
+  line-height: 1;
 }
 .seg button.on {
   background: var(--surface-3);
@@ -1341,17 +1375,21 @@ table.grid td.last-run {
 }
 .chip-presets {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .chip-presets .preset {
-  padding: 6px 14px;
-  background: var(--surface-2);
+  display: inline-flex;
+  align-items: center;
+  height: var(--h-sm);
+  padding: 0 var(--space-3);
+  background: transparent;
   border: 1px solid var(--border);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   color: var(--text-2);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
   font-size: var(--fs-sm);
+  line-height: 1;
 }
 .chip-presets .preset.on {
   border-color: var(--accent);
@@ -1457,26 +1495,29 @@ table.grid td.last-run {
 .radio-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .radio-inline {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   /* Wraps a long enum (sslmode's six values) into even rows instead of breaking words. */
   flex: 1 1 116px;
   white-space: nowrap;
-  padding: 9px 12px;
-  font-size: var(--fs-sm);
+  height: var(--h-md);
+  padding: 0 var(--space-3);
+  font-size: var(--fs-base);
+  font-weight: var(--fw-regular);
+  color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface-2);
+  background: var(--surface);
   cursor: pointer;
   transition: border-color var(--t), background var(--t);
 }
 /* Long enums sit in even thirds, so a leftover option doesn't stretch across its row. */
 .radio-row:has(> :nth-child(4)) > .radio-inline {
-  flex: 0 0 calc((100% - 16px) / 3);
+  flex: 0 0 calc((100% - 2 * var(--space-2)) / 3);
 }
 .radio-inline:hover {
   border-color: var(--border-strong);
@@ -1519,20 +1560,19 @@ table.grid td.last-run {
 .switch .track {
   display: inline-flex;
   align-items: center;
-  width: 40px;
-  height: 23px;
-  padding: 2px;
+  width: 36px;
+  height: 20px;
+  padding: 0 var(--space-1);
   border-radius: var(--radius-full);
   background: var(--surface-3);
   border: 1px solid var(--border-strong);
   transition: background var(--t), border-color var(--t);
 }
 .switch .knob {
-  width: 17px;
-  height: 17px;
-  border-radius: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: var(--radius-full);
   background: var(--muted);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
   transition: transform var(--t), background var(--t);
 }
 .switch input:checked + .track {
@@ -1540,7 +1580,7 @@ table.grid td.last-run {
   border-color: var(--accent);
 }
 .switch input:checked + .track .knob {
-  transform: translateX(17px);
+  transform: translateX(var(--space-4));
   background: var(--accent);
 }
 .switch input:focus-visible + .track {
@@ -1582,19 +1622,24 @@ table.grid td.last-run {
    so ghost buttons in a page header need the matching specificity. */
 .btn-ghost,
 .page-head .btn-ghost {
-  padding: 5px 12px;
-  background: var(--surface-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--h-sm);
+  padding: 0 var(--space-3);
+  background: transparent;
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
   font-size: var(--fs-sm);
-  box-shadow: none;
+  line-height: 1;
+  white-space: nowrap;
 }
 .btn-ghost:hover,
 .page-head .btn-ghost:hover {
   border-color: var(--border-strong);
-  background: var(--surface-3);
+  background: var(--surface-2);
 }
 /* Actions pinned to the right edge of a row. */
 table.grid th.actions-cell,
@@ -1627,42 +1672,35 @@ table.grid td.actions-cell .row-actions {
   align-items: center;
   justify-content: center;
   text-decoration: none; /* also used on <a> (edit pipeline) */
-  width: 28px;
-  height: 28px;
+  width: var(--h-sm);
+  height: var(--h-sm);
   padding: 0;
-  background: var(--surface-2);
-  color: var(--text-2);
-  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  border: 0;
   border-radius: var(--radius-md);
-  box-shadow: none;
-  transition: background var(--t), border-color var(--t), color var(--t), box-shadow var(--t);
+  transition: background var(--t), color var(--t);
 }
-/* Accent ring on hover, deepening when pressed, so the action reads as live. */
+/* Ghost until hovered: a row of four boxed icons per table row was the loudest thing on the
+   Pipelines page. */
 .btn-icon:hover:not(:disabled),
 .page-head .btn-icon:hover:not(:disabled) {
-  border-color: var(--accent-line);
-  background: var(--surface-3);
-  color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  background: var(--surface-2);
+  color: var(--text);
 }
 .btn-icon:active:not(:disabled),
 .page-head .btn-icon:active:not(:disabled) {
-  border-color: var(--accent);
-  box-shadow:
-    0 0 0 3px var(--accent-soft),
-    0 0 10px -1px color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--surface-3);
 }
 .btn-icon.danger:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
   color: var(--danger);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 15%, transparent);
 }
 /* Busy overrides the disabled dimming: the button stays disabled to block a second
    submit, but a greyed-out spinner reads as broken rather than working. */
 .btn-icon.busy:disabled {
   opacity: 1;
   color: var(--accent);
-  border-color: var(--accent-line);
 }
 .btn-icon .spinner {
   transform-origin: 50% 50%;
@@ -1674,17 +1712,17 @@ table.grid td.actions-cell .row-actions {
   }
 }
 .btn-icon svg {
-  width: 15px;
-  height: 15px;
+  width: var(--icon-md);
+  height: var(--icon-md);
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.7;
+  stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 .row-actions {
   display: inline-flex;
-  gap: 16px;
+  gap: var(--space-1);
   align-items: center;
 }
 .test-result {
