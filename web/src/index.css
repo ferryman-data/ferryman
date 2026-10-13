@@ -12,19 +12,19 @@
   --space-8: 32px;
   --space-10: 40px;
   --space-12: 48px;
-  /* Type: size / line-height pairs. 13px is the UI size; 11px is for counters and
-     metadata only, never for content someone has to read. */
+  /* Type: size / line-height pairs. 14px is the UI size, 12px the floor for labels and
+     metadata; 11px is for counters only, never for content someone has to read. */
   --fs-xs: 11px;
   --lh-xs: 16px;
   --fs-sm: 12px;
   --lh-sm: 16px;
-  --fs-base: 13px;
+  --fs-base: 14px;
   --lh-base: 20px;
-  --fs-md: 14px;
-  --lh-md: 20px;
-  --fs-lg: 16px;
+  --fs-md: 16px;
+  --lh-md: 24px;
+  --fs-lg: 18px;
   --lh-lg: 24px;
-  --fs-xl: 20px;
+  --fs-xl: 22px;
   --lh-xl: 28px;
   --fs-2xl: 28px;
   --lh-2xl: 32px;
@@ -87,8 +87,8 @@
   --t: var(--dur) var(--ease);
 
   /* One family for interface and headings, its mono sibling for identifiers and code. */
-  --font-ui: 'Geist', system-ui, -apple-system, sans-serif;
-  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-ui: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
 
 

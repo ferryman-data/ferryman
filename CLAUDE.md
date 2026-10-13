@@ -281,8 +281,8 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
 
 **Visual mockups must render in the app's real fonts** (UX review UX-01). The brainstorm
 companion's frame template sets only `font-family: system-ui` and loads no web fonts, and none of
-the app's web fonts (then Bricolage Grotesque, Hanken Grotesk and JetBrains Mono; now Geist and
-Geist Mono) is installed locally — so every mockup
+the app's web fonts (then Bricolage Grotesque, Hanken Grotesk and JetBrains Mono; now IBM Plex Sans
+and IBM Plex Mono) is installed locally — so every mockup
 approved before 2026-10-11 was seen in SF / Helvetica / Courier, and its typography was never
 really approved. Every mockup fragment must start with the Google Fonts `<link>` copied from
 `web/index.html` (the single source; don't paraphrase the URL), and use the token hex values from
@@ -431,8 +431,8 @@ typography of any older mockup before treating it as a spec.
     scales at the top of `:root`; a literal is a bug:
     - spacing `--space-1…12` on a 4px grid (4·8·12·16·20·24·32·40·48);
     - type as size/line-height pairs: `--fs-sm`/`--lh-sm` 12/16 (labels, table headers, meta),
-      `--fs-base` 13/20 (UI and table text), `--fs-md` 14/20 (section and card titles), `--fs-lg`
-      16/24 (dialog titles), `--fs-xl` 20/28 (page titles), `--fs-2xl` 28/32 (metric figures);
+      `--fs-base` 14/20 (UI and table text), `--fs-md` 16/24 (section and card titles, brand),
+      `--fs-lg` 18/24 (dialog titles), `--fs-xl` 22/28 (page titles), `--fs-2xl` 28/32 (metric figures);
       `--fs-xs` 11 exists for counters only and nothing renders it today. A rule that sets a size
       sets that step's line-height;
     - weights `--fw-regular` 400, `--fw-medium` 500 (controls, nav, labels), `--fw-semibold` 600
@@ -443,7 +443,9 @@ typography of any older mockup before treating it as a spec.
     - radii `--radius-sm/md/lg/full` 4/6/8/999 (tags / controls / containers and overlays / dots);
     - elevation: in-page surfaces are flat; only overlays (dialog, popover, toast, tooltip) use
       `--shadow-overlay`.
-    Fonts are Geist (interface and headings) and Geist Mono (identifiers, code). Primary buttons are
+    Fonts are IBM Plex Sans (interface and headings) and IBM Plex Mono (identifiers, code), chosen
+    on 2026-10-12 over Geist, Inter and Hanken + JetBrains Mono from live renders
+    (`docs/reviews/visual-12/font-option-*.png`). Primary buttons are
     the neutral `--primary-bg`/`--primary-fg`; lime is signal only (focus, active nav, selection,
     brand, the PK tag, switches). Tables: hairline container, text header, `th`/`td` shrink to
     content and the one `.grow` column takes the rest and truncates. Icons are inline SVG at
