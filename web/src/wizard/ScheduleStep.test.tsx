@@ -50,17 +50,19 @@ describe('ScheduleStep summary', () => {
     expect(summary).toContain('id, region')
   })
 
-  it('appends the interval for a fixed schedule', () => {
+  // UX-28: the summary read "FIXED_INTERVAL · 900s" right under a picker that says 15m.
+  const scheduleCell = () =>
+    [...document.querySelectorAll('.summary dt')].find((d) => d.textContent === 'Schedule')?.nextElementSibling
+      ?.textContent
+
+  it('reads a fixed schedule as its cadence', () => {
     setup()
-    expect(screen.getByText('FIXED_INTERVAL · 900s')).toBeInTheDocument()
+    expect(scheduleCell()).toBe('every 15m')
   })
 
-  it('shows the bare schedule type for SLA_DRIVEN', () => {
-    setup({ scheduleType: 'SLA_DRIVEN' })
-    // The value also appears as a schedule card, so read the summary cell specifically.
-    const summary = document.querySelector('.summary')
-    expect(summary?.textContent).toContain('SLA_DRIVEN')
-    expect(summary?.textContent).not.toContain('SLA_DRIVEN ·')
+  it('reads an SLA schedule as its SLA', () => {
+    setup({ scheduleType: 'SLA_DRIVEN', slaSeconds: 14400 })
+    expect(scheduleCell()).toBe('SLA 4h')
   })
 
   it('reports name edits', () => {

@@ -1,10 +1,13 @@
 import { render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import Overview from './Overview'
-import { api, type Pipeline, type Run } from '../api/client'
+import { api, type Connection, type Pipeline, type Run } from '../api/client'
 
 afterEach(() => vi.restoreAllMocks())
+beforeEach(() => {
+  vi.spyOn(api, 'listConnections').mockResolvedValue([])
+})
 
 const run = (over: Partial<Run> = {}): Run =>
   ({
@@ -49,14 +52,34 @@ describe('Overview metrics', () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     render(<Overview />, { wrapper: MemoryRouter })
     // A terminal config error is a failure for triage purposes even though it never retries.
-    await waitFor(() => expect(screen.getByText('last 3 runs')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Failed', { selector: '.k' }).closest('.cell')?.querySelector('.n')).toHaveTextContent('2'))
+    expect(screen.getByText('Totals over the last 3 runs.')).toBeInTheDocument()
   })
 
-  it('renders zeros rather than blanks when there are no runs', async () => {
+  it('renders zeros rather than blanks when pipelines have no runs yet', async () => {
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([{ id: 'p1', name: 'Demo' } as Pipeline])
+    render(<Overview />, { wrapper: MemoryRouter })
+    await waitFor(() => expect(screen.getAllByText('0').length).toBeGreaterThan(0))
+    // UX-34: the count read "last 0 runs" as a bare note.
+    expect(screen.queryByText(/last 0 runs/)).toBeNull()
+  })
+
+  // UX-34: an empty install showed a dashboard of zeros with no first step.
+  it('points a fresh install at its first connection', async () => {
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     render(<Overview />, { wrapper: MemoryRouter })
-    await waitFor(() => expect(screen.getAllByText('0').length).toBeGreaterThan(0))
+    expect(await screen.findByRole('link', { name: 'Add a connection' })).toHaveAttribute('href', '/connections/new')
+    expect(document.querySelector('.metric-strip')).toBeNull()
+  })
+
+  it('points at the first pipeline once a connection exists', async () => {
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    vi.spyOn(api, 'listConnections').mockResolvedValue([{ id: 'c1' } as Connection])
+    render(<Overview />, { wrapper: MemoryRouter })
+    expect(await screen.findByRole('link', { name: 'New pipeline' })).toHaveAttribute('href', '/pipelines/new')
   })
 
   it('surfaces a load failure instead of showing an empty dashboard', async () => {

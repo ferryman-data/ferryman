@@ -37,6 +37,11 @@ class UserOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class MeOut(UserOut):
+    # The signed-in user's own view: the SPA shows which tenant it is working in.
+    tenant_name: str
+
+
 class ConnectionCreate(BaseModel):
     name: str
     role: str  # "source" | "destination"

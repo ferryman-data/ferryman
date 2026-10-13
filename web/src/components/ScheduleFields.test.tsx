@@ -39,6 +39,12 @@ describe('ScheduleFields', () => {
     expect(screen.queryByText('Run every')).toBeNull()
   })
 
+  it('gives the custom field a real placeholder', () => {
+    // UX-27: it showed "—", which the form-layouts spec replaced with real placeholders.
+    setup()
+    expect(screen.getByLabelText('Custom')).toHaveAttribute('placeholder', 'e.g. 45')
+  })
+
   it('shows a stored interval that is not a preset as the custom value', () => {
     // L-24: 7200 s matched no preset and the custom field started empty, so the current
     // schedule was invisible.

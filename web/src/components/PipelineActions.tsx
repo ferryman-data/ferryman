@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, type Pipeline } from '../api/client'
 import { useToast } from '../toast/ToastContext'
+import DeleteButton from './DeleteButton'
 import ConfirmDialog from './ConfirmDialog'
 
 interface Props {
@@ -42,12 +43,6 @@ const EnableIcon = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M12 3.5v8" />
     <path d="M17.5 6.8a8 8 0 1 1-11 0" />
-  </svg>
-)
-
-const DeleteIcon = () => (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M4 7h16M10 7V4.5h4V7M6.5 7l1 12.5h9L17.5 7" />
   </svg>
 )
 
@@ -139,20 +134,16 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
       >
         {disabled ? <EnableIcon /> : <DisableIcon />}
       </button>
-      <button
-        type="button"
-        className="btn-icon danger"
-        disabled={busy}
-        aria-label={`Delete ${pipeline.name}`}
+      <DeleteButton
+        label={`Delete ${pipeline.name}`}
         title="Delete pipeline"
+        disabled={busy}
         onClick={() => {
           setDropTable(false)
           setModalError(null)
           setConfirming(true)
         }}
-      >
-        <DeleteIcon />
-      </button>
+      />
     </div>
     {confirming && (
       <ConfirmDialog

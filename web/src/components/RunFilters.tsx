@@ -1,4 +1,5 @@
 import type { EnumOption, Pipeline } from '../api/client'
+import { statusLabel } from '../lib/runs'
 import Select from './Select'
 
 interface Props {
@@ -44,7 +45,7 @@ export default function RunFilters({
           placeholder="All statuses"
           options={[
             { value: '', label: 'All statuses' },
-            ...statuses.map((s) => ({ value: s.value, label: s.value, title: s.description })),
+            ...statuses.map((s) => ({ value: s.value, label: statusLabel(s.value), title: s.description })),
           ]}
           onChange={onStatus}
         />

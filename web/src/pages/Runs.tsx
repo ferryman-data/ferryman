@@ -54,8 +54,8 @@ export default function Runs() {
     <div>
       <div className="page-head">
         <div className="titles">
-          <h2>Runs</h2>
-          <span className="subtitle">Execution history across all pipelines. Click a failed run for details.</span>
+          <h1>Runs</h1>
+          <span className="subtitle">Execution history across all pipelines. Click a run for its timeline and errors.</span>
         </div>
       </div>
       {error && <p className="error">{error}</p>}
@@ -78,6 +78,15 @@ export default function Runs() {
         error={error}
         pipelineName={(id) => names[id] ?? id.slice(0, 8)}
         onCancelled={() => setRefresh((n) => n + 1)}
+        onClearFilters={
+          status || pipelineId
+            ? () => {
+                setStatus('')
+                setPipelineId('')
+                setPage(1)
+              }
+            : undefined
+        }
       />
       <Pagination
         page={page}

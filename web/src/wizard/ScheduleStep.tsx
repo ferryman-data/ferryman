@@ -1,5 +1,6 @@
 import type { CatalogOptions, Connection, ValidateResult } from '../api/client'
 import ScheduleFields from '../components/ScheduleFields'
+import { buildScheduleConfig, scheduleText } from '../lib/schedule'
 
 interface Props {
   options: CatalogOptions
@@ -71,9 +72,15 @@ export default function ScheduleStep(p: Props) {
           </div>
           <div>
             <dt className="muted">Schedule</dt>
-            <dd className="mono">
-              {p.scheduleType}
-              {p.scheduleType === 'FIXED_INTERVAL' ? ` · ${p.intervalSeconds}s` : ''}
+            <dd>
+              {scheduleText(
+                p.scheduleType,
+                buildScheduleConfig(p.scheduleType, {
+                  intervalSeconds: p.intervalSeconds,
+                  slaSeconds: p.slaSeconds,
+                  minIntervalSeconds: p.minIntervalSeconds,
+                }),
+              )}
             </dd>
           </div>
         </dl>

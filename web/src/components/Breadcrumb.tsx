@@ -9,7 +9,7 @@ export interface Crumb {
 // Every detail, edit and new page heads itself Section / Object / Action.
 export default function Breadcrumb({ trail }: { trail: Crumb[] }) {
   return (
-    <h2 className="crumbs">
+    <h1 className="crumbs">
       {trail.map((c, i) => (
         <Fragment key={i}>
           {i > 0 && (
@@ -26,6 +26,6 @@ export default function Breadcrumb({ trail }: { trail: Crumb[] }) {
           )}
         </Fragment>
       ))}
-    </h2>
+    </h1>
   )
 }

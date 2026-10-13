@@ -13,7 +13,7 @@ export default function RequireAdmin({ children }: { children: ReactNode }) {
     <div>
       <div className="page-head">
         <div className="titles">
-          <h2>Admins only</h2>
+          <h1>Admins only</h1>
           <span className="subtitle">This area manages users and roles for the tenant.</span>
         </div>
       </div>

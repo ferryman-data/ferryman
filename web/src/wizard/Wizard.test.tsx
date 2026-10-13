@@ -325,7 +325,7 @@ describe('Wizard going Back to change the route', () => {
     // L-27: changing step left focus on a button that no longer existed.
     await chooseCdcThenSwitchToAzure()
     expect(document.activeElement).toHaveTextContent('Behavior')
-    expect(document.activeElement?.tagName).toBe('H3')
+    expect(document.activeElement?.tagName).toBe('H2')
   })
 
   it('sends the table to pre-flight so the source itself is checked', async () => {
@@ -436,7 +436,8 @@ describe('Wizard survives leaving the page', () => {
     await waitFor(() =>
       expect(document.querySelector<HTMLInputElement>('table input[type=checkbox]')?.checked).toBe(true),
     )
-    expect(screen.getByText(/pg-src\.orders → pg-dst/)).toBeInTheDocument()
+    // UX-29: "pg-src.orders" read as schema.table, a concept H-10 removed.
+    expect(screen.getByText(/pg-src · orders → pg-dst/)).toBeInTheDocument()
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
   })
 

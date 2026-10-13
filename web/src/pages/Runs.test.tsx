@@ -66,7 +66,7 @@ describe('Runs page', () => {
     fireEvent.click(screen.getByLabelText('Filter by status'))
     await waitFor(() => expect(document.querySelectorAll('[role=option]').length).toBeGreaterThan(0))
     const failed = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
-      (o) => o.textContent === 'FAILED',
+      (o) => o.textContent === 'Failed',
     )
     fireEvent.click(failed as HTMLElement)
 

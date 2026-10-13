@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, type Connection } from '../api/client'
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
+import DeleteButton from '../components/DeleteButton'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { listStatus } from '../lib/listState'
 
@@ -24,12 +25,6 @@ const TestIcon = () => (
 const SpinnerIcon = () => (
   <svg viewBox="0 0 24 24" className="spinner" aria-hidden="true">
     <circle cx="12" cy="12" r="8.5" strokeDasharray="40 18" />
-  </svg>
-)
-
-const DeleteIcon = () => (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M4 7h16M10 7V4.5h4V7M6.5 7l1 12.5h9L17.5 7" />
   </svg>
 )
 
@@ -87,7 +82,7 @@ export default function Connections() {
     <div>
       <div className="page-head">
         <div className="titles">
-          <h2>Connections</h2>
+          <h1>Connections</h1>
           <span className="subtitle">Reusable source and destination credentials.</span>
         </div>
         <Link to="/connections/new" className="btn">
@@ -138,14 +133,11 @@ export default function Connections() {
                       >
                         {isTesting ? <SpinnerIcon /> : <TestIcon />}
                       </button>
-                      <button
-                        className="btn-icon danger"
-                        aria-label={`Delete ${c.name}`}
+                      <DeleteButton
+                        label={`Delete ${c.name}`}
                         title="Delete connection"
                         onClick={() => setPendingDelete(c)}
-                      >
-                        <DeleteIcon />
-                      </button>
+                      />
                     </div>
                   </td>
                 </tr>

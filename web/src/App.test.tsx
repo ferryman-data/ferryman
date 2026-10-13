@@ -66,12 +66,22 @@ describe('App routing', () => {
     expect(screen.getByText('DataRoute')).toBeInTheDocument()
   })
 
-  it('redirects an unknown path to the overview rather than 404ing', async () => {
+  it('says an unknown path was not found, inside the shell, with a way home', async () => {
+    // UX-30: an unknown path silently became the Overview, so a mistyped or stale link looked
+    // like it had worked.
     mockAuth(admin)
     at('/nope/does-not-exist')
-    await waitFor(() =>
-      expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument(),
-    )
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Page not found' })).toBeInTheDocument())
+    expect(screen.getByText('DataRoute')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Go to the overview' })).toHaveAttribute('href', '/')
+  })
+
+  it('gives every page one h1, its title', async () => {
+    // UX-33: page titles were h2 and no page had an h1.
+    mockAuth(admin)
+    at('/pipelines')
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Pipelines' })).toBeInTheDocument())
+    expect(document.querySelectorAll('h1')).toHaveLength(1)
   })
 
   it('lets an admin reach the users page', async () => {

@@ -4,13 +4,15 @@ import { useAuth } from '../auth/AuthContext'
 import { useToast } from '../toast/ToastContext'
 import Select from '../components/Select'
 import ConfirmDialog from '../components/ConfirmDialog'
+import DeleteButton from '../components/DeleteButton'
 import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 
 const ROLES = [
-  { value: 'ADMIN', label: 'ADMIN' },
-  { value: 'MEMBER', label: 'MEMBER' },
+  { value: 'ADMIN', label: 'Admin' },
+  { value: 'MEMBER', label: 'Member' },
 ]
+const roleLabel = (role: string) => ROLES.find((r) => r.value === role)?.label ?? role
 
 // Mirrors NewPassword in engine/src/dataroute/api/schemas.py.
 const MIN_PASSWORD = 8
@@ -92,7 +94,7 @@ export default function AdminUsers() {
     <div>
       <div className="page-head">
         <div className="titles">
-          <h2>Users</h2>
+          <h1>Users</h1>
           <span className="subtitle">
             Admins can manage users and roles. Members use the app but cannot see this page.
           </span>
@@ -162,14 +164,14 @@ export default function AdminUsers() {
                   <td>
                     {isSelf ? (
                       // The server refuses self-role changes; don't offer the control.
-                      <span className="tag">{u.role}</span>
+                      <span className="tag">{roleLabel(u.role)}</span>
                     ) : (
                       <Select
                         ariaLabel={`Role for ${u.email}`}
                         value={u.role}
                         options={ROLES}
                         onChange={(v) =>
-                          void act(() => api.updateUser(u.id, { role: v }), `${u.email}: now ${v}`)
+                          void act(() => api.updateUser(u.id, { role: v }), `${u.email}: now ${roleLabel(v)}`)
                         }
                       />
                     )}
@@ -180,13 +182,12 @@ export default function AdminUsers() {
                         Reset password
                       </button>
                       {!isSelf && (
-                        <button
-                          className="danger-link"
+                        <DeleteButton
+                          label={`Delete ${u.email}`}
+                          title="Delete user"
                           disabled={busy}
                           onClick={() => setPendingDelete(u)}
-                        >
-                          Delete
-                        </button>
+                        />
                       )}
                     </div>
                   </td>

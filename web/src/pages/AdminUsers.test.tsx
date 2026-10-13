@@ -46,7 +46,9 @@ describe('AdminUsers self-protection', () => {
   it('offers delete for others but not for yourself', async () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('member@x.dev')).toBeInTheDocument())
-    expect(screen.getAllByText('Delete').length).toBe(1)
+    // UX-26: delete was a red text link here and an icon button everywhere else.
+    expect(screen.getByRole('button', { name: 'Delete member@x.dev' })).toHaveClass('btn-icon', 'danger')
+    expect(screen.queryByRole('button', { name: 'Delete admin@x.dev' })).toBeNull()
   })
 })
 
@@ -100,11 +102,20 @@ describe('AdminUsers actions', () => {
     fireEvent.click(screen.getByLabelText('Role for member@x.dev'))
     await waitFor(() => expect(document.querySelectorAll('[role=option]').length).toBe(2))
     const adminOpt = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
-      (o) => o.textContent === 'ADMIN',
+      (o) => o.textContent === 'Admin',
     )
     fireEvent.click(adminOpt as HTMLElement)
 
     await waitFor(() => expect(update).toHaveBeenCalledWith('u2', { role: 'ADMIN' }))
+  })
+
+  it('names roles in sentence case, not as enums', async () => {
+    // UX-25: the role select and the self tag showed ADMIN / MEMBER.
+    renderPage()
+    await waitFor(() => expect(screen.getByText('admin@x.dev')).toBeInTheDocument())
+    expect(screen.getByText('Admin', { selector: '.tag' })).toBeInTheDocument()
+    expect(screen.queryByText('ADMIN')).toBeNull()
+    expect(screen.queryByText('MEMBER')).toBeNull()
   })
 
   it('confirms before deleting another user', async () => {
@@ -112,11 +123,11 @@ describe('AdminUsers actions', () => {
     const del = vi.spyOn(api, 'deleteUser').mockResolvedValue(undefined)
     await waitFor(() => expect(screen.getByText('member@x.dev')).toBeInTheDocument())
 
-    fireEvent.click(screen.getByText('Delete'))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete member@x.dev' }))
     expect(screen.getByText('Delete user')).toBeInTheDocument()
     expect(del).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[1])
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(del).toHaveBeenCalledWith('u2'))
   })
 

@@ -87,3 +87,10 @@ def test_unknown_email_costs_a_password_verification(client, mocker):
     r = client.post("/auth/login", json={"email": "nobody@x.com", "password": "pw"})
     assert r.status_code == 401
     assert spy.call_count == 1
+
+
+# UX-35: the sidebar had no tenant indicator, and the SPA only knew the tenant's id.
+def test_me_and_login_name_the_tenant(client, user):
+    ok = client.post("/auth/login", json={"email": user.email, "password": user.password})
+    assert ok.json()["tenant_name"] == "acme"
+    assert client.get("/me").json()["tenant_name"] == "acme"

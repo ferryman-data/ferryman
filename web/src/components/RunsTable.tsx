@@ -22,13 +22,15 @@ interface Props {
   pipelineName?: (id: string) => string
   // Supplying it offers Cancel on active runs; called after a run is cancelled.
   onCancelled?: () => void
+  // Passed while a filter is set: an empty result then means "nothing matches", not "no runs".
+  onClearFilters?: () => void
 }
 
 function when(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : '—'
 }
 
-export default function RunsTable({ runs, error = null, pipelineName, onCancelled }: Props) {
+export default function RunsTable({ runs, error = null, pipelineName, onCancelled, onClearFilters }: Props) {
   const [open, setOpen] = useState<string | null>(null)
   const [cancelling, setCancelling] = useState<Run | null>(null)
   const [busy, setBusy] = useState(false)
@@ -85,7 +87,16 @@ export default function RunsTable({ runs, error = null, pipelineName, onCancelle
             {listStatus(runs, error) === 'empty' && (
               <tr>
                 <td colSpan={pipelineName ? 7 : 6} className="muted">
-                  No runs yet.
+                  {onClearFilters ? (
+                    <>
+                      No runs match these filters ·{' '}
+                      <button type="button" className="link" onClick={onClearFilters}>
+                        Clear filters
+                      </button>
+                    </>
+                  ) : (
+                    'No runs yet.'
+                  )}
                 </td>
               </tr>
             )}
@@ -158,7 +169,9 @@ function RunRows({
             </span>
           )}
         </td>
-        <td className="when">{shortWhen(r.started_at ?? r.queued_at)}</td>
+        <td className="when">
+          {r.started_at ? shortWhen(r.started_at) : <span className="muted">queued {shortWhen(r.queued_at)}</span>}
+        </td>
         <td>{formatDuration(r)}</td>
         <td className="num">{r.records_extracted || '—'}</td>
         <td className="num">{r.records_written || '—'}</td>
@@ -182,17 +195,17 @@ function RunRows({
                 <div>
                   <span className="k">Started</span>
                   <span className="v">{when(r.started_at)}</span>
-                  <span className="d">{formatBetween(r.queued_at, r.started_at)} queue wait</span>
+                  <Phase from={r.queued_at} to={r.started_at} label="queue wait" />
                 </div>
                 <div>
                   <span className="k">Staged</span>
                   <span className="v">{when(r.staged_at)}</span>
-                  <span className="d">{formatBetween(r.started_at, r.staged_at)} extract + stage</span>
+                  <Phase from={r.started_at} to={r.staged_at} label="extract + stage" />
                 </div>
                 <div>
                   <span className="k">Completed</span>
                   <span className="v">{when(r.completed_at)}</span>
-                  <span className="d">{formatBetween(r.staged_at, r.completed_at)} merge</span>
+                  <Phase from={r.staged_at} to={r.completed_at} label="merge" />
                 </div>
               </div>
               <div className="meta">
@@ -222,5 +235,15 @@ function RunRows({
         </tr>
       )}
     </>
+  )
+}
+
+// A phase the run never reached has no duration, so it gets no label either.
+function Phase({ from, to, label }: { from: string | null; to: string | null; label: string }) {
+  const span = formatBetween(from, to)
+  return span === '—' ? null : (
+    <span className="d">
+      {span} {label}
+    </span>
   )
 }

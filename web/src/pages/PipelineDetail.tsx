@@ -221,7 +221,19 @@ export default function PipelineDetail() {
           setPage(1)
         }}
       />
-      <RunsTable runs={runs} error={errors.runs ?? null} onCancelled={refresh} />
+      <RunsTable
+        runs={runs}
+        error={errors.runs ?? null}
+        onCancelled={refresh}
+        onClearFilters={
+          status
+            ? () => {
+                setStatus('')
+                setPage(1)
+              }
+            : undefined
+        }
+      />
       <Pagination
         page={page}
         pageSize={pageSize}

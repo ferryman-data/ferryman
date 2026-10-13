@@ -302,11 +302,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   return (
     <div className="card form wizard">
       <div className="steps-head">
-        <h3 ref={heading} tabIndex={-1}>
+        <h2 ref={heading} tabIndex={-1}>
           {STEPS[step]}
-        </h3>
+        </h2>
         <span className="crumb">
-          {stream && `${sourceConn?.name ?? '…'}.${stream} → ${destConn?.name ?? '…'} · `}step {step + 1}/
+          {stream && `${sourceConn?.name ?? '…'} · ${stream} → ${destConn?.name ?? '…'} · `}step {step + 1}/
           {STEPS.length}
         </span>
       </div>

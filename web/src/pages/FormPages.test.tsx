@@ -109,7 +109,7 @@ describe('ConnectionEdit', () => {
     vi.spyOn(api, 'getConnection').mockResolvedValue(conn)
     wrap(<ConnectionEdit />)
     await waitFor(() =>
-      expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Connections/localhost/Edit'),
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Connections/localhost/Edit'),
     )
     expect(screen.getByRole('link', { name: 'Connections' })).toHaveAttribute('href', '/connections')
   })
@@ -137,7 +137,7 @@ describe('PipelineEdit', () => {
     vi.spyOn(api, 'streamSchema').mockImplementation(() => new Promise(() => {}))
     wrap(<PipelineEdit />)
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
-    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Pipelines/Demo/Edit')
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Pipelines/Demo/Edit')
     expect(screen.getByRole('link', { name: 'Pipelines' })).toHaveAttribute('href', '/pipelines')
     expect(screen.getByRole('link', { name: 'Demo' })).toHaveAttribute('href', '/pipelines/x1')
   })

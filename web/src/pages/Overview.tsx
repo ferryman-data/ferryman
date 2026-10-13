@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api, type Pipeline, type Run } from '../api/client'
+import { Link } from 'react-router-dom'
+import { api, type Connection, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
 import { loadFailed } from '../lib/errors'
 
@@ -8,7 +9,9 @@ const fmt = (n: number) => n.toLocaleString()
 export default function Overview() {
   const [fetchedRuns, setRuns] = useState<Run[] | null>(null)
   const runs = fetchedRuns ?? []
-  const [pipelines, setPipelines] = useState<Pipeline[]>([])
+  const [fetchedPipelines, setPipelines] = useState<Pipeline[] | null>(null)
+  const pipelines = useMemo(() => fetchedPipelines ?? [], [fetchedPipelines])
+  const [connections, setConnections] = useState<Connection[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -17,6 +20,7 @@ export default function Overview() {
       .then((p) => setRuns(p.items))
       .catch((e) => setError(loadFailed('runs', e)))
     api.listPipelines().then(setPipelines).catch((e) => setError(loadFailed('pipelines', e)))
+    api.listConnections().then(setConnections).catch((e) => setError(loadFailed('connections', e)))
   }, [])
 
   const names = useMemo(
@@ -30,14 +34,45 @@ export default function Overview() {
   const extracted = runs.reduce((s, r) => s + (r.records_extracted || 0), 0)
   const written = runs.reduce((s, r) => s + (r.records_written || 0), 0)
 
+  // Nothing configured and nothing run: zeros and an empty table would say nothing, and nothing
+  // on this page works until there is a connection, so point at the first step instead.
+  const fresh = fetchedRuns?.length === 0 && fetchedPipelines?.length === 0 && connections !== null
+
   return (
     <div>
       <div className="page-head">
-        <h2>Overview</h2>
-        <span className="muted small mono">last {runs.length} runs</span>
+        <div className="titles">
+          <h1>Overview</h1>
+          {runs.length > 0 && (
+            <span className="subtitle">
+              Totals over the last {runs.length} {runs.length === 1 ? 'run' : 'runs'}.
+            </span>
+          )}
+        </div>
       </div>
       {error && <p className="error">{error}</p>}
 
+      {fresh ? (
+        <div className="card first-step">
+          <h2>Nothing to monitor yet</h2>
+          <p className="muted">
+            A pipeline copies one table from a source connection to a destination.{' '}
+            {connections.length === 0
+              ? 'Start by adding a source and a destination connection.'
+              : 'Your connections are in place — create the first pipeline.'}
+          </p>
+          {connections.length === 0 ? (
+            <Link to="/connections/new" className="btn">
+              Add a connection
+            </Link>
+          ) : (
+            <Link to="/pipelines/new" className="btn">
+              New pipeline
+            </Link>
+          )}
+        </div>
+      ) : (
+        <>
       <div className="metric-strip">
         <div className="cell">
           <div className="k">Records extracted</div>
@@ -68,6 +103,8 @@ export default function Overview() {
 
       <div className="label">Recent runs{active > 0 ? ` · ${active} in flight` : ''}</div>
       <RunsTable runs={fetchedRuns && fetchedRuns.slice(0, 15)} error={error} pipelineName={(id) => names[id] ?? id.slice(0, 8)} />
+        </>
+      )}
     </div>
   )
 }

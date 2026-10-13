@@ -328,14 +328,17 @@ typography of any older mockup before treating it as a spec.
     2px offset (≥3:1 on every surface in both themes); destructive confirm buttons recolour it to
     `--danger`. Don't add per-component focus rings or `outline: none` on controls — the old
     button-only halo measured 1.1–2.2:1 and links fell back to the browser's blue ring. The shell
-    starts with a "Skip to content" link to `<main id="main" tabIndex={-1}>`.
+    starts with a "Skip to content" link to `<main id="main" tabIndex={-1}>`. Every page has exactly
+    one `h1` — its title (or `Breadcrumb`; on Login, the wordmark); card and dialog titles (wizard
+    step, `ConfirmDialog`) are `h2`. Pages used to start at `h2` with no `h1` (UX review UX-33).
     **Native controls follow the app theme** (UX review UX-06): each theme block sets `color-scheme`
     (`dark` on `:root`, `light` on `:root[data-theme='light']`). Without it the browser picked from
     the OS, so radios, checkboxes, spinners and scrollbars rendered white on a dark app.
     **Text tokens meet WCAG AA** (UX review UX-03): `--text`, `--text-2`, `--muted` and the status
     colours keep ≥4.5:1 on `--bg`, `--surface` and `--surface-2` in both themes — dark `--muted` was
-    3.55:1 on table headers. Check a new or changed token against all three. The one known miss is
-    the brand-pinned light `--accent` `#4d7c0f` at 4.49:1 on `--surface-2`.
+    3.55:1 on table headers. Check a new or changed token against all three. Light `--accent` is
+    `#4b790f` (was `#4d7c0f`: 4.49:1 on `--surface-2` and 4.39:1 on the primary-key tag's
+    `--accent-soft` fill); its only text use is that tag, so check accent text on `--accent-soft` too.
     **A form's primary action is a `type="submit"` button inside a real `<form onSubmit>`** (UX review
     UX-02): the primary style is `.form .actions button[type='submit']`, so a `type="button"` primary
     rendered as an unstyled browser button (connection form, create user). Use `noValidate` and gate
@@ -390,7 +393,9 @@ typography of any older mockup before treating it as a spec.
     **Row actions name their object** (UX review UX-14): an icon button repeated per row carries the
     row's name in its `aria-label` — "Run orders now", "Pause schedule for orders", "Disable orders",
     "Delete orders", like Connections' "Test demo-src" — while `title` keeps the short visible
-    tooltip. Identical names made a screen reader announce five "Run now" buttons in a row.
+    tooltip. Identical names made a screen reader announce five "Run now" buttons in a row. Every
+    row delete is `components/DeleteButton` (trash `btn-icon danger`, `label` + `title`) — Users had a
+    red text link and the icon was copied per file (UX review UX-26).
     **ⓘ tips are buttons beside the label, not inside it** (UX review UX-15): each connection-form
     field is a `div.field` holding a `<label htmlFor class="field-label">` (title only; the `*` is
     `aria-hidden`, `required` carries it), a `<button class="tip" aria-label="About <title>">`
@@ -426,14 +431,22 @@ typography of any older mockup before treating it as a spec.
     `font-weight` in `index.css` uses one; don't add a literal (`0.78rem`, `550`). 11px is the
     floor. `.mono` no longer shrinks to `0.9em` — that alone produced most of the off-scale rendered
     sizes. Before: 12 rendered sizes and 7 weights across the main pages, 102 text nodes under 11px.
+    **Enums are shown in words where a user picks or reads a state** (UX review UX-25): run statuses
+    through `lib/runs.ts:statusLabel` ("Config error") in tables *and* the status filter, roles as
+    "Admin"/"Member" (`AdminUsers.tsx:ROLES`). Read strategies, write modes and delete strategies
+    stay as their enum names — they are the technical vocabulary the wizard teaches.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting
-    lists at `[]` showed "No pipelines yet" while loading and beside load errors.
+    lists at `[]` showed "No pipelines yet" while loading and beside load errors. An empty result
+    under an active filter is a third state: `RunsTable` takes `onClearFilters`, passed only while a
+    filter is set, and then says "No runs match these filters · Clear filters" (UX review UX-21).
     `request()` turns FastAPI's 422 `detail` list into `field: msg; …` (it rendered
     `[object Object]`), and reports any 401 except from `/auth/login` through `onUnauthorized`,
     which `AuthContext` uses to drop the user — a session revoked mid-use (M-01 makes logout and
-    password resets do that) used to leave a signed-in shell erroring on every page (review M-23). Proxying bare paths like
+    password resets do that) used to leave a signed-in shell erroring on every page (review M-23).
+    When it drops a user who *was* signed in it sets `signedOutReason`, which Login shows as a
+    `role="status"` notice; a never-signed-in 401 or a deliberate sign-out sets none (UX review UX-31). Proxying bare paths like
     `/pipelines` shadowed the SPA's own routes — a hard refresh returned the API's JSON
     instead of `index.html`; any prod reverse proxy must forward `/api/*` with the prefix
     stripped and serve `index.html` for everything else. `npm run build`, `npm test`
@@ -460,7 +473,8 @@ typography of any older mockup before treating it as a spec.
   engine for tests); `routes/` (one router per resource, included in `create_app`);
   `deps.py` (`get_session` yields from `app.state.session_factory`; `current_user` reads
   `request.session["user_id"]`, 401 otherwise, **tenant_id comes from the user, never the
-  client**); `security.py` (argon2 hash/verify); `schemas.py` (Pydantic, `from_attributes`);
+  client**; `/me` and login return `MeOut` — the user plus `tenant_name`, which the sidebar footer
+  shows above the email, UX review UX-35); `security.py` (argon2 hash/verify); `schemas.py` (Pydantic, `from_attributes`);
   `catalog.py` (tooltip copy + matrix constraints — **the single source of truth** for the
   wizard; mirror `connectors/validation.py`). The three are tied by
   `web/src/wizard/matrix.contract.json` (published constraints + the enforced verdict for every

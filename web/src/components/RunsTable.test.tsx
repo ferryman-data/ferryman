@@ -66,6 +66,25 @@ describe('RunsTable', () => {
     expect(document.querySelector('table.grid')?.parentElement).toHaveClass('table-scroll')
   })
 
+  it('marks a time as the queue time when the run never started', () => {
+    // UX-23: Started fell back to queued_at with nothing saying so.
+    render(<RunsTable runs={[run({ status: 'QUEUED', started_at: null, completed_at: null })]} />)
+    const cell = screen.getAllByRole('cell')[1]
+    expect(cell.textContent).toMatch(/^queued /)
+    expect(cell.querySelector('.muted')).not.toBeNull()
+  })
+
+  it('labels only the phases the run reached', () => {
+    // UX-24: a run that never started read "— queue wait / — extract + stage / — merge".
+    render(
+      <RunsTable
+        runs={[run({ status: 'CONFIG_ERROR', started_at: null, staged_at: null, completed_at: '2026-08-08T10:00:01Z' })]}
+      />,
+    )
+    fireEvent.click(screen.getByText('Config error'))
+    expect(screen.queryByText(/queue wait|extract \+ stage|merge$/)).toBeNull()
+  })
+
   it('renders record counts, using a dash for zero', () => {
     render(<RunsTable runs={[run({ records_extracted: 0, records_written: 5, records_skipped: 0 })]} />)
     expect(screen.getByText('5')).toBeInTheDocument()
@@ -128,6 +147,16 @@ describe('RunsTable', () => {
     render(<RunsTable runs={[run({ checkpoint_data: { cursor_column: 'updated_at' } })]} />)
     fireEvent.click(screen.getByText('Succeeded'))
     expect(screen.getByText(/cursor_column/)).toBeInTheDocument()
+  })
+
+  // UX-21: a status filter that matched nothing said "No runs yet."
+  it('says the filters matched nothing, and offers to clear them', () => {
+    const clear = vi.fn()
+    render(<RunsTable runs={[]} onClearFilters={clear} />)
+    expect(screen.queryByText('No runs yet.')).toBeNull()
+    expect(screen.getByText(/No runs match these filters/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    expect(clear).toHaveBeenCalled()
   })
 
   it('renders an empty table without crashing', () => {
