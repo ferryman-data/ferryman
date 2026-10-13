@@ -154,7 +154,11 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     prop.description ? (
       <span className="tip-wrap">
         <button type="button" className="tip" aria-label={`About ${labelText(key, prop)}`} aria-describedby={tipId(key)}>
-          ⓘ
+          {/* An SVG, not the ⓘ character: no UI font carries that glyph, so the OS drew it. */}
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.25" />
+            <path d="M8 7.25v3.5M8 5.25v.01" />
+          </svg>
         </button>
         <span role="tooltip" id={tipId(key)} className="tip-text">
           {prop.description}

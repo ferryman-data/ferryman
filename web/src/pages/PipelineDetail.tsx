@@ -150,7 +150,9 @@ export default function PipelineDetail() {
             {src}
           </Link>
           <span className="tag">{pipeline.stream}</span>
-          <span className="arrow">──▸</span>
+          <svg className="arrow" viewBox="0 0 24 16" aria-hidden="true">
+            <path d="M2 8h18M15 3l5 5-5 5" />
+          </svg>
           <Link to={`/connections/${pipeline.destination_connection_id}/edit`} className="node">
             {dst}
           </Link>

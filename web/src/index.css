@@ -1459,14 +1459,20 @@ table.grid td.last-run {
 }
 .tip {
   display: inline-flex;
-  padding: 0 2px;
+  padding: 0;
   background: none;
   border: 0;
   border-radius: var(--radius-sm);
-  font-size: var(--fs-xs);
-  line-height: 1;
   color: var(--muted);
   cursor: help;
+}
+.tip svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
 }
 .tip:hover {
   color: var(--text);
@@ -1778,8 +1784,13 @@ td.empty .empty-t {
   gap: var(--space-2);
 }
 .spec .arrow {
-  color: var(--muted);
-  font-family: var(--font-mono);
+  width: 24px;
+  height: var(--icon-md);
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .spec .node {
   font-family: var(--font-mono);
