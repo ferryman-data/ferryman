@@ -1264,6 +1264,22 @@ table.grid td.last-run {
   color: var(--text);
   margin: var(--space-8) 0 var(--space-3);
 }
+/* Inside a card the same class labels a group of controls, not a page section. */
+.card .label {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--fw-medium);
+  color: var(--text-2);
+  margin: var(--space-6) 0 var(--space-2);
+}
+.interval {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.interval .label {
+  margin: 0;
+}
 
 /* ---------- Wizard ---------- */
 .wizard {
@@ -1297,6 +1313,14 @@ table.grid td.last-run {
   background: transparent;
   cursor: pointer;
   transition: border-color var(--t), background var(--t);
+}
+/* Option cards are 8px apart everywhere; as direct children of a form they would also
+   take the form's 16px gap. */
+.form > .option-card {
+  margin: 0;
+}
+.form > .option-card + .option-card {
+  margin-top: calc(var(--space-2) - var(--space-4));
 }
 .option-card:hover {
   border-color: var(--border-strong);
