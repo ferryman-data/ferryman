@@ -437,7 +437,10 @@ typography of any older mockup before treating it as a spec.
       sets that step's line-height;
     - weights `--fw-regular` 400, `--fw-medium` 500 (controls, nav, labels), `--fw-semibold` 600
       (titles; `strong` too). No 700;
-    - control heights `--h-xs/sm/md/lg` 24/28/32/36 and table rows `--row-h` 32. Every button,
+    - control heights `--h-xs/sm/md/lg` 24/28/32/36 and table rows `--row-h` 32 — `--row-h-actions`
+      40 on any table with a `.row-actions` cell (Pipelines, Connections, Users), so 28px action
+      buttons in neighbouring rows sit 12px apart instead of 4. Icon buttons are outlined (transparent
+      fill): filled, they matched the header band. Every button,
       input and select takes a height token and centres its content with inline-flex — never
       vertical padding;
     - radii `--radius-sm/md/lg/full` 4/6/8/999;

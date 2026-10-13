@@ -37,6 +37,9 @@
   --h-md: 32px;
   --h-lg: 36px;
   --row-h: 32px;
+  /* Rows carrying 28px action buttons: 6px above and below, so buttons in neighbouring rows
+     don't touch (at --row-h they sat 4px apart). */
+  --row-h-actions: 40px;
   --icon-sm: 14px;
   --icon-md: 16px;
   /* Surfaces — near-black with a faint cool tint, layered for real depth */
@@ -764,6 +767,9 @@ table.grid td {
   height: var(--row-h);
   padding: 0 var(--space-3);
   border-bottom: 1px solid var(--hairline);
+}
+table.grid:has(.row-actions) td:not([colspan]) {
+  height: var(--row-h-actions);
 }
 table.grid th.grow,
 table.grid td.grow {
@@ -1867,7 +1873,8 @@ table.grid td.actions-cell .row-actions {
   width: var(--h-sm);
   height: var(--h-sm);
   padding: 0;
-  background: var(--surface-2);
+  /* Outlined, not filled: a --surface-2 fill matched the table header band. */
+  background: transparent;
   color: var(--text-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
