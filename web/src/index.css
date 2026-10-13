@@ -78,8 +78,10 @@
   --radius-md: 6px;
   --radius-lg: 8px;
   --radius-full: 999px;
-  /* Elevation: in-page surfaces are flat (a hairline separates them); only things that float
-     above the page — dialogs, popovers, toasts — cast a shadow. */
+  /* Elevation: in-page surfaces get a soft --shadow-sm; things that float above the page —
+     dialogs, popovers, toasts — use --shadow-overlay. */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
   --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.45);
   --dur-fast: 100ms;
   --dur: 160ms;
@@ -131,6 +133,8 @@
   --info: #0369a1;
   --code-bg: #f2f2ee;
 
+  --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.05);
+  --shadow: 0 1px 3px rgba(24, 24, 27, 0.08);
   --shadow-overlay: 0 8px 24px rgba(24, 24, 27, 0.12);
 
   --hex-pattern-accent: url("data:image/svg+xml,%3Csvg width='56' height='100' viewBox='0 0 56 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%234b790f' stroke-width='1.5'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100'/%3E%3Cpath d='M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34'/%3E%3C/g%3E%3C/svg%3E");
@@ -173,9 +177,7 @@ h1.crumbs .link {
 h1.crumbs .sep {
   color: var(--muted);
 }
-h1.crumbs .link {
-  color: var(--text-2);
-}
+
 h2 {
   font-size: var(--fs-md);
   line-height: var(--lh-md);
@@ -305,7 +307,7 @@ button {
   align-items: center;
   height: var(--h-md);
   padding: 0 var(--space-3);
-  background: transparent;
+  background: var(--surface-2);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -316,7 +318,7 @@ button {
 .modal-actions .btn-ghost:hover,
 .form .actions button.link:hover,
 .wizard .actions button.link:hover {
-  background: var(--surface-2);
+  background: var(--surface-3);
   border-color: var(--border-strong);
   color: var(--text);
 }
@@ -349,7 +351,7 @@ textarea {
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   color: var(--text);
-  background: var(--surface);
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 0 var(--space-3);
@@ -475,6 +477,7 @@ input::placeholder {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
 }
 .login-mark {
   display: flex;
@@ -533,11 +536,11 @@ input::placeholder {
 .sidebar {
   width: 224px;
   flex-shrink: 0;
-  background: var(--bg);
+  background: var(--surface);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  padding: var(--space-4) 0;
+  padding: var(--space-5) 0 var(--space-4);
   position: sticky;
   top: 0;
   height: 100vh;
@@ -546,12 +549,12 @@ input::placeholder {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  height: var(--h-md);
   font-weight: var(--fw-semibold);
   font-size: var(--fs-md);
   color: var(--text);
-  padding: 0 var(--space-5);
-  margin-bottom: var(--space-4);
+  padding: 0 var(--space-5) var(--space-4);
+  margin-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
 }
 .brand::before {
   content: '';
@@ -593,7 +596,7 @@ input::placeholder {
   transition: color var(--t);
 }
 .nav-item:hover {
-  background: var(--surface);
+  background: var(--surface-2);
   color: var(--text);
 }
 .nav-item.active {
@@ -630,8 +633,8 @@ input::placeholder {
 }
 .sidebar-footer .email {
   color: var(--muted);
+  font-family: var(--font-mono);
   font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -732,12 +735,13 @@ table.grid {
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  background: transparent;
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
   font-size: var(--fs-base);
   line-height: var(--lh-base);
+  box-shadow: var(--shadow-sm);
 }
 table.grid th,
 table.grid td {
@@ -749,8 +753,9 @@ table.grid th {
   height: var(--h-md);
   padding: 0 var(--space-3);
   text-align: left;
+  background: var(--surface-2);
   color: var(--muted);
-  font-weight: var(--fw-medium);
+  font-weight: var(--fw-regular);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   border-bottom: 1px solid var(--border);
@@ -778,13 +783,34 @@ table.grid td[colspan] {
 table.grid tbody tr:last-child td {
   border-bottom: 0;
 }
+/* Hover highlight wipes in from the left: a gradient layer whose width animates
+   0% -> 100%. Transitioning background-size avoids a pseudo-element, which a
+   <tr> can't host reliably. */
+table.grid tbody tr {
+  background-image: linear-gradient(var(--surface-2), var(--surface-2));
+  background-repeat: no-repeat;
+  background-size: 0% 100%;
+  transition: background-size 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  table.grid tbody tr {
+    transition: none;
+  }
+}
 table.grid tbody tr:hover {
-  background: var(--surface);
+  background-size: 100% 100%;
+}
+.num {
+  font-family: var(--font-mono);
 }
 .num,
 table.grid th.num {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+/* Numbers are mono for alignment; their headers are labels and stay in the UI face. */
+table.grid th.num {
+  font-family: var(--font-ui);
 }
 table.grid td.mono {
   color: var(--text);
@@ -799,6 +825,7 @@ table.grid td.pipeline-cell .link {
 /* Times are data, not code: the UI face with tabular figures lines them up without the
    width of a mono font. */
 table.grid td.when {
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 table.grid tr.clickable {
@@ -839,18 +866,18 @@ table.grid.col-table input[type='checkbox'] {
   line-height: var(--lh-base);
   text-align: left;
   color: var(--text);
-  background: var(--surface);
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 0 var(--space-3);
-  transition: border-color var(--t), background var(--t);
+  transition: border-color var(--t), box-shadow var(--t), background var(--t);
 }
 .select-trigger:hover:not(:disabled) {
   border-color: var(--border-strong);
 }
 .select-trigger[aria-expanded='true'] {
-  border-color: var(--border-strong);
-  background: var(--surface-2);
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .select-trigger.placeholder .select-value {
   color: var(--muted);
@@ -905,12 +932,12 @@ table.grid.col-table input[type='checkbox'] {
   text-overflow: ellipsis;
 }
 .select-option.active {
-  background: var(--surface-3);
+  background: var(--accent-soft);
   color: var(--text);
 }
 .select-option.selected {
-  color: var(--text);
-  font-weight: var(--fw-medium);
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
 }
 
 /* Table pager */
@@ -983,7 +1010,7 @@ table.grid td.last-run {
   border-radius: var(--radius-lg);
   padding: var(--space-6);
   margin-bottom: var(--space-6);
-  box-shadow: none;
+  box-shadow: var(--shadow-sm);
 }
 .form {
   display: flex;
@@ -1017,6 +1044,7 @@ table.grid td.last-run {
   display: inline-flex;
   align-self: flex-start;
   background: var(--surface-2);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: var(--space-1);
   gap: var(--space-1);
@@ -1053,7 +1081,7 @@ table.grid td.last-run {
   align-items: flex-start;
   gap: var(--space-1);
   padding: var(--space-3) var(--space-4);
-  background: transparent;
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   text-align: left;
@@ -1081,6 +1109,7 @@ table.grid td.last-run {
   height: var(--h-lg);
   padding: 0 var(--space-3);
   background: var(--surface-2);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
 
@@ -1195,7 +1224,7 @@ table.grid td.last-run {
   padding: var(--space-3) var(--space-4);
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow-overlay);
   font-size: var(--fs-base);
   color: var(--text);
@@ -1253,7 +1282,7 @@ table.grid td.last-run {
   gap: var(--space-4);
   padding: var(--space-4);
   margin: 0;
-  background: var(--surface);
+  background: var(--surface-2);
   border-radius: var(--radius-md);
 }
 .run-detail .phases {
@@ -1326,7 +1355,7 @@ table.grid td.last-run {
   border: 1px solid var(--border);
   border-left: 2px solid var(--warn);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--surface-2);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   color: var(--text-2);
@@ -1373,15 +1402,17 @@ table.grid td.last-run {
 }
 .metric-strip {
   display: flex;
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
   margin-bottom: var(--space-8);
 }
 .metric-strip .cell {
   flex: 1;
   min-width: 0;
   padding: var(--space-4) var(--space-5);
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--hairline);
 }
 .metric-strip .cell:first-child {
   border-left: 0;
@@ -1414,18 +1445,18 @@ table.grid td.last-run {
 }
 /* Section heading inside a page ("Recent runs", "Run history"). */
 .label {
-  font-size: var(--fs-md);
-  line-height: var(--lh-md);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-semibold);
-  color: var(--text);
-  margin: var(--space-8) 0 var(--space-3);
+  color: var(--muted);
+  margin: var(--space-6) 0 var(--space-3);
 }
 /* Inside a card the same class labels a group of controls, not a page section. */
 .card .label {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
-  font-weight: var(--fw-medium);
-  color: var(--text-2);
+  font-weight: var(--fw-semibold);
+  color: var(--muted);
   margin: var(--space-6) 0 var(--space-2);
 }
 .interval {
@@ -1466,7 +1497,7 @@ table.grid td.last-run {
   margin: var(--space-2) 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: transparent;
+  background: var(--surface-2);
   cursor: pointer;
   transition: border-color var(--t), background var(--t);
 }
@@ -1534,9 +1565,9 @@ table.grid td.last-run {
   align-items: center;
   height: var(--h-sm);
   padding: 0 var(--space-3);
-  background: transparent;
+  background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-full);
   color: var(--text-2);
   font-weight: var(--fw-medium);
   font-size: var(--fs-sm);
@@ -1669,7 +1700,7 @@ table.grid td.last-run {
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--surface-2);
   cursor: pointer;
   transition: border-color var(--t), background var(--t);
 }
@@ -1764,7 +1795,7 @@ table.grid td.last-run {
   align-items: center;
   height: 20px;
   padding: 0 var(--space-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
@@ -1788,7 +1819,7 @@ table.grid td.last-run {
   justify-content: center;
   height: var(--h-sm);
   padding: 0 var(--space-3);
-  background: transparent;
+  background: var(--surface-2);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -1800,7 +1831,7 @@ table.grid td.last-run {
 .btn-ghost:hover,
 .page-head .btn-ghost:hover {
   border-color: var(--border-strong);
-  background: var(--surface-2);
+  background: var(--surface-3);
 }
 /* Actions pinned to the right edge of a row. */
 table.grid th.actions-cell,
@@ -1814,7 +1845,7 @@ table.grid td.actions-cell {
 .table-scroll {
   overflow-x: auto;
   border-radius: var(--radius-lg);
-  box-shadow: none;
+  box-shadow: var(--shadow-sm);
 }
 .table-scroll > table.grid {
   overflow: visible;
@@ -1836,32 +1867,39 @@ table.grid td.actions-cell .row-actions {
   width: var(--h-sm);
   height: var(--h-sm);
   padding: 0;
-  background: transparent;
-  color: var(--muted);
-  border: 0;
+  background: var(--surface-2);
+  color: var(--text-2);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  transition: background var(--t), color var(--t);
+  box-shadow: none;
+  transition: background var(--t), border-color var(--t), color var(--t), box-shadow var(--t);
 }
-/* Ghost until hovered: a row of four boxed icons per table row was the loudest thing on the
-   Pipelines page. */
+/* Accent ring on hover, deepening when pressed, so the action reads as live. */
 .btn-icon:hover:not(:disabled),
 .page-head .btn-icon:hover:not(:disabled) {
-  background: var(--surface-2);
-  color: var(--text);
+  border-color: var(--accent-line);
+  background: var(--surface-3);
+  color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .btn-icon:active:not(:disabled),
 .page-head .btn-icon:active:not(:disabled) {
-  background: var(--surface-3);
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 3px var(--accent-soft),
+    0 0 10px -1px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 .btn-icon.danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
   color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 15%, transparent);
 }
 /* Busy overrides the disabled dimming: the button stays disabled to block a second
    submit, but a greyed-out spinner reads as broken rather than working. */
 .btn-icon.busy:disabled {
   opacity: 1;
   color: var(--accent);
+  border-color: var(--accent-line);
 }
 .btn-icon .spinner {
   transform-origin: 50% 50%;
@@ -1883,7 +1921,7 @@ table.grid td.actions-cell .row-actions {
 }
 .row-actions {
   display: inline-flex;
-  gap: var(--space-1);
+  gap: var(--space-4);
   align-items: center;
 }
 .test-result {
@@ -1960,7 +1998,7 @@ td.empty .empty-t {
 .detail-card .health {
   margin: 0;
   padding-top: var(--space-4);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--hairline);
   font-size: var(--fs-base);
 }
 
@@ -2066,7 +2104,10 @@ td.empty .empty-t {
   table.grid td.actions-cell {
     position: sticky;
     right: 0;
-    background: var(--bg);
+    background: var(--surface);
+  }
+  table.grid th.actions-cell {
+    background: var(--surface-2);
   }
 }
 /* ---- Modal ---- */
@@ -2078,7 +2119,8 @@ td.empty .empty-t {
   align-items: center;
   justify-content: center;
   padding: var(--space-6);
-  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: blur(2px);
 }
 .modal {
   width: min(460px, 100%);
