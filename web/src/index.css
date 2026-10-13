@@ -79,9 +79,9 @@
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --t: var(--dur) var(--ease);
 
-  --font-display: 'Bricolage Grotesque', 'Hanken Grotesk', system-ui, sans-serif;
-  --font-ui: 'Hanken Grotesk', system-ui, -apple-system, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* One family for interface and headings, its mono sibling for identifiers and code. */
+  --font-ui: 'Geist', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Accent-stroked tile — login only, where the pattern cycles hue. */
   --hex-pattern-accent: url("data:image/svg+xml,%3Csvg width='56' height='100' viewBox='0 0 56 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23b6f53d' stroke-width='1.5'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100'/%3E%3Cpath d='M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34'/%3E%3C/g%3E%3C/svg%3E");
@@ -96,7 +96,6 @@
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  font-feature-settings: 'cv05' 1, 'ss03' 1;
 }
 
 :root[data-theme='light'] {
@@ -146,15 +145,11 @@ html {
   background: var(--bg);
 }
 
-h1,
-h2,
-h3 {
-  font-family: var(--font-display);
-}
 h1 {
   font-size: var(--fs-xl);
+  line-height: var(--lh-xl);
   font-weight: var(--fw-semibold);
-  letter-spacing: -0.025em;
+  letter-spacing: -0.01em;
   margin: 0;
 }
 /* Section / Object / Action (components/Breadcrumb). */
@@ -445,7 +440,7 @@ input::placeholder {
   flex-shrink: 0;
 }
 .login-mark .word {
-  font-family: var(--font-display);
+  font-family: var(--font-ui);
   font-size: var(--fs-xl);
   font-weight: var(--fw-semibold);
   letter-spacing: -0.03em;
@@ -502,7 +497,7 @@ input::placeholder {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-family: var(--font-display);
+  font-family: var(--font-ui);
   font-weight: var(--fw-semibold);
   font-size: var(--fs-lg);
   letter-spacing: -0.03em;
@@ -1306,7 +1301,7 @@ table.grid td.last-run {
   color: var(--muted);
 }
 .metric-strip .n {
-  font-family: var(--font-display);
+  font-family: var(--font-ui);
   font-size: var(--fs-2xl);
   font-weight: var(--fw-semibold);
   letter-spacing: -0.03em;
