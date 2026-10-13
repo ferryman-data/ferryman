@@ -36,6 +36,7 @@
   --h-sm: 28px;
   --h-md: 32px;
   --h-lg: 36px;
+  --row-h: 36px;
   --icon-sm: 14px;
   --icon-md: 16px;
   /* Surfaces — near-black with a faint cool tint, layered for real depth */
@@ -631,86 +632,97 @@ input::placeholder {
 }
 
 /* ---------- Tables ---------- */
+/* Flat: one hairline container, a header that is text on the page (no fill), fixed-height
+   rows. Columns shrink to their content and one .grow column takes the rest, truncating —
+   so on a wide screen the data stays together instead of spreading evenly across 1650px. */
 table.grid {
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  background: var(--surface);
+  background: transparent;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
-  font-size: var(--fs-sm);
-  box-shadow: none;
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+}
+table.grid th,
+table.grid td {
+  width: 1%;
+  white-space: nowrap;
+  vertical-align: middle;
 }
 table.grid th {
+  height: var(--h-md);
+  padding: 0 var(--space-3);
   text-align: left;
-  padding: 8px 14px;
-  background: var(--surface-2);
   color: var(--muted);
-  font-weight: var(--fw-regular);
-  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  font-size: var(--fs-sm);
   border-bottom: 1px solid var(--border);
 }
 table.grid td {
-  padding: 7px 14px;
+  height: var(--row-h);
+  padding: 0 var(--space-3);
   border-bottom: 1px solid var(--hairline);
+}
+table.grid th.grow,
+table.grid td.grow {
+  width: auto;
+  min-width: 160px;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Message rows and the expanded run panel span the table and wrap normally. */
+table.grid td[colspan] {
+  width: auto;
+  height: auto;
+  white-space: normal;
+  padding: var(--space-3);
 }
 table.grid tbody tr:last-child td {
   border-bottom: 0;
 }
-/* Hover highlight wipes in from the left: a gradient layer whose width animates
-   0% -> 100%. Transitioning background-size avoids a pseudo-element, which a
-   <tr> can't host reliably. */
-table.grid tbody tr {
-  background-image: linear-gradient(var(--surface-2), var(--surface-2));
-  background-repeat: no-repeat;
-  background-size: 0% 100%;
-  transition: background-size 200ms cubic-bezier(0.4, 0, 0.2, 1);
-}
 table.grid tbody tr:hover {
-  background-size: 100% 100%;
+  background: var(--surface);
 }
-@media (prefers-reduced-motion: reduce) {
-  table.grid tbody tr {
-    transition: none;
-  }
-}
-.num {
+.num,
+table.grid th.num {
   text-align: right;
   font-variant-numeric: tabular-nums;
-  font-family: var(--font-mono);
 }
 table.grid td.mono {
   color: var(--text);
 }
-/* Numbers are mono for alignment; their headers are labels and stay in the UI face. */
-table.grid th.num {
-  font-family: var(--font-ui);
-}
 table.grid td.pipeline-cell {
   color: var(--text);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
 }
 table.grid td.pipeline-cell .link {
   font-weight: inherit;
 }
+/* Times are data, not code: the UI face with tabular figures lines them up without the
+   width of a mono font. */
 table.grid td.when {
-  font-family: var(--font-mono);
-  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 table.grid tr.clickable {
   cursor: pointer;
 }
+table.grid td .select-trigger {
+  height: var(--h-sm);
+  min-width: 140px;
+  font-size: var(--fs-sm);
+}
 table.grid.col-table {
-  font-size: var(--fs-xs);
   max-width: 460px;
 }
-table.grid.col-table td,
-table.grid.col-table th {
-  padding: 5px 12px;
+table.grid.col-table td {
+  height: var(--h-md);
 }
 table.grid.col-table .check {
-  width: 28px;
+  width: var(--h-sm);
   padding-right: 0;
 }
 table.grid.col-table input[type='checkbox'] {
@@ -1010,8 +1022,8 @@ table.grid td.last-run {
 .pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: var(--fs-xs);
+  gap: var(--space-2);
+  font-size: inherit;
   font-weight: var(--fw-regular);
   color: var(--text-2);
 }
@@ -1019,7 +1031,7 @@ table.grid td.last-run {
   content: '';
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   background: var(--muted);
   flex-shrink: 0;
 }
@@ -1601,13 +1613,15 @@ table.grid td.last-run {
 
 /* Inline badge for enum-ish values (read strategy, write mode, role, connector) */
 .tag {
-  display: inline-block;
-  padding: 3px 8px;
-  border-radius: var(--radius-md);
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
+  line-height: 1;
   font-weight: var(--fw-regular);
-  letter-spacing: -0.01em;
   color: var(--text-2);
   background: var(--surface-2);
   white-space: nowrap;
@@ -1731,16 +1745,16 @@ table.grid td.actions-cell .row-actions {
 }
 
 /* Empty-state cell */
-td.empty {
+table.grid td.empty {
   text-align: center;
   color: var(--muted);
-  padding: 38px 16px !important;
+  padding: var(--space-10) var(--space-4);
 }
 td.empty .empty-t {
   display: block;
-  color: var(--text-2);
-  font-weight: var(--fw-semibold);
-  margin-bottom: 2px;
+  color: var(--text);
+  font-weight: var(--fw-medium);
+  margin-bottom: var(--space-1);
 }
 
 /* Spec bar (pipeline detail) */
@@ -1898,10 +1912,7 @@ td.empty .empty-t {
   table.grid td.actions-cell {
     position: sticky;
     right: 0;
-    background: var(--surface);
-  }
-  table.grid th.actions-cell {
-    background: var(--surface-2);
+    background: var(--bg);
   }
 }
 /* ---- Modal ---- */

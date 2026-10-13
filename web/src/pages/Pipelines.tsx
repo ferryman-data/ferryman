@@ -47,7 +47,7 @@ export default function Pipelines() {
         <table className="grid">
           <thead>
             <tr>
-              <th>Name</th>
+              <th className="grow">Name</th>
               <th className="opt-col">Stream</th>
               <th>Read</th>
               <th className="opt-col">Write</th>
@@ -64,8 +64,8 @@ export default function Pipelines() {
                 className="clickable"
                 onClick={() => navigate(`/pipelines/${p.id}`)}
               >
-                <td>
-                  <Link to={`/pipelines/${p.id}`} className="link">
+                <td className="grow">
+                  <Link to={`/pipelines/${p.id}`} className="link" title={p.name}>
                     {p.name}
                   </Link>
                 </td>
