@@ -36,7 +36,7 @@
   --h-sm: 28px;
   --h-md: 32px;
   --h-lg: 36px;
-  --row-h: 36px;
+  --row-h: 32px;
   --icon-sm: 14px;
   --icon-md: 16px;
   /* Surfaces — near-black with a faint cool tint, layered for real depth */
@@ -157,9 +157,15 @@ h1.crumbs {
   align-items: baseline;
   gap: 0 var(--space-2);
 }
+h1.crumbs .sep,
+h1.crumbs .link {
+  font-weight: inherit;
+}
 h1.crumbs .sep {
   color: var(--muted);
-  font-weight: var(--fw-regular);
+}
+h1.crumbs .link {
+  color: var(--text-2);
 }
 h2 {
   font-size: var(--fs-md);
@@ -170,7 +176,11 @@ h2 {
 code,
 .mono {
   font-family: var(--font-mono);
-  letter-spacing: -0.01em;
+}
+/* The browser's bold is 700, a weight this scale doesn't have. */
+strong,
+b {
+  font-weight: var(--fw-semibold);
 }
 a {
   color: var(--accent);
@@ -185,10 +195,12 @@ a {
 }
 .small {
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
 }
 .error {
   color: var(--danger);
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
 }
 .ok {
   color: var(--ok);
@@ -251,7 +263,7 @@ button {
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   font-size: var(--fs-base);
-  line-height: 1;
+  line-height: var(--lh-base);
   font-weight: var(--fw-medium);
   white-space: nowrap;
   text-decoration: none;
@@ -289,7 +301,7 @@ button {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   font-size: var(--fs-base);
-  line-height: 1;
+  line-height: var(--lh-base);
   font-weight: var(--fw-medium);
 }
 .modal-actions .btn-ghost:hover,
@@ -405,6 +417,7 @@ input::placeholder {
   flex-direction: column;
   gap: var(--space-2);
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--text-2);
 }
@@ -439,7 +452,6 @@ input::placeholder {
   height: var(--h-md);
   font-weight: var(--fw-semibold);
   font-size: var(--fs-md);
-  letter-spacing: -0.01em;
   color: var(--text);
   padding: 0 var(--space-5);
   margin-bottom: var(--space-4);
@@ -522,6 +534,7 @@ input::placeholder {
 .sidebar-footer .email {
   color: var(--muted);
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -583,6 +596,7 @@ table.grid th {
   color: var(--muted);
   font-weight: var(--fw-medium);
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   border-bottom: 1px solid var(--border);
 }
 table.grid td {
@@ -638,6 +652,7 @@ table.grid td .select-trigger {
   height: var(--h-sm);
   min-width: 140px;
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
 }
 table.grid.col-table {
   max-width: 460px;
@@ -665,7 +680,7 @@ table.grid.col-table input[type='checkbox'] {
   height: var(--h-md);
   font-family: inherit;
   font-size: var(--fs-base);
-  line-height: 1;
+  line-height: var(--lh-base);
   text-align: left;
   color: var(--text);
   background: var(--surface);
@@ -750,6 +765,7 @@ table.grid.col-table input[type='checkbox'] {
   flex-wrap: wrap;
   margin-top: var(--space-3);
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   color: var(--muted);
 }
 /* display must be set here: a <label> is inline by default, so gap/align would be
@@ -762,6 +778,7 @@ table.grid.col-table input[type='checkbox'] {
   align-items: center;
   gap: var(--space-2);
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-regular);
   color: var(--muted);
 }
@@ -769,6 +786,7 @@ table.grid.col-table input[type='checkbox'] {
 .pager .select-trigger {
   height: var(--h-sm);
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
 }
 /* Filters sit above the table; the pager row sits below it. */
 .table-filters {
@@ -786,6 +804,7 @@ table.grid td.last-run {
 }
 .pager .pager-range {
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-variant-numeric: tabular-nums;
 }
 .pager .pager-nav {
@@ -796,6 +815,7 @@ table.grid td.last-run {
 }
 .pager .pager-page {
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   padding: 0 var(--space-2);
   font-variant-numeric: tabular-nums;
 }
@@ -824,6 +844,7 @@ table.grid td.last-run {
   flex-direction: column;
   gap: var(--space-2);
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--text-2);
 }
@@ -853,7 +874,7 @@ table.grid td.last-run {
   color: var(--text-2);
   font-weight: var(--fw-medium);
   font-size: var(--fs-base);
-  line-height: 1;
+  line-height: var(--lh-base);
 }
 .seg button.on {
   background: var(--surface-3);
@@ -894,6 +915,7 @@ table.grid td.last-run {
 }
 .picker-card .s {
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   color: var(--muted);
 }
 .picker-summary {
@@ -909,6 +931,7 @@ table.grid td.last-run {
 /* Form sections & pairs */
 .form-section {
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--muted);
   padding-top: var(--space-4);
@@ -1089,6 +1112,7 @@ table.grid td.last-run {
 }
 .run-detail .phases .k {
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--muted);
 }
@@ -1098,16 +1122,19 @@ table.grid td.last-run {
 }
 .run-detail .phases .d {
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 .run-detail .meta {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   color: var(--muted);
 }
 .run-detail .sect {
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--muted);
   margin-bottom: var(--space-1);
@@ -1130,6 +1157,7 @@ table.grid td.last-run {
 .run-detail .err-more summary {
   cursor: pointer;
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--muted);
   margin-bottom: var(--space-2);
@@ -1165,7 +1193,8 @@ table.grid td.last-run {
   padding: 0 var(--space-2);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-regular);
   color: var(--text-2);
   vertical-align: middle;
@@ -1203,6 +1232,7 @@ table.grid td.last-run {
 }
 .metric-strip .k {
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--muted);
 }
@@ -1222,6 +1252,7 @@ table.grid td.last-run {
 }
 .metric-strip .sub {
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   color: var(--muted);
   margin-top: var(--space-1);
 }
@@ -1251,8 +1282,8 @@ table.grid td.last-run {
   outline: none;
 }
 .crumb {
-  font-family: var(--font-mono);
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   color: var(--muted);
 }
 .option-card {
@@ -1298,6 +1329,7 @@ table.grid td.last-run {
   display: block;
   color: var(--danger);
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   margin-top: var(--space-1);
 }
 .behavior-cols {
@@ -1328,7 +1360,7 @@ table.grid td.last-run {
   color: var(--text-2);
   font-weight: var(--fw-medium);
   font-size: var(--fs-sm);
-  line-height: 1;
+  line-height: var(--lh-sm);
 }
 .chip-presets .preset.on {
   border-color: var(--accent);
@@ -1434,6 +1466,7 @@ table.grid td.last-run {
   padding: 0;
   margin-bottom: var(--space-2);
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--text-2);
 }
@@ -1484,6 +1517,7 @@ table.grid td.last-run {
   gap: var(--space-2);
   cursor: pointer;
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--text-2);
 }
@@ -1552,8 +1586,8 @@ table.grid td.last-run {
   padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  line-height: 1;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-regular);
   color: var(--text-2);
   background: var(--surface-2);
@@ -1580,7 +1614,7 @@ table.grid td.last-run {
   border-radius: var(--radius-md);
   font-weight: var(--fw-medium);
   font-size: var(--fs-sm);
-  line-height: 1;
+  line-height: var(--lh-sm);
   white-space: nowrap;
 }
 .btn-ghost:hover,
@@ -1675,6 +1709,7 @@ table.grid td.actions-cell .row-actions {
 .test-result {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
 }
 
 /* Empty-state cell */
@@ -1708,7 +1743,7 @@ td.empty .empty-t {
 }
 .spec .node {
   font-family: var(--font-mono);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
   color: var(--text);
   text-decoration: none;
 }
@@ -1730,6 +1765,7 @@ td.empty .empty-t {
 }
 .detail-card .kv dt {
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-regular);
   color: var(--muted);
 }
@@ -1897,6 +1933,7 @@ td.empty .empty-t {
   gap: var(--space-2);
   margin-top: var(--space-4);
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--text-2);
 }
@@ -1926,6 +1963,7 @@ td.empty .empty-t {
   gap: var(--space-2);
   cursor: pointer;
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--text-2);
 }
