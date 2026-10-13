@@ -95,7 +95,7 @@ export default function Connections() {
         <table className="grid">
           <thead>
             <tr>
-              <th>Name</th>
+              <th className="grow">Name</th>
               <th>Role</th>
               <th>Connector</th>
               <th>Server</th>
@@ -112,7 +112,7 @@ export default function Connections() {
                   className="clickable"
                   onClick={() => navigate(`/connections/${c.id}/edit`)}
                 >
-                  <td>
+                  <td className="grow">
                     <Link to={`/connections/${c.id}/edit`} className="link">
                       {c.name}
                     </Link>

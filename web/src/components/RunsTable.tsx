@@ -56,7 +56,7 @@ export default function RunsTable({ runs, error = null, pipelineName, onCancelle
         <table className="grid">
           <thead>
             <tr>
-              {pipelineName && <th>Pipeline</th>}
+              {pipelineName && <th className="grow">Pipeline</th>}
               <th>Status</th>
               <th>Started</th>
               <th>Duration</th>
@@ -143,8 +143,13 @@ function RunRows({
     <>
       <tr className="clickable" onClick={onToggle}>
         {pipelineName && (
-          <td className="pipeline-cell">
-            <Link to={`/pipelines/${r.pipeline_id}`} className="link" onClick={(e) => e.stopPropagation()}>
+          <td className="pipeline-cell grow">
+            <Link
+              to={`/pipelines/${r.pipeline_id}`}
+              className="link"
+              title={pipelineName(r.pipeline_id)}
+              onClick={(e) => e.stopPropagation()}
+            >
               {pipelineName(r.pipeline_id)}
             </Link>
           </td>

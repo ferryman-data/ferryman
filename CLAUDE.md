@@ -281,7 +281,8 @@ dep is mechanism-agnostic, so new login routes slot in without touching the rest
 
 **Visual mockups must render in the app's real fonts** (UX review UX-01). The brainstorm
 companion's frame template sets only `font-family: system-ui` and loads no web fonts, and none of
-Bricolage Grotesque, Hanken Grotesk or JetBrains Mono is installed locally — so every mockup
+the app's web fonts (then Bricolage Grotesque, Hanken Grotesk and JetBrains Mono; now IBM Plex Sans
+and IBM Plex Mono) is installed locally — so every mockup
 approved before 2026-10-11 was seen in SF / Helvetica / Courier, and its typography was never
 really approved. Every mockup fragment must start with the Google Fonts `<link>` copied from
 `web/index.html` (the single source; don't paraphrase the URL), and use the token hex values from
@@ -360,10 +361,10 @@ typography of any older mockup before treating it as a spec.
     `inactive`) and `next_attempt_at`, computed by `api/runs.py:_retry_state` beside the scheduler's
     rule (only the latest run of an ACTIVE pipeline is retried, while `attempt <= max_retries`, and
     the retry is the very next run, at `attempt + 1`). Change one, change the other.
-    **Runs table typography follows the approved `table-status` design** (UX review UX-09): pipeline
-    names in the UI face at weight 600 (`td.pipeline-cell`), Started as a short mono date
-    (`lib/runs.ts:shortWhen`, "Oct 11, 8:50 PM" — the expanded panel keeps full timestamps), and
-    `th.num` headers in the UI face; only the numbers themselves are mono.
+    **Runs table typography** (UX review UX-09, revised by the 2026-10-12 visual review): pipeline
+    names in the UI face at medium weight (`td.pipeline-cell`), Started as a short date
+    (`lib/runs.ts:shortWhen`, "Oct 11, 8:50 PM" — the expanded panel keeps full timestamps). Numbers
+    and times use the UI face with `tabular-nums`, not mono: figures line up without mono's width.
     **The connection form renders the connector's `config_schema`** (UX review UX-10), so presentation
     lives in the schema: every property has a `title` (the label; the key, sentence-cased, is only a
     fallback), free-text fields have `examples` (the first is the placeholder), `user` carries
@@ -425,12 +426,31 @@ typography of any older mockup before treating it as a spec.
     `role="note"` under the read strategies while CDC is selected (wizard and edit form). It is the
     human-readable twin of `cdc_prerequisite_problems()`, which checks the live source at
     pre-flight — keep the two in step.
-    **One type scale** (UX review UX-16): sizes are `--fs-xs` 11 · `--fs-sm` 12 · `--fs-base` 14 ·
-    `--fs-lg` 16 · `--fs-xl` 22 · `--fs-2xl` 26 (px) and weights `--fw-regular` 400 ·
-    `--fw-semibold` 600 · `--fw-bold` 700, defined at the top of `:root`. Every `font-size` /
-    `font-weight` in `index.css` uses one; don't add a literal (`0.78rem`, `550`). 11px is the
-    floor. `.mono` no longer shrinks to `0.9em` — that alone produced most of the off-scale rendered
-    sizes. Before: 12 rendered sizes and 7 weights across the main pages, 102 text nodes under 11px.
+    **One design system, all tokens** (UX review UX-16; visual design review 2026-10-12,
+    `docs/reviews/2026-10-12-visual-design-review.md`). Everything in `index.css` comes from the
+    scales at the top of `:root`; a literal is a bug:
+    - spacing `--space-1…12` on a 4px grid (4·8·12·16·20·24·32·40·48);
+    - type as size/line-height pairs: `--fs-sm`/`--lh-sm` 12/16 (labels, table headers, meta),
+      `--fs-base` 14/20 (UI and table text), `--fs-md` 16/24 (section and card titles, brand),
+      `--fs-lg` 18/24 (dialog titles), `--fs-xl` 22/28 (page titles), `--fs-2xl` 28/32 (metric figures);
+      `--fs-xs` 11 exists for counters only and nothing renders it today. A rule that sets a size
+      sets that step's line-height;
+    - weights `--fw-regular` 400, `--fw-medium` 500 (controls, nav, labels), `--fw-semibold` 600
+      (titles; `strong` too). No 700;
+    - control heights `--h-xs/sm/md/lg` 24/28/32/36 and table rows `--row-h` 32. Every button,
+      input and select takes a height token and centres its content with inline-flex — never
+      vertical padding;
+    - radii `--radius-sm/md/lg/full` 4/6/8/999 (tags / controls / containers and overlays / dots);
+    - elevation: in-page surfaces are flat; only overlays (dialog, popover, toast, tooltip) use
+      `--shadow-overlay`.
+    Fonts are IBM Plex Sans (interface and headings) and IBM Plex Mono (identifiers, code), chosen
+    on 2026-10-12 over Geist, Inter and Hanken + JetBrains Mono from live renders
+    (`docs/reviews/visual-12/font-option-*.png`). Primary buttons are
+    the neutral `--primary-bg`/`--primary-fg`; lime is signal only (focus, active nav, selection,
+    brand, the PK tag, switches). Tables: hairline container, text header, `th`/`td` shrink to
+    content and the one `.grow` column takes the rest and truncates. Icons are inline SVG at
+    `--icon-sm/md` with stroke 1.5 — never a Unicode glyph the fonts may not carry (ⓘ and ▸ rendered
+    in Hiragino and Menlo).
     **Enums are shown in words where a user picks or reads a state** (UX review UX-25): run statuses
     through `lib/runs.ts:statusLabel` ("Config error") in tables *and* the status filter, roles as
     "Admin"/"Member" (`AdminUsers.tsx:ROLES`). Read strategies, write modes and delete strategies

@@ -147,7 +147,7 @@ export default function AdminUsers() {
         <table className="grid">
           <thead>
             <tr>
-              <th>Email</th>
+              <th className="grow">Email</th>
               <th>Role</th>
               <th />
             </tr>
@@ -157,7 +157,7 @@ export default function AdminUsers() {
               const isSelf = u.id === me?.id
               return (
                 <tr key={u.id}>
-                  <td>
+                  <td className="grow">
                     {u.email}
                     {isSelf && <span className="muted small"> · you</span>}
                   </td>
