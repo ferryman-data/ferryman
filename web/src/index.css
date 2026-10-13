@@ -60,6 +60,11 @@
   --accent-contrast: #0a0b0d;
   --accent-soft: rgba(182, 245, 61, 0.12);
   --accent-line: rgba(182, 245, 61, 0.28);
+  /* Primary actions are the highest-contrast neutral, not the accent: lime is reserved for
+     signal — focus, the active nav item, selection, the brand mark. */
+  --primary-bg: var(--text);
+  --primary-fg: var(--bg);
+  --primary-bg-hover: color-mix(in srgb, var(--text) 86%, var(--bg));
 
   /* Status — kept distinct from the lime accent */
   --ok: #5fd6a0;
@@ -241,8 +246,8 @@ button {
   gap: var(--space-2);
   height: var(--h-md);
   padding: 0 var(--space-3);
-  background: var(--accent);
-  color: var(--accent-contrast);
+  background: var(--primary-bg);
+  color: var(--primary-fg);
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   font-size: var(--fs-base);
@@ -257,13 +262,13 @@ button {
 .form .actions button[type='submit']:hover,
 .wizard .actions button:not(.link):hover,
 .login-card button:hover {
-  background: var(--accent-2);
+  background: var(--primary-bg-hover);
 }
 /* Same treatment as the accent CTA — solid fill, contrast text — only the hue differs,
    so a destructive confirm still reads as this app's primary button. */
 .modal-actions .btn-danger {
   background: var(--danger);
-  color: var(--accent-contrast);
+  color: var(--primary-fg);
 }
 .modal-actions .btn-danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--danger) 82%, var(--text));
