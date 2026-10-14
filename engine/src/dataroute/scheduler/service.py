@@ -76,13 +76,11 @@ class SchedulerService:
             # queue attempt 1 at once, so backoff and max_retries never applied.
             return
 
-        has_active_run = self._session.scalar(
-            sa.select(sa.func.count()).select_from(PipelineRun).where(
-                PipelineRun.pipeline_id == pipeline.id,
-                PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
-            )
-        )
-        if has_active_run:
+        # At most one run per pipeline is active (a unique index guarantees it) and runs are
+        # only inserted while none is, so the active run is always the newest: the latest run
+        # already answers this, with no query of its own. Clock skew could hide one; the insert
+        # then loses to that index and is skipped as a lost race.
+        if last_run is not None and last_run.status in ACTIVE_RUN_STATUSES:
             return
 
         duration = None
@@ -159,14 +157,7 @@ class SchedulerService:
             return
         if run.attempt > pipeline.max_retries:
             return
-        has_active = self._session.scalar(
-            sa.select(sa.func.count()).select_from(PipelineRun).where(
-                PipelineRun.pipeline_id == pipeline.id,
-                PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
-            )
-        )
-        if has_active:
-            return
+        # The newest run is FAILED, so none is active (see _enqueue_if_due).
         delay = pipeline.retry_delay_seconds * (2 ** (run.attempt - 1))
         # Anchored on the failure, not on now: the backoff must start when the run failed,
         # not when this scheduler noticed, and every scheduler must compute the same slot

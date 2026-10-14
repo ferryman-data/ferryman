@@ -624,3 +624,59 @@ def test_retry_backoff_falls_back_to_queued_at_without_a_completion_time(session
 
     scheduled_for = _queued_retry(session, pipeline).scheduled_for.replace(tzinfo=timezone.utc)
     assert scheduled_for == queued + timedelta(seconds=pipeline.retry_delay_seconds)
+
+
+def _statements_during(session, fn):
+    from sqlalchemy import event
+
+    count = {"n": 0}
+
+    def before(*_):
+        count["n"] += 1
+
+    engine = session.get_bind()
+    event.listen(engine, "before_cursor_execute", before)
+    try:
+        fn()
+    finally:
+        event.remove(engine, "before_cursor_execute", before)
+    return count["n"]
+
+
+def test_the_scheduled_pass_costs_one_query_per_pipeline_plus_the_list(session, tenant):
+    # Each pipeline cost a latest-run query and a separate active-run COUNT. At most one run
+    # per pipeline is active and it is always the newest, so the latest run already answers it.
+    pipelines = [
+        _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name=f"p{i}")
+        for i in range(6)
+    ]
+    now = datetime.now(timezone.utc)
+    for p in pipelines:
+        session.add(PipelineRun(
+            id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id, status=RunStatus.SUCCEEDED,
+            queued_at=now, started_at=now, completed_at=now,
+        ))
+    session.commit()
+
+    svc = SchedulerService(session=session)
+    n = _statements_during(session, svc._enqueue_scheduled_runs)
+
+    assert n <= 1 + len(pipelines)
+
+
+def test_an_active_latest_run_stops_a_due_pipeline_from_queueing_another(session, tenant, mocker):
+    # Guards the inference above: with a RUNNING run the pipeline is long overdue by its
+    # interval, yet no insert is even attempted.
+    pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="busy")
+    pipeline.schedule_config = {"interval_seconds": 60}
+    long_ago = datetime.now(timezone.utc) - timedelta(hours=2)
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.RUNNING,
+        queued_at=long_ago, started_at=long_ago, worker_id="w", claim_token=uuid.uuid4(),
+    ))
+    session.commit()
+    insert = mocker.spy(SchedulerService, "_try_insert_run")
+
+    SchedulerService(session=session)._enqueue_scheduled_runs()
+
+    insert.assert_not_called()
