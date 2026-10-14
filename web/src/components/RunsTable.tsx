@@ -178,8 +178,11 @@ function RunRows({
           {r.started_at ? shortWhen(r.started_at) : <span className="muted">queued {shortWhen(r.queued_at)}</span>}
         </td>
         <td>{formatDuration(r)}</td>
-        <td className="num">{r.records_extracted || '—'}</td>
-        <td className="num">{r.records_written || '—'}</td>
+        {/* A zero is real only once every phase was reached, i.e. the run succeeded; the counts
+            default to 0, so for any other run it says nothing and stays a dash. Skipped is a
+            dash at zero regardless: a column of zeros on every run is noise. */}
+        <td className="num">{r.records_extracted || (r.status === 'SUCCEEDED' ? 0 : '—')}</td>
+        <td className="num">{r.records_written || (r.status === 'SUCCEEDED' ? 0 : '—')}</td>
         <td className="num">{r.records_skipped || '—'}</td>
       </tr>
       {isOpen && (
