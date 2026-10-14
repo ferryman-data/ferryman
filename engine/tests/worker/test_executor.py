@@ -217,6 +217,36 @@ def test_a_run_for_a_paused_pipeline_still_executes(session, tenant):
     assert run.status == RunStatus.SUCCEEDED
 
 
+def test_shutdown_is_noticed_between_records_not_only_when_a_batch_fills(session, tenant):
+    # The shutdown and lost-claim checks ran only once `batch_size` records had arrived, so a
+    # source that trickles rows kept the run going long after a stop was requested.
+    from dataroute.worker.signals import ShutdownFlag
+
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    flag = ShutdownFlag()
+    pulled = []
+
+    def records():
+        for i in range(1, 6):
+            pulled.append(i)
+            if i == 1:
+                flag.set()
+            yield Record(stream="users", data={"id": i}, extracted_at=datetime.now(timezone.utc))
+
+    src = _make_fake_source()
+    src.extract.return_value = records()
+    registry = MagicMock()
+    registry.get_source.return_value = src
+    registry.get_destination.return_value = _make_fake_dst()
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0",
+                batch_size=1000, shutdown=flag).execute(run.id)
+
+    session.refresh(run)
+    assert pulled == [1], "stopped at the first record after the flag, not after a full batch"
+    assert run.status == RunStatus.QUEUED
+
+
 def test_executor_succeeds(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
 
