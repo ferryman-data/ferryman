@@ -136,6 +136,35 @@ describe('ConnectionForm single page', () => {
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
   })
 
+  it('sends a password exactly as typed, spaces included', async () => {
+    // The form trimmed secrets (only secrets) before sending, so a password with a leading or
+    // trailing space was stored as a different one and every later connect failed to log in.
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    create.mockClear()
+    pick(catalog, 'postgres')
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'pg' } })
+    fireEvent.change(screen.getByLabelText(/^Host/), { target: { value: 'h' } })
+    fireEvent.change(screen.getByLabelText(/^Database/), { target: { value: 'd' } })
+    fireEvent.change(screen.getByLabelText(/^User/), { target: { value: 'u' } })
+    fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: ' pw ' } })
+    fireEvent.submit(screen.getByRole('button', { name: 'Create connection' }).closest('form')!)
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create.mock.calls[0][0].config).toMatchObject({ password: ' pw ' })
+  })
+
+  it('does not count a whitespace-only secret as entered', () => {
+    pick(
+      [{ ...catalog[0], config_schema: { ...catalog[0].config_schema, required: ['host', 'dbname', 'user', 'password'] } }],
+      'postgres',
+    )
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'pg' } })
+    fireEvent.change(screen.getByLabelText(/^Host/), { target: { value: 'h' } })
+    fireEvent.change(screen.getByLabelText(/^Database/), { target: { value: 'd' } })
+    fireEvent.change(screen.getByLabelText(/^User/), { target: { value: 'u' } })
+    fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: '   ' } })
+    expect(screen.getByText('Create connection')).toBeDisabled()
+  })
+
   it('disables Create until required fields are filled', () => {
     pick(catalog, 'postgres')
     expect(screen.getByText('Create connection')).toBeDisabled()
