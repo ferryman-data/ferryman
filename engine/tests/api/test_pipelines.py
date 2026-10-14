@@ -702,6 +702,59 @@ def test_delete_aborts_if_a_run_started_during_cleanup(client, user, api_engine,
     assert client.get(f"/pipelines/{created['id']}").status_code == 200
 
 
+def _set_status(api_engine, pipeline_id, status):
+    from sqlalchemy.orm import Session
+
+    from dataroute.db.models.pipeline import Pipeline
+    from dataroute.enums import PipelineStatus
+
+    with Session(api_engine) as s:
+        s.get(Pipeline, uuid.UUID(pipeline_id)).status = PipelineStatus(status)
+        s.commit()
+
+
+def test_an_unexpected_error_during_delete_restores_the_pipeline_status(client, user, api_engine, mocker):
+    # Only HTTPException restored the status; any other error left the pipeline DISABLED
+    # (schedule stopped, manual runs refused) although nothing had been deleted.
+    _fake_dest(mocker)
+    mocker.patch("dataroute.api.pipelines._assert_table_not_shared", side_effect=RuntimeError("db hiccup"))
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    with pytest.raises(RuntimeError):
+        client.delete(f"/pipelines/{created['id']}?drop_destination_table=true")
+    assert _status(api_engine, created["id"]) == "ACTIVE"
+
+
+def test_delete_aborts_if_the_pipeline_was_enabled_during_cleanup(client, user, api_engine, mocker):
+    # `enable` is allowed from DISABLED, so a second request could reopen the door mid-delete.
+    # The delete must notice, abort, and leave the status the other request set.
+    dest = _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    assert client.post(f"/pipelines/{created['id']}/pause").status_code == 200
+    dest.drop_staging_table.side_effect = lambda staging: _set_status(api_engine, created["id"], "ACTIVE")
+    r = client.delete(f"/pipelines/{created['id']}")
+    assert r.status_code == 409, r.text
+    assert _status(api_engine, created["id"]) == "ACTIVE"
+
+
+def test_a_failing_source_close_does_not_fail_a_completed_delete(client, user, mocker):
+    _fake_dest(mocker)
+    fake_src = mocker.Mock()
+    fake_src.cleanup_stale_slots = mocker.Mock(return_value=0)
+    fake_src.close = mocker.Mock(side_effect=RuntimeError("connection dropped"))
+    mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post(
+        "/pipelines", json=_payload(s, d, read_strategy="CDC", write_mode="MERGE", read_config=None),
+    ).json()
+    assert client.delete(f"/pipelines/{created['id']}").status_code in (200, 204)
+    assert client.get(f"/pipelines/{created['id']}").status_code == 404
+
+
 @pytest.mark.parametrize("field", [
     "name", "read_strategy", "write_mode", "delete_strategy", "primary_key_columns", "schedule_type",
 ])
