@@ -198,6 +198,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
   const selectStream = async (s: string) => {
     setStream(s)
+    setColumns({})
     setPrimaryKey([])
     setCursorColumn('')
     await loadColumns(sourceConnId, s)
