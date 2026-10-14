@@ -287,14 +287,14 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (step === 1) {
       const read = readReason(readStrategy)
       if (read) return `Pick another read strategy: ${read}.`
-      if (readStrategy === 'INCREMENTAL' && !(cursorColumn in columns))
+      if (readStrategy === 'INCREMENTAL' && !Object.hasOwn(columns, cursorColumn))
         return 'Pick a cursor column for INCREMENTAL.'
       const write = writeReason(writeMode)
       if (write) return `Pick another write mode: ${write}.`
       const del = deleteReason(deleteStrategy)
       if (del) return `Pick another delete handling: ${del}.`
       if (primaryKey.length === 0) return 'Pick at least one primary-key column.'
-      if (!primaryKey.every((c) => c in columns)) return 'Pick primary-key columns from this table.'
+      if (!primaryKey.every((c) => Object.hasOwn(columns, c))) return 'Pick primary-key columns from this table.'
       return null
     }
     return name.trim() ? null : 'Give the pipeline a name.'

@@ -582,3 +582,23 @@ describe('Wizard URL and pre-flight edge cases', () => {
     expect(screen.queryByText(/Pre-flight passed/)).toBeNull()
   })
 })
+
+
+describe('Wizard column checks', () => {
+  it('does not take an inherited property name for a column of the table', async () => {
+    // `'constructor' in columns` is true for any object, so a key named like an inherited
+    // property passed "exists in this table" and the pipeline was created with it.
+    sessionStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        sourceConnId: 's1', stream: 'orders', destConnId: 'd1', readStrategy: 'FULL_LOAD',
+        writeMode: 'MERGE', deleteStrategy: 'IGNORE', primaryKey: ['constructor'],
+      }),
+    )
+    renderWizard('/pipelines/new?step=2')
+    await screen.findByText('Behavior')
+    await waitFor(() => expect(document.querySelectorAll('table input[type=checkbox]').length).toBe(2))
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText('Pick primary-key columns from this table.')).toBeInTheDocument()
+  })
+})
