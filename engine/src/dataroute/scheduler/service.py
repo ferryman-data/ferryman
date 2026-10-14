@@ -17,6 +17,10 @@ from dataroute.worker.signals import ShutdownFlag
 log = logging.getLogger(__name__)
 
 
+def _is_unique_violation(exc: IntegrityError) -> bool:
+    return getattr(exc.orig, "pgcode", None) == "23505" or "UNIQUE constraint failed" in str(exc.orig)
+
+
 class SchedulerService:
     def __init__(
         self,
@@ -172,5 +176,10 @@ class SchedulerService:
                 )
                 self._session.add(run)
             self._session.commit()
-        except IntegrityError:
-            pass
+        except IntegrityError as exc:
+            # A unique violation is the expected "another scheduler took this slot" or "a run
+            # is already active". Anything else (foreign key, NOT NULL) is a real failure that
+            # used to vanish here, leaving the pipeline silently unscheduled; the callers'
+            # per-pipeline handler logs it.
+            if not _is_unique_violation(exc):
+                raise

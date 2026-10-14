@@ -510,3 +510,14 @@ def test_a_second_scheduler_with_a_stale_view_cannot_requeue_a_breached_sla_run(
         stale._enqueue_if_due(pipeline)
 
     assert _run_count(session, pipeline) == 2
+
+
+def test_a_non_unique_integrity_error_is_not_swallowed(session, tenant):
+    # Every IntegrityError was dropped as if another scheduler had won the slot, so a
+    # foreign-key or NOT NULL failure meant a pipeline that silently never ran.
+    from sqlalchemy.exc import IntegrityError
+
+    orphan = Pipeline(id=uuid.uuid4(), tenant_id=uuid.uuid4(), name="orphan")
+    svc = SchedulerService(session=session)
+    with pytest.raises(IntegrityError):
+        svc._try_insert_run(orphan, scheduled_for=datetime.now(timezone.utc), attempt=1)

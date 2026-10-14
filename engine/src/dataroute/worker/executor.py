@@ -269,12 +269,14 @@ class RunExecutor:
                 try:
                     source.close()
                 except Exception:
-                    pass
+                    log.warning("Run %s: could not close the source connection", run_id, exc_info=True)
             if destination is not None:
                 try:
                     destination.close()
                 except Exception:
-                    pass
+                    log.warning(
+                        "Run %s: could not close the destination connection", run_id, exc_info=True
+                    )
             try:
                 self._session.rollback()
                 if pipeline is not None:
@@ -284,7 +286,10 @@ class RunExecutor:
                 if finished:
                     self._delete_claim(run_id, token)
             except Exception:
-                pass
+                log.warning(
+                    "Run %s: could not release the claim; it stays until the stale-claim sweep",
+                    run_id, exc_info=True,
+                )
 
     def _stop_if_shutting_down(self) -> None:
         if self._shutdown is not None and self._shutdown.is_set():

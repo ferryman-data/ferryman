@@ -146,6 +146,40 @@ def _make_fake_dst(write_result=None):
     return dst
 
 
+def _run_to_success(session, tenant, mocker, fake_src=None, fake_dst=None):
+    log = mocker.patch("dataroute.worker.executor.log")
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src or _make_fake_source()
+    registry.get_destination.return_value = fake_dst or _make_fake_dst(
+        WriteResult(records_written=1, records_skipped=0, bytes_written=0)
+    )
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+    session.refresh(run)
+    return run, [c.args[0] for c in log.warning.call_args_list]
+
+
+def test_connector_close_failures_after_a_run_are_logged(session, tenant, mocker):
+    # They were swallowed with `pass`: a destination that failed to release its advisory
+    # lock left no trace, so the next run's "could not get the lock" couldn't be traced.
+    src = _make_fake_source()
+    src.close.side_effect = RuntimeError("source close failed")
+    dst = _make_fake_dst(WriteResult(records_written=1, records_skipped=0, bytes_written=0))
+    dst.close.side_effect = RuntimeError("destination close failed")
+    run, warnings = _run_to_success(session, tenant, mocker, src, dst)
+    assert run.status == RunStatus.SUCCEEDED
+    assert any("source" in w for w in warnings)
+    assert any("destination" in w for w in warnings)
+
+
+def test_a_claim_that_cannot_be_released_is_logged(session, tenant, mocker):
+    # The run is SUCCEEDED but its claim row lingers until the sweeper; that must be visible.
+    mocker.patch.object(RunExecutor, "_delete_claim", side_effect=RuntimeError("db down"))
+    run, warnings = _run_to_success(session, tenant, mocker)
+    assert run.status == RunStatus.SUCCEEDED
+    assert any("claim" in w for w in warnings)
+
+
 def test_executor_succeeds(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
 

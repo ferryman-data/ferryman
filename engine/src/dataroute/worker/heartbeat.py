@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 
+_STOP_TIMEOUT_SECONDS = 10
 log = logging.getLogger(__name__)
 
 
@@ -47,7 +48,15 @@ class ClaimHeartbeat:
 
     def stop(self) -> None:
         self._stop.set()
-        self._thread.join()
+        # Bounded: a beat blocked on a hung control-plane connection would otherwise keep the
+        # executor in its finally block, with no terminal status and no SIGTERM handling. The
+        # thread is a daemon and stops beating once it wakes.
+        self._thread.join(timeout=_STOP_TIMEOUT_SECONDS)
+        if self._thread.is_alive():
+            log.warning(
+                "Heartbeat for run %s did not stop within %ss; abandoning it",
+                self._run_id, _STOP_TIMEOUT_SECONDS,
+            )
 
     def beat(self) -> None:
         with Session(self._engine) as session:
