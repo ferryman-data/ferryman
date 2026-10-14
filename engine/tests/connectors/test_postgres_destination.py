@@ -312,6 +312,36 @@ def test_schema_evolution_incompatible_raises(pg_config):
         dest.close()
 
 
+def test_schema_evolution_refuses_a_bigint_source_into_a_narrow_numeric(pg_config):
+    # bigint into numeric(10,2) was treated as "destination already wider" and left alone,
+    # so any value past 99,999,999 failed the insert with numeric overflow on every retry.
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val numeric(10,2))")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": "bigint"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="Incompatible type change"):
+            dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+
+
+def test_schema_evolution_does_not_pad_existing_values_into_char(pg_config):
+    # ALTER ... TYPE character(20) rewrote every 'ab' as 'ab' plus 18 spaces.
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val varchar(10))")
+    _exec(pg_config, "INSERT INTO users VALUES (1, 'ab')")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": "character(20)"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="Incompatible type change"):
+            dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+    assert _col_type(pg_config, "users", "val") == "character varying(10)"
+    assert _rows(pg_config, "SELECT val FROM users") == [("ab",)]
+
+
 def test_schema_evolution_keeps_dropped_column(pg_config):
     _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text, legacy text)")
     dest = PostgresDestination()
@@ -826,6 +856,33 @@ def test_source_column_named_deleted_at_is_rejected(pg_config):
         dest.close()
 
 
+@pytest.mark.parametrize("name", ["_dr_note", "_dr_seq", "_dr_operation", "_dr_absent", "_dr_extracted_at"])
+def test_source_column_with_the_dr_prefix_is_rejected(pg_config, name):
+    # `_dr_` marks DataRoute's staging machinery, and a column is "data" only if it does not
+    # start with it. `_dr_note` was created but never populated or merged (silently lost);
+    # `_dr_seq` and the others failed staging creation with a duplicate-column error.
+    schema = SourceSchema(stream="users", columns={"id": "integer", name: "text"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match=name):
+            dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+
+
+@pytest.mark.parametrize("name", ["dr_note", "a_dr_b", "_dr", "_drx"])
+def test_source_column_that_only_resembles_the_dr_prefix_is_fine(pg_config, name):
+    schema = SourceSchema(stream="users", columns={"id": "integer", name: "text"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+    assert name in _cols(pg_config, "users")
+
+
 def test_staging_table_has_no_deleted_at(pg_config):
     dest = PostgresDestination()
     dest.connect(pg_config)
@@ -1114,6 +1171,71 @@ def test_merge_into_a_table_whose_only_unique_index_cant_be_a_conflict_target(pg
     finally:
         dest.close()
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a", 2: "b"}
+
+
+def _prepare(pg_config, table, pk, columns=None):
+    schema = SourceSchema(
+        stream=table, columns=columns or {"id": "integer", "region": "text", "name": "text"}
+    )
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, table, schema, pk)
+        dest._conn.commit()
+    finally:
+        dest.close()
+
+
+def _unique_indexes(pg_config, table):
+    return _rows(
+        pg_config,
+        "SELECT i.relname, pg_get_indexdef(i.oid) FROM pg_index x "
+        "JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid "
+        f"WHERE t.relname = '{table}' AND x.indisunique ORDER BY 1",
+    )
+
+
+def test_a_changed_primary_key_replaces_the_old_dr_uk_index(pg_config):
+    # `<table>_dr_uk` was created on the old key; with the key changed the new CREATE hit
+    # "relation already exists" on every retry. The old index would also keep enforcing the
+    # old key's uniqueness, rejecting rows the new key allows.
+    _exec(pg_config, "CREATE TABLE users (id int, region text, name text)")
+    _prepare(pg_config, "users", ["id"])
+    assert [n for n, _ in _unique_indexes(pg_config, "users")] == ["users_dr_uk"]
+
+    _prepare(pg_config, "users", ["id", "region"])
+
+    indexes = _unique_indexes(pg_config, "users")
+    assert len(indexes) == 1 and "(id, region)" in indexes[0][1]
+    _exec(pg_config, "INSERT INTO users VALUES (1, 'eu', 'a'), (1, 'us', 'b')")
+
+
+def test_a_changed_key_with_duplicates_keeps_the_old_index(pg_config):
+    # The old index is dropped in the same transaction as the CREATE, so when the new key has
+    # duplicates (a CONFIG_ERROR) nothing is left half-changed.
+    _exec(pg_config, "CREATE TABLE users (id int, region text, name text)",
+          "INSERT INTO users VALUES (1, 'eu', 'a'), (2, 'eu', 'b')")
+    _prepare(pg_config, "users", ["id"])
+    with pytest.raises(PipelineConfigError, match="duplicate primary keys"):
+        _prepare(pg_config, "users", ["region"])
+    assert [n for n, _ in _unique_indexes(pg_config, "users")] == ["users_dr_uk"]
+    assert "(id)" in _unique_indexes(pg_config, "users")[0][1]
+
+
+def test_a_63_character_table_name_does_not_collide_with_its_own_index(pg_config):
+    # `<table>_dr_uk` is cut to 63 bytes, which for a 63-character table is the table's name.
+    table = "t" * 63
+    _exec(pg_config, f'CREATE TABLE "{table}" (id int, region text, name text)')
+    _prepare(pg_config, table, ["id"])
+    assert len(_unique_indexes(pg_config, table)) == 1
+
+
+def test_another_relation_holding_the_index_name_is_a_config_error(pg_config):
+    # Not an index DataRoute made on this table: refuse clearly instead of failing forever.
+    _exec(pg_config, "CREATE TABLE users (id int, region text, name text)",
+          "CREATE TABLE users_dr_uk (x int)")
+    with pytest.raises(PipelineConfigError, match="users_dr_uk"):
+        _prepare(pg_config, "users", ["id"])
 
 
 def test_a_unique_index_with_include_columns_is_reused(pg_config):

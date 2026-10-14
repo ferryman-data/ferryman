@@ -653,6 +653,47 @@ def _ids(config, schema, table="items"):
     return rows
 
 
+@pytest.mark.parametrize("identity", ["DEFAULT", "FULL"])
+@pytest.mark.parametrize("delete_strategy", [DeleteStrategy.HARD_DELETE, DeleteStrategy.IGNORE])
+def test_cdc_key_change_keeps_unchanged_toasted_columns_end_to_end(
+    cdc_pg_config, session, tenant, delete_strategy, identity
+):
+    # A key-changing UPDATE that doesn't touch the large column omits it, and the old key's
+    # DELETE carries only the key. Nothing in the batch sent the value and the new key has no
+    # final row, so the column was written as NULL while the run reported SUCCEEDED.
+    src = psycopg2.connect(**cdc_pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, big text, flag int)")
+        cur.execute(f"ALTER TABLE src.items REPLICA IDENTITY {identity}")
+    run = _pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "cdc-key-toast",
+                    stream="items", delete_strategy=delete_strategy)
+    run()
+    with src.cursor() as cur:
+        cur.execute(
+            "INSERT INTO src.items SELECT 1, string_agg(md5(g::text), ''), 0 "
+            "FROM generate_series(1, 400) g"
+        )
+    run()
+    with src.cursor() as cur:
+        cur.execute("UPDATE src.items SET id = 2, flag = 1 WHERE id = 1")
+    run()
+
+    def rows(schema):
+        check = psycopg2.connect(**cdc_pg_config)
+        with check.cursor() as cur:
+            cur.execute(f"SELECT id, md5(big), length(big), flag FROM {schema}.items ORDER BY id")
+            out = cur.fetchall()
+        check.close()
+        return out
+
+    new_key = [r for r in rows("dst") if r[0] == 2]
+    assert new_key == [r for r in rows("src") if r[0] == 2]
+    assert new_key[0][2] == 12800
+    src.close()
+
+
 def test_cdc_primary_key_change_moves_the_row_end_to_end(cdc_pg_config, session, tenant):
     # H-02: the old key's row stayed behind (dst [1, 10] for src [10]), because a key-changing
     # UPDATE's old key arrives only in wal2json's "identity", which was ignored.
@@ -888,6 +929,34 @@ def test_values_python_cannot_represent_round_trip_end_to_end(pg_config, session
         for schema in ("src", "dst"):
             cur.execute(f"SELECT id, iv::text, ts::text, tz::text, d::text, ivs::text, ds::text "
                         f"FROM {schema}.odd ORDER BY id")
+            rows[schema] = cur.fetchall()
+    check.close()
+    assert rows["dst"] == rows["src"]
+
+
+def test_dates_beyond_year_9999_round_trip_end_to_end(pg_config, session, tenant):
+    # Postgres allows years up to 5874897 AD but datetime stops at 9999: psycopg2 raised
+    # ValueError (year out of range) mid-fetch, so the table failed on every run.
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute(
+            "CREATE TABLE src.far (id int PRIMARY KEY, d date, ts timestamp, tz timestamptz, ds date[])"
+        )
+        cur.execute(
+            "INSERT INTO src.far VALUES "
+            "(1, '12000-01-01', '12000-06-07 08:09:10.123456', '12000-06-07 08:09:10+00', "
+            "ARRAY['12000-01-01'::date, '2026-01-01']), "
+            "(2, '2026-01-02', '2026-01-02 03:04:05', '2026-01-02 03:04:05+00', NULL)"
+        )
+    src.close()
+    _pipeline(session, tenant, pg_config, ReadStrategy.FULL_LOAD, "far-dates", stream="far")()
+    check = psycopg2.connect(**pg_config)
+    with check.cursor() as cur:
+        rows = {}
+        for schema in ("src", "dst"):
+            cur.execute(f"SELECT id, d::text, ts::text, tz::text, ds::text FROM {schema}.far ORDER BY id")
             rows[schema] = cur.fetchall()
     check.close()
     assert rows["dst"] == rows["src"]

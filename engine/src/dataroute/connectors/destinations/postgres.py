@@ -52,6 +52,17 @@ def _base_type(type_str: str) -> str:
     return base.strip().lower()
 
 
+def _unique_index_name(table: str) -> str:
+    # Postgres cuts identifiers to 63 bytes: for a long table `<table>_dr_uk` became the
+    # table's own name (or another table's), so it is shortened with a hash of the table.
+    name = f"{table}_dr_uk"
+    if len(name.encode()) <= 63:
+        return name
+    suffix = f"_{hashlib.blake2b(table.encode(), digest_size=4).hexdigest()}_dr_uk"
+    head = table.encode()[: 63 - len(suffix.encode())].decode(errors="ignore")
+    return head + suffix
+
+
 def _ddl_type(type_str: str) -> str:
     # Built-in types (and arrays of them) are emitted verbatim, preserving
     # length/precision. Anything else (enum/domain/composite/custom) is stored as text.
@@ -75,6 +86,16 @@ def _without_precision(type_str: str) -> str:
     return re.sub(r"\(\d+\)", "", type_str).strip().lower()
 
 
+_INT_DIGITS = {"smallint": 5, "integer": 10, "bigint": 19}
+
+
+def _widening_alter_keeps_values(current: str, target: str) -> bool:
+    # A widening that is safe to leave alone isn't always safe to ALTER: converting into
+    # character(n) space-pads every existing value, so only a char source may become one.
+    padded = ("character", "bpchar")
+    return not (_base_type(target) in padded and _base_type(current) not in padded)
+
+
 def _is_widening(current: str, target: str) -> bool:
     # Array type changes aren't auto-widened (no implicit element cast); an unchanged
     # array type is already handled by the equality check before this is called.
@@ -96,7 +117,12 @@ def _is_widening(current: str, target: str) -> bool:
     if cb in int_rank and tb in int_rank:
         return int_rank[tb] > int_rank[cb]
     if cb in int_rank and tb in ("numeric", "decimal"):
-        return True
+        # numeric(p,s) holds p-s integer digits; a bounded target must hold the integer
+        # type's full range (bigint into numeric(10,2) overflowed on values past 99,999,999).
+        tp = _params(target)
+        if not tp:
+            return True
+        return (tp[0] - (tp[1] if len(tp) > 1 else 0)) >= _INT_DIGITS[cb]
     if cb in ("numeric", "decimal") and tb in ("numeric", "decimal"):
         cp, tp = _params(current), _params(target)
         if not tp:
@@ -138,11 +164,24 @@ class _CopyLineReader:
         return chunk
 
 
+def _without_nul(value):
+    # Postgres text and jsonb cannot hold U+0000, and COPY aborts the whole load on it (a
+    # retry then hits the same row). SQL Server strings can contain it; it is dropped.
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, dict):
+        return {_without_nul(k): _without_nul(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_without_nul(v) for v in value]
+    return value
+
+
 def _escape(s: str) -> str:
     # COPY text-format field escaping. Backslash first so the escapes we add aren't
     # re-escaped.
     return (
-        s.replace("\\", "\\\\")
+        s.replace("\x00", "")
+        .replace("\\", "\\\\")
         .replace("\t", "\\t")
         .replace("\n", "\\n")
         .replace("\r", "\\r")
@@ -186,7 +225,7 @@ def _copy_field(value, kind: str) -> str:
     if isinstance(value, JsonText):
         return _escape(value)
     if kind == "json":
-        return _escape(json.dumps(value, default=str))
+        return _escape(json.dumps(_without_nul(value), default=str))
     if kind == "array" and isinstance(value, (list, tuple)):
         return _escape(_array_literal(value))
     if isinstance(value, (datetime, date, time)):
@@ -194,7 +233,7 @@ def _copy_field(value, kind: str) -> str:
     if isinstance(value, uuid.UUID):
         return _escape(str(value))
     if isinstance(value, (dict, list)):
-        return _escape(json.dumps(value, default=str))
+        return _escape(json.dumps(_without_nul(value), default=str))
     return _escape(str(value))
 
 
@@ -367,6 +406,14 @@ class PostgresDestination(BaseDestination):
         current_schema: SourceSchema,
         primary_key_columns: list[str],
     ) -> None:
+        # A column is data only if it does not start with `_dr_`, so such a source column
+        # would be created but never populated or merged (or collide with a staging column).
+        for column in current_schema.columns:
+            if column.startswith("_dr_"):
+                raise PipelineConfigError(
+                    f"source has a column named {column}; the _dr_ prefix is reserved for "
+                    f"DataRoute's staging columns"
+                )
         for curated in (_CURATED_TS, _CURATED_DELETED):
             if curated in current_schema.columns:
                 raise PipelineConfigError(
@@ -465,7 +512,9 @@ class PostgresDestination(BaseDestination):
                     )
                 )
             elif existing[name] != target:
-                if _is_widening(existing[name], target):
+                if _is_widening(existing[name], target) and _widening_alter_keeps_values(
+                    existing[name], target
+                ):
                     cur.execute(
                         sql.SQL("ALTER TABLE {} ALTER COLUMN {} TYPE {}").format(
                             final_ident, sql.Identifier(name), sql.SQL(target)
@@ -524,10 +573,12 @@ class PostgresDestination(BaseDestination):
             )
 
         if pk_cols and not self._has_unique_on(cur, schema, table, pk_cols):
+            index_name = _unique_index_name(table)
+            self._free_index_name(cur, schema, table, index_name)
             try:
                 cur.execute(
                     sql.SQL("CREATE UNIQUE INDEX {} ON {} ({})").format(
-                        sql.Identifier(f"{table}_dr_uk"),
+                        sql.Identifier(index_name),
                         final_ident,
                         sql.SQL(", ").join(sql.Identifier(c) for c in pk_cols),
                     )
@@ -537,6 +588,29 @@ class PostgresDestination(BaseDestination):
                     f"Final table {schema}.{table} has duplicate primary keys; "
                     f"cannot create the unique index required for MERGE/CDC"
                 )
+
+    def _free_index_name(self, cur, schema: str, table: str, name: str) -> None:
+        # No index on the current key exists here, so one already under this name is DataRoute's
+        # from an earlier key: drop it, or the CREATE fails on every retry (and it would keep
+        # enforcing the old key's uniqueness). Anything else holding the name is not ours.
+        cur.execute(
+            "SELECT c.relkind, i.indrelid = to_regclass(format('%%I.%%I', %s::text, %s::text)) "
+            "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "LEFT JOIN pg_index i ON i.indexrelid = c.oid "
+            "WHERE n.nspname = %s AND c.relname = %s",
+            (schema, table, schema, name),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return
+        relkind, on_this_table = row
+        if relkind == "i" and on_this_table:
+            cur.execute(sql.SQL("DROP INDEX {}").format(sql.Identifier(schema, name)))
+            return
+        raise PipelineConfigError(
+            f"{schema}.{name} already exists and is not an index on {schema}.{table}; "
+            f"DataRoute needs that name for the unique index on the primary key"
+        )
 
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
         records = iter(records)

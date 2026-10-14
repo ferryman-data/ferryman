@@ -135,3 +135,23 @@ def test_autodiscovery_refuses_two_connectors_with_one_name(extra_source_modules
 
     with pytest.raises(ValueError, match="postgres"):
         ConnectorRegistry().autodiscover()
+
+
+def test_a_failed_discovery_is_not_cached_as_a_half_populated_registry(extra_source_modules, monkeypatch):
+    # get_registry() assigned the global before autodiscover() ran. When discovery raised
+    # (two connectors with one name), the partial registry stayed cached: every later call
+    # returned it without error, with connectors missing and the cause never raised again.
+    import dataroute.connectors.registry as registry_module
+
+    extra_source_modules(zz_clash=(
+        "from dataroute.connectors.sources.postgres import PostgresSource\n"
+        "class Clash(PostgresSource):\n"
+        "    pass\n"
+    ))
+    monkeypatch.setattr(registry_module, "_registry", None)
+
+    with pytest.raises(ValueError, match="postgres"):
+        registry_module.get_registry()
+    assert registry_module._registry is None
+    with pytest.raises(ValueError, match="postgres"):
+        registry_module.get_registry()

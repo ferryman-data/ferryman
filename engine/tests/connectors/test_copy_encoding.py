@@ -102,3 +102,19 @@ def test_json_text_array_elements():
     assert _copy_field([JsonText('{"k": "v"}'), JsonText("[1, 2]")], "array") == (
         '{"{\\\\"k\\\\": \\\\"v\\\\"}","[1, 2]"}'
     )
+
+
+def test_a_nul_character_is_dropped_from_text():
+    # Postgres text cannot hold U+0000: COPY aborts the whole load ("invalid byte sequence
+    # for encoding UTF8: 0x00"), and a retry hits the same row again.
+    assert _copy_field("a\x00b", "scalar") == "ab"
+    assert _copy_field("\x00", "scalar") == ""
+
+
+def test_a_nul_character_is_dropped_inside_array_elements():
+    assert _copy_field(["x\x00y", "z"], "array") == '{"xy","z"}'
+
+
+def test_a_nul_character_is_dropped_inside_json_strings_and_keys():
+    # json.dumps writes it as the escape \u0000, which jsonb rejects.
+    assert _copy_field({"k\x00": ["a\x00b"]}, "json") == '{"k": ["ab"]}'
