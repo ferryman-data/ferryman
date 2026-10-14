@@ -1,10 +1,12 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { api, onUnauthorized, type User } from '../api/client'
+import { api, ApiError, onUnauthorized, type User } from '../api/client'
+import { errorMessage } from '../lib/errors'
 
 interface AuthState {
   user: User | null
   loading: boolean
-  // Why a signed-in user was dropped (a 401 mid-use); null after a deliberate sign-out.
+  // Why the sign-in page is showing when the visitor may have a session: a 401 mid-use, or a
+  // server that couldn't answer /me. Null for a plain visitor or a deliberate sign-out.
   signedOutReason: string | null
   login: (email: string, password: string) => Promise<void>
   logout: () => Promise<void>
@@ -38,7 +40,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     api
       .me()
       .then(setUser)
-      .catch(() => setUser(null))
+      .catch((e) => {
+        setUser(null)
+        // A 401 is just "not signed in"; anything else (server down, a 500) says nothing
+        // about the session, and the plain sign-in page made it look like a sign-out.
+        if (!(e instanceof ApiError && e.status === 401))
+          setSignedOutReason(
+            `Could not check your session (${errorMessage(e)}). Reload to try again, or sign in.`,
+          )
+      })
       .finally(() => setLoading(false))
   }, [])
 

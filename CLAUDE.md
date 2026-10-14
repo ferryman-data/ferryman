@@ -472,7 +472,7 @@ typography of any older mockup before treating it as a spec.
     which `AuthContext` uses to drop the user — a session revoked mid-use (M-01 makes logout and
     password resets do that) used to leave a signed-in shell erroring on every page (review M-23).
     When it drops a user who *was* signed in it sets `signedOutReason`, which Login shows as a
-    `role="status"` notice; a never-signed-in 401 or a deliberate sign-out sets none (UX review UX-31). Proxying bare paths like
+    `role="status"` notice; a never-signed-in 401 or a deliberate sign-out sets none (UX review UX-31). The initial `/me` sets one too when it fails with anything but a 401 (server down, a 500) — "Could not check your session (…)" — since the plain sign-in page made a valid session look like a sign-out. `POST /auth/logout` without a session is a 204 (`test_logout_without_a_session_is_a_204_not_a_401`), so signing out with an expired cookie never hits the 401 handler. Proxying bare paths like
     `/pipelines` shadowed the SPA's own routes — a hard refresh returned the API's JSON
     instead of `index.html`; any prod reverse proxy must forward `/api/*` with the prefix
     stripped and serve `index.html` for everything else. `npm run build`, `npm test`
