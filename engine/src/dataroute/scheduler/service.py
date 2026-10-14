@@ -168,7 +168,14 @@ class SchedulerService:
         if has_active:
             return
         delay = pipeline.retry_delay_seconds * (2 ** (run.attempt - 1))
-        scheduled_for = datetime.now(timezone.utc) + timedelta(seconds=delay)
+        # Anchored on the failure, not on now: the backoff must start when the run failed,
+        # not when this scheduler noticed, and every scheduler must compute the same slot
+        # (the dedup index only works for slots derived from shared state, L-02). A slot
+        # already in the past is simply due.
+        failed_at = run.completed_at or run.queued_at
+        if failed_at.tzinfo is None:
+            failed_at = failed_at.replace(tzinfo=timezone.utc)
+        scheduled_for = failed_at + timedelta(seconds=delay)
         self._try_insert_run(pipeline, scheduled_for=scheduled_for, attempt=run.attempt + 1)
 
     def _latest_run(self, pipeline_id) -> PipelineRun | None:

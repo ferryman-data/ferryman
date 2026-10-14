@@ -582,3 +582,45 @@ def test_a_non_unique_integrity_error_is_not_swallowed(session, tenant):
     svc = SchedulerService(session=session)
     with pytest.raises(IntegrityError):
         svc._try_insert_run(orphan, scheduled_for=datetime.now(timezone.utc), attempt=1)
+
+
+def _queued_retry(session, pipeline):
+    return session.scalars(
+        sa.select(PipelineRun).where(
+            PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED
+        )
+    ).one()
+
+
+def test_retry_backoff_counts_from_the_failure_not_from_when_the_scheduler_noticed(session, tenant):
+    # The slot was now + delay, so a scheduler that was down or slow added its lag to the
+    # backoff, and two schedulers picked different slots for one retry (L-02: a slot must
+    # derive from state every scheduler sees alike, never from now).
+    pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="retry-anchor")
+    completed = datetime.now(timezone.utc) - timedelta(hours=1)
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.FAILED,
+        attempt=1, queued_at=completed - timedelta(minutes=5), completed_at=completed,
+    ))
+    session.commit()
+
+    SchedulerService(session=session).tick()
+
+    scheduled_for = _queued_retry(session, pipeline).scheduled_for.replace(tzinfo=timezone.utc)
+    assert scheduled_for == completed + timedelta(seconds=pipeline.retry_delay_seconds)
+    assert scheduled_for < datetime.now(timezone.utc), "already due: the backoff has long passed"
+
+
+def test_retry_backoff_falls_back_to_queued_at_without_a_completion_time(session, tenant):
+    pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="retry-no-completed")
+    queued = datetime.now(timezone.utc) - timedelta(hours=1)
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.FAILED,
+        attempt=1, queued_at=queued, completed_at=None,
+    ))
+    session.commit()
+
+    SchedulerService(session=session).tick()
+
+    scheduled_for = _queued_retry(session, pipeline).scheduled_for.replace(tzinfo=timezone.utc)
+    assert scheduled_for == queued + timedelta(seconds=pipeline.retry_delay_seconds)
