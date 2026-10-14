@@ -81,6 +81,12 @@ def _build_connection_string(config: dict) -> str:
         raise PipelineConfigError(
             f"odbc_driver must be one of {list(_ALLOWED_DRIVERS)}, not {driver!r}"
         )
+    flags = {}
+    for key, default in (("encrypt", "yes"), ("trust_server_certificate", "no")):
+        value = config.get(key, default)
+        if value not in ("yes", "no"):
+            raise PipelineConfigError(f"{key} must be 'yes' or 'no', not {value!r}")
+        flags[key] = value
     server = f"{config['server']},{config.get('port', 1433)}"
     parts = [
         f"DRIVER={{{driver}}}",
@@ -88,8 +94,8 @@ def _build_connection_string(config: dict) -> str:
         f"DATABASE={_braced(config['database'])}",
         f"UID={_braced(config['user'])}",
         f"PWD={_braced(config.get('password', ''))}",
-        f"Encrypt={config.get('encrypt', 'yes')}",
-        f"TrustServerCertificate={config.get('trust_server_certificate', 'no')}",
+        f"Encrypt={flags['encrypt']}",
+        f"TrustServerCertificate={flags['trust_server_certificate']}",
     ]
     return ";".join(parts) + ";"
 
