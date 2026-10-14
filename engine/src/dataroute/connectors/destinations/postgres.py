@@ -395,6 +395,14 @@ class PostgresDestination(BaseDestination):
         current_schema: SourceSchema,
         primary_key_columns: list[str],
     ) -> None:
+        # A column is data only if it does not start with `_dr_`, so such a source column
+        # would be created but never populated or merged (or collide with a staging column).
+        for column in current_schema.columns:
+            if column.startswith("_dr_"):
+                raise PipelineConfigError(
+                    f"source has a column named {column}; the _dr_ prefix is reserved for "
+                    f"DataRoute's staging columns"
+                )
         for curated in (_CURATED_TS, _CURATED_DELETED):
             if curated in current_schema.columns:
                 raise PipelineConfigError(
