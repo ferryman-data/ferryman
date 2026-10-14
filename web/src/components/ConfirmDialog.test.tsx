@@ -94,3 +94,53 @@ describe('ConfirmDialog focus across re-renders', () => {
     expect(first).not.toHaveBeenCalled()
   })
 })
+
+describe('ConfirmDialog while busy and under pointer and keyboard edge cases', () => {
+  it('cannot be dismissed while a request is in flight', () => {
+    // Escape, the backdrop and Cancel all closed it mid-request, so a failed delete or cancel
+    // set its error on a dialog that was gone and the user never saw it.
+    const onCancel = vi.fn()
+    render(<ConfirmDialog title="Delete thing" busy onConfirm={noop} onCancel={onCancel} />)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getByTestId('modal-backdrop'))
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    expect(onCancel).not.toHaveBeenCalled()
+  })
+
+  it('stays open when a drag that began inside the dialog ends on the backdrop', () => {
+    // Selecting text in the "type the name" input and releasing outside the modal produced a
+    // click on the backdrop, which closed the dialog and discarded what was typed.
+    const onCancel = vi.fn()
+    render(<ConfirmDialog title="Delete thing" requireTyped="x" onConfirm={noop} onCancel={onCancel} />)
+    fireEvent.mouseDown(screen.getByRole('dialog'))
+    fireEvent.click(screen.getByTestId('modal-backdrop'))
+    expect(onCancel).not.toHaveBeenCalled()
+
+    fireEvent.mouseDown(screen.getByTestId('modal-backdrop'))
+    fireEvent.click(screen.getByTestId('modal-backdrop'))
+    expect(onCancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps Shift+Tab inside the dialog from the moment it opens', () => {
+    // Focus starts on the dialog container, which is neither the first nor the last control,
+    // so the wrap never happened and focus left the modal for the page behind it.
+    render(<ConfirmDialog title="Delete thing" onConfirm={noop} onCancel={noop} />)
+    expect(document.activeElement).toBe(screen.getByRole('dialog'))
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete' }))
+  })
+
+  it('does not count disabled controls as the first or last stop', () => {
+    render(
+      <ConfirmDialog title="Delete thing" onConfirm={noop} onCancel={noop}>
+        <input aria-label="locked" disabled />
+        <select aria-label="pick"><option>a</option></select>
+      </ConfirmDialog>,
+    )
+    const confirm = screen.getByRole('button', { name: 'Delete' })
+    confirm.focus()
+    fireEvent.keyDown(document, { key: 'Tab' })
+    // Wraps to the first enabled stop: the select, not the disabled input.
+    expect(document.activeElement).toBe(screen.getByLabelText('pick'))
+  })
+})
