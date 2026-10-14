@@ -542,3 +542,32 @@ def test_a_second_scheduler_with_a_stale_view_cannot_requeue_a_breached_sla_run(
         stale._enqueue_if_due(pipeline)
 
     assert _run_count(session, pipeline) == 2
+
+
+def test_one_failing_claim_does_not_stop_the_sweep_or_the_retry_pass(session, tenant, mocker):
+    # The sweep had no per-claim isolation and ran before the retry pass: one claim whose
+    # reclaim raised aborted the loop, rolled nothing forward, and skipped _enqueue_retries,
+    # on every tick, for every tenant.
+    bad = _stale_claimed_run(session, tenant, name="bad")
+    good = _stale_claimed_run(session, tenant, name="good")
+    import dataroute.scheduler.service as service
+
+    real = service.reclaim_run
+
+    def flaky(sess, run):
+        if run.id == bad.id:
+            raise RuntimeError("boom")
+        return real(sess, run)
+
+    mocker.patch.object(service, "reclaim_run", side_effect=flaky)
+    log = mocker.patch.object(service, "log")
+    retries = mocker.spy(SchedulerService, "_enqueue_retries")
+
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
+
+    session.expire_all()
+    assert session.get(PipelineRun, good.id).status == RunStatus.QUEUED
+    assert session.get(PipelineRun, bad.id).status == RunStatus.RUNNING
+    assert session.get(RunClaim, bad.id) is not None, "the failed claim is left for the next tick"
+    log.exception.assert_called()
+    retries.assert_called_once()

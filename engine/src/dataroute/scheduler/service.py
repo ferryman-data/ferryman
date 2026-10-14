@@ -105,26 +105,35 @@ class SchedulerService:
 
     def _sweep_stale_claims(self) -> None:
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=self._stale_threshold)
-        stale_claims = self._session.scalars(
-            sa.select(RunClaim).where(RunClaim.claimed_at < cutoff)
+        # Ids, not rows: a rollback after one failed claim expires everything loaded.
+        stale_run_ids = self._session.scalars(
+            sa.select(RunClaim.run_id).where(RunClaim.claimed_at < cutoff)
         ).all()
 
-        for claim in stale_claims:
-            # Re-checks staleness in the delete itself: a heartbeat can refresh the claim
-            # after the select above, and the loaded row still says it is stale. The delete
-            # also locks the row, so a heartbeat landing next sees no claim and stops.
-            won = self._session.execute(
-                sa.delete(RunClaim)
-                .where(RunClaim.run_id == claim.run_id, RunClaim.claimed_at < cutoff)
-                .execution_options(synchronize_session=False)
-            )
-            if won.rowcount != 1:
-                continue
-            run = self._session.get(PipelineRun, claim.run_id)
-            if run and run.status in ACTIVE_RUN_STATUSES:
-                reclaim_run(self._session, run)
+        for run_id in stale_run_ids:
+            # Each claim commits on its own: one whose reclaim raises must not abort the rest
+            # of the sweep or, by escaping tick(), skip the retry pass for every tenant.
+            try:
+                self._reclaim_stale_claim(run_id, cutoff)
+                self._session.commit()
+            except Exception:
+                log.exception("Could not reclaim the stale claim of run %s", run_id)
+                self._session.rollback()
 
-        self._session.commit()
+    def _reclaim_stale_claim(self, run_id, cutoff: datetime) -> None:
+        # Re-checks staleness in the delete itself: a heartbeat can refresh the claim after
+        # the select, and the loaded row still says it is stale. The delete also locks the
+        # row, so a heartbeat landing next sees no claim and stops.
+        won = self._session.execute(
+            sa.delete(RunClaim)
+            .where(RunClaim.run_id == run_id, RunClaim.claimed_at < cutoff)
+            .execution_options(synchronize_session=False)
+        )
+        if won.rowcount != 1:
+            return
+        run = self._session.get(PipelineRun, run_id)
+        if run and run.status in ACTIVE_RUN_STATUSES:
+            reclaim_run(self._session, run)
 
     def _enqueue_retries(self) -> None:
         # Walk the active pipelines and look at each one's latest run (indexed), rather than
