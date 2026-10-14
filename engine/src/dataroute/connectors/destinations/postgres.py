@@ -138,11 +138,24 @@ class _CopyLineReader:
         return chunk
 
 
+def _without_nul(value):
+    # Postgres text and jsonb cannot hold U+0000, and COPY aborts the whole load on it (a
+    # retry then hits the same row). SQL Server strings can contain it; it is dropped.
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, dict):
+        return {_without_nul(k): _without_nul(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_without_nul(v) for v in value]
+    return value
+
+
 def _escape(s: str) -> str:
     # COPY text-format field escaping. Backslash first so the escapes we add aren't
     # re-escaped.
     return (
-        s.replace("\\", "\\\\")
+        s.replace("\x00", "")
+        .replace("\\", "\\\\")
         .replace("\t", "\\t")
         .replace("\n", "\\n")
         .replace("\r", "\\r")
@@ -186,7 +199,7 @@ def _copy_field(value, kind: str) -> str:
     if isinstance(value, JsonText):
         return _escape(value)
     if kind == "json":
-        return _escape(json.dumps(value, default=str))
+        return _escape(json.dumps(_without_nul(value), default=str))
     if kind == "array" and isinstance(value, (list, tuple)):
         return _escape(_array_literal(value))
     if isinstance(value, (datetime, date, time)):
@@ -194,7 +207,7 @@ def _copy_field(value, kind: str) -> str:
     if isinstance(value, uuid.UUID):
         return _escape(str(value))
     if isinstance(value, (dict, list)):
-        return _escape(json.dumps(value, default=str))
+        return _escape(json.dumps(_without_nul(value), default=str))
     return _escape(str(value))
 
 
