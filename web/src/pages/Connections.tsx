@@ -47,7 +47,13 @@ export default function Connections() {
     })
 
   const load = () => {
-    api.listConnections().then(setConnections).catch((e) => setError(loadFailed('connections', e)))
+    api
+      .listConnections()
+      .then((c) => {
+        setConnections(c)
+        setError(null)
+      })
+      .catch((e) => setError(loadFailed('connections', e)))
   }
   useEffect(load, [])
 

@@ -126,7 +126,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     for (const [key, prop] of Object.entries(props)) {
       const raw = config[key]
       if (prop['x-secret']) {
-        if (raw && raw.trim()) built[key] = raw.trim()
+        if (raw && raw.trim()) built[key] = raw
         else if (keptSecret(key)) built[key] = existing!.config[key]
         continue
       }

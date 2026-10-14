@@ -94,3 +94,9 @@ def test_me_and_login_name_the_tenant(client, user):
     ok = client.post("/auth/login", json={"email": user.email, "password": user.password})
     assert ok.json()["tenant_name"] == "acme"
     assert client.get("/me").json()["tenant_name"] == "acme"
+
+
+def test_logout_without_a_session_is_a_204_not_a_401(client):
+    # The SPA treats any 401 (except login's) as a session lost mid-use and shows "Your
+    # session ended". Signing out with an expired or missing session must not trigger that.
+    assert client.post("/auth/logout").status_code == 204

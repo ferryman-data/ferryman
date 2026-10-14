@@ -10,13 +10,20 @@ import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { pipelineStatusClass, relativeTime, statusClass, statusLabel } from '../lib/runs'
 import { scheduleText } from '../lib/schedule'
 import { loadFailed } from '../lib/errors'
+import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
 
 const HEALTH_WINDOW = 20
 const FAILURES = new Set(['FAILED', 'CONFIG_ERROR'])
 
+// Keyed on the id: the router reuses this component when only the id changes, which left the
+// previous pipeline's data, page and filter on screen and let its late responses overwrite.
 export default function PipelineDetail() {
   const { id } = useParams<{ id: string }>()
+  return <PipelineDetailPage key={id} id={id} />
+}
+
+function PipelineDetailPage({ id }: { id: string | undefined }) {
   const navigate = useNavigate()
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [runs, setRuns] = useState<Run[] | null>(null)
@@ -28,11 +35,7 @@ export default function PipelineDetail() {
   const [connections, setConnections] = useState<Connection[]>([])
   // The health line's own window: the last runs, whatever the table below is filtered to.
   const [recent, setRecent] = useState<Run[] | null>(null)
-  // One slot per request, so a request that succeeds clears only its own earlier failure.
-  const [errors, setErrors] = useState<Record<string, string | null>>({})
-  const setErrorFor = (key: string, message: string | null) =>
-    setErrors((prev) => ({ ...prev, [key]: message }))
-  const error = Object.values(errors).find((e) => e) ?? null
+  const [error, setErrorFor, errors] = useErrorSlots()
   const beginRequest = useLatestRequest()
 
   const loadPipeline = useCallback(() => {
@@ -51,7 +54,7 @@ export default function PipelineDetail() {
         setErrorFor('health', null)
       })
       .catch((e) => setErrorFor('health', loadFailed('recent runs', e)))
-  }, [id])
+  }, [id, setErrorFor])
 
   const loadRuns = useCallback(() => {
     if (!id) return
@@ -71,7 +74,7 @@ export default function PipelineDetail() {
       .catch((e) => {
         if (isCurrent()) setErrorFor('runs', loadFailed('runs', e))
       })
-  }, [id, page, pageSize, status, beginRequest])
+  }, [id, page, pageSize, status, beginRequest, setErrorFor])
 
   // Separate effects: paging or filtering refetches only the runs.
   useEffect(loadPipeline, [loadPipeline])
@@ -85,7 +88,7 @@ export default function PipelineDetail() {
       .catalogOptions()
       .then(setOptions)
       .catch((e) => setErrorFor('options', loadFailed('filter options', e)))
-  }, [])
+  }, [setErrorFor])
 
   const refresh = () => {
     loadPipeline()
