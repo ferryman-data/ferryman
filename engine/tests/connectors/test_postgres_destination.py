@@ -826,6 +826,33 @@ def test_source_column_named_deleted_at_is_rejected(pg_config):
         dest.close()
 
 
+@pytest.mark.parametrize("name", ["_dr_note", "_dr_seq", "_dr_operation", "_dr_absent", "_dr_extracted_at"])
+def test_source_column_with_the_dr_prefix_is_rejected(pg_config, name):
+    # `_dr_` marks DataRoute's staging machinery, and a column is "data" only if it does not
+    # start with it. `_dr_note` was created but never populated or merged (silently lost);
+    # `_dr_seq` and the others failed staging creation with a duplicate-column error.
+    schema = SourceSchema(stream="users", columns={"id": "integer", name: "text"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match=name):
+            dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+
+
+@pytest.mark.parametrize("name", ["dr_note", "a_dr_b", "_dr", "_drx"])
+def test_source_column_that_only_resembles_the_dr_prefix_is_fine(pg_config, name):
+    schema = SourceSchema(stream="users", columns={"id": "integer", name: "text"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+    assert name in _cols(pg_config, "users")
+
+
 def test_staging_table_has_no_deleted_at(pg_config):
     dest = PostgresDestination()
     dest.connect(pg_config)
