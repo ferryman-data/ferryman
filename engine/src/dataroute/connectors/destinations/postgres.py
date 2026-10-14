@@ -75,6 +75,16 @@ def _without_precision(type_str: str) -> str:
     return re.sub(r"\(\d+\)", "", type_str).strip().lower()
 
 
+_INT_DIGITS = {"smallint": 5, "integer": 10, "bigint": 19}
+
+
+def _widening_alter_keeps_values(current: str, target: str) -> bool:
+    # A widening that is safe to leave alone isn't always safe to ALTER: converting into
+    # character(n) space-pads every existing value, so only a char source may become one.
+    padded = ("character", "bpchar")
+    return not (_base_type(target) in padded and _base_type(current) not in padded)
+
+
 def _is_widening(current: str, target: str) -> bool:
     # Array type changes aren't auto-widened (no implicit element cast); an unchanged
     # array type is already handled by the equality check before this is called.
@@ -96,7 +106,12 @@ def _is_widening(current: str, target: str) -> bool:
     if cb in int_rank and tb in int_rank:
         return int_rank[tb] > int_rank[cb]
     if cb in int_rank and tb in ("numeric", "decimal"):
-        return True
+        # numeric(p,s) holds p-s integer digits; a bounded target must hold the integer
+        # type's full range (bigint into numeric(10,2) overflowed on values past 99,999,999).
+        tp = _params(target)
+        if not tp:
+            return True
+        return (tp[0] - (tp[1] if len(tp) > 1 else 0)) >= _INT_DIGITS[cb]
     if cb in ("numeric", "decimal") and tb in ("numeric", "decimal"):
         cp, tp = _params(current), _params(target)
         if not tp:
@@ -478,7 +493,9 @@ class PostgresDestination(BaseDestination):
                     )
                 )
             elif existing[name] != target:
-                if _is_widening(existing[name], target):
+                if _is_widening(existing[name], target) and _widening_alter_keeps_values(
+                    existing[name], target
+                ):
                     cur.execute(
                         sql.SQL("ALTER TABLE {} ALTER COLUMN {} TYPE {}").format(
                             final_ident, sql.Identifier(name), sql.SQL(target)

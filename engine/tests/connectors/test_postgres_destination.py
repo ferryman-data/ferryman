@@ -312,6 +312,36 @@ def test_schema_evolution_incompatible_raises(pg_config):
         dest.close()
 
 
+def test_schema_evolution_refuses_a_bigint_source_into_a_narrow_numeric(pg_config):
+    # bigint into numeric(10,2) was treated as "destination already wider" and left alone,
+    # so any value past 99,999,999 failed the insert with numeric overflow on every retry.
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val numeric(10,2))")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": "bigint"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="Incompatible type change"):
+            dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+
+
+def test_schema_evolution_does_not_pad_existing_values_into_char(pg_config):
+    # ALTER ... TYPE character(20) rewrote every 'ab' as 'ab' plus 18 spaces.
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val varchar(10))")
+    _exec(pg_config, "INSERT INTO users VALUES (1, 'ab')")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": "character(20)"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="Incompatible type change"):
+            dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+    assert _col_type(pg_config, "users", "val") == "character varying(10)"
+    assert _rows(pg_config, "SELECT val FROM users") == [("ab",)]
+
+
 def test_schema_evolution_keeps_dropped_column(pg_config):
     _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text, legacy text)")
     dest = PostgresDestination()
