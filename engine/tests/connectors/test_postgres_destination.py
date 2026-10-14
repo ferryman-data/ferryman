@@ -1173,6 +1173,71 @@ def test_merge_into_a_table_whose_only_unique_index_cant_be_a_conflict_target(pg
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a", 2: "b"}
 
 
+def _prepare(pg_config, table, pk, columns=None):
+    schema = SourceSchema(
+        stream=table, columns=columns or {"id": "integer", "region": "text", "name": "text"}
+    )
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, table, schema, pk)
+        dest._conn.commit()
+    finally:
+        dest.close()
+
+
+def _unique_indexes(pg_config, table):
+    return _rows(
+        pg_config,
+        "SELECT i.relname, pg_get_indexdef(i.oid) FROM pg_index x "
+        "JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid "
+        f"WHERE t.relname = '{table}' AND x.indisunique ORDER BY 1",
+    )
+
+
+def test_a_changed_primary_key_replaces_the_old_dr_uk_index(pg_config):
+    # `<table>_dr_uk` was created on the old key; with the key changed the new CREATE hit
+    # "relation already exists" on every retry. The old index would also keep enforcing the
+    # old key's uniqueness, rejecting rows the new key allows.
+    _exec(pg_config, "CREATE TABLE users (id int, region text, name text)")
+    _prepare(pg_config, "users", ["id"])
+    assert [n for n, _ in _unique_indexes(pg_config, "users")] == ["users_dr_uk"]
+
+    _prepare(pg_config, "users", ["id", "region"])
+
+    indexes = _unique_indexes(pg_config, "users")
+    assert len(indexes) == 1 and "(id, region)" in indexes[0][1]
+    _exec(pg_config, "INSERT INTO users VALUES (1, 'eu', 'a'), (1, 'us', 'b')")
+
+
+def test_a_changed_key_with_duplicates_keeps_the_old_index(pg_config):
+    # The old index is dropped in the same transaction as the CREATE, so when the new key has
+    # duplicates (a CONFIG_ERROR) nothing is left half-changed.
+    _exec(pg_config, "CREATE TABLE users (id int, region text, name text)",
+          "INSERT INTO users VALUES (1, 'eu', 'a'), (2, 'eu', 'b')")
+    _prepare(pg_config, "users", ["id"])
+    with pytest.raises(PipelineConfigError, match="duplicate primary keys"):
+        _prepare(pg_config, "users", ["region"])
+    assert [n for n, _ in _unique_indexes(pg_config, "users")] == ["users_dr_uk"]
+    assert "(id)" in _unique_indexes(pg_config, "users")[0][1]
+
+
+def test_a_63_character_table_name_does_not_collide_with_its_own_index(pg_config):
+    # `<table>_dr_uk` is cut to 63 bytes, which for a 63-character table is the table's name.
+    table = "t" * 63
+    _exec(pg_config, f'CREATE TABLE "{table}" (id int, region text, name text)')
+    _prepare(pg_config, table, ["id"])
+    assert len(_unique_indexes(pg_config, table)) == 1
+
+
+def test_another_relation_holding_the_index_name_is_a_config_error(pg_config):
+    # Not an index DataRoute made on this table: refuse clearly instead of failing forever.
+    _exec(pg_config, "CREATE TABLE users (id int, region text, name text)",
+          "CREATE TABLE users_dr_uk (x int)")
+    with pytest.raises(PipelineConfigError, match="users_dr_uk"):
+        _prepare(pg_config, "users", ["id"])
+
+
 def test_a_unique_index_with_include_columns_is_reused(pg_config):
     _exec(pg_config, "CREATE TABLE users (id integer NOT NULL, name text)",
           "CREATE UNIQUE INDEX users_cov ON users (id) INCLUDE (name)")
