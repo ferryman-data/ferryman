@@ -263,7 +263,7 @@ narrowed by delete strategy even though the server enforces that relation — tw
 would let the pair conceal each other's options, stranding a user who picked `SOFT_DELETE`
 with no route back to `APPEND`. The delete strategy auto-corrects instead, which is what the
 auto-correct effect in `Wizard.tsx` and `PipelineEditForm.tsx` is for; both need `writeMode`
-in their dependency lists for that reason. Choices tied to the route reset **in the
+in their dependency lists for that reason. They also depend on the destination connector, which exists only once the connector catalog has loaded (possibly after the options), or a draft restored before it arrived stayed on a mode the destination rejects; the wizard has a read-strategy effect for the same late-catalog case. Choices tied to the route reset **in the
 handlers**, not an effect: `selectSource` clears the primary key and cursor and moves the read
 strategy to one the new source supports; `selectStream` clears the primary key and cursor; the
 Behavior step's Next also requires a supported read strategy and PK/cursor columns that exist in
@@ -304,7 +304,7 @@ typography of any older mockup before treating it as a spec.
   connections ✅ (form from `config_schema`, `x-secret`→password, Test/Delete) · 3c catalog-
   driven authoring wizard ✅ (`wizard/matrix.ts` mirrors `connectors/validation.py`; read
   strategy gated by source connector, write/delete gated by destination + live matrix,
-  invalid options hidden, auto-correct; `/pipelines/validate` at review) · 3d run monitoring ✅
+  invalid options hidden, auto-correct; `/pipelines/validate` at review) — latest-wins like the other fetches whose inputs can change, so a slow answer for an old configuration can't replace the new one's · 3d run monitoring ✅
   (`components/RunsTable` triage pills + expandable errors, `lib/runs.ts` tested helpers;
   Overview tiles + recent, global Runs, `/pipelines/:id` detail). Build green; vitest count
   grows with the suite — check `cd web && npm test` rather than trusting a number here.
@@ -346,7 +346,7 @@ typography of any older mockup before treating it as a spec.
     submission in `onSubmit`; every other button inside the form must be `type="button"`.
     **The wizard has a URL** (UX review UX-07): `/pipelines/new` (`pages/PipelineNew.tsx`), with the
     step in `?step=N` (1-based; a step the draft hasn't reached is capped to the first incomplete one,
-    replacing the URL) and the choices in a `sessionStorage` draft (`wizard/draft.ts`, type-checked on
+    replacing the URL); only an integer names a step, so `?step=2.5` is step 1 and is normalised in the URL — a fractional index matched no step and rendered an empty card and the choices in a `sessionStorage` draft (`wizard/draft.ts`, type-checked on
     load, cleared on create and Cancel). A restored connection that no longer exists is dropped with
     the table, key and cursor that hung off it. "Add a connection" links to
     `/connections/new?from=wizard`, which returns to the wizard. It used to be state inside
@@ -376,7 +376,7 @@ typography of any older mockup before treating it as a spec.
     **The Pipelines list shows health** (UX review UX-11): a Last run column (status pill + relative
     time, "Never" without one), the schedule as a cadence (`lib/schedule.ts:scheduleText` — "every
     15m", "SLA 1h", "Manual", with `scheduler/evaluator.py`'s defaults for omitted keys) and a
-    client-side name filter. `PipelineOut.last_run` (`{id, status, queued_at, completed_at}`) comes
+    client-side name filter. A row's `onClick` navigation skips clicks that came from its own link (`closest('a')`): the click bubbled and navigated twice, and a ctrl/cmd-click on the link also moved the current tab. `PipelineOut.last_run` (`{id, status, queued_at, completed_at}`) comes
     from one latest-run-per-pipeline window query (`api/pipelines.py:_latest_runs`); every endpoint
     that returns a pipeline includes it.
     **Pipeline detail is a key/value grid** (UX review UX-12): a `<dl class="kv">` with sentence-case
