@@ -176,3 +176,21 @@ def test_run_loop_survives_a_failing_iteration(session, tenant):
     BatchWorker(session, executor, "batch-worker-0", 0, flag).run()
     assert executor.execute.call_count >= 1
     assert flag._calls >= 2, "the loop must keep polling after an iteration fails"
+
+
+def test_an_idle_worker_leaves_its_sleep_promptly_after_a_stop_request(session):
+    # time.sleep(poll_interval) resumes after the signal handler returns, so SIGTERM during
+    # an idle poll left the process lingering for the whole interval (and the container
+    # runtime may SIGKILL it first).
+    import threading
+    import time
+
+    flag = ShutdownFlag()
+    worker = BatchWorker(
+        session=session, executor=MagicMock(), worker_id="w",
+        poll_interval_seconds=5, shutdown_flag=flag,
+    )
+    threading.Timer(0.2, flag.set).start()
+    started = time.monotonic()
+    worker.run()
+    assert time.monotonic() - started < 2.5
