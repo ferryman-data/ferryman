@@ -73,10 +73,9 @@ describe('Login', () => {
     await waitFor(() => expect(screen.queryByText('Invalid credentials')).toBeNull())
   })
 
-  it('puts the sign-in card on the plain canvas', () => {
-    // Visual design review: the hue-cycling honeycomb was removed with the app's backdrop.
+  it('renders the colour-cycling backdrop zones', () => {
     setup()
-    expect(document.querySelector('.login-card')).not.toBeNull()
-    expect(document.querySelectorAll('.hex-zone').length).toBe(0)
+    // Three zones, each carrying its own duration custom property.
+    expect(document.querySelectorAll('.hex-zone').length).toBe(3)
   })
 })

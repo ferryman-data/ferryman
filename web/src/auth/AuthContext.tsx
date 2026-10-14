@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { api, onUnauthorized, type User } from '../api/client'
 
 interface AuthState {
@@ -17,7 +17,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [signedOutReason, setSignedOutReason] = useState<string | null>(null)
   const signedIn = useRef(false)
-  useEffect(() => {
+  // A layout effect, not a passive one: it runs in the same commit that renders the user, so a
+  // 401 arriving right after can't see a stale "not signed in" and drop the reason.
+  useLayoutEffect(() => {
     signedIn.current = user !== null
   }, [user])
 
