@@ -397,10 +397,45 @@ class PostgresSource(BaseSource):
             # in the final table. Under FULL with an unchanged key this stages DELETE then
             # UPDATE of the same key, which collapses to the UPDATE.
             old = values(obj.get("identity"))
-            if old and any(data.get(k) != v for k, v in old.items()):
+            key_changed = bool(old) and any(data.get(k) != v for k, v in old.items())
+            if key_changed:
                 records.append(Record(stream, old, now, Operation.DELETE))
+            if old:
+                self._fill_unchanged_columns(schema_name, table, data, old, key_changed)
         records.append(Record(stream, data, now, _OP_MAP[action]))
         return records
+
+    def _fill_unchanged_columns(self, schema_name, table, data, old, key_changed) -> None:
+        # wal2json omits an unchanged TOASTed value from an UPDATE, and the destination can
+        # only recover it from the final row at the same key. A key change moves the row, so
+        # there is none and the column was written as NULL (the run still SUCCEEDED).
+        # An omitted column is unchanged by definition, so any value for it is the right one:
+        # under REPLICA IDENTITY FULL the old row in "identity" carries it; with the default
+        # identity only the old key is logged, so a key change reads the row from the source.
+        for name, value in old.items():
+            data.setdefault(name, value)
+        if not key_changed:
+            return
+        table_ident = sql.Identifier(schema_name, table)
+        try:
+            with self._conn.cursor() as cur:
+                cur.execute(sql.SQL("SELECT * FROM {} LIMIT 0").format(table_ident))
+                columns = [d.name for d in cur.description]
+                if not set(columns) - data.keys() or set(old) >= set(columns):
+                    return
+                where = sql.SQL(" AND ").join(
+                    sql.SQL("{} = {}").format(sql.Identifier(k), sql.Placeholder()) for k in old
+                )
+                cur.execute(
+                    sql.SQL("SELECT * FROM {} WHERE {} LIMIT 1").format(table_ident, where),
+                    [data[k] for k in old],
+                )
+                row = cur.fetchone()
+            if row is not None:
+                for name, value in zip(columns, row):
+                    data.setdefault(name, value)
+        finally:
+            self._conn.rollback()
 
     def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
         schema_name, table = self._locate(stream)
