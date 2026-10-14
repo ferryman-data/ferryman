@@ -21,4 +21,9 @@ describe('pageRange', () => {
   it('reports zeroes for an empty set', () => {
     expect(pageRange(1, 25, 0)).toEqual({ from: 0, to: 0 })
   })
+  it('never inverts when the page is past the end', () => {
+    // 15 rows on page 3 of 10 read "21–15 of 15".
+    expect(pageRange(3, 10, 15)).toEqual({ from: 11, to: 15 })
+    expect(pageRange(0, 10, 15)).toEqual({ from: 1, to: 10 })
+  })
 })

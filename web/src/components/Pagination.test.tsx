@@ -55,3 +55,25 @@ describe('Pagination', () => {
     expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(true)
   })
 })
+
+describe('Pagination when the page is past the end', () => {
+  it('moves to the last page that exists', () => {
+    // A filter or a cancel can shrink the result under a deep page: the table was empty and
+    // the label read "21–15 of 15".
+    const onPage = vi.fn()
+    render(<Pagination page={3} pageSize={10} total={15} onPage={onPage} onPageSize={() => {}} />)
+    expect(onPage).toHaveBeenCalledWith(2)
+  })
+
+  it('leaves a valid page alone', () => {
+    const onPage = vi.fn()
+    render(<Pagination page={2} pageSize={10} total={15} onPage={onPage} onPageSize={() => {}} />)
+    expect(onPage).not.toHaveBeenCalled()
+  })
+
+  it('does not move while there are no rows to page', () => {
+    const onPage = vi.fn()
+    render(<Pagination page={1} pageSize={10} total={0} onPage={onPage} onPageSize={() => {}} />)
+    expect(onPage).not.toHaveBeenCalled()
+  })
+})
