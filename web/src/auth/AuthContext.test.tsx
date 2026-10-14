@@ -46,6 +46,20 @@ describe('AuthProvider bootstrap', () => {
     renderAuth()
     await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
     expect(screen.getByTestId('user')).toHaveTextContent('anonymous')
+    expect(screen.getByTestId('reason')).toHaveTextContent('')
+  })
+
+  it.each([
+    ['unreachable', new Error('network down'), /network down/],
+    ['failing', new ApiError(500, 'Internal Server Error'), /Internal Server Error/],
+  ])('says so when the API is %s, instead of looking signed out', async (_name, failure, text) => {
+    // Any /me failure showed the plain sign-in page, so a valid session looked like a
+    // sign-out and the user had no way to tell the server was the problem.
+    vi.spyOn(api, 'me').mockRejectedValue(failure)
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
+    expect(screen.getByTestId('reason')).toHaveTextContent(/Could not check your session/)
+    expect(screen.getByTestId('reason')).toHaveTextContent(text)
   })
 
   it('still finishes loading when the API is unreachable', async () => {
