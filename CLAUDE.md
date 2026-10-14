@@ -324,7 +324,7 @@ typography of any older mockup before treating it as a spec.
     **Async state is latest-request-wins** (`lib/latest.ts:useLatestRequest`): each fetch takes
     a ticket and only the newest may set state — a slower response for a page, filter or source
     the user had already left overwrote the newer one (review M-22). Use it for any fetch whose
-    inputs can change while it's in flight.
+    inputs can change while it's in flight. **A page's requests each get their own error slot** (`lib/errorSlots.ts:useErrorSlots`): with one shared error, a request that succeeded cleared another's failure (`Runs`: a good runs fetch hid a failed pipelines load); a list page's own reload clears its error on success (`Pipelines`, `Connections`, `AdminUsers`). **A page keyed by a route param is remounted on it** (`PipelineDetail`, `PipelineEdit`, `ConnectionEdit` render an inner component with `key={id}`): the router reuses the instance when only the id changes, which kept the previous object's data, page and filter on screen and let its late responses overwrite the new one.
     **One focus indicator** (UX review UX-04): a global `:focus-visible` 2px solid `--accent` outline at
     2px offset (≥3:1 on every surface in both themes); destructive confirm buttons recolour it to
     `--danger`. Don't add per-component focus rings or `outline: none` on controls — the old

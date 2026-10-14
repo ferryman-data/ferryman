@@ -36,7 +36,10 @@ export default function AdminUsers() {
   const load = () => {
     api
       .listUsers()
-      .then(setUsers)
+      .then((u) => {
+        setUsers(u)
+        setError(null)
+      })
       .catch((e) => setError(loadFailed('users', e)))
   }
   useEffect(load, [])

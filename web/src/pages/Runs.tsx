@@ -5,6 +5,7 @@ import Pagination from '../components/Pagination'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import RunFilters from '../components/RunFilters'
 import { loadFailed } from '../lib/errors'
+import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
 
 export default function Runs() {
@@ -16,7 +17,7 @@ export default function Runs() {
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [status, setStatus] = useState('')
   const [pipelineId, setPipelineId] = useState('')
-  const [error, setError] = useState<string | null>(null)
+  const [error, setErrorFor] = useErrorSlots()
   const [refresh, setRefresh] = useState(0)
   const beginRequest = useLatestRequest()
 
@@ -33,17 +34,17 @@ export default function Runs() {
         if (!isCurrent()) return
         setRuns(p.items)
         setTotal(p.total)
-        setError(null)
+        setErrorFor('runs', null)
       })
       .catch((e) => {
-        if (isCurrent()) setError(loadFailed('runs', e))
+        if (isCurrent()) setErrorFor('runs', loadFailed('runs', e))
       })
-  }, [page, pageSize, status, pipelineId, refresh, beginRequest])
+  }, [page, pageSize, status, pipelineId, refresh, beginRequest, setErrorFor])
 
   useEffect(() => {
-    api.listPipelines().then(setPipelines).catch((e) => setError(loadFailed('pipelines', e)))
-    api.catalogOptions().then(setOptions).catch((e) => setError(loadFailed('filter options', e)))
-  }, [])
+    api.listPipelines().then(setPipelines).catch((e) => setErrorFor('pipelines', loadFailed('pipelines', e)))
+    api.catalogOptions().then(setOptions).catch((e) => setErrorFor('options', loadFailed('filter options', e)))
+  }, [setErrorFor])
 
   const names = useMemo(
     () => Object.fromEntries(pipelines.map((p) => [p.id, p.name])),

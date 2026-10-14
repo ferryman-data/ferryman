@@ -41,6 +41,20 @@ function stub(total = 1, items = [run()]) {
   return listRuns
 }
 
+it('keeps a pipelines load failure when the runs request succeeds afterwards', async () => {
+  // Both requests wrote the one error slot, and a successful runs fetch cleared it.
+  let resolveRuns: (v: { items: Run[]; total: number }) => void = () => {}
+  vi.spyOn(api, 'listRuns').mockImplementation(
+    () => new Promise((r) => (resolveRuns = r)),
+  )
+  vi.spyOn(api, 'listPipelines').mockRejectedValue(new Error('boom'))
+  vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
+  const { container } = render(<Runs />, { wrapper: MemoryRouter })
+  await waitFor(() => expect(container.querySelector('p.error')?.textContent).toMatch(/pipelines/))
+  await act(async () => resolveRuns({ items: [run()], total: 1 }))
+  expect(container.querySelector('p.error')?.textContent).toMatch(/pipelines/)
+})
+
 describe('Runs page', () => {
   it('requests the first page with the default size', async () => {
     const listRuns = stub()
