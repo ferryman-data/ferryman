@@ -133,8 +133,10 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
       const ok = options.delete_strategies.find((d) => !deleteReason(d.value))
       if (ok) setDeleteStrategy(ok.value)
     }
+    // destConnector is a dependency because it only exists once the connector catalog has
+    // loaded, which can be after the options.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readStrategy, writeMode, options])
+  }, [readStrategy, writeMode, options, destConnector])
 
   const togglePk = (col: string) =>
     setPrimaryKey((pk) => (pk.includes(col) ? pk.filter((c) => c !== col) : [...pk, col]))

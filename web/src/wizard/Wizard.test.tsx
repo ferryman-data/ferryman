@@ -493,3 +493,51 @@ describe('Wizard survives leaving the page', () => {
     }))
   })
 })
+
+
+describe('Wizard when the connector catalog arrives after everything else', () => {
+  // The auto-correct effects read the source and destination connectors, which only exist
+  // once the catalog has loaded, but did not depend on them: a choice restored from the
+  // draft stayed on a mode the destination rejects, hidden from the cards, with Next blocked
+  // and no card to pick.
+  function deferCatalog(list: ConnectorCatalogEntry[]) {
+    let resolve: (v: ConnectorCatalogEntry[]) => void = () => {}
+    vi.spyOn(api, 'catalogConnectors').mockImplementation(() => new Promise((r) => (resolve = r)))
+    return () => resolve(list)
+  }
+  const draft = () => JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '{}')
+
+  it('moves a restored write mode the destination does not support', async () => {
+    const release = deferCatalog(
+      connectors.map((c) =>
+        c.role === 'destination' ? { ...c, supported_write_modes: ['APPEND', 'MERGE'] } : c,
+      ),
+    )
+    sessionStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        sourceConnId: 's1', stream: 'orders', destConnId: 'd1', readStrategy: 'FULL_LOAD',
+        writeMode: 'REPLACE', primaryKey: ['id'],
+      }),
+    )
+    renderWizard('/pipelines/new?step=2')
+    await screen.findByText('Behavior')
+    await act(async () => release())
+    await waitFor(() => expect(draft().writeMode).not.toBe('REPLACE'))
+  })
+
+  it('moves a restored read strategy the source does not support', async () => {
+    const release = deferCatalog(connectors)
+    sessionStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        sourceConnId: 's2', stream: 'orders', destConnId: 'd1', readStrategy: 'CDC',
+        writeMode: 'MERGE', primaryKey: ['id'],
+      }),
+    )
+    renderWizard('/pipelines/new?step=2')
+    await screen.findByText('Behavior')
+    await act(async () => release())
+    await waitFor(() => expect(draft().readStrategy).toBe('FULL_LOAD'))
+  })
+})

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import PipelineEditForm from './PipelineEditForm'
 import { api, type CatalogOptions, type Pipeline } from '../api/client'
@@ -128,6 +128,33 @@ describe('PipelineEditForm', () => {
     renderForm(pipeline())
     await waitFor(() => expect(screen.getByText(/source schema/i)).toBeTruthy())
     expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('moves a write mode the destination rejects once the connector catalog arrives', async () => {
+    // The correction depended on the destination connector but not on the catalog that
+    // supplies it, so when the catalog came last the form stayed on a hidden mode and Save
+    // stayed disabled with nothing visible to explain it.
+    stubCatalog()
+    let release: (v: never) => void = () => {}
+    vi.spyOn(api, 'catalogConnectors').mockImplementation(() => new Promise((r) => (release = r as never)))
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+    const onSaved = vi.fn()
+    renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null, write_mode: 'REPLACE' }), onSaved)
+    await waitFor(() => expect(screen.getByText('Save changes')).toBeTruthy())
+
+    await act(async () =>
+      release([
+        { name: 'postgres', role: 'source', config_schema: {}, supported_strategies: ['FULL_LOAD'] },
+        {
+          name: 'postgres', role: 'destination', config_schema: {},
+          supported_write_modes: ['MERGE'], supported_delete_strategies: ['IGNORE'],
+        },
+      ] as never),
+    )
+    await waitFor(() => expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(update).toHaveBeenCalledWith('p1', expect.objectContaining({ write_mode: 'MERGE' }))
   })
 
   it('warns only once the primary key actually changes', async () => {

@@ -145,8 +145,20 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       const ok = options.delete_strategies.find((d) => !deleteReason(d.value))
       if (ok) setDeleteStrategy(ok.value)
     }
+    // destConnector, not just destConnId: the connector only exists once the catalog has
+    // loaded, which can be after the options, and the correction must run again then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readStrategy, destConnId, writeMode, options])
+  }, [readStrategy, destConnId, destConnector, writeMode, options])
+
+  // selectSource moves the read strategy when the catalog is already loaded; a draft restored
+  // before it arrives has no such moment, and would stay on a strategy the source rejects.
+  useEffect(() => {
+    if (supportedRead.length > 0 && !supportedRead.includes(readStrategy)) {
+      // Deliberate, like the effect above: it depends on data that arrives asynchronously.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setReadStrategy(supportedRead[0])
+    }
+  }, [supportedRead, readStrategy])
 
   const next = () => {
     if (step === 1) {
