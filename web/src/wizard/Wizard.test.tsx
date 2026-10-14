@@ -493,3 +493,92 @@ describe('Wizard survives leaving the page', () => {
     }))
   })
 })
+
+
+describe('Wizard when the connector catalog arrives after everything else', () => {
+  // The auto-correct effects read the source and destination connectors, which only exist
+  // once the catalog has loaded, but did not depend on them: a choice restored from the
+  // draft stayed on a mode the destination rejects, hidden from the cards, with Next blocked
+  // and no card to pick.
+  function deferCatalog(list: ConnectorCatalogEntry[]) {
+    let resolve: (v: ConnectorCatalogEntry[]) => void = () => {}
+    vi.spyOn(api, 'catalogConnectors').mockImplementation(() => new Promise((r) => (resolve = r)))
+    return () => resolve(list)
+  }
+  const draft = () => JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '{}')
+
+  it('moves a restored write mode the destination does not support', async () => {
+    const release = deferCatalog(
+      connectors.map((c) =>
+        c.role === 'destination' ? { ...c, supported_write_modes: ['APPEND', 'MERGE'] } : c,
+      ),
+    )
+    sessionStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        sourceConnId: 's1', stream: 'orders', destConnId: 'd1', readStrategy: 'FULL_LOAD',
+        writeMode: 'REPLACE', primaryKey: ['id'],
+      }),
+    )
+    renderWizard('/pipelines/new?step=2')
+    await screen.findByText('Behavior')
+    await act(async () => release())
+    await waitFor(() => expect(draft().writeMode).not.toBe('REPLACE'))
+  })
+
+  it('moves a restored read strategy the source does not support', async () => {
+    const release = deferCatalog(connectors)
+    sessionStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        sourceConnId: 's2', stream: 'orders', destConnId: 'd1', readStrategy: 'CDC',
+        writeMode: 'MERGE', primaryKey: ['id'],
+      }),
+    )
+    renderWizard('/pipelines/new?step=2')
+    await screen.findByText('Behavior')
+    await act(async () => release())
+    await waitFor(() => expect(draft().readStrategy).toBe('FULL_LOAD'))
+  })
+})
+
+
+describe('Wizard URL and pre-flight edge cases', () => {
+  const fullDraft = {
+    sourceConnId: 's1', stream: 'orders', destConnId: 'd1', readStrategy: 'FULL_LOAD',
+    writeMode: 'MERGE', deleteStrategy: 'IGNORE', primaryKey: ['id'],
+  }
+
+  it('treats a non-integer ?step= as the first step, not a step that does not exist', async () => {
+    // ?step=2.5 gave a fractional index that the clamp left alone: no step matched, so the
+    // page was an empty card with Next and Create buttons.
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(fullDraft))
+    renderWizard('/pipelines/new?step=2.5')
+    await screen.findByText('Route')
+    await waitFor(() => expect(location).toBe('/pipelines/new?step=1'))
+  })
+
+  it('shows the newest pre-flight result when an older request answers last', async () => {
+    // The validate request had no latest-wins guard: after Back, a change and Next, a slow
+    // answer for the old configuration could replace the new one, so "Pre-flight passed"
+    // sat over a configuration that had not been checked.
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(fullDraft))
+    const answers: ((v: { valid: boolean; errors: string[] }) => void)[] = []
+    vi.spyOn(api, 'validatePipeline').mockImplementation(
+      () => new Promise((resolve) => answers.push(resolve)),
+    )
+    renderWizard('/pipelines/new?step=3')
+    await waitFor(() => expect(answers.length).toBe(1))
+    fireEvent.click(screen.getByText('Back'))
+    await screen.findByText('Behavior')
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    await waitFor(() => expect(answers.length).toBe(2))
+
+    await act(async () => answers[1]({ valid: false, errors: ['key is not unique'] }))
+    await act(async () => answers[0]({ valid: true, errors: [] }))
+
+    expect(screen.getByText(/key is not unique/)).toBeInTheDocument()
+    expect(screen.queryByText(/Pre-flight passed/)).toBeNull()
+  })
+})

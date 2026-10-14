@@ -118,6 +118,20 @@ describe('Pipelines page', () => {
     expect(navigate).toHaveBeenCalledWith('/pipelines/p1')
   })
 
+  it('lets the name link navigate by itself instead of also pushing the row\'s own navigation', async () => {
+    // The click bubbled from the link to the row, which navigated again: two history entries
+    // for one click (Back appeared to do nothing), and a ctrl/cmd-click that should open a
+    // new tab also moved the current one.
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    navigate.mockClear()
+
+    fireEvent.click(screen.getByText('Demo'))
+    fireEvent.click(screen.getByText('Demo'), { ctrlKey: true })
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
   it('does not navigate when an action button is clicked', async () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
     renderPage()

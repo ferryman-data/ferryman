@@ -116,7 +116,10 @@ export default function Connections() {
                 <tr
                   key={c.id}
                   className="clickable"
-                  onClick={() => navigate(`/connections/${c.id}/edit`)}
+                  onClick={(e) => {
+                    // A click on the name link navigates by itself; the row must not push it again.
+                    if (!(e.target as HTMLElement).closest('a')) navigate(`/connections/${c.id}/edit`)
+                  }}
                 >
                   <td className="grow">
                     <Link to={`/connections/${c.id}/edit`} className="link">
