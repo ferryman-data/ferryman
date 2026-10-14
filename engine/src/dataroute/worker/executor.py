@@ -23,7 +23,7 @@ from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.destination_config import DestinationConfig
-from dataroute.enums import ACTIVE_RUN_STATUSES, ReadStrategy, RunStatus, WriteMode
+from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, ReadStrategy, RunStatus, WriteMode
 from dataroute.records import Record
 from dataroute.secrets import EnvSecretResolver, SecretResolver, resolve_config
 from dataroute.worker.heartbeat import ClaimHeartbeat, owns_run
@@ -47,6 +47,10 @@ class _ClaimLost(Exception):
 
 
 class _ShuttingDown(Exception):
+    pass
+
+
+class _PipelineDisabled(Exception):
     pass
 
 
@@ -117,6 +121,10 @@ class RunExecutor:
         try:
             if pipeline is None:
                 raise PipelineConfigError(f"Pipeline {run.pipeline_id} not found for run {run_id}")
+            # DISABLED is a hard stop (a delete relies on it to keep new work out), but a run
+            # queued before the disable is still claimed. Paused only stops the schedule.
+            if pipeline.status == PipelineStatus.DISABLED:
+                raise _PipelineDisabled()
             source_cfg = self._session.get(SourceConfig, pipeline.source_config_id)
             dest_cfg = self._session.get(DestinationConfig, pipeline.destination_config_id)
             if source_cfg is None or dest_cfg is None:
@@ -260,6 +268,11 @@ class RunExecutor:
         except _ShuttingDown:
             self._hand_back(run_id, token)
 
+        except _PipelineDisabled:
+            finished = self._finish(
+                run_id, token, RunStatus.CANCELLED, "The pipeline was disabled before this run started."
+            )
+
         except PipelineConfigError:
             finished = self._finish(run_id, token, RunStatus.CONFIG_ERROR, traceback.format_exc())
 
@@ -273,12 +286,14 @@ class RunExecutor:
                 try:
                     source.close()
                 except Exception:
-                    pass
+                    log.warning("Run %s: could not close the source connection", run_id, exc_info=True)
             if destination is not None:
                 try:
                     destination.close()
                 except Exception:
-                    pass
+                    log.warning(
+                        "Run %s: could not close the destination connection", run_id, exc_info=True
+                    )
             try:
                 self._session.rollback()
                 if pipeline is not None:
@@ -288,7 +303,10 @@ class RunExecutor:
                 if finished:
                     self._delete_claim(run_id, token)
             except Exception:
-                pass
+                log.warning(
+                    "Run %s: could not release the claim; it stays until the stale-claim sweep",
+                    run_id, exc_info=True,
+                )
 
     def _stop_if_shutting_down(self) -> None:
         if self._shutdown is not None and self._shutdown.is_set():

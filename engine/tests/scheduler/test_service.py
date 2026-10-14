@@ -571,3 +571,14 @@ def test_one_failing_claim_does_not_stop_the_sweep_or_the_retry_pass(session, te
     assert session.get(RunClaim, bad.id) is not None, "the failed claim is left for the next tick"
     log.exception.assert_called()
     retries.assert_called_once()
+
+
+def test_a_non_unique_integrity_error_is_not_swallowed(session, tenant):
+    # Every IntegrityError was dropped as if another scheduler had won the slot, so a
+    # foreign-key or NOT NULL failure meant a pipeline that silently never ran.
+    from sqlalchemy.exc import IntegrityError
+
+    orphan = Pipeline(id=uuid.uuid4(), tenant_id=uuid.uuid4(), name="orphan")
+    svc = SchedulerService(session=session)
+    with pytest.raises(IntegrityError):
+        svc._try_insert_run(orphan, scheduled_for=datetime.now(timezone.utc), attempt=1)

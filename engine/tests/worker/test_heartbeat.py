@@ -1,3 +1,4 @@
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -122,3 +123,24 @@ def test_thread_survives_a_failed_beat(file_engine, monkeypatch):
     hb.stop()
     assert len(calls) > 1
     assert _claimed_at(file_engine, run_id) > _STALE
+
+
+def test_stop_returns_even_if_a_beat_never_finishes(file_engine, monkeypatch, mocker):
+    # stop() joined with no timeout, so a beat blocked on a hung control-plane connection
+    # kept the executor in its finally block: no terminal status, no SIGTERM handling.
+    log = mocker.patch("dataroute.worker.heartbeat.log")
+    token = uuid.uuid4()
+    run_id = _claimed_run(file_engine, token)
+    hb = ClaimHeartbeat(file_engine, run_id, token, interval_seconds=0.02)
+    release = threading.Event()
+    monkeypatch.setattr(hb, "beat", lambda: release.wait())
+    monkeypatch.setattr("dataroute.worker.heartbeat._STOP_TIMEOUT_SECONDS", 0.3)
+    threading.Timer(3, release.set).start()  # a regression must fail, not hang the suite
+    hb.start()
+    time.sleep(0.1)
+    started = time.monotonic()
+    hb.stop()
+    elapsed = time.monotonic() - started
+    release.set()
+    assert elapsed < 2
+    log.warning.assert_called()
