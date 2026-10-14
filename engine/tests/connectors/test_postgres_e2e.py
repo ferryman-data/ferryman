@@ -653,6 +653,47 @@ def _ids(config, schema, table="items"):
     return rows
 
 
+@pytest.mark.parametrize("identity", ["DEFAULT", "FULL"])
+@pytest.mark.parametrize("delete_strategy", [DeleteStrategy.HARD_DELETE, DeleteStrategy.IGNORE])
+def test_cdc_key_change_keeps_unchanged_toasted_columns_end_to_end(
+    cdc_pg_config, session, tenant, delete_strategy, identity
+):
+    # A key-changing UPDATE that doesn't touch the large column omits it, and the old key's
+    # DELETE carries only the key. Nothing in the batch sent the value and the new key has no
+    # final row, so the column was written as NULL while the run reported SUCCEEDED.
+    src = psycopg2.connect(**cdc_pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, big text, flag int)")
+        cur.execute(f"ALTER TABLE src.items REPLICA IDENTITY {identity}")
+    run = _pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "cdc-key-toast",
+                    stream="items", delete_strategy=delete_strategy)
+    run()
+    with src.cursor() as cur:
+        cur.execute(
+            "INSERT INTO src.items SELECT 1, string_agg(md5(g::text), ''), 0 "
+            "FROM generate_series(1, 400) g"
+        )
+    run()
+    with src.cursor() as cur:
+        cur.execute("UPDATE src.items SET id = 2, flag = 1 WHERE id = 1")
+    run()
+
+    def rows(schema):
+        check = psycopg2.connect(**cdc_pg_config)
+        with check.cursor() as cur:
+            cur.execute(f"SELECT id, md5(big), length(big), flag FROM {schema}.items ORDER BY id")
+            out = cur.fetchall()
+        check.close()
+        return out
+
+    new_key = [r for r in rows("dst") if r[0] == 2]
+    assert new_key == [r for r in rows("src") if r[0] == 2]
+    assert new_key[0][2] == 12800
+    src.close()
+
+
 def test_cdc_primary_key_change_moves_the_row_end_to_end(cdc_pg_config, session, tenant):
     # H-02: the old key's row stayed behind (dst [1, 10] for src [10]), because a key-changing
     # UPDATE's old key arrives only in wal2json's "identity", which was ignored.
