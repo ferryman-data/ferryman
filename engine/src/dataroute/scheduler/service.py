@@ -110,10 +110,19 @@ class SchedulerService:
         ).all()
 
         for claim in stale_claims:
+            # Re-checks staleness in the delete itself: a heartbeat can refresh the claim
+            # after the select above, and the loaded row still says it is stale. The delete
+            # also locks the row, so a heartbeat landing next sees no claim and stops.
+            won = self._session.execute(
+                sa.delete(RunClaim)
+                .where(RunClaim.run_id == claim.run_id, RunClaim.claimed_at < cutoff)
+                .execution_options(synchronize_session=False)
+            )
+            if won.rowcount != 1:
+                continue
             run = self._session.get(PipelineRun, claim.run_id)
             if run and run.status in ACTIVE_RUN_STATUSES:
                 reclaim_run(self._session, run)
-            self._session.delete(claim)
 
         self._session.commit()
 
