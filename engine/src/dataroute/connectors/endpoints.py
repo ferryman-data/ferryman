@@ -16,7 +16,13 @@ def _addresses(host: str, port: int) -> set:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except (socket.gaierror, UnicodeError):
         return set()
-    return {(ipaddress.ip_address(info[4][0].split("%")[0]), int(port)) for info in infos}
+    addresses = set()
+    for info in infos:
+        address = ipaddress.ip_address(info[4][0].split("%")[0])
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        addresses.add((address, int(port)))
+    return addresses
 
 
 def _control_plane(settings: Settings) -> set:
@@ -30,7 +36,14 @@ def check_endpoint(host: str, port: int, *, destination: bool = False) -> bool:
     # the product's job — but not link-local (cloud metadata) and not DataRoute's own
     # database server, whose tables hold every tenant's secrets and users. Matched by
     # resolved address, so another spelling of the host doesn't get through. An unresolvable
-    # host is left for the driver to report.
+    # host is left for the driver to report, but only a single name: libpq reads a comma
+    # list (tried in turn) and a leading-slash Unix-socket directory differently from
+    # getaddrinfo, so those would pass unresolved and still reach the control plane.
+    if "," in host or host.startswith("/"):
+        raise PipelineConfigError(
+            f"{host!r} is not a single host name or address; host lists and socket paths "
+            f"are not allowed"
+        )
     resolved = _addresses(host, port)
     for address, _ in resolved:
         if address.is_link_local:
