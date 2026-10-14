@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import delete as sa_delete
+from sqlalchemy import update as sa_update
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
@@ -463,7 +464,10 @@ def _cleanup_slots(session, fernet, row) -> list[str]:
         return [f"Replication slot for {row.name} could not be dropped: {exc}"]
     finally:
         if src is not None:
-            src.close()
+            try:
+                src.close()
+            except Exception:
+                pass
 
 
 def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_table=False):
@@ -507,15 +511,32 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
         # A run claimed just before the disable can still be starting; deleting its rows
         # under a live worker would let it recreate what was just dropped.
         session.expire_all()
+        # `enable` is allowed from DISABLED, so another request can reopen the door while the
+        # destination is cleaned up; deleting then would race the run it lets in.
+        if row.status != PipelineStatus.DISABLED:
+            raise HTTPException(
+                status_code=409, detail="The pipeline was changed while it was being deleted."
+            )
         _assert_no_active_run(session, row.id)
-    except HTTPException:
+    except Exception:
+        # Any failure, not only an HTTPException: the pipeline was already committed as
+        # DISABLED and nothing was deleted. Conditional, so a status another request set
+        # meanwhile is not overwritten.
         session.rollback()
-        row.status = original_status
+        session.execute(
+            sa_update(Pipeline)
+            .where(Pipeline.id == row.id, Pipeline.status == PipelineStatus.DISABLED)
+            .values(status=original_status)
+            .execution_options(synchronize_session=False)
+        )
         session.commit()
         raise
     finally:
         if dest is not None:
-            dest.close()
+            try:
+                dest.close()
+            except Exception:
+                pass
 
     _delete_rows(session, row)
 
