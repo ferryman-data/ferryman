@@ -109,6 +109,20 @@ def test_connection_string_refuses_a_driver_outside_the_allow_list(driver):
         )
 
 
+@pytest.mark.parametrize("key", ["encrypt", "trust_server_certificate"])
+@pytest.mark.parametrize("value", ["yes;Driver={/tmp/evil.so}", "no;Encrypt=no", "maybe", "", None, True])
+def test_connection_string_refuses_tls_flags_outside_yes_no(key, value):
+    # Like odbc_driver, these are interpolated unquoted and /test connects stored configs
+    # without re-validating them: a value could carry keywords that switch TLS off or
+    # override DRIVER.
+    from dataroute.errors import PipelineConfigError
+
+    with pytest.raises(PipelineConfigError, match=key):
+        _build_connection_string(
+            {"server": "h", "database": "db", "user": "u", "password": "p", key: value}
+        )
+
+
 def test_config_schema_restricts_odbc_driver():
     from dataroute.connectors.validation import validate_connector_config
     from dataroute.errors import PipelineConfigError
