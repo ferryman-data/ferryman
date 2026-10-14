@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -45,13 +45,23 @@ def reclaim_run(session: Session, run: PipelineRun) -> None:
         )
 
 
-def startup_cleanup(session: Session, worker_id: str) -> None:
-    # On pod start: release this worker's stale claims and reclaim the runs it owned.
-    session.execute(sa.delete(RunClaim).where(RunClaim.worker_id == worker_id))
+def startup_cleanup(session: Session, worker_id: str, grace_seconds: float) -> None:
+    # On pod start: release this worker's stale claims and reclaim the runs it owned. Only
+    # claims older than grace_seconds count as stale: worker_id defaults to the hostname, so
+    # a second worker process on the same host shares it, and its live run (claim refreshed
+    # by the heartbeat) must not be taken. The id alone can't tell a dead predecessor from a
+    # live sibling; the heartbeat can. A predecessor that died within the grace period is
+    # left to the stale-claim sweep.
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=grace_seconds)
+    session.execute(
+        sa.delete(RunClaim).where(RunClaim.worker_id == worker_id, RunClaim.claimed_at < cutoff)
+    )
+    fresh_claim = sa.exists().where(RunClaim.run_id == PipelineRun.id, RunClaim.claimed_at >= cutoff)
     stale_runs = session.scalars(
         sa.select(PipelineRun).where(
             PipelineRun.worker_id == worker_id,
             PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
+            ~fresh_claim,
         )
     ).all()
     for run in stale_runs:

@@ -23,7 +23,11 @@ def main() -> None:
 
     with Session() as session:
         log.info("Running startup cleanup for worker_id=%s", settings.worker_id)
-        startup_cleanup(session, worker_id=settings.worker_id)
+        startup_cleanup(
+            session,
+            worker_id=settings.worker_id,
+            grace_seconds=2 * settings.worker_heartbeat_seconds,
+        )
 
         executor = RunExecutor(
             session=session,
