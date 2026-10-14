@@ -48,7 +48,7 @@ def _make_full_pipeline(session, tenant):
     run = PipelineRun(
         id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id,
         status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
-        worker_id="batch-worker-0",
+        worker_id="batch-worker-0", claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()
@@ -84,7 +84,7 @@ def _make_incremental_pipeline(session, tenant, write_mode=WriteMode.MERGE, read
     run = PipelineRun(
         id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id,
         status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
-        worker_id="batch-worker-0",
+        worker_id="batch-worker-0", claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()
@@ -398,6 +398,26 @@ def test_shutdown_during_extraction_hands_the_run_back(session, tenant):
     run = session.get(PipelineRun, run.id)
     assert (run.status, run.attempt, run.claim_token, run.worker_id) == (RunStatus.QUEUED, 1, None, None)
     assert session.get(RunClaim, run.id) is None
+
+
+def test_a_run_whose_token_was_cleared_before_execute_is_left_alone(session, tenant):
+    # Cancel and the stale-claim sweep clear claim_token. `claim_token = NULL` matches a NULL
+    # token, so without a guard the late worker's fenced writes all matched and a CANCELLED
+    # run was resurrected to RUNNING and executed.
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    session.execute(sa.delete(RunClaim).where(RunClaim.run_id == run.id))
+    session.execute(
+        sa.update(PipelineRun).where(PipelineRun.id == run.id)
+        .values(status=RunStatus.CANCELLED, claim_token=None, worker_id=None)
+    )
+    session.commit()
+    registry = MagicMock()
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.expire_all()
+    assert session.get(PipelineRun, run.id).status == RunStatus.CANCELLED
+    registry.get_source.assert_not_called()
 
 
 def test_shutdown_after_losing_the_claim_leaves_the_new_owners_run_alone(session, tenant):
@@ -944,7 +964,7 @@ def test_executor_fails_when_pipeline_missing(session, tenant):
     run = PipelineRun(
         id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=uuid.uuid4(),
         status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
-        worker_id="batch-worker-0",
+        worker_id="batch-worker-0", claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()

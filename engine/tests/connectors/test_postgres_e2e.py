@@ -50,7 +50,7 @@ def test_full_load_merge_end_to_end(pg_config, session, tenant):
     session.flush()
     run = PipelineRun(
         id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
+        status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc),
         worker_id="w0",
     )
     session.add(run)
@@ -112,7 +112,7 @@ def test_incremental_two_run_merge_end_to_end(pg_config, session, tenant):
 
     def _run():
         run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                          status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc), worker_id="w0")
+                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -176,7 +176,7 @@ def test_cdc_end_to_end(cdc_pg_config, session, tenant):
 
     def _run():
         run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                          status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc), worker_id="w0")
+                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -251,7 +251,7 @@ def test_array_types_through_discover_end_to_end(pg_config, session, tenant):
     session.flush()
     run = PipelineRun(
         id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc), worker_id="w0",
+        status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0",
     )
     session.add(run)
     session.commit()
@@ -327,7 +327,7 @@ def test_cdc_bootstrap_backfills_existing_rows_end_to_end(cdc_pg_config, session
 
     def _run():
         run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                          status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc), worker_id="w0")
+                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -390,7 +390,7 @@ def test_cdc_recovers_from_a_lost_slot_end_to_end(cdc_pg_config, session, tenant
 
     def _run():
         run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                          status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc), worker_id="w0")
+                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -456,7 +456,7 @@ def test_cdc_update_keeps_unchanged_toasted_columns_end_to_end(cdc_pg_config, se
 
     def _run():
         run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                          status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc), worker_id="w0")
+                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -514,7 +514,7 @@ def _pipeline(session, tenant, config, read_strategy, name, stream="docs",
 
     def run(expect=RunStatus.SUCCEEDED):
         r = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                        status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc), worker_id="w0")
+                        status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
         session.add(r)
         session.commit()
         session.add(RunClaim(run_id=r.id, worker_id="w0"))
@@ -614,7 +614,7 @@ def test_cdc_numeric_values_keep_their_precision_end_to_end(cdc_pg_config, sessi
 
     def _run():
         run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                          status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc), worker_id="w0")
+                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -955,7 +955,7 @@ def test_incremental_watermark_round_trips_end_to_end(
 
     def _run():
         run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                          status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
+                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc),
                           worker_id="w0")
         session.add(run)
         session.commit()

@@ -93,6 +93,10 @@ class RunExecutor:
         # the run and another worker claimed it, the writes stop matching and this execution
         # stops without touching the new owner's status, checkpoint or claim.
         token = run.claim_token
+        if token is None:
+            # Cancel and the stale-claim sweep clear the token, and `claim_token = NULL`
+            # would match it, so every fenced write below would resurrect the run.
+            return
         pipeline = self._session.get(Pipeline, run.pipeline_id)
         if pipeline is not None:
             # A copy outside the session, so the commits below can't expire it: the run
