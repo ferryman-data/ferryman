@@ -21,7 +21,7 @@ export interface JsonSchemaProp {
   examples?: (string | number)[]
 }
 
-export interface JsonSchema {
+interface JsonSchema {
   type?: string
   properties?: Record<string, JsonSchemaProp>
   required?: string[]
