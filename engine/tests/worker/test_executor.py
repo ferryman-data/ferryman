@@ -180,6 +180,43 @@ def test_a_claim_that_cannot_be_released_is_logged(session, tenant, mocker):
     assert any("claim" in w for w in warnings)
 
 
+def test_a_run_for_a_disabled_pipeline_is_cancelled_without_touching_anything(session, tenant):
+    # DISABLED is a hard stop and delete relies on it ("close the door first"), but the worker
+    # never looked at the pipeline's status: a run queued before the disable still executed
+    # and recreated the staging and final tables.
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    pipeline.status = PipelineStatus.DISABLED
+    session.commit()
+    registry = MagicMock()
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.CANCELLED
+    assert "disabled" in run.error_message.lower()
+    assert run.completed_at is not None
+    registry.get_source.assert_not_called()
+    registry.get_destination.assert_not_called()
+    assert session.get(RunClaim, run.id) is None
+
+
+def test_a_run_for_a_paused_pipeline_still_executes(session, tenant):
+    # Paused stops the schedule only; a manual run is allowed (api/runs.py:trigger_run).
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    pipeline.status = PipelineStatus.PAUSED
+    session.commit()
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = _make_fake_dst(
+        WriteResult(records_written=1, records_skipped=0, bytes_written=0)
+    )
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED
+
+
 def test_executor_succeeds(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
 
