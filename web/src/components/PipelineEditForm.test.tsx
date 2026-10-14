@@ -90,6 +90,46 @@ describe('PipelineEditForm', () => {
     expect(screen.queryByText('REPLACE')).toBeNull()
   })
 
+  it('deselects a saved primary key the table no longer has and blocks Save until a new one is picked', async () => {
+    // The form only checked that a key was non-empty, so a key naming a dropped or renamed
+    // column saved fine and every later run ended CONFIG_ERROR.
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({
+      columns: { order_id: 'integer', updated_at: 'timestamp without time zone' },
+    } as never)
+    const { container } = renderForm(pipeline())
+    await waitFor(() => expect(screen.getByText(/no longer exist/i)).toBeTruthy())
+    expect(screen.getByText(/no longer exist/i).textContent).toContain('id')
+    const boxes = [...container.querySelectorAll<HTMLInputElement>('table input[type=checkbox]')]
+    expect(boxes.some((b) => b.checked)).toBe(false)
+    expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true)
+
+    const row = [...container.querySelectorAll('table tbody tr')].find((r) =>
+      r.textContent?.includes('order_id'),
+    ) as HTMLElement
+    fireEvent.click(row.querySelector('input[type=checkbox]')!)
+    expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('clears a saved cursor column the table no longer has and blocks Save', async () => {
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({
+      columns: { id: 'integer', modified_at: 'timestamp without time zone' },
+    } as never)
+    renderForm(pipeline())
+    await waitFor(() => expect(screen.getByText(/cursor column .*no longer exists/i)).toBeTruthy())
+    expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('still lets unrelated edits save when the source schema cannot be read', async () => {
+    // Blocking on an unloaded schema would stop renaming a pipeline whose source is down.
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockRejectedValue(new Error('unreachable'))
+    renderForm(pipeline())
+    await waitFor(() => expect(screen.getByText(/source schema/i)).toBeTruthy())
+    expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(false)
+  })
+
   it('warns only once the primary key actually changes', async () => {
     stubCatalog()
     const { container } = renderForm(pipeline())

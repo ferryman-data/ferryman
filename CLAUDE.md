@@ -268,7 +268,7 @@ handlers**, not an effect: `selectSource` clears the primary key and cursor and 
 strategy to one the new source supports; `selectStream` clears the primary key and cursor; the
 Behavior step's Next also requires a supported read strategy and PK/cursor columns that exist in
 the current table (after Back + another source, the old CDC choice and PK used to stay selected
-invisibly and be submitted — review H-12). Auth = **app login + tenant isolation** plus
+invisibly and be submitted — review H-12). `PipelineEditForm` has the same hazard for the *saved* key and cursor: once the schema loads it deselects a key column, or clears a cursor, that the table no longer has and shows a notice, which blocks Save until a valid one is picked (they were invisible in the column list, so couldn't be unticked); if the schema can't be read it blocks nothing, so a down source doesn't stop a rename. Auth = **app login + tenant isolation** plus
 **fixed roles** (`UserRole.ADMIN` / `MEMBER`, migration `0006`): `deps.require_admin`
 gates the tenant-scoped `/users` CRUD and the SPA's `/admin/users` page, and the sidebar's
 Admin entry renders only for admins (`navItemsFor`) — that gate is cosmetic, the API is

@@ -27,6 +27,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [connectors, setConnectors] = useState<ConnectorCatalogEntry[]>([])
   const [connections, setConnections] = useState<Connection[]>([])
   const [columns, setColumns] = useState<Record<string, string>>({})
+  const [schemaNotices, setSchemaNotices] = useState<string[]>([])
 
   const [name, setName] = useState(pipeline.name)
   const [description, setDescription] = useState(pipeline.description ?? '')
@@ -65,8 +66,31 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   useEffect(() => {
     void api
       .streamSchema(pipeline.source_connection_id, pipeline.stream)
-      .then((s) => setColumns(s.columns))
+      .then((s) => {
+        setColumns(s.columns)
+        // A saved key or cursor naming a column the table no longer has can't be seen in the
+        // column list, so it couldn't be unticked and saved fine; every later run then ended
+        // CONFIG_ERROR. Drop it and say so, which also blocks Save until a valid one is picked.
+        const notices: string[] = []
+        const goneKey = pipeline.primary_key_columns.filter((c) => !(c in s.columns))
+        if (goneKey.length > 0) {
+          setPrimaryKey((pk) => pk.filter((c) => c in s.columns))
+          notices.push(
+            `Primary key column ${goneKey.join(', ')} no longer exists in ${pipeline.stream} and was deselected. Pick the new key.`,
+          )
+        }
+        const savedCursor = (pipeline.read_config as { cursor_column?: string } | null)?.cursor_column
+        if (pipeline.read_strategy === 'INCREMENTAL' && savedCursor && !(savedCursor in s.columns)) {
+          setCursorColumn((c) => (c in s.columns ? c : ''))
+          notices.push(
+            `Cursor column ${savedCursor} no longer exists in ${pipeline.stream} and was cleared. Pick another.`,
+          )
+        }
+        setSchemaNotices(notices)
+      })
       .catch((e) => setError(loadFailed('the source schema', e)))
+    // The saved key and cursor are compared once, as loaded; later edits are the user's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pipeline.source_connection_id, pipeline.stream])
 
   const sourceConn = connections.find((c) => c.id === pipeline.source_connection_id)
@@ -191,6 +215,11 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             onTogglePk={togglePk}
             cdcPrerequisites={sourceConnector?.cdc_prerequisites}
           />
+          {schemaNotices.map((n) => (
+            <p key={n} className="error small" role="status">
+              {n}
+            </p>
+          ))}
           {pkChanged && (
             <p className="error small">
               Changing the primary key makes the next run create a unique index on the new key.
