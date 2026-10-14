@@ -71,6 +71,27 @@ def test_an_unresolvable_host_is_left_to_the_driver():
     check_endpoint("no-such-host.invalid", 5432)
 
 
+@pytest.mark.parametrize("host", ["decoy.invalid,127.0.0.1", "127.0.0.1,decoy.invalid", "a, b"])
+def test_a_multi_host_list_is_refused(host):
+    # libpq accepts `host=a,b` and tries each in turn; getaddrinfo can't resolve the whole
+    # string, so the guard saw no addresses and let a list ending in the control plane through.
+    with pytest.raises(PipelineConfigError, match="single host"):
+        check_endpoint(host, 5999)
+
+
+@pytest.mark.parametrize("host", ["/var/run/postgresql", "/tmp"])
+def test_a_unix_socket_directory_is_refused(host):
+    with pytest.raises(PipelineConfigError, match="single host"):
+        check_endpoint(host, 5432)
+
+
+def test_an_ipv4_mapped_address_is_checked_as_its_ipv4_address():
+    with pytest.raises(PipelineConfigError, match="link-local"):
+        check_endpoint("::ffff:169.254.169.254", 5432)
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint("::ffff:127.0.0.1", 5999)
+
+
 def _capture(monkeypatch, module):
     seen = {}
 
