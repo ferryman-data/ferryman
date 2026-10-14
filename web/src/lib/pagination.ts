@@ -12,6 +12,9 @@ export function pageRange(
   total: number,
 ): { from: number; to: number } {
   if (total <= 0) return { from: 0, to: 0 }
-  const from = (page - 1) * pageSize + 1
-  return { from, to: Math.min(page * pageSize, total) }
+  // A page past the end (a filter shrank the result under it) reads as the last page, not
+  // "21–15 of 15".
+  const current = Math.min(Math.max(page, 1), pageCount(total, pageSize))
+  const from = (current - 1) * pageSize + 1
+  return { from, to: Math.min(current * pageSize, total) }
 }

@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { PAGE_SIZES, pageCount, pageRange } from '../lib/pagination'
 import Select from './Select'
 
@@ -14,6 +15,12 @@ export default function Pagination({ page, pageSize, total, onPage, onPageSize }
   const { from, to } = pageRange(page, pageSize, total)
   const atStart = page <= 1
   const atEnd = page >= pages
+
+  // A filter or a cancel can shrink the result under a deep page, which left an empty table
+  // under a page that no longer exists; move to the last one that does.
+  useEffect(() => {
+    if (total > 0 && page > pages) onPage(pages)
+  }, [total, page, pages, onPage])
 
   return (
     <div className="pager">

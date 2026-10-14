@@ -111,6 +111,15 @@ describe('PipelineEditForm', () => {
     expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(false)
   })
 
+  it('does not take an inherited property name for a column of the table', async () => {
+    // `in` also matches inherited names, so a saved key named `constructor` was kept as if
+    // the table had that column.
+    stubCatalog()
+    renderForm(pipeline({ primary_key_columns: ['constructor'] }))
+    await waitFor(() => expect(screen.getByText(/no longer exist/i)).toBeTruthy())
+    expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('clears a saved cursor column the table no longer has and blocks Save', async () => {
     stubCatalog()
     vi.spyOn(api, 'streamSchema').mockResolvedValue({

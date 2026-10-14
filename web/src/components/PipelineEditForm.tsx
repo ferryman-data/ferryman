@@ -72,16 +72,16 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         // column list, so it couldn't be unticked and saved fine; every later run then ended
         // CONFIG_ERROR. Drop it and say so, which also blocks Save until a valid one is picked.
         const notices: string[] = []
-        const goneKey = pipeline.primary_key_columns.filter((c) => !(c in s.columns))
+        const goneKey = pipeline.primary_key_columns.filter((c) => !Object.hasOwn(s.columns, c))
         if (goneKey.length > 0) {
-          setPrimaryKey((pk) => pk.filter((c) => c in s.columns))
+          setPrimaryKey((pk) => pk.filter((c) => Object.hasOwn(s.columns, c)))
           notices.push(
             `Primary key column ${goneKey.join(', ')} no longer exists in ${pipeline.stream} and was deselected. Pick the new key.`,
           )
         }
         const savedCursor = (pipeline.read_config as { cursor_column?: string } | null)?.cursor_column
-        if (pipeline.read_strategy === 'INCREMENTAL' && savedCursor && !(savedCursor in s.columns)) {
-          setCursorColumn((c) => (c in s.columns ? c : ''))
+        if (pipeline.read_strategy === 'INCREMENTAL' && savedCursor && !Object.hasOwn(s.columns, savedCursor)) {
+          setCursorColumn((c) => (Object.hasOwn(s.columns, c) ? c : ''))
           notices.push(
             `Cursor column ${savedCursor} no longer exists in ${pipeline.stream} and was cleared. Pick another.`,
           )

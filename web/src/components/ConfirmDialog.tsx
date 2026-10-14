@@ -34,27 +34,44 @@ export default function ConfirmDialog({
   // effect below on each parent render, and its cleanup threw focus back to the opener
   // behind the modal; read it through a ref so the trap is set up once.
   const onCancelRef = useRef(onCancel)
+  // Nothing may dismiss the dialog while its request is in flight: a failure would be set on a
+  // dialog that is already gone. Read through a ref for the same reason as onCancel.
+  const busyRef = useRef(busy)
+  const dismiss = () => {
+    if (!busyRef.current) onCancelRef.current()
+  }
   useEffect(() => {
     onCancelRef.current = onCancel
+    busyRef.current = busy
   })
+  // Where the pointer went down: a drag that starts in the dialog and ends on the backdrop
+  // clicks the backdrop, and must not close the dialog and discard what was typed.
+  const pressedInside = useRef(false)
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null
     dialogRef.current?.focus()
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancelRef.current()
+      if (e.key === 'Escape') {
+        if (!busyRef.current) onCancelRef.current()
+        return
+      }
       if (e.key !== 'Tab') return
       // The dialog is modal, so Tab must not reach the page behind it.
       const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input, [tabindex]:not([tabindex="-1"])',
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), ' +
+          'textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
       )
       if (!focusable || focusable.length === 0) return
       const first = focusable[0]
       const last = focusable[focusable.length - 1]
+      // Focus starts on the dialog container, which is neither first nor last, so it counts
+      // as "before the first": Shift+Tab from it must wrap to the end, not leave the modal.
+      const atStart = document.activeElement === first || document.activeElement === dialogRef.current
       if (!e.shiftKey && document.activeElement === last) {
         e.preventDefault()
         first.focus()
-      } else if (e.shiftKey && document.activeElement === first) {
+      } else if (e.shiftKey && atStart) {
         e.preventDefault()
         last.focus()
       }
@@ -69,7 +86,20 @@ export default function ConfirmDialog({
   const satisfied = requireTyped === undefined || typed === requireTyped
 
   return (
-    <div className="modal-backdrop" data-testid="modal-backdrop" onClick={onCancel}>
+    <div
+      className="modal-backdrop"
+      data-testid="modal-backdrop"
+      onMouseDown={(e) => {
+        pressedInside.current = e.target !== e.currentTarget
+      }}
+      onClick={() => {
+        if (pressedInside.current) {
+          pressedInside.current = false
+          return
+        }
+        dismiss()
+      }}
+    >
       <div
         className="modal"
         role="dialog"
@@ -92,7 +122,7 @@ export default function ConfirmDialog({
         )}
         {error && <p className="error modal-error">{error}</p>}
         <div className="modal-actions">
-          <button type="button" className="btn-ghost" onClick={onCancel}>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={onCancel}>
             Cancel
           </button>
           <button

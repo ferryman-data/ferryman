@@ -91,6 +91,24 @@ describe('RunsTable', () => {
     expect(screen.getAllByText('—').length).toBeGreaterThan(0)
   })
 
+  it('shows a real zero for what a succeeded run extracted and wrote', () => {
+    // `|| '—'` made an empty-but-successful run look the same as one that never got there.
+    // A failed run's zero stays a dash: its counts default to 0 whether or not it reached
+    // the phase, so there a zero says nothing.
+    const cells = (status: string) => {
+      const { container, unmount } = render(
+        <RunsTable
+          runs={[run({ status, records_extracted: 0, records_written: 0, records_skipped: 0 } as Partial<Run>)]}
+        />,
+      )
+      const texts = [...container.querySelectorAll('td.num')].map((c) => c.textContent)
+      unmount()
+      return texts
+    }
+    expect(cells('SUCCEEDED')).toEqual(['0', '0', '—'])
+    expect(cells('FAILED')).toEqual(['—', '—', '—'])
+  })
+
   it('expands a row to reveal detail, and collapses it again', () => {
     render(<RunsTable runs={[run()]} />)
     expect(screen.queryByText(/worker w1/)).toBeNull()
