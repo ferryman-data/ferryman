@@ -81,7 +81,14 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // The step lives in the URL (?step=2) so a reload, Back/Forward and a trip out to add a
   // connection return to it. A URL can name a step the draft hasn't reached — a stale link,
   // or a draft another tab cleared — so it is capped at the first incomplete step.
-  const requested = Math.min(Math.max((Number(params.get('step')) || 1) - 1, 0), STEPS.length - 1)
+  // Only an integer names a step: 2.5 gave a fractional index that matched no step, and the
+  // page was an empty card.
+  const rawStep = params.get('step')
+  const requestedStep = Number(rawStep)
+  const requested = Math.min(
+    Math.max((Number.isInteger(requestedStep) ? requestedStep : 1) - 1, 0),
+    STEPS.length - 1,
+  )
   const reachable =
     !sourceConnId || !stream || !destConnId
       ? 0
@@ -91,8 +98,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const step = Math.min(requested, reachable)
   const goTo = (n: number, replace = false) => setParams({ step: String(n + 1) }, { replace })
   useEffect(() => {
-    if (requested !== step) setParams({ step: String(step + 1) }, { replace: true })
-  }, [requested, step, setParams])
+    if (rawStep !== null && rawStep !== String(step + 1)) {
+      setParams({ step: String(step + 1) }, { replace: true })
+    }
+  }, [rawStep, step, setParams])
 
   const shownStep = useRef(step)
   // A step change replaces the form under the focused button; moving focus to the new
@@ -107,6 +116,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [error, setError] = useState<string | null>(null)
   const beginStreamsRequest = useLatestRequest()
   const beginSchemaRequest = useLatestRequest()
+  const beginValidationRequest = useLatestRequest()
 
   const [connectionsLoaded, setConnectionsLoaded] = useState(false)
 
@@ -173,6 +183,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
 
   useEffect(() => {
     if (step !== 2) return
+    // Latest wins: after Back, a change and Next, a slower answer for the old configuration
+    // must not replace the new one's.
+    const isCurrent = beginValidationRequest()
     api
       .validatePipeline({
         source_connection_id: sourceConnId,
@@ -184,10 +197,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         stream,
         read_config: readStrategy === 'INCREMENTAL' ? { cursor_column: cursorColumn } : null,
       })
-      .then(setValidation)
-      .catch(() =>
-        setValidationWarning('Pre-flight validation could not run — the server will validate on create.'),
-      )
+      .then((v) => {
+        if (isCurrent()) setValidation(v)
+      })
+      .catch(() => {
+        if (isCurrent())
+          setValidationWarning('Pre-flight validation could not run — the server will validate on create.')
+      })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step])
 

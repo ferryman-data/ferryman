@@ -541,3 +541,44 @@ describe('Wizard when the connector catalog arrives after everything else', () =
     await waitFor(() => expect(draft().readStrategy).toBe('FULL_LOAD'))
   })
 })
+
+
+describe('Wizard URL and pre-flight edge cases', () => {
+  const fullDraft = {
+    sourceConnId: 's1', stream: 'orders', destConnId: 'd1', readStrategy: 'FULL_LOAD',
+    writeMode: 'MERGE', deleteStrategy: 'IGNORE', primaryKey: ['id'],
+  }
+
+  it('treats a non-integer ?step= as the first step, not a step that does not exist', async () => {
+    // ?step=2.5 gave a fractional index that the clamp left alone: no step matched, so the
+    // page was an empty card with Next and Create buttons.
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(fullDraft))
+    renderWizard('/pipelines/new?step=2.5')
+    await screen.findByText('Route')
+    await waitFor(() => expect(location).toBe('/pipelines/new?step=1'))
+  })
+
+  it('shows the newest pre-flight result when an older request answers last', async () => {
+    // The validate request had no latest-wins guard: after Back, a change and Next, a slow
+    // answer for the old configuration could replace the new one, so "Pre-flight passed"
+    // sat over a configuration that had not been checked.
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(fullDraft))
+    const answers: ((v: { valid: boolean; errors: string[] }) => void)[] = []
+    vi.spyOn(api, 'validatePipeline').mockImplementation(
+      () => new Promise((resolve) => answers.push(resolve)),
+    )
+    renderWizard('/pipelines/new?step=3')
+    await waitFor(() => expect(answers.length).toBe(1))
+    fireEvent.click(screen.getByText('Back'))
+    await screen.findByText('Behavior')
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    await waitFor(() => expect(answers.length).toBe(2))
+
+    await act(async () => answers[1]({ valid: false, errors: ['key is not unique'] }))
+    await act(async () => answers[0]({ valid: true, errors: [] }))
+
+    expect(screen.getByText(/key is not unique/)).toBeInTheDocument()
+    expect(screen.queryByText(/Pre-flight passed/)).toBeNull()
+  })
+})
