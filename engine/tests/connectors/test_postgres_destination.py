@@ -1007,6 +1007,55 @@ def test_second_run_cannot_touch_staging_held_by_a_live_run(pg_config):
     second.close()
 
 
+class _ServerStillTearingDown:
+    # A connection whose close() has no effect yet: what the server sees right after a client
+    # closes, since a session-level advisory lock is released only when the backend exits,
+    # asynchronously. Everything else is the real connection.
+    def __init__(self, real):
+        self._real = real
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+    def close(self):
+        pass
+
+
+def test_close_releases_the_staging_lock_without_waiting_for_the_server(pg_config):
+    # close() relied on the server ending the session to drop the staging lock, so a run that
+    # started right after one closed could still find it held (a flaky CI failure of
+    # test_second_run_cannot_touch_staging_held_by_a_live_run, and a tiny window in the
+    # worker between a hand-back and the next claim).
+    first = PostgresDestination()
+    first.connect(pg_config)
+    first.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    real = first._conn
+    first._conn = _ServerStillTearingDown(real)
+
+    first.close()
+
+    second = PostgresDestination()
+    second.connect(pg_config)
+    try:
+        second.prepare_staging_table(STAGING, "users", SCHEMA, PK)  # must not raise
+    finally:
+        second.close()
+        real.close()
+
+
+def test_close_on_a_broken_connection_does_not_raise(pg_config, mocker):
+    # close() runs in the executor's finally block, so the unlock must be best effort.
+    log = mocker.patch("dataroute.connectors.destinations.postgres.log")
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    dest._conn.close()
+
+    dest.close()
+
+    assert dest._conn is None
+    log.warning.assert_called_once()
+
+
 def test_a_run_can_prepare_its_own_staging_again(pg_config):
     dest = PostgresDestination()
     dest.connect(pg_config)

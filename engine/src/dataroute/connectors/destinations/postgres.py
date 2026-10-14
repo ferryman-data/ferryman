@@ -1,6 +1,7 @@
 import hashlib
 import itertools
 import json
+import logging
 import re
 import uuid
 from datetime import date, datetime, time
@@ -15,6 +16,8 @@ from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoi
 from dataroute.enums import DeleteStrategy, WriteMode
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
+
+log = logging.getLogger(__name__)
 
 _STAGING_META = ("_dr_extracted_at",)
 _STAGING_PREFIX = "_dr_staging_"
@@ -993,5 +996,17 @@ class PostgresDestination(BaseDestination):
 
     def close(self) -> None:
         if self._conn is not None:
-            self._conn.close()
-            self._conn = None
+            # The staging lock is session-level, and closing the connection releases it only
+            # when the server backend exits, which is asynchronous: a run starting right after
+            # could still find it held. Released explicitly, best effort (a broken or already
+            # closed connection loses its locks with the session anyway).
+            try:
+                self._conn.rollback()
+                with self._conn.cursor() as cur:
+                    cur.execute("SELECT pg_advisory_unlock_all()")
+                self._conn.commit()
+            except Exception:
+                log.warning("Could not release the advisory locks before closing", exc_info=True)
+            finally:
+                self._conn.close()
+                self._conn = None
