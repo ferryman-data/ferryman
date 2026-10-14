@@ -48,15 +48,18 @@ def _wal2json_name(name: str) -> str:
 
 
 def _keep_unrepresentable(base):
-    # datetime/date can't hold infinity or a BC year: psycopg2 maps infinity to
-    # 9999-12-31 and raises on BC. Leave those as the server's text, which COPY writes
-    # verbatim and Postgres parses back exactly.
+    # datetime/date can't hold infinity, a BC year or a year past 9999: psycopg2 maps
+    # infinity to 9999-12-31 and raises ValueError on the other two. Leave those as the
+    # server's text, which COPY writes verbatim and Postgres parses back exactly.
     def cast(value, cur):
         if value is None:
             return None
         if value in ("infinity", "-infinity") or value.endswith(" BC"):
             return ServerText(value)
-        return base(value, cur)
+        try:
+            return base(value, cur)
+        except ValueError:
+            return ServerText(value)
     return cast
 
 

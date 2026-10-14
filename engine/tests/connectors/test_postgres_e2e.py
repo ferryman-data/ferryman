@@ -934,6 +934,34 @@ def test_values_python_cannot_represent_round_trip_end_to_end(pg_config, session
     assert rows["dst"] == rows["src"]
 
 
+def test_dates_beyond_year_9999_round_trip_end_to_end(pg_config, session, tenant):
+    # Postgres allows years up to 5874897 AD but datetime stops at 9999: psycopg2 raised
+    # ValueError (year out of range) mid-fetch, so the table failed on every run.
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute(
+            "CREATE TABLE src.far (id int PRIMARY KEY, d date, ts timestamp, tz timestamptz, ds date[])"
+        )
+        cur.execute(
+            "INSERT INTO src.far VALUES "
+            "(1, '12000-01-01', '12000-06-07 08:09:10.123456', '12000-06-07 08:09:10+00', "
+            "ARRAY['12000-01-01'::date, '2026-01-01']), "
+            "(2, '2026-01-02', '2026-01-02 03:04:05', '2026-01-02 03:04:05+00', NULL)"
+        )
+    src.close()
+    _pipeline(session, tenant, pg_config, ReadStrategy.FULL_LOAD, "far-dates", stream="far")()
+    check = psycopg2.connect(**pg_config)
+    with check.cursor() as cur:
+        rows = {}
+        for schema in ("src", "dst"):
+            cur.execute(f"SELECT id, d::text, ts::text, tz::text, ds::text FROM {schema}.far ORDER BY id")
+            rows[schema] = cur.fetchall()
+    check.close()
+    assert rows["dst"] == rows["src"]
+
+
 def test_an_infinite_cursor_value_never_becomes_the_watermark(pg_config, session, tenant):
     src = psycopg2.connect(**pg_config)
     src.autocommit = True
