@@ -128,6 +128,23 @@ describe('Pipelines page', () => {
     expect(navigate).not.toHaveBeenCalled()
   })
 
+  it('clears a load error once a later reload succeeds', async () => {
+    // `load` never reset the error, so a reload that failed left its banner up for good.
+    vi.spyOn(api, 'pausePipeline').mockResolvedValue(pipeline() as never)
+    const list = vi
+      .spyOn(api, 'listPipelines')
+      .mockResolvedValueOnce([pipeline()])
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValue([pipeline()])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    fireEvent.click(screen.getByLabelText('Pause schedule for Demo'))
+    await waitFor(() => expect(screen.getByText(/Could not load pipelines/)).toBeInTheDocument())
+    fireEvent.click(screen.getByLabelText('Pause schedule for Demo'))
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(screen.queryByText(/Could not load pipelines/)).toBeNull())
+  })
+
   it('renders a disabled pipeline with its own status', async () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline({ status: 'DISABLED' })])
     renderPage()

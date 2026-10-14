@@ -5,11 +5,16 @@ import PipelineDetail from './PipelineDetail'
 import { api, type CatalogOptions, type Connection, type Pipeline, type Run } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 
-afterEach(() => vi.restoreAllMocks())
+const params = vi.hoisted(() => ({ id: 'p1' }))
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  params.id = 'p1'
+})
 
 vi.mock('react-router-dom', async (orig) => {
   const actual = await orig<typeof import('react-router-dom')>()
-  return { ...actual, useNavigate: () => vi.fn(), useParams: () => ({ id: 'p1' }) }
+  return { ...actual, useNavigate: () => vi.fn(), useParams: () => ({ id: params.id }) }
 })
 
 const pipeline = {
@@ -78,6 +83,32 @@ const renderPage = () =>
   )
 
 describe('PipelineDetail', () => {
+  it('shows the new pipeline, and not a late response for the previous one, when the id changes', async () => {
+    // The router reuses this component for /pipelines/:id, so the old pipeline stayed on
+    // screen until the new one arrived, and a slower response for it overwrote the new one.
+    stub()
+    let resolveFirst: (p: Pipeline) => void = () => {}
+    vi.spyOn(api, 'getPipeline').mockImplementation((id: string) =>
+      id === 'a'
+        ? new Promise<Pipeline>((r) => (resolveFirst = r))
+        : Promise.resolve({ ...pipeline, id: 'b', name: 'Beta pipeline' } as Pipeline),
+    )
+    params.id = 'a'
+    const { rerender } = renderPage()
+    params.id = 'b'
+    rerender(
+      <MemoryRouter>
+        <ToastProvider>
+          <PipelineDetail />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(screen.getAllByText('Beta pipeline').length).toBeGreaterThan(0))
+    await act(async () => resolveFirst({ ...pipeline, id: 'a', name: 'Alpha pipeline' } as Pipeline))
+    expect(screen.queryAllByText('Alpha pipeline')).toHaveLength(0)
+    expect(screen.getAllByText('Beta pipeline').length).toBeGreaterThan(0)
+  })
+
   it('shows the pipeline configuration', async () => {
     stub()
     renderPage()

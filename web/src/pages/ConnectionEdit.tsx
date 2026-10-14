@@ -5,8 +5,13 @@ import ConnectionForm from '../components/ConnectionForm'
 import Breadcrumb from '../components/Breadcrumb'
 import { loadFailed } from '../lib/errors'
 
+// Keyed on the id: a reused instance kept the previous connection (and its error) on screen.
 export default function ConnectionEdit() {
   const { id } = useParams<{ id: string }>()
+  return <ConnectionEditPage key={id} id={id} />
+}
+
+function ConnectionEditPage({ id }: { id: string | undefined }) {
   const navigate = useNavigate()
   const [catalog, setCatalog] = useState<ConnectorCatalogEntry[]>([])
   const [existing, setExisting] = useState<Connection | null>(null)

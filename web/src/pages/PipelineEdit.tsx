@@ -5,8 +5,13 @@ import PipelineEditForm from '../components/PipelineEditForm'
 import Breadcrumb from '../components/Breadcrumb'
 import { loadFailed } from '../lib/errors'
 
+// Keyed on the id: a reused instance kept the previous pipeline (and its error) on screen.
 export default function PipelineEdit() {
   const { id } = useParams<{ id: string }>()
+  return <PipelineEditPage key={id} id={id} />
+}
+
+function PipelineEditPage({ id }: { id: string | undefined }) {
   const navigate = useNavigate()
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [error, setError] = useState<string | null>(null)

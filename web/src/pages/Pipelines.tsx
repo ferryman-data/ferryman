@@ -14,7 +14,13 @@ export default function Pipelines() {
   const [filter, setFilter] = useState('')
 
   const load = () => {
-    api.listPipelines().then(setPipelines).catch((e) => setError(loadFailed('pipelines', e)))
+    api
+      .listPipelines()
+      .then((p) => {
+        setPipelines(p)
+        setError(null)
+      })
+      .catch((e) => setError(loadFailed('pipelines', e)))
   }
   useEffect(load, [])
 
