@@ -356,6 +356,41 @@ def test_delete_pipeline_with_runs_removes_history(client, user, api_engine, moc
         assert sess.scalars(select(RunClaim).where(RunClaim.run_id == run_id)).all() == []
 
 
+def test_delete_does_not_bind_one_parameter_per_run(client, user, api_engine, mocker):
+    # _delete_rows loaded every run id and built `run_id IN (...)` from them: slow for a long
+    # history, and past the driver's bound-parameter limit (SQLite 32766, psycopg2/Postgres
+    # 65535) the delete failed outright. The claims are now removed through a subquery.
+    from sqlalchemy import event, select
+    from sqlalchemy.orm import Session
+    from dataroute.db.models.pipeline_run import PipelineRun
+    from dataroute.db.models.run_claim import RunClaim
+
+    _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    pid = uuid.UUID(created["id"])
+    claimed = [_run_row(api_engine, pid, user.tenant_id, "SUCCEEDED", claimed=True) for _ in range(3)]
+    for _ in range(150):
+        _run_row(api_engine, pid, user.tenant_id, "SUCCEEDED")
+
+    sizes = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        sizes.append(len(parameters))
+
+    event.listen(api_engine, "before_cursor_execute", record)
+    try:
+        assert client.delete(f"/pipelines/{created['id']}").status_code == 204
+    finally:
+        event.remove(api_engine, "before_cursor_execute", record)
+
+    assert max(sizes) < 20, f"a statement bound {max(sizes)} parameters"
+    with Session(api_engine) as sess:
+        assert sess.scalars(select(PipelineRun).where(PipelineRun.pipeline_id == pid)).all() == []
+        assert sess.scalars(select(RunClaim).where(RunClaim.run_id.in_(claimed))).all() == []
+
+
 def _fake_dest(mocker):
     dest = mocker.Mock()
     dest.drop_final_table = mocker.Mock()
