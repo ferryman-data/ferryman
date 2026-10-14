@@ -309,6 +309,27 @@ describe('Wizard going Back to change the route', () => {
     await waitFor(() => expect(offered('read')).toEqual(['FULL_LOAD', 'INCREMENTAL']))
   }
 
+  it('does not offer the previous table\'s columns while the new table\'s schema is unavailable', async () => {
+    // Picking another table cleared the primary key and cursor but kept the old columns, so
+    // when the new schema failed (or hadn't arrived) a key from the old table could be picked
+    // and passed the "exists in this table" check; the server then ended every run CONFIG_ERROR.
+    vi.spyOn(api, 'listStreams').mockResolvedValue({ streams: ['orders', 'customers'] })
+    vi.spyOn(api, 'streamSchema').mockImplementation(async (_id: string, s: string) => {
+      if (s === 'customers') throw new Error('schema unavailable')
+      return { stream: s, columns: { id: 'integer', name: 'text' }, not_null: [] }
+    })
+    await toBehaviorStep()
+    await waitFor(() => expect(document.querySelectorAll('table input[type=checkbox]').length).toBe(2))
+
+    fireEvent.click(screen.getByText('Back'))
+    await screen.findByText('Route')
+    await choose('Table / stream', 'customers')
+    fireEvent.click(screen.getByText('Next'))
+    await screen.findByText('Behavior')
+
+    expect(document.querySelectorAll('table input[type=checkbox]').length).toBe(0)
+  })
+
   it('moves the read strategy to one the new source supports', async () => {
     await chooseCdcThenSwitchToAzure()
     expect(selected('read')).toBe('FULL_LOAD')
