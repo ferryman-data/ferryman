@@ -52,6 +52,17 @@ def _base_type(type_str: str) -> str:
     return base.strip().lower()
 
 
+def _unique_index_name(table: str) -> str:
+    # Postgres cuts identifiers to 63 bytes: for a long table `<table>_dr_uk` became the
+    # table's own name (or another table's), so it is shortened with a hash of the table.
+    name = f"{table}_dr_uk"
+    if len(name.encode()) <= 63:
+        return name
+    suffix = f"_{hashlib.blake2b(table.encode(), digest_size=4).hexdigest()}_dr_uk"
+    head = table.encode()[: 63 - len(suffix.encode())].decode(errors="ignore")
+    return head + suffix
+
+
 def _ddl_type(type_str: str) -> str:
     # Built-in types (and arrays of them) are emitted verbatim, preserving
     # length/precision. Anything else (enum/domain/composite/custom) is stored as text.
@@ -524,10 +535,12 @@ class PostgresDestination(BaseDestination):
             )
 
         if pk_cols and not self._has_unique_on(cur, schema, table, pk_cols):
+            index_name = _unique_index_name(table)
+            self._free_index_name(cur, schema, table, index_name)
             try:
                 cur.execute(
                     sql.SQL("CREATE UNIQUE INDEX {} ON {} ({})").format(
-                        sql.Identifier(f"{table}_dr_uk"),
+                        sql.Identifier(index_name),
                         final_ident,
                         sql.SQL(", ").join(sql.Identifier(c) for c in pk_cols),
                     )
@@ -537,6 +550,29 @@ class PostgresDestination(BaseDestination):
                     f"Final table {schema}.{table} has duplicate primary keys; "
                     f"cannot create the unique index required for MERGE/CDC"
                 )
+
+    def _free_index_name(self, cur, schema: str, table: str, name: str) -> None:
+        # No index on the current key exists here, so one already under this name is DataRoute's
+        # from an earlier key: drop it, or the CREATE fails on every retry (and it would keep
+        # enforcing the old key's uniqueness). Anything else holding the name is not ours.
+        cur.execute(
+            "SELECT c.relkind, i.indrelid = to_regclass(format('%%I.%%I', %s::text, %s::text)) "
+            "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "LEFT JOIN pg_index i ON i.indexrelid = c.oid "
+            "WHERE n.nspname = %s AND c.relname = %s",
+            (schema, table, schema, name),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return
+        relkind, on_this_table = row
+        if relkind == "i" and on_this_table:
+            cur.execute(sql.SQL("DROP INDEX {}").format(sql.Identifier(schema, name)))
+            return
+        raise PipelineConfigError(
+            f"{schema}.{name} already exists and is not an index on {schema}.{table}; "
+            f"DataRoute needs that name for the unique index on the primary key"
+        )
 
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
         records = iter(records)
