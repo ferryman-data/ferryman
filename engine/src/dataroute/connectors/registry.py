@@ -80,6 +80,10 @@ _registry: ConnectorRegistry | None = None
 def get_registry() -> ConnectorRegistry:
     global _registry
     if _registry is None:
-        _registry = ConnectorRegistry()
-        _registry.autodiscover()
+        # Published only once discovery succeeds: assigned first, a name clash (autodiscover
+        # raises) left a half-populated registry cached, and every later call returned it
+        # silently with connectors missing and the cause never raised again.
+        registry = ConnectorRegistry()
+        registry.autodiscover()
+        _registry = registry
     return _registry
