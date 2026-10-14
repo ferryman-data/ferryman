@@ -549,11 +549,13 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
 # foreign keys without PRAGMA foreign_keys=ON, so a DB-level cascade would go unexercised by
 # the control-plane tests.
 def _delete_rows(session, row) -> None:
-    run_ids = session.scalars(
-        select(PipelineRun.id).where(PipelineRun.pipeline_id == row.id)
-    ).all()
-    if run_ids:
-        session.execute(sa_delete(RunClaim).where(RunClaim.run_id.in_(run_ids)))
+    # A subquery, not a list of ids: one bound parameter per run is slow for a long history
+    # and fails past the driver's parameter limit.
+    session.execute(
+        sa_delete(RunClaim).where(
+            RunClaim.run_id.in_(select(PipelineRun.id).where(PipelineRun.pipeline_id == row.id))
+        )
+    )
     session.execute(sa_delete(PipelineRun).where(PipelineRun.pipeline_id == row.id))
     session.delete(row)
     session.commit()
