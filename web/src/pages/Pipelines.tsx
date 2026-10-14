@@ -68,7 +68,10 @@ export default function Pipelines() {
               <tr
                 key={p.id}
                 className="clickable"
-                onClick={() => navigate(`/pipelines/${p.id}`)}
+                onClick={(e) => {
+                  // A click on the name link navigates by itself; the row must not push it again.
+                  if (!(e.target as HTMLElement).closest('a')) navigate(`/pipelines/${p.id}`)
+                }}
               >
                 <td className="grow">
                   <Link to={`/pipelines/${p.id}`} className="link" title={p.name}>

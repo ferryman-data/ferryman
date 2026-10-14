@@ -163,6 +163,17 @@ describe('Connections page', () => {
     expect(await screen.findByText(/Used by pipelines: orders/)).toBeInTheDocument()
   })
 
+  it('lets the name link navigate by itself instead of also pushing the row\'s own navigation', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
+    navigate.mockClear()
+
+    fireEvent.click(screen.getByText('localhost'))
+    fireEvent.click(screen.getByText('localhost'), { metaKey: true })
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
   it('navigates to the edit page on row click', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
     renderPage()
