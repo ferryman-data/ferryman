@@ -268,7 +268,7 @@ handlers**, not an effect: `selectSource` clears the primary key and cursor and 
 strategy to one the new source supports; `selectStream` clears the primary key and cursor; the
 Behavior step's Next also requires a supported read strategy and PK/cursor columns that exist in
 the current table (after Back + another source, the old CDC choice and PK used to stay selected
-invisibly and be submitted — review H-12). `PipelineEditForm` has the same hazard for the *saved* key and cursor: once the schema loads it deselects a key column, or clears a cursor, that the table no longer has and shows a notice, which blocks Save until a valid one is picked (they were invisible in the column list, so couldn't be unticked); if the schema can't be read it blocks nothing, so a down source doesn't stop a rename. Auth = **app login + tenant isolation** plus
+invisibly and be submitted — review H-12). `PipelineEditForm` has the same hazard for the *saved* key and cursor: once the schema loads it deselects a key column, or clears a cursor, that the table no longer has and shows a notice, which blocks Save until a valid one is picked (they were invisible in the column list, so couldn't be unticked); if the schema can't be read it blocks nothing, so a down source doesn't stop a rename. Column existence is `Object.hasOwn(columns, name)`, never `in`, which also matches inherited names such as `constructor`. Auth = **app login + tenant isolation** plus
 **fixed roles** (`UserRole.ADMIN` / `MEMBER`, migration `0006`): `deps.require_admin`
 gates the tenant-scoped `/users` CRUD and the SPA's `/admin/users` page, and the sidebar's
 Admin entry renders only for admins (`navItemsFor`) — that gate is cosmetic, the API is
@@ -331,7 +331,7 @@ typography of any older mockup before treating it as a spec.
     button-only halo measured 1.1–2.2:1 and links fell back to the browser's blue ring. The shell
     starts with a "Skip to content" link to `<main id="main" tabIndex={-1}>`. Every page has exactly
     one `h1` — its title (or `Breadcrumb`; on Login, the wordmark); card and dialog titles (wizard
-    step, `ConfirmDialog`) are `h2`. Pages used to start at `h2` with no `h1` (UX review UX-33).
+    step, `ConfirmDialog`) are `h2`. Pages used to start at `h2` with no `h1` (UX review UX-33). `ConfirmDialog` cannot be dismissed (Escape, backdrop, Cancel) while `busy`, ignores a backdrop click that began as a press inside the dialog (a text drag), and wraps Shift+Tab from its container.
     **Native controls follow the app theme** (UX review UX-06): each theme block sets `color-scheme`
     (`dark` on `:root`, `light` on `:root[data-theme='light']`). Without it the browser picked from
     the OS, so radios, checkboxes, spinners and scrollbars rendered white on a dark app.
@@ -364,7 +364,7 @@ typography of any older mockup before treating it as a spec.
     **Runs table typography** (UX review UX-09): pipeline names in the UI face at medium weight
     (`td.pipeline-cell`), Started as a short mono date (`lib/runs.ts:shortWhen`, "Oct 11, 8:50 PM" —
     the expanded panel keeps full timestamps), and `th.num` headers in the UI face, right-aligned
-    over their figures; only the numbers themselves are mono.
+    over their figures; only the numbers themselves are mono. Extract and Write show a real `0` for a SUCCEEDED run (every phase was reached) and a dash otherwise, since the counts default to 0; Skipped keeps the dash.
     **The connection form renders the connector's `config_schema`** (UX review UX-10), so presentation
     lives in the schema: every property has a `title` (the label; the key, sentence-cased, is only a
     fallback), free-text fields have `examples` (the first is the placeholder), `user` carries
@@ -466,7 +466,7 @@ typography of any older mockup before treating it as a spec.
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting
     lists at `[]` showed "No pipelines yet" while loading and beside load errors. An empty result
     under an active filter is a third state: `RunsTable` takes `onClearFilters`, passed only while a
-    filter is set, and then says "No runs match these filters · Clear filters" (UX review UX-21).
+    filter is set, and then says "No runs match these filters · Clear filters" (UX review UX-21). `Pagination` moves to the last page that exists when a shrunken result leaves the current one past the end, and `pageRange` reads such a page as the last (it showed "21–15 of 15").
     `request()` turns FastAPI's 422 `detail` list into `field: msg; …` (it rendered
     `[object Object]`), and reports any 401 except from `/auth/login` through `onUnauthorized`,
     which `AuthContext` uses to drop the user — a session revoked mid-use (M-01 makes logout and
