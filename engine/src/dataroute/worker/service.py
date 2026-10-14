@@ -15,6 +15,8 @@ from dataroute.worker.signals import ShutdownFlag
 
 log = logging.getLogger(__name__)
 
+_SHUTDOWN_POLL_SECONDS = 1.0
+
 
 class BatchWorker:
     def __init__(
@@ -39,8 +41,18 @@ class BatchWorker:
                 log.exception("Worker iteration failed")
                 self._session.rollback()
             self._session.expire_all()
-            if not self._shutdown.is_set():
-                time.sleep(self._poll_interval)
+            self._sleep_unless_stopping()
+
+    def _sleep_unless_stopping(self) -> None:
+        # One time.sleep(poll_interval) resumes after the signal handler returns (PEP 475), so
+        # SIGTERM during an idle poll left the process lingering for the whole interval.
+        # Short slices re-read the flag; unlike Event.set() from a handler this can't deadlock.
+        deadline = time.monotonic() + self._poll_interval
+        while not self._shutdown.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(remaining, _SHUTDOWN_POLL_SECONDS))
 
     def run_once(self) -> None:
         run_id = self._try_claim_next_run()

@@ -177,6 +177,11 @@ class RunExecutor:
             max_cursor = None
 
             for raw_record in source.extract(pipeline.stream, state):
+                # Per record, not per batch: both are flag reads, and a source that trickles
+                # rows would otherwise keep a revoked or stopping run going until a batch fills.
+                if heartbeat is not None and heartbeat.lost:
+                    raise _ClaimLost(run_id)
+                self._stop_if_shutting_down()
                 if cursor_column is not None:
                     value = raw_record.data.get(cursor_column)
                     # ServerText (e.g. an infinite timestamp) would freeze the watermark past
@@ -192,9 +197,6 @@ class RunExecutor:
                 records_extracted += 1
 
                 if len(batch) >= self._batch_size:
-                    if heartbeat is not None and heartbeat.lost:
-                        raise _ClaimLost(run_id)
-                    self._stop_if_shutting_down()
                     destination.write_staging(staging_table, iter(batch))
                     batch = []
 
