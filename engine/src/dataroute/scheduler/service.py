@@ -17,6 +17,10 @@ from dataroute.worker.signals import ShutdownFlag
 log = logging.getLogger(__name__)
 
 
+def _is_unique_violation(exc: IntegrityError) -> bool:
+    return getattr(exc.orig, "pgcode", None) == "23505" or "UNIQUE constraint failed" in str(exc.orig)
+
+
 class SchedulerService:
     def __init__(
         self,
@@ -105,17 +109,35 @@ class SchedulerService:
 
     def _sweep_stale_claims(self) -> None:
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=self._stale_threshold)
-        stale_claims = self._session.scalars(
-            sa.select(RunClaim).where(RunClaim.claimed_at < cutoff)
+        # Ids, not rows: a rollback after one failed claim expires everything loaded.
+        stale_run_ids = self._session.scalars(
+            sa.select(RunClaim.run_id).where(RunClaim.claimed_at < cutoff)
         ).all()
 
-        for claim in stale_claims:
-            run = self._session.get(PipelineRun, claim.run_id)
-            if run and run.status in ACTIVE_RUN_STATUSES:
-                reclaim_run(self._session, run)
-            self._session.delete(claim)
+        for run_id in stale_run_ids:
+            # Each claim commits on its own: one whose reclaim raises must not abort the rest
+            # of the sweep or, by escaping tick(), skip the retry pass for every tenant.
+            try:
+                self._reclaim_stale_claim(run_id, cutoff)
+                self._session.commit()
+            except Exception:
+                log.exception("Could not reclaim the stale claim of run %s", run_id)
+                self._session.rollback()
 
-        self._session.commit()
+    def _reclaim_stale_claim(self, run_id, cutoff: datetime) -> None:
+        # Re-checks staleness in the delete itself: a heartbeat can refresh the claim after
+        # the select, and the loaded row still says it is stale. The delete also locks the
+        # row, so a heartbeat landing next sees no claim and stops.
+        won = self._session.execute(
+            sa.delete(RunClaim)
+            .where(RunClaim.run_id == run_id, RunClaim.claimed_at < cutoff)
+            .execution_options(synchronize_session=False)
+        )
+        if won.rowcount != 1:
+            return
+        run = self._session.get(PipelineRun, run_id)
+        if run and run.status in ACTIVE_RUN_STATUSES:
+            reclaim_run(self._session, run)
 
     def _enqueue_retries(self) -> None:
         # Walk the active pipelines and look at each one's latest run (indexed), rather than
@@ -172,5 +194,10 @@ class SchedulerService:
                 )
                 self._session.add(run)
             self._session.commit()
-        except IntegrityError:
-            pass
+        except IntegrityError as exc:
+            # A unique violation is the expected "another scheduler took this slot" or "a run
+            # is already active". Anything else (foreign key, NOT NULL) is a real failure that
+            # used to vanish here, leaving the pipeline silently unscheduled; the callers'
+            # per-pipeline handler logs it.
+            if not _is_unique_violation(exc):
+                raise

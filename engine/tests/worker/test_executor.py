@@ -48,7 +48,7 @@ def _make_full_pipeline(session, tenant):
     run = PipelineRun(
         id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id,
         status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
-        worker_id="batch-worker-0",
+        worker_id="batch-worker-0", claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()
@@ -84,7 +84,7 @@ def _make_incremental_pipeline(session, tenant, write_mode=WriteMode.MERGE, read
     run = PipelineRun(
         id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id,
         status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
-        worker_id="batch-worker-0",
+        worker_id="batch-worker-0", claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()
@@ -144,6 +144,77 @@ def _make_fake_dst(write_result=None):
     if write_result is not None:
         dst.merge_to_final.return_value = write_result
     return dst
+
+
+def _run_to_success(session, tenant, mocker, fake_src=None, fake_dst=None):
+    log = mocker.patch("dataroute.worker.executor.log")
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src or _make_fake_source()
+    registry.get_destination.return_value = fake_dst or _make_fake_dst(
+        WriteResult(records_written=1, records_skipped=0, bytes_written=0)
+    )
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+    session.refresh(run)
+    return run, [c.args[0] for c in log.warning.call_args_list]
+
+
+def test_connector_close_failures_after_a_run_are_logged(session, tenant, mocker):
+    # They were swallowed with `pass`: a destination that failed to release its advisory
+    # lock left no trace, so the next run's "could not get the lock" couldn't be traced.
+    src = _make_fake_source()
+    src.close.side_effect = RuntimeError("source close failed")
+    dst = _make_fake_dst(WriteResult(records_written=1, records_skipped=0, bytes_written=0))
+    dst.close.side_effect = RuntimeError("destination close failed")
+    run, warnings = _run_to_success(session, tenant, mocker, src, dst)
+    assert run.status == RunStatus.SUCCEEDED
+    assert any("source" in w for w in warnings)
+    assert any("destination" in w for w in warnings)
+
+
+def test_a_claim_that_cannot_be_released_is_logged(session, tenant, mocker):
+    # The run is SUCCEEDED but its claim row lingers until the sweeper; that must be visible.
+    mocker.patch.object(RunExecutor, "_delete_claim", side_effect=RuntimeError("db down"))
+    run, warnings = _run_to_success(session, tenant, mocker)
+    assert run.status == RunStatus.SUCCEEDED
+    assert any("claim" in w for w in warnings)
+
+
+def test_a_run_for_a_disabled_pipeline_is_cancelled_without_touching_anything(session, tenant):
+    # DISABLED is a hard stop and delete relies on it ("close the door first"), but the worker
+    # never looked at the pipeline's status: a run queued before the disable still executed
+    # and recreated the staging and final tables.
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    pipeline.status = PipelineStatus.DISABLED
+    session.commit()
+    registry = MagicMock()
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.CANCELLED
+    assert "disabled" in run.error_message.lower()
+    assert run.completed_at is not None
+    registry.get_source.assert_not_called()
+    registry.get_destination.assert_not_called()
+    assert session.get(RunClaim, run.id) is None
+
+
+def test_a_run_for_a_paused_pipeline_still_executes(session, tenant):
+    # Paused stops the schedule only; a manual run is allowed (api/runs.py:trigger_run).
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    pipeline.status = PipelineStatus.PAUSED
+    session.commit()
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = _make_fake_dst(
+        WriteResult(records_written=1, records_skipped=0, bytes_written=0)
+    )
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED
 
 
 def test_executor_succeeds(session, tenant):
@@ -398,6 +469,26 @@ def test_shutdown_during_extraction_hands_the_run_back(session, tenant):
     run = session.get(PipelineRun, run.id)
     assert (run.status, run.attempt, run.claim_token, run.worker_id) == (RunStatus.QUEUED, 1, None, None)
     assert session.get(RunClaim, run.id) is None
+
+
+def test_a_run_whose_token_was_cleared_before_execute_is_left_alone(session, tenant):
+    # Cancel and the stale-claim sweep clear claim_token. `claim_token = NULL` matches a NULL
+    # token, so without a guard the late worker's fenced writes all matched and a CANCELLED
+    # run was resurrected to RUNNING and executed.
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    session.execute(sa.delete(RunClaim).where(RunClaim.run_id == run.id))
+    session.execute(
+        sa.update(PipelineRun).where(PipelineRun.id == run.id)
+        .values(status=RunStatus.CANCELLED, claim_token=None, worker_id=None)
+    )
+    session.commit()
+    registry = MagicMock()
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.expire_all()
+    assert session.get(PipelineRun, run.id).status == RunStatus.CANCELLED
+    registry.get_source.assert_not_called()
 
 
 def test_shutdown_after_losing_the_claim_leaves_the_new_owners_run_alone(session, tenant):
@@ -944,7 +1035,7 @@ def test_executor_fails_when_pipeline_missing(session, tenant):
     run = PipelineRun(
         id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=uuid.uuid4(),
         status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
-        worker_id="batch-worker-0",
+        worker_id="batch-worker-0", claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()

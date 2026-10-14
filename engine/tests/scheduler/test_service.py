@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone, timedelta
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import sqlalchemy as sa
 import pytest
 
@@ -317,6 +317,38 @@ def test_sweep_does_not_requeue_a_run_that_finished_meanwhile(session, tenant, m
     assert session.get(PipelineRun, run.id).status == RunStatus.SUCCEEDED
 
 
+def test_sweep_leaves_a_claim_the_heartbeat_refreshed_after_it_was_selected(session, tenant, monkeypatch):
+    # The sweep selects stale claims, then reclaims each. A heartbeat landing in between makes
+    # the claim live again; reclaiming it re-queued a run that is still merging, and deleting
+    # the claim let a second worker take it.
+    run = _stale_claimed_run(session, tenant, name="alive")
+    token = run.claim_token
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    real_scalars = session.scalars
+    calls = []
+
+    def select_then_beat(*a, **kw):
+        result = real_scalars(*a, **kw)
+        if not calls:
+            calls.append(1)
+            rows = result.all()
+            result = MagicMock(all=lambda: rows)
+            session.execute(
+                sa.update(RunClaim).where(RunClaim.run_id == run.id)
+                .values(claimed_at=datetime.now(timezone.utc))
+                .execution_options(synchronize_session=False)
+            )
+        return result
+
+    monkeypatch.setattr(session, "scalars", select_then_beat)
+    svc._sweep_stale_claims()
+    monkeypatch.undo()
+    session.expire_all()
+    reread = session.get(PipelineRun, run.id)
+    assert (reread.status, reread.claim_token) == (RunStatus.RUNNING, token)
+    assert session.get(RunClaim, run.id) is not None
+
+
 def test_one_bad_schedule_config_does_not_stop_the_others(session, tenant):
     # Rows written before the API validated schedule_config: a tick that raised on one of
     # them stopped scheduling for every tenant, and the process exited.
@@ -510,3 +542,43 @@ def test_a_second_scheduler_with_a_stale_view_cannot_requeue_a_breached_sla_run(
         stale._enqueue_if_due(pipeline)
 
     assert _run_count(session, pipeline) == 2
+
+
+def test_one_failing_claim_does_not_stop_the_sweep_or_the_retry_pass(session, tenant, mocker):
+    # The sweep had no per-claim isolation and ran before the retry pass: one claim whose
+    # reclaim raised aborted the loop, rolled nothing forward, and skipped _enqueue_retries,
+    # on every tick, for every tenant.
+    bad = _stale_claimed_run(session, tenant, name="bad")
+    good = _stale_claimed_run(session, tenant, name="good")
+    import dataroute.scheduler.service as service
+
+    real = service.reclaim_run
+
+    def flaky(sess, run):
+        if run.id == bad.id:
+            raise RuntimeError("boom")
+        return real(sess, run)
+
+    mocker.patch.object(service, "reclaim_run", side_effect=flaky)
+    log = mocker.patch.object(service, "log")
+    retries = mocker.spy(SchedulerService, "_enqueue_retries")
+
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
+
+    session.expire_all()
+    assert session.get(PipelineRun, good.id).status == RunStatus.QUEUED
+    assert session.get(PipelineRun, bad.id).status == RunStatus.RUNNING
+    assert session.get(RunClaim, bad.id) is not None, "the failed claim is left for the next tick"
+    log.exception.assert_called()
+    retries.assert_called_once()
+
+
+def test_a_non_unique_integrity_error_is_not_swallowed(session, tenant):
+    # Every IntegrityError was dropped as if another scheduler had won the slot, so a
+    # foreign-key or NOT NULL failure meant a pipeline that silently never ran.
+    from sqlalchemy.exc import IntegrityError
+
+    orphan = Pipeline(id=uuid.uuid4(), tenant_id=uuid.uuid4(), name="orphan")
+    svc = SchedulerService(session=session)
+    with pytest.raises(IntegrityError):
+        svc._try_insert_run(orphan, scheduled_for=datetime.now(timezone.utc), attempt=1)
