@@ -378,7 +378,9 @@ _TRANSITIONS = {
 
 
 def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
-    row = session.get(Pipeline, pipeline_id)
+    # Locked like trigger_run: a delete holds the row from its last check to its commit, so
+    # a status change made in that window waits and then finds the pipeline gone.
+    row = session.get(Pipeline, pipeline_id, with_for_update=True)
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
     allowed_from, status = _TRANSITIONS[action]
@@ -470,6 +472,36 @@ def _cleanup_slots(session, fernet, row) -> list[str]:
                 pass
 
 
+def _restore_status(session, pipeline_id, original_status) -> None:
+    # Conditional, so a status another request set meanwhile is not overwritten.
+    session.rollback()
+    session.execute(
+        sa_update(Pipeline)
+        .where(Pipeline.id == pipeline_id, Pipeline.status == PipelineStatus.DISABLED)
+        .values(status=original_status)
+        .execution_options(synchronize_session=False)
+    )
+    session.commit()
+
+
+def _lock_and_recheck(session, pipeline_id) -> None:
+    # The last checks run under a row lock that _delete_rows' commit releases, and set_status
+    # and trigger_run take the same lock: an `enable` or a Run now arriving after this point
+    # waits, then finds the pipeline gone. Checked earlier, in a transaction of their own,
+    # they left a window in which a request could reopen a pipeline about to be deleted.
+    session.expire_all()
+    locked = session.get(Pipeline, pipeline_id, with_for_update=True, populate_existing=True)
+    if locked is None:
+        raise HTTPException(status_code=404, detail="Pipeline not found")
+    if locked.status != PipelineStatus.DISABLED:
+        raise HTTPException(
+            status_code=409, detail="The pipeline was changed while it was being deleted."
+        )
+    # A run claimed just before the disable can still be starting; deleting its rows under a
+    # live worker would let it recreate what was just dropped.
+    _assert_no_active_run(session, pipeline_id)
+
+
 def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_table=False):
     row = session.get(Pipeline, pipeline_id)
     if row is None or row.tenant_id != tenant_id:
@@ -479,6 +511,9 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
     # pipeline, so no run can be queued while the destination is cleaned up. A run that
     # started in that window used to recreate the table this delete had just dropped.
     original_status = row.status
+    # Read now: after the commits below the instance is expired, and if another request has
+    # deleted the row meanwhile, touching it in an error handler raises over the real error.
+    pid = row.id
     row.status = PipelineStatus.DISABLED
     session.commit()
 
@@ -508,28 +543,10 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
                 dest.drop_staging_table(staging)
             except Exception as exc:
                 warnings.append(f"Staging table {staging} could not be dropped: {exc}")
-        # A run claimed just before the disable can still be starting; deleting its rows
-        # under a live worker would let it recreate what was just dropped.
-        session.expire_all()
-        # `enable` is allowed from DISABLED, so another request can reopen the door while the
-        # destination is cleaned up; deleting then would race the run it lets in.
-        if row.status != PipelineStatus.DISABLED:
-            raise HTTPException(
-                status_code=409, detail="The pipeline was changed while it was being deleted."
-            )
-        _assert_no_active_run(session, row.id)
     except Exception:
         # Any failure, not only an HTTPException: the pipeline was already committed as
-        # DISABLED and nothing was deleted. Conditional, so a status another request set
-        # meanwhile is not overwritten.
-        session.rollback()
-        session.execute(
-            sa_update(Pipeline)
-            .where(Pipeline.id == row.id, Pipeline.status == PipelineStatus.DISABLED)
-            .values(status=original_status)
-            .execution_options(synchronize_session=False)
-        )
-        session.commit()
+        # DISABLED and nothing was deleted.
+        _restore_status(session, pid, original_status)
         raise
     finally:
         if dest is not None:
@@ -538,7 +555,12 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
             except Exception:
                 pass
 
-    _delete_rows(session, row)
+    try:
+        _lock_and_recheck(session, pid)
+        _delete_rows(session, row)
+    except Exception:
+        _restore_status(session, pid, original_status)
+        raise
 
     if is_cdc:
         warnings.extend(_cleanup_slots(session, fernet, row))

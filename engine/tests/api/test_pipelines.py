@@ -790,6 +790,76 @@ def test_a_failing_source_close_does_not_fail_a_completed_delete(client, user, m
     assert client.get(f"/pipelines/{created['id']}").status_code == 404
 
 
+def test_delete_aborts_if_the_pipeline_was_enabled_while_the_destination_was_closing(
+    client, user, api_engine, mocker
+):
+    # The "was it changed" check ran before dest.close(), which is a network round trip, so an
+    # enable landing after it went unnoticed and the delete went on over a re-opened pipeline.
+    dest = _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    assert client.post(f"/pipelines/{created['id']}/pause").status_code == 200
+    dest.close.side_effect = lambda: _set_status(api_engine, created["id"], "ACTIVE")
+
+    r = client.delete(f"/pipelines/{created['id']}")
+
+    assert r.status_code == 409, r.text
+    assert _status(api_engine, created["id"]) == "ACTIVE"
+    assert client.get(f"/pipelines/{created['id']}").status_code == 200
+
+
+def test_delete_of_a_pipeline_removed_meanwhile_is_a_404(client, user, api_engine, mocker):
+    from sqlalchemy import delete as sa_delete
+    from sqlalchemy.orm import Session
+    from dataroute.db.models.pipeline import Pipeline
+
+    dest = _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+
+    def remove_it():
+        with Session(api_engine) as other:
+            other.execute(sa_delete(Pipeline).where(Pipeline.id == uuid.UUID(created["id"])))
+            other.commit()
+
+    dest.close.side_effect = remove_it
+    assert client.delete(f"/pipelines/{created['id']}").status_code == 404
+
+
+def test_a_failure_removing_the_rows_restores_the_pipeline_status(client, user, api_engine, mocker):
+    # Only the cleanup was covered by the restore: an error in the final delete left the
+    # pipeline DISABLED, with its schedule stopped and nothing deleted.
+    _fake_dest(mocker)
+    mocker.patch("dataroute.api.pipelines._delete_rows", side_effect=RuntimeError("db down"))
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+
+    with pytest.raises(RuntimeError):
+        client.delete(f"/pipelines/{created['id']}")
+
+    assert _status(api_engine, created["id"]) == "ACTIVE"
+
+
+def test_status_changes_lock_the_pipeline_row(client, user, mocker):
+    # Structural: SQLite ignores FOR UPDATE, so this only pins that set_status asks for the
+    # lock. The real blocking is proved against Postgres in test_pipeline_delete_lock.py.
+    from sqlalchemy.orm import Session
+    from dataroute.db.models.pipeline import Pipeline
+
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    get = mocker.spy(Session, "get")
+
+    assert client.post(f"/pipelines/{created['id']}/pause").status_code == 200
+
+    locked = [c for c in get.call_args_list if c.args[1] is Pipeline and c.kwargs.get("with_for_update")]
+    assert locked, "set_status read the pipeline without locking it"
+
+
 @pytest.mark.parametrize("field", [
     "name", "read_strategy", "write_mode", "delete_strategy", "primary_key_columns", "schedule_type",
 ])
