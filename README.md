@@ -1,0 +1,242 @@
+# DataRoute
+
+DataRoute copies tables between databases on a schedule. You describe a **pipeline** in a web UI: one table from a *source* connection to a *destination* connection, how to read it, how to write it, and when to run. DataRoute runs it, keeps the destination in step, and shows you every run, its counts and its errors.
+
+- **Three ways to read a table:** a full copy, an incremental read past a cursor column, or change data capture (CDC) from the Postgres write-ahead log.
+- **Safe to retry.** Delivery is at-least-once, and every write is idempotent on the table's primary key, so a retry never produces duplicate rows.
+- **No broker.** The job queue lives in the control-plane Postgres database. There is no Celery, Redis or message broker to run.
+- **Multi-tenant** with an app login and two roles, `ADMIN` and `MEMBER`. Connection passwords are stored encrypted (Fernet) and never returned by the API.
+
+## How it works
+
+```
+ browser ──► web (React SPA) ──► api (FastAPI) ──┐
+                                                 ├──► control-plane Postgres
+              scheduler ── queues due runs ──────┤     (tenants, pipelines, runs,
+              worker(s) ── claim and execute ────┘      encrypted secrets, the queue)
+                  │
+                  ├── reads from a source database
+                  └── writes to a destination database
+```
+
+| Component | What it does | Entry point |
+|---|---|---|
+| `web/` | The UI: connections, a 3-step pipeline wizard, run monitoring. React 19, TypeScript, Vite. | `npm run dev` |
+| `engine/` API | Authentication, connections, pipelines, runs. FastAPI. | `dataroute-api` |
+| `engine/` scheduler | Turns schedules and retries into queued runs. | `dataroute-scheduler` |
+| `engine/` worker | Claims queued runs and executes them: extract, stage, then merge into the destination. | `dataroute-worker` |
+| Control-plane Postgres | DataRoute's own state and its job queue. | |
+
+A run goes `QUEUED → CLAIMED → RUNNING → STAGED → MERGING → SUCCEEDED`. Rows are first written to a staging table; the destination table's data is only changed in the final merge step (its structure is reconciled at the start of the run). A failed run is retried up to the pipeline's retry limit, while a misconfiguration ends as a terminal `CONFIG_ERROR` that is never retried.
+
+Schedules are `FIXED_INTERVAL`, `SLA_DRIVEN` (keep the data no staler than a target) or `MANUAL`. There are no cron expressions.
+
+## Supported sources and destinations
+
+**Sources**
+
+| Connector | Read strategies | Notes |
+|---|---|---|
+| PostgreSQL | `FULL_LOAD`, `INCREMENTAL`, `CDC` | CDC uses logical replication through the `wal2json` plugin, with one replication slot per pipeline. See the CDC prerequisites below. |
+| Azure SQL / SQL Server | `FULL_LOAD`, `INCREMENTAL` | Source only. SQL authentication over TLS. Needs the Microsoft ODBC Driver 17 or 18 for SQL Server (the API and worker images include driver 18). No CDC. |
+
+**Destinations**
+
+| Connector | Write modes | Delete handling | Notes |
+|---|---|---|---|
+| PostgreSQL | `APPEND`, `MERGE`, `REPLACE` | `IGNORE`, `HARD_DELETE`, `SOFT_DELETE` | Creates the table if it is missing, adds columns the source gains, and widens compatible column types. Never drops columns. Can also write into a table that already exists. |
+
+PostgreSQL is currently the only destination. The only way to read from SQL Server is through the Azure SQL connector.
+
+### What the options mean
+
+| Option | Values |
+|---|---|
+| Read strategy | `FULL_LOAD` reads the whole table. `INCREMENTAL` reads rows past a cursor column. `CDC` reads the change stream (and takes a snapshot of existing rows on its first run). |
+| Write mode | `APPEND` inserts rows that are not there yet. `MERGE` inserts or updates. `REPLACE` truncates and reloads. |
+| Delete handling | `IGNORE` leaves deletes alone. `HARD_DELETE` removes rows. `SOFT_DELETE` stamps `_deleted_at` instead. |
+
+Not every combination is valid, because some assume a complete snapshot that a partial read cannot give. The wizard hides the invalid ones and the API enforces the same rules:
+
+- `REPLACE` requires `FULL_LOAD`.
+- `HARD_DELETE` requires `FULL_LOAD` or `CDC`, and never `INCREMENTAL`.
+- `SOFT_DELETE` requires `FULL_LOAD` with `MERGE`.
+- `CDC` requires `MERGE`.
+- Every pipeline needs a primary key, which is the key writes are deduplicated on.
+
+Destination tables carry two columns added by DataRoute: `_extracted_at` (when the row was read) and `_deleted_at` (set by `SOFT_DELETE`, `NULL` for live rows). A source column named like either, or starting with `_dr_`, is rejected.
+
+### Postgres CDC prerequisites
+
+On the source server:
+
+- `wal_level = logical` (changing it needs a restart).
+- The `wal2json` output plugin installed.
+- From Postgres 16.15, `wal2json` listed in `output_plugin_libraries`.
+- A source user with the `REPLICATION` attribute.
+
+The wizard shows this list when you pick CDC, and the pre-flight check verifies it against the live source.
+
+## Running locally
+
+### Everything in Docker (quickest)
+
+You need Docker with Compose.
+
+```bash
+docker compose up --build
+```
+
+| What | Where |
+|---|---|
+| Web UI | http://localhost:5180 |
+| API | http://localhost:8008 |
+| Control-plane database | `localhost:55432` (`postgres` / `pg`, database `dataroute`) |
+
+Sign in with `admin@dataroute.dev` / `password123`, or `member@dataroute.dev` / `member123` to see what a non-admin sees.
+
+A second database, `demo-db`, is seeded with a `src.demo_customers` table so you can build a pipeline right away. Create a connection with host `demo-db`, port `5432`, database `demo`, user `postgres`, password `demo`, and use schema `src` for a source or `dst` for a destination.
+
+The compose file is for development only: its secret key and passwords are public. DataRoute's own database (`db`) is deliberately off limits: connectors refuse to read from it, and refuse to write to it unless `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION=true` is set (see the commented line in `docker-compose.yml`).
+
+### Apps on your machine, database in Docker
+
+Use this for day-to-day development. You need:
+
+- Python 3.12 (pinned in `engine/.python-version`) and [uv](https://docs.astral.sh/uv/). Use `uv`, not `pip`.
+- Node 22.
+- Docker, for the control-plane database and for most connector tests.
+
+Start the databases and set the environment. The key below is a Fernet key for the encrypted secrets table; generate your own:
+
+```bash
+docker compose up -d db
+
+cd engine
+uv sync
+
+export DATAROUTE_DB_URL=postgresql://postgres:pg@localhost:55432/dataroute
+export DATAROUTE_SECRET_KEY=$(uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+export DATAROUTE_API_SESSION_SECRET=any-private-random-string
+export DATAROUTE_API_SESSION_HTTPS_ONLY=false   # plain http locally
+```
+
+Create the schema and the first users. The seed script has no default credentials and exits unless all four variables are set:
+
+```bash
+uv run alembic upgrade head
+
+DATAROUTE_SEED_EMAIL=admin@example.com DATAROUTE_SEED_PASSWORD=change-me \
+DATAROUTE_SEED_MEMBER_EMAIL=member@example.com DATAROUTE_SEED_MEMBER_PASSWORD=change-me-too \
+  uv run python scripts/seed.py
+```
+
+Run the three engine processes, each in its own terminal with the same environment:
+
+```bash
+uv run dataroute-api         # listens on :8000
+uv run dataroute-scheduler
+uv run dataroute-worker
+```
+
+Run the UI:
+
+```bash
+cd web
+npm ci
+npm run dev                  # http://localhost:5173
+```
+
+The dev server proxies `/api` to `http://localhost:8000` and strips the prefix, so the browser sees a single origin and session cookies work with no CORS. Set `VITE_API_TARGET` to point it somewhere else.
+
+To build a pipeline you also need a database to read from and one to write to. DataRoute's own database (`db`) is refused as a source, and `demo-db` is not published to your machine, so point connections at your own Postgres instances, or use the full Docker stack above, where `demo-db` is seeded for this.
+
+The Azure SQL connector needs `pyodbc` and a system ODBC driver, which a plain `uv sync` does not install. Add `--extra azuresql` and the Microsoft driver if you need it locally; the Docker images already have both.
+
+### Tests
+
+```bash
+cd engine && uv run pytest tests/ -q     # needs Docker for the connector and migration tests
+cd web && npm test                       # vitest
+cd web && npm run lint && npm run build
+```
+
+Without Docker the connector tests skip locally. CI sets `DATAROUTE_REQUIRE_DOCKER` and `DATAROUTE_REQUIRE_MSSQL` so that a skip there is a failure. The Azure SQL integration tests also need the ODBC driver; CI runs them inside the worker image (the command is in `CLAUDE.md`).
+
+Changes land through pull requests. Enable the guard that blocks direct pushes to `master` once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+## Deployment
+
+**This repository does not ship a production deployment.** `docker-compose.yml` is a development stack with public credentials, and `web/Dockerfile` runs the Vite dev server. What it does give you are the three engine images and the rules below.
+
+### What to run
+
+| Piece | Image / command | How many | Notes |
+|---|---|---|---|
+| Control-plane Postgres | Any Postgres 16 you operate | 1 | Holds all state and the job queue. Back it up. |
+| Migrations | `engine/Dockerfile.api` image, `alembic upgrade head` | Once per release | Run it to completion before starting the new API, scheduler and worker. |
+| API | `engine/Dockerfile.api`, `dataroute-api` | 1 or more | Listens on `0.0.0.0:8000`. `GET /health` is the health check, and the image defines a `HEALTHCHECK` for it. |
+| Scheduler | `engine/Dockerfile.scheduler`, `dataroute-scheduler` | 1 | Running more is safe: the database prevents a duplicate run being queued. |
+| Worker | `engine/Dockerfile.worker`, `dataroute-worker` | 1 or more | Scale out for throughput; workers claim runs through the database. Includes the SQL Server ODBC driver. |
+| Web | `npm ci && npm run build` in `web/`, then serve `web/dist` | | You provide the web server. See below. |
+
+The images run as an unprivileged user (uid 10001) and start their process directly, so it receives `SIGTERM` itself.
+
+### Configuration
+
+All engine settings are environment variables with the `DATAROUTE_` prefix.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `DATAROUTE_DB_URL` | `postgresql://localhost/dataroute` | The control-plane database. Needed by every process. |
+| `DATAROUTE_API_SESSION_SECRET` | none | **Required by the API**, which refuses to start without it. A private random value; anyone who knows it can forge a session. |
+| `DATAROUTE_SECRET_KEY` | none | Fernet key that encrypts stored connection passwords. Set the **same** key on the API and the workers, and keep it: stored secrets cannot be decrypted with a different one. Generate one with `uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. |
+| `DATAROUTE_API_SESSION_HTTPS_ONLY` | `true` | Marks the session cookie `Secure`. Serve the UI over HTTPS and leave it on; set `false` only for plain-http development. |
+| `DATAROUTE_API_SESSION_MAX_AGE_SECONDS` | `43200` | Session lifetime (12 hours). |
+| `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION` | `false` | Lets *destination* connections use the control-plane server. Sources are always refused, and so is the schema holding DataRoute's own tables. Set it on the API and the workers alike. |
+| `DATAROUTE_WORKER_ID` | the hostname | Identifies a worker. Give each worker process its own. |
+| `DATAROUTE_BATCH_SIZE` | `1000` | Records per staging batch. |
+| `DATAROUTE_WORKER_POLL_INTERVAL_SECONDS` | `5` | How often an idle worker looks for work. |
+| `DATAROUTE_SCHEDULER_INTERVAL_SECONDS` | `10` | How often the scheduler ticks. |
+| `DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS` | `600` | A run whose worker stops heartbeating for this long is re-queued. |
+| `DATAROUTE_WORKER_HEARTBEAT_SECONDS` | `30` | Must be positive and below the stale threshold, or the process refuses to start. |
+
+### Steps
+
+1. Provision Postgres and set `DATAROUTE_DB_URL` for every process.
+2. Generate `DATAROUTE_SECRET_KEY` and `DATAROUTE_API_SESSION_SECRET` and store them in your secret manager.
+3. Run `alembic upgrade head` from the API image.
+4. Create the first users with `python scripts/seed.py` from the API image, passing the four `DATAROUTE_SEED_*` variables shown above. It creates one tenant, an admin and a member, and is safe to run again. Do not set `DATAROUTE_DEMO_DB_URL` outside development.
+5. Start the API, the scheduler and at least one worker.
+6. Build and serve the web app.
+
+### Serving the web app
+
+The SPA calls the API on relative paths under `/api`, so serve it from the **same origin** as the API (no CORS is configured). Your reverse proxy needs two rules:
+
+- Forward `/api/*` to the API **with the `/api` prefix stripped**. The API's routes are unprefixed.
+- Serve `index.html` for every other path, so a refresh on a client-side route such as `/pipelines/new` works.
+
+Terminate TLS at the proxy. Proxying bare paths such as `/pipelines` to the API would shadow the SPA's own routes.
+
+### Operating notes
+
+- **Shutdown.** Give workers a stop grace period of at least two minutes. On `SIGTERM` a worker hands an extracting run back to the queue without spending a retry; a merge already under way is allowed to finish.
+- **Network reach.** The API and workers must be able to reach your source and destination databases. Link-local addresses (cloud metadata) are always refused.
+- **CDC and replication slots.** Each CDC pipeline holds a replication slot on its source database, so WAL is retained until runs consume it. Deleting a pipeline drops its slot when it can; if the last CDC pipeline on a database is removed, check for a leftover `dr_slot_*` slot and drop it with `pg_drop_replication_slot`.
+- **Login throttling is per process.** Each API replica keeps its own failure counts, a restart resets them, and behind a proxy the client address is the proxy's unless the API server is configured to trust forwarded headers.
+- **Sign-in is app login only** for now. OAuth/SSO is not implemented.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `engine/` | The Python package (`src/dataroute/`), tests, Alembic migrations, the three Dockerfiles. |
+| `web/` | The React SPA. |
+| `docs/superpowers/specs/` | Design documents for individual features. |
+| `docs/reviews/` | Review notes. |
+| `CLAUDE.md` | Detailed engineering notes: invariants, conventions and the reasoning behind them. Read it before changing the engine. |
