@@ -1189,6 +1189,27 @@ table.grid td.last-run {
 .pill.cancelled {
   color: var(--muted);
 }
+
+/* Where a run in flight is: one segment per stage, the current one pulsing. */
+.stage-progress {
+  display: inline-flex;
+  gap: var(--space-1);
+  margin-left: var(--space-2);
+  vertical-align: middle;
+}
+.stage-seg {
+  width: var(--space-4);
+  height: var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--border-strong);
+}
+.stage-seg.done {
+  background: var(--info);
+}
+.stage-seg.on {
+  background: var(--info);
+  animation: pulse 1.4s ease-in-out infinite;
+}
 /* Paused is a deliberate state, not an absent one — warn-coloured like the other
    live statuses rather than muted grey. */
 .pill.paused::before {

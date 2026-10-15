@@ -7,11 +7,12 @@ import PipelineActions from '../components/PipelineActions'
 import Pagination from '../components/Pagination'
 import RunFilters from '../components/RunFilters'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
-import { pipelineStatusClass, relativeTime, statusClass, statusLabel } from '../lib/runs'
+import { isActive, pipelineStatusClass, relativeTime, statusClass, statusLabel } from '../lib/runs'
 import { scheduleText } from '../lib/schedule'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
+import { usePolling } from '../lib/usePolling'
 
 const HEALTH_WINDOW = 20
 const FAILURES = new Set(['FAILED', 'CONFIG_ERROR'])
@@ -37,24 +38,35 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   const [recent, setRecent] = useState<Run[] | null>(null)
   const [error, setErrorFor, errors] = useErrorSlots()
   const beginRequest = useLatestRequest()
+  const beginPipelineRequest = useLatestRequest()
+  const beginHealthRequest = useLatestRequest()
 
+  // Latest wins for each: polling overlaps with the reloads an action triggers.
   const loadPipeline = useCallback(() => {
     if (!id) return
+    const pipelineCurrent = beginPipelineRequest()
     api
       .getPipeline(id)
       .then((p) => {
+        if (!pipelineCurrent()) return
         setPipeline(p)
         setErrorFor('pipeline', null)
       })
-      .catch((e) => setErrorFor('pipeline', loadFailed('this pipeline', e)))
+      .catch((e) => {
+        if (pipelineCurrent()) setErrorFor('pipeline', loadFailed('this pipeline', e))
+      })
+    const healthCurrent = beginHealthRequest()
     api
       .pipelineRuns(id, { limit: HEALTH_WINDOW })
       .then((p) => {
+        if (!healthCurrent()) return
         setRecent(p.items)
         setErrorFor('health', null)
       })
-      .catch((e) => setErrorFor('health', loadFailed('recent runs', e)))
-  }, [id, setErrorFor])
+      .catch((e) => {
+        if (healthCurrent()) setErrorFor('health', loadFailed('recent runs', e))
+      })
+  }, [id, beginPipelineRequest, beginHealthRequest, setErrorFor])
 
   const loadRuns = useCallback(() => {
     if (!id) return
@@ -94,6 +106,13 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
     loadPipeline()
     loadRuns()
   }
+
+  // Follow a queued or running run without a reload; stops once none is in flight.
+  usePolling(
+    refresh,
+    [...(runs ?? []), ...(recent ?? [])].some((r) => isActive(r.status)) ||
+      (pipeline?.last_run != null && isActive(pipeline.last_run.status)),
+  )
 
   const names = useMemo(
     () => Object.fromEntries(connections.map((c) => [c.id, c.name])),

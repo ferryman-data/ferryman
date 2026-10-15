@@ -14,6 +14,7 @@ import {
 } from '../lib/runs'
 import ConfirmDialog from './ConfirmDialog'
 import { listStatus } from '../lib/listState'
+import StageProgress from './StageProgress'
 
 interface Props {
   // null until the first response; the page shows a load error itself.
@@ -167,6 +168,7 @@ function RunRows({
           >
             <span className={statusClass(r.status)}>{statusLabel(r.status)}</span>
           </button>
+          <StageProgress status={r.status} />
           {isRetryable(r.status) && (
             <span className="muted small">
               {' '}

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import Pipelines from './Pipelines'
 import { api, type Pipeline } from '../api/client'
@@ -189,5 +189,58 @@ describe('Pipelines empty state', () => {
     await waitFor(() => expect(screen.getByText(/gateway timeout/)).toBeInTheDocument())
     expect(screen.queryByText('No pipelines yet')).toBeNull()
     expect(screen.queryByText('Loading…')).toBeNull()
+  })
+})
+
+
+describe('Pipelines page follows a run in flight', () => {
+  const inFlight = (status: string) =>
+    pipeline({
+      last_run: { id: 'r1', status, queued_at: new Date().toISOString(), completed_at: null },
+    })
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('shows the stage of a queued or running pipeline, and refreshes the row without a reload', async () => {
+    const list = vi
+      .spyOn(api, 'listPipelines')
+      .mockResolvedValueOnce([inFlight('QUEUED')])
+      .mockResolvedValueOnce([inFlight('RUNNING')])
+      .mockResolvedValue([
+        pipeline({
+          last_run: {
+            id: 'r1', status: 'SUCCEEDED', queued_at: new Date().toISOString(), completed_at: new Date().toISOString(),
+          },
+        }),
+      ])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Queued')).toBeInTheDocument())
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuetext', 'Queued, step 1 of 5')
+
+    await tick(3000)
+    await waitFor(() => expect(screen.getByText('Running')).toBeInTheDocument())
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuetext', 'Running, step 3 of 5')
+
+    await tick(3000)
+    await waitFor(() => expect(screen.getByText('Succeeded')).toBeInTheDocument())
+    expect(screen.queryByRole('progressbar')).toBeNull()
+
+    const calls = list.mock.calls.length
+    await tick(15000)
+    expect(list.mock.calls.length).toBe(calls)
+  })
+
+  it('does not poll when nothing is in flight', async () => {
+    const list = vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    await tick(15000)
+    expect(list).toHaveBeenCalledTimes(1)
   })
 })

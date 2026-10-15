@@ -21,7 +21,7 @@ DataRoute copies tables between databases on a schedule. You describe a **pipeli
 
 | Component | What it does | Entry point |
 |---|---|---|
-| `web/` | The UI: connections, a 3-step pipeline wizard, run monitoring. React 19, TypeScript, Vite. | `npm run dev` |
+| `web/` | The UI: connections, a 3-step pipeline wizard, run monitoring. A queued or running run updates in place, with its current stage, without reloading the page. React 19, TypeScript, Vite. | `npm run dev` |
 | `engine/` API | Authentication, connections, pipelines, runs. FastAPI. | `dataroute-api` |
 | `engine/` scheduler | Turns schedules and retries into queued runs. | `dataroute-scheduler` |
 | `engine/` worker | Claims queued runs and executes them: extract, stage, then merge into the destination. | `dataroute-worker` |

@@ -7,6 +7,8 @@ import RunFilters from '../components/RunFilters'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
+import { isActive } from '../lib/runs'
+import { usePolling } from '../lib/usePolling'
 
 export default function Runs() {
   const [runs, setRuns] = useState<Run[] | null>(null)
@@ -45,6 +47,9 @@ export default function Runs() {
     api.listPipelines().then(setPipelines).catch((e) => setErrorFor('pipelines', loadFailed('pipelines', e)))
     api.catalogOptions().then(setOptions).catch((e) => setErrorFor('options', loadFailed('filter options', e)))
   }, [setErrorFor])
+
+  // Follow a queued or running run without a reload; stops once none is in flight.
+  usePolling(() => setRefresh((n) => n + 1), (runs ?? []).some((r) => isActive(r.status)))
 
   const names = useMemo(
     () => Object.fromEntries(pipelines.map((p) => [p.id, p.name])),
