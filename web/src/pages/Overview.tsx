@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type Connection, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
 import { loadFailed } from '../lib/errors'
+import { useErrorSlots } from '../lib/errorSlots'
+import { useLatestRequest } from '../lib/latest'
+import { isActive } from '../lib/runs'
+import { usePolling } from '../lib/usePolling'
 
 const fmt = (n: number) => n.toLocaleString()
 
@@ -12,16 +16,32 @@ export default function Overview() {
   const [fetchedPipelines, setPipelines] = useState<Pipeline[] | null>(null)
   const pipelines = useMemo(() => fetchedPipelines ?? [], [fetchedPipelines])
   const [connections, setConnections] = useState<Connection[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setErrorFor, errors] = useErrorSlots()
+  const beginRunsRequest = useLatestRequest()
 
-  useEffect(() => {
+  const loadRuns = useCallback(() => {
+    // Latest wins, and a successful poll clears an earlier failure of its own.
+    const isCurrent = beginRunsRequest()
     api
       .listRuns({ limit: 50 })
-      .then((p) => setRuns(p.items))
-      .catch((e) => setError(loadFailed('runs', e)))
-    api.listPipelines().then(setPipelines).catch((e) => setError(loadFailed('pipelines', e)))
-    api.listConnections().then(setConnections).catch((e) => setError(loadFailed('connections', e)))
-  }, [])
+      .then((p) => {
+        if (!isCurrent()) return
+        setRuns(p.items)
+        setErrorFor('runs', null)
+      })
+      .catch((e) => {
+        if (isCurrent()) setErrorFor('runs', loadFailed('runs', e))
+      })
+  }, [beginRunsRequest, setErrorFor])
+
+  useEffect(() => {
+    loadRuns()
+    api.listPipelines().then(setPipelines).catch((e) => setErrorFor('pipelines', loadFailed('pipelines', e)))
+    api.listConnections().then(setConnections).catch((e) => setErrorFor('connections', loadFailed('connections', e)))
+  }, [loadRuns, setErrorFor])
+
+  // Follow a queued or running run without a reload; stops once none is in flight.
+  usePolling(loadRuns, (fetchedRuns ?? []).some((r) => isActive(r.status)))
 
   const names = useMemo(
     () => Object.fromEntries(pipelines.map((p) => [p.id, p.name])),
@@ -102,7 +122,7 @@ export default function Overview() {
       </div>
 
       <div className="label">Recent runs{active > 0 ? ` · ${active} in flight` : ''}</div>
-      <RunsTable runs={fetchedRuns && fetchedRuns.slice(0, 15)} error={error} pipelineName={(id) => names[id] ?? id.slice(0, 8)} />
+      <RunsTable runs={fetchedRuns && fetchedRuns.slice(0, 15)} error={errors.runs ?? null} pipelineName={(id) => names[id] ?? id.slice(0, 8)} />
         </>
       )}
     </div>

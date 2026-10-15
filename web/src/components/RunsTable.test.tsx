@@ -109,6 +109,20 @@ describe('RunsTable', () => {
     expect(cells('FAILED')).toEqual(['—', '—', '—'])
   })
 
+  it('shows where a run in flight is, and nothing for a finished one', () => {
+    render(
+      <RunsTable
+        runs={[
+          run({ id: 'a', status: 'MERGING', completed_at: null }),
+          run({ id: 'b', status: 'SUCCEEDED' }),
+        ]}
+      />,
+    )
+    const bars = screen.getAllByRole('progressbar')
+    expect(bars).toHaveLength(1)
+    expect(bars[0]).toHaveAttribute('aria-valuetext', 'Merging, step 5 of 5')
+  })
+
   it('expands a row to reveal detail, and collapses it again', () => {
     render(<RunsTable runs={[run()]} />)
     expect(screen.queryByText(/worker w1/)).toBeNull()

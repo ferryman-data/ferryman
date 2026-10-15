@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
-import { pipelineStatusClass, relativeTime, statusClass, statusLabel } from '../lib/runs'
+import { isActive, pipelineStatusClass, relativeTime, statusClass, statusLabel } from '../lib/runs'
 import { scheduleText } from '../lib/schedule'
 import PipelineActions from '../components/PipelineActions'
 import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
+import { useLatestRequest } from '../lib/latest'
+import { usePolling } from '../lib/usePolling'
+import StageProgress from '../components/StageProgress'
 
 export default function Pipelines() {
   const navigate = useNavigate()
@@ -13,16 +16,25 @@ export default function Pipelines() {
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
 
+  const beginRequest = useLatestRequest()
   const load = () => {
+    // Latest wins: polling overlaps with the reloads an action triggers.
+    const isCurrent = beginRequest()
     api
       .listPipelines()
       .then((p) => {
+        if (!isCurrent()) return
         setPipelines(p)
         setError(null)
       })
-      .catch((e) => setError(loadFailed('pipelines', e)))
+      .catch((e) => {
+        if (isCurrent()) setError(loadFailed('pipelines', e))
+      })
   }
-  useEffect(load, [])
+  useEffect(load, [beginRequest])
+
+  // Follow a queued or running pipeline without a reload; stops once none is in flight.
+  usePolling(load, (pipelines ?? []).some((p) => p.last_run != null && isActive(p.last_run.status)))
 
   const needle = filter.trim().toLowerCase()
   const shown = (pipelines ?? []).filter((p) => p.name.toLowerCase().includes(needle))
@@ -87,7 +99,8 @@ export default function Pipelines() {
                 <td className="last-run">
                   {p.last_run ? (
                     <>
-                      <span className={statusClass(p.last_run.status)}>{statusLabel(p.last_run.status)}</span>{' '}
+                      <span className={statusClass(p.last_run.status)}>{statusLabel(p.last_run.status)}</span>
+                      <StageProgress status={p.last_run.status} />{' '}
                       <span className="muted small">{relativeTime(p.last_run.queued_at)}</span>
                     </>
                   ) : (

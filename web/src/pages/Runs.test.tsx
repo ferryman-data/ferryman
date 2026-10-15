@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import Runs from './Runs'
 import { api, type CatalogOptions, type Pipeline, type Run } from '../api/client'
@@ -146,5 +146,33 @@ describe('Runs empty state', () => {
     render(<Runs />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText(/gateway timeout/)).toBeInTheDocument())
     expect(screen.queryByText('No runs yet.')).toBeNull()
+  })
+})
+
+describe('Runs page follows a run in flight', () => {
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('refreshes the table while a run is in flight, and stops once it finishes', async () => {
+    const list = vi
+      .spyOn(api, 'listRuns')
+      .mockResolvedValueOnce({ items: [run({ status: 'STAGED', completed_at: null })], total: 1 })
+      .mockResolvedValue({ items: [run({ status: 'SUCCEEDED' })], total: 1 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([{ id: 'p1', name: 'Demo' } as Pipeline])
+    vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
+    render(<Runs />, { wrapper: MemoryRouter })
+    await waitFor(() => expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuetext', 'Staged, step 4 of 5'))
+
+    await tick(3000)
+    await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull())
+    expect(list).toHaveBeenCalledTimes(2)
+
+    await tick(15000)
+    expect(list).toHaveBeenCalledTimes(2)
   })
 })

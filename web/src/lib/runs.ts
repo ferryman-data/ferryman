@@ -21,7 +21,10 @@ export function statusLabel(status: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
-const ACTIVE = new Set(['QUEUED', 'CLAIMED', 'RUNNING', 'STAGED', 'MERGING'])
+// The stages of a run in flight, in order. The worker moves a run through them one by one.
+export const STAGES = ['QUEUED', 'CLAIMED', 'RUNNING', 'STAGED', 'MERGING']
+
+const ACTIVE = new Set(STAGES)
 
 export function isActive(status: string): boolean {
   return ACTIVE.has(status)

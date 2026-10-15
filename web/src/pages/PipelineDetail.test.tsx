@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import PipelineDetail from './PipelineDetail'
 import { api, type CatalogOptions, type Connection, type Pipeline, type Run } from '../api/client'
@@ -277,5 +277,33 @@ describe('PipelineDetail loading', () => {
     )
     fireEvent.click(failed as HTMLElement)
     await waitFor(() => expect(screen.queryByText(/gateway timeout/)).toBeNull())
+  })
+})
+
+describe('PipelineDetail follows a run in flight', () => {
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('refreshes the runs while one is in flight, and stops once it finishes', async () => {
+    stub()
+    const runs = vi
+      .spyOn(api, 'pipelineRuns')
+      .mockResolvedValueOnce({ items: [{ ...run, status: 'RUNNING', completed_at: null } as Run], total: 1 })
+      .mockResolvedValueOnce({ items: [{ ...run, status: 'RUNNING', completed_at: null } as Run], total: 1 })
+      .mockResolvedValue({ items: [run], total: 1 })
+    renderPage()
+    await waitFor(() => expect(screen.getAllByRole('progressbar').length).toBeGreaterThan(0))
+
+    await tick(3000)
+    await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull())
+
+    const calls = runs.mock.calls.length
+    await tick(15000)
+    expect(runs.mock.calls.length).toBe(calls)
   })
 })

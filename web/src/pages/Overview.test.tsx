@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import Overview from './Overview'
@@ -94,5 +94,32 @@ describe('Overview metrics', () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([{ id: 'p1', name: 'Demo' } as Pipeline])
     render(<Overview />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+  })
+})
+
+describe('Overview follows a run in flight', () => {
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('refreshes the recent runs while one is in flight, and stops once it finishes', async () => {
+    const list = vi
+      .spyOn(api, 'listRuns')
+      .mockResolvedValueOnce({ items: [run({ status: 'RUNNING', completed_at: null })], total: 1 })
+      .mockResolvedValue({ items: [run({ status: 'SUCCEEDED' })], total: 1 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    render(<Overview />, { wrapper: MemoryRouter })
+    await waitFor(() => expect(screen.getByRole('progressbar')).toBeInTheDocument())
+
+    await tick(3000)
+    await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull())
+    expect(list).toHaveBeenCalledTimes(2)
+
+    await tick(15000)
+    expect(list).toHaveBeenCalledTimes(2)
   })
 })
