@@ -238,5 +238,5 @@ Terminate TLS at the proxy. Proxying bare paths such as `/pipelines` to the API 
 | `engine/` | The Python package (`src/dataroute/`), tests, Alembic migrations, the three Dockerfiles. |
 | `web/` | The React SPA. |
 | `docs/superpowers/specs/` | Design documents for individual features. |
-| `docs/reviews/` | Review notes. |
+
 | `CLAUDE.md` | Detailed engineering notes: invariants, conventions and the reasoning behind them. Read it before changing the engine. |
