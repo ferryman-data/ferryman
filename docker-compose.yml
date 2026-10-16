@@ -9,7 +9,7 @@ x-engine-env: &engine-env
   DATAROUTE_SECRET_KEY: YmPfRuBOdxtRKekq2EmPeEKp5A4P7l4ELIxcWAS2_Gk=
   # Uncomment to let destination connections write into "db" (any schema but DataRoute's
   # own). Read by both the API and the worker, so it lives here, not on one service.
-  # DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION: "true"
+  DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION: "true"
 
 services:
   db:
