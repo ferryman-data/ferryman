@@ -6,6 +6,8 @@ const draft: WizardDraft = {
   namespace: 'sales',
   stream: 'orders',
   destConnId: 'd1',
+  destNamespace: 'warehouse',
+  destTable: 'orders_copy',
   readStrategy: 'INCREMENTAL',
   cursorColumn: 'updated_at',
   writeMode: 'MERGE',

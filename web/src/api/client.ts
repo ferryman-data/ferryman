@@ -15,10 +15,17 @@ export interface JsonSchemaProp {
   // with the field before.
   'x-group'?: 'credentials'
   'x-pair'?: boolean
+  // Where a destination's target setting is prefilled from: the source's namespace or stream.
+  'x-default-from'?: 'source.namespace' | 'source.stream'
   description?: string
   enum?: string[]
   default?: string
   examples?: (string | number)[]
+}
+
+// What a destination says a pipeline may set about where it writes.
+export interface TargetSchema {
+  properties?: Record<string, JsonSchemaProp>
 }
 
 interface JsonSchema {
@@ -36,7 +43,9 @@ export interface ConnectorCatalogEntry {
   supported_strategies?: string[]
   // Sources with a level above their streams (a schema, a database) that a connection may
   // leave unset: the config key it lives under, the connector's word for it, its default.
-  namespace?: { key: string; label: string; default: string | null }
+  namespace?: { key: string; label: string; default: string | null; creatable?: boolean }
+  // Destinations: what a pipeline can set about where it writes (namespace, table).
+  target_schema?: TargetSchema
   supported_write_modes?: string[]
   supported_delete_strategies?: string[]
 }
@@ -105,6 +114,7 @@ export interface Pipeline {
   delete_strategy: string
   primary_key_columns: string[]
   read_config: Record<string, unknown> | null
+  target_config?: Record<string, string> | null
   schedule_type: string
   schedule_config: Record<string, unknown> | null
   status: string
@@ -122,6 +132,7 @@ export interface PipelineCreate {
   delete_strategy: string
   primary_key_columns: string[]
   read_config?: Record<string, unknown> | null
+  target_config?: Record<string, string> | null
   schedule_type: string
   schedule_config?: Record<string, unknown> | null
 }
@@ -253,6 +264,15 @@ export const api = {
   testConnection: (id: string) => request<TestResult>('POST', `/connections/${id}/test`),
 
   catalogOptions: () => request<CatalogOptions>('GET', '/catalog/options'),
+  // The namespaces a destination already has, and creating one (returns the list).
+  createNamespace: (connId: string, name: string) =>
+    request<{ namespaces: string[] }>('POST', `/connections/${connId}/namespaces`, { name }),
+  // What the pipelines on a destination connection write, so the wizard can avoid a collision.
+  listTargets: (connId: string) =>
+    request<{ targets: { namespace: string | null; table: string; pipeline: { id: string; name: string } }[] }>(
+      'GET',
+      `/connections/${connId}/targets`,
+    ),
   listNamespaces: (connId: string) =>
     request<{ namespaces: string[] }>('GET', `/connections/${connId}/namespaces`),
   // `pipelines` names the streams that already have a pipeline in this namespace.

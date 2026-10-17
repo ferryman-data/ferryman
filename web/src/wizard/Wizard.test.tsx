@@ -831,3 +831,260 @@ describe('Wizard source namespace', () => {
     expect(trigger('Schema')).toBeNull()
   })
 })
+
+describe('Wizard destination target', () => {
+  const sourceNs = { key: 'schema', label: 'Schema', default: 'public' }
+  const targetSchema = {
+    properties: {
+      namespace: { type: 'string', title: 'Schema', examples: ['sales'], 'x-default-from': 'source.namespace' as const },
+      table: { type: 'string', title: 'Table', examples: ['orders'], 'x-default-from': 'source.stream' as const },
+    },
+  }
+  const catalog = (over: { destNs?: boolean; withTarget?: boolean } = {}): ConnectorCatalogEntry[] =>
+    connectors.map((c) => {
+      if (c.role === 'source' && c.name === 'postgres') return { ...c, namespace: sourceNs }
+      if (c.role === 'destination' && over.withTarget !== false)
+        return {
+          ...c,
+          namespace: { key: 'schema', label: 'Schema', default: 'public', creatable: true },
+          target_schema: targetSchema,
+        }
+      return c
+    })
+
+  let destNamespaces: string[]
+
+  beforeEach(() => {
+    destNamespaces = ['public', 'sales']
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue(catalog())
+    vi.spyOn(api, 'listNamespaces').mockImplementation(async (id: string) => ({
+      namespaces: id === 'd1' ? [...destNamespaces] : ['archive', 'public', 'sales'],
+    }))
+    vi.spyOn(api, 'listTargets').mockResolvedValue({ targets: [] })
+    vi.spyOn(api, 'createNamespace').mockImplementation(async (_id: string, name: string) => {
+      destNamespaces = [...destNamespaces, name]
+      return { namespaces: [...destNamespaces] }
+    })
+  })
+
+  const trigger = (labelText: string) =>
+    ([...document.querySelectorAll('label')]
+      .find((l) => l.textContent?.startsWith(labelText))
+      ?.querySelector('button[role=combobox]') as HTMLButtonElement | undefined) ?? null
+  const tableInput = () => screen.getByLabelText('Table') as HTMLInputElement
+  // Two "Schema" selects exist once a destination is picked: the source's, then the target's.
+  const targetSchemaTrigger = () =>
+    [...document.querySelectorAll('label')]
+      .filter((l) => l.textContent?.startsWith('Schema'))
+      .map((l) => l.querySelector('button[role=combobox]') as HTMLButtonElement)[1]
+
+  async function toDestination(sourceSchema = 'sales') {
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Schema', sourceSchema)
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'pg-dst (postgres)')
+    await waitFor(() => expect(document.querySelector('input[placeholder="orders"]')).not.toBeNull())
+  }
+
+  it("prefills the target schema from the source's and the table from the stream", async () => {
+    await toDestination()
+
+    await waitFor(() => expect(targetSchemaTrigger().textContent).toContain('sales'))
+    expect(tableInput().value).toBe('orders')
+  })
+
+  it("falls back to the destination's own default when the source has no namespace", async () => {
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue(
+      catalog().map((c) => (c.role === 'source' && c.name === 'postgres' ? { ...c, namespace: undefined } : c)),
+    )
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'pg-dst (postgres)')
+
+    await waitFor(() => expect(trigger('Schema')?.textContent).toContain('public'))
+  })
+
+  it('locks the schema a destination connection fixes', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue(
+      connections.map((c) => (c.id === 'd1' ? { ...c, config: { schema: 'dst' } } : c)),
+    )
+    await toDestination()
+
+    await waitFor(() => expect(targetSchemaTrigger().disabled).toBe(true))
+    expect(targetSchemaTrigger().textContent).toContain('dst')
+  })
+
+  it('says when the schema does not exist on the destination and creates it', async () => {
+    destNamespaces = ['public']
+    await toDestination()
+    await screen.findByText(/Schema 'sales' doesn't exist on the destination/)
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create it' }))
+
+    await waitFor(() => expect(api.createNamespace).toHaveBeenCalledWith('d1', 'sales'))
+    await waitFor(() => expect(screen.queryByText(/doesn't exist on the destination/)).toBeNull())
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  it('shows why a create failed and stays blocked', async () => {
+    destNamespaces = ['public']
+    vi.mocked(api.createNamespace).mockRejectedValue(new Error('permission denied for database'))
+    await toDestination()
+    fireEvent.click(await screen.findByRole('button', { name: 'Create it' }))
+
+    await screen.findByText(/permission denied for database/)
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('suggests <schema>_<table> when the default is already written, and says so if that is too', async () => {
+    vi.mocked(api.listTargets).mockResolvedValue({
+      targets: [{ namespace: 'sales', table: 'orders', pipeline: { id: 'p1', name: 'sales-orders' } }],
+    })
+    await toDestination()
+
+    await waitFor(() => expect(tableInput().value).toBe('sales_orders'))
+    expect(screen.queryByText(/already writes this table/)).toBeNull()
+  })
+
+  it('blocks Next when the default and the suggestion are both written', async () => {
+    vi.mocked(api.listTargets).mockResolvedValue({
+      targets: [
+        { namespace: 'sales', table: 'orders', pipeline: { id: 'p1', name: 'one' } },
+        { namespace: 'sales', table: 'sales_orders', pipeline: { id: 'p2', name: 'two' } },
+      ],
+    })
+    await toDestination()
+
+    await screen.findByText(/already writes this table/)
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(tableInput(), { target: { value: 'orders_v2' } })
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  it('treats a table in another schema as free', async () => {
+    vi.mocked(api.listTargets).mockResolvedValue({
+      targets: [{ namespace: 'archive', table: 'orders', pipeline: { id: 'p1', name: 'other' } }],
+    })
+    await toDestination()
+
+    await waitFor(() => expect(tableInput().value).toBe('orders'))
+    expect(screen.queryByText(/already writes this table/)).toBeNull()
+  })
+
+  it('names the route, schemas included, in the header', async () => {
+    await toDestination()
+
+    await waitFor(() =>
+      expect(screen.getByText(/pg-src · sales\.orders → pg-dst · sales\.orders/)).toBeInTheDocument(),
+    )
+  })
+
+  it('suggests a pipeline name that tells same-named tables apart', async () => {
+    await toReview()
+
+    expect((screen.getByLabelText(/Pipeline name/) as HTMLInputElement).value).toBe('sales.orders → pg-dst')
+  })
+
+  it('names the route, schemas included, on the review step', async () => {
+    fireEvent.click(await toReview())
+
+    expect(screen.getAllByText('pg-src · sales.orders').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('pg-dst · sales.orders').length).toBeGreaterThan(0)
+  })
+
+  it('requires a table name', async () => {
+    await toDestination()
+    fireEvent.change(tableInput(), { target: { value: '   ' } })
+
+    await screen.findByText('Give the destination table a name.')
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('forgets a hand-typed table when the source table changes', async () => {
+    await toDestination()
+    fireEvent.change(tableInput(), { target: { value: 'custom' } })
+    expect(tableInput().value).toBe('custom')
+
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'] })
+    await choose('Schema', 'archive')
+    await choose('Table / stream', 'items')
+    await choose('Destination connection', 'pg-dst (postgres)')
+
+    await waitFor(() => expect(tableInput().value).toBe('items'))
+  })
+
+  async function toReview() {
+    await toDestination()
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    await screen.findByText('Behavior')
+    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    return screen.findByText('Create pipeline')
+  }
+
+  it('sends the target to pre-flight and on create', async () => {
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    fireEvent.click(await toReview())
+
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(vi.mocked(api.validatePipeline).mock.calls[0][0].target_config).toEqual({
+      namespace: 'sales', table: 'orders',
+    })
+    expect(create.mock.calls[0][0].target_config).toEqual({ namespace: 'sales', table: 'orders' })
+  })
+
+  it('sends only the table when the destination connection fixes the schema', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue(
+      connections.map((c) => (c.id === 'd1' ? { ...c, config: { schema: 'dst' } } : c)),
+    )
+    destNamespaces = ['dst']
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    fireEvent.click(await toReview())
+
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].target_config).toEqual({ table: 'orders' })
+  })
+
+  it('sends no target for a destination that declares none', async () => {
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue(catalog({ withTarget: false }))
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Schema', 'sales')
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'pg-dst (postgres)')
+    fireEvent.click(screen.getByText('Next'))
+    await screen.findByText('Behavior')
+    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    fireEvent.click(await screen.findByText('Create pipeline'))
+
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].target_config).toBeUndefined()
+    expect(screen.queryByLabelText('Table')).toBeNull()
+  })
+
+  it('restores a hand-typed table and schema after a reload', async () => {
+    sessionStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        sourceConnId: 's1', namespace: 'sales', stream: 'orders', destConnId: 'd1',
+        destNamespace: 'archive', destTable: 'orders_copy',
+      }),
+    )
+    destNamespaces = ['public', 'archive']
+    renderWizard()
+
+    await waitFor(() => expect(tableInput().value).toBe('orders_copy'))
+    expect(targetSchemaTrigger().textContent).toContain('archive')
+  })
+})
