@@ -97,6 +97,8 @@ Sign in with `admin@dataroute.dev` / `password123`, or `member@dataroute.dev` / 
 
 A second database, `demo-db`, is seeded with a `src.demo_customers` table so you can build a pipeline right away. Create a connection with host `demo-db`, port `5432`, database `demo`, user `postgres`, password `demo`, and use schema `src` for a source or `dst` for a destination.
 
+A SQL Server, `mssql`, runs beside it on `localhost:11433` with the AdventureWorks2022 sample database, which has several schemas. The first start downloads the backup from GitHub into a volume and restores it, so it needs network access and takes a while, and the image is `linux/amd64` (emulated on Apple Silicon). To read it, create a connection with the Azure SQL connector: server `mssql`, port `1433`, database `AdventureWorks2022`, user `dataroute_reader`, password `Reader_dev1!`, and trust the server certificate. That login is read-only. Leave the schema empty and the pipeline wizard asks which schema to read from; set one and the wizard uses it.
+
 The compose file is for development only: its secret key and passwords are public. DataRoute's own database (`db`) is off limits as a **source**: connectors refuse to read from it. The compose file sets `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION=true` for the API and the worker, so a **destination** may write into it, but never into the schema holding DataRoute's own tables. Delete that line from `docker-compose.yml` to restore the default, where destinations are refused too.
 
 ### Apps on your machine, database in Docker
