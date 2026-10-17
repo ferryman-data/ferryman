@@ -90,3 +90,88 @@ describe('Layout skip link', () => {
     expect(container.querySelector('main#main')).not.toBeNull()
   })
 })
+
+describe('Layout mobile menu', () => {
+  function shell() {
+    vi.spyOn(auth, 'useAuth').mockReturnValue({
+      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN' },
+      loading: false,
+      login: vi.fn(),
+      logout: vi.fn(),
+    } as never)
+    return render(
+      <MemoryRouter>
+        <ToastProvider>
+          <Layout />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+  }
+  const toggle = () => screen.getByRole('button', { name: /menu/i })
+  const sidebar = () => document.querySelector('aside.sidebar') as HTMLElement
+
+  it('has a menu button, closed, that points at the sidebar', () => {
+    shell()
+    expect(toggle().getAttribute('aria-label')).toBe('Open menu')
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(toggle().getAttribute('aria-controls')).toBe(sidebar().id)
+    expect(sidebar().id).not.toBe('')
+    expect(sidebar().classList.contains('open')).toBe(false)
+    expect(document.querySelector('.sidebar-backdrop')).toBeNull()
+  })
+
+  it('opens the sidebar, and the button then offers to close it', () => {
+    shell()
+    fireEvent.click(toggle())
+
+    expect(toggle().getAttribute('aria-label')).toBe('Close menu')
+    expect(toggle().getAttribute('aria-expanded')).toBe('true')
+    expect(sidebar().classList.contains('open')).toBe(true)
+    expect(document.querySelector('.sidebar-backdrop')).not.toBeNull()
+  })
+
+  it('moves focus into the menu when it opens', () => {
+    shell()
+    fireEvent.click(toggle())
+    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Overview' }))
+  })
+
+  it('closes on the backdrop', () => {
+    shell()
+    fireEvent.click(toggle())
+    fireEvent.click(document.querySelector('.sidebar-backdrop') as HTMLElement)
+
+    expect(sidebar().classList.contains('open')).toBe(false)
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('closes on Escape and gives focus back to the button', () => {
+    shell()
+    fireEvent.click(toggle())
+    fireEvent.keyDown(document, { key: 'Escape' })
+
+    expect(sidebar().classList.contains('open')).toBe(false)
+    expect(document.activeElement).toBe(toggle())
+  })
+
+  it('closes once a destination is chosen', () => {
+    shell()
+    fireEvent.click(toggle())
+    fireEvent.click(screen.getByRole('link', { name: 'Pipelines' }))
+
+    expect(sidebar().classList.contains('open')).toBe(false)
+  })
+
+  it('does not answer Escape while closed', () => {
+    shell()
+    const before = document.activeElement
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(document.activeElement).toBe(before)
+  })
+
+  it('keeps the account actions in the menu', () => {
+    shell()
+    expect(sidebar().contains(screen.getByText('Sign out'))).toBe(true)
+    expect(sidebar().contains(screen.getByText('Light mode'))).toBe(true)
+  })
+})
