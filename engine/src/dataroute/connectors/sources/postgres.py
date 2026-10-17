@@ -110,6 +110,9 @@ class PostgresSource(BaseSource):
     name = "postgres"
     version = "1.0.0"
     supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL, ReadStrategy.CDC]
+    namespace_key = "schema"
+    namespace_label = "Schema"
+    default_namespace = "public"
     cdc_prerequisites = [
         "wal_level = logical on the source server (changing it needs a restart).",
         "The wal2json output plugin installed on the source server.",
@@ -206,6 +209,18 @@ class PostgresSource(BaseSource):
         # name. Splitting "schema.table" broke dotted names and sent the destination's
         # writes into the source's schema name instead of its own configured schema.
         return self._schema, stream
+
+    def list_namespaces(self) -> list[str]:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT nspname FROM pg_namespace "
+                "WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema' "
+                "AND has_schema_privilege(nspname, 'USAGE') "
+                "ORDER BY nspname"
+            )
+            namespaces = [name for (name,) in cur.fetchall()]
+        self._conn.rollback()
+        return namespaces
 
     def list_streams(self) -> list[str]:
         with self._conn.cursor() as cur:

@@ -1182,6 +1182,51 @@ def test_a_failed_run_keeps_the_count_it_had_staged(session, tenant):
     assert run.records_extracted == 4
 
 
+def _run_with_namespace(session, tenant, *, connection_schema=None, namespace="sales"):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    pipeline.read_config = {"namespace": namespace} if namespace else None
+    if connection_schema:
+        sc.config = {**sc.config, "schema": connection_schema}
+    session.commit()
+    fake_src = _make_fake_source()
+    fake_src.namespace_key = "schema"
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = _make_fake_dst(WriteResult(1, 0, 0))
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+    session.expire_all()
+    return session.get(PipelineRun, run.id), fake_src
+
+
+def test_the_pipelines_namespace_reaches_the_source_connection(session, tenant):
+    run, fake_src = _run_with_namespace(session, tenant)
+
+    assert run.status == RunStatus.SUCCEEDED
+    assert fake_src.connect.call_args.args[0]["schema"] == "sales"
+
+
+def test_the_connections_own_namespace_is_left_as_it_is(session, tenant):
+    run, fake_src = _run_with_namespace(session, tenant, connection_schema="sales")
+
+    assert run.status == RunStatus.SUCCEEDED
+    assert fake_src.connect.call_args.args[0]["schema"] == "sales"
+
+
+def test_a_pipeline_namespace_that_differs_from_the_connections_is_a_config_error(session, tenant):
+    run, fake_src = _run_with_namespace(session, tenant, connection_schema="archive")
+
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "archive" in run.error_message and "sales" in run.error_message
+    fake_src.connect.assert_not_called()
+
+
+def test_a_pipeline_without_a_namespace_connects_with_the_connection_as_it_is(session, tenant):
+    run, fake_src = _run_with_namespace(session, tenant, namespace=None)
+
+    assert run.status == RunStatus.SUCCEEDED
+    assert "schema" not in fake_src.connect.call_args.args[0]
+
+
 def test_executor_config_error_when_source_pk_not_unique(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     fake_src = _make_fake_source()

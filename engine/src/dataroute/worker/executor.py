@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from dataroute.connectors.base import ServerText
 from dataroute.connectors.registry import ConnectorRegistry
 from dataroute.connectors.validation import (
+    apply_namespace,
     validate_capabilities,
     validate_connector_config,
     validate_source_stream,
@@ -147,6 +148,9 @@ class RunExecutor:
             resolved_dest = resolve_config(
                 dest_cfg.config, self._secret_resolver,
                 config_schema=destination.config_schema, tenant_id=dest_cfg.tenant_id,
+            )
+            resolved_source = apply_namespace(
+                source, resolved_source, (pipeline.read_config or {}).get("namespace")
             )
             validate_connector_config(source, resolved_source)
             validate_connector_config(destination, resolved_dest)

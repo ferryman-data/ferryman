@@ -20,6 +20,26 @@ def validate_connector_config(connector, config: dict) -> None:
         ) from exc
 
 
+def apply_namespace(source, config: dict, namespace: str | None) -> dict:
+    # A pipeline may name the namespace (schema, database) only when its connection leaves it
+    # unset. If both are set and differ the run fails here, before connecting: reading a
+    # same-named table from another namespace would be silent and wrong.
+    if not namespace:
+        return config
+    key = getattr(source, "namespace_key", None)
+    if key is None:
+        raise PipelineConfigError(f"{source.name} has no namespace, so the pipeline cannot set one")
+    configured = config.get(key)
+    if not configured:
+        return {**config, key: namespace}
+    if configured != namespace:
+        raise PipelineConfigError(
+            f"The connection is set to {key} '{configured}' but the pipeline asks for "
+            f"'{namespace}'"
+        )
+    return config
+
+
 def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestination) -> None:
     if pipeline.read_strategy not in source.supported_strategies:
         raise PipelineConfigError(

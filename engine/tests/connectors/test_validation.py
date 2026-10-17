@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from dataroute.connectors.destinations.postgres import PostgresDestination
-from dataroute.connectors.validation import validate_capabilities
+from dataroute.connectors.validation import apply_namespace, validate_capabilities
 from dataroute.errors import PipelineConfigError
 from dataroute.enums import DeleteStrategy, ReadStrategy, WriteMode
 
@@ -429,3 +429,48 @@ def test_stream_check_reports_cdc_prerequisites_only_for_cdc():
     validate_source_stream(_stream_pipeline(), source, _SRC_SCHEMA)
     with pytest.raises(PipelineConfigError, match="wal_level"):
         validate_source_stream(_stream_pipeline(ReadStrategy.CDC), source, _SRC_SCHEMA)
+
+
+def _namespaced(key="schema", name="postgres"):
+    return SimpleNamespace(name=name, namespace_key=key, namespace_label="Schema")
+
+
+def test_no_pipeline_namespace_leaves_the_config_alone():
+    config = {"host": "h"}
+    assert apply_namespace(_namespaced(), config, None) is config
+    assert apply_namespace(_namespaced(), config, "") is config
+
+
+def test_a_pipeline_namespace_fills_the_key_the_connection_left_unset():
+    got = apply_namespace(_namespaced(), {"host": "h"}, "sales")
+    assert got == {"host": "h", "schema": "sales"}
+
+
+@pytest.mark.parametrize("unset", [None, ""])
+def test_an_empty_connection_value_counts_as_unset(unset):
+    assert apply_namespace(_namespaced(), {"schema": unset}, "sales") == {"schema": "sales"}
+
+
+def test_the_connector_owns_the_key_name():
+    assert apply_namespace(_namespaced("database"), {}, "orders") == {"database": "orders"}
+
+
+def test_the_same_value_as_the_connection_is_fine():
+    config = {"schema": "sales"}
+    assert apply_namespace(_namespaced(), config, "sales") == config
+
+
+def test_a_different_value_than_the_connection_is_a_config_error():
+    with pytest.raises(PipelineConfigError, match="sales.*archive|archive.*sales"):
+        apply_namespace(_namespaced(), {"schema": "sales"}, "archive")
+
+
+def test_a_source_without_a_namespace_refuses_one():
+    with pytest.raises(PipelineConfigError, match="no namespace"):
+        apply_namespace(_namespaced(key=None, name="dynamo"), {}, "x")
+
+
+def test_the_input_config_is_not_modified():
+    config = {"host": "h"}
+    apply_namespace(_namespaced(), config, "sales")
+    assert config == {"host": "h"}

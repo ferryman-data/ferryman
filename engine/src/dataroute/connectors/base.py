@@ -44,6 +44,12 @@ class BaseSource(ABC):
     # What the source database must provide before CDC can work, shown when CDC is picked.
     # cdc_prerequisite_problems() checks them against the live source at pre-flight.
     cdc_prerequisites: list[str] = []
+    # The level above a stream that a connection may leave unset (a schema, a database): the
+    # config key it lives under, the wizard's word for it, and what leaving it unset means.
+    # None means the source has no such level and the wizard lists its streams directly.
+    namespace_key: str | None = None
+    namespace_label: str = ""
+    default_namespace: str | None = None
 
     @abstractmethod
     def connect(self, config: dict) -> None: ...
@@ -61,6 +67,10 @@ class BaseSource(ABC):
         # True when the last extract() yielded every row of the stream (a CDC bootstrap or
         # re-bootstrap), so the destination may treat keys absent from it as deleted.
         return False
+
+    def list_namespaces(self) -> list[str]:
+        # The values the namespace can take, for the UI selector. Default empty.
+        return []
 
     def list_streams(self) -> list[str]:
         # Enumerate the tables/views the source can read (for the UI table picker).
