@@ -3,12 +3,14 @@
 # admin@dataroute.dev / password123, or member@dataroute.dev / member123 to see what a
 # non-admin sees. Point source/destination connections at host "demo-db" port 5432
 # (db/user/password: demo/postgres/demo), schema "src" (seeded with demo_customers) or
-# "dst". "db" is DataRoute's own control-plane database: connectors refuse to connect to it.
+# "dst". "db" is DataRoute's own control-plane database: connectors refuse to read from it,
+# and write to it only because of the flag below (never into DataRoute's own schema).
 x-engine-env: &engine-env
   DATAROUTE_DB_URL: postgresql://postgres:pg@db:5432/dataroute
   DATAROUTE_SECRET_KEY: YmPfRuBOdxtRKekq2EmPeEKp5A4P7l4ELIxcWAS2_Gk=
-  # Uncomment to let destination connections write into "db" (any schema but DataRoute's
-  # own). Read by both the API and the worker, so it lives here, not on one service.
+  # On, so destination connections can write into "db" (any schema but DataRoute's own);
+  # sources are still refused. Read by both the API and the worker, so it lives here, not
+  # on one service. Delete the line to restore the default (off).
   DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION: "true"
 
 services:
