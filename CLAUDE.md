@@ -648,6 +648,7 @@ typography of any older mockup before treating it as a spec.
     property order is layout order. `tests/connectors/test_validation.py` holds every connector to
     this. JSON Schema ignores these keywords, so validation is unchanged. Single column, max-width
     460px; `Name *`; roles read Source/Destination.
+    **Where a pipeline writes is the server's answer** (`PipelineOut.writes_to`, `{namespace, table}`): `api/pipelines.py:_writes_to` runs `effective_target`, the executor's own rule, with one query for all the destination connections, and the list and detail only display it through `lib/target.ts:writesToText`; a destination connector that is no longer installed gives `{namespace: null, table}`.
     **The Pipelines list shows health** (UX review UX-11): a Last run column (status pill + relative
     time, "Never" without one), the schedule as a cadence (`lib/schedule.ts:scheduleText` — "every
     15m", "SLA 1h", "Manual", with `scheduler/evaluator.py`'s defaults for omitted keys) and a
@@ -655,7 +656,7 @@ typography of any older mockup before treating it as a spec.
     from one latest-run-per-pipeline window query (`api/pipelines.py:_latest_runs`); every endpoint
     that returns a pipeline includes it.
     **Pipeline detail is a key/value grid** (UX review UX-12): a `<dl class="kv">` with sentence-case
-    keys — Read, Write, Delete, Primary key, Cursor (INCREMENTAL only), Schedule (as a cadence),
+    keys — Writes to (the schema and table, first), Read, Write, Delete, Primary key, Cursor (INCREMENTAL only), Schedule (as a cadence),
     Next run (when there is one), Description (when set) — and a health line: the pipeline's `last_run` plus "N of the last M runs
     failed" (FAILED + CONFIG_ERROR) from its own `limit: 20` runs request, separate from the paged,
     filterable table.
@@ -690,7 +691,7 @@ typography of any older mockup before treating it as a spec.
     sideways, clips the corners and carries the shadow, so a wide table pans inside its box instead
     of the whole content pane (at 375px Pipelines measured 807px wide). The table itself must not be
     `overflow: hidden`, or a sticky cell inside it never sticks. At the 640px breakpoint, columns
-    marked `opt-col` (Pipelines: Stream, Write, Schedule) are hidden and `actions-cell` is sticky on
+    marked `opt-col` (Pipelines: Stream, Writes to, Write, Schedule) are hidden and `actions-cell` is sticky on
     the right. New tables get the wrapper; mark low-value columns `opt-col`.
     **A disabled wizard button says why** (UX review UX-18): `Wizard.tsx:blocker` returns the first
     unmet requirement in the order the step shows its fields ("Pick a cursor column for

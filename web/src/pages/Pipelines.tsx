@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
 import { isActive, pipelineStatusClass, relativeTime, statusClass, statusLabel } from '../lib/runs'
 import { scheduleText } from '../lib/schedule'
+import { writesToText } from '../lib/target'
 import PipelineActions from '../components/PipelineActions'
 import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
@@ -67,6 +68,7 @@ export default function Pipelines() {
             <tr>
               <th className="grow">Name</th>
               <th className="opt-col">Stream</th>
+              <th className="opt-col">Writes to</th>
               <th>Read</th>
               <th className="opt-col">Write</th>
               <th className="opt-col">Schedule</th>
@@ -91,6 +93,7 @@ export default function Pipelines() {
                   </Link>
                 </td>
                 <td className="mono opt-col">{p.stream}</td>
+                <td className="mono opt-col">{writesToText(p.writes_to)}</td>
                 <td><span className="tag">{p.read_strategy}</span></td>
                 <td className="opt-col">
                   <span className="tag">{p.write_mode}</span>
@@ -115,21 +118,21 @@ export default function Pipelines() {
             ))}
             {listStatus(pipelines, error) === 'loading' && (
               <tr>
-                <td colSpan={8} className="muted">
+                <td colSpan={9} className="muted">
                   Loading…
                 </td>
               </tr>
             )}
             {pipelines && pipelines.length > 0 && shown.length === 0 && (
               <tr>
-                <td colSpan={8} className="muted">
+                <td colSpan={9} className="muted">
                   No pipelines match “{filter}”.
                 </td>
               </tr>
             )}
             {listStatus(pipelines, error) === 'empty' && (
               <tr>
-                <td colSpan={8} className="empty">
+                <td colSpan={9} className="empty">
                   <span className="empty-t">No pipelines yet</span>
                   Create one to start routing data.
                 </td>
