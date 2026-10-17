@@ -5,6 +5,9 @@ export interface SelectOption {
   value: string
   label: string
   title?: string
+  // A disabled option stays listed but can't be picked; `note` says why, beside the label.
+  disabled?: boolean
+  note?: string
 }
 
 interface Props {
@@ -54,15 +57,24 @@ export default function Select({
     if (refocus) triggerRef.current?.focus()
   }, [])
 
+  const enabledFrom = useCallback(
+    (from: number, step: 1 | -1) => {
+      for (let i = from; i >= 0 && i < options.length; i += step) if (!options[i].disabled) return i
+      return -1
+    },
+    [options],
+  )
+
   const openList = useCallback(() => {
     if (disabled) return
-    setActive(selectedIndex >= 0 ? selectedIndex : 0)
+    setActive(selectedIndex >= 0 ? selectedIndex : Math.max(enabledFrom(0, 1), 0))
     setOpen(true)
-  }, [disabled, selectedIndex])
+  }, [disabled, selectedIndex, enabledFrom])
 
   const pick = useCallback(
     (index: number) => {
       const opt = options[index]
+      if (opt?.disabled) return
       if (opt) onChange(opt.value)
       close()
     },
@@ -131,7 +143,9 @@ export default function Select({
     typed.current.buffer = now - typed.current.at > TYPEAHEAD_MS ? key : typed.current.buffer + key
     typed.current.at = now
     const prefix = typed.current.buffer.toLowerCase()
-    const found = options.findIndex((o) => o.label.toLowerCase().startsWith(prefix))
+    const found = options.findIndex(
+      (o) => !o.disabled && o.label.toLowerCase().startsWith(prefix),
+    )
     if (found >= 0) setActive(found)
   }
 
@@ -147,19 +161,28 @@ export default function Select({
     switch (e.key) {
       case 'ArrowDown':
         e.preventDefault()
-        setActive((i) => Math.min(i + 1, options.length - 1))
+        setActive((i) => {
+          const j = enabledFrom(i + 1, 1)
+          return j >= 0 ? j : i
+        })
         break
       case 'ArrowUp':
         e.preventDefault()
-        setActive((i) => Math.max(i - 1, 0))
+        setActive((i) => {
+          const j = enabledFrom(i - 1, -1)
+          return j >= 0 ? j : i
+        })
         break
       case 'Home':
         e.preventDefault()
-        setActive(0)
+        setActive(Math.max(enabledFrom(0, 1), 0))
         break
       case 'End':
         e.preventDefault()
-        setActive(options.length - 1)
+        setActive((i) => {
+          const j = enabledFrom(options.length - 1, -1)
+          return j >= 0 ? j : i
+        })
         break
       case 'Enter':
       case ' ':
@@ -222,17 +245,20 @@ export default function Select({
                 id={`${listId}-opt-${i}`}
                 role="option"
                 aria-selected={o.value === value}
-                title={o.title}
+                aria-disabled={o.disabled || undefined}
+                title={o.title ?? o.note}
                 className={
                   'select-option' +
                   (i === active ? ' active' : '') +
-                  (o.value === value ? ' selected' : '')
+                  (o.value === value ? ' selected' : '') +
+                  (o.disabled ? ' disabled' : '')
                 }
                 onPointerDown={(e) => e.preventDefault()} // keep focus on the trigger
                 onClick={() => pick(i)}
-                onMouseEnter={() => setActive(i)}
+                onMouseEnter={() => !o.disabled && setActive(i)}
               >
                 {o.label}
+                {o.note && <span className="select-note">{o.note}</span>}
               </li>
             ))}
           </ul>,

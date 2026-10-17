@@ -12,10 +12,15 @@ function setup(over: Partial<Parameters<typeof RouteStep>[0]> = {}) {
     destConns,
     sourceConnId: '',
     destConnId: '',
+    namespace: '',
+    namespaceLocked: false,
+    namespaces: null as string[] | null,
     stream: '',
     streams: [] as string[],
+    taken: {} as Record<string, { id: string; name: string }>,
     columns: {} as Record<string, string>,
     onSelectSource: vi.fn(),
+    onSelectNamespace: vi.fn(),
     onSelectStream: vi.fn(),
     onSelectDest: vi.fn(),
     ...over,
@@ -83,5 +88,72 @@ describe('RouteStep selection', () => {
     setup({ sourceConnId: 's1', streams: ['orders'], stream: 'orders', columns: { id: 'integer' } })
     expect(screen.getByText('id')).toBeInTheDocument()
     expect(screen.getByText('integer')).toBeInTheDocument()
+  })
+})
+
+describe('RouteStep namespace', () => {
+  it('has no selector when the source has none', () => {
+    setup({ sourceConnId: 's1', streams: ['orders'] })
+    expect(labelled('Schema')).toBeUndefined()
+  })
+
+  it("shows the connector's word for it once a source is picked, not before", () => {
+    setup({ namespaceLabel: 'Database' })
+    expect(labelled('Database')).toBeUndefined()
+  })
+
+  it('offers the namespaces and reports the one chosen', async () => {
+    const props = setup({ sourceConnId: 's1', namespaceLabel: 'Schema', namespaces: ['archive', 'sales'] })
+
+    await chooseIn('Schema', 'sales')
+
+    expect(props.onSelectNamespace).toHaveBeenCalledWith('sales')
+  })
+
+  it('locks the selector to the value the connection sets', () => {
+    setup({
+      sourceConnId: 's1', namespaceLabel: 'Schema', namespace: 'sales', namespaceLocked: true,
+      namespaces: null, streams: ['orders'],
+    })
+    const trigger = labelled('Schema') as HTMLButtonElement
+    expect(trigger.disabled).toBe(true)
+    expect(trigger.textContent).toContain('sales')
+  })
+
+  it('shows a restored choice while the list is still loading', () => {
+    setup({ sourceConnId: 's1', namespaceLabel: 'Schema', namespace: 'sales', namespaces: null })
+    expect((labelled('Schema') as HTMLButtonElement).textContent).toContain('sales')
+  })
+
+  it('puts the selector between the source and the tables', () => {
+    setup({ sourceConnId: 's1', namespaceLabel: 'Schema', namespaces: ['sales'], streams: ['orders'] })
+    const labels = [...document.querySelectorAll('label')].map((l) => l.textContent ?? '')
+    const at = (t: string) => labels.findIndex((l) => l.startsWith(t))
+    expect(at('Source connection')).toBeLessThan(at('Schema'))
+    expect(at('Schema')).toBeLessThan(at('Table / stream'))
+  })
+
+  it('disables a table that has a pipeline and names it', () => {
+    const props = setup({
+      sourceConnId: 's1', streams: ['items', 'orders'],
+      taken: { orders: { id: 'p1', name: 'sales-orders' } },
+    })
+
+    fireEvent.click(labelled('Table / stream') as HTMLElement)
+    const orders = [...document.querySelectorAll<HTMLElement>('[role=option]')].find((o) =>
+      o.textContent?.startsWith('orders'),
+    ) as HTMLElement
+
+    expect(orders.getAttribute('aria-disabled')).toBe('true')
+    expect(orders.textContent).toContain('Pipeline already configured: sales-orders')
+    fireEvent.click(orders)
+    expect(props.onSelectStream).not.toHaveBeenCalled()
+  })
+
+  it('is not fooled by a table named like an object property', () => {
+    setup({ sourceConnId: 's1', streams: ['constructor', 'toString'], taken: {} })
+    fireEvent.click(labelled('Table / stream') as HTMLElement)
+    const disabled = document.querySelectorAll('[role=option][aria-disabled=true]')
+    expect(disabled.length).toBe(0)
   })
 })

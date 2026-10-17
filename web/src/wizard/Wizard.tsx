@@ -19,6 +19,11 @@ import { clearDraft, loadDraft, saveDraft } from './draft'
 
 const STEPS = ['Route', 'Behavior', 'Schedule & review']
 
+function configuredValue(conn: Connection | undefined, key: string): string {
+  const v = conn?.config[key]
+  return typeof v === 'string' ? v : ''
+}
+
 export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const [draft] = useState(loadDraft)
   const [params, setParams] = useSearchParams()
@@ -28,8 +33,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [options, setOptions] = useState<CatalogOptions | null>(null)
 
   const [sourceConnId, setSourceConnId] = useState(draft.sourceConnId ?? '')
+  const [namespace, setNamespace] = useState(draft.namespace ?? '')
+  const [namespaces, setNamespaces] = useState<string[] | null>(null)
   const [stream, setStream] = useState(draft.stream ?? '')
   const [streams, setStreams] = useState<string[]>([])
+  const [taken, setTaken] = useState<Record<string, { id: string; name: string }>>({})
   const [columns, setColumns] = useState<Record<string, string>>({})
   const [readStrategy, setReadStrategy] = useState(draft.readStrategy ?? 'FULL_LOAD')
   const [cursorColumn, setCursorColumn] = useState(draft.cursorColumn ?? '')
@@ -47,6 +55,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   useEffect(() => {
     saveDraft({
       sourceConnId,
+      namespace,
       stream,
       destConnId,
       readStrategy,
@@ -63,6 +72,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     })
   }, [
     sourceConnId,
+    namespace,
     stream,
     destConnId,
     readStrategy,
@@ -83,6 +93,14 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // or a draft another tab cleared — so it is capped at the first incomplete step.
   // Only an integer names a step: 2.5 gave a fractional index that matched no step, and the
   // page was an empty card.
+  const sourceConn = connections.find((c) => c.id === sourceConnId)
+  const sourceConnector = connectors.find((c) => c.role === 'source' && c.name === sourceConn?.connector)
+  const namespaceInfo = sourceConnector?.namespace
+  const configuredNamespace = namespaceInfo ? configuredValue(sourceConn, namespaceInfo.key) : ''
+  const needsNamespace = Boolean(namespaceInfo) && !configuredNamespace
+  // What the pipeline carries: only a choice the connection did not already make for it.
+  const chosenNamespace = needsNamespace ? namespace : ''
+
   const rawStep = params.get('step')
   const requestedStep = Number(rawStep)
   const requested = Math.min(
@@ -90,7 +108,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     STEPS.length - 1,
   )
   const reachable =
-    !sourceConnId || !stream || !destConnId
+    !sourceConnId || (needsNamespace && !namespace) || !stream || !destConnId
       ? 0
       : primaryKey.length === 0 || (readStrategy === 'INCREMENTAL' && !cursorColumn)
         ? 1
@@ -114,17 +132,17 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [validation, setValidation] = useState<ValidateResult | null>(null)
   const [validationWarning, setValidationWarning] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const beginNamespacesRequest = useLatestRequest()
   const beginStreamsRequest = useLatestRequest()
   const beginSchemaRequest = useLatestRequest()
   const beginValidationRequest = useLatestRequest()
 
   const [connectionsLoaded, setConnectionsLoaded] = useState(false)
+  const [connectorsLoaded, setConnectorsLoaded] = useState(false)
 
   const sourceConns = connections.filter((c) => c.role === 'source')
   const destConns = connections.filter((c) => c.role === 'destination')
-  const sourceConn = connections.find((c) => c.id === sourceConnId)
   const destConn = connections.find((c) => c.id === destConnId)
-  const sourceConnector = connectors.find((c) => c.role === 'source' && c.name === sourceConn?.connector)
   const destConnector = connectors.find((c) => c.role === 'destination' && c.name === destConn?.connector)
   const supportedRead = useMemo(() => sourceConnector?.supported_strategies ?? [], [sourceConnector])
 
@@ -170,6 +188,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     }
   }, [supportedRead, readStrategy])
 
+  const readConfig = () => {
+    const config: Record<string, string> = {}
+    if (readStrategy === 'INCREMENTAL') config.cursor_column = cursorColumn
+    if (chosenNamespace) config.namespace = chosenNamespace
+    return Object.keys(config).length > 0 ? config : null
+  }
+
   const next = () => {
     if (step === 1) {
       // Entering Schedule & review: suggest a name (until the user edits it) and clear the
@@ -195,7 +220,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         delete_strategy: deleteStrategy,
         primary_key_columns: primaryKey,
         stream,
-        read_config: readStrategy === 'INCREMENTAL' ? { cursor_column: cursorColumn } : null,
+        read_config: readConfig(),
       })
       .then((v) => {
         if (isCurrent()) setValidation(v)
@@ -212,41 +237,76 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // strategy. Left in place they were submitted even though nothing showed them selected.
   const selectSource = async (id: string) => {
     setSourceConnId(id)
+    setNamespace('')
+    setNamespaces(null)
     setStream('')
     setColumns({})
     setStreams([])
+    setTaken({})
     setPrimaryKey([])
     setCursorColumn('')
     const conn = connections.find((c) => c.id === id)
-    const supported =
-      connectors.find((c) => c.role === 'source' && c.name === conn?.connector)?.supported_strategies ?? []
+    const connector = connectors.find((c) => c.role === 'source' && c.name === conn?.connector)
+    const supported = connector?.supported_strategies ?? []
     if (supported.length > 0 && !supported.includes(readStrategy)) setReadStrategy(supported[0])
     beginSchemaRequest()
-    await loadStreams(id)
+    // A source with a level above its tables that the connection leaves open is asked for it
+    // first: listing tables before it is chosen would show the wrong ones.
+    if (connector?.namespace && !configuredValue(conn, connector.namespace.key)) {
+      beginStreamsRequest()
+      await loadNamespaces(id)
+    } else {
+      beginNamespacesRequest()
+      await loadStreams(id)
+    }
+  }
+  const selectNamespace = async (n: string) => {
+    setNamespace(n)
+    setStream('')
+    setColumns({})
+    setStreams([])
+    setTaken({})
+    setPrimaryKey([])
+    setCursorColumn('')
+    beginSchemaRequest()
+    await loadStreams(sourceConnId, n)
   }
   const selectStream = async (s: string) => {
     setStream(s)
     setColumns({})
     setPrimaryKey([])
     setCursorColumn('')
-    await loadColumns(sourceConnId, s)
+    await loadColumns(sourceConnId, s, chosenNamespace || undefined)
   }
-  // A source picked after this one supersedes it, and a stream picked under it is stale.
-  async function loadStreams(id: string) {
-    const isCurrent = beginStreamsRequest()
+  async function loadNamespaces(id: string) {
+    const isCurrent = beginNamespacesRequest()
     if (!id) return
     try {
-      const { streams } = await api.listStreams(id)
-      if (isCurrent()) setStreams(streams)
+      const { namespaces } = await api.listNamespaces(id)
+      if (isCurrent()) setNamespaces(namespaces)
     } catch (e) {
       if (isCurrent()) setError(String(e))
     }
   }
-  async function loadColumns(id: string, s: string) {
+  // A source picked after this one supersedes it, and a stream picked under it is stale.
+  async function loadStreams(id: string, ns?: string) {
+    const isCurrent = beginStreamsRequest()
+    if (!id) return
+    try {
+      const { streams, pipelines } = await api.listStreams(id, ns)
+      if (isCurrent()) {
+        setStreams(streams)
+        setTaken(pipelines ?? {})
+      }
+    } catch (e) {
+      if (isCurrent()) setError(String(e))
+    }
+  }
+  async function loadColumns(id: string, s: string, ns?: string) {
     const isCurrent = beginSchemaRequest()
     if (!id || !s) return
     try {
-      const { columns } = await api.streamSchema(id, s)
+      const { columns } = await api.streamSchema(id, s, ns)
       if (isCurrent()) setColumns(columns)
     } catch (e) {
       if (isCurrent()) setError(String(e))
@@ -264,13 +324,38 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         if (draft.destConnId && !c.some((x) => x.id === draft.destConnId)) setDestConnId('')
       })
       .catch((e) => setError(loadFailed('connections', e)))
-    if (draft.sourceConnId) void loadStreams(draft.sourceConnId)
-    if (draft.sourceConnId && draft.stream) void loadColumns(draft.sourceConnId, draft.stream)
-    api.catalogConnectors().then(setConnectors).catch((e) => setError(loadFailed('connectors', e)))
+    api
+      .catalogConnectors()
+      .then((c) => {
+        setConnectors(c)
+        setConnectorsLoaded(true)
+      })
+      .catch((e) => setError(loadFailed('connectors', e)))
     api.catalogOptions().then(setOptions).catch((e) => setError(loadFailed('pipeline options', e)))
     // Mount only: the restore reads the draft as it was loaded, not later edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Restore what a reload cleared: the lists behind the saved choices. It waits for the
+  // connections and the connector catalog because whether the source needs a schema chosen
+  // first is only known from them — listing tables without one would show the default's.
+  const restored = useRef(false)
+  useEffect(() => {
+    if (restored.current || !connectionsLoaded || !connectorsLoaded) return
+    restored.current = true
+    const id = draft.sourceConnId
+    const conn = connections.find((c) => c.id === id)
+    if (!id || !conn) return
+    const info = connectors.find((c) => c.role === 'source' && c.name === conn.connector)?.namespace
+    const open = Boolean(info) && !configuredValue(conn, info?.key ?? '')
+    const ns = open ? draft.namespace || undefined : undefined
+    if (open) void loadNamespaces(id)
+    if (open && !ns) return
+    void loadStreams(id, ns)
+    if (draft.stream) void loadColumns(id, draft.stream, ns)
+    // Once, from the draft as it was loaded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectionsLoaded, connectorsLoaded])
 
   const togglePk = (col: string) =>
     setPrimaryKey((pk) => (pk.includes(col) ? pk.filter((c) => c !== col) : [...pk, col]))
@@ -280,6 +365,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const blocker = (): string | null => {
     if (step === 0) {
       if (!sourceConnId) return 'Pick a source connection.'
+      if (needsNamespace && !namespace)
+        return `Pick a ${(namespaceInfo?.label ?? 'namespace').toLowerCase()}.`
       if (!stream) return 'Pick a table.'
       if (!destConnId) return 'Pick a destination connection.'
       return null
@@ -313,7 +400,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         write_mode: writeMode,
         delete_strategy: deleteStrategy,
         primary_key_columns: primaryKey,
-        read_config: readStrategy === 'INCREMENTAL' ? { cursor_column: cursorColumn } : null,
+        read_config: readConfig(),
         schedule_type: scheduleType,
         schedule_config: buildScheduleConfig(scheduleType, {
           intervalSeconds,
@@ -353,10 +440,16 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           destConns={destConns}
           sourceConnId={sourceConnId}
           destConnId={destConnId}
+          namespaceLabel={namespaceInfo?.label}
+          namespace={configuredNamespace || namespace}
+          namespaceLocked={Boolean(configuredNamespace)}
+          namespaces={namespaces}
           stream={stream}
           streams={streams}
+          taken={taken}
           columns={columns}
           onSelectSource={(id) => void selectSource(id)}
+          onSelectNamespace={(n) => void selectNamespace(n)}
           onSelectStream={(s) => void selectStream(s)}
           onSelectDest={setDestConnId}
         />

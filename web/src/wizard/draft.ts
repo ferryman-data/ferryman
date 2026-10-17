@@ -1,5 +1,6 @@
 export type WizardDraft = {
   sourceConnId: string
+  namespace: string
   stream: string
   destConnId: string
   readStrategy: string
@@ -19,6 +20,7 @@ export const DRAFT_KEY = 'dr-pipeline-draft'
 
 const KINDS: Record<keyof WizardDraft, 'string' | 'number' | 'boolean' | 'strings'> = {
   sourceConnId: 'string',
+  namespace: 'string',
   stream: 'string',
   destConnId: 'string',
   readStrategy: 'string',

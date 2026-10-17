@@ -65,7 +65,11 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   // The route is locked, so the schema is fetched once for the PK picker and cursor list.
   useEffect(() => {
     void api
-      .streamSchema(pipeline.source_connection_id, pipeline.stream)
+      .streamSchema(
+        pipeline.source_connection_id,
+        pipeline.stream,
+        (pipeline.read_config as { namespace?: string } | null)?.namespace,
+      )
       .then((s) => {
         setColumns(s.columns)
         // A saved key or cursor naming a column the table no longer has can't be seen in the

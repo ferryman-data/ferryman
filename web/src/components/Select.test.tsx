@@ -165,3 +165,66 @@ describe('Select scrolling', () => {
     expect(document.getElementById(id!)?.textContent).toBe('Option 29')
   })
 })
+
+describe('Select disabled options', () => {
+  const withDisabled: SelectOption[] = [
+    { value: 'a', label: 'Alpha' },
+    { value: 'b', label: 'Bravo', disabled: true, note: 'Pipeline already configured: p1' },
+    { value: 'c', label: 'Charlie' },
+  ]
+
+  const open = (trigger: HTMLElement) => fireEvent.click(trigger)
+  const option = (label: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role=option]')].find((o) =>
+      o.textContent?.startsWith(label),
+    ) as HTMLElement
+
+  it('marks the option disabled and shows why next to it', () => {
+    const { trigger } = setup({ options: withDisabled })
+    open(trigger)
+
+    expect(option('Bravo').getAttribute('aria-disabled')).toBe('true')
+    expect(option('Bravo').textContent).toContain('Pipeline already configured: p1')
+    expect(option('Alpha').getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it('does not pick a disabled option, and stays open', () => {
+    const { trigger, onChange } = setup({ options: withDisabled })
+    open(trigger)
+
+    fireEvent.click(option('Bravo'))
+
+    expect(onChange).not.toHaveBeenCalled()
+    expect(screen.getByRole('listbox')).toBeTruthy()
+  })
+
+  it('arrows past a disabled option', () => {
+    const { trigger } = setup({ options: withDisabled })
+    open(trigger)
+    expect(activeLabel(trigger)).toContain('Alpha')
+
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+
+    expect(activeLabel(trigger)).toContain('Charlie')
+    fireEvent.keyDown(trigger, { key: 'ArrowUp' })
+    expect(activeLabel(trigger)).toContain('Alpha')
+  })
+
+  it('does not pick a disabled option from the keyboard either', () => {
+    const { trigger, onChange } = setup({ options: [{ ...withDisabled[1] }, withDisabled[2]], value: '' })
+    open(trigger)
+
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+
+    expect(onChange).toHaveBeenCalledWith('c')
+  })
+
+  it('does not land typeahead on a disabled option', () => {
+    const { trigger } = setup({ options: withDisabled })
+    open(trigger)
+
+    fireEvent.keyDown(trigger, { key: 'b' })
+
+    expect(activeLabel(trigger)).not.toContain('Bravo')
+  })
+})
