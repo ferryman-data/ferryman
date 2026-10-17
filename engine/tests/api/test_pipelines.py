@@ -1427,3 +1427,61 @@ def test_dropping_the_table_of_a_pipeline_whose_connector_is_gone_fails_and_keep
 
     assert r.status_code == 502
     assert client.get(f"/pipelines/{made['id']}").status_code == 200
+
+
+def test_a_pipeline_reports_where_it_writes_by_default(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+
+    made = client.post("/pipelines", json=_payload(s, d)).json()
+
+    assert made["writes_to"] == {"namespace": "public", "table": "orders"}
+    assert client.get(f"/pipelines/{made['id']}").json()["writes_to"] == {
+        "namespace": "public", "table": "orders"}
+
+
+def test_a_pipeline_reports_the_target_it_was_given(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+
+    made = client.post("/pipelines", json=_payload(
+        s, d, target_config={"namespace": "archive", "table": "orders_copy"})).json()
+
+    assert made["writes_to"] == {"namespace": "archive", "table": "orders_copy"}
+
+
+def test_the_connections_own_schema_is_where_it_writes_when_the_target_names_none(client, user):
+    _login(client, user)
+    s, _ = _connections(client)
+    pinned = _dest_with(client, "pinned-dst", schema="warehouse")
+
+    made = client.post("/pipelines", json=_payload(s, pinned, target_config={"table": "t"})).json()
+
+    assert made["writes_to"] == {"namespace": "warehouse", "table": "t"}
+
+
+def test_the_list_reports_it_for_every_pipeline(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    other = _dest_with(client, "other-dst", schema="dst2")
+    client.post("/pipelines", json=_payload(s, d, name="a", stream="a_t"))
+    client.post("/pipelines", json=_payload(s, other, name="b", stream="b_t"))
+
+    listed = {p["name"]: p["writes_to"] for p in client.get("/pipelines").json()}
+
+    assert listed == {
+        "a": {"namespace": "public", "table": "a_t"},
+        "b": {"namespace": "dst2", "table": "b_t"},
+    }
+
+
+def test_a_pipeline_whose_destination_connector_is_gone_still_lists(client, user, api_engine):
+    _login(client, user)
+    s, d = _connections(client)
+    made = client.post("/pipelines", json=_payload(s, d)).json()
+    _unregister_destination(api_engine, d)
+
+    got = client.get(f"/pipelines/{made['id']}")
+
+    assert got.status_code == 200
+    assert got.json()["writes_to"] == {"namespace": None, "table": "orders"}
