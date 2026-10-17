@@ -2,10 +2,12 @@ interface Props {
   columns: Record<string, string>
   selectable?: boolean
   selected?: string[]
+  // The selection is shown but can't be changed (a key the source defines).
+  locked?: boolean
   onToggle?: (col: string) => void
 }
 
-export default function ColumnTable({ columns, selectable, selected = [], onToggle }: Props) {
+export default function ColumnTable({ columns, selectable, selected = [], locked, onToggle }: Props) {
   const names = Object.keys(columns)
   if (names.length === 0) return null
   return (
@@ -22,16 +24,17 @@ export default function ColumnTable({ columns, selectable, selected = [], onTogg
           {names.map((c) => (
             <tr
               key={c}
-              className={selectable ? 'clickable' : ''}
-              onClick={selectable && onToggle ? () => onToggle(c) : undefined}
+              className={selectable && !locked ? 'clickable' : ''}
+              onClick={selectable && !locked && onToggle ? () => onToggle(c) : undefined}
             >
               {selectable && (
                 <td className="check">
                   <input
                     type="checkbox"
                     checked={selected.includes(c)}
+                    disabled={locked}
                     aria-label={`use ${c} in primary key`}
-                    onChange={() => onToggle?.(c)}
+                    onChange={() => !locked && onToggle?.(c)}
                     onClick={(e) => e.stopPropagation()}
                   />
                 </td>

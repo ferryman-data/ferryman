@@ -32,4 +32,24 @@ describe('ColumnTable', () => {
     fireEvent.click(screen.getByText('id'))
     expect(onToggle).toHaveBeenCalledWith('id')
   })
+
+  it('a locked selection shows the columns ticked and cannot be changed', () => {
+    const onToggle = vi.fn()
+    render(
+      <ColumnTable
+        columns={{ id: 'integer', name: 'text' }}
+        selectable
+        locked
+        selected={['id']}
+        onToggle={onToggle}
+      />,
+    )
+    const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[]
+    expect(boxes.map((b) => b.checked)).toEqual([true, false])
+    expect(boxes.every((b) => b.disabled)).toBe(true)
+
+    fireEvent.click(screen.getByText('name'))
+    fireEvent.click(boxes[1])
+    expect(onToggle).not.toHaveBeenCalled()
+  })
 })

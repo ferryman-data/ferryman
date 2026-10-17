@@ -1161,3 +1161,116 @@ describe('Wizard destination target', () => {
     expect(targetSchemaTrigger().textContent).toContain('archive')
   })
 })
+
+describe('Wizard source primary key', () => {
+  const sch = (primary_key?: string[]) => ({
+    stream: 'orders',
+    columns: { id: 'integer', region: 'text', name: 'text' },
+    not_null: [],
+    primary_key,
+  })
+
+  const boxes = () => [...document.querySelectorAll<HTMLInputElement>('table input[type=checkbox]')]
+  const next = () => screen.getByText('Next') as HTMLButtonElement
+
+  async function toBehavior() {
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'pg-dst (postgres)')
+    fireEvent.click(next())
+    await screen.findByText('Behavior')
+  }
+
+  it("preselects the source's key and locks it", async () => {
+    vi.mocked(api.streamSchema).mockResolvedValue(sch(['id', 'region']))
+    await toBehavior()
+
+    await waitFor(() => expect(boxes().map((b) => b.checked)).toEqual([true, true, false]))
+    expect(boxes().every((b) => b.disabled)).toBe(true)
+    expect(screen.getByText(/taken from the source/i)).toBeInTheDocument()
+    expect(next().disabled).toBe(false)
+  })
+
+  it("sends the source's key on pre-flight and on create", async () => {
+    vi.mocked(api.streamSchema).mockResolvedValue(sch(['id', 'region']))
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await toBehavior()
+    await waitFor(() => expect(next().disabled).toBe(false))
+    fireEvent.click(next())
+    fireEvent.click(await screen.findByText('Create pipeline'))
+
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].primary_key_columns).toEqual(['id', 'region'])
+    expect(vi.mocked(api.validatePipeline).mock.calls[0][0].primary_key_columns).toEqual(['id', 'region'])
+  })
+
+  it('leaves the choice to the user when the source has no key', async () => {
+    vi.mocked(api.streamSchema).mockResolvedValue(sch([]))
+    await toBehavior()
+
+    await waitFor(() => expect(boxes().length).toBe(3))
+    expect(boxes().every((b) => !b.disabled && !b.checked)).toBe(true)
+    expect(next().disabled).toBe(true)
+    fireEvent.click(boxes()[0])
+    await waitFor(() => expect(next().disabled).toBe(false))
+  })
+
+  it('treats a server that sends no key as having none', async () => {
+    vi.mocked(api.streamSchema).mockResolvedValue(sch(undefined))
+    await toBehavior()
+
+    await waitFor(() => expect(boxes().length).toBe(3))
+    expect(boxes().every((b) => !b.disabled)).toBe(true)
+  })
+
+  it("replaces a key the user ticked earlier with the new table's own key", async () => {
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'] })
+    vi.mocked(api.streamSchema).mockResolvedValueOnce(sch([]))
+    await toBehavior()
+    await waitFor(() => expect(boxes().length).toBe(3))
+    fireEvent.click(boxes()[2])
+
+    fireEvent.click(screen.getByText('Back'))
+    await screen.findByText('Route')
+    vi.mocked(api.streamSchema).mockResolvedValue(sch(['id']))
+    await choose('Table / stream', 'items')
+    fireEvent.click(next())
+    await screen.findByText('Behavior')
+
+    await waitFor(() => expect(boxes().map((b) => b.checked)).toEqual([true, false, false]))
+    expect(boxes().every((b) => b.disabled)).toBe(true)
+  })
+
+  it('does not keep a source key for the next table when that one has none', async () => {
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'] })
+    vi.mocked(api.streamSchema).mockResolvedValueOnce(sch(['id']))
+    await toBehavior()
+    await waitFor(() => expect(boxes().every((b) => b.disabled)).toBe(true))
+
+    fireEvent.click(screen.getByText('Back'))
+    await screen.findByText('Route')
+    vi.mocked(api.streamSchema).mockResolvedValue(sch([]))
+    await choose('Table / stream', 'items')
+    fireEvent.click(next())
+    await screen.findByText('Behavior')
+
+    await waitFor(() => expect(boxes().length).toBe(3))
+    expect(boxes().every((b) => !b.disabled && !b.checked)).toBe(true)
+  })
+
+  it("restores the source's key, not a stale one, after a reload", async () => {
+    vi.mocked(api.streamSchema).mockResolvedValue(sch(['id']))
+    sessionStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        sourceConnId: 's1', stream: 'orders', destConnId: 'd1', primaryKey: ['name'],
+      }),
+    )
+    renderWizard('/pipelines/new?step=2')
+    await screen.findByText('Behavior')
+
+    await waitFor(() => expect(boxes().map((b) => b.checked)).toEqual([true, false, false]))
+  })
+})
