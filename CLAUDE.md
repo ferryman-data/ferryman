@@ -548,7 +548,7 @@ Only what the user typed is state (`destNsEdit`, `destTableEdit`, empty = defaul
 A default table that another pipeline already writes (from `GET /connections/{id}/targets`) becomes `<source namespace>_<table>` if that is free; a typed name is only reported.
 A destination namespace that is not on the destination shows "<Label> '<x>' doesn't exist on the destination" with a "Create it" button, which calls `POST /connections/{id}/namespaces`; Next is blocked with the reason until it exists, and `blocker`/`reachable` share `targetProblem()`.
 The wizard sends `target_config` (`{namespace, table}`, only `{table}` when the connection fixes the namespace) with pre-flight and create, and nothing for a destination that declares no `target_schema`.
-The header and the review summary both name the route as `<connection> · <namespace>.<table> → <connection> · <namespace>.<table>` (one label, `fromLabel`/`toLabel`; the review used to say `pg-src.orders` with a dot), and the suggested pipeline name is built from the qualified source stream so same-named tables don't suggest the same name.
+The header and the review summary both name the route as `<connection> · <namespace>.<table> → <connection> · <namespace>.<table>` (one label, `fromLabel`/`toLabel`; the review used to say `pg-src.orders` with a dot), and the suggested pipeline name is built from the qualified source stream so same-named tables don't suggest the same name; it is derived from the current route (only what the user typed is state, `nameEdit`), so changing the source or destination before saving updates it, and a typed name is kept.
 `PipelineEditForm` has the same hazard for the *saved* key and cursor: once the schema loads it deselects a key column, or clears a cursor, that the table no longer has and shows a notice, which blocks Save until a valid one is picked (they were invisible in the column list, so couldn't be unticked); if the schema can't be read it blocks nothing, so a down source doesn't stop a rename.
 Column existence is `Object.hasOwn(columns, name)`, never `in`, which also matches inherited names such as `constructor`.
 Auth = **app login + tenant isolation** plus
@@ -648,7 +648,7 @@ typography of any older mockup before treating it as a spec.
     property order is layout order. `tests/connectors/test_validation.py` holds every connector to
     this. JSON Schema ignores these keywords, so validation is unchanged. Single column, max-width
     460px; `Name *`; roles read Source/Destination.
-    **Where a pipeline writes is the server's answer** (`PipelineOut.writes_to`, `{namespace, table}`): `api/pipelines.py:_writes_to` runs `effective_target`, the executor's own rule, with one query for all the destination connections, and the list and detail only display it through `lib/target.ts:writesToText`; a destination connector that is no longer installed gives `{namespace: null, table}`.
+    **Where a pipeline reads and writes is the server's answer** (`PipelineOut.reads_from` and `writes_to`, each `{namespace, table}`): `api/pipelines.py:_places` runs `effective_source` and `effective_target` (the executor's own rule, both built on `validation.effective_namespace`: the pipeline's value, else the connection's, else the connector's default, which the "taken tables" matching uses too), with one query for all the source connections and one for all the destinations, and the list and detail only display them through `lib/target.ts:writesToText`; a connector that is no longer installed gives `{namespace: null, table}`.
     **The Pipelines list shows health** (UX review UX-11): a Last run column (status pill + relative
     time, "Never" without one), the schedule as a cadence (`lib/schedule.ts:scheduleText` — "every
     15m", "SLA 1h", "Manual", with `scheduler/evaluator.py`'s defaults for omitted keys) and a
@@ -656,7 +656,7 @@ typography of any older mockup before treating it as a spec.
     from one latest-run-per-pipeline window query (`api/pipelines.py:_latest_runs`); every endpoint
     that returns a pipeline includes it.
     **Pipeline detail is a key/value grid** (UX review UX-12): a `<dl class="kv">` with sentence-case
-    keys — Writes to (the schema and table, first), Read, Write, Delete, Primary key, Cursor (INCREMENTAL only), Schedule (as a cadence),
+    keys — Reads from and Writes to (the schema and table, first), Read, Write, Delete, Primary key, Cursor (INCREMENTAL only), Schedule (as a cadence),
     Next run (when there is one), Description (when set) — and a health line: the pipeline's `last_run` plus "N of the last M runs
     failed" (FAILED + CONFIG_ERROR) from its own `limit: 20` runs request, separate from the paged,
     filterable table.

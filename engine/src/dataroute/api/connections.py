@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import (
     apply_namespace,
+    effective_namespace,
     effective_target,
     validate_connector_config,
 )
@@ -257,17 +258,8 @@ def _connected_source(session, fernet, tenant_id, info, namespace=None):
     return _connect(session, fernet, tenant_id, info, namespace)
 
 
-def _effective_namespace(src, config, namespace):
-    # What a stream listing is "in": the one asked for, else the connection's own, else the
-    # connector's default. None for a source with no namespace level.
-    key = getattr(src, "namespace_key", None)
-    if key is None:
-        return None
-    return namespace or config.get(key) or src.default_namespace
-
-
 def _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace) -> dict:
-    wanted = _effective_namespace(src, info["config"], namespace)
+    wanted = effective_namespace(src, info["config"], namespace)
     key = getattr(src, "namespace_key", None)
     taken = {}
     rows = session.execute(
@@ -276,7 +268,7 @@ def _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace) -
         .order_by(Pipeline.name)
     )
     for pid, name, stream, read_config in rows:
-        mine = _effective_namespace(src, info["config"], (read_config or {}).get("namespace"))
+        mine = effective_namespace(src, info["config"], (read_config or {}).get("namespace"))
         if key is not None and mine != wanted:
             continue
         taken.setdefault(stream, {"id": str(pid), "name": name})

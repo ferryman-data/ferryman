@@ -5,6 +5,8 @@ import pytest
 from dataroute.connectors.destinations.postgres import PostgresDestination
 from dataroute.connectors.validation import (
     apply_namespace,
+    effective_namespace,
+    effective_source,
     effective_target,
     validate_capabilities,
     validate_target_config,
@@ -543,3 +545,32 @@ def test_the_pipelines_target_overrides_the_stream_and_fills_an_unset_namespace(
 def test_a_destination_without_a_namespace_has_only_a_table():
     dest = _target_dest(namespace_key=None, default_namespace=None)
     assert effective_target(dest, {}, {"table": "t"}, "orders") == (None, "t")
+
+
+def test_the_effective_namespace_is_the_override_then_the_connections_then_the_default():
+    dest = _target_dest()
+    assert effective_namespace(dest, {"schema": "dst"}, "archive") == "archive"
+    assert effective_namespace(dest, {"schema": "dst"}, None) == "dst"
+    assert effective_namespace(dest, {}, None) == "public"
+    assert effective_namespace(dest, {"schema": ""}, "") == "public"
+
+
+def test_a_connector_without_a_namespace_has_no_effective_one():
+    dest = _target_dest(namespace_key=None, default_namespace=None)
+    assert effective_namespace(dest, {"schema": "x"}, "y") is None
+
+
+def _ns_source(**over):
+    base = dict(name="pg", namespace_key="schema", default_namespace="public")
+    return SimpleNamespace(**{**base, **over})
+
+
+def test_the_effective_source_is_the_pipelines_namespace_else_the_connections_else_the_default():
+    assert effective_source(_ns_source(), {}, {"namespace": "sales"}, "orders") == ("sales", "orders")
+    assert effective_source(_ns_source(), {"schema": "src"}, None, "orders") == ("src", "orders")
+    assert effective_source(_ns_source(), {}, {"cursor_column": "id"}, "orders") == ("public", "orders")
+
+
+def test_a_source_without_a_namespace_reads_only_a_table():
+    src = _ns_source(namespace_key=None, default_namespace=None)
+    assert effective_source(src, {}, None, "orders") == (None, "orders")

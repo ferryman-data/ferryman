@@ -990,6 +990,79 @@ describe('Wizard destination target', () => {
     expect((screen.getByLabelText(/Pipeline name/) as HTMLInputElement).value).toBe('sales.orders → pg-dst')
   })
 
+  async function backToRoute() {
+    fireEvent.click(screen.getByText('Back'))
+    await screen.findByText('Behavior')
+    fireEvent.click(screen.getByText('Back'))
+    await screen.findByText('Route')
+  }
+  const nameInput = () => screen.getByLabelText(/Pipeline name/) as HTMLInputElement
+  async function forwardToReview() {
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    await screen.findByText('Behavior')
+    const key = document.querySelector('table input[type=checkbox]') as HTMLInputElement
+    if (!key.checked) fireEvent.click(key)
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    await screen.findByText('Create pipeline')
+  }
+
+  it('updates the suggested name when the source table changes before saving', async () => {
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'] })
+    await toReview()
+    expect(nameInput().value).toBe('sales.orders → pg-dst')
+
+    await backToRoute()
+    await choose('Table / stream', 'items')
+    await forwardToReview()
+
+    expect(nameInput().value).toBe('sales.items → pg-dst')
+  })
+
+  it('updates the suggested name when the destination changes before saving', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([
+      ...connections,
+      { id: 'd2', name: 'other-dst', role: 'destination', connector: 'postgres', config: {} },
+    ])
+    await toReview()
+    expect(nameInput().value).toBe('sales.orders → pg-dst')
+
+    await backToRoute()
+    await choose('Destination connection', 'other-dst (postgres)')
+    await forwardToReview()
+
+    expect(nameInput().value).toBe('sales.orders → other-dst')
+  })
+
+  it('keeps a name the user typed when the route changes', async () => {
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'] })
+    await toReview()
+    fireEvent.change(nameInput(), { target: { value: 'my pipeline' } })
+
+    await backToRoute()
+    await choose('Table / stream', 'items')
+    await forwardToReview()
+
+    expect(nameInput().value).toBe('my pipeline')
+  })
+
+  it('does not restore a suggestion from an earlier route as if the user had typed it', async () => {
+    sessionStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        sourceConnId: 's1', namespace: 'sales', stream: 'orders', destConnId: 'd1',
+        name: 'old suggestion', nameTouched: false,
+      }),
+    )
+    destNamespaces = ['public', 'sales']
+    renderWizard('/pipelines/new?step=1')
+    await screen.findByText('Route')
+    await forwardToReview()
+
+    expect(nameInput().value).toBe('sales.orders → pg-dst')
+  })
+
   it('names the route, schemas included, on the review step', async () => {
     fireEvent.click(await toReview())
 
