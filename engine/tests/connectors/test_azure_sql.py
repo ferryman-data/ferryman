@@ -497,6 +497,30 @@ def test_list_streams(mssql_config):
     assert {"aa", "bb"} <= set(streams)
 
 
+def test_the_namespace_is_the_schema():
+    assert AzureSqlSource.namespace_key == "schema"
+    assert AzureSqlSource.namespace_label == "Schema"
+    assert AzureSqlSource.default_namespace == "dbo"
+
+
+def test_list_namespaces_returns_user_schemas_and_no_system_ones(mssql_config):
+    _mssql_exec(
+        mssql_config,
+        "DROP SCHEMA IF EXISTS ns_sales",
+        "CREATE SCHEMA ns_sales",
+    )
+    src = AzureSqlSource()
+    src.connect(mssql_config)
+    try:
+        namespaces = src.list_namespaces()
+    finally:
+        src.close()
+        _mssql_exec(mssql_config, "DROP SCHEMA IF EXISTS ns_sales")
+    assert "dbo" in namespaces and "ns_sales" in namespaces
+    assert not {"sys", "INFORMATION_SCHEMA", "guest", "db_owner", "db_datareader"} & set(namespaces)
+    assert namespaces == sorted(namespaces)
+
+
 # Regression: the destination compares SourceSchema type strings against what
 # format_type() reports for the existing final table. A non-canonical alias
 # (`timestamp` vs `timestamp without time zone`) compares unequal and is not a

@@ -7,10 +7,19 @@ interface Props {
   destConns: Connection[]
   sourceConnId: string
   destConnId: string
+  // What the source calls the level above its tables ("Schema", "Database"); absent when it
+  // has none. A connection that sets it up locks the selector to that value.
+  namespaceLabel?: string
+  namespace: string
+  namespaceLocked: boolean
+  namespaces: string[] | null
   stream: string
   streams: string[]
+  // Tables that already have a pipeline in this namespace, by name, with that pipeline's name.
+  taken: Record<string, { id: string; name: string }>
   columns: Record<string, string>
   onSelectSource: (id: string) => void
+  onSelectNamespace: (n: string) => void
   onSelectStream: (s: string) => void
   onSelectDest: (id: string) => void
 }
@@ -30,13 +39,33 @@ export default function RouteStep(p: Props) {
           onChange={p.onSelectSource}
         />
       </label>
+      {p.namespaceLabel && p.sourceConnId && (
+        <label>
+          {p.namespaceLabel}
+          <Select
+            value={p.namespace}
+            disabled={p.namespaceLocked}
+            placeholder={`Select a ${p.namespaceLabel.toLowerCase()}…`}
+            options={[...new Set([...(p.namespaces ?? []), p.namespace].filter(Boolean))].map((n) => ({
+              value: n,
+              label: n,
+            }))}
+            onChange={p.onSelectNamespace}
+          />
+        </label>
+      )}
       {p.streams.length > 0 && (
         <label>
           Table / stream
           <Select
             value={p.stream}
             placeholder="Select a table…"
-            options={p.streams.map((s) => ({ value: s, label: s }))}
+            options={p.streams.map((s) => {
+              const pipeline = Object.hasOwn(p.taken, s) ? p.taken[s] : undefined
+              return pipeline
+                ? { value: s, label: s, disabled: true, note: `Pipeline already configured: ${pipeline.name}` }
+                : { value: s, label: s }
+            })}
             onChange={p.onSelectStream}
           />
         </label>

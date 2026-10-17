@@ -32,6 +32,29 @@ def test_catalog_connectors(client, user):
     assert "HARD_DELETE" in dst["supported_delete_strategies"]
 
 
+def test_catalog_publishes_what_a_source_calls_its_namespace(client, user):
+    _login(client, user)
+    by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
+
+    assert by[("postgres", "source")]["namespace"] == {
+        "key": "schema", "label": "Schema", "default": "public",
+    }
+    assert by[("azuresql", "source")]["namespace"] == {
+        "key": "schema", "label": "Schema", "default": "dbo",
+    }
+    assert "namespace" not in by[("postgres", "destination")]
+
+
+def test_a_source_without_a_namespace_publishes_none(client, user, mocker):
+    from dataroute.connectors.sources.postgres import PostgresSource
+
+    mocker.patch.object(PostgresSource, "namespace_key", None)
+    _login(client, user)
+    by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
+
+    assert "namespace" not in by[("postgres", "source")]
+
+
 def test_catalog_options(client, user):
     _login(client, user)
     opts = client.get("/catalog/options").json()

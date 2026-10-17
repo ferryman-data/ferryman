@@ -104,6 +104,14 @@ def live_pg(_api_pg_container):
     conn = psycopg2.connect(**cfg)
     conn.autocommit = True
     with conn.cursor() as cur:
+        # Every user schema, not just public: tests create their own namespaces and the
+        # container outlives them.
+        cur.execute(
+            "DO $$ DECLARE r record; BEGIN "
+            "FOR r IN SELECT nspname FROM pg_namespace "
+            "WHERE nspname NOT LIKE 'pg\\_%' AND nspname NOT IN ('information_schema', 'public') "
+            "LOOP EXECUTE format('DROP SCHEMA %I CASCADE', r.nspname); END LOOP; END $$"
+        )
         cur.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
     conn.close()
     return cfg

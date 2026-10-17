@@ -76,6 +76,11 @@ def build_connectors(registry) -> list[dict]:
             "role": "source",
             "config_schema": src.config_schema,
             "supported_strategies": [s.value for s in src.supported_strategies],
+            "namespace": (
+                {"key": src.namespace_key, "label": src.namespace_label, "default": src.default_namespace}
+                if src.namespace_key
+                else None
+            ),
             "cdc_prerequisites": list(src.cdc_prerequisites) if offers_cdc and src.cdc_prerequisites else None,
         })
     for name in registry.list_destinations():

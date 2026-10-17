@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from dataroute.connectors.registry import get_registry
-from dataroute.connectors.validation import validate_connector_config
+from dataroute.connectors.validation import apply_namespace, validate_connector_config
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.secret import Secret
@@ -225,7 +225,7 @@ def test_connection(session, fernet, tenant_id, conn_id) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
-def _connected_source(session, fernet, tenant_id, info):
+def _connected_source(session, fernet, tenant_id, info, namespace=None):
     if info["role"] != "source":
         raise HTTPException(status_code=400, detail="Only source connections support this")
     src = get_registry().get_source(info["connector"])
@@ -233,16 +233,72 @@ def _connected_source(session, fernet, tenant_id, info):
         info["config"], db_then_env_resolver(session, fernet),
         config_schema=src.config_schema, tenant_id=tenant_id,
     )
+    try:
+        resolved = apply_namespace(src, resolved, namespace)
+    except PipelineConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     src.connect(resolved)
     return src
 
 
-def list_streams_for(session, fernet, tenant_id, conn_id) -> list[str]:
+def _effective_namespace(src, config, namespace):
+    # What a stream listing is "in": the one asked for, else the connection's own, else the
+    # connector's default. None for a source with no namespace level.
+    key = getattr(src, "namespace_key", None)
+    if key is None:
+        return None
+    return namespace or config.get(key) or src.default_namespace
+
+
+def _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace) -> dict:
+    wanted = _effective_namespace(src, info["config"], namespace)
+    key = getattr(src, "namespace_key", None)
+    taken = {}
+    rows = session.execute(
+        select(Pipeline.id, Pipeline.name, Pipeline.stream, Pipeline.read_config)
+        .where(Pipeline.tenant_id == tenant_id, Pipeline.source_config_id == conn_id)
+        .order_by(Pipeline.name)
+    )
+    for pid, name, stream, read_config in rows:
+        mine = _effective_namespace(src, info["config"], (read_config or {}).get("namespace"))
+        if key is not None and mine != wanted:
+            continue
+        taken.setdefault(stream, {"id": str(pid), "name": name})
+    return taken
+
+
+def list_namespaces_for(session, fernet, tenant_id, conn_id) -> list[str]:
     info = get_connection(session, tenant_id, conn_id)
     src = None
     try:
         src = _connected_source(session, fernet, tenant_id, info)
-        return src.list_streams()
+        return src.list_namespaces()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not list {_noun(src, info)}: {exc}")
+    finally:
+        if src is not None:
+            try:
+                src.close()
+            except Exception:
+                pass
+
+
+def _noun(src, info) -> str:
+    label = getattr(src, "namespace_label", "") if src is not None else ""
+    return f"{label.lower()}s" if label else "namespaces"
+
+
+def list_streams_for(session, fernet, tenant_id, conn_id, namespace=None) -> dict:
+    info = get_connection(session, tenant_id, conn_id)
+    src = None
+    try:
+        src = _connected_source(session, fernet, tenant_id, info, namespace)
+        return {
+            "streams": src.list_streams(),
+            "pipelines": _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace),
+        }
     except HTTPException:
         raise
     except Exception as exc:
@@ -255,11 +311,11 @@ def list_streams_for(session, fernet, tenant_id, conn_id) -> list[str]:
                 pass
 
 
-def get_stream_schema(session, fernet, tenant_id, conn_id, stream) -> dict:
+def get_stream_schema(session, fernet, tenant_id, conn_id, stream, namespace=None) -> dict:
     info = get_connection(session, tenant_id, conn_id)
     src = None
     try:
-        src = _connected_source(session, fernet, tenant_id, info)
+        src = _connected_source(session, fernet, tenant_id, info, namespace)
         schema = src.discover(stream)
     except HTTPException:
         raise

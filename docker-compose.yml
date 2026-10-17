@@ -13,6 +13,29 @@ x-engine-env: &engine-env
   # on one service. Delete the line to restore the default (off).
   DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION: "true"
 
+configs:
+  restore_sql:
+    content: |
+      IF DB_ID(N'AdventureWorks2022') IS NULL
+      BEGIN
+          RESTORE DATABASE AdventureWorks2022
+          FROM DISK = N'/backups/AdventureWorks2022.bak'
+          WITH MOVE N'AdventureWorks2022'     TO N'/var/opt/mssql/data/AdventureWorks2022.mdf',
+               MOVE N'AdventureWorks2022_log' TO N'/var/opt/mssql/data/AdventureWorks2022_log.ldf',
+               STATS = 10;
+      END
+      GO
+
+      IF SUSER_ID(N'dataroute_reader') IS NULL
+          CREATE LOGIN dataroute_reader WITH PASSWORD = N'Reader_dev1!', CHECK_POLICY = OFF;
+      GO
+      USE AdventureWorks2022;
+      GO
+      IF USER_ID(N'dataroute_reader') IS NULL
+          CREATE USER dataroute_reader FOR LOGIN dataroute_reader;
+      ALTER ROLE db_datareader ADD MEMBER dataroute_reader;
+      GO
+
 services:
   db:
     image: postgres:16-alpine
@@ -113,5 +136,52 @@ services:
     depends_on:
       - api
 
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64        # needed on Apple Silicon; enable Rosetta in Docker Desktop
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: Dataroute_dev1!      # dev-only
+    ports:
+      - "11433:1433"
+    volumes:
+      - mssqldata:/var/opt/mssql
+      - mssql-backups:/backups:ro
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  adventureworks-download:
+    image: curlimages/curl:8.13.0
+    user: root                   # fresh named volumes are root-owned
+    volumes:
+      - mssql-backups:/backups
+    entrypoint: >
+      sh -c "[ -f /backups/AdventureWorks2022.bak ] ||
+      curl -fL -o /backups/AdventureWorks2022.bak
+      https://github.com/Microsoft/sql-server-samples/releases/download/adventureworks/AdventureWorks2022.bak"
+
+  adventureworks-restore:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    restart: "no"
+    environment:
+      MSSQL_SA_PASSWORD: Dataroute_dev1!
+    configs:
+      - source: restore_sql
+        target: /restore.sql
+    entrypoint: >
+      sh -c '/opt/mssql-tools18/bin/sqlcmd -C -S mssql -U sa -P "$$MSSQL_SA_PASSWORD" -b -i /restore.sql'
+    depends_on:
+      mssql:
+        condition: service_healthy
+      adventureworks-download:
+        condition: service_completed_successfully
+
 volumes:
   pgdata:
+  mssqldata:
+  mssql-backups:

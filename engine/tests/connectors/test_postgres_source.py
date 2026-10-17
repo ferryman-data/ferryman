@@ -219,6 +219,41 @@ def test_list_streams_returns_tables_and_views(pg_config):
     assert streams == ["orders", "users", "v_active"]  # sorted, tables + views
 
 
+def test_the_namespace_is_the_schema():
+    assert PostgresSource.namespace_key == "schema"
+    assert PostgresSource.namespace_label == "Schema"
+    assert PostgresSource.default_namespace == "public"
+
+
+def test_list_namespaces_returns_user_schemas_and_no_system_ones(pg_config):
+    _exec(pg_config, "CREATE SCHEMA sales")
+    _exec(pg_config, "CREATE SCHEMA archive")
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        namespaces = src.list_namespaces()
+    finally:
+        src.close()
+    assert namespaces == ["archive", "public", "sales"]
+
+
+def test_list_namespaces_leaves_out_a_schema_the_user_cannot_use(pg_config):
+    _exec(pg_config, "CREATE SCHEMA sales")
+    _exec(pg_config, "CREATE SCHEMA hidden")
+    _exec(pg_config, "CREATE ROLE reader LOGIN PASSWORD 'r'")
+    _exec(pg_config, "GRANT USAGE ON SCHEMA sales TO reader")
+    _exec(pg_config, "GRANT CONNECT ON DATABASE %s TO reader" % pg_config["dbname"])
+    src = PostgresSource()
+    src.connect({**pg_config, "user": "reader", "password": "r"})
+    try:
+        namespaces = src.list_namespaces()
+    finally:
+        src.close()
+        _exec(pg_config, "DROP OWNED BY reader")
+        _exec(pg_config, "DROP ROLE reader")
+    assert "sales" in namespaces and "hidden" not in namespaces
+
+
 def _identity(pg_config, stream):
     src = PostgresSource()
     src.connect(pg_config)

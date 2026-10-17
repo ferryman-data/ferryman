@@ -169,6 +169,9 @@ class AzureSqlSource(BaseSource):
     name = "azuresql"
     version = "1.0.0"
     supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
+    namespace_key = "schema"
+    namespace_label = "Schema"
+    default_namespace = "dbo"
     config_schema = {
         "type": "object",
         "properties": {
@@ -258,6 +261,17 @@ class AzureSqlSource(BaseSource):
         # name. Splitting "schema.table" broke dotted names and sent the destination's
         # writes into the source's schema name instead of its own configured schema.
         return self._schema, stream
+
+    def list_namespaces(self) -> list[str]:
+        cur = self._conn.cursor()
+        cur.execute(
+            "SELECT name FROM sys.schemas "
+            "WHERE name NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest') "
+            "AND name NOT LIKE 'db[_]%' ORDER BY name"
+        )
+        namespaces = [name for (name,) in cur.fetchall()]
+        cur.close()
+        return namespaces
 
     def list_streams(self) -> list[str]:
         cur = self._conn.cursor()

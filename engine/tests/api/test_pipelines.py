@@ -1067,3 +1067,124 @@ def test_there_is_no_next_run_for_a_paused_manual_or_running_pipeline(client, us
     listed = {p["name"]: p["next_run"] for p in client.get("/pipelines").json()}
 
     assert listed == {"paused": None, "manual": None, "busy": None}
+
+
+def _source_with(client, name, **config):
+    cfg = {"host": "h", "dbname": "d", "user": "u", "password": "p", **config}
+    return client.post(
+        "/connections",
+        json={"name": name, "role": "source", "connector": "postgres", "config": cfg},
+    ).json()["id"]
+
+
+def test_a_pipeline_can_name_a_namespace_its_connection_leaves_unset(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+
+    r = client.post("/pipelines", json=_payload(
+        s, d, read_config={"cursor_column": "updated_at", "namespace": "sales"}))
+
+    assert r.status_code == 201
+    assert r.json()["read_config"] == {"cursor_column": "updated_at", "namespace": "sales"}
+
+
+def test_a_pipeline_namespace_that_differs_from_its_connections_is_refused(client, user):
+    _login(client, user)
+    _, d = _connections(client)
+    pinned = _source_with(client, "pinned", schema="archive")
+
+    r = client.post("/pipelines", json=_payload(
+        pinned, d, read_config={"cursor_column": "updated_at", "namespace": "sales"}))
+
+    assert r.status_code == 400
+    assert "archive" in r.json()["detail"] and "sales" in r.json()["detail"]
+
+
+def test_the_same_namespace_as_the_connections_is_accepted(client, user):
+    _login(client, user)
+    _, d = _connections(client)
+    pinned = _source_with(client, "pinned", schema="sales")
+
+    r = client.post("/pipelines", json=_payload(
+        pinned, d, read_config={"cursor_column": "updated_at", "namespace": "sales"}))
+
+    assert r.status_code == 201
+
+
+@pytest.mark.parametrize("bad", ["", "  ", 5, ["a"], None])
+def test_a_namespace_must_be_a_non_empty_string(client, user, bad):
+    _login(client, user)
+    s, d = _connections(client)
+
+    r = client.post("/pipelines", json=_payload(
+        s, d, read_config={"cursor_column": "updated_at", "namespace": bad}))
+
+    assert r.status_code == 400
+    assert "namespace" in r.json()["detail"]
+
+
+def test_editing_a_pipeline_without_naming_the_namespace_keeps_it(client, user):
+    # The edit form sends read_config with only the cursor; replacing it wholesale would
+    # drop the namespace, and the pipeline would start reading the connection's default.
+    _login(client, user)
+    s, d = _connections(client)
+    made = client.post("/pipelines", json=_payload(
+        s, d, read_config={"cursor_column": "updated_at", "namespace": "sales"})).json()
+
+    r = client.patch(f"/pipelines/{made['id']}", json={"read_config": {"cursor_column": "id"}})
+
+    assert r.status_code == 200
+    assert r.json()["read_config"] == {"cursor_column": "id", "namespace": "sales"}
+
+
+def test_a_pipelines_namespace_cannot_be_changed(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    made = client.post("/pipelines", json=_payload(
+        s, d, read_config={"cursor_column": "updated_at", "namespace": "sales"})).json()
+
+    r = client.patch(f"/pipelines/{made['id']}", json={
+        "read_config": {"cursor_column": "updated_at", "namespace": "archive"}})
+
+    assert r.status_code == 400
+    assert "namespace" in r.json()["detail"]
+
+
+def test_a_namespace_cannot_be_added_to_an_existing_pipeline(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    made = client.post("/pipelines", json=_payload(s, d)).json()
+
+    r = client.patch(f"/pipelines/{made['id']}", json={
+        "read_config": {"cursor_column": "updated_at", "namespace": "sales"}})
+
+    assert r.status_code == 400
+
+
+def test_preflight_looks_for_the_table_in_the_chosen_namespace(client, user, live_pg):
+    _login(client, user)
+    src, dst = _live_pair(
+        client, live_pg,
+        "CREATE SCHEMA sales; CREATE TABLE sales.people (id int PRIMARY KEY, name text)",
+    )
+
+    assert _validate(client, src, dst, read_config={"namespace": "sales"}) == {
+        "valid": True, "errors": []}
+    missing = _validate(client, src, dst)
+    assert missing["valid"] is False and "not found" in missing["errors"][0]
+
+
+def test_preflight_refuses_a_namespace_that_differs_from_the_connections(client, user, live_pg):
+    _login(client, user)
+    src = client.post("/connections", json={
+        "name": "pinned", "role": "source", "connector": "postgres",
+        "config": {**live_pg, "schema": "public"},
+    }).json()["id"]
+    dst = client.post("/connections", json={
+        "name": "wh", "role": "destination", "connector": "postgres", "config": dict(live_pg),
+    }).json()["id"]
+
+    got = _validate(client, src, dst, read_config={"namespace": "sales"})
+
+    assert got["valid"] is False
+    assert "public" in got["errors"][0] and "sales" in got["errors"][0]

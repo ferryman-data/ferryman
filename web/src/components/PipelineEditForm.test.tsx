@@ -71,6 +71,22 @@ const renderForm = (p: Pipeline, onSaved = () => {}) =>
   )
 
 describe('PipelineEditForm', () => {
+  it("reads the table's columns from the namespace the pipeline was made with", async () => {
+    stubCatalog()
+    renderForm(pipeline({ read_config: { cursor_column: 'updated_at', namespace: 'sales' } }))
+
+    await waitFor(() =>
+      expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', 'sales'),
+    )
+  })
+
+  it('asks for no namespace when the pipeline has none', async () => {
+    stubCatalog()
+    renderForm(pipeline())
+
+    await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', undefined))
+  })
+
   it('shows the locked route as read-only context', async () => {
     stubCatalog()
     renderForm(pipeline())

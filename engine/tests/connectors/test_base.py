@@ -76,6 +76,14 @@ def test_concrete_source_extract():
     assert records[0].data == {"id": 1, "name": "Alice"}
 
 
+def test_a_source_has_no_namespace_unless_it_declares_one():
+    src = ConcreteSource()
+    assert src.namespace_key is None
+    assert src.namespace_label == ""
+    assert src.default_namespace is None
+    assert src.list_namespaces() == []
+
+
 def test_source_schema_fields():
     schema = SourceSchema(stream="orders", columns={"id": "integer", "total": "numeric"})
     assert schema.stream == "orders"

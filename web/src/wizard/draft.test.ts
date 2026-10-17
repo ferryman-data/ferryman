@@ -3,6 +3,7 @@ import { clearDraft, DRAFT_KEY, loadDraft, saveDraft, type WizardDraft } from '.
 
 const draft: WizardDraft = {
   sourceConnId: 's1',
+  namespace: 'sales',
   stream: 'orders',
   destConnId: 'd1',
   readStrategy: 'INCREMENTAL',
@@ -27,6 +28,13 @@ describe('wizard draft', () => {
   it('round-trips through sessionStorage', () => {
     saveDraft(draft)
     expect(loadDraft()).toEqual(draft)
+  })
+
+  it('keeps the chosen namespace, and drops one of the wrong type', () => {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ namespace: 'sales' }))
+    expect(loadDraft()).toEqual({ namespace: 'sales' })
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ namespace: ['sales'] }))
+    expect(loadDraft()).toEqual({})
   })
 
   it('is empty when nothing was saved', () => {

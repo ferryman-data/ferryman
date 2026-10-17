@@ -34,6 +34,9 @@ export interface ConnectorCatalogEntry {
   // Sources offering CDC: what the source database must provide.
   cdc_prerequisites?: string[]
   supported_strategies?: string[]
+  // Sources with a level above their streams (a schema, a database) that a connection may
+  // leave unset: the config key it lives under, the connector's word for it, its default.
+  namespace?: { key: string; label: string; default: string | null }
   supported_write_modes?: string[]
   supported_delete_strategies?: string[]
 }
@@ -218,6 +221,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return (await res.json()) as T
 }
 
+const namespaceQuery = (namespace?: string) =>
+  namespace ? `?namespace=${encodeURIComponent(namespace)}` : ''
+
 export const api = {
   login: (email: string, password: string) =>
     request<User>('POST', '/auth/login', { email, password }),
@@ -247,10 +253,19 @@ export const api = {
   testConnection: (id: string) => request<TestResult>('POST', `/connections/${id}/test`),
 
   catalogOptions: () => request<CatalogOptions>('GET', '/catalog/options'),
-  listStreams: (connId: string) =>
-    request<{ streams: string[] }>('GET', `/connections/${connId}/streams`),
-  streamSchema: (connId: string, stream: string) =>
-    request<StreamSchema>('GET', `/connections/${connId}/streams/${encodeURIComponent(stream)}/schema`),
+  listNamespaces: (connId: string) =>
+    request<{ namespaces: string[] }>('GET', `/connections/${connId}/namespaces`),
+  // `pipelines` names the streams that already have a pipeline in this namespace.
+  listStreams: (connId: string, namespace?: string) =>
+    request<{ streams: string[]; pipelines?: Record<string, { id: string; name: string }> }>(
+      'GET',
+      `/connections/${connId}/streams${namespaceQuery(namespace)}`,
+    ),
+  streamSchema: (connId: string, stream: string, namespace?: string) =>
+    request<StreamSchema>(
+      'GET',
+      `/connections/${connId}/streams/${encodeURIComponent(stream)}/schema${namespaceQuery(namespace)}`,
+    ),
 
   listPipelines: () => request<Pipeline[]>('GET', '/pipelines'),
   getPipeline: (id: string) => request<Pipeline>('GET', `/pipelines/${id}`),

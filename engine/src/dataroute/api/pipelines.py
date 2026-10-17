@@ -10,7 +10,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from dataroute.connectors.registry import get_registry
-from dataroute.connectors.validation import validate_capabilities, validate_source_stream
+from dataroute.connectors.validation import (
+    apply_namespace,
+    validate_capabilities,
+    validate_source_stream,
+)
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
@@ -94,6 +98,34 @@ def _check_read_config(read_strategy: ReadStrategy, read_config: dict | None) ->
             status_code=400,
             detail="read_config.cursor_column is required for INCREMENTAL pipelines",
         )
+
+
+def _check_namespace(src, src_row, read_config: dict | None) -> None:
+    if not read_config or "namespace" not in read_config:
+        return
+    namespace = read_config["namespace"]
+    if not isinstance(namespace, str) or not namespace.strip():
+        raise HTTPException(
+            status_code=400, detail="read_config.namespace must be a non-empty string"
+        )
+    try:
+        apply_namespace(src, src_row.config, namespace)
+    except PipelineConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _kept_namespace(current: dict | None, new: dict | None) -> dict | None:
+    # The namespace is part of where the pipeline reads, like its stream, which is also not
+    # editable. The edit form sends read_config without it, and replacing the config wholesale
+    # would drop it and point the pipeline at the connection's default.
+    old = (current or {}).get("namespace")
+    if new is not None and "namespace" in new and new["namespace"] != old:
+        raise HTTPException(
+            status_code=400, detail="The namespace of an existing pipeline cannot be changed"
+        )
+    if old is None:
+        return new
+    return {**(new or {}), "namespace": old}
 
 
 def _check_schedule_config(schedule_type: ScheduleType, config: dict | None) -> None:
@@ -200,6 +232,14 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
         validate_capabilities(spec, src, dst)
     except PipelineConfigError as exc:
         return {"valid": False, "errors": [str(exc)]}
+    try:
+        _check_namespace(
+            src,
+            _config_row(session, SourceConfig, tenant_id, payload.source_connection_id, "source"),
+            payload.read_config,
+        )
+    except HTTPException as exc:
+        return {"valid": False, "errors": [exc.detail]}
     if payload.stream:
         problem = _source_stream_problem(session, fernet, tenant_id, payload, spec)
         if problem:
@@ -212,7 +252,9 @@ def _source_stream_problem(session, fernet, tenant_id, payload, spec) -> str | N
     pipeline = SimpleNamespace(**vars(spec), stream=payload.stream, read_config=payload.read_config)
     src = None
     try:
-        src = _connected_source(session, fernet, row)
+        src = _connected_source(
+            session, fernet, row, (payload.read_config or {}).get("namespace")
+        )
         validate_source_stream(pipeline, src, src.discover(payload.stream))
     except PipelineConfigError as exc:
         return str(exc)
@@ -247,6 +289,11 @@ def create_pipeline(session, tenant_id, payload) -> dict:
     if not payload.stream.strip():
         raise HTTPException(status_code=400, detail="stream is required")
     _check_read_config(read_strategy, payload.read_config)
+    _check_namespace(
+        src,
+        _config_row(session, SourceConfig, tenant_id, payload.source_connection_id, "source"),
+        payload.read_config,
+    )
     _check_schedule_config(schedule_type, payload.schedule_config)
 
     row = Pipeline(
@@ -305,6 +352,7 @@ def update_pipeline(session, tenant_id, pipeline_id, payload) -> dict:
 
     patch = payload.model_dump(exclude_unset=True)
     merged = {f: patch.get(f, getattr(row, f)) for f in _BEHAVIOUR_FIELDS}
+    merged["read_config"] = _kept_namespace(row.read_config, merged["read_config"])
 
     read_strategy, write_mode, delete_strategy, schedule_type = _enums(
         merged["read_strategy"],
@@ -413,13 +461,13 @@ def _connected_destination(session, fernet, dest_row):
     return dest
 
 
-def _connected_source(session, fernet, src_row):
+def _connected_source(session, fernet, src_row, namespace=None):
     src = get_registry().get_source(src_row.connector)
     resolved = resolve_config(
         src_row.config, db_then_env_resolver(session, fernet),
         config_schema=src.config_schema, tenant_id=src_row.tenant_id,
     )
-    src.connect(resolved)
+    src.connect(apply_namespace(src, resolved, namespace))
     return src
 
 
