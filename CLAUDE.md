@@ -538,33 +538,15 @@ really approved. Every mockup fragment must start with the Google Fonts `<link>`
 `document.fonts.check()`, which returns true when no face is registered at all. Re-approve the
 typography of any older mockup before treating it as a spec.
 
-**Phase plan & status** (build in small TDD-committed slices):
-- **Phase 1 — engine additions: DONE.** `BaseSource.list_streams()` (Postgres + Azure SQL);
-  `secrets` table + `DbSecretResolver` (migration `0003`).
-- **Phase 2 — FastAPI service (`dataroute.api`): DONE.** 2a skeleton+`/health` ✅ · 2b auth
-  (`users` table `0004`, argon2, sessions, `/auth/login|logout`, `/me`) ✅ · 2c catalog
-  (`/catalog/connectors`, `/catalog/options`) ✅ · 2d connections (CRUD + `test`/`streams`/
-  `schema` + secret-store write path) ✅ · 2e pipelines (CRUD + `/pipelines/validate`) +
-  worker `DbSecretResolver` wiring ✅ · 2f runs (`GET /runs`, `/pipelines/{id}/runs`,
-  `POST /pipelines/{id}/runs` (trigger), `POST /runs/{id}/cancel`; tenant-scoped, filter by pipeline/status,
-  queued_at desc — there is no `GET /runs/{id}`) ✅.
-- **Phase 3 — React SPA (`web/`, Vite + React 19 + TS): UI DONE.** 3a app shell + auth ✅ · 3b
-  connections ✅ (form from `config_schema`, `x-secret`→password, Test/Delete) · 3c catalog-
-  driven authoring wizard ✅ (`wizard/matrix.ts` mirrors `connectors/validation.py`; read
-  strategy gated by source connector, write/delete gated by destination + live matrix,
-  invalid options hidden, auto-correct; `/pipelines/validate` at review) · 3d run monitoring ✅
-  (`components/RunsTable` triage pills + expandable errors, `lib/runs.ts` tested helpers;
-  Overview tiles + recent, global Runs, `/pipelines/:id` detail). Build green; vitest count
-  grows with the suite — check `cd web && npm test` rather than trusting a number here.
-  - **API↔DB integration: VERIFIED.** The full SPA request flow (login → catalog → create
-    connections → test → streams → schema → validate → create pipeline → list) was run via
-    HTTP against the live `dataroute-api` container + real Postgres: secrets encrypt at rest
-    (`kv:` ref, Fernet token in `secrets`), `test`/`streams`/`schema` resolve+connect to real
-    PG, the matrix is enforced server-side. Found+fixed a real bug (model FK registration).
-    **Browser UI: VERIFIED** (2026-08) — rendering, the Vite `/api` proxy and cookie
-    behaviour were exercised in a real browser across login, the wizard, run monitoring and
-    the pipeline actions. Connection edit (PATCH) shipped with `pages/ConnectionEdit.tsx`.
-    Still deferred: SPA static-serving/deploy.
+**Build status** (built in small TDD-committed slices; all three phases are done):
+- **Engine additions and the FastAPI service (`dataroute.api`): done.**
+  Auth, catalog (`/catalog/connectors`, `/catalog/options`), connections (CRUD + `test`/`streams`/`schema`), pipelines (CRUD, pause/resume/disable/enable, `/pipelines/validate`) and runs: `GET /runs`, `GET /pipelines/{id}/runs`, `POST /pipelines/{id}/runs` (trigger), `POST /runs/{id}/cancel`.
+  Runs are tenant-scoped, filterable by pipeline and status, newest first; there is no `GET /runs/{id}`.
+- **React SPA (`web/`, Vite + React 19 + TS): done.**
+  App shell and auth, connections (a form rendered from `config_schema`, `x-secret` as a password field, Test/Delete, edit), the catalog-driven wizard, and run monitoring (`components/RunsTable` triage pills and expandable errors, `lib/runs.ts` helpers; Overview, global Runs, the `/pipelines/:id` detail page).
+  Exercised end to end against a live `dataroute-api` container with real Postgres, and in a real browser (2026-08): login, the wizard, run monitoring, the pipeline actions, the Vite `/api` proxy and cookies.
+  Still deferred: SPA static-serving/deploy.
+  The vitest count grows with the suite: check `cd web && npm test` rather than trusting a number here.
   - **Dev:** `cd web && npm run dev` (Vite :5173 **proxies `/api` only** → `:8000`, stripping
     the prefix, so cookies are same-origin, no CORS; target overridable via
     `VITE_API_TARGET`). **All SPA API calls go under `/api`** (single prefix applied in
