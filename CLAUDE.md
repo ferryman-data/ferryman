@@ -453,7 +453,7 @@ docker run -p 8000:8000 \
 `.github/workflows/ci.yml` runs on every pull request and on pushes to `master`, as four jobs:
 `engine` (`uv run pytest tests/` with Docker for testcontainers), `azure-sql` (builds the worker
 image and runs `test_azure_sql.py` inside it, as in Commands), `images` (builds the scheduler and
-API images) and `web` (lint, test, build). Integration fixtures **skip** when Docker or the ODBC
+API images) and `web` (lint, test, build, and `check-image.sh` for the production web image). Integration fixtures **skip** when Docker or the ODBC
 driver is missing, which would let a broken CI setup pass green, so CI sets
 `DATAROUTE_REQUIRE_DOCKER` / `DATAROUTE_REQUIRE_MSSQL` and `tests/conftest.py:unavailable` turns
 those skips into failures. Use `unavailable(kind, reason)`, not `pytest.skip`, in any new
@@ -545,7 +545,8 @@ typography of any older mockup before treating it as a spec.
 - **React SPA (`web/`, Vite + React 19 + TS): done.**
   App shell and auth, connections (a form rendered from `config_schema`, `x-secret` as a password field, Test/Delete, edit), the catalog-driven wizard, and run monitoring (`components/RunsTable` triage pills and expandable errors, `lib/runs.ts` helpers; Overview, global Runs, the `/pipelines/:id` detail page).
   Exercised end to end against a live `dataroute-api` container with real Postgres, and in a real browser (2026-08): login, the wizard, run monitoring, the pipeline actions, the Vite `/api` proxy and cookies.
-  Still deferred: SPA static-serving/deploy.
+  The production web image is `web/Dockerfile --target web` (nginx; `/api/*` to `$API_UPSTREAM` with the prefix stripped, `index.html` for every other path, a missing `/assets/` file is a 404): `web/check-image.sh` tests it against a stub API and CI's `web` job runs it.
+  The default target stays the Vite dev server, so compose is unchanged; keep `dev` the last stage.
   The vitest count grows with the suite: check `cd web && npm test` rather than trusting a number here.
   - **Dev:** `cd web && npm run dev` (Vite :5173 **proxies `/api` only** → `:8000`, stripping
     the prefix, so cookies are same-origin, no CORS; target overridable via
@@ -732,8 +733,7 @@ typography of any older mockup before treating it as a spec.
     defaults to `MEMBER`, so omitting it seeded an "admin" with no admin rights, and since
     `/users` requires an admin a fresh DB then had nobody who could promote anyone
     (`tests/api/test_seed.py` is the regression).
-  - (`Dockerfile.api` exists — serves `:8000`, verified on arm64. A SPA static-serving/deploy
-    story is still deferred.)
+  - (`Dockerfile.api` exists — serves `:8000`, verified on arm64.)
 
 **API conventions:**
 - Package `dataroute.api`: `app.py` `create_app(engine=None, session_secret=None, secret_key=None)` (pass an
