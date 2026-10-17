@@ -121,6 +121,9 @@ class BaseDestination(ABC):
     # `namespace` and a `table` today. A property's `x-default-from` ("source.namespace",
     # "source.stream") says what the wizard prefills it with.
     target_schema: dict = {}
+    # The longest a namespace or table name may be, in UTF-8 bytes, or None when it has no
+    # limit worth checking. Postgres keeps 63 and silently cuts the rest.
+    max_name_bytes: int | None = None
 
     def connect_for_namespaces(self, config: dict) -> None:
         # A connection used only to list or create namespaces: some destinations refuse a

@@ -224,6 +224,7 @@ class CatalogConnectorOut(BaseModel):
     supported_write_modes: list[str] | None = None
     supported_delete_strategies: list[str] | None = None
     target_schema: dict | None = None
+    max_name_bytes: int | None = None
 
 
 class ConnectionTestOut(BaseModel):

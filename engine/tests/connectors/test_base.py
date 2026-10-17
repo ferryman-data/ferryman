@@ -104,6 +104,10 @@ def test_namespace_access_connects_like_any_other_connect_unless_a_destination_s
     assert seen == [{"host": "h"}]
 
 
+def test_a_destination_has_no_name_limit_unless_it_declares_one():
+    assert ConcreteDestination().max_name_bytes is None
+
+
 def test_a_destination_that_cannot_create_a_namespace_says_so():
     with pytest.raises(PipelineConfigError, match="cannot create"):
         ConcreteDestination().create_namespace("x")

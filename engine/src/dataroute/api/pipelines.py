@@ -12,6 +12,7 @@ from sqlalchemy.orm import aliased
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import (
     apply_namespace,
+    check_name_lengths,
     effective_source,
     effective_target,
     validate_capabilities,
@@ -123,6 +124,17 @@ def _check_target(dst, dst_row, target_config: dict | None) -> None:
         apply_namespace(dst, dst_row.config, (target_config or {}).get("namespace"))
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _check_target_names(dst, dst_row, target_config: dict | None, stream: str) -> None:
+    namespace, table = effective_target(dst, dst_row.config, target_config, stream)
+    try:
+        check_name_lengths(dst, namespace, table)
+    except PipelineConfigError as exc:
+        hint = ""
+        if not (target_config or {}).get("table"):
+            hint = " The source table's name is used by default: name the destination table."
+        raise HTTPException(status_code=400, detail=f"{exc}{hint}")
 
 
 def _target_label(namespace: str | None, table: str) -> str:
@@ -333,6 +345,7 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
     try:
         _check_target(dst, dst_row, target_config)
         if payload.stream:
+            _check_target_names(dst, dst_row, target_config, payload.stream)
             _assert_target_free(session, dst, dst_row, target_config, payload.stream)
     except HTTPException as exc:
         return {"valid": False, "errors": [exc.detail]}
@@ -422,6 +435,7 @@ def create_pipeline(session, tenant_id, payload) -> dict:
     )
     target_config = payload.target_config or None
     _check_target(dst, dst_row, target_config)
+    _check_target_names(dst, dst_row, target_config, payload.stream)
     _assert_target_free(session, dst, dst_row, target_config, payload.stream)
 
     row = Pipeline(

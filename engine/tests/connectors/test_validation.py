@@ -5,6 +5,7 @@ import pytest
 from dataroute.connectors.destinations.postgres import PostgresDestination
 from dataroute.connectors.validation import (
     apply_namespace,
+    check_name_lengths,
     effective_namespace,
     effective_source,
     effective_target,
@@ -574,3 +575,36 @@ def test_the_effective_source_is_the_pipelines_namespace_else_the_connections_el
 def test_a_source_without_a_namespace_reads_only_a_table():
     src = _ns_source(namespace_key=None, default_namespace=None)
     assert effective_source(src, {}, None, "orders") == (None, "orders")
+
+
+def test_a_destination_with_no_known_limit_accepts_any_name():
+    check_name_lengths(_target_dest(max_name_bytes=None), "n" * 500, "t" * 500)
+
+
+def test_a_name_at_the_limit_is_fine():
+    check_name_lengths(_target_dest(max_name_bytes=63), "n" * 63, "t" * 63)
+
+
+def test_a_table_over_the_limit_is_a_config_error_naming_the_limit():
+    with pytest.raises(PipelineConfigError, match=r"table.*64 bytes.*63"):
+        check_name_lengths(_target_dest(max_name_bytes=63), "public", "t" * 64)
+
+
+def test_a_namespace_over_the_limit_is_a_config_error():
+    with pytest.raises(PipelineConfigError, match=r"public|schema|namespace"):
+        check_name_lengths(_target_dest(max_name_bytes=63, namespace_label="Schema"), "n" * 64, "t")
+
+
+def test_the_limit_counts_bytes_not_characters():
+    # 32 two-byte characters is 64 bytes: Postgres would cut it short.
+    with pytest.raises(PipelineConfigError, match="64 bytes"):
+        check_name_lengths(_target_dest(max_name_bytes=63), None, "é" * 32)
+    check_name_lengths(_target_dest(max_name_bytes=63), None, "é" * 31)
+
+
+def test_a_destination_without_a_namespace_only_checks_the_table():
+    check_name_lengths(_target_dest(max_name_bytes=63, namespace_key=None), None, "t" * 63)
+
+
+def test_the_postgres_destination_declares_what_postgres_allows():
+    assert PostgresDestination.max_name_bytes == 63

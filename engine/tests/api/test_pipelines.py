@@ -1531,3 +1531,87 @@ def test_the_list_reports_where_each_pipeline_reads(client, user):
         "a": {"namespace": "public", "table": "a_t"},
         "b": {"namespace": "archive", "table": "b_t"},
     }
+
+
+def test_a_destination_table_name_over_the_destinations_limit_is_refused(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+
+    r = client.post("/pipelines", json=_payload(s, d, target_config={"table": "t" * 64}))
+
+    assert r.status_code == 400
+    assert "64 bytes" in r.json()["detail"] and "63" in r.json()["detail"]
+
+
+def test_the_limit_counts_bytes_not_characters_in_the_api_too(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+
+    too_long = client.post("/pipelines", json=_payload(s, d, name="a", target_config={"table": "é" * 32}))
+    fits = client.post("/pipelines", json=_payload(s, d, name="b", target_config={"table": "é" * 31}))
+
+    assert too_long.status_code == 400
+    assert fits.status_code == 201
+
+
+def test_a_table_of_exactly_the_limit_is_accepted(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+
+    assert client.post("/pipelines", json=_payload(
+        s, d, target_config={"table": "t" * 63})).status_code == 201
+
+
+def test_a_long_source_table_needs_a_destination_name_that_fits(client, user):
+    # A SQL Server table can have 128 characters; Postgres would cut the default (the source
+    # name) at 63 and silently merge two long names that share a prefix.
+    _login(client, user)
+    s, d = _connections(client)
+    long_stream = "s" * 100
+
+    refused = client.post("/pipelines", json=_payload(s, d, stream=long_stream))
+    named = client.post("/pipelines", json=_payload(
+        s, d, name="named", stream=long_stream, target_config={"table": "short_name"}))
+
+    assert refused.status_code == 400
+    assert "destination" in refused.json()["detail"].lower()
+    assert named.status_code == 201
+    assert named.json()["reads_from"]["table"] == long_stream
+
+
+def test_a_destination_schema_over_the_limit_is_refused(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+
+    r = client.post("/pipelines", json=_payload(s, d, target_config={"namespace": "n" * 64}))
+
+    assert r.status_code == 400
+
+
+def test_preflight_reports_a_name_over_the_limit(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+
+    got = _validate(client, s, d, stream="s" * 100)
+
+    assert got["valid"] is False
+    assert "63" in got["errors"][0]
+
+
+def test_a_pipeline_made_before_the_limit_still_lists(client, user, api_engine):
+    # Existing pipelines may already have a name Postgres truncated; they are not touched.
+    _login(client, user)
+    s, d = _connections(client)
+    made = client.post("/pipelines", json=_payload(s, d, name="short", stream="short_t")).json()
+    from sqlalchemy.orm import Session
+
+    from dataroute.db.models.pipeline import Pipeline
+
+    with Session(api_engine) as session:
+        session.get(Pipeline, uuid.UUID(made["id"])).stream = "L" * 100
+        session.commit()
+
+    got = client.get(f"/pipelines/{made['id']}")
+
+    assert got.status_code == 200
+    assert got.json()["writes_to"]["table"] == "L" * 100
