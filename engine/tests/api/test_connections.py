@@ -323,6 +323,153 @@ def test_streams_and_schema_live(client, user, live_pg):
     assert "name" in sch["not_null"]
 
 
+def _live_exec(live_pg, *statements):
+    import psycopg2
+
+    conn = psycopg2.connect(**live_pg)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        for sql in statements:
+            cur.execute(sql)
+    conn.close()
+
+
+def _live_conn(client, live_pg, role="source", name="live", **extra):
+    return client.post("/connections", json={
+        "name": name, "role": role, "connector": "postgres", "config": {**live_pg, **extra},
+    }).json()["id"]
+
+
+def _live_pipeline(client, src, dst, stream, name, read_config=None):
+    r = client.post("/pipelines", json={
+        "name": name, "source_connection_id": src, "destination_connection_id": dst,
+        "stream": stream, "read_strategy": "FULL_LOAD", "write_mode": "MERGE",
+        "delete_strategy": "IGNORE", "primary_key_columns": ["id"], "schedule_type": "MANUAL",
+        "read_config": read_config,
+    })
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_namespaces_lists_the_schemas_a_source_has(client, user, live_pg):
+    _live_exec(live_pg, "CREATE SCHEMA sales", "CREATE SCHEMA archive")
+    _login(client, user)
+    src = _live_conn(client, live_pg)
+
+    got = client.get(f"/connections/{src}/namespaces").json()
+
+    assert got == {"namespaces": ["archive", "public", "sales"]}
+
+
+def test_namespaces_is_source_only(client, user, live_pg):
+    _login(client, user)
+    dst = _live_conn(client, live_pg, role="destination", name="wh")
+    assert client.get(f"/connections/{dst}/namespaces").status_code == 400
+
+
+def test_streams_are_scoped_to_the_chosen_namespace(client, user, live_pg):
+    _live_exec(
+        live_pg, "CREATE SCHEMA sales", "CREATE SCHEMA archive",
+        "CREATE TABLE sales.orders (id int PRIMARY KEY)",
+        "CREATE TABLE archive.old_orders (id int PRIMARY KEY)",
+    )
+    _login(client, user)
+    src = _live_conn(client, live_pg)
+
+    sales = client.get(f"/connections/{src}/streams", params={"namespace": "sales"}).json()
+    archive = client.get(f"/connections/{src}/streams", params={"namespace": "archive"}).json()
+
+    assert sales["streams"] == ["orders"]
+    assert archive["streams"] == ["old_orders"]
+
+
+def test_a_connection_with_its_own_namespace_lists_that_one(client, user, live_pg):
+    _live_exec(
+        live_pg, "CREATE SCHEMA sales", "CREATE TABLE sales.orders (id int PRIMARY KEY)",
+    )
+    _login(client, user)
+    src = _live_conn(client, live_pg, schema="sales")
+
+    assert client.get(f"/connections/{src}/streams").json()["streams"] == ["orders"]
+    same = client.get(f"/connections/{src}/streams", params={"namespace": "sales"})
+    assert same.json()["streams"] == ["orders"]
+
+
+def test_a_namespace_that_differs_from_the_connections_is_refused(client, user, live_pg):
+    _login(client, user)
+    src = _live_conn(client, live_pg, schema="sales")
+
+    r = client.get(f"/connections/{src}/streams", params={"namespace": "archive"})
+
+    assert r.status_code == 400
+    assert "sales" in r.json()["detail"] and "archive" in r.json()["detail"]
+
+
+def test_a_streams_columns_are_read_from_the_chosen_namespace(client, user, live_pg):
+    _live_exec(
+        live_pg, "CREATE SCHEMA sales",
+        "CREATE TABLE sales.orders (id int PRIMARY KEY, total numeric NOT NULL)",
+    )
+    _login(client, user)
+    src = _live_conn(client, live_pg)
+
+    r = client.get(f"/connections/{src}/streams/orders/schema", params={"namespace": "sales"})
+
+    assert r.json()["columns"]["total"] == "numeric"
+    assert "total" in r.json()["not_null"]
+
+
+def test_streams_report_which_ones_already_have_a_pipeline(client, user, live_pg):
+    _live_exec(
+        live_pg, "CREATE SCHEMA sales", "CREATE SCHEMA archive",
+        "CREATE TABLE sales.orders (id int PRIMARY KEY)",
+        "CREATE TABLE sales.items (id int PRIMARY KEY)",
+        "CREATE TABLE archive.orders (id int PRIMARY KEY)",
+    )
+    _login(client, user)
+    src = _live_conn(client, live_pg)
+    dst = _live_conn(client, live_pg, role="destination", name="wh")
+    made = _live_pipeline(client, src, dst, "orders", "sales-orders", {"namespace": "sales"})
+
+    sales = client.get(f"/connections/{src}/streams", params={"namespace": "sales"}).json()
+    archive = client.get(f"/connections/{src}/streams", params={"namespace": "archive"}).json()
+
+    assert sales["streams"] == ["items", "orders"]
+    assert sales["pipelines"] == {"orders": {"id": made["id"], "name": "sales-orders"}}
+    assert archive["pipelines"] == {}
+
+
+def test_a_pipeline_without_a_namespace_counts_as_the_connections_default(client, user, live_pg):
+    _live_exec(
+        live_pg, "CREATE SCHEMA sales",
+        "CREATE TABLE people (id int PRIMARY KEY)",
+        "CREATE TABLE sales.orders (id int PRIMARY KEY)",
+    )
+    _login(client, user)
+    open_src = _live_conn(client, live_pg, name="open")
+    sales_src = _live_conn(client, live_pg, name="pinned", schema="sales")
+    dst = _live_conn(client, live_pg, role="destination", name="wh")
+    _live_pipeline(client, open_src, dst, "people", "legacy-people")
+    _live_pipeline(client, sales_src, dst, "orders", "legacy-orders")
+
+    public = client.get(f"/connections/{open_src}/streams", params={"namespace": "public"}).json()
+    pinned = client.get(f"/connections/{sales_src}/streams").json()
+
+    assert set(public["pipelines"]) == {"people"}
+    assert set(pinned["pipelines"]) == {"orders"}
+
+
+def test_another_connections_pipelines_do_not_count(client, user, live_pg):
+    _live_exec(live_pg, "CREATE TABLE people (id int PRIMARY KEY)")
+    _login(client, user)
+    one = _live_conn(client, live_pg, name="one")
+    two = _live_conn(client, live_pg, name="two")
+    dst = _live_conn(client, live_pg, role="destination", name="wh")
+    _live_pipeline(client, one, dst, "people", "p-one")
+
+    assert client.get(f"/connections/{two}/streams", params={"namespace": "public"}).json()["pipelines"] == {}
+
+
 def _pipeline_using(client, source_id, dest_id, name="uses-it"):
     r = client.post("/pipelines", json={
         "name": name, "source_connection_id": source_id, "destination_connection_id": dest_id,

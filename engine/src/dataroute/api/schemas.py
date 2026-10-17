@@ -195,6 +195,12 @@ class CatalogOptionsOut(BaseModel):
     constraints: dict
 
 
+class NamespaceOut(BaseModel):
+    key: str
+    label: str
+    default: str | None = None
+
+
 class CatalogConnectorOut(BaseModel):
     # Sources carry supported_strategies, destinations the other two; the route drops the
     # ones that don't apply (response_model_exclude_none).
@@ -202,6 +208,7 @@ class CatalogConnectorOut(BaseModel):
     role: str
     config_schema: dict
     supported_strategies: list[str] | None = None
+    namespace: NamespaceOut | None = None
     cdc_prerequisites: list[str] | None = None
     supported_write_modes: list[str] | None = None
     supported_delete_strategies: list[str] | None = None
@@ -212,8 +219,18 @@ class ConnectionTestOut(BaseModel):
     error: str | None
 
 
+class TakenStreamOut(BaseModel):
+    id: str
+    name: str
+
+
 class StreamsOut(BaseModel):
     streams: list[str]
+    pipelines: dict[str, TakenStreamOut] = {}
+
+
+class NamespacesOut(BaseModel):
+    namespaces: list[str]
 
 
 class StreamSchemaOut(BaseModel):

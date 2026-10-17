@@ -10,6 +10,7 @@ from dataroute.api.schemas import (
     ConnectionTestOut,
     ConnectionUpdate,
     StreamSchemaOut,
+    NamespacesOut,
     StreamsOut,
 )
 
@@ -66,19 +67,31 @@ def test_connection(
 @router.get("/connections/{conn_id}/streams", response_model=StreamsOut)
 def streams(
     conn_id: uuid.UUID,
+    namespace: str | None = None,
     user=Depends(current_user),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
-    return {"streams": svc.list_streams_for(db, fernet, user.tenant_id, conn_id)}
+    return svc.list_streams_for(db, fernet, user.tenant_id, conn_id, namespace)
+
+
+@router.get("/connections/{conn_id}/namespaces", response_model=NamespacesOut)
+def namespaces(
+    conn_id: uuid.UUID,
+    user=Depends(current_user),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    return {"namespaces": svc.list_namespaces_for(db, fernet, user.tenant_id, conn_id)}
 
 
 @router.get("/connections/{conn_id}/streams/{stream}/schema", response_model=StreamSchemaOut)
 def stream_schema(
     conn_id: uuid.UUID,
     stream: str,
+    namespace: str | None = None,
     user=Depends(current_user),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
-    return svc.get_stream_schema(db, fernet, user.tenant_id, conn_id, stream)
+    return svc.get_stream_schema(db, fernet, user.tenant_id, conn_id, stream, namespace)
