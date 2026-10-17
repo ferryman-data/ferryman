@@ -171,7 +171,7 @@ git config core.hooksPath .githooks
 
 ## Deployment
 
-**This repository does not ship a production deployment.** `docker-compose.yml` is a development stack with public credentials, and `web/Dockerfile` runs the Vite dev server. What it does give you are the three engine images and the rules below.
+**This repository does not ship a production deployment.** `docker-compose.yml` is a development stack with public credentials. What it does give you are the four images (three engine images and the web image) and the rules below.
 
 ### What to run
 
@@ -182,7 +182,7 @@ git config core.hooksPath .githooks
 | API | `engine/Dockerfile.api`, `dataroute-api` | 1 or more | Listens on `0.0.0.0:8000`. `GET /health` is the health check, and the image defines a `HEALTHCHECK` for it. |
 | Scheduler | `engine/Dockerfile.scheduler`, `dataroute-scheduler` | 1 | Running more is safe: the database prevents a duplicate run being queued. |
 | Worker | `engine/Dockerfile.worker`, `dataroute-worker` | 1 or more | Scale out for throughput; workers claim runs through the database. Includes the SQL Server ODBC driver. |
-| Web | `npm ci && npm run build` in `web/`, then serve `web/dist` | | You provide the web server. See below. |
+| Web | `web/Dockerfile`, `--target web` (nginx) | 1 or more | Serves the SPA and forwards `/api/*` to the API. Listens on `8080`. See below. |
 
 The images run as an unprivileged user (uid 10001) and start their process directly, so it receives `SIGTERM` itself.
 
@@ -212,16 +212,18 @@ All engine settings are environment variables with the `DATAROUTE_` prefix.
 3. Run `alembic upgrade head` from the API image.
 4. Create the first users with `python scripts/seed.py` from the API image, passing the four `DATAROUTE_SEED_*` variables shown above. It creates one tenant, an admin and a member, and is safe to run again. Do not set `DATAROUTE_DEMO_DB_URL` outside development.
 5. Start the API, the scheduler and at least one worker.
-6. Build and serve the web app.
+6. Build and run the web image, and put TLS in front of it.
 
 ### Serving the web app
 
-The SPA calls the API on relative paths under `/api`, so serve it from the **same origin** as the API (no CORS is configured). Your reverse proxy needs two rules:
+Build the production image from `web/` with `docker build --target web -t dataroute-web .` (the default target is the Vite dev server). It runs nginx as an unprivileged user on port `8080` and does what the SPA needs:
 
-- Forward `/api/*` to the API **with the `/api` prefix stripped**. The API's routes are unprefixed.
-- Serve `index.html` for every other path, so a refresh on a client-side route such as `/pipelines/new` works.
+- `/api/*` goes to the API **with the `/api` prefix stripped**, since the API's routes are unprefixed. Set `API_UPSTREAM` to the API's address (default `http://api:8000`). nginx resolves it when it starts, so the API's name must resolve then.
+- Every other path serves `index.html`, so a refresh on a client-side route such as `/pipelines/new` works. A missing file under `/assets/` is a 404 rather than `index.html`.
 
-Terminate TLS at the proxy. Proxying bare paths such as `/pipelines` to the API would shadow the SPA's own routes.
+The SPA and the API share one origin through this proxy (no CORS is configured), so the UI must be reached through it. Terminate TLS in front of the image: the session cookie is `Secure` by default, so the UI needs HTTPS. If you use your own proxy instead, give it the same two rules, and never proxy bare paths such as `/pipelines` to the API, which would shadow the SPA's own routes.
+
+`web/check-image.sh` builds the image and checks these behaviours against a stub API; CI runs it.
 
 ### Operating notes
 
