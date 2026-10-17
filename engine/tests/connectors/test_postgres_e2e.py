@@ -1050,3 +1050,132 @@ def test_incremental_watermark_round_trips_end_to_end(
         cur.execute("SELECT id FROM dst.items ORDER BY id")
         assert [r[0] for r in cur.fetchall()] == [1, 2, 3]
     check.close()
+
+
+def _run_pipeline(session, tenant, source_config, dest_config, *, stream, read_config=None,
+                  target_config=None, name="target-e2e"):
+    sc = SourceConfig(
+        id=uuid.uuid4(), tenant_id=tenant.id, name=f"{name}-src", connector="postgres",
+        config=source_config,
+    )
+    dc = DestinationConfig(
+        id=uuid.uuid4(), tenant_id=tenant.id, name=f"{name}-dst", connector="postgres",
+        config=dest_config,
+    )
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name=name,
+        source_config_id=sc.id, destination_config_id=dc.id,
+        stream=stream, read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE, read_config=read_config,
+        target_config=target_config,
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+    run = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc),
+        worker_id="w0",
+    )
+    session.add(run)
+    session.commit()
+    session.add(RunClaim(run_id=run.id, worker_id="w0"))
+    session.commit()
+    registry = ConnectorRegistry()
+    registry.register_source(PostgresSource)
+    registry.register_destination(PostgresDestination)
+    RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100).execute(run.id)
+    session.refresh(run)
+    return run
+
+
+def _scalar_rows(config, sql):
+    conn = psycopg2.connect(**config)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql)
+            return cur.fetchall()
+    finally:
+        conn.close()
+
+
+def _create_namespace(config, name):
+    dst = PostgresDestination()
+    dst.connect(config)
+    try:
+        dst.create_namespace(name)
+    finally:
+        dst.close()
+
+
+def test_a_pipeline_writes_the_schema_and_table_it_was_given_end_to_end(pg_config, session, tenant):
+    _scalar_exec = psycopg2.connect(**pg_config)
+    _scalar_exec.autocommit = True
+    with _scalar_exec.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE TABLE src.users (id int PRIMARY KEY, name text)")
+        cur.execute("INSERT INTO src.users VALUES (1, 'Alice'), (2, 'Bob')")
+    _scalar_exec.close()
+    _create_namespace(pg_config, "warehouse")
+
+    run = _run_pipeline(
+        session, tenant, {**pg_config, "schema": "src"}, dict(pg_config), stream="users",
+        target_config={"namespace": "warehouse", "table": "people_copy"},
+    )
+
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert _scalar_rows(pg_config, "SELECT name FROM warehouse.people_copy ORDER BY id") == [
+        ("Alice",), ("Bob",)]
+    assert _scalar_rows(pg_config, "SELECT to_regclass('public.users'), to_regclass('warehouse.users')") == [
+        (None, None)]
+
+
+def test_a_destination_schema_that_does_not_exist_ends_the_run_as_a_config_error(
+    pg_config, session, tenant
+):
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE TABLE src.users (id int PRIMARY KEY)")
+    conn.close()
+
+    run = _run_pipeline(
+        session, tenant, {**pg_config, "schema": "src"}, dict(pg_config), stream="users",
+        target_config={"namespace": "never_created"},
+    )
+
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "never_created" in run.error_message and "does not exist" in run.error_message
+    assert _scalar_rows(
+        pg_config, "SELECT count(*) FROM pg_namespace WHERE nspname = 'never_created'"
+    ) == [(0,)]
+
+
+def test_same_named_tables_from_two_source_schemas_land_in_two_destination_schemas(
+    pg_config, session, tenant
+):
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA sales; CREATE SCHEMA archive")
+        cur.execute("CREATE TABLE sales.orders (id int PRIMARY KEY, total int)")
+        cur.execute("CREATE TABLE archive.orders (id int PRIMARY KEY, total int)")
+        cur.execute("INSERT INTO sales.orders VALUES (1, 10)")
+        cur.execute("INSERT INTO archive.orders VALUES (1, 99), (2, 98)")
+    conn.close()
+    _create_namespace(pg_config, "dst_sales")
+    _create_namespace(pg_config, "dst_archive")
+
+    for source_schema, target_schema in (("sales", "dst_sales"), ("archive", "dst_archive")):
+        run = _run_pipeline(
+            session, tenant, dict(pg_config), dict(pg_config), stream="orders",
+            read_config={"namespace": source_schema},
+            target_config={"namespace": target_schema}, name=f"orders-{source_schema}",
+        )
+        assert run.status == RunStatus.SUCCEEDED, run.error_message
+
+    assert _scalar_rows(pg_config, "SELECT id, total FROM dst_sales.orders ORDER BY id") == [(1, 10)]
+    assert _scalar_rows(pg_config, "SELECT id, total FROM dst_archive.orders ORDER BY id") == [
+        (1, 99), (2, 98)]

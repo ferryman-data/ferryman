@@ -17,6 +17,7 @@ from psycopg2.extras import (
 
 from dataroute.connectors.base import BaseSource, JsonText, ServerText, SourceSchema
 from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
+from dataroute.connectors.pg_schemas import list_schemas
 from dataroute.enums import Operation, ReadStrategy
 from dataroute.records import Record
 
@@ -211,16 +212,7 @@ class PostgresSource(BaseSource):
         return self._schema, stream
 
     def list_namespaces(self) -> list[str]:
-        with self._conn.cursor() as cur:
-            cur.execute(
-                "SELECT nspname FROM pg_namespace "
-                "WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema' "
-                "AND has_schema_privilege(nspname, 'USAGE') "
-                "ORDER BY nspname"
-            )
-            namespaces = [name for (name,) in cur.fetchall()]
-        self._conn.rollback()
-        return namespaces
+        return list_schemas(self._conn)
 
     def list_streams(self) -> list[str]:
         with self._conn.cursor() as cur:

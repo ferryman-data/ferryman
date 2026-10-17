@@ -13,6 +13,7 @@ from psycopg2 import errors, sql
 
 from dataroute.connectors.base import BaseDestination, JsonText, SourceSchema, WriteResult
 from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
+from dataroute.connectors.pg_schemas import create_schema, list_schemas
 from dataroute.enums import DeleteStrategy, WriteMode
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
@@ -247,6 +248,32 @@ class PostgresDestination(BaseDestination):
     supported_delete_strategies = [
         DeleteStrategy.IGNORE, DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE
     ]
+    namespace_key = "schema"
+    namespace_label = "Schema"
+    default_namespace = "public"
+    namespace_creatable = True
+    target_schema = {
+        "type": "object",
+        "properties": {
+            "namespace": {
+                "type": "string",
+                "title": "Schema",
+                "minLength": 1,
+                "examples": ["sales"],
+                "x-default-from": "source.namespace",
+                "description": "Schema the table is written to. Defaults to the source's.",
+            },
+            "table": {
+                "type": "string",
+                "title": "Table",
+                "minLength": 1,
+                "examples": ["orders"],
+                "x-default-from": "source.stream",
+                "description": "Table the rows are written to. Defaults to the source table's name.",
+            },
+        },
+        "additionalProperties": False,
+    }
     config_schema = {
         "type": "object",
         "properties": {
@@ -340,6 +367,12 @@ class PostgresDestination(BaseDestination):
                 f"schema {self._schema!r} holds DataRoute's own tables; a destination on the "
                 f"control-plane database must use another schema"
             )
+
+    def list_namespaces(self) -> list[str]:
+        return list_schemas(self._conn)
+
+    def create_namespace(self, name: str) -> None:
+        create_schema(self._conn, name)
 
     def _locate(self, stream: str) -> tuple[str, str]:
         # A stream is a bare table name in the connection's schema; a dot is part of the

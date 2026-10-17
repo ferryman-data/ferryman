@@ -1,9 +1,11 @@
-import pytest
 from datetime import datetime, timezone
 from typing import Iterator
 
+import pytest
+
 from dataroute.connectors.base import BaseSource, BaseDestination, SourceSchema, WriteResult
 from dataroute.enums import ReadStrategy, WriteMode, DeleteStrategy
+from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 
 
@@ -82,6 +84,21 @@ def test_a_source_has_no_namespace_unless_it_declares_one():
     assert src.namespace_label == ""
     assert src.default_namespace is None
     assert src.list_namespaces() == []
+
+
+def test_a_destination_has_no_namespace_or_target_settings_unless_it_declares_them():
+    dst = ConcreteDestination()
+    assert dst.namespace_key is None
+    assert dst.namespace_label == ""
+    assert dst.default_namespace is None
+    assert dst.namespace_creatable is False
+    assert dst.target_schema == {}
+    assert dst.list_namespaces() == []
+
+
+def test_a_destination_that_cannot_create_a_namespace_says_so():
+    with pytest.raises(PipelineConfigError, match="cannot create"):
+        ConcreteDestination().create_namespace("x")
 
 
 def test_source_schema_fields():
