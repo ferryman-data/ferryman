@@ -123,6 +123,9 @@ export interface Pipeline {
   // Where the pipeline writes, as the server works it out (the connection's namespace and the
   // stream's name unless the pipeline says otherwise).
   writes_to?: { namespace: string | null; table: string } | null
+  // Where it reads, the same way: the pipeline's namespace, else the connection's, else the
+  // connector's default.
+  reads_from?: { namespace: string | null; table: string } | null
 }
 
 export interface PipelineCreate {

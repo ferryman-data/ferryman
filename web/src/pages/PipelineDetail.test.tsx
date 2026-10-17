@@ -308,6 +308,39 @@ describe('PipelineDetail follows a run in flight', () => {
   })
 })
 
+describe('PipelineDetail where it reads', () => {
+  it('shows the source schema and table, ahead of where it writes', async () => {
+    stub({
+      pipeline: {
+        ...pipeline,
+        reads_from: { namespace: 'sales', table: 'orders' },
+        writes_to: { namespace: 'warehouse', table: 'orders_copy' },
+      },
+    })
+    renderPage()
+
+    expect(await screen.findByText('sales.orders')).toBeInTheDocument()
+    const keys = [...document.querySelectorAll('dl.kv dt')].map((d) => d.textContent)
+    expect(keys.slice(0, 2)).toEqual(['Reads from', 'Writes to'])
+  })
+
+  it('shows a table alone for a source without a namespace', async () => {
+    stub({ pipeline: { ...pipeline, reads_from: { namespace: null, table: 'orders' } } })
+    renderPage()
+
+    expect(await screen.findByText('Reads from')).toBeInTheDocument()
+    expect(screen.getByText('orders', { selector: 'dd' })).toBeInTheDocument()
+  })
+
+  it('leaves the row out when the server did not say', async () => {
+    stub({ pipeline: { ...pipeline, reads_from: undefined } })
+    renderPage()
+
+    await screen.findByText('Schedule')
+    expect(screen.queryByText('Reads from')).toBeNull()
+  })
+})
+
 describe('PipelineDetail where it writes', () => {
   it('shows the schema and table, first in the grid', async () => {
     stub({ pipeline: { ...pipeline, writes_to: { namespace: 'warehouse', table: 'orders_copy' } } })
@@ -315,7 +348,7 @@ describe('PipelineDetail where it writes', () => {
 
     expect(await screen.findByText('warehouse.orders_copy')).toBeInTheDocument()
     const keys = [...document.querySelectorAll('dl.kv dt')].map((d) => d.textContent)
-    expect(keys[0]).toBe('Writes to')
+    expect(keys).toContain('Writes to')
   })
 
   it('leaves the row out when the server did not say', async () => {

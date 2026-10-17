@@ -62,7 +62,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [intervalSeconds, setIntervalSeconds] = useState(draft.intervalSeconds ?? 900)
   const [slaSeconds, setSlaSeconds] = useState(draft.slaSeconds ?? 3600)
   const [minIntervalSeconds, setMinIntervalSeconds] = useState(draft.minIntervalSeconds ?? 60)
-  const [name, setName] = useState(draft.name ?? '')
+  // What the user typed. The suggestion below is derived from the route, so it follows it.
+  const [nameEdit, setNameEdit] = useState(draft.name ?? '')
   const [nameTouched, setNameTouched] = useState(draft.nameTouched ?? false)
 
   useEffect(() => {
@@ -82,7 +83,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       intervalSeconds,
       slaSeconds,
       minIntervalSeconds,
-      name,
+      name: nameEdit,
       nameTouched,
     })
   }, [
@@ -101,7 +102,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     intervalSeconds,
     slaSeconds,
     minIntervalSeconds,
-    name,
+    nameEdit,
     nameTouched,
   ])
 
@@ -173,6 +174,14 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const toLabel = hasTarget
     ? `${destConn?.name ?? '…'} · ${qualified(targetNamespace, targetTable)}`
     : (destConn?.name ?? '…')
+
+  // Qualified, so same-named tables from two namespaces don't suggest the same name. Derived
+  // from the route, so changing the source or destination before saving updates it; a name the
+  // user typed is kept.
+  const suggestedName = stream
+    ? suggestName(qualified(configuredNamespace || namespace, stream), destConn?.name ?? '')
+    : ''
+  const name = nameTouched ? nameEdit : suggestedName
 
   const rawStep = params.get('step')
   const requestedStep = Number(rawStep)
@@ -270,11 +279,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
 
   const next = () => {
     if (step === 1) {
-      // Entering Schedule & review: suggest a name (until the user edits it) and clear the
-      // previous validation; the effect below runs it again.
-      // Qualified, so same-named tables from two namespaces don't suggest the same name.
-      if (!nameTouched && !name)
-        setName(suggestName(qualified(configuredNamespace || namespace, stream), destConn?.name ?? ''))
+      // Entering Schedule & review: clear the previous validation; the effect below runs it again.
       setValidation(null)
       setValidationWarning(null)
     }
@@ -656,7 +661,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onMinInterval={setMinIntervalSeconds}
           onName={(v) => {
             setNameTouched(true)
-            setName(v)
+            setNameEdit(v)
           }}
         />
       )}

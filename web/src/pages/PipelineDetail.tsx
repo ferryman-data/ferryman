@@ -190,6 +190,12 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           </Link>
         </div>
         <dl className="kv">
+          {pipeline.reads_from && (
+            <>
+              <dt>Reads from</dt>
+              <dd className="mono">{writesToText(pipeline.reads_from)}</dd>
+            </>
+          )}
           {pipeline.writes_to && (
             <>
               <dt>Writes to</dt>
