@@ -2078,49 +2078,71 @@ td.empty .empty-t {
   }
 }
 
-/* Narrow: sidebar becomes a top bar; single-column stats and fields */
+/* Narrow: the sidebar is a drawer behind a menu button; single-column stats and fields */
+.topbar,
+.sidebar-backdrop {
+  display: none;
+}
+.menu-icon {
+  width: var(--icon-md);
+  height: var(--icon-md);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 @media (max-width: 640px) {
   .app {
     flex-direction: column;
   }
-  .sidebar {
-    width: 100%;
-    height: auto;
-    position: static;
-    flex-direction: row;
+  .topbar {
+    display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-3);
-    padding: var(--space-3) var(--space-4);
-    border-right: 0;
+    justify-content: space-between;
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    padding: var(--space-2) var(--space-4);
+    background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
-  .brand {
+  .topbar .brand {
     padding: 0;
     margin: 0;
-    margin-right: auto;
-  }
-  .sidebar nav {
-    flex-direction: row;
-    flex-wrap: wrap;
-    padding: 0;
-    gap: var(--space-1);
-  }
-  .nav-item {
-    padding: 0 var(--space-3);
-  }
-  .sidebar-footer {
-    margin: 0;
-    padding: 0;
     border: 0;
-    flex-direction: row;
-    align-items: center;
-    gap: var(--space-4);
-    width: 100%;
   }
-
-  .sidebar-footer .who {
-    margin: 0 auto 0 0;
+  /* The topbar carries the brand; the drawer is just the menu. */
+  .sidebar .brand {
+    display: none;
+  }
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 50;
+    width: min(280px, 85vw);
+    height: auto;
+    padding-top: var(--space-4);
+    box-shadow: var(--shadow-overlay);
+    transform: translateX(-100%);
+    /* Hidden, not just off-screen: a closed menu's links stay out of the tab order. It turns
+       hidden only after it has slid away. */
+    visibility: hidden;
+    transition:
+      transform var(--dur) var(--ease),
+      visibility 0s linear var(--dur);
+  }
+  .sidebar.open {
+    transform: translateX(0);
+    visibility: visible;
+    transition: transform var(--dur) var(--ease);
+  }
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: color-mix(in srgb, var(--bg) 72%, transparent);
   }
   .content {
     padding: var(--space-5) var(--space-4) var(--space-8);

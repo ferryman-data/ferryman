@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useTheme } from '../theme'
@@ -43,6 +44,37 @@ export default function Layout() {
   const { user, logout } = useAuth()
   const { theme, toggle } = useTheme()
   const toast = useToast()
+  // The sidebar is a drawer only at phone width (CSS); the state means nothing elsewhere.
+  const [open, setOpen] = useState(false)
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const firstLink = useRef<HTMLAnchorElement>(null)
+
+  useEffect(() => {
+    if (open) firstLink.current?.focus()
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setOpen(false)
+      toggleRef.current?.focus()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open])
+
+  // Leaving phone width with the drawer open would otherwise reopen it on the way back.
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const query = window.matchMedia('(max-width: 640px)')
+    const onChange = (e: MediaQueryListEvent) => {
+      if (!e.matches) setOpen(false)
+    }
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [])
+
   // The session stays valid if the request failed, so say so rather than fail silently.
   const signOut = () =>
     logout().catch((e) => toast.error(`Sign out failed: ${e instanceof Error ? e.message : e}`))
@@ -51,14 +83,33 @@ export default function Layout() {
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <aside className="sidebar">
+      <header className="topbar">
+        <div className="brand">DataRoute</div>
+        <button
+          ref={toggleRef}
+          type="button"
+          className="btn-icon menu-toggle"
+          aria-label={open ? 'Close menu' : 'Open menu'}
+          aria-expanded={open}
+          aria-controls="sidebar"
+          onClick={() => setOpen((o) => !o)}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" className="menu-icon">
+            <path d={open ? 'M6 6l12 12M18 6 6 18' : 'M4 7h16M4 12h16M4 17h16'} />
+          </svg>
+        </button>
+      </header>
+      {open && <div className="sidebar-backdrop" onClick={() => setOpen(false)} />}
+      <aside id="sidebar" className={open ? 'sidebar open' : 'sidebar'}>
         <div className="brand">DataRoute</div>
         <nav>
-          {navItemsFor(user?.role).map((n) => (
+          {navItemsFor(user?.role).map((n, i) => (
             <NavLink
               key={n.to}
+              ref={i === 0 ? firstLink : undefined}
               to={n.to}
               end={n.end}
+              onClick={() => setOpen(false)}
               className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}
             >
               <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
