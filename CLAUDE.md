@@ -198,8 +198,7 @@ Test logging with a mocked `log`, not `caplog`: alembic's `fileConfig` in the mi
   Secrets are sent exactly as typed (only they were trimmed before, so a password with a leading or trailing space was stored as a different one); a whitespace-only value still counts as not entered.
   On PATCH an **omitted** `x-secret` field keeps the stored ref (merged in before `_store_secrets`, so the same re-entry rule applies); PATCH used to behave like PUT and drop it (review L-09).
   Send `""` to clear one.
-  A secret that **leaves** a connection — its password replaced, or the connection deleted — is deleted from `secrets` in the same transaction (`_drop_unreferenced_secrets`), unless another connection of the tenant still references it (rows from before refs were tied to one connection may share one).
-  Before this every rotated or deleted password stayed decryptable forever (review M-07).
+  A secret that **leaves** a connection — its password replaced, or the connection deleted — is deleted from `secrets` in the same transaction (`_drop_unreferenced_secrets`), unless another connection of the tenant still references it (rows from before refs were tied to one connection may share one) (review M-07).
   The `secrets` table + `DbSecretResolver` are the v1 slice of the engine-wide secret store, added for the API (users entering credentials); the worker resolves them too (see **Secret resolution is end-to-end** below).
 
 **Records & operations:** `Record.operation: Operation | None` (`enums.Operation` = INSERT/UPDATE/DELETE/TRUNCATE).
@@ -225,8 +224,7 @@ Empty runs still advance the LSN so WAL is released.
 `write_staging` uses `r.data.get(col)` — CDC DELETE events carry only the PK, so other columns stage as NULL.
 **TRUNCATE:** wal2json's `"action":"T"` becomes a keyless `Operation.TRUNCATE` record.
 Under **HARD_DELETE** `apply_changes` truncates the final table and applies only the events after the batch's *last* TRUNCATE (same transaction); under **IGNORE** it is skipped like any delete.
-TRUNCATE rows never take part in key collapsing or omitted-column detection.
-Before this a source TRUNCATE left every row in the final table forever (review H-04).
+TRUNCATE rows never take part in key collapsing or omitted-column detection (review H-04).
 **Key-changing UPDATEs:** wal2json puts the old replica-identity values in `"identity"` when the key changed (and on every UPDATE under `REPLICA IDENTITY FULL`).
 `_parse_change` emits a DELETE for that old key, in stream order, before the UPDATE whenever it differs from the new row — otherwise the old key's row stayed in the final table (review H-02).
 Under FULL with an unchanged key that stages DELETE + UPDATE of one key, which collapses to the UPDATE (and the DELETE's full old row even supplies TOAST values the UPDATE omitted).
@@ -259,8 +257,7 @@ Both sources read `WHERE (c <op> :watermark OR c IS NULL)`: a NULL cursor never 
 Cursor values serialize to JSON as strings that round-trip (`_serialize_cursor`: date/time/datetime → isoformat, Decimal/UUID → `str`, `bytes` → `\x<hex>`); the source binds the stored string back as a text parameter and Postgres compares it against the column's own type.
 `AzureSqlSource` converts a watermark for a naive `datetime`/`datetime2`/`smalldatetime` cursor back to a `datetime` before binding (`_cursor_param`): as a string, `datetime` rejects the six fractional digits and every run after the first failed (review M-11).
 `datetimeoffset` stays a string — pyodbc drops tzinfo when binding a `datetime`.
-The watermark is built and `json.dumps`-checked **before** the merge: an unserializable cursor type (e.g. a Postgres `bytea` cursor, which psycopg2 returns as `memoryview`) is `CONFIG_ERROR` with nothing written.
-Before this a date/numeric cursor raised at the SUCCEEDED commit — after the merge — so every retry reloaded the table and failed again (review H-06).
+The watermark is built and `json.dumps`-checked **before** the merge: an unserializable cursor type (e.g. a Postgres `bytea` cursor, which psycopg2 returns as `memoryview`) is `CONFIG_ERROR` with nothing written (review H-06).
 **Known limits of cursor reads** (inherent, not bugs — review L-16): a row is only seen if it is **committed** when the read runs and its cursor is past the watermark.
 So (1) a transaction that commits *after* a run, with a cursor value **below** the watermark that run recorded (a long transaction, or a cursor set by the app rather than at commit, e.g. `updated_at = now()` taken at transaction start), is skipped forever, in every write mode; (2) under APPEND's `>`, a row that shares the watermark's exact value but commits after the read is also skipped forever (MERGE/REPLACE's `>=` re-reads ties).
 There is no look-back window.
@@ -290,7 +287,6 @@ A pipeline that can't tolerate this should use a monotonic commit-time cursor, F
 - **Graceful stop** (review L-03): the worker's `ShutdownFlag` (SIGTERM/SIGINT) is passed to `RunExecutor(shutdown=)`, which checks it between extract records (a per-record flag read, like the lost-claim check — they ran only when a batch filled, so a source that trickles rows kept a stopping or revoked run going) and once more before `MERGING`.
   A stop there **hands the run back** (`_hand_back`): one fenced `UPDATE … WHERE claim_token=:mine` to `QUEUED` (clearing `claim_token`/`worker_id`, **no attempt spent** — nothing failed) plus the claim delete, in one commit; the half-loaded staging is recreated by the next run's `prepare_staging_table`.
   A merge already under way is left to finish — compose gives the worker `stop_grace_period: 2m` for that (Docker's default is 10s).
-  Before this, SIGTERM only stopped the loop after the run; the SIGKILL left it active for the stale threshold and the sweep then spent an attempt.
   Verified `uv run` (the image's PID 1) forwards SIGTERM.
   A source that blocks without yielding (e.g. a CDC drain waiting on its marker) is not interrupted until it yields.
   An idle worker's poll sleep is sliced (`BatchWorker._sleep_unless_stopping`, 1 s) so SIGTERM ends it promptly: one `time.sleep(poll_interval)` resumes after the handler returns (PEP 475).
@@ -312,8 +308,7 @@ A pipeline that can't tolerate this should use a monotonic commit-time cursor, F
   The restore covers a failure in the final delete too, and uses the id read at the start (an error handler must not touch an instance another request may have deleted).
   SQLite ignores `FOR UPDATE`, so the blocking itself is proved against Postgres (`tests/connectors/test_pipeline_delete_lock.py`); the API tests pin the order of checks and that `set_status` asks for the lock.
   Before this a run started mid-delete recreated the table the user had just dropped.
-- **One scheduler serves every tenant**, so it must not trust or die on per-pipeline data: the API validates `schedule_config` per `schedule_type` on create and update (`api/pipelines.py:_check_schedule_config`; strict positive ints ≤ 366 days, unknown keys rejected, MANUAL must be empty; omitted keys fall back to `scheduler/evaluator.py`'s defaults), and `SchedulerService` isolates each pipeline (`_enqueue_if_due` in try/except → log + rollback) and each tick.
-  Before this one string `interval_seconds` raised `TypeError` inside the tick and stopped scheduling for everyone (review H-07).
+- **One scheduler serves every tenant**, so it must not trust or die on per-pipeline data: the API validates `schedule_config` per `schedule_type` on create and update (`api/pipelines.py:_check_schedule_config`; strict positive ints ≤ 366 days, unknown keys rejected, MANUAL must be empty; omitted keys fall back to `scheduler/evaluator.py`'s defaults), and `SchedulerService` isolates each pipeline (`_enqueue_if_due` in try/except → log + rollback) and each tick (review H-07).
 - **Bounded polling** (review M-26): the worker's claim poll is served by the partial index `ix_pipeline_runs_queued` on `queued_at WHERE status = 'QUEUED'` (migration `0010`), and `SchedulerService._enqueue_retries` walks the ACTIVE pipelines and checks each one's latest run (`_latest_run`, indexed) instead of loading every FAILED run in history each tick — so per-tick work scales with pipelines, not with how long the system has run (`test_retry_scan_does_not_grow_with_run_history`).
   Each pipeline costs one indexed latest-run query per pass and nothing else: whether a run is active is read off that run (at most one is active — the unique index — and it is always the newest), where a separate `COUNT` used to double the cost (`test_the_scheduled_pass_costs_one_query_per_pipeline_plus_the_list`).
   A single window query over all runs would be fewer statements but would scan every run in history each tick, so the per-pipeline lookup stays; each pass also lists the active pipelines afresh (a constant, and the sweep between the passes can change what they should see).
@@ -348,6 +343,7 @@ The exceptions are the checks that inherently need the live source, all in **`va
 They run after `discover()` but still before any staging table is created or data written.
 The same function backs the wizard's pre-flight: `POST /pipelines/validate` with a `stream` (and `read_config`) connects to the source and runs it, so "Pre-flight passed" means what the first run would check (UX review UX-05 — it used to check only the strategy matrix, and passed a non-unique key that then ended CONFIG_ERROR).
 A source it can't reach is reported as `Could not check the source: …`.
+The pre-flight request is latest-wins like the other fetches whose inputs can change: after Back, a change and Next, a slower answer for the old configuration can't replace the new one's.
 `prepare_staging_table` raises `PipelineConfigError` too, against the live destination: a source column named like a curated column (`_extracted_at`/`_deleted_at`), an incompatible/narrowing type change, and existing NULLs blocking a `SET NOT NULL` — so those are also post-connect `CONFIG_ERROR`s.
 The API applies the same `read_config` rule on create as on update (`_check_read_config`: INCREMENTAL needs `cursor_column`) and rejects an empty `stream`.
 
@@ -398,8 +394,7 @@ There is no row hashing — dedup is by the business primary key in SQL (`ON CON
 - **Known intermittent test:** `tests/connectors/test_postgres_cdc.py::test_cdc_drain_deadline_checkpoints_only_what_was_received` failed once (2026-10-14) with `psycopg2.DatabaseError: error with status PGRES_COPY_BOTH and no message from the libpq`, from the replication read, and has passed every run since; the cause is unknown.
   If it fails again, re-run it alone and the job before suspecting a change, then investigate properly (loop it, check load and Docker timing, check whether an earlier test's walsender still holds the slot) rather than retrying or skipping it.
 - Worker/scheduler tests mock only external boundaries (connectors, time) and use the real SQLite session; when the executor calls `validate_capabilities`, mock connectors must set `supported_strategies` / `supported_write_modes` / `supported_delete_strategies` (helpers `_make_fake_source` / `_make_fake_dst`).
-- A migration test (`tests/connectors/test_migrations.py`) runs `alembic upgrade head` against real Postgres and asserts **`compare_metadata(...) == []`** (types and server defaults included) — SQLite `create_all` does not exercise the migrations, and tests build their schema from the models, so the two must agree.
-  It used to check only a few names, and six server defaults present in the migrations were missing from the models (review L-17/L-18); `pipeline_runs.queued_at` also got its missing `server_default` (migration `0011`).
+- A migration test (`tests/connectors/test_migrations.py`) runs `alembic upgrade head` against real Postgres and asserts **`compare_metadata(...) == []`** (types and server defaults included) — SQLite `create_all` does not exercise the migrations, and tests build their schema from the models, so the two must agree (review L-17/L-18).
   A model change without its migration now fails this test.
 - All tests must pass before any commit (Docker running): `uv run pytest tests/ -q`. CI runs the same on every PR (see CI).
 
@@ -557,7 +552,7 @@ typography of any older mockup before treating it as a spec.
   connections ✅ (form from `config_schema`, `x-secret`→password, Test/Delete) · 3c catalog-
   driven authoring wizard ✅ (`wizard/matrix.ts` mirrors `connectors/validation.py`; read
   strategy gated by source connector, write/delete gated by destination + live matrix,
-  invalid options hidden, auto-correct; `/pipelines/validate` at review) — latest-wins like the other fetches whose inputs can change, so a slow answer for an old configuration can't replace the new one's · 3d run monitoring ✅
+  invalid options hidden, auto-correct; `/pipelines/validate` at review) · 3d run monitoring ✅
   (`components/RunsTable` triage pills + expandable errors, `lib/runs.ts` tested helpers;
   Overview tiles + recent, global Runs, `/pipelines/:id` detail). Build green; vitest count
   grows with the suite — check `cd web && npm test` rather than trusting a number here.
