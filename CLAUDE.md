@@ -560,9 +560,11 @@ typography of any older mockup before treating it as a spec.
     **A page keyed by a route param is remounted on it** (`PipelineDetail`, `PipelineEdit`, `ConnectionEdit` render an inner component with `key={id}`): the router reuses the instance when only the id changes, which kept the previous object's data, page and filter on screen and let its late responses overwrite the new one.
     **Screens follow a run in flight by polling** (`lib/usePolling.ts`, 3 s): `Pipelines`, `Overview`, `Runs` and `PipelineDetail` re-fetch only while something on screen is QUEUED, CLAIMED, RUNNING, STAGED or MERGING, so polling starts when a run appears (Run now, or a reload that finds one) and stops by itself when everything has finished; a hidden tab doesn't poll and refreshes once when it is visible again.
     Each fetch is latest-wins, so a slow poll can't overwrite a newer reload.
-    `components/StageProgress` shows where a run is as five segments (the stages in `lib/runs.ts:STAGES`, which also defines `isActive`) and deliberately no percentage: the worker writes `records_extracted` only at STAGED and the total is never known.
+    `components/StageProgress` shows where a run is as five segments (the stages in `lib/runs.ts:STAGES`, which also defines `isActive`) and deliberately no percentage: the total is never known.
+    The Extract column of a running row is a live count: the executor sets `records_extracted=0` on the RUNNING transition (a run handed back or reclaimed keeps its partial count while queued) and writes it, fenced, after each staged batch (`batch_size`, default 1000); STAGED writes the total.
+    A FAILED run therefore shows the rows staged before it failed, and Overview's "Records extracted" includes them.
+    Measured at 1.5 M rows and the default batch: about 0.3 s (3%) on a 9 s extract, inside the old code's own spread.
     **Known limit:** a screen with nothing in flight doesn't poll, so a run the scheduler starts while it is open appears on the next reload or action.
-    Live record counts would need the worker to write a count per batch (one extra fenced UPDATE each), which was not done.
     **One focus indicator** (UX review UX-04): a global `:focus-visible` 2px solid `--accent` outline at
     2px offset (≥3:1 on every surface in both themes); destructive confirm buttons recolour it to
     `--danger`. Don't add per-component focus rings or `outline: none` on controls — the old

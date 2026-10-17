@@ -168,7 +168,8 @@ class RunExecutor:
             )
 
             self._set_run(
-                run_id, token, status=RunStatus.RUNNING, started_at=datetime.now(timezone.utc)
+                run_id, token, status=RunStatus.RUNNING, started_at=datetime.now(timezone.utc),
+                records_extracted=0,
             )
 
             records_extracted = 0
@@ -199,6 +200,7 @@ class RunExecutor:
                 if len(batch) >= self._batch_size:
                     destination.write_staging(staging_table, iter(batch))
                     batch = []
+                    self._set_run(run_id, token, records_extracted=records_extracted)
 
             if batch:
                 destination.write_staging(staging_table, iter(batch))

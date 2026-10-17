@@ -1124,6 +1124,64 @@ def test_executor_batches_large_extraction(session, tenant):
     assert len(second_batch_records) == 1
 
 
+def _users(count: int) -> list[Record]:
+    return [
+        Record(
+            stream="users", data={"id": i, "name": f"User{i}"},
+            extracted_at=datetime.now(timezone.utc),
+        )
+        for i in range(1, count + 1)
+    ]
+
+
+def _run_with_staging_probe(session, tenant, count, *, preset=0, fail_on_call=None):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    run.records_extracted = preset
+    session.commit()
+    seen = []
+
+    def probe(*args):
+        seen.append(session.scalar(
+            sa.select(PipelineRun.records_extracted).where(PipelineRun.id == run.id)
+        ))
+        if fail_on_call is not None and len(seen) == fail_on_call:
+            raise RuntimeError("staging failed")
+
+    fake_dst = _make_fake_dst(WriteResult(count, 0, 0))
+    fake_dst.write_staging.side_effect = probe
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source(records=_users(count))
+    registry.get_destination.return_value = fake_dst
+    RunExecutor(
+        session=session, registry=registry, worker_id="batch-worker-0", batch_size=2,
+    ).execute(run.id)
+    session.expire_all()
+    return session.get(PipelineRun, run.id), seen
+
+
+def test_the_extracted_count_is_written_after_each_staged_batch(session, tenant):
+    run, seen = _run_with_staging_probe(session, tenant, 5)
+
+    assert seen == [0, 2, 4]
+    assert run.status == RunStatus.SUCCEEDED
+    assert run.records_extracted == 5
+
+
+def test_a_run_that_starts_again_counts_from_zero(session, tenant):
+    # A run handed back or reclaimed keeps its partial count while it waits in the queue.
+    run, seen = _run_with_staging_probe(session, tenant, 3, preset=5000)
+
+    assert seen[0] == 0
+    assert run.records_extracted == 3
+
+
+def test_a_failed_run_keeps_the_count_it_had_staged(session, tenant):
+    run, seen = _run_with_staging_probe(session, tenant, 5, fail_on_call=3)
+
+    assert run.status == RunStatus.FAILED
+    assert run.records_extracted == 4
+
+
 def test_executor_config_error_when_source_pk_not_unique(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     fake_src = _make_fake_source()
