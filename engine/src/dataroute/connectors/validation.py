@@ -56,17 +56,28 @@ def validate_target_config(destination, target_config: dict | None) -> None:
         ) from exc
 
 
-def effective_target(destination, config: dict, target_config: dict | None, stream: str):
-    # (namespace, table) a pipeline writes to: its own choice, else the connection's, else
-    # the connector's default, and the stream's name for the table. The one place this is
-    # worked out, for the executor, the collision check and delete.
-    target = target_config or {}
-    table = target.get("table") or stream
-    key = getattr(destination, "namespace_key", None)
+def effective_namespace(connector, config: dict, override: str | None = None) -> str | None:
+    # The namespace a pipeline reads from or writes to: its own choice, else the connection's,
+    # else the connector's default; None for a connector with no namespace. The one rule, for
+    # the executor, the collision check, the "taken tables" matching and what the UI shows.
+    key = getattr(connector, "namespace_key", None)
     if key is None:
-        return None, table
-    namespace = target.get("namespace") or config.get(key) or destination.default_namespace
-    return namespace, table
+        return None
+    return override or config.get(key) or connector.default_namespace
+
+
+def effective_target(destination, config: dict, target_config: dict | None, stream: str):
+    # (namespace, table) a pipeline writes to, and the stream's name for the table unless the
+    # pipeline names one.
+    target = target_config or {}
+    return effective_namespace(destination, config, target.get("namespace")), (
+        target.get("table") or stream
+    )
+
+
+def effective_source(source, config: dict, read_config: dict | None, stream: str):
+    # (namespace, table) a pipeline reads from.
+    return effective_namespace(source, config, (read_config or {}).get("namespace")), stream
 
 
 def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestination) -> None:

@@ -1485,3 +1485,49 @@ def test_a_pipeline_whose_destination_connector_is_gone_still_lists(client, user
 
     assert got.status_code == 200
     assert got.json()["writes_to"] == {"namespace": None, "table": "orders"}
+
+
+def test_a_pipeline_reports_where_it_reads_by_default(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+
+    made = client.post("/pipelines", json=_payload(s, d)).json()
+
+    assert made["reads_from"] == {"namespace": "public", "table": "orders"}
+    assert client.get(f"/pipelines/{made['id']}").json()["reads_from"] == {
+        "namespace": "public", "table": "orders"}
+
+
+def test_a_pipeline_reports_the_namespace_it_was_given_to_read(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+
+    made = client.post("/pipelines", json=_payload(
+        s, d, read_config={"cursor_column": "updated_at", "namespace": "sales"})).json()
+
+    assert made["reads_from"] == {"namespace": "sales", "table": "orders"}
+
+
+def test_the_source_connections_own_schema_is_where_it_reads(client, user):
+    _login(client, user)
+    _, d = _connections(client)
+    pinned = _source_with(client, "pinned", schema="archive")
+
+    made = client.post("/pipelines", json=_payload(pinned, d)).json()
+
+    assert made["reads_from"] == {"namespace": "archive", "table": "orders"}
+
+
+def test_the_list_reports_where_each_pipeline_reads(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    pinned = _source_with(client, "pinned", schema="archive")
+    client.post("/pipelines", json=_payload(s, d, name="a", stream="a_t"))
+    client.post("/pipelines", json=_payload(pinned, d, name="b", stream="b_t"))
+
+    listed = {p["name"]: p["reads_from"] for p in client.get("/pipelines").json()}
+
+    assert listed == {
+        "a": {"namespace": "public", "table": "a_t"},
+        "b": {"namespace": "archive", "table": "b_t"},
+    }
