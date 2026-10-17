@@ -97,7 +97,7 @@ Sign in with `admin@dataroute.dev` / `password123`, or `member@dataroute.dev` / 
 
 A second database, `demo-db`, is seeded with a `src.demo_customers` table so you can build a pipeline right away. Create a connection with host `demo-db`, port `5432`, database `demo`, user `postgres`, password `demo`, and use schema `src` for a source or `dst` for a destination.
 
-The compose file is for development only: its secret key and passwords are public. DataRoute's own database (`db`) is deliberately off limits: connectors refuse to read from it, and refuse to write to it unless `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION=true` is set (see the commented line in `docker-compose.yml`).
+The compose file is for development only: its secret key and passwords are public. DataRoute's own database (`db`) is off limits as a **source**: connectors refuse to read from it. The compose file sets `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION=true` for the API and the worker, so a **destination** may write into it, but never into the schema holding DataRoute's own tables. Delete that line from `docker-compose.yml` to restore the default, where destinations are refused too.
 
 ### Apps on your machine, database in Docker
 
