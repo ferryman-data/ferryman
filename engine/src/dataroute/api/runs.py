@@ -42,7 +42,7 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None) -> dict:
 
 
 def _retry_state(session, run, pipeline):
-    # Mirrors SchedulerService._retry_if_failed: only the latest run of an ACTIVE pipeline is
+    # Mirrors the retry branch of scheduler.evaluator.upcoming_run: only the latest run of an ACTIVE pipeline is
     # retried, while attempt <= max_retries, and the retry is the very next run, at attempt + 1.
     if run.status != RunStatus.FAILED:
         return None, None

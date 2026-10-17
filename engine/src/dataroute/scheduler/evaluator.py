@@ -1,6 +1,7 @@
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from dataroute.enums import ScheduleType
+from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus, ScheduleType
 
 
 def _as_utc(value: datetime | None) -> datetime | None:
@@ -53,3 +54,58 @@ def next_run_time(
         return max(ideal_next, min_next)
 
     return None
+
+
+@dataclass(frozen=True)
+class UpcomingRun:
+    at: datetime
+    attempt: int
+    kind: str
+
+
+def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
+    # The one rule for what the scheduler queues next, read by both of its passes and by the
+    # API's "next run": a second copy would drift, and a wrong prediction is worse than none.
+    if pipeline.status != PipelineStatus.ACTIVE:
+        return None
+
+    # A failure with retries left belongs to the retry pass and its backoff, anchored on the
+    # failure (not on now) so every scheduler computes the same slot, and also for MANUAL
+    # pipelines. The scheduled pass must leave it alone: with the SLA already breached it used
+    # to queue attempt 1 at once, so backoff and max_retries never applied.
+    if (
+        last_run is not None
+        and last_run.status == RunStatus.FAILED
+        and last_run.attempt <= pipeline.max_retries
+    ):
+        failed_at = _as_utc(last_run.completed_at or last_run.queued_at)
+        delay = pipeline.retry_delay_seconds * (2 ** (last_run.attempt - 1))
+        return UpcomingRun(
+            at=failed_at + timedelta(seconds=delay), attempt=last_run.attempt + 1, kind="retry"
+        )
+
+    if pipeline.schedule_type == ScheduleType.MANUAL:
+        return None
+
+    # At most one run per pipeline is active (a unique index guarantees it) and runs are only
+    # inserted while none is, so the active run is always the newest: the latest run answers
+    # this with no query of its own. Clock skew could hide one; the insert then loses to that
+    # index and is skipped as a lost race.
+    if last_run is not None and last_run.status in ACTIVE_RUN_STATUSES:
+        return None
+
+    duration = None
+    if last_run and last_run.started_at and last_run.completed_at:
+        duration = int((last_run.completed_at - last_run.started_at).total_seconds())
+
+    at = next_run_time(
+        schedule_type=pipeline.schedule_type,
+        schedule_config=pipeline.schedule_config,
+        last_run_queued_at=last_run.queued_at if last_run else None,
+        last_run_completed_at=last_run.completed_at if last_run else None,
+        last_run_duration_seconds=duration,
+        first_run_at=pipeline.created_at,
+    )
+    if at is None:
+        return None
+    return UpcomingRun(at=at, attempt=1, kind="scheduled")

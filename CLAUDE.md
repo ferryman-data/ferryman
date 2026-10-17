@@ -621,10 +621,15 @@ typography of any older mockup before treating it as a spec.
     that returns a pipeline includes it.
     **Pipeline detail is a key/value grid** (UX review UX-12): a `<dl class="kv">` with sentence-case
     keys — Read, Write, Delete, Primary key, Cursor (INCREMENTAL only), Schedule (as a cadence),
-    Description (when set) — and a health line: the pipeline's `last_run` plus "N of the last M runs
+    Next run (when there is one), Description (when set) — and a health line: the pipeline's `last_run` plus "N of the last M runs
     failed" (FAILED + CONFIG_ERROR) from its own `limit: 20` runs request, separate from the paged,
-    filterable table. Not built: "next run in ~Xm" — it needs `scheduler/evaluator.py:next_run_time`
-    and the scheduler's guards exposed through the API, not re-derived in the SPA.
+    filterable table.
+    **Next run is the scheduler's own answer**: `scheduler/evaluator.py:upcoming_run(pipeline, last_run)` is the single rule for what is queued next (`UpcomingRun(at, attempt, kind)`, `kind` = `scheduled` | `retry`, or `None` for a pipeline that isn't ACTIVE, a MANUAL one with nothing to retry, or one with a run in flight).
+    Both scheduler passes read it, each acting only on its own `kind` and keeping their order, and `PipelineOut.next_run` is built from it with the latest run `_latest_runs` already loads.
+    Don't restate the rule anywhere else; `api/runs.py:_retry_state` answers a different question (what became of a past failure).
+    A run's `scheduled_for` equals the `at` predicted for it (checked against a real scheduler over five consecutive runs).
+    The page shows `lib/schedule.ts:nextRunText` ("in 12m", "due now", "Retry, attempt 3, in 2m"), re-evaluated every 15 s by `lib/useNow.ts`, and polls once the time has come so it finds the run the scheduler queues; if the scheduler is down it keeps polling every 3 s while the tab is visible.
+    The time is a prediction: a tick runs every `scheduler_interval_seconds` (10 by default), so "due now" can lag, and a run that finishes or fails changes the answer.
     **One breadcrumb, and related objects link to each other** (UX review UX-13): every detail, edit
     and new page heads itself with `components/Breadcrumb` — `Section / Object / Action` (Pipelines /
     name / Edit, Connections / name / Edit, Pipelines / New pipeline), the last crumb

@@ -25,6 +25,7 @@ from dataroute.enums import (
     WriteMode,
 )
 from dataroute.errors import PipelineConfigError
+from dataroute.scheduler.evaluator import upcoming_run
 from dataroute.secrets import db_then_env_resolver, resolve_config
 from dataroute.worker.executor import staging_table_name
 
@@ -150,6 +151,13 @@ def _run_summary(r) -> dict | None:
     }
 
 
+def _next_run(p, last_run) -> dict | None:
+    plan = upcoming_run(p, last_run)
+    if plan is None:
+        return None
+    return {"at": plan.at.isoformat(), "attempt": plan.attempt, "kind": plan.kind}
+
+
 def _one(session, p) -> dict:
     return _serialize(p, _latest_runs(session, [p.id]).get(p.id))
 
@@ -171,6 +179,7 @@ def _serialize(p, last_run=None) -> dict:
         "schedule_config": p.schedule_config,
         "status": p.status.value,
         "last_run": _run_summary(last_run),
+        "next_run": _next_run(p, last_run),
     }
 
 

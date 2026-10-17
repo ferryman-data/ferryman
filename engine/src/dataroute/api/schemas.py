@@ -129,6 +129,12 @@ class LastRunOut(BaseModel):
     completed_at: str | None
 
 
+class NextRunOut(BaseModel):
+    at: str
+    attempt: int
+    kind: str
+
+
 class PipelineOut(BaseModel):
     id: str
     name: str
@@ -145,6 +151,7 @@ class PipelineOut(BaseModel):
     schedule_config: dict | None
     status: str
     last_run: LastRunOut | None = None
+    next_run: NextRunOut | None = None
 
 
 class RunPage(BaseModel):

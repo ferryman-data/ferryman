@@ -307,3 +307,60 @@ describe('PipelineDetail follows a run in flight', () => {
     expect(runs.mock.calls.length).toBe(calls)
   })
 })
+
+describe('PipelineDetail next run', () => {
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const inSeconds = (n: number) => new Date(Date.now() + n * 1000).toISOString()
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('shows when the pipeline runs next', async () => {
+    stub({ pipeline: { ...pipeline, next_run: { at: inSeconds(12 * 60 + 30), attempt: 1, kind: 'scheduled' } } })
+    renderPage()
+
+    expect(await screen.findByText('Next run')).toBeInTheDocument()
+    expect(screen.getByText('in 12m')).toBeInTheDocument()
+  })
+
+  it('leaves the row out when nothing is planned', async () => {
+    stub({ pipeline: { ...pipeline, next_run: null } })
+    renderPage()
+
+    await screen.findByText('Schedule')
+    expect(screen.queryByText('Next run')).toBeNull()
+  })
+
+  it('keeps counting down while the page is open', async () => {
+    stub({ pipeline: { ...pipeline, next_run: { at: inSeconds(2 * 60 + 30), attempt: 1, kind: 'scheduled' } } })
+    renderPage()
+    await screen.findByText('in 2m')
+
+    await tick(3 * 60 * 1000)
+
+    expect(screen.getByText('due now')).toBeInTheDocument()
+  })
+
+  it('looks for the run the scheduler queues once the time has come, and stops when it has', async () => {
+    const due = { ...pipeline, next_run: { at: inSeconds(-10), attempt: 1, kind: 'scheduled' as const } }
+    stub({ pipeline: due })
+    const get = vi.spyOn(api, 'getPipeline')
+      .mockResolvedValueOnce(due)
+      .mockResolvedValueOnce(due)
+      .mockResolvedValue({ ...pipeline, next_run: { at: inSeconds(900), attempt: 1, kind: 'scheduled' } } as Pipeline)
+    renderPage()
+    await screen.findByText('due now')
+
+    await tick(3000)
+    await tick(3000)
+    await screen.findByText('in 15m')
+
+    const calls = get.mock.calls.length
+    await tick(15000)
+    expect(get.mock.calls.length).toBe(calls)
+  })
+})
