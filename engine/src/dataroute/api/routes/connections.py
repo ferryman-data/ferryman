@@ -10,6 +10,7 @@ from dataroute.api.schemas import (
     ConnectionTestOut,
     ConnectionUpdate,
     StreamSchemaOut,
+    NamespaceCreate,
     NamespacesOut,
     StreamsOut,
 )
@@ -83,6 +84,17 @@ def namespaces(
     fernet=Depends(get_fernet),
 ):
     return {"namespaces": svc.list_namespaces_for(db, fernet, user.tenant_id, conn_id)}
+
+
+@router.post("/connections/{conn_id}/namespaces", response_model=NamespacesOut, status_code=201)
+def create_namespace(
+    conn_id: uuid.UUID,
+    payload: NamespaceCreate,
+    user=Depends(current_user),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    return {"namespaces": svc.create_namespace_for(db, fernet, user.tenant_id, conn_id, payload.name)}
 
 
 @router.get("/connections/{conn_id}/streams/{stream}/schema", response_model=StreamSchemaOut)

@@ -12,8 +12,10 @@ from sqlalchemy.orm import aliased
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import (
     apply_namespace,
+    effective_target,
     validate_capabilities,
     validate_source_stream,
+    validate_target_config,
 )
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.pipeline import Pipeline
@@ -114,6 +116,51 @@ def _check_namespace(src, src_row, read_config: dict | None) -> None:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+def _check_target(dst, dst_row, target_config: dict | None) -> None:
+    try:
+        validate_target_config(dst, target_config)
+        apply_namespace(dst, dst_row.config, (target_config or {}).get("namespace"))
+    except PipelineConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _target_label(namespace: str | None, table: str) -> str:
+    return table if namespace is None else f"{namespace}.{table}"
+
+
+def _others_writing(session, dst, dst_row, namespace, table, exclude_id=None) -> list[str]:
+    # Pipelines of this tenant on this destination connection that write the same place. A
+    # place is the effective namespace and table, so a pipeline with no target_config (the
+    # connection's namespace, the stream's name) is compared by what it actually writes.
+    rows = session.execute(
+        select(Pipeline.id, Pipeline.name, Pipeline.stream, Pipeline.target_config)
+        .where(
+            Pipeline.tenant_id == dst_row.tenant_id,
+            Pipeline.destination_config_id == dst_row.id,
+        )
+        .order_by(Pipeline.name)
+    )
+    return [
+        name
+        for pid, name, stream, target in rows
+        if pid != exclude_id
+        and effective_target(dst, dst_row.config, target, stream) == (namespace, table)
+    ]
+
+
+def _assert_target_free(session, dst, dst_row, target_config, stream) -> None:
+    namespace, table = effective_target(dst, dst_row.config, target_config, stream)
+    others = _others_writing(session, dst, dst_row, namespace, table)
+    if others:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"{_target_label(namespace, table)} on this destination is already written by: "
+                f"{', '.join(others)}. Choose another table or {dst.namespace_label.lower() or 'namespace'}."
+            ),
+        )
+
+
 def _kept_namespace(current: dict | None, new: dict | None) -> dict | None:
     # The namespace is part of where the pipeline reads, like its stream, which is also not
     # editable. The edit form sends read_config without it, and replacing the config wholesale
@@ -207,6 +254,7 @@ def _serialize(p, last_run=None) -> dict:
         "delete_strategy": p.delete_strategy.value,
         "primary_key_columns": p.primary_key_columns,
         "read_config": p.read_config,
+        "target_config": p.target_config,
         "schedule_type": p.schedule_type.value,
         "schedule_config": p.schedule_config,
         "status": p.status.value,
@@ -240,11 +288,47 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
         )
     except HTTPException as exc:
         return {"valid": False, "errors": [exc.detail]}
+    dst_row = _config_row(
+        session, DestinationConfig, tenant_id, payload.destination_connection_id, "destination"
+    )
+    target_config = payload.target_config or None
+    try:
+        _check_target(dst, dst_row, target_config)
+        if payload.stream:
+            _assert_target_free(session, dst, dst_row, target_config, payload.stream)
+    except HTTPException as exc:
+        return {"valid": False, "errors": [exc.detail]}
     if payload.stream:
         problem = _source_stream_problem(session, fernet, tenant_id, payload, spec)
         if problem:
             return {"valid": False, "errors": [problem]}
+        problem = _destination_problem(session, fernet, dst, dst_row, target_config, payload.stream)
+        if problem:
+            return {"valid": False, "errors": [problem]}
     return {"valid": True, "errors": []}
+
+
+def _destination_problem(session, fernet, dst, dst_row, target_config, stream) -> str | None:
+    if dst.namespace_key is None or not dst.namespace_creatable:
+        return None
+    namespace, _ = effective_target(dst, dst_row.config, target_config, stream)
+    conn = None
+    try:
+        conn = _connected_destination(session, fernet, dst_row, namespace=(target_config or {}).get("namespace"))
+        if namespace not in conn.list_namespaces():
+            return (
+                f"{dst.namespace_label} '{namespace}' does not exist on the destination (or the "
+                "login cannot see it). Create it in the destination step."
+            )
+    except Exception as exc:
+        return f"Could not check the destination: {exc}"
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return None
 
 
 def _source_stream_problem(session, fernet, tenant_id, payload, spec) -> str | None:
@@ -295,6 +379,12 @@ def create_pipeline(session, tenant_id, payload) -> dict:
         payload.read_config,
     )
     _check_schedule_config(schedule_type, payload.schedule_config)
+    dst_row = _config_row(
+        session, DestinationConfig, tenant_id, payload.destination_connection_id, "destination"
+    )
+    target_config = payload.target_config or None
+    _check_target(dst, dst_row, target_config)
+    _assert_target_free(session, dst, dst_row, target_config, payload.stream)
 
     row = Pipeline(
         id=uuid.uuid4(),
@@ -307,6 +397,7 @@ def create_pipeline(session, tenant_id, payload) -> dict:
         read_strategy=read_strategy,
         primary_key_columns=payload.primary_key_columns,
         read_config=payload.read_config,
+        target_config=target_config,
         write_mode=write_mode,
         delete_strategy=delete_strategy,
         schedule_type=schedule_type,
@@ -451,13 +542,13 @@ def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
     return _one(session, row)
 
 
-def _connected_destination(session, fernet, dest_row):
+def _connected_destination(session, fernet, dest_row, namespace=None):
     dest = get_registry().get_destination(dest_row.connector)
     resolved = resolve_config(
         dest_row.config, db_then_env_resolver(session, fernet),
         config_schema=dest.config_schema, tenant_id=dest_row.tenant_id,
     )
-    dest.connect(resolved)
+    dest.connect(apply_namespace(dest, resolved, namespace))
     return dest
 
 
@@ -482,22 +573,16 @@ def _assert_no_active_run(session, pipeline_id) -> None:
         raise HTTPException(status_code=409, detail="Pipeline has a run in progress")
 
 
-def _assert_table_not_shared(session, row) -> None:
+def _assert_table_not_shared(session, row, dst, dst_row, namespace, table) -> None:
     # Tenant-scoped by necessity: another tenant's connection could point at the same
     # physical table and would be invisible here. The typed confirmation guards that.
-    others = session.scalars(
-        select(Pipeline.name)
-        .where(Pipeline.tenant_id == row.tenant_id)
-        .where(Pipeline.destination_config_id == row.destination_config_id)
-        .where(Pipeline.stream == row.stream)
-        .where(Pipeline.id != row.id)
-    ).all()
+    others = _others_writing(session, dst, dst_row, namespace, table, exclude_id=row.id)
     if others:
         raise HTTPException(
             status_code=409,
             detail=(
-                f"Destination table {row.stream} is also used by: {', '.join(others)}. "
-                "Delete or repoint them before dropping the table."
+                f"Destination table {_target_label(namespace, table)} is also used by: "
+                f"{', '.join(others)}. Delete or repoint them before dropping the table."
             ),
         )
 
@@ -574,25 +659,40 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
     row.status = PipelineStatus.DISABLED
     session.commit()
 
-    stream, staging = row.stream, staging_table_name(row.id)
+    staging = staging_table_name(row.id)
     is_cdc = row.read_strategy == ReadStrategy.CDC
     dest = None
     warnings: list[str] = []
     try:
         _assert_no_active_run(session, row.id)
-        if drop_destination_table:
-            _assert_table_not_shared(session, row)
         dest_row = session.get(DestinationConfig, row.destination_config_id)
         try:
-            dest = _connected_destination(session, fernet, dest_row)
+            dst_cls = get_registry().get_destination(dest_row.connector)
+        except KeyError:
+            # A connector that is no longer registered must not make the pipeline undeletable:
+            # the connect below fails as it always did, and only a requested drop turns that
+            # into an error.
+            dst_cls = None
+        # Where it wrote, not the stream's name: the pipeline may have its own table and namespace.
+        namespace, table = (
+            (None, row.stream)
+            if dst_cls is None
+            else effective_target(dst_cls, dest_row.config, row.target_config, row.stream)
+        )
+        if drop_destination_table and dst_cls is not None:
+            _assert_table_not_shared(session, row, dst_cls, dest_row, namespace, table)
+        try:
+            dest = _connected_destination(
+                session, fernet, dest_row, namespace=(row.target_config or {}).get("namespace")
+            )
             if drop_destination_table:
                 # Fatal: the pipeline is the only record of which table needed cleanup, so
                 # it must survive a failed drop.
-                dest.drop_final_table(stream)
+                dest.drop_final_table(table)
         except Exception as exc:
             if drop_destination_table:
                 raise HTTPException(
-                    status_code=502, detail=f"Could not drop destination table {stream}: {exc}"
+                    status_code=502, detail=f"Could not drop destination table {table}: {exc}"
                 )
             warnings.append(f"Could not reach the destination to clean up {staging}: {exc}")
         if dest is not None:

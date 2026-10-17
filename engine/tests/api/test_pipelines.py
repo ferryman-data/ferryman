@@ -211,8 +211,8 @@ def test_update_ignores_locked_route_fields(client, user):
 def test_update_duplicate_name_conflicts(client, user):
     _login(client, user)
     s, d = _connections(client)
-    client.post("/pipelines", json=_payload(s, d, name="first"))
-    second = client.post("/pipelines", json=_payload(s, d, name="second")).json()
+    client.post("/pipelines", json=_payload(s, d, name="first", stream="a"))
+    second = client.post("/pipelines", json=_payload(s, d, name="second", stream="b")).json()
     assert client.patch(f"/pipelines/{second['id']}", json={"name": "first"}).status_code == 409
 
 
@@ -445,12 +445,26 @@ def test_delete_with_toggle_drops_the_table(client, user, mocker):
     dest.drop_final_table.assert_called_once_with("orders")
 
 
-def test_delete_blocks_when_another_pipeline_shares_the_table(client, user, mocker):
+def _insert_duplicate(api_engine, pipeline_id, name):
+    # The API no longer lets a second pipeline write the same table, but ones made before the
+    # rule still exist, and the delete guard is for them.
+    from sqlalchemy.orm import Session
+
+    from dataroute.db.models.pipeline import Pipeline
+
+    with Session(api_engine) as session:
+        src = session.get(Pipeline, uuid.UUID(pipeline_id))
+        values = {c.name: getattr(src, c.name) for c in Pipeline.__table__.columns}
+        session.add(Pipeline(**{**values, "id": uuid.uuid4(), "name": name}))
+        session.commit()
+
+
+def test_delete_blocks_when_another_pipeline_shares_the_table(client, user, api_engine, mocker):
     _fake_dest(mocker)
     _login(client, user)
     s, d = _connections(client)
     first = client.post("/pipelines", json=_payload(s, d)).json()
-    client.post("/pipelines", json=_payload(s, d, name="p2"))
+    _insert_duplicate(api_engine, first["id"], "p2")
 
     r = client.delete(f"/pipelines/{first['id']}?drop_destination_table=true")
     assert r.status_code == 409
@@ -972,8 +986,8 @@ def test_pipelines_carry_their_latest_run(client, user, api_engine):
 
     _login(client, user)
     s, d = _connections(client)
-    busy = client.post("/pipelines", json=_payload(s, d, name="busy")).json()
-    idle = client.post("/pipelines", json=_payload(s, d, name="idle")).json()
+    busy = client.post("/pipelines", json=_payload(s, d, name="busy", stream="busy_t")).json()
+    idle = client.post("/pipelines", json=_payload(s, d, name="idle", stream="idle_t")).json()
     now = datetime.now(timezone.utc)
     with Session(api_engine) as session:
         for minutes, status in ((30, RunStatus.SUCCEEDED), (5, RunStatus.FAILED)):
@@ -1057,11 +1071,11 @@ def test_there_is_no_next_run_for_a_paused_manual_or_running_pipeline(client, us
 
     _login(client, user)
     s, d = _connections(client)
-    paused = client.post("/pipelines", json=_payload(s, d, name="paused")).json()
+    paused = client.post("/pipelines", json=_payload(s, d, name="paused", stream="paused_t")).json()
     _set_status(api_engine, paused["id"], "PAUSED")
     manual = client.post("/pipelines", json=_payload(
-        s, d, name="manual", schedule_type="MANUAL", schedule_config={})).json()
-    busy = client.post("/pipelines", json=_payload(s, d, name="busy")).json()
+        s, d, name="manual", stream="manual_t", schedule_type="MANUAL", schedule_config={})).json()
+    busy = client.post("/pipelines", json=_payload(s, d, name="busy", stream="busy_t")).json()
     _add_run(api_engine, user, busy["id"], "RUNNING", datetime(2030, 1, 1, tzinfo=timezone.utc))
 
     listed = {p["name"]: p["next_run"] for p in client.get("/pipelines").json()}
@@ -1188,3 +1202,228 @@ def test_preflight_refuses_a_namespace_that_differs_from_the_connections(client,
 
     assert got["valid"] is False
     assert "public" in got["errors"][0] and "sales" in got["errors"][0]
+
+
+def _dest_with(client, name, **config):
+    cfg = {"host": "h", "dbname": "d", "user": "u", "password": "p", **config}
+    return client.post(
+        "/connections",
+        json={"name": name, "role": "destination", "connector": "postgres", "config": cfg},
+    ).json()["id"]
+
+
+def test_a_pipeline_can_say_where_it_writes(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+
+    r = client.post("/pipelines", json=_payload(
+        s, d, target_config={"namespace": "archive", "table": "orders_copy"}))
+
+    assert r.status_code == 201
+    assert r.json()["target_config"] == {"namespace": "archive", "table": "orders_copy"}
+    assert client.get("/pipelines").json()[0]["target_config"] == {
+        "namespace": "archive", "table": "orders_copy"}
+
+
+def test_a_pipeline_without_a_target_has_none(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+
+    assert client.post("/pipelines", json=_payload(s, d)).json()["target_config"] is None
+
+
+@pytest.mark.parametrize("bad", [{"unknown": "x"}, {"table": ""}, {"namespace": 5}])
+def test_a_target_the_destination_does_not_accept_is_refused(client, user, bad):
+    _login(client, user)
+    s, d = _connections(client)
+
+    r = client.post("/pipelines", json=_payload(s, d, target_config=bad))
+
+    assert r.status_code == 400
+    assert "target" in r.json()["detail"]
+
+
+def test_a_target_namespace_that_differs_from_the_destination_connections_is_refused(client, user):
+    _login(client, user)
+    s, _ = _connections(client)
+    pinned = _dest_with(client, "pinned-dst", schema="public")
+
+    r = client.post("/pipelines", json=_payload(s, pinned, target_config={"namespace": "archive"}))
+
+    assert r.status_code == 400
+    assert "public" in r.json()["detail"] and "archive" in r.json()["detail"]
+
+
+def test_two_pipelines_cannot_write_the_same_destination_table(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    first = client.post("/pipelines", json=_payload(s, d, name="first")).json()
+
+    r = client.post("/pipelines", json=_payload(s, d, name="second"))
+
+    assert r.status_code == 409
+    assert "first" in r.json()["detail"]
+    assert first["name"] == "first"
+
+
+def test_the_same_table_name_in_another_namespace_is_a_different_destination_table(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    client.post("/pipelines", json=_payload(s, d, name="a", target_config={"namespace": "sales"}))
+
+    r = client.post("/pipelines", json=_payload(s, d, name="b", target_config={"namespace": "archive"}))
+
+    assert r.status_code == 201
+
+
+def test_another_table_name_in_the_same_namespace_is_fine(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    client.post("/pipelines", json=_payload(s, d, name="a"))
+
+    r = client.post("/pipelines", json=_payload(s, d, name="b", target_config={"table": "orders_2"}))
+
+    assert r.status_code == 201
+
+
+def test_an_explicit_target_that_equals_an_earlier_pipelines_default_collides(client, user):
+    # The first pipeline has no target_config: it writes public.<stream>. Naming that same
+    # place explicitly must not slip past the check.
+    _login(client, user)
+    s, d = _connections(client)
+    client.post("/pipelines", json=_payload(s, d, name="legacy"))
+
+    r = client.post("/pipelines", json=_payload(
+        s, d, name="explicit", target_config={"namespace": "public", "table": "orders"}))
+
+    assert r.status_code == 409
+    assert "legacy" in r.json()["detail"]
+
+
+def test_a_different_destination_connection_is_a_different_place(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    other = _dest_with(client, "other-dst")
+    client.post("/pipelines", json=_payload(s, d, name="a"))
+
+    assert client.post("/pipelines", json=_payload(s, other, name="b")).status_code == 201
+
+
+def test_a_connection_fixed_namespace_counts_for_the_collision(client, user):
+    _login(client, user)
+    s, _ = _connections(client)
+    pinned = _dest_with(client, "pinned-dst", schema="sales")
+    client.post("/pipelines", json=_payload(s, pinned, name="a"))
+
+    r = client.post("/pipelines", json=_payload(
+        s, pinned, name="b", target_config={"namespace": "sales"}))
+
+    assert r.status_code == 409
+
+
+def test_preflight_reports_a_colliding_target(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    client.post("/pipelines", json=_payload(s, d, name="first", stream="people"))
+
+    got = _validate(client, s, d)
+
+    assert got["valid"] is False and "first" in got["errors"][0]
+
+
+def test_preflight_reports_a_destination_namespace_that_does_not_exist(client, user, live_pg):
+    _login(client, user)
+    src, dst = _live_pair(client, live_pg, "CREATE TABLE people (id int PRIMARY KEY, name text)")
+
+    missing = _validate(client, src, dst, target_config={"namespace": "nope"})
+    present = _validate(client, src, dst, target_config={"namespace": "public"})
+
+    assert missing["valid"] is False
+    assert "nope" in missing["errors"][0] and "does not exist" in missing["errors"][0]
+    assert present == {"valid": True, "errors": []}
+
+
+def test_a_target_cannot_be_changed_after_the_pipeline_exists(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    made = client.post("/pipelines", json=_payload(
+        s, d, target_config={"namespace": "sales"})).json()
+
+    r = client.patch(f"/pipelines/{made['id']}", json={
+        "name": "renamed", "target_config": {"namespace": "archive"}})
+
+    assert r.status_code == 200
+    assert r.json()["target_config"] == {"namespace": "sales"}
+
+
+def _delete_with_spy(client, mocker, pipeline_id):
+    dest = mocker.Mock()
+    patched = mocker.patch("dataroute.api.pipelines._connected_destination", return_value=dest)
+    r = client.delete(f"/pipelines/{pipeline_id}", params={"drop_destination_table": "true"})
+    return r, dest, patched
+
+
+def test_delete_drops_the_table_the_pipeline_wrote_in_its_target_namespace(client, user, mocker):
+    _login(client, user)
+    s, d = _connections(client)
+    made = client.post("/pipelines", json=_payload(
+        s, d, target_config={"namespace": "archive", "table": "orders_copy"})).json()
+
+    r, dest, patched = _delete_with_spy(client, mocker, made["id"])
+
+    assert r.status_code in (200, 204)
+    dest.drop_final_table.assert_called_once_with("orders_copy")
+    assert patched.call_args.kwargs["namespace"] == "archive"
+
+
+def test_delete_may_drop_a_table_another_pipeline_shares_the_stream_name_of(client, user, mocker):
+    # Same stream, different destination tables: nothing else writes this one.
+    _login(client, user)
+    s, d = _connections(client)
+    client.post("/pipelines", json=_payload(s, d, name="a"))
+    made = client.post("/pipelines", json=_payload(
+        s, d, name="b", target_config={"table": "orders_2"})).json()
+
+    r, dest, _ = _delete_with_spy(client, mocker, made["id"])
+
+    assert r.status_code in (200, 204)
+    dest.drop_final_table.assert_called_once_with("orders_2")
+
+
+def _unregister_destination(api_engine, connection_id):
+    from sqlalchemy.orm import Session
+
+    from dataroute.db.models.destination_config import DestinationConfig
+
+    with Session(api_engine) as session:
+        session.get(DestinationConfig, uuid.UUID(connection_id)).connector = "no-longer-installed"
+        session.commit()
+
+
+def test_a_pipeline_whose_destination_connector_is_gone_can_still_be_deleted(
+    client, user, api_engine
+):
+    _login(client, user)
+    s, d = _connections(client)
+    made = client.post("/pipelines", json=_payload(s, d)).json()
+    _unregister_destination(api_engine, d)
+
+    r = client.delete(f"/pipelines/{made['id']}")
+
+    assert r.status_code == 200
+    assert r.json()["warnings"]
+    assert client.get(f"/pipelines/{made['id']}").status_code == 404
+
+
+def test_dropping_the_table_of_a_pipeline_whose_connector_is_gone_fails_and_keeps_it(
+    client, user, api_engine
+):
+    _login(client, user)
+    s, d = _connections(client)
+    made = client.post("/pipelines", json=_payload(s, d)).json()
+    _unregister_destination(api_engine, d)
+
+    r = client.delete(f"/pipelines/{made['id']}", params={"drop_destination_table": "true"})
+
+    assert r.status_code == 502
+    assert client.get(f"/pipelines/{made['id']}").status_code == 200

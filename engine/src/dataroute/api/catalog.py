@@ -91,5 +91,16 @@ def build_connectors(registry) -> list[dict]:
             "config_schema": dst.config_schema,
             "supported_write_modes": [w.value for w in dst.supported_write_modes],
             "supported_delete_strategies": [d.value for d in dst.supported_delete_strategies],
+            "namespace": (
+                {
+                    "key": dst.namespace_key,
+                    "label": dst.namespace_label,
+                    "default": dst.default_namespace,
+                    "creatable": dst.namespace_creatable,
+                }
+                if dst.namespace_key
+                else None
+            ),
+            "target_schema": dst.target_schema or None,
         })
     return out

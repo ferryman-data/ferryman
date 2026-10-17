@@ -1,5 +1,6 @@
 import uuid
 
+import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
 
@@ -340,6 +341,65 @@ def _live_conn(client, live_pg, role="source", name="live", **extra):
     }).json()["id"]
 
 
+def test_namespaces_of_a_destination_can_be_listed(client, user, live_pg):
+    _live_exec(live_pg, "CREATE SCHEMA warehouse")
+    _login(client, user)
+    dst = _live_conn(client, live_pg, role="destination", name="wh")
+
+    assert client.get(f"/connections/{dst}/namespaces").json() == {
+        "namespaces": ["public", "warehouse"]}
+
+
+def test_a_namespace_can_be_created_on_a_destination(client, user, live_pg):
+    _login(client, user)
+    dst = _live_conn(client, live_pg, role="destination", name="wh")
+
+    r = client.post(f"/connections/{dst}/namespaces", json={"name": "sales"})
+
+    assert r.status_code == 201
+    assert r.json() == {"namespaces": ["public", "sales"]}
+    again = client.post(f"/connections/{dst}/namespaces", json={"name": "sales"})
+    assert again.status_code == 201
+    assert again.json() == {"namespaces": ["public", "sales"]}
+
+
+@pytest.mark.parametrize("bad", ["", "   ", "pg_catalog", "information_schema", "a" * 64])
+def test_a_reserved_or_unusable_namespace_name_is_refused(client, user, live_pg, bad):
+    _login(client, user)
+    dst = _live_conn(client, live_pg, role="destination", name="wh")
+
+    r = client.post(f"/connections/{dst}/namespaces", json={"name": bad})
+
+    assert r.status_code == 400
+    assert client.get(f"/connections/{dst}/namespaces").json() == {"namespaces": ["public"]}
+
+
+def test_a_source_cannot_have_a_namespace_created(client, user, live_pg):
+    _login(client, user)
+    src = _live_conn(client, live_pg)
+
+    r = client.post(f"/connections/{src}/namespaces", json={"name": "sales"})
+
+    assert r.status_code == 400
+
+
+def test_a_destination_that_cannot_create_namespaces_says_so(client, user, live_pg, mocker):
+    from dataroute.connectors.destinations.postgres import PostgresDestination
+
+    mocker.patch.object(PostgresDestination, "namespace_creatable", False)
+    _login(client, user)
+    dst = _live_conn(client, live_pg, role="destination", name="wh")
+
+    r = client.post(f"/connections/{dst}/namespaces", json={"name": "sales"})
+
+    assert r.status_code == 400
+    assert "cannot create" in r.json()["detail"]
+
+
+def test_creating_a_namespace_needs_a_login(client, live_pg):
+    assert client.post(f"/connections/{uuid.uuid4()}/namespaces", json={"name": "x"}).status_code == 401
+
+
 def _live_pipeline(client, src, dst, stream, name, read_config=None):
     r = client.post("/pipelines", json={
         "name": name, "source_connection_id": src, "destination_connection_id": dst,
@@ -359,12 +419,6 @@ def test_namespaces_lists_the_schemas_a_source_has(client, user, live_pg):
     got = client.get(f"/connections/{src}/namespaces").json()
 
     assert got == {"namespaces": ["archive", "public", "sales"]}
-
-
-def test_namespaces_is_source_only(client, user, live_pg):
-    _login(client, user)
-    dst = _live_conn(client, live_pg, role="destination", name="wh")
-    assert client.get(f"/connections/{dst}/namespaces").status_code == 400
 
 
 def test_streams_are_scoped_to_the_chosen_namespace(client, user, live_pg):
