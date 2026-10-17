@@ -3,6 +3,9 @@ export type WizardDraft = {
   namespace: string
   stream: string
   destConnId: string
+  // What the user typed for where to write; empty means the wizard's default.
+  destNamespace: string
+  destTable: string
   readStrategy: string
   cursorColumn: string
   writeMode: string
@@ -23,6 +26,8 @@ const KINDS: Record<keyof WizardDraft, 'string' | 'number' | 'boolean' | 'string
   namespace: 'string',
   stream: 'string',
   destConnId: 'string',
+  destNamespace: 'string',
+  destTable: 'string',
   readStrategy: 'string',
   cursorColumn: 'string',
   writeMode: 'string',

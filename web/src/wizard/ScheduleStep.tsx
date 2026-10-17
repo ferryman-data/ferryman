@@ -1,4 +1,4 @@
-import type { CatalogOptions, Connection, ValidateResult } from '../api/client'
+import type { CatalogOptions, ValidateResult } from '../api/client'
 import ScheduleFields from '../components/ScheduleFields'
 import { buildScheduleConfig, scheduleText } from '../lib/schedule'
 
@@ -9,9 +9,9 @@ interface Props {
   slaSeconds: number
   minIntervalSeconds: number
   name: string
-  sourceConn?: Connection
-  destConn?: Connection
-  stream: string
+  // Where the data comes from and where it goes, already worded (connection, namespace, table).
+  from: string
+  to: string
   readStrategy: string
   writeMode: string
   deleteStrategy: string
@@ -47,11 +47,9 @@ export default function ScheduleStep(p: Props) {
 
       <div className="summary">
         <div className="spec">
-          <span className="node">
-            {p.sourceConn?.name}.{p.stream}
-          </span>
+          <span className="node">{p.from}</span>
           <span className="arrow">→</span>
-          <span className="node">{p.destConn?.name}</span>
+          <span className="node">{p.to}</span>
         </div>
         <dl className="kv">
           <div>

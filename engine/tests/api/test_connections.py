@@ -350,6 +350,23 @@ def test_namespaces_of_a_destination_can_be_listed(client, user, live_pg):
         "namespaces": ["public", "warehouse"]}
 
 
+def test_namespaces_of_a_destination_are_read_through_the_namespace_only_connect(
+    client, user, live_pg, mocker
+):
+    from dataroute.connectors.destinations.postgres import PostgresDestination
+
+    ns_only = mocker.spy(PostgresDestination, "connect_for_namespaces")
+    plain = mocker.spy(PostgresDestination, "connect")
+    _login(client, user)
+    dst = _live_conn(client, live_pg, role="destination", name="wh")
+
+    client.get(f"/connections/{dst}/namespaces")
+    client.post(f"/connections/{dst}/namespaces", json={"name": "sales"})
+
+    assert ns_only.call_count == 2
+    plain.assert_not_called()
+
+
 def test_a_namespace_can_be_created_on_a_destination(client, user, live_pg):
     _login(client, user)
     dst = _live_conn(client, live_pg, role="destination", name="wh")
@@ -666,3 +683,46 @@ def test_update_without_a_secret_after_changing_a_setting_must_reenter_it(client
     )
     assert r.status_code == 400
     assert "re-enter" in r.json()["detail"]
+
+
+def test_targets_lists_what_pipelines_write_on_a_destination(client, user, live_pg):
+    _login(client, user)
+    src = _live_conn(client, live_pg)
+    dst = _live_conn(client, live_pg, role="destination", name="wh")
+    legacy = _live_pipeline(client, src, dst, "people", "legacy")
+    explicit = client.post("/pipelines", json={
+        "name": "explicit", "source_connection_id": src, "destination_connection_id": dst,
+        "stream": "orders", "read_strategy": "FULL_LOAD", "write_mode": "MERGE",
+        "delete_strategy": "IGNORE", "primary_key_columns": ["id"], "schedule_type": "MANUAL",
+        "target_config": {"namespace": "warehouse", "table": "orders_copy"},
+    }).json()
+
+    got = client.get(f"/connections/{dst}/targets").json()["targets"]
+
+    assert sorted(got, key=lambda t: t["table"]) == [
+        {"namespace": "warehouse", "table": "orders_copy",
+         "pipeline": {"id": explicit["id"], "name": "explicit"}},
+        {"namespace": "public", "table": "people",
+         "pipeline": {"id": legacy["id"], "name": "legacy"}},
+    ]
+
+
+def test_targets_leaves_out_other_destinations(client, user, live_pg):
+    _login(client, user)
+    src = _live_conn(client, live_pg)
+    one = _live_conn(client, live_pg, role="destination", name="one")
+    two = _live_conn(client, live_pg, role="destination", name="two")
+    _live_pipeline(client, src, one, "people", "p")
+
+    assert client.get(f"/connections/{two}/targets").json() == {"targets": []}
+
+
+def test_targets_is_destination_only(client, user, live_pg):
+    _login(client, user)
+    src = _live_conn(client, live_pg)
+
+    assert client.get(f"/connections/{src}/targets").status_code == 400
+
+
+def test_targets_needs_a_login(client):
+    assert client.get(f"/connections/{uuid.uuid4()}/targets").status_code == 401

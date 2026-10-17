@@ -23,6 +23,7 @@ function setup(over: Partial<Parameters<typeof RouteStep>[0]> = {}) {
     onSelectNamespace: vi.fn(),
     onSelectStream: vi.fn(),
     onSelectDest: vi.fn(),
+    target: null as Parameters<typeof RouteStep>[0]['target'],
     ...over,
   }
   render(<RouteStep {...props} />)

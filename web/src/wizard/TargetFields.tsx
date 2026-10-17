@@ -1,0 +1,118 @@
+import { useState } from 'react'
+import type { TargetSchema } from '../api/client'
+import Select from '../components/Select'
+
+interface Props {
+  // What the destination says a pipeline may set, in the order it should be shown.
+  schema: TargetSchema | undefined
+  // The destination's word for its namespace ("Schema"); empty when it has none.
+  namespaceLabel: string
+  namespace: string
+  namespaceLocked: boolean
+  namespaces: string[] | null
+  creatable: boolean
+  table: string
+  // The pipeline already writing this place, if any.
+  takenBy: string | null
+  // The chosen namespace is not on the destination.
+  missing: boolean
+  creating: boolean
+  createError: string | null
+  onNamespace: (n: string) => void
+  onTable: (t: string) => void
+  onCreateNamespace: (name: string) => void
+}
+
+const CREATE = '__create__'
+
+export default function TargetFields(p: Props) {
+  const [adding, setAdding] = useState(false)
+  const [newName, setNewName] = useState('')
+  const noun = p.namespaceLabel.toLowerCase()
+  const props = p.schema?.properties ?? {}
+  // Hides itself once the namespace it was creating is the one chosen.
+  const showCreate = adding && p.namespace !== newName.trim()
+
+  const namespaceField = (title: string) => {
+    const existing = [...new Set([...(p.namespaces ?? []), p.namespace].filter(Boolean))]
+    const choices = p.namespaceLocked ? [p.namespace] : existing
+    return (
+      <>
+        <label key="namespace">
+          {title}
+          <Select
+            value={showCreate ? CREATE : p.namespace}
+            disabled={p.namespaceLocked}
+            placeholder={`Select a ${noun}…`}
+            options={[
+              ...choices.map((n) => ({ value: n, label: n })),
+              ...(p.creatable && !p.namespaceLocked
+                ? [{ value: CREATE, label: `Create a ${noun}…` }]
+                : []),
+            ]}
+            onChange={(v) => {
+              if (v === CREATE) setAdding(true)
+              else {
+                setAdding(false)
+                p.onNamespace(v)
+              }
+            }}
+          />
+        </label>
+        {showCreate && (
+          <div className="field-pair">
+            <label>
+              New {noun} name
+              <input value={newName} onChange={(e) => setNewName(e.target.value)} />
+            </label>
+            <button
+              type="button"
+              disabled={p.creating || !newName.trim()}
+              onClick={() => p.onCreateNamespace(newName.trim())}
+            >
+              Create {noun}
+            </button>
+          </div>
+        )}
+        {p.missing && !showCreate && (
+          <p className="error small" role="status">
+            {p.namespaceLabel} '{p.namespace}' doesn't exist on the destination.{' '}
+            {p.creatable && (
+              <button type="button" disabled={p.creating} onClick={() => p.onCreateNamespace(p.namespace)}>
+                Create it
+              </button>
+            )}
+          </p>
+        )}
+        {p.createError && <p className="error small">{p.createError}</p>}
+      </>
+    )
+  }
+
+  return (
+    <>
+      {Object.entries(props).map(([key, prop]) => {
+        const title = prop.title ?? key
+        if (key === 'namespace') return p.namespaceLabel ? <div key={key}>{namespaceField(title)}</div> : null
+        if (key === 'table') {
+          return (
+            <label key={key}>
+              {title}
+              <input
+                value={p.table}
+                placeholder={String(prop.examples?.[0] ?? '')}
+                onChange={(e) => p.onTable(e.target.value)}
+              />
+            </label>
+          )
+        }
+        return null
+      })}
+      {p.takenBy && (
+        <p className="error small" role="status">
+          {p.takenBy} already writes this table. Choose another table{noun ? ` or ${noun}` : ''}.
+        </p>
+      )}
+    </>
+  )
+}

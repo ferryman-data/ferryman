@@ -1,6 +1,7 @@
 import type { Connection } from '../api/client'
 import ColumnTable from '../components/ColumnTable'
 import Select from '../components/Select'
+import TargetFields from './TargetFields'
 
 interface Props {
   sourceConns: Connection[]
@@ -22,6 +23,9 @@ interface Props {
   onSelectNamespace: (n: string) => void
   onSelectStream: (s: string) => void
   onSelectDest: (id: string) => void
+  // Where the pipeline writes, from what the destination declares; null for a destination that
+  // declares nothing, which writes the source table's name in its own namespace.
+  target: React.ComponentProps<typeof TargetFields> | null
 }
 
 export default function RouteStep(p: Props) {
@@ -83,11 +87,14 @@ export default function RouteStep(p: Props) {
             }))}
             onChange={p.onSelectDest}
           />
-          <span className="muted small">
-            Target table = source table ({p.stream}) in the destination schema.
-          </span>
+          {!p.target && (
+            <span className="muted small">
+              Target table = source table ({p.stream}) in the destination schema.
+            </span>
+          )}
         </label>
       )}
+      {p.stream && p.destConnId && p.target && <TargetFields {...p.target} />}
     </>
   )
 }

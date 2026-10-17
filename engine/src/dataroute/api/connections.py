@@ -6,7 +6,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from dataroute.connectors.registry import get_registry
-from dataroute.connectors.validation import apply_namespace, validate_connector_config
+from dataroute.connectors.validation import (
+    apply_namespace,
+    effective_target,
+    validate_connector_config,
+)
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.secret import Secret
@@ -225,7 +229,7 @@ def test_connection(session, fernet, tenant_id, conn_id) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
-def _connect(session, fernet, tenant_id, info, namespace=None):
+def _connect(session, fernet, tenant_id, info, namespace=None, namespaces_only=False):
     registry = get_registry()
     connector = (
         registry.get_source(info["connector"])
@@ -240,7 +244,10 @@ def _connect(session, fernet, tenant_id, info, namespace=None):
         resolved = apply_namespace(connector, resolved, namespace)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    connector.connect(resolved)
+    if namespaces_only and info["role"] == "destination":
+        connector.connect_for_namespaces(resolved)
+    else:
+        connector.connect(resolved)
     return connector
 
 
@@ -280,7 +287,7 @@ def list_namespaces_for(session, fernet, tenant_id, conn_id) -> list[str]:
     info = get_connection(session, tenant_id, conn_id)
     src = None
     try:
-        src = _connect(session, fernet, tenant_id, info)
+        src = _connect(session, fernet, tenant_id, info, namespaces_only=True)
         return src.list_namespaces()
     except HTTPException:
         raise
@@ -302,7 +309,7 @@ def create_namespace_for(session, fernet, tenant_id, conn_id, name) -> list[str]
         )
     dst = None
     try:
-        dst = _connect(session, fernet, tenant_id, info)
+        dst = _connect(session, fernet, tenant_id, info, namespaces_only=True)
         if not dst.namespace_creatable:
             raise HTTPException(
                 status_code=400, detail=f"{dst.name} cannot create a namespace"
@@ -323,6 +330,25 @@ def create_namespace_for(session, fernet, tenant_id, conn_id, name) -> list[str]
                 dst.close()
             except Exception:
                 pass
+
+
+def list_targets_for(session, tenant_id, conn_id) -> list[dict]:
+    # What the pipelines on a destination connection write, as the executor would work it out,
+    # so the wizard never re-derives that rule: it only asks.
+    info = get_connection(session, tenant_id, conn_id)
+    if info["role"] != "destination":
+        raise HTTPException(status_code=400, detail="Only destination connections have targets")
+    dst = _connector_for("destination", info["connector"])
+    rows = session.execute(
+        select(Pipeline.id, Pipeline.name, Pipeline.stream, Pipeline.target_config)
+        .where(Pipeline.tenant_id == tenant_id, Pipeline.destination_config_id == conn_id)
+        .order_by(Pipeline.name)
+    )
+    out = []
+    for pid, name, stream, target in rows:
+        namespace, table = effective_target(dst, info["config"], target, stream)
+        out.append({"namespace": namespace, "table": table, "pipeline": {"id": str(pid), "name": name}})
+    return out
 
 
 def _noun(src, info) -> str:

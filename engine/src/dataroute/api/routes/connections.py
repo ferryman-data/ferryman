@@ -13,6 +13,7 @@ from dataroute.api.schemas import (
     NamespaceCreate,
     NamespacesOut,
     StreamsOut,
+    TargetsOut,
 )
 
 router = APIRouter()
@@ -84,6 +85,15 @@ def namespaces(
     fernet=Depends(get_fernet),
 ):
     return {"namespaces": svc.list_namespaces_for(db, fernet, user.tenant_id, conn_id)}
+
+
+@router.get("/connections/{conn_id}/targets", response_model=TargetsOut)
+def targets(
+    conn_id: uuid.UUID,
+    user=Depends(current_user),
+    db=Depends(get_session),
+):
+    return {"targets": svc.list_targets_for(db, user.tenant_id, conn_id)}
 
 
 @router.post("/connections/{conn_id}/namespaces", response_model=NamespacesOut, status_code=201)

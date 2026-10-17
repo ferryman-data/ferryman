@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import ScheduleStep from './ScheduleStep'
-import type { CatalogOptions, Connection } from '../api/client'
+import type { CatalogOptions } from '../api/client'
 
 const options = {
   schedule_types: [
@@ -18,9 +18,8 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
     slaSeconds: 3600,
     minIntervalSeconds: 60,
     name: 'orders → pg-dst',
-    sourceConn: { id: 's1', name: 'pg-src' } as Connection,
-    destConn: { id: 'd1', name: 'pg-dst' } as Connection,
-    stream: 'orders',
+    from: 'pg-src · orders',
+    to: 'pg-dst',
     readStrategy: 'FULL_LOAD',
     writeMode: 'MERGE',
     deleteStrategy: 'SOFT_DELETE',
@@ -41,7 +40,7 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
 describe('ScheduleStep summary', () => {
   it('summarises the route and every behaviour choice', () => {
     setup()
-    expect(screen.getByText('pg-src.orders')).toBeInTheDocument()
+    expect(screen.getByText('pg-src · orders')).toBeInTheDocument()
     expect(screen.getByText('pg-dst')).toBeInTheDocument()
     const summary = document.querySelector('.summary')?.textContent ?? ''
     expect(summary).toContain('FULL_LOAD')
@@ -91,5 +90,13 @@ describe('ScheduleStep pre-flight feedback', () => {
   it('shows the warning when pre-flight could not run at all', () => {
     setup({ validationWarning: 'Pre-flight validation could not run' })
     expect(screen.getByText('Pre-flight validation could not run')).toBeInTheDocument()
+  })
+})
+
+describe('ScheduleStep route', () => {
+  it('says where the data comes from and where it goes, as given', () => {
+    setup({ from: 'pg-src · sales.orders', to: 'warehouse · archive.orders_copy' })
+    expect(screen.getByText('pg-src · sales.orders')).toBeInTheDocument()
+    expect(screen.getByText('warehouse · archive.orders_copy')).toBeInTheDocument()
   })
 })

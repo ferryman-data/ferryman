@@ -120,6 +120,13 @@ class BaseDestination(ABC):
     # "source.stream") says what the wizard prefills it with.
     target_schema: dict = {}
 
+    def connect_for_namespaces(self, config: dict) -> None:
+        # A connection used only to list or create namespaces: some destinations refuse a
+        # default namespace they must not write to, yet choosing another one starts here. The
+        # default is a normal connect; a destination with such a guard overrides it, and the
+        # result must not be used to write.
+        self.connect(config)
+
     def list_namespaces(self) -> list[str]:
         return []
 

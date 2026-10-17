@@ -19,6 +19,12 @@ import { clearDraft, loadDraft, saveDraft } from './draft'
 
 const STEPS = ['Route', 'Behavior', 'Schedule & review']
 
+type WrittenTarget = {
+  namespace: string | null
+  table: string
+  pipeline: { id: string; name: string }
+}
+
 function configuredValue(conn: Connection | undefined, key: string): string {
   const v = conn?.config[key]
   return typeof v === 'string' ? v : ''
@@ -42,6 +48,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [readStrategy, setReadStrategy] = useState(draft.readStrategy ?? 'FULL_LOAD')
   const [cursorColumn, setCursorColumn] = useState(draft.cursorColumn ?? '')
   const [destConnId, setDestConnId] = useState(draft.destConnId ?? '')
+  // What the user typed for where to write; empty means the default derived from the route.
+  const [destNsEdit, setDestNsEdit] = useState(draft.destNamespace ?? '')
+  const [destTableEdit, setDestTableEdit] = useState(draft.destTable ?? '')
+  const [destNamespaces, setDestNamespaces] = useState<string[] | null>(null)
+  const [targets, setTargets] = useState<WrittenTarget[]>([])
+  const [creatingNs, setCreatingNs] = useState(false)
+  const [createNsError, setCreateNsError] = useState<string | null>(null)
   const [writeMode, setWriteMode] = useState(draft.writeMode ?? 'MERGE')
   const [deleteStrategy, setDeleteStrategy] = useState(draft.deleteStrategy ?? 'IGNORE')
   const [primaryKey, setPrimaryKey] = useState<string[]>(draft.primaryKey ?? [])
@@ -58,6 +71,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       namespace,
       stream,
       destConnId,
+      destNamespace: destNsEdit,
+      destTable: destTableEdit,
       readStrategy,
       cursorColumn,
       writeMode,
@@ -75,6 +90,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     namespace,
     stream,
     destConnId,
+    destNsEdit,
+    destTableEdit,
     readStrategy,
     cursorColumn,
     writeMode,
@@ -101,6 +118,62 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // What the pipeline carries: only a choice the connection did not already make for it.
   const chosenNamespace = needsNamespace ? namespace : ''
 
+  const destConn = connections.find((c) => c.id === destConnId)
+  const destConnector = connectors.find((c) => c.role === 'destination' && c.name === destConn?.connector)
+
+  // Where the pipeline writes, from what the destination declares (nothing here names a
+  // schema: the destination's own word and settings come through its catalog entry). Only what
+  // the user typed is state; the rest is derived, so changing the route needs no resetting
+  // effect and a default can never be stale.
+  const targetSchema = destConnector?.target_schema
+  const destNsInfo = destConnector?.namespace
+  const destFixedNs = destNsInfo ? configuredValue(destConn, destNsInfo.key) : ''
+  const hasTarget = Boolean(targetSchema)
+  const sourceNamespace = configuredNamespace || namespace || namespaceInfo?.default || ''
+  const defaultOf = (key: string) => {
+    const from = targetSchema?.properties?.[key]?.['x-default-from']
+    return from === 'source.namespace' ? sourceNamespace : from === 'source.stream' ? stream : ''
+  }
+  const targetNamespace = destNsInfo
+    ? destFixedNs || destNsEdit || defaultOf('namespace') || destNsInfo.default || ''
+    : ''
+  const writtenBy = (ns: string, table: string) =>
+    targets.find((t) => (t.namespace ?? '') === ns && t.table === table)
+  const baseTable = destTableEdit || defaultOf('table') || stream
+  // A default that another pipeline already writes gets the source's namespace in front of it,
+  // if that is free; a typed name is the user's call and is only reported.
+  const suggestion = sourceNamespace ? `${sourceNamespace}_${baseTable}` : ''
+  const targetTable =
+    destTableEdit ||
+    (writtenBy(targetNamespace, baseTable) && suggestion && !writtenBy(targetNamespace, suggestion)
+      ? suggestion
+      : baseTable)
+  const takenBy = hasTarget ? (writtenBy(targetNamespace, targetTable)?.pipeline.name ?? null) : null
+  const nsMissing = Boolean(
+    destNsInfo?.creatable && destNamespaces && targetNamespace && !destNamespaces.includes(targetNamespace),
+  )
+  const destNoun = (destNsInfo?.label ?? '').toLowerCase()
+  const targetProblem = (): string | null => {
+    if (!hasTarget || !destConnId) return null
+    if (destNsInfo && !targetNamespace) return `Pick a ${destNoun}.`
+    if (nsMissing) return `Create ${destNoun} '${targetNamespace}' or pick another.`
+    if (!targetTable.trim()) return 'Give the destination table a name.'
+    if (takenBy) return `${takenBy} already writes ${targetNamespace ? `${targetNamespace}.` : ''}${targetTable}.`
+    return null
+  }
+  const targetConfig = (): Record<string, string> | undefined =>
+    hasTarget
+      ? { ...(destNsInfo && !destFixedNs ? { namespace: targetNamespace } : {}), table: targetTable.trim() }
+      : undefined
+
+  // The route in words: connection, then the namespace and table inside it. A connection is
+  // joined with "·" and a table to its namespace with ".", so the two don't read alike.
+  const qualified = (ns: string, name: string) => (ns ? `${ns}.${name}` : name)
+  const fromLabel = `${sourceConn?.name ?? '…'} · ${qualified(configuredNamespace || namespace, stream)}`
+  const toLabel = hasTarget
+    ? `${destConn?.name ?? '…'} · ${qualified(targetNamespace, targetTable)}`
+    : (destConn?.name ?? '…')
+
   const rawStep = params.get('step')
   const requestedStep = Number(rawStep)
   const requested = Math.min(
@@ -108,7 +181,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     STEPS.length - 1,
   )
   const reachable =
-    !sourceConnId || (needsNamespace && !namespace) || !stream || !destConnId
+    !sourceConnId || (needsNamespace && !namespace) || !stream || !destConnId || targetProblem()
       ? 0
       : primaryKey.length === 0 || (readStrategy === 'INCREMENTAL' && !cursorColumn)
         ? 1
@@ -133,6 +206,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [validationWarning, setValidationWarning] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const beginNamespacesRequest = useLatestRequest()
+  const beginDestRequest = useLatestRequest()
+  const beginCreateNsRequest = useLatestRequest()
   const beginStreamsRequest = useLatestRequest()
   const beginSchemaRequest = useLatestRequest()
   const beginValidationRequest = useLatestRequest()
@@ -142,8 +217,6 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
 
   const sourceConns = connections.filter((c) => c.role === 'source')
   const destConns = connections.filter((c) => c.role === 'destination')
-  const destConn = connections.find((c) => c.id === destConnId)
-  const destConnector = connectors.find((c) => c.role === 'destination' && c.name === destConn?.connector)
   const supportedRead = useMemo(() => sourceConnector?.supported_strategies ?? [], [sourceConnector])
 
   const readReason = (rs: string) => (supportedRead.includes(rs) ? null : `source doesn't support ${rs}`)
@@ -199,7 +272,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (step === 1) {
       // Entering Schedule & review: suggest a name (until the user edits it) and clear the
       // previous validation; the effect below runs it again.
-      if (!nameTouched && !name) setName(suggestName(stream, destConn?.name ?? ''))
+      // Qualified, so same-named tables from two namespaces don't suggest the same name.
+      if (!nameTouched && !name)
+        setName(suggestName(qualified(configuredNamespace || namespace, stream), destConn?.name ?? ''))
       setValidation(null)
       setValidationWarning(null)
     }
@@ -221,6 +296,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         primary_key_columns: primaryKey,
         stream,
         read_config: readConfig(),
+        target_config: targetConfig(),
       })
       .then((v) => {
         if (isCurrent()) setValidation(v)
@@ -237,6 +313,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // strategy. Left in place they were submitted even though nothing showed them selected.
   const selectSource = async (id: string) => {
     setSourceConnId(id)
+    resetTargetEdits()
     setNamespace('')
     setNamespaces(null)
     setStream('')
@@ -260,8 +337,60 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       await loadStreams(id)
     }
   }
+  // The defaults come from the route, so what was typed against the old one no longer applies.
+  const resetTargetEdits = () => {
+    setDestNsEdit('')
+    setDestTableEdit('')
+  }
+  const selectDest = (id: string) => {
+    setDestConnId(id)
+    resetTargetEdits()
+    setDestNamespaces(null)
+    setTargets([])
+    setCreateNsError(null)
+    beginCreateNsRequest()
+    const conn = connections.find((c) => c.id === id)
+    void loadDestination(
+      id,
+      connectors.find((c) => c.role === 'destination' && c.name === conn?.connector),
+    )
+  }
+  async function loadDestination(id: string, connector: ConnectorCatalogEntry | undefined) {
+    const isCurrent = beginDestRequest()
+    if (!id) return
+    try {
+      if (connector?.namespace) {
+        const { namespaces } = await api.listNamespaces(id)
+        if (isCurrent()) setDestNamespaces(namespaces)
+      }
+      if (connector?.target_schema) {
+        const { targets } = await api.listTargets(id)
+        if (isCurrent()) setTargets(targets)
+      }
+    } catch (e) {
+      if (isCurrent()) setError(String(e))
+    }
+  }
+  // Creating a namespace is deliberate and happens here, never in a run: the run would only
+  // fail on a missing one.
+  const createDestNamespace = async (name: string) => {
+    const isCurrent = beginCreateNsRequest()
+    setCreatingNs(true)
+    setCreateNsError(null)
+    try {
+      const { namespaces } = await api.createNamespace(destConnId, name)
+      if (!isCurrent()) return
+      setDestNamespaces(namespaces)
+      setDestNsEdit(name)
+    } catch (e) {
+      if (isCurrent()) setCreateNsError(e instanceof Error ? e.message : String(e))
+    } finally {
+      if (isCurrent()) setCreatingNs(false)
+    }
+  }
   const selectNamespace = async (n: string) => {
     setNamespace(n)
+    resetTargetEdits()
     setStream('')
     setColumns({})
     setStreams([])
@@ -273,6 +402,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
   const selectStream = async (s: string) => {
     setStream(s)
+    resetTargetEdits()
     setColumns({})
     setPrimaryKey([])
     setCursorColumn('')
@@ -343,6 +473,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   useEffect(() => {
     if (restored.current || !connectionsLoaded || !connectorsLoaded) return
     restored.current = true
+    const destDraft = connections.find((c) => c.id === draft.destConnId)
+    if (destDraft) {
+      void loadDestination(
+        destDraft.id,
+        connectors.find((c) => c.role === 'destination' && c.name === destDraft.connector),
+      )
+    }
     const id = draft.sourceConnId
     const conn = connections.find((c) => c.id === id)
     if (!id || !conn) return
@@ -369,6 +506,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         return `Pick a ${(namespaceInfo?.label ?? 'namespace').toLowerCase()}.`
       if (!stream) return 'Pick a table.'
       if (!destConnId) return 'Pick a destination connection.'
+      const target = targetProblem()
+      if (target) return target
       return null
     }
     if (step === 1) {
@@ -401,6 +540,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         delete_strategy: deleteStrategy,
         primary_key_columns: primaryKey,
         read_config: readConfig(),
+        target_config: targetConfig(),
         schedule_type: scheduleType,
         schedule_config: buildScheduleConfig(scheduleType, {
           intervalSeconds,
@@ -422,7 +562,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           {STEPS[step]}
         </h2>
         <span className="crumb">
-          {stream && `${sourceConn?.name ?? '…'} · ${stream} → ${destConn?.name ?? '…'} · `}step {step + 1}/
+          {stream && `${fromLabel} → ${toLabel} · `}step {step + 1}/
           {STEPS.length}
         </span>
       </div>
@@ -451,7 +591,27 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onSelectSource={(id) => void selectSource(id)}
           onSelectNamespace={(n) => void selectNamespace(n)}
           onSelectStream={(s) => void selectStream(s)}
-          onSelectDest={setDestConnId}
+          onSelectDest={selectDest}
+          target={
+            hasTarget
+              ? {
+                  schema: targetSchema,
+                  namespaceLabel: destNsInfo?.label ?? '',
+                  namespace: targetNamespace,
+                  namespaceLocked: Boolean(destFixedNs),
+                  namespaces: destNamespaces,
+                  creatable: Boolean(destNsInfo?.creatable),
+                  table: targetTable,
+                  takenBy,
+                  missing: nsMissing,
+                  creating: creatingNs,
+                  createError: createNsError,
+                  onNamespace: setDestNsEdit,
+                  onTable: setDestTableEdit,
+                  onCreateNamespace: (n) => void createDestNamespace(n),
+                }
+              : null
+          }
         />
       )}
       {step === 1 && options && (
@@ -482,9 +642,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           slaSeconds={slaSeconds}
           minIntervalSeconds={minIntervalSeconds}
           name={name}
-          sourceConn={sourceConn}
-          destConn={destConn}
-          stream={stream}
+          from={fromLabel}
+          to={toLabel}
           readStrategy={readStrategy}
           writeMode={writeMode}
           deleteStrategy={deleteStrategy}

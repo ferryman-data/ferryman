@@ -334,10 +334,19 @@ class PostgresDestination(BaseDestination):
         self._schema = "public"
 
     def connect(self, config: dict) -> None:
+        self._open(config, namespaces_only=False)
+
+    def connect_for_namespaces(self, config: dict) -> None:
+        # Listing and creating schemas cannot write into DataRoute's own tables, so the schema
+        # they would default to is not refused here: choosing another one starts with this. The
+        # instance has no schema, so every write method fails closed.
+        self._open(config, namespaces_only=True)
+
+    def _open(self, config: dict, namespaces_only: bool) -> None:
         on_control_plane = check_endpoint(
             config["host"], config.get("port", 5432), destination=True
         )
-        self._schema = config.get("schema", "public")
+        self._schema = None if namespaces_only else config.get("schema", "public")
         self._conn = psycopg2.connect(
             host=config["host"],
             port=config.get("port", 5432),
@@ -347,7 +356,7 @@ class PostgresDestination(BaseDestination):
             sslmode=config.get("sslmode"),
             connect_timeout=CONNECT_TIMEOUT_SECONDS,
         )
-        if on_control_plane:
+        if on_control_plane and not namespaces_only:
             self._refuse_dataroutes_own_schema()
 
     def _refuse_dataroutes_own_schema(self) -> None:
@@ -378,9 +387,17 @@ class PostgresDestination(BaseDestination):
         # A stream is a bare table name in the connection's schema; a dot is part of the
         # name. Splitting "schema.table" broke dotted names and sent the destination's
         # writes into the source's schema name instead of its own configured schema.
+        self._require_schema()
         return self._schema, stream
 
+    def _require_schema(self) -> None:
+        if self._schema is None:
+            raise PipelineConfigError(
+                "This connection is for namespace operations only; connect normally to write"
+            )
+
     def _staging_ident(self, staging_table: str):
+        self._require_schema()
         return sql.Identifier(self._schema, staging_table)
 
     def _business_defs(self, schema: SourceSchema, not_null=frozenset()):
