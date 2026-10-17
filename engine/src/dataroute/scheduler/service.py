@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
-from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus, ScheduleType
-from dataroute.scheduler.evaluator import next_run_time
+from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
+from dataroute.scheduler.evaluator import upcoming_run
 from dataroute.worker.cleanup import reclaim_run
 from dataroute.worker.signals import ShutdownFlag
 
@@ -62,48 +62,13 @@ class SchedulerService:
                 self._session.rollback()
 
     def _enqueue_if_due(self, pipeline: Pipeline) -> None:
-        if pipeline.schedule_type == ScheduleType.MANUAL:
+        plan = upcoming_run(pipeline, self._latest_run(pipeline.id))
+        if plan is None or plan.kind != "scheduled":
+            return
+        if plan.at > datetime.now(timezone.utc):
             return
 
-        last_run = self._latest_run(pipeline.id)
-        if (
-            last_run is not None
-            and last_run.status == RunStatus.FAILED
-            and last_run.attempt <= pipeline.max_retries
-        ):
-            # A failure with retries left belongs to the retry pass and its backoff. This
-            # pass runs first in the tick, and with the SLA already breached it used to
-            # queue attempt 1 at once, so backoff and max_retries never applied.
-            return
-
-        # At most one run per pipeline is active (a unique index guarantees it) and runs are
-        # only inserted while none is, so the active run is always the newest: the latest run
-        # already answers this, with no query of its own. Clock skew could hide one; the insert
-        # then loses to that index and is skipped as a lost race.
-        if last_run is not None and last_run.status in ACTIVE_RUN_STATUSES:
-            return
-
-        duration = None
-        if last_run and last_run.started_at and last_run.completed_at:
-            duration = int(
-                (last_run.completed_at - last_run.started_at).total_seconds()
-            )
-
-        scheduled_for = next_run_time(
-            schedule_type=pipeline.schedule_type,
-            schedule_config=pipeline.schedule_config,
-            last_run_queued_at=last_run.queued_at if last_run else None,
-            last_run_completed_at=last_run.completed_at if last_run else None,
-            last_run_duration_seconds=duration,
-            first_run_at=pipeline.created_at,
-        )
-
-        if scheduled_for is None:
-            return
-        if scheduled_for > datetime.now(timezone.utc):
-            return
-
-        self._try_insert_run(pipeline, scheduled_for=scheduled_for, attempt=1)
+        self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt)
 
     def _sweep_stale_claims(self) -> None:
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=self._stale_threshold)
@@ -152,22 +117,10 @@ class SchedulerService:
                 self._session.rollback()
 
     def _retry_if_failed(self, pipeline: Pipeline) -> None:
-        run = self._latest_run(pipeline.id)
-        if run is None or run.status != RunStatus.FAILED:
+        plan = upcoming_run(pipeline, self._latest_run(pipeline.id))
+        if plan is None or plan.kind != "retry":
             return
-        if run.attempt > pipeline.max_retries:
-            return
-        # The newest run is FAILED, so none is active (see _enqueue_if_due).
-        delay = pipeline.retry_delay_seconds * (2 ** (run.attempt - 1))
-        # Anchored on the failure, not on now: the backoff must start when the run failed,
-        # not when this scheduler noticed, and every scheduler must compute the same slot
-        # (the dedup index only works for slots derived from shared state, L-02). A slot
-        # already in the past is simply due.
-        failed_at = run.completed_at or run.queued_at
-        if failed_at.tzinfo is None:
-            failed_at = failed_at.replace(tzinfo=timezone.utc)
-        scheduled_for = failed_at + timedelta(seconds=delay)
-        self._try_insert_run(pipeline, scheduled_for=scheduled_for, attempt=run.attempt + 1)
+        self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt)
 
     def _latest_run(self, pipeline_id) -> PipelineRun | None:
         return self._session.scalar(
