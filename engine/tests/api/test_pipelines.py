@@ -988,3 +988,82 @@ def test_pipelines_carry_their_latest_run(client, user, api_engine):
     assert listed["busy"]["last_run"]["queued_at"] is not None
     assert listed["idle"]["last_run"] is None
     assert client.get(f"/pipelines/{busy['id']}").json()["last_run"]["status"] == "FAILED"
+
+
+def _add_run(api_engine, user, pipeline_id, status, queued_at, completed_at=None, attempt=1):
+    from sqlalchemy.orm import Session
+
+    from dataroute.db.models.pipeline_run import PipelineRun
+    from dataroute.enums import RunStatus
+
+    with Session(api_engine) as session:
+        session.add(PipelineRun(
+            id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(pipeline_id),
+            status=RunStatus(status), attempt=attempt, queued_at=queued_at,
+            completed_at=completed_at,
+        ))
+        session.commit()
+
+
+def test_a_scheduled_pipeline_reports_when_it_runs_next(client, user, api_engine):
+    from datetime import datetime, timedelta, timezone
+
+    _login(client, user)
+    s, d = _connections(client)
+    p = client.post("/pipelines", json=_payload(s, d)).json()
+    done = datetime(2030, 1, 1, 12, 0, tzinfo=timezone.utc)
+    _add_run(api_engine, user, p["id"], "SUCCEEDED", done - timedelta(minutes=1), done)
+
+    got = client.get(f"/pipelines/{p['id']}").json()["next_run"]
+
+    assert got == {"at": "2030-01-01T12:15:00+00:00", "attempt": 1, "kind": "scheduled"}
+
+
+def test_a_pipeline_that_never_ran_is_due_at_its_creation(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    p = client.post("/pipelines", json=_payload(s, d)).json()
+
+    got = client.get(f"/pipelines/{p['id']}").json()["next_run"]
+
+    assert got["kind"] == "scheduled" and got["attempt"] == 1 and got["at"]
+
+
+def test_a_failed_run_with_retries_left_reports_the_retry(client, user, api_engine):
+    from datetime import datetime, timezone
+
+    _login(client, user)
+    s, d = _connections(client)
+    p = client.post("/pipelines", json=_payload(s, d)).json()
+    failed = datetime(2030, 1, 1, 12, 0, tzinfo=timezone.utc)
+    _add_run(api_engine, user, p["id"], "FAILED", failed, failed, attempt=2)
+
+    got = client.get(f"/pipelines/{p['id']}").json()["next_run"]
+
+    # defaults: 60 s retry delay, doubled per attempt already made
+    assert got == {"at": "2030-01-01T12:02:00+00:00", "attempt": 3, "kind": "retry"}
+
+
+def test_next_run_is_listed_with_the_pipelines(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    client.post("/pipelines", json=_payload(s, d))
+
+    assert client.get("/pipelines").json()[0]["next_run"]["kind"] == "scheduled"
+
+
+def test_there_is_no_next_run_for_a_paused_manual_or_running_pipeline(client, user, api_engine):
+    from datetime import datetime, timezone
+
+    _login(client, user)
+    s, d = _connections(client)
+    paused = client.post("/pipelines", json=_payload(s, d, name="paused")).json()
+    _set_status(api_engine, paused["id"], "PAUSED")
+    manual = client.post("/pipelines", json=_payload(
+        s, d, name="manual", schedule_type="MANUAL", schedule_config={})).json()
+    busy = client.post("/pipelines", json=_payload(s, d, name="busy")).json()
+    _add_run(api_engine, user, busy["id"], "RUNNING", datetime(2030, 1, 1, tzinfo=timezone.utc))
+
+    listed = {p["name"]: p["next_run"] for p in client.get("/pipelines").json()}
+
+    assert listed == {"paused": None, "manual": None, "busy": None}
