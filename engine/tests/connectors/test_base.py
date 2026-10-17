@@ -96,6 +96,14 @@ def test_a_destination_has_no_namespace_or_target_settings_unless_it_declares_th
     assert dst.list_namespaces() == []
 
 
+def test_namespace_access_connects_like_any_other_connect_unless_a_destination_says_otherwise():
+    dst = ConcreteDestination()
+    seen = []
+    dst.connect = lambda config: seen.append(config)
+    dst.connect_for_namespaces({"host": "h"})
+    assert seen == [{"host": "h"}]
+
+
 def test_a_destination_that_cannot_create_a_namespace_says_so():
     with pytest.raises(PipelineConfigError, match="cannot create"):
         ConcreteDestination().create_namespace("x")

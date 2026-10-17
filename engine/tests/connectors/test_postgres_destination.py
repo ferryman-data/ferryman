@@ -1450,6 +1450,46 @@ def test_an_allowed_control_plane_destination_never_targets_dataroutes_own_schem
     assert dest._conn is None or dest._conn.closed
 
 
+def test_namespaces_can_be_listed_and_created_on_the_control_plane_without_a_schema(
+    pg_config, monkeypatch
+):
+    # With no schema configured the default is public, which holds DataRoute's tables, so
+    # connect() refuses it. Choosing another schema is exactly what a user does next, and
+    # listing or creating one cannot write into DataRoute's tables.
+    _as_control_plane(monkeypatch, pg_config, allow=True)
+    with pytest.raises(PipelineConfigError, match="DataRoute's own tables"):
+        PostgresDestination().connect(dict(pg_config))
+
+    dest = PostgresDestination()
+    dest.connect_for_namespaces(dict(pg_config))
+    try:
+        dest.create_namespace("warehouse")
+        assert {"public", "warehouse", "dst"} <= set(dest.list_namespaces())
+    finally:
+        dest.close()
+
+
+def test_namespace_access_still_obeys_the_control_plane_opt_in(pg_config, monkeypatch):
+    _as_control_plane(monkeypatch, pg_config, allow=False)
+    with pytest.raises(PipelineConfigError, match="DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION"):
+        PostgresDestination().connect_for_namespaces(dict(pg_config))
+
+
+def test_a_namespace_only_connection_cannot_be_used_to_write(pg_config, monkeypatch):
+    _as_control_plane(monkeypatch, pg_config, allow=True)
+    dest = PostgresDestination()
+    dest.connect_for_namespaces(dict(pg_config))
+    try:
+        schema = SourceSchema(stream="users", columns={"id": "integer"})
+        with pytest.raises(PipelineConfigError, match="namespace operations only"):
+            dest.prepare_staging_table("_dr_staging_x", "users", schema, ["id"])
+        with pytest.raises(PipelineConfigError, match="namespace operations only"):
+            dest.drop_final_table("users")
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT to_regclass('public.users')") == [(None,)]
+
+
 def test_the_destination_declares_a_schema_namespace_it_can_create():
     assert PostgresDestination.namespace_key == "schema"
     assert PostgresDestination.namespace_label == "Schema"

@@ -242,6 +242,16 @@ class NamespaceCreate(BaseModel):
     name: str
 
 
+class WrittenTargetOut(BaseModel):
+    namespace: str | None
+    table: str
+    pipeline: TakenStreamOut
+
+
+class TargetsOut(BaseModel):
+    targets: list[WrittenTargetOut]
+
+
 class StreamSchemaOut(BaseModel):
     stream: str
     columns: dict[str, str]
