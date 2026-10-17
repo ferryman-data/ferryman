@@ -46,10 +46,20 @@ docker run -d --name "$web" --network "$net" -e API_UPSTREAM="http://$up:8000" -
 port=$(docker port "$web" 8080/tcp | head -1 | sed 's/.*://')
 base="http://127.0.0.1:$port"
 
-for _ in $(seq 1 30); do
-  curl -sf -o /dev/null "$base/" && break
+ready=0
+for _ in $(seq 1 60); do
+  if curl -s "$base/api/health" | grep -q "upstream saw"; then
+    ready=1
+    break
+  fi
   sleep 1
 done
+if [[ $ready != 1 ]]; then
+  echo "FAIL web and upstream never became ready"
+  docker logs "$web" 2>&1 | tail -5
+  docker logs "$up" 2>&1 | tail -5
+  exit 1
+fi
 
 check "api prefix is stripped" "upstream saw /health" "$(curl -s "$base/api/health")"
 check "api query string is kept" "upstream saw /runs?limit=5" "$(curl -s "$base/api/runs?limit=5")"
