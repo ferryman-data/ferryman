@@ -705,7 +705,8 @@ typography of any older mockup before treating it as a spec.
     The primary key and cursor carry a `.req` "Required" tag.
     **The source's own primary key is used when it has one**: `SourceSchema.primary_key` (the PRIMARY KEY constraint's columns in key order, empty for none or a view; a unique index that is not the primary key doesn't count, and Postgres `INCLUDE` columns are left out; Postgres reads `pg_index`, SQL Server `sys.indexes` with `is_primary_key`) goes out in `/streams/{stream}/schema` as `primary_key`.
     The wizard holds only what the user ticked (`pkEdit`) and the source's key (`sourceKey`); the effective key is derived (`sourceKey` if it has one, else `pkEdit`), so the key is preselected and `ColumnTable` shows it `locked` (disabled, with a "taken from the source's own key" note) and there is nothing to keep in sync; a table without a key stays editable, and changing the table starts over.
-    The edit form is unchanged and still lets the key be edited (it passes `primaryKeyLocked={false}`): locking it would silently rewrite the key of a pipeline made before this, or one that deliberately dedups on a different unique key.
+    The edit form uses it too, but only where that changes nothing: the key is locked when the pipeline's saved key is the same set of columns as the source's (`keyLocked`), and a pipeline on a different key stays editable with a note giving both keys (`keyDiffers`).
+    Locking a different key would rewrite it on the next save of anything, a rename included; if the schema can't be read nothing is locked.
     **Picking CDC lists the source's prerequisites** (UX review UX-19): a source declares
     `BaseSource.cdc_prerequisites: list[str]` (default `[]`; `PostgresSource`: wal_level=logical,
     wal2json installed, wal2json in `output_plugin_libraries` from 16.15, a REPLICATION user),

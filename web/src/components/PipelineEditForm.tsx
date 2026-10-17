@@ -28,6 +28,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [connections, setConnections] = useState<Connection[]>([])
   const [columns, setColumns] = useState<Record<string, string>>({})
   const [schemaNotices, setSchemaNotices] = useState<string[]>([])
+  const [sourceKey, setSourceKey] = useState<string[]>([])
 
   const [name, setName] = useState(pipeline.name)
   const [description, setDescription] = useState(pipeline.description ?? '')
@@ -72,6 +73,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
       )
       .then((s) => {
         setColumns(s.columns)
+        setSourceKey(s.primary_key ?? [])
         // A saved key or cursor naming a column the table no longer has can't be seen in the
         // column list, so it couldn't be unticked and saved fine; every later run then ended
         // CONFIG_ERROR. Drop it and say so, which also blocks Save until a valid one is picked.
@@ -145,8 +147,13 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const togglePk = (col: string) =>
     setPrimaryKey((pk) => (pk.includes(col) ? pk.filter((c) => c !== col) : [...pk, col]))
 
-  const pkChanged =
-    [...primaryKey].sort().join(',') !== [...pipeline.primary_key_columns].sort().join(',')
+  const sameKey = (a: string[], b: string[]) => [...a].sort().join(',') === [...b].sort().join(',')
+  const pkChanged = !sameKey(primaryKey, pipeline.primary_key_columns)
+  // Locked only when the pipeline already uses the source's own key, so locking changes
+  // nothing. A pipeline on a different key stays editable: locking it would rewrite its key on
+  // the next save of anything, a rename included, so it is told instead.
+  const keyLocked = sourceKey.length > 0 && sameKey(sourceKey, pipeline.primary_key_columns)
+  const keyDiffers = sourceKey.length > 0 && !keyLocked
 
   const canSave =
     Boolean(name.trim()) &&
@@ -211,7 +218,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             cursorColumn={cursorColumn}
             columns={columns}
             primaryKey={primaryKey}
-        primaryKeyLocked={false}
+            primaryKeyLocked={keyLocked}
             readReason={readReason}
             writeReason={writeReason}
             deleteReason={deleteReason}
@@ -227,6 +234,13 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
               {n}
             </p>
           ))}
+          {keyDiffers && (
+            <p className="muted small" role="status">
+              This pipeline's key ({pipeline.primary_key_columns.join(', ')}) differs from the
+              source's primary key ({sourceKey.join(', ')}). It is kept as it is; tick the
+              source's columns to match it.
+            </p>
+          )}
           {pkChanged && (
             <p className="error small">
               Changing the primary key makes the next run create a unique index on the new key.
