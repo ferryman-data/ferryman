@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from typing import Iterator
 
 from dataroute.enums import DeleteStrategy, WriteMode
+from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 
 
@@ -108,6 +109,22 @@ class BaseDestination(ABC):
     supported_write_modes: list
     supported_delete_strategies: list
     config_schema: dict
+    # The level above a stream (a schema, a database), as on BaseSource, and whether the wizard
+    # may create one that is missing. None means the destination has no such level.
+    namespace_key: str | None = None
+    namespace_label: str = ""
+    default_namespace: str | None = None
+    namespace_creatable: bool = False
+    # JSON Schema of the settings a pipeline gives this destination (where it writes): a
+    # `namespace` and a `table` today. A property's `x-default-from` ("source.namespace",
+    # "source.stream") says what the wizard prefills it with.
+    target_schema: dict = {}
+
+    def list_namespaces(self) -> list[str]:
+        return []
+
+    def create_namespace(self, name: str) -> None:
+        raise PipelineConfigError(f"{self.name} cannot create a namespace")
 
     @abstractmethod
     def connect(self, config: dict) -> None: ...

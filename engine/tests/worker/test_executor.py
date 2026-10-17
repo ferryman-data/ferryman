@@ -141,6 +141,9 @@ def _make_fake_dst(write_result=None):
     dst.supported_delete_strategies = [
         DeleteStrategy.IGNORE, DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE,
     ]
+    dst.namespace_key = None
+    dst.namespace_creatable = False
+    dst.target_schema = {}
     if write_result is not None:
         dst.merge_to_final.return_value = write_result
     return dst
@@ -1225,6 +1228,95 @@ def test_a_pipeline_without_a_namespace_connects_with_the_connection_as_it_is(se
 
     assert run.status == RunStatus.SUCCEEDED
     assert "schema" not in fake_src.connect.call_args.args[0]
+
+
+def _namespaced_dst(existing=("public", "archive"), creatable=True):
+    from dataroute.connectors.destinations.postgres import PostgresDestination
+
+    dst = _make_fake_dst(WriteResult(1, 0, 0))
+    dst.namespace_key = "schema"
+    dst.default_namespace = "public"
+    dst.namespace_creatable = creatable
+    dst.target_schema = PostgresDestination.target_schema
+    dst.list_namespaces.return_value = list(existing)
+    return dst
+
+
+def _run_with_target(session, tenant, target_config, *, dest_config=None, **dst_kwargs):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    pipeline.target_config = target_config
+    if dest_config:
+        dc.config = {**dc.config, **dest_config}
+    session.commit()
+    dst = _namespaced_dst(**dst_kwargs)
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = dst
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+    session.expire_all()
+    return session.get(PipelineRun, run.id), dst
+
+
+def test_the_pipelines_target_namespace_reaches_the_destination_connection(session, tenant):
+    run, dst = _run_with_target(session, tenant, {"namespace": "archive"})
+
+    assert run.status == RunStatus.SUCCEEDED
+    assert dst.connect.call_args.args[0]["schema"] == "archive"
+
+
+def test_the_destination_writes_the_pipelines_target_table(session, tenant):
+    run, dst = _run_with_target(session, tenant, {"table": "users_copy"})
+
+    assert run.status == RunStatus.SUCCEEDED
+    assert dst.prepare_staging_table.call_args.args[1] == "users_copy"
+    assert dst.merge_to_final.call_args.kwargs["stream"] == "users_copy"
+
+
+def test_without_a_target_the_destination_writes_the_stream_as_before(session, tenant):
+    run, dst = _run_with_target(session, tenant, None)
+
+    assert run.status == RunStatus.SUCCEEDED
+    assert dst.prepare_staging_table.call_args.args[1] == "users"
+    assert "schema" not in dst.connect.call_args.args[0]
+
+
+def test_a_target_namespace_that_differs_from_the_destination_connections_is_a_config_error(session, tenant):
+    run, dst = _run_with_target(
+        session, tenant, {"namespace": "archive"}, dest_config={"schema": "public"})
+
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "public" in run.error_message and "archive" in run.error_message
+    dst.connect.assert_not_called()
+
+
+def test_a_target_the_destination_does_not_accept_is_a_config_error(session, tenant):
+    run, dst = _run_with_target(session, tenant, {"bogus": "x"})
+
+    assert run.status == RunStatus.CONFIG_ERROR
+    dst.connect.assert_not_called()
+
+
+def test_a_destination_namespace_that_does_not_exist_is_a_config_error_not_a_retry(session, tenant):
+    run, dst = _run_with_target(session, tenant, {"namespace": "sales"})
+
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "sales" in run.error_message and "does not exist" in run.error_message
+    dst.prepare_staging_table.assert_not_called()
+
+
+def test_the_default_namespace_is_checked_too(session, tenant):
+    run, dst = _run_with_target(session, tenant, None, existing=("archive",))
+
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "public" in run.error_message
+    dst.prepare_staging_table.assert_not_called()
+
+
+def test_a_destination_whose_namespaces_cannot_be_missing_is_not_asked(session, tenant):
+    run, dst = _run_with_target(session, tenant, {"namespace": "anything"}, creatable=False)
+
+    assert run.status == RunStatus.SUCCEEDED
+    dst.list_namespaces.assert_not_called()
 
 
 def test_executor_config_error_when_source_pk_not_unique(session, tenant):

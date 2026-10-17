@@ -3,7 +3,12 @@ from types import SimpleNamespace
 import pytest
 
 from dataroute.connectors.destinations.postgres import PostgresDestination
-from dataroute.connectors.validation import apply_namespace, validate_capabilities
+from dataroute.connectors.validation import (
+    apply_namespace,
+    effective_target,
+    validate_capabilities,
+    validate_target_config,
+)
 from dataroute.errors import PipelineConfigError
 from dataroute.enums import DeleteStrategy, ReadStrategy, WriteMode
 
@@ -474,3 +479,67 @@ def test_the_input_config_is_not_modified():
     config = {"host": "h"}
     apply_namespace(_namespaced(), config, "sales")
     assert config == {"host": "h"}
+
+
+# The wizard renders a destination's target step from target_schema, as the connection form
+# renders config_schema, so it carries the presentation the same way.
+@pytest.mark.parametrize("destination", [PostgresDestination])
+def test_target_schema_titles_and_exemplifies_every_field(destination):
+    props = destination.target_schema["properties"]
+    assert all(p.get("title") for p in props.values())
+    assert all(p.get("examples") for p in props.values())
+
+
+@pytest.mark.parametrize("destination", [PostgresDestination])
+def test_target_schema_defaults_only_from_what_the_wizard_knows(destination):
+    props = destination.target_schema["properties"]
+    known = {"source.namespace", "source.stream"}
+    assert {p["x-default-from"] for p in props.values() if "x-default-from" in p} <= known
+
+
+def _target_dest(**over):
+    base = dict(
+        name="pg", namespace_key="schema", default_namespace="public",
+        target_schema=PostgresDestination.target_schema,
+    )
+    return SimpleNamespace(**{**base, **over})
+
+
+def test_no_target_config_is_valid():
+    validate_target_config(_target_dest(), None)
+    validate_target_config(_target_dest(), {})
+
+
+def test_a_valid_target_config_passes():
+    validate_target_config(_target_dest(), {"namespace": "sales", "table": "orders_copy"})
+
+
+@pytest.mark.parametrize("bad", [
+    {"namespace": ""}, {"table": ""}, {"table": 5}, {"namespace": ["a"]}, {"unknown": "x"},
+])
+def test_a_target_config_the_schema_rejects_is_a_config_error(bad):
+    with pytest.raises(PipelineConfigError, match="target"):
+        validate_target_config(_target_dest(), bad)
+
+
+def test_a_destination_without_target_settings_refuses_any():
+    with pytest.raises(PipelineConfigError, match="no target settings"):
+        validate_target_config(_target_dest(target_schema={}), {"table": "x"})
+
+
+def test_the_effective_target_defaults_to_the_connections_namespace_and_the_stream():
+    assert effective_target(_target_dest(), {"schema": "dst"}, None, "orders") == ("dst", "orders")
+
+
+def test_the_effective_target_falls_back_to_the_connectors_default_namespace():
+    assert effective_target(_target_dest(), {}, None, "orders") == ("public", "orders")
+
+
+def test_the_pipelines_target_overrides_the_stream_and_fills_an_unset_namespace():
+    got = effective_target(_target_dest(), {}, {"namespace": "archive", "table": "old_orders"}, "orders")
+    assert got == ("archive", "old_orders")
+
+
+def test_a_destination_without_a_namespace_has_only_a_table():
+    dest = _target_dest(namespace_key=None, default_namespace=None)
+    assert effective_target(dest, {}, {"table": "t"}, "orders") == (None, "t")

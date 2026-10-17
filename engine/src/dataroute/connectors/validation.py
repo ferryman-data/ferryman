@@ -40,6 +40,35 @@ def apply_namespace(source, config: dict, namespace: str | None) -> dict:
     return config
 
 
+def validate_target_config(destination, target_config: dict | None) -> None:
+    # Where a pipeline writes, checked against what the destination declares it takes.
+    if not target_config:
+        return
+    schema = getattr(destination, "target_schema", None)
+    if not isinstance(schema, dict) or not schema:
+        raise PipelineConfigError(f"{destination.name} takes no target settings")
+    try:
+        jsonschema.validate(instance=target_config, schema=schema)
+    except jsonschema.ValidationError as exc:
+        where = ".".join(str(p) for p in exc.absolute_path) or "<root>"
+        raise PipelineConfigError(
+            f"{destination.name} target invalid: {exc.message} (at {where})"
+        ) from exc
+
+
+def effective_target(destination, config: dict, target_config: dict | None, stream: str):
+    # (namespace, table) a pipeline writes to: its own choice, else the connection's, else
+    # the connector's default, and the stream's name for the table. The one place this is
+    # worked out, for the executor, the collision check and delete.
+    target = target_config or {}
+    table = target.get("table") or stream
+    key = getattr(destination, "namespace_key", None)
+    if key is None:
+        return None, table
+    namespace = target.get("namespace") or config.get(key) or destination.default_namespace
+    return namespace, table
+
+
 def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestination) -> None:
     if pipeline.read_strategy not in source.supported_strategies:
         raise PipelineConfigError(

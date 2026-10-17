@@ -225,20 +225,29 @@ def test_connection(session, fernet, tenant_id, conn_id) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
+def _connect(session, fernet, tenant_id, info, namespace=None):
+    registry = get_registry()
+    connector = (
+        registry.get_source(info["connector"])
+        if info["role"] == "source"
+        else registry.get_destination(info["connector"])
+    )
+    resolved = resolve_config(
+        info["config"], db_then_env_resolver(session, fernet),
+        config_schema=connector.config_schema, tenant_id=tenant_id,
+    )
+    try:
+        resolved = apply_namespace(connector, resolved, namespace)
+    except PipelineConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    connector.connect(resolved)
+    return connector
+
+
 def _connected_source(session, fernet, tenant_id, info, namespace=None):
     if info["role"] != "source":
         raise HTTPException(status_code=400, detail="Only source connections support this")
-    src = get_registry().get_source(info["connector"])
-    resolved = resolve_config(
-        info["config"], db_then_env_resolver(session, fernet),
-        config_schema=src.config_schema, tenant_id=tenant_id,
-    )
-    try:
-        resolved = apply_namespace(src, resolved, namespace)
-    except PipelineConfigError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    src.connect(resolved)
-    return src
+    return _connect(session, fernet, tenant_id, info, namespace)
 
 
 def _effective_namespace(src, config, namespace):
@@ -271,7 +280,7 @@ def list_namespaces_for(session, fernet, tenant_id, conn_id) -> list[str]:
     info = get_connection(session, tenant_id, conn_id)
     src = None
     try:
-        src = _connected_source(session, fernet, tenant_id, info)
+        src = _connect(session, fernet, tenant_id, info)
         return src.list_namespaces()
     except HTTPException:
         raise
@@ -281,6 +290,37 @@ def list_namespaces_for(session, fernet, tenant_id, conn_id) -> list[str]:
         if src is not None:
             try:
                 src.close()
+            except Exception:
+                pass
+
+
+def create_namespace_for(session, fernet, tenant_id, conn_id, name) -> list[str]:
+    info = get_connection(session, tenant_id, conn_id)
+    if info["role"] != "destination":
+        raise HTTPException(
+            status_code=400, detail="Only destination connections can create a namespace"
+        )
+    dst = None
+    try:
+        dst = _connect(session, fernet, tenant_id, info)
+        if not dst.namespace_creatable:
+            raise HTTPException(
+                status_code=400, detail=f"{dst.name} cannot create a namespace"
+            )
+        dst.create_namespace(name)
+        return dst.list_namespaces()
+    except HTTPException:
+        raise
+    except PipelineConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400, detail=f"Could not create {_noun(dst, info)[:-1]} '{name}': {exc}"
+        )
+    finally:
+        if dst is not None:
+            try:
+                dst.close()
             except Exception:
                 pass
 

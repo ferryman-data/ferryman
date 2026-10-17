@@ -73,7 +73,7 @@ def _reset_database(config, drop_slots=False) -> None:
             "WHERE nspname NOT LIKE 'pg_%' AND nspname <> 'information_schema'"
         )
         for (schema,) in cur.fetchall():
-            cur.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            cur.execute(f'DROP SCHEMA IF EXISTS "{schema.replace(chr(34), chr(34) * 2)}" CASCADE')
         cur.execute("CREATE SCHEMA public")
     conn.close()
 

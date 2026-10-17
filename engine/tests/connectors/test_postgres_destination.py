@@ -1448,3 +1448,40 @@ def test_an_allowed_control_plane_destination_never_targets_dataroutes_own_schem
     with pytest.raises(PipelineConfigError, match="DataRoute's own tables"):
         dest.connect({**pg_config, "schema": "public"})
     assert dest._conn is None or dest._conn.closed
+
+
+def test_the_destination_declares_a_schema_namespace_it_can_create():
+    assert PostgresDestination.namespace_key == "schema"
+    assert PostgresDestination.namespace_label == "Schema"
+    assert PostgresDestination.default_namespace == "public"
+    assert PostgresDestination.namespace_creatable is True
+
+
+def test_the_target_schema_names_a_namespace_and_a_table_that_default_from_the_source():
+    props = PostgresDestination.target_schema["properties"]
+    assert set(props) == {"namespace", "table"}
+    assert props["namespace"]["x-default-from"] == "source.namespace"
+    assert props["table"]["x-default-from"] == "source.stream"
+    assert PostgresDestination.target_schema["additionalProperties"] is False
+
+
+def test_the_destination_lists_and_creates_schemas(pg_config):
+    dst = PostgresDestination()
+    dst.connect(pg_config)
+    try:
+        assert dst.list_namespaces() == ["public"]
+        dst.create_namespace("sales")
+        dst.create_namespace("sales")
+        assert dst.list_namespaces() == ["public", "sales"]
+    finally:
+        dst.close()
+
+
+def test_the_destination_refuses_a_reserved_schema_name(pg_config):
+    dst = PostgresDestination()
+    dst.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError):
+            dst.create_namespace("pg_catalog")
+    finally:
+        dst.close()

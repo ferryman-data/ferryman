@@ -42,7 +42,19 @@ def test_catalog_publishes_what_a_source_calls_its_namespace(client, user):
     assert by[("azuresql", "source")]["namespace"] == {
         "key": "schema", "label": "Schema", "default": "dbo",
     }
-    assert "namespace" not in by[("postgres", "destination")]
+
+
+def test_catalog_publishes_a_destinations_namespace_and_target_settings(client, user):
+    _login(client, user)
+    by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
+
+    dst = by[("postgres", "destination")]
+    assert dst["namespace"] == {
+        "key": "schema", "label": "Schema", "default": "public", "creatable": True,
+    }
+    assert set(dst["target_schema"]["properties"]) == {"namespace", "table"}
+    assert "target_schema" not in by[("postgres", "source")]
+    assert "creatable" not in by[("postgres", "source")]["namespace"]
 
 
 def test_a_source_without_a_namespace_publishes_none(client, user, mocker):

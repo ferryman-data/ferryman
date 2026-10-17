@@ -73,6 +73,7 @@ class PipelineValidateRequest(BaseModel):
     # (table exists, cursor column, unique key, CDC server settings).
     stream: str | None = None
     read_config: dict | None = None
+    target_config: dict | None = None
 
 
 class PipelineCreate(BaseModel):
@@ -86,6 +87,7 @@ class PipelineCreate(BaseModel):
     delete_strategy: str
     primary_key_columns: list[str]
     read_config: dict | None = None
+    target_config: dict | None = None
     schedule_type: str
     schedule_config: dict | None = None
 
@@ -147,6 +149,7 @@ class PipelineOut(BaseModel):
     delete_strategy: str
     primary_key_columns: list[str]
     read_config: dict | None
+    target_config: dict | None = None
     schedule_type: str
     schedule_config: dict | None
     status: str
@@ -199,6 +202,7 @@ class NamespaceOut(BaseModel):
     key: str
     label: str
     default: str | None = None
+    creatable: bool | None = None
 
 
 class CatalogConnectorOut(BaseModel):
@@ -212,6 +216,7 @@ class CatalogConnectorOut(BaseModel):
     cdc_prerequisites: list[str] | None = None
     supported_write_modes: list[str] | None = None
     supported_delete_strategies: list[str] | None = None
+    target_schema: dict | None = None
 
 
 class ConnectionTestOut(BaseModel):
@@ -231,6 +236,10 @@ class StreamsOut(BaseModel):
 
 class NamespacesOut(BaseModel):
     namespaces: list[str]
+
+
+class NamespaceCreate(BaseModel):
+    name: str
 
 
 class StreamSchemaOut(BaseModel):

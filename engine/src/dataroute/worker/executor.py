@@ -17,6 +17,7 @@ from dataroute.connectors.validation import (
     validate_capabilities,
     validate_connector_config,
     validate_source_stream,
+    validate_target_config,
 )
 from dataroute.errors import PipelineConfigError
 from dataroute.db.models.pipeline import Pipeline
@@ -136,6 +137,9 @@ class RunExecutor:
             source = self._registry.get_source(source_cfg.connector)
             destination = self._registry.get_destination(dest_cfg.connector)
             validate_capabilities(pipeline, source, destination)
+            validate_target_config(destination, pipeline.target_config)
+            target = pipeline.target_config or {}
+            target_table = target.get("table") or pipeline.stream
             # Resolve all config-level state before touching external systems, so a
             # misconfiguration fails fast without opening connections or creating tables.
             state, cursor_column, prior_cursor_value = self._build_extract_state(pipeline, run_id)
@@ -152,15 +156,17 @@ class RunExecutor:
             resolved_source = apply_namespace(
                 source, resolved_source, (pipeline.read_config or {}).get("namespace")
             )
+            resolved_dest = apply_namespace(destination, resolved_dest, target.get("namespace"))
             validate_connector_config(source, resolved_source)
             validate_connector_config(destination, resolved_dest)
             source.connect(resolved_source)
             destination.connect(resolved_dest)
+            self._require_namespace(destination, resolved_dest)
 
             schema = source.discover(pipeline.stream)
             validate_source_stream(pipeline, source, schema)
             destination.prepare_staging_table(
-                staging_table, pipeline.stream, schema, pipeline.primary_key_columns
+                staging_table, target_table, schema, pipeline.primary_key_columns
             )
             self._housekeep(
                 "stale staging tables",
@@ -241,7 +247,7 @@ class RunExecutor:
             if pipeline.read_strategy == ReadStrategy.CDC:
                 result = destination.apply_changes(
                     staging_table,
-                    pipeline.stream,
+                    target_table,
                     pk_cols,
                     pipeline.delete_strategy,
                     full_snapshot=source.extracted_full_snapshot(),
@@ -249,7 +255,7 @@ class RunExecutor:
             else:
                 result = destination.merge_to_final(
                     staging_table=staging_table,
-                    stream=pipeline.stream,
+                    stream=target_table,
                     primary_key_columns=pk_cols,
                     write_mode=pipeline.write_mode,
                     delete_strategy=pipeline.delete_strategy,
@@ -349,6 +355,20 @@ class RunExecutor:
         except Exception:
             log.warning("Could not clean up %s", what, exc_info=True)
             self._session.rollback()
+
+    @staticmethod
+    def _require_namespace(destination, resolved: dict) -> None:
+        # A namespace is created in the wizard, never by a run: one that is missing is a
+        # setup problem to fix once, so it is terminal, not a failure to retry.
+        key = getattr(destination, "namespace_key", None)
+        if key is None or not destination.namespace_creatable:
+            return
+        namespace = resolved.get(key) or destination.default_namespace
+        if namespace not in destination.list_namespaces():
+            raise PipelineConfigError(
+                f"{destination.namespace_label} '{namespace}' does not exist on the destination "
+                "(or the login cannot see it). Create it in the pipeline's destination step."
+            )
 
     def _set_run(self, run_id: uuid.UUID, token: uuid.UUID | None, **values) -> None:
         result = self._session.execute(
