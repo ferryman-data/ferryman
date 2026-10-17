@@ -263,6 +263,7 @@ class StreamSchemaOut(BaseModel):
     stream: str
     columns: dict[str, str]
     not_null: list[str]
+    primary_key: list[str] = []
 
 
 class ValidationOut(BaseModel):

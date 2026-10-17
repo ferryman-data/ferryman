@@ -242,7 +242,29 @@ class PostgresSource(BaseSource):
             rows = cur.fetchall()
         columns = {name: dtype for name, dtype, _ in rows}
         not_null = {name for name, _, notnull in rows if notnull}
-        return SourceSchema(stream=stream, columns=columns, not_null=not_null)
+        return SourceSchema(
+            stream=stream, columns=columns, not_null=not_null,
+            primary_key=self._primary_key(schema_name, table),
+        )
+
+    def _primary_key(self, schema_name: str, table: str) -> list[str]:
+        # The key columns only, in key order: an INCLUDE column sits after indnkeyatts.
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT a.attname "
+                "FROM pg_index i "
+                "JOIN pg_class c ON c.oid = i.indrelid "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord) "
+                "JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum "
+                "WHERE n.nspname = %s AND c.relname = %s AND i.indisprimary "
+                "AND k.ord <= i.indnkeyatts "
+                "ORDER BY k.ord",
+                (schema_name, table),
+            )
+            key = [name for (name,) in cur.fetchall()]
+        self._conn.rollback()
+        return key
 
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
         if state and "slot" in state:

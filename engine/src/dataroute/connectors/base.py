@@ -26,6 +26,8 @@ class SourceSchema:
     stream: str
     columns: dict[str, str]  # column_name -> full DDL type (format_type)
     not_null: set[str] = field(default_factory=set)  # columns the source marks NOT NULL
+    # The source's own PRIMARY KEY, in key order; empty when it has none or can't say (a view).
+    primary_key: list[str] = field(default_factory=list)
 
 
 @dataclass

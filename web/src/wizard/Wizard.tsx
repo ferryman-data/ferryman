@@ -57,7 +57,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [createNsError, setCreateNsError] = useState<string | null>(null)
   const [writeMode, setWriteMode] = useState(draft.writeMode ?? 'MERGE')
   const [deleteStrategy, setDeleteStrategy] = useState(draft.deleteStrategy ?? 'IGNORE')
-  const [primaryKey, setPrimaryKey] = useState<string[]>(draft.primaryKey ?? [])
+  // What the user ticked; the source's own key, when it has one, wins and cannot be edited.
+  const [pkEdit, setPkEdit] = useState<string[]>(draft.primaryKey ?? [])
+  const [sourceKey, setSourceKey] = useState<string[]>([])
+  const primaryKey = sourceKey.length > 0 ? sourceKey : pkEdit
   const [scheduleType, setScheduleType] = useState(draft.scheduleType ?? 'FIXED_INTERVAL')
   const [intervalSeconds, setIntervalSeconds] = useState(draft.intervalSeconds ?? 900)
   const [slaSeconds, setSlaSeconds] = useState(draft.slaSeconds ?? 3600)
@@ -325,7 +328,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setColumns({})
     setStreams([])
     setTaken({})
-    setPrimaryKey([])
+    setPkEdit([])
+    setSourceKey([])
     setCursorColumn('')
     const conn = connections.find((c) => c.id === id)
     const connector = connectors.find((c) => c.role === 'source' && c.name === conn?.connector)
@@ -400,7 +404,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setColumns({})
     setStreams([])
     setTaken({})
-    setPrimaryKey([])
+    setPkEdit([])
+    setSourceKey([])
     setCursorColumn('')
     beginSchemaRequest()
     await loadStreams(sourceConnId, n)
@@ -409,7 +414,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setStream(s)
     resetTargetEdits()
     setColumns({})
-    setPrimaryKey([])
+    setPkEdit([])
+    setSourceKey([])
     setCursorColumn('')
     await loadColumns(sourceConnId, s, chosenNamespace || undefined)
   }
@@ -441,8 +447,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const isCurrent = beginSchemaRequest()
     if (!id || !s) return
     try {
-      const { columns } = await api.streamSchema(id, s, ns)
-      if (isCurrent()) setColumns(columns)
+      const { columns, primary_key } = await api.streamSchema(id, s, ns)
+      if (isCurrent()) {
+        setColumns(columns)
+        setSourceKey(primary_key ?? [])
+      }
     } catch (e) {
       if (isCurrent()) setError(String(e))
     }
@@ -500,7 +509,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }, [connectionsLoaded, connectorsLoaded])
 
   const togglePk = (col: string) =>
-    setPrimaryKey((pk) => (pk.includes(col) ? pk.filter((c) => c !== col) : [...pk, col]))
+    setPkEdit((pk) => (pk.includes(col) ? pk.filter((c) => c !== col) : [...pk, col]))
 
   // The first unmet requirement, in the order the step shows its fields, so a disabled button
   // says why (it went dim with no explanation).
@@ -628,6 +637,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           cursorColumn={cursorColumn}
           columns={columns}
           primaryKey={primaryKey}
+          primaryKeyLocked={sourceKey.length > 0}
           readReason={readReason}
           writeReason={writeReason}
           deleteReason={deleteReason}

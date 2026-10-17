@@ -35,6 +35,7 @@ function setup(over: Partial<Parameters<typeof BehaviorStep>[0]> = {}) {
     onDelete: vi.fn(),
     onCursor: vi.fn(),
     onTogglePk: vi.fn(),
+    primaryKeyLocked: false,
     ...over,
   }
   render(<BehaviorStep {...props} />)
@@ -118,5 +119,25 @@ describe('BehaviorStep interaction', () => {
     const p = setup()
     fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
     expect(p.onTogglePk).toHaveBeenCalledWith('id')
+  })
+})
+
+describe('BehaviorStep primary key', () => {
+  it('lets the user pick the key when the source has none', () => {
+    const props = setup({ primaryKey: [] })
+    fireEvent.click(screen.getAllByRole('checkbox')[0])
+    expect(props.onTogglePk).toHaveBeenCalledWith('id')
+    expect(screen.queryByText(/taken from the source/i)).toBeNull()
+  })
+
+  it("shows the source's key as fixed and says where it came from", () => {
+    const props = setup({ primaryKey: ['id'], primaryKeyLocked: true })
+
+    const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[]
+    expect(boxes.map((b) => b.checked)).toEqual([true, false])
+    expect(boxes.every((b) => b.disabled)).toBe(true)
+    expect(screen.getByText(/taken from the source/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('updated_at'))
+    expect(props.onTogglePk).not.toHaveBeenCalled()
   })
 })

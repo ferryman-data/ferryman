@@ -211,6 +211,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             cursorColumn={cursorColumn}
             columns={columns}
             primaryKey={primaryKey}
+        primaryKeyLocked={false}
             readReason={readReason}
             writeReason={writeReason}
             deleteReason={deleteReason}

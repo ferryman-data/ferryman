@@ -89,6 +89,8 @@ export interface StreamSchema {
   stream: string
   columns: Record<string, string>
   not_null: string[]
+  // The source's own PRIMARY KEY, in key order; absent or empty when it has none.
+  primary_key?: string[]
 }
 
 export interface RunPage {

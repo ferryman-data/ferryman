@@ -15,6 +15,8 @@ interface Props {
   cursorColumn: string
   columns: Record<string, string>
   primaryKey: string[]
+  // The key is the source's own, so it is shown and not editable.
+  primaryKeyLocked: boolean
   readReason: (v: string) => string | null
   writeReason: (v: string) => string | null
   deleteReason: (v: string) => string | null
@@ -141,7 +143,16 @@ export default function BehaviorStep(p: Props) {
         <div className="label">
           Primary key — the dedup key <span className="req">Required</span>
         </div>
-        <ColumnTable columns={p.columns} selectable selected={p.primaryKey} onToggle={p.onTogglePk} />
+        {p.primaryKeyLocked && (
+          <p className="muted small">Primary key taken from the source's own key.</p>
+        )}
+        <ColumnTable
+          columns={p.columns}
+          selectable
+          locked={p.primaryKeyLocked}
+          selected={p.primaryKey}
+          onToggle={p.onTogglePk}
+        />
       </div>
     </div>
   )
