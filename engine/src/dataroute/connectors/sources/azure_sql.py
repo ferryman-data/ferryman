@@ -303,7 +303,26 @@ class AzureSqlSource(BaseSource):
             for name, dtype, char_len, precision, scale, _ in rows
         }
         not_null = {name for name, _, _, _, _, nullable in rows if nullable == "NO"}
-        return SourceSchema(stream=stream, columns=columns, not_null=not_null)
+        return SourceSchema(
+            stream=stream, columns=columns, not_null=not_null,
+            primary_key=self._primary_key(schema_name, table),
+        )
+
+    def _primary_key(self, schema_name: str, table: str) -> list[str]:
+        cur = self._conn.cursor()
+        cur.execute(
+            "SELECT c.name FROM sys.indexes i "
+            "JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id "
+            "JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id "
+            "WHERE i.object_id = OBJECT_ID(QUOTENAME(?) + '.' + QUOTENAME(?)) "
+            "AND i.is_primary_key = 1 AND ic.is_included_column = 0 "
+            "ORDER BY ic.key_ordinal",
+            schema_name,
+            table,
+        )
+        key = [name for (name,) in cur.fetchall()]
+        cur.close()
+        return key
 
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
         schema_name, table = self._locate(stream)

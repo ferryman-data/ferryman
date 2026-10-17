@@ -497,6 +497,46 @@ def test_list_streams(mssql_config):
     assert {"aa", "bb"} <= set(streams)
 
 
+def _mssql_primary_key(config, stream):
+    src = AzureSqlSource()
+    src.connect(config)
+    try:
+        return src.discover(stream).primary_key
+    finally:
+        src.close()
+
+
+def test_discover_reports_the_primary_key_in_key_order(mssql_config):
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.pk_pairs",
+        "CREATE TABLE dbo.pk_pairs (a int NOT NULL, b int NOT NULL, c int, "
+        "CONSTRAINT pk_pairs_key PRIMARY KEY (b, a))",
+    )
+    assert _mssql_primary_key(mssql_config, "pk_pairs") == ["b", "a"]
+
+
+def test_a_table_without_a_primary_key_reports_none_even_with_a_unique_index(mssql_config):
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.pk_loose",
+        "CREATE TABLE dbo.pk_loose (id int NOT NULL, name nvarchar(20))",
+        "CREATE UNIQUE INDEX pk_loose_id ON dbo.pk_loose (id)",
+    )
+    assert _mssql_primary_key(mssql_config, "pk_loose") == []
+
+
+def test_a_view_has_no_primary_key(mssql_config):
+    _mssql_exec(
+        mssql_config,
+        "DROP VIEW IF EXISTS dbo.pk_view",
+        "DROP TABLE IF EXISTS dbo.pk_base",
+        "CREATE TABLE dbo.pk_base (id int NOT NULL PRIMARY KEY)",
+    )
+    _mssql_exec(mssql_config, "CREATE VIEW dbo.pk_view AS SELECT id FROM dbo.pk_base")
+    assert _mssql_primary_key(mssql_config, "pk_view") == []
+
+
 def test_the_namespace_is_the_schema():
     assert AzureSqlSource.namespace_key == "schema"
     assert AzureSqlSource.namespace_label == "Schema"

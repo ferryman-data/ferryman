@@ -109,6 +109,10 @@ def test_a_destination_that_cannot_create_a_namespace_says_so():
         ConcreteDestination().create_namespace("x")
 
 
+def test_a_source_schema_has_no_primary_key_unless_the_source_reports_one():
+    assert SourceSchema(stream="t", columns={"id": "integer"}).primary_key == []
+
+
 def test_source_schema_fields():
     schema = SourceSchema(stream="orders", columns={"id": "integer", "total": "numeric"})
     assert schema.stream == "orders"

@@ -219,6 +219,54 @@ def test_list_streams_returns_tables_and_views(pg_config):
     assert streams == ["orders", "users", "v_active"]  # sorted, tables + views
 
 
+def _primary_key(pg_config, stream):
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        return src.discover(stream).primary_key
+    finally:
+        src.close()
+
+
+def test_discover_reports_the_primary_key_in_key_order(pg_config):
+    _exec(pg_config, "CREATE TABLE pairs (a int, b int, c int, PRIMARY KEY (b, a))")
+    assert _primary_key(pg_config, "pairs") == ["b", "a"]
+
+
+def test_discover_reports_a_single_column_key(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)")
+    assert _primary_key(pg_config, "users") == ["id"]
+
+
+def test_a_table_without_a_primary_key_reports_none_even_with_a_unique_index(pg_config):
+    _exec(pg_config, "CREATE TABLE loose (id int, name text); "
+          "CREATE UNIQUE INDEX loose_id ON loose (id)")
+    assert _primary_key(pg_config, "loose") == []
+
+
+def test_included_columns_are_not_part_of_the_key(pg_config):
+    _exec(pg_config, "CREATE TABLE inc (a int, b int, PRIMARY KEY (a) INCLUDE (b))")
+    assert _primary_key(pg_config, "inc") == ["a"]
+
+
+def test_a_view_has_no_primary_key(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY); "
+          "CREATE VIEW v_users AS SELECT id FROM users")
+    assert _primary_key(pg_config, "v_users") == []
+
+
+def test_the_key_is_read_from_the_schema_the_source_is_set_to(pg_config):
+    _exec(pg_config, "CREATE SCHEMA sales; CREATE SCHEMA other; "
+          "CREATE TABLE sales.t (id int PRIMARY KEY, x int); "
+          "CREATE TABLE other.t (x int PRIMARY KEY, id int)")
+    src = PostgresSource()
+    src.connect({**pg_config, "schema": "sales"})
+    try:
+        assert src.discover("t").primary_key == ["id"]
+    finally:
+        src.close()
+
+
 def test_the_namespace_is_the_schema():
     assert PostgresSource.namespace_key == "schema"
     assert PostgresSource.namespace_label == "Schema"

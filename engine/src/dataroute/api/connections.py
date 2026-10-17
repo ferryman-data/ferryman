@@ -385,4 +385,9 @@ def get_stream_schema(session, fernet, tenant_id, conn_id, stream, namespace=Non
                 src.close()
             except Exception:
                 pass
-    return {"stream": schema.stream, "columns": schema.columns, "not_null": sorted(schema.not_null)}
+    return {
+        "stream": schema.stream,
+        "columns": schema.columns,
+        "not_null": sorted(schema.not_null),
+        "primary_key": schema.primary_key,
+    }

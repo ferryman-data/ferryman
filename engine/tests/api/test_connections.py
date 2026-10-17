@@ -490,6 +490,22 @@ def test_a_streams_columns_are_read_from_the_chosen_namespace(client, user, live
     assert "total" in r.json()["not_null"]
 
 
+def test_a_streams_schema_carries_the_sources_own_primary_key(client, user, live_pg):
+    _live_exec(
+        live_pg,
+        "CREATE TABLE keyed (a int, b int, note text, PRIMARY KEY (b, a))",
+        "CREATE TABLE unkeyed (a int, note text)",
+    )
+    _login(client, user)
+    src = _live_conn(client, live_pg)
+
+    keyed = client.get(f"/connections/{src}/streams/keyed/schema").json()
+    unkeyed = client.get(f"/connections/{src}/streams/unkeyed/schema").json()
+
+    assert keyed["primary_key"] == ["b", "a"]
+    assert unkeyed["primary_key"] == []
+
+
 def test_streams_report_which_ones_already_have_a_pipeline(client, user, live_pg):
     _live_exec(
         live_pg, "CREATE SCHEMA sales", "CREATE SCHEMA archive",
