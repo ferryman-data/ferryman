@@ -21,6 +21,7 @@ function pipeline(over: Partial<Pipeline> = {}): Pipeline {
     source_connection_id: 's1',
     destination_connection_id: 'd1',
     stream: 'orders',
+    writes_to: { namespace: 'warehouse', table: 'orders_copy' },
     read_strategy: 'FULL_LOAD',
     write_mode: 'MERGE',
     delete_strategy: 'IGNORE',
@@ -79,8 +80,8 @@ describe('Pipelines page', () => {
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
     expect(document.querySelector('table.grid')?.parentElement).toHaveClass('table-scroll')
     const optional = [...document.querySelectorAll('th.opt-col')].map((t) => t.textContent)
-    expect(optional).toEqual(['Stream', 'Write', 'Schedule'])
-    expect(document.querySelectorAll('td.opt-col')).toHaveLength(3)
+    expect(optional).toEqual(['Stream', 'Writes to', 'Write', 'Schedule'])
+    expect(document.querySelectorAll('td.opt-col')).toHaveLength(4)
   })
 
   it('filters the list by name', async () => {
@@ -242,5 +243,23 @@ describe('Pipelines page follows a run in flight', () => {
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
     await tick(15000)
     expect(list).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Pipelines where it writes', () => {
+  it('shows the schema and table each pipeline writes', async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
+    renderPage()
+
+    expect(await screen.findByText('Writes to')).toBeInTheDocument()
+    expect(screen.getByText('warehouse.orders_copy')).toBeInTheDocument()
+  })
+
+  it('says so when the server gave none', async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline({ writes_to: undefined })])
+    renderPage()
+
+    await screen.findByText('Writes to')
+    expect(screen.queryByText('warehouse.orders_copy')).toBeNull()
   })
 })

@@ -120,6 +120,9 @@ export interface Pipeline {
   status: string
   last_run?: { id: string; status: string; queued_at: string | null; completed_at: string | null } | null
   next_run?: NextRun | null
+  // Where the pipeline writes, as the server works it out (the connection's namespace and the
+  // stream's name unless the pipeline says otherwise).
+  writes_to?: { namespace: string | null; table: string } | null
 }
 
 export interface PipelineCreate {

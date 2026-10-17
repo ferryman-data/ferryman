@@ -237,11 +237,35 @@ def _next_run(p, last_run) -> dict | None:
     return {"at": plan.at.isoformat(), "attempt": plan.attempt, "kind": plan.kind}
 
 
+def _writes_to(session, pipelines) -> dict:
+    # Where each pipeline writes, as the executor works it out (effective_target), so the UI
+    # shows it and never re-derives it. One query for all the destination connections.
+    ids = {p.destination_config_id for p in pipelines}
+    rows = {
+        r.id: r
+        for r in session.scalars(select(DestinationConfig).where(DestinationConfig.id.in_(ids)))
+    }
+    registry = get_registry()
+    out = {}
+    for p in pipelines:
+        row = rows.get(p.destination_config_id)
+        try:
+            dst = registry.get_destination(row.connector)
+            namespace, table = effective_target(dst, row.config, p.target_config, p.stream)
+        except Exception:
+            # A connector that is no longer installed can't say; the table is still the stream's.
+            namespace, table = None, (p.target_config or {}).get("table") or p.stream
+        out[p.id] = {"namespace": namespace, "table": table}
+    return out
+
+
 def _one(session, p) -> dict:
-    return _serialize(p, _latest_runs(session, [p.id]).get(p.id))
+    return _serialize(
+        p, _latest_runs(session, [p.id]).get(p.id), _writes_to(session, [p])[p.id]
+    )
 
 
-def _serialize(p, last_run=None) -> dict:
+def _serialize(p, last_run=None, writes_to=None) -> dict:
     return {
         "id": str(p.id),
         "name": p.name,
@@ -260,6 +284,7 @@ def _serialize(p, last_run=None) -> dict:
         "status": p.status.value,
         "last_run": _run_summary(last_run),
         "next_run": _next_run(p, last_run),
+        "writes_to": writes_to,
     }
 
 
@@ -417,7 +442,8 @@ def create_pipeline(session, tenant_id, payload) -> dict:
 def list_pipelines(session, tenant_id) -> list[dict]:
     rows = session.scalars(select(Pipeline).where(Pipeline.tenant_id == tenant_id)).all()
     latest = _latest_runs(session, [p.id for p in rows])
-    return [_serialize(p, latest.get(p.id)) for p in rows]
+    writes = _writes_to(session, rows)
+    return [_serialize(p, latest.get(p.id), writes[p.id]) for p in rows]
 
 
 def get_pipeline(session, tenant_id, pipeline_id) -> dict:

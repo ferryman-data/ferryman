@@ -308,6 +308,25 @@ describe('PipelineDetail follows a run in flight', () => {
   })
 })
 
+describe('PipelineDetail where it writes', () => {
+  it('shows the schema and table, first in the grid', async () => {
+    stub({ pipeline: { ...pipeline, writes_to: { namespace: 'warehouse', table: 'orders_copy' } } })
+    renderPage()
+
+    expect(await screen.findByText('warehouse.orders_copy')).toBeInTheDocument()
+    const keys = [...document.querySelectorAll('dl.kv dt')].map((d) => d.textContent)
+    expect(keys[0]).toBe('Writes to')
+  })
+
+  it('leaves the row out when the server did not say', async () => {
+    stub({ pipeline: { ...pipeline, writes_to: undefined } })
+    renderPage()
+
+    await screen.findByText('Schedule')
+    expect(screen.queryByText('Writes to')).toBeNull()
+  })
+})
+
 describe('PipelineDetail next run', () => {
   const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
   const inSeconds = (n: number) => new Date(Date.now() + n * 1000).toISOString()

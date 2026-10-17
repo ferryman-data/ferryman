@@ -137,6 +137,11 @@ class NextRunOut(BaseModel):
     kind: str
 
 
+class WritesToOut(BaseModel):
+    namespace: str | None
+    table: str
+
+
 class PipelineOut(BaseModel):
     id: str
     name: str
@@ -155,6 +160,7 @@ class PipelineOut(BaseModel):
     status: str
     last_run: LastRunOut | None = None
     next_run: NextRunOut | None = None
+    writes_to: WritesToOut | None = None
 
 
 class RunPage(BaseModel):

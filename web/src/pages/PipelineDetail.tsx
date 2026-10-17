@@ -12,6 +12,7 @@ import { nextRunText, scheduleText } from '../lib/schedule'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
+import { writesToText } from '../lib/target'
 import { useNow } from '../lib/useNow'
 import { usePolling } from '../lib/usePolling'
 
@@ -189,6 +190,12 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           </Link>
         </div>
         <dl className="kv">
+          {pipeline.writes_to && (
+            <>
+              <dt>Writes to</dt>
+              <dd className="mono">{writesToText(pipeline.writes_to)}</dd>
+            </>
+          )}
           <dt>Read</dt>
           <dd>
             <span className="tag">{pipeline.read_strategy}</span>
