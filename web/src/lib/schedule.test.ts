@@ -5,6 +5,7 @@ import {
   SLA_PRESETS,
   buildScheduleConfig,
   formatSeconds,
+  nextRunText,
   scheduleText,
   suggestName,
   toSeconds,
@@ -87,5 +88,30 @@ describe('formatSeconds', () => {
     expect(formatSeconds(5400)).toBe('1h 30m')
     expect(formatSeconds(86400)).toBe('24h')
     expect(formatSeconds(172800)).toBe('2d')
+  })
+})
+
+describe('nextRunText', () => {
+  const now = new Date('2026-10-17T12:00:00Z')
+  const at = (seconds: number) => new Date(now.getTime() + seconds * 1000).toISOString()
+
+  it('counts down to a scheduled run', () => {
+    expect(nextRunText({ at: at(12 * 60 + 30), attempt: 1, kind: 'scheduled' }, now)).toBe('in 12m')
+    expect(nextRunText({ at: at(3 * 3600 + 5 * 60), attempt: 1, kind: 'scheduled' }, now)).toBe('in 3h 5m')
+    expect(nextRunText({ at: at(2 * 86400 + 3600), attempt: 1, kind: 'scheduled' }, now)).toBe('in 2d')
+  })
+
+  it('does not show a count of zero minutes', () => {
+    expect(nextRunText({ at: at(20), attempt: 1, kind: 'scheduled' }, now)).toBe('in under a minute')
+  })
+
+  it('says due now once the time has passed, since the scheduler queues it on its next tick', () => {
+    expect(nextRunText({ at: at(-300), attempt: 1, kind: 'scheduled' }, now)).toBe('due now')
+    expect(nextRunText({ at: at(0), attempt: 1, kind: 'scheduled' }, now)).toBe('due now')
+  })
+
+  it('names a retry and its attempt', () => {
+    expect(nextRunText({ at: at(120), attempt: 3, kind: 'retry' }, now)).toBe('Retry, attempt 3, in 2m')
+    expect(nextRunText({ at: at(-5), attempt: 2, kind: 'retry' }, now)).toBe('Retry, attempt 2, due now')
   })
 })

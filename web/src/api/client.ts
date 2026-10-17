@@ -84,6 +84,12 @@ export interface RunPage {
   total: number
 }
 
+export interface NextRun {
+  at: string
+  attempt: number
+  kind: 'scheduled' | 'retry'
+}
+
 export interface Pipeline {
   id: string
   name: string
@@ -100,6 +106,7 @@ export interface Pipeline {
   schedule_config: Record<string, unknown> | null
   status: string
   last_run?: { id: string; status: string; queued_at: string | null; completed_at: string | null } | null
+  next_run?: NextRun | null
 }
 
 export interface PipelineCreate {

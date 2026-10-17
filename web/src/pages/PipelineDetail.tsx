@@ -7,15 +7,17 @@ import PipelineActions from '../components/PipelineActions'
 import Pagination from '../components/Pagination'
 import RunFilters from '../components/RunFilters'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
-import { isActive, pipelineStatusClass, relativeTime, statusClass, statusLabel } from '../lib/runs'
-import { scheduleText } from '../lib/schedule'
+import { isActive, pipelineStatusClass, relativeTime, shortWhen, statusClass, statusLabel } from '../lib/runs'
+import { nextRunText, scheduleText } from '../lib/schedule'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
+import { useNow } from '../lib/useNow'
 import { usePolling } from '../lib/usePolling'
 
 const HEALTH_WINDOW = 20
 const FAILURES = new Set(['FAILED', 'CONFIG_ERROR'])
+const CLOCK_MS = 15000
 
 // Keyed on the id: the router reuses this component when only the id changes, which left the
 // previous pipeline's data, page and filter on screen and let its late responses overwrite.
@@ -107,11 +109,18 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
     loadRuns()
   }
 
-  // Follow a queued or running run without a reload; stops once none is in flight.
+  const now = useNow(CLOCK_MS)
+  const nextRun = pipeline?.next_run ?? null
+  const due = nextRun != null && new Date(nextRun.at).getTime() <= now.getTime()
+
+  // Follow a queued or running run without a reload; stops once none is in flight. A run that
+  // is due is looked for too: the scheduler queues it on its next tick, and the page would
+  // otherwise keep saying "due now" until a reload.
   usePolling(
     refresh,
     [...(runs ?? []), ...(recent ?? [])].some((r) => isActive(r.status)) ||
-      (pipeline?.last_run != null && isActive(pipeline.last_run.status)),
+      (pipeline?.last_run != null && isActive(pipeline.last_run.status)) ||
+      due,
   )
 
   const names = useMemo(
@@ -210,6 +219,12 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           )}
           <dt>Schedule</dt>
           <dd>{scheduleText(pipeline.schedule_type, pipeline.schedule_config)}</dd>
+          {nextRun && (
+            <>
+              <dt>Next run</dt>
+              <dd title={shortWhen(nextRun.at)}>{nextRunText(nextRun, now)}</dd>
+            </>
+          )}
           {pipeline.description && (
             <>
               <dt>Description</dt>

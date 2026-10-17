@@ -1,3 +1,5 @@
+import type { NextRun } from '../api/client'
+
 export const INTERVAL_PRESETS = [
   { label: '15m', seconds: 900 },
   { label: '30m', seconds: 1800 },
@@ -63,4 +65,18 @@ export function scheduleText(scheduleType: string, config: Record<string, unknow
   if (scheduleType === 'SLA_DRIVEN') return `SLA ${formatSeconds(n('sla_seconds', 3600))}`
   if (scheduleType === 'MANUAL') return 'Manual'
   return scheduleType
+}
+
+export function nextRunText(next: NextRun, now: Date): string {
+  const seconds = Math.round((new Date(next.at).getTime() - now.getTime()) / 1000)
+  const prefix = next.kind === 'retry' ? `Retry, attempt ${next.attempt}, ` : ''
+  if (seconds <= 0) return `${prefix}due now`
+  let when: string
+  if (seconds < 60) when = 'in under a minute'
+  else if (seconds < 3600) when = `in ${Math.floor(seconds / 60)}m`
+  else if (seconds < 86400) {
+    const minutes = Math.floor((seconds % 3600) / 60)
+    when = `in ${Math.floor(seconds / 3600)}h${minutes ? ` ${minutes}m` : ''}`
+  } else when = `in ${Math.floor(seconds / 86400)}d`
+  return `${prefix}${when}`
 }
