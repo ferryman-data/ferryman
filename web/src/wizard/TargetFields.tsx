@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { TargetSchema } from '../api/client'
 import Select from '../components/Select'
+import { byteLength } from '../lib/bytes'
 
 interface Props {
   // What the destination says a pipeline may set, in the order it should be shown.
@@ -11,6 +12,8 @@ interface Props {
   namespaceLocked: boolean
   namespaces: string[] | null
   creatable: boolean
+  // The longest a name may be, in UTF-8 bytes; null when the destination gives none.
+  maxBytes: number | null
   table: string
   // The pipeline already writing this place, if any.
   takenBy: string | null
@@ -32,6 +35,10 @@ export default function TargetFields(p: Props) {
   const props = p.schema?.properties ?? {}
   // Hides itself once the namespace it was creating is the one chosen.
   const showCreate = adding && p.namespace !== newName.trim()
+  const over = (text: string) => p.maxBytes !== null && byteLength(text) > p.maxBytes
+  const tooLong = (what: string, text: string) =>
+    `${what} name is ${byteLength(text)} bytes; this destination allows ${p.maxBytes}.`
+  const namespaceTooLong = over(p.namespace)
 
   const namespaceField = (title: string) => {
     const existing = [...new Set([...(p.namespaces ?? []), p.namespace].filter(Boolean))]
@@ -67,14 +74,24 @@ export default function TargetFields(p: Props) {
             </label>
             <button
               type="button"
-              disabled={p.creating || !newName.trim()}
+              disabled={p.creating || !newName.trim() || over(newName)}
               onClick={() => p.onCreateNamespace(newName.trim())}
             >
               Create {noun}
             </button>
           </div>
         )}
-        {p.missing && !showCreate && (
+        {showCreate && over(newName) && (
+          <p className="error small" role="status">
+            {tooLong(p.namespaceLabel, newName)}
+          </p>
+        )}
+        {!showCreate && namespaceTooLong && (
+          <p className="error small" role="status">
+            {tooLong(p.namespaceLabel, p.namespace)}
+          </p>
+        )}
+        {p.missing && !showCreate && !namespaceTooLong && (
           <p className="error small" role="status">
             {p.namespaceLabel} '{p.namespace}' doesn't exist on the destination.{' '}
             {p.creatable && (
@@ -96,14 +113,21 @@ export default function TargetFields(p: Props) {
         if (key === 'namespace') return p.namespaceLabel ? <div key={key}>{namespaceField(title)}</div> : null
         if (key === 'table') {
           return (
-            <label key={key}>
-              {title}
-              <input
-                value={p.table}
-                placeholder={String(prop.examples?.[0] ?? '')}
-                onChange={(e) => p.onTable(e.target.value)}
-              />
-            </label>
+            <div key={key}>
+              <label>
+                {title}
+                <input
+                  value={p.table}
+                  placeholder={String(prop.examples?.[0] ?? '')}
+                  onChange={(e) => p.onTable(e.target.value)}
+                />
+              </label>
+              {over(p.table) && (
+                <p className="error small" role="status">
+                  {tooLong(title, p.table)}
+                </p>
+              )}
+            </div>
           )
         }
         return null
