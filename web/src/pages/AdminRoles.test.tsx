@@ -85,6 +85,15 @@ describe('Roles page', () => {
     expect(screen.queryByRole('button', { name: 'Delete Member' })).toBeNull()
   })
 
+  it('shows each permission by its description and checkbox, never its internal key', async () => {
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    renderPage()
+    await open('Operators')
+    expect(screen.getByText('See pipelines')).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/[a-z]+:(view|create|update|delete|operate)/)
+  })
+
   it('ticks what a permission needs, and unticks what needs it', async () => {
     signInAs(ALL, { role: 'ADMIN' })
     stub()

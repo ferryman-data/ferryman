@@ -1724,40 +1724,77 @@ table.grid td.last-run {
   font-weight: var(--fw-medium);
   color: var(--text-2);
 }
-.form fieldset.perm-group {
-  border: 0;
+.roles-editor {
+  max-width: 960px;
+  margin-top: var(--space-6);
+  padding: var(--space-8);
+  gap: var(--space-6);
+}
+.roles-editor h2 {
   margin: 0;
-  padding: 0;
+}
+.role-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--space-4);
+}
+.perm-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--space-4);
+}
+.form fieldset.perm-group {
+  margin: 0;
+  min-width: 0;
+  padding: var(--space-4) var(--space-5);
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
 }
 .form fieldset.perm-group legend {
-  padding: 0;
-  margin-bottom: var(--space-2);
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
+  padding: 0 var(--space-2);
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
   font-weight: var(--fw-semibold);
   color: var(--text);
 }
 .form label.perm {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   font-weight: var(--fw-regular);
   color: var(--text);
   cursor: pointer;
 }
-.form label.perm code {
-  margin-left: auto;
+.form label.perm input {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  margin: 0;
+}
+.form label.perm input:disabled {
+  cursor: not-allowed;
 }
 .form label.perm input:disabled + span {
   color: var(--muted);
 }
-.roles-editor {
-  margin-top: var(--space-4);
+.roles-editor .actions {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 640px) {
+  .roles-editor {
+    padding: var(--space-4);
+  }
+  .role-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .radio-row {
   display: flex;
