@@ -24,7 +24,7 @@ def test_members_are_forbidden_from_every_admin_route(client, member, user):
     assert client.post(
         "/users", json={"email": "x@y.com", "password": "password-1", "role": "MEMBER"}
     ).status_code == 403
-    assert client.patch(f"/users/{user.id}", json={"role": "MEMBER"}).status_code == 403
+    assert client.patch(f"/users/{user.id}", json={"password": "new-password"}).status_code == 403
     assert client.delete(f"/users/{user.id}").status_code == 403
 
 
@@ -70,11 +70,13 @@ def test_create_duplicate_email_conflicts(client, user):
     ).status_code == 409
 
 
-def test_patch_changes_role_and_password(client, user, member):
+def test_an_admin_resets_a_password_and_sets_a_role(client, user, member):
     _login(client, user)
-    res = client.patch(f"/users/{member.id}", json={"role": "ADMIN", "password": "new-password"})
+    res = client.patch(f"/users/{member.id}", json={"password": "new-password"})
     assert res.status_code == 200
-    assert res.json()["role"] == "ADMIN"
+    res = client.put(f"/users/{member.id}/role", json={"role": "ADMIN"})
+    assert res.status_code == 200
+    assert res.json()["role"] == "ADMIN" and res.json()["role_name"] == "Admin"
 
     client.post("/auth/logout")
     assert client.post(
@@ -82,9 +84,17 @@ def test_patch_changes_role_and_password(client, user, member):
     ).status_code == 200
 
 
+def test_an_unknown_role_is_refused(client, user, member):
+    _login(client, user)
+    assert client.put(f"/users/{member.id}/role", json={"role": "SUPERUSER"}).status_code == 400
+    assert client.post(
+        "/users", json={"email": "x@b.com", "password": "password-1", "role": "SUPERUSER"}
+    ).status_code == 400
+
+
 def test_cannot_change_your_own_role(client, user, member):
     _login(client, user)
-    res = client.patch(f"/users/{user.id}", json={"role": "MEMBER"})
+    res = client.put(f"/users/{user.id}/role", json={"role": "MEMBER"})
     assert res.status_code == 409
     assert "own role" in res.json()["detail"].lower()
 
@@ -97,18 +107,18 @@ def test_cannot_delete_yourself(client, user, member):
 
 
 def test_at_least_one_admin_always_remains(client, user, member):
-    # The self-guards make a dedicated "last admin" check unnecessary: require_admin means
-    # the actor is always an ADMIN, and they cannot demote or delete themselves, so any
-    # operation on another user leaves the actor as an admin.
+    # The self-guards and the not-more-powerful rule make a dedicated "last admin" check
+    # unnecessary: whoever acts holds everything the target holds and cannot demote or delete
+    # themselves, so any operation on another user leaves someone with that power.
     _login(client, user)
 
     # Promote, then demote another user: the actor stays an admin throughout.
-    assert client.patch(f"/users/{member.id}", json={"role": "ADMIN"}).status_code == 200
-    assert client.patch(f"/users/{member.id}", json={"role": "MEMBER"}).status_code == 200
+    assert client.put(f"/users/{member.id}/role", json={"role": "ADMIN"}).status_code == 200
+    assert client.put(f"/users/{member.id}/role", json={"role": "MEMBER"}).status_code == 200
     assert client.delete(f"/users/{member.id}").status_code == 204
 
     # The actor is now the sole admin and cannot remove itself by either route.
-    assert client.patch(f"/users/{user.id}", json={"role": "MEMBER"}).status_code == 409
+    assert client.put(f"/users/{user.id}/role", json={"role": "MEMBER"}).status_code == 409
     assert client.delete(f"/users/{user.id}").status_code == 409
 
     # So an admin still exists.
@@ -129,7 +139,8 @@ def test_patch_and_delete_are_tenant_scoped(client, user, api_engine):
         outsider_id = outsider.id
 
     _login(client, user)
-    assert client.patch(f"/users/{outsider_id}", json={"role": "ADMIN"}).status_code == 404
+    assert client.patch(f"/users/{outsider_id}", json={"password": "new-password"}).status_code == 404
+    assert client.put(f"/users/{outsider_id}/role", json={"role": "ADMIN"}).status_code == 404
     assert client.delete(f"/users/{outsider_id}").status_code == 404
 
 

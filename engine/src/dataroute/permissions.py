@@ -20,7 +20,16 @@ CONNECTIONS_TEST = "connections:test"
 CONNECTIONS_USE = "connections:use"
 RUNS_VIEW = "runs:view"
 USERS_VIEW = "users:view"
-USERS_MANAGE = "users:manage"
+USERS_CREATE = "users:create"
+# Reset a user's password. Giving someone a role is its own permission below.
+USERS_UPDATE = "users:update"
+# Hand out a role, at sign-up or later. Holding it never lets you grant more than you hold.
+USERS_SET_ROLE = "users:set_role"
+USERS_DELETE = "users:delete"
+ROLES_VIEW = "roles:view"
+ROLES_CREATE = "roles:create"
+ROLES_UPDATE = "roles:update"
+ROLES_DELETE = "roles:delete"
 AUDIT_VIEW = "audit:view"
 
 ALL_PERMISSIONS = frozenset({
@@ -28,7 +37,8 @@ ALL_PERMISSIONS = frozenset({
     CONNECTIONS_VIEW, CONNECTIONS_CREATE, CONNECTIONS_UPDATE, CONNECTIONS_DELETE,
     CONNECTIONS_TEST, CONNECTIONS_USE,
     RUNS_VIEW,
-    USERS_VIEW, USERS_MANAGE,
+    USERS_VIEW, USERS_CREATE, USERS_UPDATE, USERS_SET_ROLE, USERS_DELETE,
+    ROLES_VIEW, ROLES_CREATE, ROLES_UPDATE, ROLES_DELETE,
     AUDIT_VIEW,
 })
 
@@ -45,7 +55,38 @@ IMPLIES: dict[str, frozenset[str]] = {
     CONNECTIONS_DELETE: frozenset({CONNECTIONS_VIEW}),
     CONNECTIONS_TEST: frozenset({CONNECTIONS_VIEW}),
     CONNECTIONS_USE: frozenset({CONNECTIONS_VIEW}),
-    USERS_MANAGE: frozenset({USERS_VIEW}),
+    USERS_CREATE: frozenset({USERS_VIEW, ROLES_VIEW}),
+    USERS_UPDATE: frozenset({USERS_VIEW}),
+    USERS_SET_ROLE: frozenset({USERS_VIEW, ROLES_VIEW}),
+    USERS_DELETE: frozenset({USERS_VIEW}),
+    ROLES_CREATE: frozenset({ROLES_VIEW}),
+    ROLES_UPDATE: frozenset({ROLES_VIEW}),
+    ROLES_DELETE: frozenset({ROLES_VIEW}),
+}
+
+DESCRIPTIONS: dict[str, str] = {
+    PIPELINES_VIEW: "See pipelines and their configuration",
+    PIPELINES_CREATE: "Create pipelines",
+    PIPELINES_UPDATE: "Edit a pipeline's name, behaviour and schedule",
+    PIPELINES_OPERATE: "Run, pause, resume, disable and enable pipelines, and cancel runs",
+    PIPELINES_DELETE: "Delete pipelines, optionally with their destination table",
+    CONNECTIONS_VIEW: "See connections",
+    CONNECTIONS_CREATE: "Create connections",
+    CONNECTIONS_UPDATE: "Edit connections and their credentials",
+    CONNECTIONS_DELETE: "Delete connections",
+    CONNECTIONS_TEST: "Test a connection",
+    CONNECTIONS_USE: "Browse tables and schemas through a connection's credentials, and create schemas",
+    RUNS_VIEW: "See run history",
+    USERS_VIEW: "See users",
+    USERS_CREATE: "Create users",
+    USERS_UPDATE: "Reset a user's password",
+    USERS_SET_ROLE: "Change which role a user has",
+    USERS_DELETE: "Delete users",
+    ROLES_VIEW: "See roles and what they allow",
+    ROLES_CREATE: "Create roles",
+    ROLES_UPDATE: "Change what a role allows",
+    ROLES_DELETE: "Delete roles",
+    AUDIT_VIEW: "Read the audit log",
 }
 
 ROLE_PERMISSIONS: dict[UserRole, frozenset[str]] = {
@@ -67,3 +108,12 @@ def missing_implied(held) -> dict[str, set[str]]:
     held = set(held)
     gaps = {p: set(IMPLIES.get(p, ())) - held for p in held}
     return {p: needed for p, needed in gaps.items() if needed}
+
+
+def check_permission_set(permissions) -> list[str]:
+    # What a custom role may hold: only known permissions, and every one with what it needs.
+    held = set(permissions)
+    problems = [f"Unknown permission: {p}" for p in sorted(held - ALL_PERMISSIONS)]
+    for permission, needed in sorted(missing_implied(held - (held - ALL_PERMISSIONS)).items()):
+        problems.append(f"{permission} requires {', '.join(sorted(needed))}")
+    return problems

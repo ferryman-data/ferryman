@@ -9,9 +9,11 @@ from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.secret import Secret
 from dataroute.db.models.audit import AuditEvent
+from dataroute.db.models.role import Role
 from dataroute.db.models.user import User
 
 __all__ = [
+    "Role",
     "AuditEvent",
     "Tenant",
     "SourceConfig",

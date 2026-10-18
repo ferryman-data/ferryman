@@ -37,9 +37,15 @@ EXPECTED = {
     ("POST", "/pipelines/{pipeline_id}/runs"): {"pipelines:operate"},
     ("POST", "/runs/{run_id}/cancel"): {"pipelines:operate"},
     ("GET", "/users"): {"users:view"},
-    ("POST", "/users"): {"users:manage"},
-    ("PATCH", "/users/{user_id}"): {"users:manage"},
-    ("DELETE", "/users/{user_id}"): {"users:manage"},
+    ("POST", "/users"): {"users:create"},
+    ("PATCH", "/users/{user_id}"): {"users:update"},
+    ("PUT", "/users/{user_id}/role"): {"users:set_role"},
+    ("DELETE", "/users/{user_id}"): {"users:delete"},
+    ("GET", "/roles"): {"roles:view"},
+    ("GET", "/roles/permissions"): {"roles:view"},
+    ("POST", "/roles"): {"roles:create"},
+    ("PATCH", "/roles/{role_id}"): {"roles:update"},
+    ("DELETE", "/roles/{role_id}"): {"roles:delete"},
     ("GET", "/audit"): {"audit:view"},
 }
 # Needs a login, nothing more: the shell and the catalog every signed-in user works with.
@@ -115,9 +121,10 @@ def _call(client, method, path):
         .replace("{pipeline_id}", str(uuid.uuid4()))
         .replace("{run_id}", str(uuid.uuid4()))
         .replace("{user_id}", str(uuid.uuid4()))
+        .replace("{role_id}", str(uuid.uuid4()))
         .replace("{stream}", "orders")
     )
-    return client.request(method, url, json={} if method in {"POST", "PATCH"} else None)
+    return client.request(method, url, json={} if method in {"POST", "PATCH", "PUT"} else None)
 
 
 def _login(client, who):

@@ -120,13 +120,13 @@ def test_user_management_is_recorded(client, user):
     created = client.post(
         "/users", json={"email": "new@b.com", "password": "s3cret-pass", "role": "MEMBER"}
     ).json()
-    client.patch(f"/users/{created['id']}", json={"role": "ADMIN"})
+    client.put(f"/users/{created['id']}/role", json={"role": "ADMIN"})
     client.delete(f"/users/{created['id']}")
 
     events = {e["action"]: e for e in _events(client) if e["action"].startswith("user.")}
 
     assert events["user.create"]["target_name"] == "new@b.com"
-    assert events["user.update"]["detail"]["fields"] == ["role"]
+    assert events["user.set_role"]["detail"] == {"role": "Admin"}
     assert events["user.delete"]["target_name"] == "new@b.com"
     assert "s3cret" not in str(_events(client))
 

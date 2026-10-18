@@ -24,16 +24,21 @@ class UserCreate(BaseModel):
     role: str = "MEMBER"
 
 
-class UserUpdate(BaseModel):
-    role: str | None = None
-    password: NewPassword | None = None
+class PasswordReset(BaseModel):
+    password: NewPassword
+
+
+class RoleChange(BaseModel):
+    role: str
 
 
 class UserOut(BaseModel):
     id: uuid.UUID
     email: str
     tenant_id: uuid.UUID
+    # ADMIN, MEMBER or a custom role's id; role_name is what to show.
     role: str
+    role_name: str
 
     model_config = {"from_attributes": True}
 
@@ -291,3 +296,30 @@ class AuditEventOut(BaseModel):
 class AuditPage(BaseModel):
     items: list[AuditEventOut]
     total: int
+
+
+class RoleCreate(BaseModel):
+    name: str
+    description: str | None = None
+    permissions: list[str]
+
+
+class RoleUpdate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    permissions: list[str] | None = None
+
+
+class RoleOut(BaseModel):
+    id: str
+    name: str
+    description: str | None
+    builtin: bool
+    permissions: list[str]
+    user_count: int
+
+
+class PermissionOut(BaseModel):
+    permission: str
+    description: str
+    implies: list[str]

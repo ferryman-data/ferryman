@@ -15,6 +15,7 @@ import dataroute.db.models.pipeline_run  # noqa: F401
 import dataroute.db.models.run_claim  # noqa: F401
 import dataroute.db.models.secret  # noqa: F401
 import dataroute.db.models.audit  # noqa: F401
+import dataroute.db.models.role  # noqa: F401
 import dataroute.db.models.user  # noqa: F401
 
 config = context.config
