@@ -163,7 +163,7 @@ cd web && npm test                       # vitest
 cd web && npm run lint && npm run build
 ```
 
-Without Docker the connector tests skip locally. CI sets `DATAROUTE_REQUIRE_DOCKER` and `DATAROUTE_REQUIRE_MSSQL` so that a skip there is a failure. The Azure SQL integration tests also need the ODBC driver; CI runs them inside the worker image (the command is in `CLAUDE.md`).
+Without testcontainers installed the connector tests skip locally. With Docker installed but not running they **fail** (a run that quietly skipped 30 tests and passed is worse than one that says so); set `DATAROUTE_ALLOW_SKIP_DOCKER=1` to skip them on purpose. CI sets `DATAROUTE_REQUIRE_DOCKER` and `DATAROUTE_REQUIRE_MSSQL` so that a skip there is a failure. The Azure SQL integration tests also need the ODBC driver; CI runs them inside the worker image (the command is in `CLAUDE.md`).
 
 Changes land through pull requests. Enable the guard that blocks direct pushes to `master` once per clone:
 

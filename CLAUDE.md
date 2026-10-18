@@ -71,7 +71,7 @@
 - **Testing:** pytest + pytest-mock + pytest-cov; `testcontainers` for connector/migration tests (real Postgres)
 - **Database:** PostgreSQL in production.
   Control-plane logic is tested on SQLite in-memory (via `Base.metadata.create_all`, NOT Alembic).
-  Connector and migration tests run against **real Postgres via testcontainers** (Docker required) — they `pytest.skip` if Docker is unavailable, so a full green run requires Docker.
+  Connector and migration tests run against **real Postgres via testcontainers** (Docker required): they skip when testcontainers is not installed, and **fail loudly when Docker is installed but not answering** (a run once reported 30 tests skipped and exit 0 because the daemon was down), unless `DATAROUTE_ALLOW_SKIP_DOCKER=1` says skipping is intended; a full green run requires Docker.
 - **Containerization:** Docker with uv (`ghcr.io/astral-sh/uv:0.11.29`, pinned), `Dockerfile.worker`, `Dockerfile.scheduler`, `Dockerfile.api`.
   Images run as an unprivileged user (uid 10001) and exec the synced venv's entry points directly (`ENV PATH=/app/.venv/bin:$PATH`, `CMD ["dataroute-worker"]`): `uv run` re-resolved the environment at every start and needs a writable `/app`, and without it Python is PID 1 and receives SIGTERM itself.
   The API image has a `/health` HEALTHCHECK.
@@ -488,7 +488,9 @@ API images) and `web` (lint, test, build, and `check-image.sh` for the productio
 driver is missing, which would let a broken CI setup pass green, so CI sets
 `DATAROUTE_REQUIRE_DOCKER` / `DATAROUTE_REQUIRE_MSSQL` and `tests/conftest.py:unavailable` turns
 those skips into failures. Use `unavailable(kind, reason)`, not `pytest.skip`, in any new
-integration fixture. Actions are pinned (`setup-uv` publishes no floating major tag; uv is
+integration fixture, and pass `broken=True` when the dependency is installed but did not answer (a container that
+would not start): that fails unless `DATAROUTE_ALLOW_SKIP_<kind>` is set, while something merely not installed (the
+ODBC driver on a Mac) still skips. Actions are pinned (`setup-uv` publishes no floating major tag; uv is
 pinned to the same version as the Dockerfiles). Nothing enforces a green run before merging:
 the ruleset that would require it can't be applied on the current plan (see Branching).
 

@@ -82,7 +82,7 @@ def _api_pg_container():
         container = PostgresContainer("postgres:16-alpine")
         container.start()
     except Exception as exc:
-        unavailable("DOCKER", f"Postgres container unavailable (is Docker running?): {exc}")
+        unavailable("DOCKER", f"Postgres container unavailable (is Docker running?): {exc}", broken=True)
     try:
         yield container
     finally:
