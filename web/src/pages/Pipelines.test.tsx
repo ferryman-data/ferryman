@@ -251,15 +251,18 @@ describe('Pipelines where it writes', () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
     renderPage()
 
-    expect(await screen.findByText('Writes to')).toBeInTheDocument()
-    expect(screen.getByText('warehouse.orders_copy')).toBeInTheDocument()
+    // The header is there from the first render; the row only once the list has loaded.
+    expect(await screen.findByText('warehouse.orders_copy')).toBeInTheDocument()
+    expect(screen.getByText('Writes to')).toBeInTheDocument()
   })
 
   it('says so when the server gave none', async () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline({ writes_to: undefined })])
     renderPage()
 
-    await screen.findByText('Writes to')
+    // Wait for the row: before the list loads there is nothing to find, which proves nothing.
+    const row = (await screen.findByText('Demo')).closest('tr') as HTMLElement
+    expect(row).toHaveTextContent('—')
     expect(screen.queryByText('warehouse.orders_copy')).toBeNull()
   })
 })

@@ -15,6 +15,15 @@ def test_settings_worker_id_defaults_to_hostname(monkeypatch):
     assert s.worker_id == socket.gethostname()
 
 
+def test_the_default_worker_id_is_read_when_settings_are_created_not_when_the_module_loads(monkeypatch):
+    # A class-body default ran once at import, so a host renamed after the process started (a
+    # laptop given a "-2" name on a network clash) kept its old name as the worker id.
+    monkeypatch.delenv("DATAROUTE_WORKER_ID", raising=False)
+    monkeypatch.setattr(socket, "gethostname", lambda: "renamed-host")
+
+    assert Settings().worker_id == "renamed-host"
+
+
 def test_settings_worker_id_from_env(monkeypatch):
     monkeypatch.setenv("DATAROUTE_WORKER_ID", "batch-worker-0")
     s = Settings()
