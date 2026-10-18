@@ -31,9 +31,16 @@ const NAV = [
   },
   {
     to: '/admin/users',
-    label: 'Admin',
+    label: 'Users',
     end: false,
     needs: 'users:view',
+    d: 'M9 8a3 3 0 1 0 6 0 3 3 0 1 0-6 0M5 19c0-3 3-5 7-5s7 2 7 5',
+  },
+  {
+    to: '/admin/roles',
+    label: 'Roles',
+    end: false,
+    needs: 'roles:view',
     d: 'M12 3.5 20 7v5.5c0 4.2-3.2 7.4-8 8.5-4.8-1.1-8-4.3-8-8.5V7z',
   },
   {

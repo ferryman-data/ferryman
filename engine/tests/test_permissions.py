@@ -19,7 +19,8 @@ CATALOG = {
     "connections:view", "connections:create", "connections:update", "connections:delete",
     "connections:test", "connections:use",
     "runs:view",
-    "users:view", "users:manage",
+    "users:view", "users:create", "users:update", "users:set_role", "users:delete",
+    "roles:view", "roles:create", "roles:update", "roles:delete",
     "audit:view",
 }
 
@@ -46,7 +47,9 @@ def test_a_member_cannot_delete_manage_users_or_read_the_audit_log():
     held = permissions_for(UserRole.MEMBER)
     assert not held & {
         "pipelines:delete", "connections:create", "connections:update", "connections:delete",
-        "connections:test", "users:view", "users:manage", "audit:view",
+        "connections:test", "audit:view",
+        "users:view", "users:create", "users:update", "users:set_role", "users:delete",
+        "roles:view", "roles:create", "roles:update", "roles:delete",
     }
 
 
@@ -106,3 +109,32 @@ def test_the_web_contract_matches_the_roles():
         f"{_CONTRACT.name} is out of date with permissions.py; regenerate it (see the comment "
         "above) and make sure the web tests still pass"
     )
+
+
+def test_every_permission_has_a_description_for_the_role_editor():
+    from dataroute.permissions import DESCRIPTIONS
+
+    assert set(DESCRIPTIONS) == set(ALL_PERMISSIONS)
+    assert all(text.strip() for text in DESCRIPTIONS.values())
+
+
+def test_the_user_and_role_permissions_are_split_like_the_pipeline_ones():
+    assert IMPLIES["users:create"] >= {"users:view", "roles:view"}
+    assert IMPLIES["users:set_role"] >= {"users:view", "roles:view"}
+    assert IMPLIES["users:update"] == {"users:view"}
+    assert IMPLIES["users:delete"] == {"users:view"}
+    for action in ("create", "update", "delete"):
+        assert IMPLIES[f"roles:{action}"] == {"roles:view"}
+
+
+def test_the_old_lumped_permission_is_gone():
+    assert "users:manage" not in ALL_PERMISSIONS
+
+
+def test_a_custom_role_is_checked_for_what_it_needs():
+    from dataroute.permissions import check_permission_set
+
+    assert check_permission_set({"pipelines:view", "runs:view"}) == []
+    problems = check_permission_set({"pipelines:delete", "bogus:thing"})
+    assert any("bogus:thing" in p for p in problems)
+    assert any("pipelines:delete" in p and "pipelines:view" in p for p in problems)

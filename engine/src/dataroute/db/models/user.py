@@ -17,11 +17,12 @@ class User(Base):
     )
     email: Mapped[str] = mapped_column(sa.String(320), nullable=False, unique=True)
     password_hash: Mapped[str] = mapped_column(sa.String(255), nullable=False)
-    # VARCHAR, not a native enum: adding a role later needs no migration.
-    role: Mapped[UserRole] = mapped_column(
-        sa.Enum(UserRole, native_enum=False, length=50),
+    # ADMIN or MEMBER (built in, dataroute/permissions.py), or the id of a row of roles. A plain
+    # string: a custom role is not a member of any enum.
+    role: Mapped[str] = mapped_column(
+        sa.String(50),
         nullable=False,
-        default=UserRole.MEMBER,
+        default=UserRole.MEMBER.value,
         server_default=UserRole.MEMBER.value,
     )
     # Copied into the session cookie at login and compared on every request. Bumping it

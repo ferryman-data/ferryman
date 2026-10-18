@@ -8,6 +8,23 @@ export interface User {
   // What the user may do (engine/src/dataroute/permissions.py). Hides what they can't use; the
   // API refuses it regardless.
   permissions: string[]
+  // The role's display name: ADMIN and MEMBER, or a custom role's name.
+  role_name?: string
+}
+
+export interface Role {
+  id: string
+  name: string
+  description: string | null
+  builtin: boolean
+  permissions: string[]
+  user_count: number
+}
+
+export interface PermissionInfo {
+  permission: string
+  description: string
+  implies: string[]
 }
 
 export interface AuditEvent {
@@ -281,9 +298,20 @@ export const api = {
   listUsers: () => request<User[]>('GET', '/users'),
   createUser: (body: { email: string; password: string; role: string }) =>
     request<User>('POST', '/users', body),
-  updateUser: (id: string, body: { role?: string; password?: string }) =>
+  updateUser: (id: string, body: { password: string }) =>
     request<User>('PATCH', `/users/${id}`, body),
+  setUserRole: (id: string, role: string) => request<User>('PUT', `/users/${id}/role`, { role }),
   deleteUser: (id: string) => request<void>('DELETE', `/users/${id}`),
+
+  listRoles: () => request<Role[]>('GET', '/roles'),
+  rolePermissions: () => request<PermissionInfo[]>('GET', '/roles/permissions'),
+  createRole: (body: { name: string; description: string | null; permissions: string[] }) =>
+    request<Role>('POST', '/roles', body),
+  updateRole: (
+    id: string,
+    body: { name?: string; description?: string | null; permissions?: string[] },
+  ) => request<Role>('PATCH', `/roles/${id}`, body),
+  deleteRole: (id: string) => request<void>('DELETE', `/roles/${id}`),
 
   catalogConnectors: () => request<ConnectorCatalogEntry[]>('GET', '/catalog/connectors'),
 

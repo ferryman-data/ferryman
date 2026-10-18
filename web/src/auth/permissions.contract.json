@@ -12,8 +12,15 @@
     "pipelines:operate",
     "pipelines:update",
     "pipelines:view",
+    "roles:create",
+    "roles:delete",
+    "roles:update",
+    "roles:view",
     "runs:view",
-    "users:manage",
+    "users:create",
+    "users:delete",
+    "users:set_role",
+    "users:update",
     "users:view"
   ],
   "roles": {
@@ -30,8 +37,15 @@
       "pipelines:operate",
       "pipelines:update",
       "pipelines:view",
+      "roles:create",
+      "roles:delete",
+      "roles:update",
+      "roles:view",
       "runs:view",
-      "users:manage",
+      "users:create",
+      "users:delete",
+      "users:set_role",
+      "users:update",
       "users:view"
     ],
     "MEMBER": [

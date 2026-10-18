@@ -1,0 +1,61 @@
+import type { PermissionInfo, Role } from '../api/client'
+
+const GROUPS = [
+  { resource: 'pipelines', label: 'Pipelines' },
+  { resource: 'connections', label: 'Connections' },
+  { resource: 'runs', label: 'Runs' },
+  { resource: 'users', label: 'Users' },
+  { resource: 'roles', label: 'Roles' },
+  { resource: 'audit', label: 'Audit log' },
+]
+
+export interface PermissionGroup {
+  label: string
+  items: PermissionInfo[]
+}
+
+// "view" leads each group: it is what the others in it require.
+const actionOf = (permission: string) => permission.split(':')[1]
+
+export function groupPermissions(catalog: PermissionInfo[]): PermissionGroup[] {
+  const known = new Set(GROUPS.map((g) => g.resource))
+  const resources = [
+    ...GROUPS.map((g) => g.resource),
+    ...[...new Set(catalog.map((c) => c.permission.split(':')[0]))].filter((r) => !known.has(r)),
+  ]
+  return resources
+    .map((resource) => ({
+      label: GROUPS.find((g) => g.resource === resource)?.label ?? resource,
+      items: catalog
+        .filter((c) => c.permission.startsWith(`${resource}:`))
+        .sort((a, b) => Number(actionOf(b.permission) === 'view') - Number(actionOf(a.permission) === 'view')),
+    }))
+    .filter((g) => g.items.length > 0)
+}
+
+// Ticking a permission ticks what it needs; the server refuses a role without them.
+export function withImplied(selected: Set<string>, permission: string, catalog: PermissionInfo[]): Set<string> {
+  const next = new Set(selected)
+  const add = (p: string) => {
+    if (next.has(p)) return
+    next.add(p)
+    catalog.find((c) => c.permission === p)?.implies.forEach(add)
+  }
+  add(permission)
+  return next
+}
+
+// Unticking one unticks everything that needs it.
+export function withoutDependents(selected: Set<string>, permission: string, catalog: PermissionInfo[]): Set<string> {
+  const next = new Set(selected)
+  const remove = (p: string) => {
+    if (!next.delete(p)) return
+    catalog.filter((c) => c.implies.includes(p)).forEach((c) => remove(c.permission))
+  }
+  remove(permission)
+  return next
+}
+
+// Nobody hands out more than they hold (the server enforces it; this only decides what to offer).
+export const canGrant = (role: Pick<Role, 'permissions'>, mine: readonly string[]) =>
+  role.permissions.every((p) => mine.includes(p))

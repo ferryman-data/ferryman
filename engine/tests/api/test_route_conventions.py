@@ -12,6 +12,7 @@ _ROUTES = Path(__file__).resolve().parents[2] / "src/dataroute/api/routes"
 _NO_BODY = {
     ("POST", "/auth/logout"), ("DELETE", "/connections/{conn_id}"),
     ("DELETE", "/pipelines/{pipeline_id}"), ("DELETE", "/users/{user_id}"),
+    ("DELETE", "/roles/{role_id}"),
 }
 
 

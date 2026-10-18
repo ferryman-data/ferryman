@@ -13,6 +13,7 @@ import ConnectionNew from './pages/ConnectionNew'
 import ConnectionEdit from './pages/ConnectionEdit'
 import Runs from './pages/Runs'
 import AdminUsers from './pages/AdminUsers'
+import AdminRoles from './pages/AdminRoles'
 import RequirePermission from './components/RequirePermission'
 import AuditLog from './pages/AuditLog'
 import NotFound from './pages/NotFound'
@@ -46,6 +47,7 @@ export default function App() {
         <Route path="/connections/:id/edit" element={guard('connections:update', <ConnectionEdit />)} />
         <Route path="/runs" element={guard('runs:view', <Runs />)} />
         <Route path="/admin/users" element={guard('users:view', <AdminUsers />)} />
+        <Route path="/admin/roles" element={guard('roles:view', <AdminRoles />)} />
         <Route path="/admin/audit" element={guard('audit:view', <AuditLog />)} />
         <Route path="*" element={<NotFound />} />
       </Route>

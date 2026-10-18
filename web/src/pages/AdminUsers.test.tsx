@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import AdminUsers from './AdminUsers'
-import { api, type User } from '../api/client'
+import { api, type Role, type User } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 import contract from '../auth/permissions.contract.json'
 import * as auth from '../auth/AuthContext'
@@ -13,6 +13,7 @@ const me: User = {
   email: 'admin@x.dev',
   tenant_id: 't1',
   role: 'ADMIN',
+  role_name: 'Admin',
   permissions: contract.roles.ADMIN,
 }
 const other: User = {
@@ -20,16 +21,29 @@ const other: User = {
   email: 'member@x.dev',
   tenant_id: 't1',
   role: 'MEMBER',
+  role_name: 'Member',
   permissions: contract.roles.MEMBER,
 }
 
-function renderPage(users: User[] = [me, other]) {
+const roleRow = (id: string, name: string, permissions: string[], builtin = true): Role => ({
+  id,
+  name,
+  description: null,
+  builtin,
+  permissions,
+  user_count: 0,
+})
+const adminRole = roleRow('ADMIN', 'Admin', contract.roles.ADMIN)
+const memberRole = roleRow('MEMBER', 'Member', contract.roles.MEMBER)
+
+function renderPage(users: User[] = [me, other], viewer: User = me, roles: Role[] = [adminRole, memberRole]) {
   vi.spyOn(auth, 'useAuth').mockReturnValue({
-    user: me,
+    user: viewer,
     loading: false,
     login: vi.fn(),
     logout: vi.fn(),
   } as never)
+  vi.spyOn(api, 'listRoles').mockResolvedValue(roles)
   const list = vi.spyOn(api, 'listUsers').mockResolvedValue(users)
   render(
     <ToastProvider>
@@ -109,7 +123,7 @@ describe('AdminUsers actions', () => {
 
   it('changes another user role', async () => {
     renderPage()
-    const update = vi.spyOn(api, 'updateUser').mockResolvedValue({ ...other, role: 'ADMIN' })
+    const setRole = vi.spyOn(api, 'setUserRole').mockResolvedValue({ ...other, role: 'ADMIN', role_name: 'Admin' })
     await waitFor(() => expect(screen.getByLabelText('Role for member@x.dev')).toBeInTheDocument())
 
     fireEvent.click(screen.getByLabelText('Role for member@x.dev'))
@@ -119,7 +133,7 @@ describe('AdminUsers actions', () => {
     )
     fireEvent.click(adminOpt as HTMLElement)
 
-    await waitFor(() => expect(update).toHaveBeenCalledWith('u2', { role: 'ADMIN' }))
+    await waitFor(() => expect(setRole).toHaveBeenCalledWith('u2', 'ADMIN'))
   })
 
   it('names roles in sentence case, not as enums', async () => {
@@ -151,6 +165,7 @@ describe('AdminUsers actions', () => {
       login: vi.fn(),
       logout: vi.fn(),
     } as never)
+    vi.spyOn(api, 'listRoles').mockResolvedValue([])
     vi.spyOn(api, 'listUsers').mockRejectedValue(new Error('403 Admin role required'))
     render(
       <ToastProvider>
@@ -166,6 +181,7 @@ describe('AdminUsers empty state', () => {
     vi.spyOn(auth, 'useAuth').mockReturnValue({
       user: me, loading: false, login: vi.fn(), logout: vi.fn(),
     } as never)
+    vi.spyOn(api, 'listRoles').mockResolvedValue([])
     vi.spyOn(api, 'listUsers').mockRejectedValue(new Error('gateway timeout'))
     render(
       <ToastProvider>
@@ -214,5 +230,88 @@ describe('AdminUsers password reset', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reset password' }))
     expect(await screen.findByText('password: too short')).toBeInTheDocument()
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+})
+
+describe('AdminUsers permissions', () => {
+  const viewerWith = (permissions: string[], role = 'custom'): User => ({
+    ...me,
+    id: 'v1',
+    email: 'viewer@x.dev',
+    role,
+    role_name: 'Custom',
+    permissions,
+  })
+  const ALL = contract.roles.ADMIN
+  const without = (...gone: string[]) => ALL.filter((p) => !gone.includes(p))
+
+  it('offers New user only with users:create', async () => {
+    renderPage([me, other], viewerWith(without('users:create')))
+    await waitFor(() => expect(screen.getByText('member@x.dev')).toBeInTheDocument())
+    expect(screen.queryByText('+ New user')).toBeNull()
+  })
+
+  it('offers Reset password only with users:update', async () => {
+    renderPage([me, other], viewerWith(without('users:update')))
+    await waitFor(() => expect(screen.getByText('member@x.dev')).toBeInTheDocument())
+    expect(screen.queryByText('Reset password')).toBeNull()
+  })
+
+  it('offers Delete only with users:delete', async () => {
+    renderPage([me, other], viewerWith(without('users:delete')))
+    await waitFor(() => expect(screen.getByText('member@x.dev')).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: 'Delete member@x.dev' })).toBeNull()
+  })
+
+  it('shows the role as text, not a control, without users:set_role', async () => {
+    renderPage([me, other], viewerWith(without('users:set_role')))
+    await waitFor(() => expect(screen.getByText('member@x.dev')).toBeInTheDocument())
+    expect(screen.queryByLabelText('Role for member@x.dev')).toBeNull()
+    expect(screen.getByText('Member', { selector: '.tag' })).toBeInTheDocument()
+  })
+
+  it('offers no role the user could not grant', async () => {
+    const small = roleRow('r9', 'Runs only', ['runs:view'], false)
+    const viewer = viewerWith(
+      ['users:view', 'users:set_role', 'users:create', 'roles:view', 'runs:view'],
+      'r1',
+    )
+    const target: User = { ...other, id: 'u3', email: 'small@x.dev', role: 'r9', role_name: 'Runs only' }
+    renderPage([viewer, target], viewer, [adminRole, memberRole, small])
+    await waitFor(() => expect(screen.getByLabelText('Role for small@x.dev')).toBeInTheDocument())
+    fireEvent.click(screen.getByLabelText('Role for small@x.dev'))
+    await waitFor(() => expect(document.querySelectorAll('[role=option]').length).toBeGreaterThan(0))
+    const offered = [...document.querySelectorAll<HTMLElement>('[role=option]')]
+    const enabled = offered.filter((o) => o.getAttribute('aria-disabled') !== 'true').map((o) => o.textContent)
+    expect(enabled).toEqual(['Runs only'])
+  })
+
+  it('offers no actions on a user whose role allows more than yours', async () => {
+    const viewer = viewerWith(
+      ['users:view', 'users:update', 'users:delete', 'users:set_role', 'roles:view', 'runs:view'],
+      'r1',
+    )
+    renderPage([viewer, me], viewer, [adminRole, memberRole])
+    await waitFor(() => expect(screen.getByText('admin@x.dev')).toBeInTheDocument())
+    const row = within(screen.getByText('admin@x.dev').closest('tr')!)
+    expect(row.queryByLabelText('Role for admin@x.dev')).toBeNull()
+    expect(row.queryByText('Reset password')).toBeNull()
+    expect(row.queryByRole('button', { name: 'Delete admin@x.dev' })).toBeNull()
+    expect(row.getByText('Admin', { selector: '.tag' })).toBeInTheDocument()
+  })
+
+  it('shows each user by the name of their role, custom ones included', async () => {
+    const t: User = { ...other, id: 'u4', email: 'op@x.dev', role: 'r5', role_name: 'Operators' }
+    renderPage([me, t])
+    await waitFor(() => expect(screen.getByText('op@x.dev')).toBeInTheDocument())
+    expect(screen.getByLabelText('Role for op@x.dev')).toHaveTextContent('Operators')
+  })
+
+  it('does not fetch roles without roles:view, and still lists the users', async () => {
+    const viewer = viewerWith(['users:view'])
+    renderPage([me, other], viewer)
+    await waitFor(() => expect(screen.getByText('member@x.dev')).toBeInTheDocument())
+    expect(api.listRoles).not.toHaveBeenCalled()
+    expect(screen.getByText('Member', { selector: '.tag' })).toBeInTheDocument()
   })
 })

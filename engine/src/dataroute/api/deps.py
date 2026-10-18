@@ -4,7 +4,8 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from dataroute.db.models.user import User
-from dataroute.permissions import ALL_PERMISSIONS, permissions_for
+from dataroute.api.roles import permissions_of
+from dataroute.permissions import ALL_PERMISSIONS
 
 
 def get_fernet(request: Request):
@@ -47,8 +48,8 @@ def require(*permissions: str):
     if unknown or not needed:
         raise ValueError(f"unknown or empty permission set: {sorted(unknown)}")
 
-    def dependency(user: User = Depends(current_user)) -> User:
-        missing = needed - permissions_for(user.role)
+    def dependency(user: User = Depends(current_user), db: Session = Depends(get_session)) -> User:
+        missing = needed - permissions_of(db, user)
         if missing:
             raise HTTPException(
                 status_code=403, detail=f"Missing permission: {', '.join(sorted(missing))}"

@@ -66,7 +66,8 @@ _BY_ID = [
     ("POST", "/pipelines/{pipeline}/runs", None),
     ("DELETE", "/pipelines/{pipeline}", None),
     ("POST", "/runs/{run}/cancel", None),
-    ("PATCH", "/users/{member}", {"role": "ADMIN"}),
+    ("PATCH", "/users/{member}", {"password": "new-password"}),
+    ("PUT", "/users/{member}/role", {"role": "ADMIN"}),
     ("DELETE", "/users/{member}", None),
 ]
 
