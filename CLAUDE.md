@@ -699,7 +699,7 @@ typography of any older mockup before treating it as a spec.
     **At phone width (640px) the sidebar is a drawer behind a menu button** (`components/Layout.tsx`): a slim `.topbar` carries the brand and a three-line `.menu-toggle` (`aria-expanded`, `aria-controls="sidebar"`, label "Open menu"/"Close menu"), and the sidebar slides in from the left over a `.sidebar-backdrop`.
     It closes on a link, the backdrop, Escape (focus returns to the button) and on leaving phone width (`matchMedia`); opening moves focus to the first link.
     A closed drawer is `visibility: hidden` (set after the slide-out), not just off-screen, so its links are out of the tab order and the accessibility tree; the top bar, the button and the backdrop are `display: none` above 640px, and the drawer's own brand is hidden below it, so one brand shows at any width (the DOM holds two, so tests use `getAllByText('DataRoute')`).
-    Known limit: no focus trap, so Tab can still reach the page behind the backdrop; Escape and the backdrop are the ways out.
+    While it is open the page behind (`main` and the skip link) is `inert`, so focus and screen readers stay out of it, and Tab and Shift+Tab loop through the button and the menu's links (a focus that has strayed outside comes back to the button); checked with the real keyboard, since jsdom doesn't implement `inert`.
     **A disabled wizard button says why** (UX review UX-18): `Wizard.tsx:blocker` returns the first
     unmet requirement in the order the step shows its fields ("Pick a cursor column for
     INCREMENTAL.", "Pick at least one primary-key column.", "Give the pipeline a name."); it is
