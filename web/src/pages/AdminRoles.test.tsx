@@ -1,0 +1,221 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
+import AdminRoles from './AdminRoles'
+import { api, type PermissionInfo, type Role } from '../api/client'
+import { ToastProvider } from '../toast/ToastContext'
+import { signInAs } from '../test/signIn'
+
+afterEach(() => vi.restoreAllMocks())
+
+const catalog: PermissionInfo[] = [
+  { permission: 'pipelines:view', description: 'See pipelines', implies: ['runs:view'] },
+  { permission: 'pipelines:update', description: 'Edit pipelines', implies: ['pipelines:view'] },
+  { permission: 'pipelines:delete', description: 'Delete pipelines', implies: ['pipelines:view'] },
+  { permission: 'runs:view', description: 'See runs', implies: [] },
+  { permission: 'roles:view', description: 'See roles', implies: [] },
+  { permission: 'roles:create', description: 'Create roles', implies: ['roles:view'] },
+  { permission: 'roles:update', description: 'Change roles', implies: ['roles:view'] },
+  { permission: 'roles:delete', description: 'Delete roles', implies: ['roles:view'] },
+  { permission: 'audit:view', description: 'Read the audit log', implies: [] },
+]
+const ALL = catalog.map((c) => c.permission)
+
+const role = (over: Partial<Role> = {}): Role => ({
+  id: 'r1',
+  name: 'Operators',
+  description: 'On call',
+  builtin: false,
+  permissions: ['pipelines:view', 'runs:view'],
+  user_count: 0,
+  ...over,
+})
+const admin = role({ id: 'ADMIN', name: 'Admin', description: 'Everything', builtin: true, permissions: ALL, user_count: 1 })
+const member = role({ id: 'MEMBER', name: 'Member', builtin: true, permissions: ['pipelines:view', 'runs:view'], user_count: 2 })
+
+const stub = (roles: Role[] = [admin, member, role()]) => {
+  vi.spyOn(api, 'listRoles').mockResolvedValue(roles)
+  vi.spyOn(api, 'rolePermissions').mockResolvedValue(catalog)
+}
+const renderPage = () =>
+  render(
+    <MemoryRouter>
+      <ToastProvider>
+        <AdminRoles />
+      </ToastProvider>
+    </MemoryRouter>,
+  )
+const open = async (name: string) => {
+  fireEvent.click(await screen.findByRole('button', { name: `Open ${name}` }))
+}
+const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement
+
+describe('Roles page', () => {
+  it('is titled and lists each role with its users and whether it is built in', async () => {
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    renderPage()
+    expect(screen.getByRole('heading', { level: 1, name: 'Roles' })).toBeInTheDocument()
+    const row = (await screen.findByText('Operators')).closest('tr')!
+    expect(within(row).getByText('On call')).toBeInTheDocument()
+    expect(within(row).queryByText('Built in')).toBeNull()
+    const builtin = screen.getByText('Admin').closest('tr')!
+    expect(within(builtin).getByText('Built in')).toBeInTheDocument()
+  })
+
+  it('shows loading, then an error and not an empty list when the load fails', async () => {
+    signInAs(ALL)
+    vi.spyOn(api, 'rolePermissions').mockResolvedValue(catalog)
+    vi.spyOn(api, 'listRoles').mockRejectedValue(new Error('boom'))
+    renderPage()
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(await screen.findByText(/Could not load roles/)).toBeInTheDocument()
+  })
+
+  it('shows a built-in role read-only, with no way to save or delete it', async () => {
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    renderPage()
+    await open('Member')
+    expect(box('See pipelines').checked).toBe(true)
+    expect(box('See pipelines').disabled).toBe(true)
+    expect(box('Edit pipelines').checked).toBe(false)
+    expect(screen.getByText(/Built-in roles can't be changed/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save role' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete Member' })).toBeNull()
+  })
+
+  it('ticks what a permission needs, and unticks what needs it', async () => {
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'New role' }))
+
+    fireEvent.click(box('Edit pipelines'))
+    expect(box('Edit pipelines').checked).toBe(true)
+    expect(box('See pipelines').checked).toBe(true)
+    expect(box('See runs').checked).toBe(true)
+
+    fireEvent.click(box('See pipelines'))
+    expect(box('Edit pipelines').checked).toBe(false)
+    expect(box('See pipelines').checked).toBe(false)
+    expect(box('See runs').checked).toBe(true)
+  })
+
+  it('creates a role with the name, description and ticked permissions', async () => {
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    const create = vi.spyOn(api, 'createRole').mockResolvedValue(role({ id: 'r2', name: 'Editors' }))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'New role' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: '  Editors ' } })
+    fireEvent.click(box('Edit pipelines'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save role' }))
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith({
+        name: 'Editors',
+        description: null,
+        permissions: ['pipelines:update', 'pipelines:view', 'runs:view'],
+      }),
+    )
+  })
+
+  it('will not save a role without a name', async () => {
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'New role' }))
+    expect(screen.getByRole('button', { name: 'Save role' })).toBeDisabled()
+  })
+
+  it('shows the server refusal and keeps the form', async () => {
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    vi.spyOn(api, 'createRole').mockRejectedValue(new Error('A role named Editors already exists'))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'New role' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Editors' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save role' }))
+    expect(await screen.findByText('A role named Editors already exists')).toBeInTheDocument()
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Editors')
+  })
+
+  it('edits a custom role and sends only what it now holds', async () => {
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    const update = vi.spyOn(api, 'updateRole').mockResolvedValue(role())
+    renderPage()
+    await open('Operators')
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Operators')
+    fireEvent.click(box('Delete pipelines'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save role' }))
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith('r1', {
+        name: 'Operators',
+        description: 'On call',
+        permissions: ['pipelines:delete', 'pipelines:view', 'runs:view'],
+      }),
+    )
+  })
+
+  it('offers only the permissions the signed-in user holds', async () => {
+    signInAs(['roles:view', 'roles:create', 'pipelines:view', 'runs:view'], { role: 'custom' })
+    stub()
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'New role' }))
+    expect(box('See pipelines').disabled).toBe(false)
+    expect(box('Delete pipelines').disabled).toBe(true)
+    expect(box('Read the audit log').disabled).toBe(true)
+  })
+
+  it('does not let you edit the role you hold', async () => {
+    signInAs(ALL, { role: 'r1' })
+    stub()
+    renderPage()
+    await open('Operators')
+    expect(screen.getByText(/You hold this role/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save role' })).toBeNull()
+  })
+
+  it('hides New role from someone who cannot create roles, and makes the form read-only without update', async () => {
+    signInAs(['roles:view', 'pipelines:view', 'runs:view'], { role: 'custom' })
+    stub()
+    renderPage()
+    await screen.findByText('Operators')
+    expect(screen.queryByRole('button', { name: 'New role' })).toBeNull()
+    await open('Operators')
+    expect(box('See pipelines').disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Save role' })).toBeNull()
+  })
+
+  it('deletes an unused role after confirming', async () => {
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    const del = vi.spyOn(api, 'deleteRole').mockResolvedValue(undefined)
+    renderPage()
+    await open('Operators')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Operators' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete role' }))
+    await waitFor(() => expect(del).toHaveBeenCalledWith('r1'))
+  })
+
+  it('explains why a role in use cannot be deleted', async () => {
+    signInAs(ALL, { role: 'ADMIN' })
+    stub([admin, member, role({ user_count: 3 })])
+    renderPage()
+    await open('Operators')
+    const button = screen.getByRole('button', { name: 'Delete Operators' })
+    expect(button).toBeDisabled()
+    expect(screen.getByText(/3 users have this role/)).toBeInTheDocument()
+  })
+
+  it('hides Delete from someone without roles:delete', async () => {
+    signInAs(ALL.filter((p) => p !== 'roles:delete'), { role: 'custom' })
+    stub()
+    renderPage()
+    await open('Operators')
+    expect(screen.queryByRole('button', { name: 'Delete Operators' })).toBeNull()
+  })
+})

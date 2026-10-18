@@ -16,7 +16,8 @@ describe('navItemsFor', () => {
     expect(labels(['pipelines:view'])).toEqual(['Overview', 'Pipelines'])
     expect(labels(['connections:view'])).toEqual(['Overview', 'Connections'])
     expect(labels(['runs:view'])).toEqual(['Overview', 'Runs'])
-    expect(labels(['users:view'])).toEqual(['Overview', 'Admin'])
+    expect(labels(['users:view'])).toEqual(['Overview', 'Users'])
+    expect(labels(['roles:view'])).toEqual(['Overview', 'Roles'])
     expect(labels(['audit:view'])).toEqual(['Overview', 'Audit log'])
   })
 
@@ -38,7 +39,8 @@ describe('navItemsFor', () => {
       'Pipelines',
       'Connections',
       'Runs',
-      'Admin',
+      'Users',
+      'Roles',
       'Audit log',
     ])
   })

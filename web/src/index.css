@@ -1043,7 +1043,7 @@ table.grid td.last-run {
 /* .opt and .chip lay their own contents out in a row; without excluding them here
    this rule's higher specificity forces them into a column, stacking each radio
    above its label. */
-.form label:not(.option-card):not(.toggle-field):not(.opt):not(.chip):not(.field-label):not(.radio-inline),
+.form label:not(.option-card):not(.toggle-field):not(.opt):not(.chip):not(.field-label):not(.radio-inline):not(.perm),
 .form .field {
   display: flex;
   flex-direction: column;
@@ -1723,6 +1723,41 @@ table.grid td.last-run {
   line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--text-2);
+}
+.form fieldset.perm-group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.form fieldset.perm-group legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+.form label.perm {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  font-weight: var(--fw-regular);
+  color: var(--text);
+  cursor: pointer;
+}
+.form label.perm code {
+  margin-left: auto;
+}
+.form label.perm input:disabled + span {
+  color: var(--muted);
+}
+.roles-editor {
+  margin-top: var(--space-4);
 }
 .radio-row {
   display: flex;

@@ -1,27 +1,26 @@
-import { useEffect, useState } from 'react'
-import { api, type User } from '../api/client'
+import { useCallback, useEffect, useState } from 'react'
+import { api, type Role, type User } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
+import { useCan } from '../auth/permissions'
+import { canGrant } from '../lib/roles'
 import { useToast } from '../toast/ToastContext'
 import Select from '../components/Select'
 import ConfirmDialog from '../components/ConfirmDialog'
 import DeleteButton from '../components/DeleteButton'
 import { loadFailed } from '../lib/errors'
+import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
-
-const ROLES = [
-  { value: 'ADMIN', label: 'Admin' },
-  { value: 'MEMBER', label: 'Member' },
-]
-const roleLabel = (role: string) => ROLES.find((r) => r.value === role)?.label ?? role
 
 // Mirrors NewPassword in engine/src/dataroute/api/schemas.py.
 const MIN_PASSWORD = 8
 
 export default function AdminUsers() {
   const { user: me } = useAuth()
+  const can = useCan()
   const toast = useToast()
+  const [roles, setRoles] = useState<Role[]>([])
   const [users, setUsers] = useState<User[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setErrorFor] = useErrorSlots()
   const [creating, setCreating] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -33,16 +32,34 @@ export default function AdminUsers() {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [resetError, setResetError] = useState<string | null>(null)
 
-  const load = () => {
+  const load = useCallback(() => {
     api
       .listUsers()
       .then((u) => {
         setUsers(u)
-        setError(null)
+        setErrorFor('users', null)
       })
-      .catch((e) => setError(loadFailed('users', e)))
+      .catch((e) => setErrorFor('users', loadFailed('users', e)))
+  }, [setErrorFor])
+  useEffect(load, [load])
+
+  const mine = me?.permissions ?? []
+  const canViewRoles = can('roles:view')
+  useEffect(() => {
+    if (canViewRoles) api.listRoles().then(setRoles).catch((e) => setErrorFor('roles', loadFailed('roles', e)))
+  }, [canViewRoles, setErrorFor])
+
+  // Nobody hands out more than they hold, and nobody acts on a user whose role allows more than
+  // theirs; the server enforces both, this only decides what is worth offering.
+  const roleOptions = roles.map((r) => {
+    const grantable = canGrant(r, mine)
+    return { value: r.id, label: r.name, disabled: !grantable, note: grantable ? undefined : 'allows more than yours' }
+  })
+  const outranks = (u: User) => {
+    const theirs = roles.find((r) => r.id === u.role)
+    return theirs !== undefined && !canGrant(theirs, mine)
   }
-  useEffect(load, [])
+  const defaultRole = roleOptions.find((o) => o.value === 'MEMBER' && !o.disabled)?.value ?? roleOptions.find((o) => !o.disabled)?.value ?? 'MEMBER'
 
   const act = async (fn: () => Promise<unknown>, done: string) => {
     setBusy(true)
@@ -62,7 +79,7 @@ export default function AdminUsers() {
       await api.createUser({ email, password, role })
       setEmail('')
       setPassword('')
-      setRole('MEMBER')
+      setRole(defaultRole)
       setCreating(false)
     }, `${email} created`)
 
@@ -99,10 +116,19 @@ export default function AdminUsers() {
         <div className="titles">
           <h1>Users</h1>
           <span className="subtitle">
-            Admins can manage users and roles. Members use the app but cannot see this page.
+            Who can sign in, and which role each person has. Roles decide what they may do.
           </span>
         </div>
-        {!creating && <button onClick={() => setCreating(true)}>+ New user</button>}
+        {!creating && can('users:create') && (
+          <button
+            onClick={() => {
+              setRole(defaultRole)
+              setCreating(true)
+            }}
+          >
+            + New user
+          </button>
+        )}
       </div>
 
       {error && <p className="error">{error}</p>}
@@ -133,7 +159,7 @@ export default function AdminUsers() {
           <span className="muted small">At least {MIN_PASSWORD} characters.</span>
           <label>
             Role
-            <Select ariaLabel="Role" value={role} options={ROLES} onChange={setRole} />
+            <Select ariaLabel="Role" value={role} options={roleOptions} onChange={setRole} />
           </label>
           <div className="actions">
             <button type="submit" disabled={busy || !email.trim() || password.length < MIN_PASSWORD}>
@@ -158,6 +184,11 @@ export default function AdminUsers() {
           <tbody>
             {(users ?? []).map((u) => {
               const isSelf = u.id === me?.id
+              const beyond = outranks(u)
+              const roleText = u.role_name ?? u.role
+              const options = roleOptions.some((o) => o.value === u.role)
+                ? roleOptions
+                : [...roleOptions, { value: u.role, label: roleText, disabled: true, note: undefined }]
               return (
                 <tr key={u.id}>
                   <td className="grow">
@@ -165,26 +196,31 @@ export default function AdminUsers() {
                     {isSelf && <span className="muted small"> · you</span>}
                   </td>
                   <td>
-                    {isSelf ? (
-                      // The server refuses self-role changes; don't offer the control.
-                      <span className="tag">{roleLabel(u.role)}</span>
+                    {isSelf || beyond || !can('users:set_role') || roles.length === 0 ? (
+                      // The server refuses these; don't offer the control.
+                      <span className="tag">{roleText}</span>
                     ) : (
                       <Select
                         ariaLabel={`Role for ${u.email}`}
                         value={u.role}
-                        options={ROLES}
+                        options={options}
                         onChange={(v) =>
-                          void act(() => api.updateUser(u.id, { role: v }), `${u.email}: now ${roleLabel(v)}`)
+                          void act(
+                            () => api.setUserRole(u.id, v),
+                            `${u.email}: now ${roles.find((r) => r.id === v)?.name ?? v}`,
+                          )
                         }
                       />
                     )}
                   </td>
                   <td>
                     <div className="row-actions">
-                      <button className="btn-ghost" disabled={busy} onClick={() => openReset(u)}>
-                        Reset password
-                      </button>
-                      {!isSelf && (
+                      {can('users:update') && !beyond && (
+                        <button className="btn-ghost" disabled={busy} onClick={() => openReset(u)}>
+                          Reset password
+                        </button>
+                      )}
+                      {!isSelf && can('users:delete') && !beyond && (
                         <DeleteButton
                           label={`Delete ${u.email}`}
                           title="Delete user"
