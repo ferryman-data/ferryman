@@ -1,12 +1,14 @@
 import socket
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
     db_url: str = "postgresql://localhost/dataroute"
-    worker_id: str = socket.gethostname()
+    # Read when Settings is created, not when the module loads: a host renamed since the
+    # process started would otherwise keep its old name as its worker id.
+    worker_id: str = Field(default_factory=lambda: socket.gethostname())
     batch_size: int = 1000
     worker_poll_interval_seconds: int = 5
     scheduler_interval_seconds: int = 10
