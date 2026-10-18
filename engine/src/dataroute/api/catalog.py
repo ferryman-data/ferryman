@@ -102,5 +102,6 @@ def build_connectors(registry) -> list[dict]:
                 else None
             ),
             "target_schema": dst.target_schema or None,
+            "max_name_bytes": dst.max_name_bytes,
         })
     return out

@@ -13,7 +13,7 @@ from psycopg2 import errors, sql
 
 from dataroute.connectors.base import BaseDestination, JsonText, SourceSchema, WriteResult
 from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
-from dataroute.connectors.pg_schemas import create_schema, list_schemas
+from dataroute.connectors.pg_schemas import MAX_IDENTIFIER_BYTES, create_schema, list_schemas
 from dataroute.enums import DeleteStrategy, WriteMode
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
@@ -252,6 +252,7 @@ class PostgresDestination(BaseDestination):
     namespace_label = "Schema"
     default_namespace = "public"
     namespace_creatable = True
+    max_name_bytes = MAX_IDENTIFIER_BYTES
     target_schema = {
         "type": "object",
         "properties": {

@@ -57,6 +57,14 @@ def test_catalog_publishes_a_destinations_namespace_and_target_settings(client, 
     assert "creatable" not in by[("postgres", "source")]["namespace"]
 
 
+def test_catalog_publishes_how_long_a_destination_name_may_be(client, user):
+    _login(client, user)
+    by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
+
+    assert by[("postgres", "destination")]["max_name_bytes"] == 63
+    assert "max_name_bytes" not in by[("postgres", "source")]
+
+
 def test_a_source_without_a_namespace_publishes_none(client, user, mocker):
     from dataroute.connectors.sources.postgres import PostgresSource
 

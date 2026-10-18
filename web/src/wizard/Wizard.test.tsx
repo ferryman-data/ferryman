@@ -848,6 +848,7 @@ describe('Wizard destination target', () => {
           ...c,
           namespace: { key: 'schema', label: 'Schema', default: 'public', creatable: true },
           target_schema: targetSchema,
+          max_name_bytes: 63,
         }
       return c
     })
@@ -1068,6 +1069,69 @@ describe('Wizard destination target', () => {
 
     expect(screen.getAllByText('pg-src · sales.orders').length).toBeGreaterThan(0)
     expect(screen.getAllByText('pg-dst · sales.orders').length).toBeGreaterThan(0)
+  })
+
+  it('blocks Next when the source table name is longer than the destination allows', async () => {
+    const long = 'l'.repeat(70)
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: [long] })
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Schema', 'sales')
+    await choose('Table / stream', long)
+    await choose('Destination connection', 'pg-dst (postgres)')
+
+    await screen.findByText(/Table name is 70 bytes; this destination allows 63/)
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+    expect(document.querySelector('#wizard-why')?.textContent).toMatch(/70 bytes/)
+
+    fireEvent.change(tableInput(), { target: { value: 'short_name' } })
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    expect(screen.queryByText(/allows 63/)).toBeNull()
+  })
+
+  it('counts a multi-byte table name in bytes', async () => {
+    await toDestination()
+    fireEvent.change(tableInput(), { target: { value: 'é'.repeat(32) } })
+
+    await screen.findByText(/Table name is 64 bytes/)
+    fireEvent.change(tableInput(), { target: { value: 'é'.repeat(31) } })
+    await waitFor(() => expect(screen.queryByText(/allows 63/)).toBeNull())
+  })
+
+  it('blocks Next for a destination schema that is too long and offers no create', async () => {
+    const longSchema = 's'.repeat(70)
+    vi.mocked(api.listNamespaces).mockImplementation(async (id: string) => ({
+      namespaces: id === 'd1' ? ['public'] : [longSchema],
+    }))
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Schema', longSchema)
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'pg-dst (postgres)')
+
+    await screen.findByText(/Schema name is 70 bytes; this destination allows 63/)
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Create it' })).toBeNull()
+  })
+
+  it('has no limit to enforce for a destination that declares none', async () => {
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue(
+      catalog().map((c) => (c.role === 'destination' ? { ...c, max_name_bytes: undefined } : c)),
+    )
+    const long = 'l'.repeat(70)
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: [long] })
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Schema', 'sales')
+    await choose('Table / stream', long)
+    await choose('Destination connection', 'pg-dst (postgres)')
+
+    await waitFor(() => expect(tableInput().value).toBe(long))
+    expect(screen.queryByText(/allows/)).toBeNull()
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('requires a table name', async () => {

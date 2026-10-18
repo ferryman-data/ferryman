@@ -8,6 +8,7 @@ import {
   type ValidateResult,
 } from '../api/client'
 import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
+import { byteLength } from '../lib/bytes'
 import { suggestName } from '../lib/schedule'
 import RouteStep from './RouteStep'
 import BehaviorStep from './BehaviorStep'
@@ -157,11 +158,17 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     destNsInfo?.creatable && destNamespaces && targetNamespace && !destNamespaces.includes(targetNamespace),
   )
   const destNoun = (destNsInfo?.label ?? '').toLowerCase()
+  const maxName = destConnector?.max_name_bytes ?? null
   const targetProblem = (): string | null => {
     if (!hasTarget || !destConnId) return null
     if (destNsInfo && !targetNamespace) return `Pick a ${destNoun}.`
+    // Checked before "missing": a name the destination can't hold can't be created either.
+    if (maxName !== null && byteLength(targetNamespace) > maxName)
+      return `The ${destNoun} name is ${byteLength(targetNamespace)} bytes; the destination allows ${maxName}.`
     if (nsMissing) return `Create ${destNoun} '${targetNamespace}' or pick another.`
     if (!targetTable.trim()) return 'Give the destination table a name.'
+    if (maxName !== null && byteLength(targetTable) > maxName)
+      return `The table name is ${byteLength(targetTable)} bytes; the destination allows ${maxName}. Name the destination table.`
     if (takenBy) return `${takenBy} already writes ${targetNamespace ? `${targetNamespace}.` : ''}${targetTable}.`
     return null
   }
@@ -615,6 +622,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
                   namespaceLocked: Boolean(destFixedNs),
                   namespaces: destNamespaces,
                   creatable: Boolean(destNsInfo?.creatable),
+                  maxBytes: maxName,
                   table: targetTable,
                   takenBy,
                   missing: nsMissing,

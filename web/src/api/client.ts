@@ -46,6 +46,8 @@ export interface ConnectorCatalogEntry {
   namespace?: { key: string; label: string; default: string | null; creatable?: boolean }
   // Destinations: what a pipeline can set about where it writes (namespace, table).
   target_schema?: TargetSchema
+  // The longest a destination's schema or table name may be, in UTF-8 bytes; absent for none.
+  max_name_bytes?: number | null
   supported_write_modes?: string[]
   supported_delete_strategies?: string[]
 }
