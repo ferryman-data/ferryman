@@ -246,7 +246,7 @@ export default function Select({
                 role="option"
                 aria-selected={o.value === value}
                 aria-disabled={o.disabled || undefined}
-                title={o.title ?? o.note}
+                title={o.title ?? (o.note ? `${o.label}: ${o.note}` : undefined)}
                 className={
                   'select-option' +
                   (i === active ? ' active' : '') +
@@ -257,7 +257,7 @@ export default function Select({
                 onClick={() => pick(i)}
                 onMouseEnter={() => !o.disabled && setActive(i)}
               >
-                {o.label}
+                <span className="select-label">{o.label}</span>
                 {o.note && <span className="select-note">{o.note}</span>}
               </li>
             ))}
