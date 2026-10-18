@@ -238,4 +238,87 @@ describe('PipelineEditForm', () => {
       primary_key_columns: ['id'],
     }))
   })
+
+  describe('source primary key', () => {
+    const schemaWith = (primary_key?: string[]) =>
+      vi.spyOn(api, 'streamSchema').mockResolvedValue({
+        columns: { id: 'integer', region: 'text', updated_at: 'timestamp without time zone' },
+        primary_key,
+      } as never)
+    const boxes = (container: HTMLElement) => [
+      ...container.querySelectorAll<HTMLInputElement>('table input[type=checkbox]'),
+    ]
+
+    it("locks the key when it is the source's own", async () => {
+      stubCatalog()
+      schemaWith(['id'])
+      const { container } = renderForm(pipeline({ primary_key_columns: ['id'] }))
+
+      await waitFor(() => expect(screen.getByText(/taken from the source/i)).toBeTruthy())
+      expect(boxes(container).map((b) => b.checked)).toEqual([true, false, false])
+      expect(boxes(container).every((b) => b.disabled)).toBe(true)
+    })
+
+    it('treats the same columns in another order as the same key', async () => {
+      stubCatalog()
+      schemaWith(['region', 'id'])
+      const { container } = renderForm(pipeline({ primary_key_columns: ['id', 'region'] }))
+
+      await waitFor(() => expect(screen.getByText(/taken from the source/i)).toBeTruthy())
+      expect(boxes(container).every((b) => b.disabled)).toBe(true)
+    })
+
+    it("a rename on a locked pipeline saves the same key", async () => {
+      stubCatalog()
+      schemaWith(['id'])
+      const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+      renderForm(pipeline({ primary_key_columns: ['id'] }))
+      await waitFor(() => expect(screen.getByText(/taken from the source/i)).toBeTruthy())
+
+      fireEvent.change(screen.getByDisplayValue('Demo'), { target: { value: 'Renamed' } })
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+
+      await waitFor(() => expect(update).toHaveBeenCalled())
+      expect(update.mock.calls[0][1]).toMatchObject({ name: 'Renamed', primary_key_columns: ['id'] })
+    })
+
+    it("leaves a different key editable and says how it differs from the source's", async () => {
+      stubCatalog()
+      schemaWith(['id'])
+      const { container } = renderForm(pipeline({ primary_key_columns: ['region'] }))
+
+      await waitFor(() => expect(screen.getByText(/differs from the source's primary key/i)).toBeTruthy())
+      const note = screen.getByText(/differs from the source's primary key/i).textContent ?? ''
+      expect(note).toContain('region')
+      expect(note).toContain('id')
+      expect(boxes(container).every((b) => !b.disabled)).toBe(true)
+      expect(boxes(container).map((b) => b.checked)).toEqual([false, true, false])
+      expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(false)
+    })
+
+    it('a different key is not rewritten by an unrelated save', async () => {
+      stubCatalog()
+      schemaWith(['id'])
+      const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+      renderForm(pipeline({ primary_key_columns: ['region'] }))
+      await waitFor(() => expect(screen.getByText(/differs from the source's primary key/i)).toBeTruthy())
+
+      fireEvent.change(screen.getByDisplayValue('Demo'), { target: { value: 'Renamed' } })
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+
+      await waitFor(() => expect(update).toHaveBeenCalled())
+      expect(update.mock.calls[0][1]).toMatchObject({ primary_key_columns: ['region'] })
+    })
+
+    it('leaves the key editable, with no note, when the source has none', async () => {
+      stubCatalog()
+      schemaWith([])
+      const { container } = renderForm(pipeline())
+
+      await waitFor(() => expect(boxes(container).length).toBe(3))
+      expect(boxes(container).every((b) => !b.disabled)).toBe(true)
+      expect(screen.queryByText(/taken from the source/i)).toBeNull()
+      expect(screen.queryByText(/differs from the source/i)).toBeNull()
+    })
+  })
 })
