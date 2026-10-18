@@ -1,10 +1,14 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { signInAs } from '../test/signIn'
 import { MemoryRouter } from 'react-router-dom'
 import Overview from './Overview'
 import { api, type Connection, type Pipeline, type Run } from '../api/client'
 
 afterEach(() => vi.restoreAllMocks())
+beforeEach(() => {
+  signInAs('ADMIN')
+})
 beforeEach(() => {
   vi.spyOn(api, 'listConnections').mockResolvedValue([])
 })

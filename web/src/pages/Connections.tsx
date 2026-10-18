@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useCan } from '../auth/permissions'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Connection } from '../api/client'
 import { useToast } from '../toast/ToastContext'
@@ -29,6 +30,8 @@ const SpinnerIcon = () => (
 )
 
 export default function Connections() {
+  const can = useCan()
+  const canEdit = can('connections:update')
   const navigate = useNavigate()
   const [connections, setConnections] = useState<Connection[] | null>(null)
   // Only in-flight ids — the pass/fail outcome is reported as a toast.
@@ -91,9 +94,11 @@ export default function Connections() {
           <h1>Connections</h1>
           <span className="subtitle">Reusable source and destination credentials.</span>
         </div>
-        <Link to="/connections/new" className="btn">
-          + New connection
-        </Link>
+        {can('connections:create') && (
+          <Link to="/connections/new" className="btn">
+            + New connection
+          </Link>
+        )}
       </div>
       {error && <p className="error">{error}</p>}
 
@@ -115,16 +120,24 @@ export default function Connections() {
               return (
                 <tr
                   key={c.id}
-                  className="clickable"
-                  onClick={(e) => {
-                    // A click on the name link navigates by itself; the row must not push it again.
-                    if (!(e.target as HTMLElement).closest('a')) navigate(`/connections/${c.id}/edit`)
-                  }}
+                  className={canEdit ? 'clickable' : undefined}
+                  onClick={
+                    canEdit
+                      ? (e) => {
+                          // A click on the name link navigates by itself; the row must not push it again.
+                          if (!(e.target as HTMLElement).closest('a')) navigate(`/connections/${c.id}/edit`)
+                        }
+                      : undefined
+                  }
                 >
                   <td className="grow">
-                    <Link to={`/connections/${c.id}/edit`} className="link">
-                      {c.name}
-                    </Link>
+                    {canEdit ? (
+                      <Link to={`/connections/${c.id}/edit`} className="link">
+                        {c.name}
+                      </Link>
+                    ) : (
+                      c.name
+                    )}
                   </td>
                   <td><span className={c.role === 'source' ? 'tag accent' : 'tag'}>{c.role}</span></td>
                   <td><span className="tag">{c.connector}</span></td>
@@ -132,21 +145,25 @@ export default function Connections() {
                   <td className="mono">{schemaOf(c.config)}</td>
                   <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                     <div className="row-actions">
-                      <button
-                        className={isTesting ? 'btn-icon busy' : 'btn-icon'}
-                        disabled={isTesting}
-                        aria-busy={isTesting}
-                        aria-label={`Test ${c.name}`}
-                        title={isTesting ? 'Testing…' : 'Test connection'}
-                        onClick={() => void runTest(c.id, c.name)}
-                      >
-                        {isTesting ? <SpinnerIcon /> : <TestIcon />}
-                      </button>
-                      <DeleteButton
-                        label={`Delete ${c.name}`}
-                        title="Delete connection"
-                        onClick={() => setPendingDelete(c)}
-                      />
+                      {can('connections:test') && (
+                        <button
+                          className={isTesting ? 'btn-icon busy' : 'btn-icon'}
+                          disabled={isTesting}
+                          aria-busy={isTesting}
+                          aria-label={`Test ${c.name}`}
+                          title={isTesting ? 'Testing…' : 'Test connection'}
+                          onClick={() => void runTest(c.id, c.name)}
+                        >
+                          {isTesting ? <SpinnerIcon /> : <TestIcon />}
+                        </button>
+                      )}
+                      {can('connections:delete') && (
+                        <DeleteButton
+                          label={`Delete ${c.name}`}
+                          title="Delete connection"
+                          onClick={() => setPendingDelete(c)}
+                        />
+                      )}
                     </div>
                   </td>
                 </tr>

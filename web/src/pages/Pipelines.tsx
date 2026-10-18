@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useCan } from '../auth/permissions'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
 import { isActive, pipelineStatusClass, relativeTime, statusClass, statusLabel } from '../lib/runs'
@@ -12,6 +13,7 @@ import { usePolling } from '../lib/usePolling'
 import StageProgress from '../components/StageProgress'
 
 export default function Pipelines() {
+  const can = useCan()
   const navigate = useNavigate()
   const [pipelines, setPipelines] = useState<Pipeline[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -47,9 +49,11 @@ export default function Pipelines() {
           <h1>Pipelines</h1>
           <span className="subtitle">Configured data routes from source to destination.</span>
         </div>
-        <Link to="/pipelines/new" className="btn">
-          + New pipeline
-        </Link>
+        {can('pipelines:create') && (
+          <Link to="/pipelines/new" className="btn">
+            + New pipeline
+          </Link>
+        )}
       </div>
       {error && <p className="error">{error}</p>}
       <div className="table-filters">

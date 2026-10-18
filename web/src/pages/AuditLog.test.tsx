@@ -1,0 +1,102 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
+import AuditLog from './AuditLog'
+import { api, type AuditEvent } from '../api/client'
+
+afterEach(() => vi.restoreAllMocks())
+
+const event = (over: Partial<AuditEvent> = {}): AuditEvent => ({
+  id: 'e1',
+  actor_email: 'admin@x.dev',
+  action: 'pipeline.delete',
+  target_type: 'pipeline',
+  target_id: 'p1',
+  target_name: 'orders-copy',
+  detail: null,
+  created_at: '2026-10-18T10:00:00Z',
+  ...over,
+})
+
+async function chooseArea(text: string) {
+  fireEvent.click(screen.getByLabelText('Filter by area'))
+  await waitFor(() => expect(document.querySelectorAll('[role=option]').length).toBeGreaterThan(0))
+  const opt = [...document.querySelectorAll<HTMLElement>('[role=option]')].find((o) => o.textContent === text)
+  fireEvent.click(opt as HTMLElement)
+}
+
+const renderPage = () =>
+  render(
+    <MemoryRouter>
+      <AuditLog />
+    </MemoryRouter>,
+  )
+
+describe('Audit log', () => {
+  it('is titled and says who did what to what', async () => {
+    vi.spyOn(api, 'listAudit').mockResolvedValue({ items: [event()], total: 1 })
+    renderPage()
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Audit log' })).toBeInTheDocument()
+    const row = (await screen.findByText('orders-copy')).closest('tr')!
+    expect(within(row).getByText('admin@x.dev')).toBeInTheDocument()
+    expect(within(row).getByText('Deleted pipeline')).toBeInTheDocument()
+  })
+
+  it('shows what an update changed, never a value', async () => {
+    vi.spyOn(api, 'listAudit').mockResolvedValue({
+      items: [event({ action: 'connection.update', target_name: 'warehouse', detail: { fields: ['config'] } })],
+      total: 1,
+    })
+    renderPage()
+    expect(await screen.findByText('Changed config')).toBeInTheDocument()
+  })
+
+  it('shows a loading state, then an empty one', async () => {
+    let resolve!: (v: { items: AuditEvent[]; total: number }) => void
+    vi.spyOn(api, 'listAudit').mockReturnValue(new Promise((r) => (resolve = r)))
+    renderPage()
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    resolve({ items: [], total: 0 })
+    expect(await screen.findByText('No events yet.')).toBeInTheDocument()
+  })
+
+  it('reports a failed load and not an empty log', async () => {
+    vi.spyOn(api, 'listAudit').mockRejectedValue(new Error('boom'))
+    renderPage()
+    expect(await screen.findByText(/Could not load the audit log/)).toBeInTheDocument()
+    expect(screen.queryByText('No events yet.')).toBeNull()
+  })
+
+  it('asks for the first page, newest first as the API returns it', async () => {
+    const list = vi.spyOn(api, 'listAudit').mockResolvedValue({ items: [], total: 0 })
+    renderPage()
+    await waitFor(() => expect(list).toHaveBeenCalled())
+    expect(list).toHaveBeenLastCalledWith({ limit: 10, offset: 0, action: undefined })
+  })
+
+  it('filters by area and goes back to the first page', async () => {
+    const list = vi.spyOn(api, 'listAudit').mockResolvedValue({ items: [event()], total: 30 })
+    renderPage()
+    await screen.findByText('orders-copy')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 10, offset: 10, action: undefined }))
+
+    await chooseArea('Pipelines')
+
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 10, offset: 0, action: 'pipeline.' }))
+  })
+
+  it('says a filter matched nothing and offers to clear it', async () => {
+    vi.spyOn(api, 'listAudit').mockResolvedValue({ items: [], total: 0 })
+    renderPage()
+    await screen.findByText('No events yet.')
+
+    await chooseArea('Runs')
+
+    expect(await screen.findByText(/No events match this filter/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
+    expect(await screen.findByText('No events yet.')).toBeInTheDocument()
+  })
+})

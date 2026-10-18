@@ -1,16 +1,16 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 
 from dataroute.api import audit as svc
 from dataroute.api.deps import get_session, require
-from dataroute.api.schemas import AuditEventOut
+from dataroute.api.schemas import AuditPage
 
 router = APIRouter()
 
 
-@router.get("/audit", response_model=list[AuditEventOut])
+@router.get("/audit", response_model=AuditPage)
 def list_audit(
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    limit: int = 50,
+    offset: int = 0,
     action: str | None = None,
     user=Depends(require("audit:view")),
     db=Depends(get_session),

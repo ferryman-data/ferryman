@@ -1,3 +1,7 @@
+import json
+import os
+from pathlib import Path
+
 import pytest
 
 from dataroute.enums import UserRole
@@ -83,3 +87,22 @@ def test_using_a_connection_needs_to_see_it():
 
 def test_operating_a_pipeline_needs_to_see_its_runs():
     assert "runs:view" in IMPLIES["pipelines:view"]
+
+
+# The SPA's tests build a signed-in user from web/src/auth/permissions.contract.json, so the
+# roles they exercise are the roles the server enforces. Regenerate after an intended change:
+#   DATAROUTE_UPDATE_CONTRACT=1 uv run pytest tests/test_permissions.py
+_CONTRACT = Path(__file__).resolve().parents[2] / "web/src/auth/permissions.contract.json"
+
+
+def test_the_web_contract_matches_the_roles():
+    live = {
+        "all": sorted(ALL_PERMISSIONS),
+        "roles": {role.value: sorted(permissions_for(role)) for role in UserRole},
+    }
+    if os.environ.get("DATAROUTE_UPDATE_CONTRACT"):
+        _CONTRACT.write_text(json.dumps(live, indent=2) + "\n")
+    assert json.loads(_CONTRACT.read_text()) == live, (
+        f"{_CONTRACT.name} is out of date with permissions.py; regenerate it (see the comment "
+        "above) and make sure the web tests still pass"
+    )

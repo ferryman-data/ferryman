@@ -19,7 +19,7 @@ def _login(client, who):
 def _events(client, **params):
     r = client.get("/audit", params=params)
     assert r.status_code == 200, r.text
-    return r.json()
+    return r.json()["items"]
 
 
 def _actions(client, **params):
@@ -169,11 +169,23 @@ def test_the_action_filter_matches_a_prefix(client, user):
     assert set(_actions(client, action="pipeline.create")) == {"pipeline.create"}
 
 
-def test_the_limit_is_bounded(client, user):
+def test_the_page_says_how_many_events_there_are_in_all(client, user):
     _login(client, user)
-    assert client.get("/audit", params={"limit": 0}).status_code == 422
-    assert client.get("/audit", params={"limit": 201}).status_code == 422
-    assert client.get("/audit", params={"offset": -1}).status_code == 422
+    for i in range(4):
+        client.post("/connections", json={"name": f"c{i}", "role": "source",
+                    "connector": "postgres", "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"}})
+
+    page = client.get("/audit", params={"limit": 2, "action": "connection."}).json()
+
+    assert len(page["items"]) == 2
+    assert page["total"] == 4
+
+
+def test_out_of_range_paging_is_clamped_like_the_runs_list(client, user):
+    _login(client, user)
+    assert len(client.get("/audit", params={"limit": 0}).json()["items"]) == 1
+    assert client.get("/audit", params={"limit": 10_000}).status_code == 200
+    assert client.get("/audit", params={"offset": -5}).status_code == 200
 
 
 def test_one_tenant_never_sees_anothers_events(client, user, api_engine, new_client):

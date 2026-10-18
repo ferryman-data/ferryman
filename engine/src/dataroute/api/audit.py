@@ -1,7 +1,7 @@
 import logging
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from dataroute.db.models.audit import AuditEvent
 
@@ -41,9 +41,22 @@ def changed_fields(body) -> dict:
     return {"fields": sorted(body.model_dump(exclude_unset=True))}
 
 
-def list_events(db, tenant_id: uuid.UUID, limit: int, offset: int, action: str | None):
-    query = select(AuditEvent).where(AuditEvent.tenant_id == tenant_id)
+_DEFAULT_LIMIT = 50
+_MAX_LIMIT = 200
+
+
+def list_events(db, tenant_id: uuid.UUID, limit=_DEFAULT_LIMIT, offset=0, action: str | None = None) -> dict:
+    limit = max(1, min(limit, _MAX_LIMIT))
+    offset = max(0, offset)
+    filters = [AuditEvent.tenant_id == tenant_id]
     if action:
-        query = query.where(AuditEvent.action.startswith(action, autoescape=True))
-    query = query.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
-    return list(db.scalars(query.limit(limit).offset(offset)))
+        filters.append(AuditEvent.action.startswith(action, autoescape=True))
+    total = db.scalar(select(func.count()).select_from(AuditEvent).where(*filters))
+    stmt = (
+        select(AuditEvent)
+        .where(*filters)
+        .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return {"items": list(db.scalars(stmt)), "total": total or 0}

@@ -3,23 +3,43 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Layout, { navItemsFor } from './Layout'
 import * as auth from '../auth/AuthContext'
+import contract from '../auth/permissions.contract.json'
 import { ToastProvider } from '../toast/ToastContext'
 
 afterEach(() => vi.restoreAllMocks())
 
+const labels = (permissions: string[]) => navItemsFor(permissions).map((n) => n.label)
+const ROLE = contract.roles
+
 describe('navItemsFor', () => {
-  it('adds the Admin entry only for admins', () => {
-    expect(navItemsFor('ADMIN').map((n) => n.label)).toContain('Admin')
-    expect(navItemsFor('MEMBER').map((n) => n.label)).not.toContain('Admin')
-    expect(navItemsFor(undefined).map((n) => n.label)).not.toContain('Admin')
+  it('shows a section only to someone who may view it', () => {
+    expect(labels(['pipelines:view'])).toEqual(['Overview', 'Pipelines'])
+    expect(labels(['connections:view'])).toEqual(['Overview', 'Connections'])
+    expect(labels(['runs:view'])).toEqual(['Overview', 'Runs'])
+    expect(labels(['users:view'])).toEqual(['Overview', 'Admin'])
+    expect(labels(['audit:view'])).toEqual(['Overview', 'Audit log'])
   })
 
-  it('always includes the core sections', () => {
-    expect(navItemsFor('MEMBER').map((n) => n.label)).toEqual([
+  it('shows only the overview to someone who may view nothing', () => {
+    expect(labels([])).toEqual(['Overview'])
+  })
+
+  it('does not treat creating or deleting as permission to see the section', () => {
+    expect(labels(['pipelines:create', 'pipelines:delete'])).toEqual(['Overview'])
+  })
+
+  it('gives a member the working sections and no admin ones', () => {
+    expect(labels(ROLE.MEMBER)).toEqual(['Overview', 'Pipelines', 'Connections', 'Runs'])
+  })
+
+  it('gives an admin everything', () => {
+    expect(labels(ROLE.ADMIN)).toEqual([
       'Overview',
       'Pipelines',
       'Connections',
       'Runs',
+      'Admin',
+      'Audit log',
     ])
   })
 })
@@ -29,7 +49,7 @@ describe('Layout sign out', () => {
     // L-28: a rejected logout was an unhandled rejection; the user stayed signed in with
     // no feedback.
     vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN' },
+      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN', permissions: contract.roles.ADMIN },
       loading: false,
       login: vi.fn(),
       logout: vi.fn().mockRejectedValue(new Error('gateway timeout')),
@@ -50,7 +70,7 @@ describe('Layout footer', () => {
   it('names the tenant above the signed-in user', () => {
     // UX-35: the IA spec puts the team in the sidebar footer; it showed only the email.
     vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN', tenant_name: 'acme' },
+      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN', tenant_name: 'acme', permissions: contract.roles.ADMIN },
       loading: false,
       login: vi.fn(),
       logout: vi.fn(),
@@ -72,7 +92,7 @@ describe('Layout skip link', () => {
     // UX-04: seven tab stops (nav, theme toggle, sign out) came before the content on
     // every page.
     vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN' },
+      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN', permissions: contract.roles.ADMIN },
       loading: false,
       login: vi.fn(),
       logout: vi.fn(),
@@ -94,7 +114,7 @@ describe('Layout skip link', () => {
 describe('Layout mobile menu', () => {
   function shell() {
     vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN' },
+      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN', permissions: contract.roles.ADMIN },
       loading: false,
       login: vi.fn(),
       logout: vi.fn(),
@@ -179,7 +199,7 @@ describe('Layout mobile menu', () => {
 describe('Layout mobile menu focus', () => {
   function shell() {
     vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN' },
+      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN', permissions: contract.roles.ADMIN },
       loading: false,
       login: vi.fn(),
       logout: vi.fn(),

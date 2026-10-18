@@ -3,12 +3,25 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import AdminUsers from './AdminUsers'
 import { api, type User } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
+import contract from '../auth/permissions.contract.json'
 import * as auth from '../auth/AuthContext'
 
 afterEach(() => vi.restoreAllMocks())
 
-const me: User = { id: 'u1', email: 'admin@x.dev', tenant_id: 't1', role: 'ADMIN' }
-const other: User = { id: 'u2', email: 'member@x.dev', tenant_id: 't1', role: 'MEMBER' }
+const me: User = {
+  id: 'u1',
+  email: 'admin@x.dev',
+  tenant_id: 't1',
+  role: 'ADMIN',
+  permissions: contract.roles.ADMIN,
+}
+const other: User = {
+  id: 'u2',
+  email: 'member@x.dev',
+  tenant_id: 't1',
+  role: 'MEMBER',
+  permissions: contract.roles.MEMBER,
+}
 
 function renderPage(users: User[] = [me, other]) {
   vi.spyOn(auth, 'useAuth').mockReturnValue({

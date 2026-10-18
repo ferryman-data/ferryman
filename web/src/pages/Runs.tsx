@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useCan } from '../auth/permissions'
 import { api, type CatalogOptions, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
 import Pagination from '../components/Pagination'
@@ -11,6 +12,7 @@ import { isActive } from '../lib/runs'
 import { usePolling } from '../lib/usePolling'
 
 export default function Runs() {
+  const can = useCan()
   const [runs, setRuns] = useState<Run[] | null>(null)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -83,7 +85,7 @@ export default function Runs() {
         runs={runs}
         error={error}
         pipelineName={(id) => names[id] ?? id.slice(0, 8)}
-        onCancelled={() => setRefresh((n) => n + 1)}
+        onCancelled={can('pipelines:operate') ? () => setRefresh((n) => n + 1) : undefined}
         onClearFilters={
           status || pipelineId
             ? () => {

@@ -3,6 +3,7 @@ import { api, type Pipeline } from '../api/client'
 import { useToast } from '../toast/ToastContext'
 import DeleteButton from './DeleteButton'
 import ConfirmDialog from './ConfirmDialog'
+import { useCan } from '../auth/permissions'
 
 interface Props {
   pipeline: Pipeline
@@ -52,6 +53,9 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
   const [dropTable, setDropTable] = useState(false)
   const [modalError, setModalError] = useState<string | null>(null)
   const toast = useToast()
+  const can = useCan()
+  const canOperate = can('pipelines:operate')
+  const canDelete = can('pipelines:delete')
   const paused = pipeline.status === 'PAUSED'
   const disabled = pipeline.status === 'DISABLED'
   const toggleLabel = paused ? 'Resume schedule' : 'Pause schedule'
@@ -94,56 +98,62 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
   return (
     <>
     <div className="row-actions">
-      <button
-        type="button"
-        className="btn-icon"
-        disabled={busy || disabled}
-        aria-label={`Run ${pipeline.name} now`}
-        title={blocked ?? 'Run now'}
-        onClick={() => void act(() => api.triggerRun(pipeline.id), 'run queued')}
-      >
-        <RunIcon />
-      </button>
-      <button
-        type="button"
-        className="btn-icon"
-        disabled={busy || disabled}
-        aria-label={`${toggleLabel} for ${pipeline.name}`}
-        title={blocked ?? toggleLabel}
-        onClick={() =>
-          void act(
-            () => (paused ? api.resumePipeline(pipeline.id) : api.pausePipeline(pipeline.id)),
-            paused ? 'schedule resumed' : 'schedule paused',
-          )
-        }
-      >
-        {paused ? <ResumeIcon /> : <PauseIcon />}
-      </button>
-      <button
-        type="button"
-        className="btn-icon"
-        disabled={busy}
-        aria-label={`${disabled ? 'Enable' : 'Disable'} ${pipeline.name}`}
-        title={disabled ? 'Enable pipeline' : 'Disable pipeline'}
-        onClick={() =>
-          void act(
-            () => (disabled ? api.enablePipeline(pipeline.id) : api.disablePipeline(pipeline.id)),
-            disabled ? 'pipeline enabled' : 'pipeline disabled',
-          )
-        }
-      >
-        {disabled ? <EnableIcon /> : <DisableIcon />}
-      </button>
-      <DeleteButton
-        label={`Delete ${pipeline.name}`}
-        title="Delete pipeline"
-        disabled={busy}
-        onClick={() => {
-          setDropTable(false)
-          setModalError(null)
-          setConfirming(true)
-        }}
-      />
+      {canOperate && (
+        <>
+          <button
+            type="button"
+            className="btn-icon"
+            disabled={busy || disabled}
+            aria-label={`Run ${pipeline.name} now`}
+            title={blocked ?? 'Run now'}
+            onClick={() => void act(() => api.triggerRun(pipeline.id), 'run queued')}
+          >
+            <RunIcon />
+          </button>
+          <button
+            type="button"
+            className="btn-icon"
+            disabled={busy || disabled}
+            aria-label={`${toggleLabel} for ${pipeline.name}`}
+            title={blocked ?? toggleLabel}
+            onClick={() =>
+              void act(
+                () => (paused ? api.resumePipeline(pipeline.id) : api.pausePipeline(pipeline.id)),
+                paused ? 'schedule resumed' : 'schedule paused',
+              )
+            }
+          >
+            {paused ? <ResumeIcon /> : <PauseIcon />}
+          </button>
+          <button
+            type="button"
+            className="btn-icon"
+            disabled={busy}
+            aria-label={`${disabled ? 'Enable' : 'Disable'} ${pipeline.name}`}
+            title={disabled ? 'Enable pipeline' : 'Disable pipeline'}
+            onClick={() =>
+              void act(
+                () => (disabled ? api.enablePipeline(pipeline.id) : api.disablePipeline(pipeline.id)),
+                disabled ? 'pipeline enabled' : 'pipeline disabled',
+              )
+            }
+          >
+            {disabled ? <EnableIcon /> : <DisableIcon />}
+          </button>
+        </>
+      )}
+      {canDelete && (
+        <DeleteButton
+          label={`Delete ${pipeline.name}`}
+          title="Delete pipeline"
+          disabled={busy}
+          onClick={() => {
+            setDropTable(false)
+            setModalError(null)
+            setConfirming(true)
+          }}
+        />
+      )}
     </div>
     {confirming && (
       <ConfirmDialog
