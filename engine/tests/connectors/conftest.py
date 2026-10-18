@@ -18,7 +18,7 @@ def _pg_container():
         container = PostgresContainer("postgres:16-alpine")
         container.start()
     except Exception as exc:
-        unavailable("DOCKER", f"Postgres container unavailable (is Docker running?): {exc}")
+        unavailable("DOCKER", f"Postgres container unavailable (is Docker running?): {exc}", broken=True)
 
     try:
         yield container
@@ -109,7 +109,7 @@ def _cdc_container():
         )
         container.start()
     except Exception as exc:
-        unavailable("DOCKER", f"CDC wal2json container unavailable (is Docker running?): {exc}")
+        unavailable("DOCKER", f"CDC wal2json container unavailable (is Docker running?): {exc}", broken=True)
 
     try:
         yield container
@@ -152,7 +152,7 @@ def _mssql_container():
         )
         container.start()
     except Exception as exc:
-        unavailable("MSSQL", f"SQL Server container unavailable (is Docker running?): {exc}")
+        unavailable("MSSQL", f"SQL Server container unavailable (is Docker running?): {exc}", broken=True)
     try:
         yield container
     finally:

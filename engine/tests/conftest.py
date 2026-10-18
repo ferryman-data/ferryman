@@ -17,13 +17,25 @@ from dataroute.db.models.secret import Secret  # noqa: F401
 from dataroute.db.models.user import User  # noqa: F401
 
 
-def unavailable(kind: str, reason: str):
+def unavailable(kind: str, reason: str, *, broken: bool = False):
     # Integration fixtures skip when Docker or the ODBC driver is missing, which is right on
     # a laptop and wrong in CI, where a broken setup would otherwise pass green with the
     # integration tests silently skipped. CI sets DATAROUTE_REQUIRE_<kind> where the
     # dependency must exist.
+    #
+    # `broken` is for something that is installed but did not answer (Docker's daemon is not
+    # running): on a dev machine that is almost always a mistake, and skipping it printed a
+    # green run with 30 integration tests not run. It fails unless
+    # DATAROUTE_ALLOW_SKIP_<kind> says skipping is intended. Something that is simply not
+    # installed still skips.
     if os.environ.get(f"DATAROUTE_REQUIRE_{kind}"):
         pytest.fail(f"{reason} (DATAROUTE_REQUIRE_{kind} is set)", pytrace=False)
+    if broken and not os.environ.get(f"DATAROUTE_ALLOW_SKIP_{kind}"):
+        pytest.fail(
+            f"{reason}. Start it, or set DATAROUTE_ALLOW_SKIP_{kind}=1 to skip these tests "
+            "on purpose.",
+            pytrace=False,
+        )
     pytest.skip(reason)
 
 
