@@ -48,6 +48,7 @@ export default function Layout() {
   const [open, setOpen] = useState(false)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const firstLink = useRef<HTMLAnchorElement>(null)
+  const sidebarRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
     if (open) firstLink.current?.focus()
@@ -56,9 +57,32 @@ export default function Layout() {
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      setOpen(false)
-      toggleRef.current?.focus()
+      if (e.key === 'Escape') {
+        setOpen(false)
+        toggleRef.current?.focus()
+        return
+      }
+      if (e.key !== 'Tab') return
+      // Focus loops through the button and the menu: with the page behind inert, Tab would
+      // otherwise leave the document, and a reader would lose its place.
+      const controls = [
+        toggleRef.current,
+        ...(sidebarRef.current?.querySelectorAll<HTMLElement>('a[href], button:not([disabled])') ?? []),
+      ].filter((c): c is HTMLElement => c !== null)
+      if (controls.length === 0) return
+      const first = controls[0]
+      const last = controls[controls.length - 1]
+      const active = document.activeElement
+      if (!controls.includes(active as HTMLElement)) {
+        e.preventDefault()
+        first.focus()
+      } else if (e.shiftKey && active === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault()
+        first.focus()
+      }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
@@ -80,7 +104,7 @@ export default function Layout() {
     logout().catch((e) => toast.error(`Sign out failed: ${e instanceof Error ? e.message : e}`))
   return (
     <div className="app">
-      <a className="skip-link" href="#main">
+      <a className="skip-link" href="#main" inert={open}>
         Skip to content
       </a>
       <header className="topbar">
@@ -100,7 +124,7 @@ export default function Layout() {
         </button>
       </header>
       {open && <div className="sidebar-backdrop" onClick={() => setOpen(false)} />}
-      <aside id="sidebar" className={open ? 'sidebar open' : 'sidebar'}>
+      <aside ref={sidebarRef} id="sidebar" className={open ? 'sidebar open' : 'sidebar'}>
         <div className="brand">DataRoute</div>
         <nav>
           {navItemsFor(user?.role).map((n, i) => (
@@ -132,7 +156,7 @@ export default function Layout() {
           </button>
         </div>
       </aside>
-      <main className="content" id="main" tabIndex={-1}>
+      <main className="content" id="main" tabIndex={-1} inert={open}>
         <Outlet />
       </main>
     </div>

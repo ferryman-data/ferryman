@@ -175,3 +175,91 @@ describe('Layout mobile menu', () => {
     expect(sidebar().contains(screen.getByText('Light mode'))).toBe(true)
   })
 })
+
+describe('Layout mobile menu focus', () => {
+  function shell() {
+    vi.spyOn(auth, 'useAuth').mockReturnValue({
+      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN' },
+      loading: false,
+      login: vi.fn(),
+      logout: vi.fn(),
+    } as never)
+    return render(
+      <MemoryRouter>
+        <ToastProvider>
+          <Layout />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+  }
+  const toggle = () => screen.getByRole('button', { name: /menu/i })
+  const main = () => document.querySelector('main') as HTMLElement
+  const sidebarControls = () =>
+    [...document.querySelectorAll<HTMLElement>('aside.sidebar a, aside.sidebar button')]
+  const tab = (shift = false) =>
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Tab', shiftKey: shift })
+
+  it('keeps the page behind the menu out of reach while it is open', () => {
+    shell()
+    expect(main().hasAttribute('inert')).toBe(false)
+    expect(document.querySelector('.skip-link')?.hasAttribute('inert')).toBe(false)
+
+    fireEvent.click(toggle())
+    expect(main().hasAttribute('inert')).toBe(true)
+    expect(document.querySelector('.skip-link')?.hasAttribute('inert')).toBe(true)
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(main().hasAttribute('inert')).toBe(false)
+  })
+
+  it('wraps Tab from the last control in the menu round to the button', () => {
+    shell()
+    fireEvent.click(toggle())
+    const controls = sidebarControls()
+    controls[controls.length - 1].focus()
+
+    tab()
+
+    expect(document.activeElement).toBe(toggle())
+  })
+
+  it('wraps Shift+Tab from the button round to the last control in the menu', () => {
+    shell()
+    fireEvent.click(toggle())
+    toggle().focus()
+
+    tab(true)
+
+    const controls = sidebarControls()
+    expect(document.activeElement).toBe(controls[controls.length - 1])
+  })
+
+  it('leaves Tab alone in the middle of the menu', () => {
+    shell()
+    fireEvent.click(toggle())
+    const before = document.activeElement
+    const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    document.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(before)
+  })
+
+  it('brings focus back into the menu if it has strayed outside it', () => {
+    shell()
+    fireEvent.click(toggle())
+    ;(document.activeElement as HTMLElement).blur()
+    document.body.focus()
+
+    tab()
+
+    expect(document.activeElement).toBe(toggle())
+  })
+
+  it('does not touch Tab while the menu is closed', () => {
+    shell()
+    const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    document.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(false)
+  })
+})
