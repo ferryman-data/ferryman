@@ -180,19 +180,22 @@ export default function AdminRoles() {
             </p>
           )}
           {formError && <p className="error">{formError}</p>}
-          <label>
-            Name
-            <input value={name} onChange={(e) => setName(e.target.value)} disabled={!editable} maxLength={60} />
-          </label>
-          <label>
-            Description
-            <input
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              disabled={!editable}
-              maxLength={255}
-            />
-          </label>
+          <div className="role-fields">
+            <label>
+              Name
+              <input value={name} onChange={(e) => setName(e.target.value)} disabled={!editable} maxLength={60} />
+            </label>
+            <label>
+              Description
+              <input
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                disabled={!editable}
+                maxLength={255}
+              />
+            </label>
+          </div>
+          <div className="perm-groups">
           {groupPermissions(catalog).map((group) => (
             <fieldset key={group.label} className="perm-group">
               <legend>{group.label}</legend>
@@ -211,11 +214,11 @@ export default function AdminRoles() {
                     onChange={() => toggle(item.permission)}
                   />
                   <span>{item.description}</span>
-                  <code className="mono muted small">{item.permission}</code>
                 </label>
               ))}
             </fieldset>
           ))}
+          </div>
           <div className="actions">
             {editable && (
               <button type="submit" disabled={busy || !name.trim()}>

@@ -14,8 +14,16 @@ export interface PermissionGroup {
   items: PermissionInfo[]
 }
 
-// "view" leads each group: it is what the others in it require.
+// View leads each group, since the rest require it; delete closes it. An action nobody placed
+// goes before delete, alphabetically.
+const ACTIONS = ['view', 'create', 'update', 'set_role', 'operate', 'test', 'use']
 const actionOf = (permission: string) => permission.split(':')[1]
+const rank = (permission: string) => {
+  const action = actionOf(permission)
+  if (action === 'delete') return ACTIONS.length + 1
+  const at = ACTIONS.indexOf(action)
+  return at === -1 ? ACTIONS.length : at
+}
 
 export function groupPermissions(catalog: PermissionInfo[]): PermissionGroup[] {
   const known = new Set(GROUPS.map((g) => g.resource))
@@ -28,7 +36,7 @@ export function groupPermissions(catalog: PermissionInfo[]): PermissionGroup[] {
       label: GROUPS.find((g) => g.resource === resource)?.label ?? resource,
       items: catalog
         .filter((c) => c.permission.startsWith(`${resource}:`))
-        .sort((a, b) => Number(actionOf(b.permission) === 'view') - Number(actionOf(a.permission) === 'view')),
+        .sort((a, b) => rank(a.permission) - rank(b.permission) || a.permission.localeCompare(b.permission)),
     }))
     .filter((g) => g.items.length > 0)
 }

@@ -31,6 +31,25 @@ describe('groupPermissions', () => {
     expect(groups[2].items.map((i) => i.permission)).toEqual(['users:view', 'users:create'])
   })
 
+  it('orders actions as people think of them, whatever order the server sends', () => {
+    const shuffled = ['delete', 'operate', 'update', 'view', 'create'].map((a) => info(`pipelines:${a}`))
+    expect(groupPermissions(shuffled)[0].items.map((i) => i.permission)).toEqual([
+      'pipelines:view',
+      'pipelines:create',
+      'pipelines:update',
+      'pipelines:operate',
+      'pipelines:delete',
+    ])
+    const users = ['delete', 'set_role', 'update', 'create', 'view'].map((a) => info(`users:${a}`))
+    expect(groupPermissions(users)[0].items.map((i) => i.permission)).toEqual([
+      'users:view',
+      'users:create',
+      'users:update',
+      'users:set_role',
+      'users:delete',
+    ])
+  })
+
   it('shows a resource it has no label for under its own name, after the rest', () => {
     const groups = groupPermissions([...catalog, info('widgets:view')])
     expect(groups[groups.length - 1].label).toBe('widgets')
