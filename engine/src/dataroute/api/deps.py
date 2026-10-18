@@ -4,7 +4,7 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from dataroute.db.models.user import User
-from dataroute.enums import UserRole
+from dataroute.permissions import ALL_PERMISSIONS, permissions_for
 
 
 def get_fernet(request: Request):
@@ -38,8 +38,22 @@ def current_user(request: Request, db: Session = Depends(get_session)) -> User:
     return user
 
 
-def require_admin(user: User = Depends(current_user)) -> User:
-    # Gating is explicit per route, never inferred from the URL path.
-    if user.role != UserRole.ADMIN:
-        raise HTTPException(status_code=403, detail="Admin role required")
-    return user
+def require(*permissions: str):
+    # Gating is explicit per route, never inferred from the URL path or a role name. The
+    # permissions are kept on the dependency so tests/api/test_route_permissions.py can read
+    # them back off every route.
+    needed = frozenset(permissions)
+    unknown = needed - ALL_PERMISSIONS
+    if unknown or not needed:
+        raise ValueError(f"unknown or empty permission set: {sorted(unknown)}")
+
+    def dependency(user: User = Depends(current_user)) -> User:
+        missing = needed - permissions_for(user.role)
+        if missing:
+            raise HTTPException(
+                status_code=403, detail=f"Missing permission: {', '.join(sorted(missing))}"
+            )
+        return user
+
+    dependency.permissions = needed
+    return dependency

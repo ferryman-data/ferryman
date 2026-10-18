@@ -561,16 +561,22 @@ The wizard sends `target_config` (`{namespace, table}`, only `{table}` when the 
 The header and the review summary both name the route as `<connection> · <namespace>.<table> → <connection> · <namespace>.<table>` (one label, `fromLabel`/`toLabel`; the review used to say `pg-src.orders` with a dot), and the suggested pipeline name is built from the qualified source stream so same-named tables don't suggest the same name; it is derived from the current route (only what the user typed is state, `nameEdit`), so changing the source or destination before saving updates it, and a typed name is kept.
 `PipelineEditForm` has the same hazard for the *saved* key and cursor: once the schema loads it deselects a key column, or clears a cursor, that the table no longer has and shows a notice, which blocks Save until a valid one is picked (they were invisible in the column list, so couldn't be unticked); if the schema can't be read it blocks nothing, so a down source doesn't stop a rename.
 Column existence is `Object.hasOwn(columns, name)`, never `in`, which also matches inherited names such as `constructor`.
-Auth = **app login + tenant isolation** plus
-**fixed roles** (`UserRole.ADMIN` / `MEMBER`, migration `0006`): `deps.require_admin`
-gates the tenant-scoped `/users` CRUD and the SPA's `/admin/users` page, and the sidebar's
-Admin entry renders only for admins (`navItemsFor`) — that gate is cosmetic, the API is
-the boundary. Two guards keep a tenant from losing its administrator: you cannot change
-your own role, nor delete yourself. A separate "last admin" check is **deliberately
-absent** — `require_admin` means the actor is always an admin, so acting on anyone else
-always leaves one (see `test_at_least_one_admin_always_remains`). Custom roles /
-permission matrices are a later slice. **OAuth/SSO is a later add** (the `current_user`
-dep is mechanism-agnostic, so new login routes slot in without touching the rest). Secrets = **encrypted DB table** (Fernet).
+Auth = **app login + tenant isolation** plus **permissions**.
+A route asks for what it needs, never for a role: `deps.require("pipelines:delete")` (several allowed; all must be held) replaces `require_admin`, and refuses with 403 `Missing permission: …`.
+The catalog, `IMPLIES` and the two fixed roles (`UserRole.ADMIN` holds everything, `MEMBER` is view/create/update/operate pipelines plus view/use connections and view runs) live in code in `dataroute/permissions.py`; a role nobody defined holds nothing.
+`users.role` stays a VARCHAR, so custom roles later are a table of the same strings.
+- `resource:action`: pipelines `view/create/update/operate/delete`, connections `view/create/update/delete/test/use`, `runs:view`, `users:view/manage`, `audit:view`.
+  **`pipelines:operate`** (run, pause, resume, disable, enable, cancel a run) is deliberately apart from `update`: an edit can change the delete strategy or the key and destroy destination data, keeping a pipeline running cannot.
+  **`connections:use`** (tables, schemas, schema creation) is tenant-wide: whoever holds it reaches whatever any connection's stored credentials reach, and `pipelines:create` implies it. Per-connection access is not built; this is a known gap, not an oversight.
+  There is no "navigate" permission: the SPA's menu is derived from the `view` permissions.
+- `IMPLIES` says holding the key requires the value (nobody deletes what they cannot see); `tests/test_permissions.py` checks both roles are closed under it.
+- **Default deny, enforced by a test:** `tests/api/test_route_permissions.py` holds one table of every route and the permissions it asks for, reads them back off the real app, and fails on a route missing from the table, a table entry with no route, or any difference. It also calls every route as signed-out, admin and member. A new route must be added there; routes needing only a login (`/me`, the catalog) are listed apart.
+- `/me` and login return `permissions`; the SPA hides what it can't use, the API is the boundary. Permissions are read from the database role on every request, never from the cookie, so a change takes effect at once.
+- Two guards keep a tenant from losing its administrator: you cannot change your own role, nor delete yourself. A separate "last admin" check is still absent because only `users:manage` holders can act on users and only admins hold it; **revisit when a role other than admin can hold `users:manage`**, and add "you cannot grant what you do not hold" then.
+- **Audit log** (`audit_events`, migration `0013`; `GET /audit`, `audit:view`, admin only, newest first, `limit`/`offset`/`action` prefix): who, what and to what for sign-in, connection create/update/delete/create_namespace, pipeline create/update/pause/resume/disable/enable/delete, run trigger/cancel and user create/update/delete.
+  Recorded by the **route** after the action succeeded (`audit.record`), so a refused or failed request records nothing. The service commits on its own, so the event cannot share its transaction: a crash between the two loses the event, and a failed audit write is logged and swallowed rather than failing a request that already happened. **Known limit, not exactly-once.**
+  Actor email and target name are copied in and nothing references them, so history outlives both. Updates record **field names only, never values** (a connection update carries passwords). Not recorded: reads, failed sign-ins, and what the worker and scheduler do.
+**OAuth/SSO is a later add** (the `current_user` dep is mechanism-agnostic, so new login routes slot in without touching the rest). Secrets = **encrypted DB table** (Fernet).
 
 **Visual mockups must render in the app's real fonts** (UX review UX-01). The brainstorm
 companion's frame template sets only `font-family: system-ui` and loads no web fonts, and none of

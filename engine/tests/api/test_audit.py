@@ -1,0 +1,208 @@
+import uuid
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from dataroute.db.models.audit import AuditEvent
+from dataroute.db.models.tenant import Tenant
+from dataroute.db.models.user import User
+from dataroute.api.security import hash_password
+from dataroute.enums import UserRole
+from tests.api.test_pipelines import _connections, _payload
+
+
+def _login(client, who):
+    assert client.post("/auth/login", json={"email": who.email, "password": who.password}).status_code == 200
+
+
+def _events(client, **params):
+    r = client.get("/audit", params=params)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _actions(client, **params):
+    return [e["action"] for e in _events(client, **params)]
+
+
+def test_the_audit_log_needs_a_login(client):
+    assert client.get("/audit").status_code == 401
+
+
+def test_a_member_cannot_read_the_audit_log(client, member):
+    _login(client, member)
+    r = client.get("/audit")
+    assert r.status_code == 403
+    assert "audit:view" in r.json()["detail"]
+
+
+def test_signing_in_is_recorded(client, user):
+    _login(client, user)
+    [event] = [e for e in _events(client) if e["action"] == "auth.login"]
+    assert event["actor_email"] == user.email
+    assert event["target_type"] == "user"
+
+
+def test_creating_a_connection_records_who_what_and_the_name(client, user):
+    _login(client, user)
+    _connections(client)
+    created = [e for e in _events(client) if e["action"] == "connection.create"]
+    assert {e["target_name"] for e in created} == {"s", "d"}
+    assert all(e["actor_email"] == user.email and e["target_id"] for e in created)
+
+
+def test_a_connection_update_records_field_names_never_values(client, user):
+    _login(client, user)
+    s, _ = _connections(client)
+    client.patch(f"/connections/{s}", json={"name": "renamed", "config": {
+        "host": "h", "dbname": "d", "user": "u", "password": "hunter2-new"}})
+    [event] = [e for e in _events(client) if e["action"] == "connection.update"]
+    assert event["target_name"] == "renamed"
+    assert sorted(event["detail"]["fields"]) == ["config", "name"]
+    assert "hunter2" not in str(_events(client))
+
+
+def test_every_pipeline_change_is_recorded_under_its_own_action(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    p = client.post("/pipelines", json=_payload(s, d)).json()
+    client.patch(f"/pipelines/{p['id']}", json={"description": "x"})
+    client.post(f"/pipelines/{p['id']}/pause")
+    client.post(f"/pipelines/{p['id']}/resume")
+    client.post(f"/pipelines/{p['id']}/disable")
+    client.post(f"/pipelines/{p['id']}/enable")
+    client.post(f"/pipelines/{p['id']}/runs")
+
+    actions = _actions(client)
+
+    for expected in (
+        "pipeline.create", "pipeline.update", "pipeline.pause", "pipeline.resume",
+        "pipeline.disable", "pipeline.enable", "run.trigger",
+    ):
+        assert expected in actions, expected
+
+
+def test_a_deleted_pipeline_is_still_named_in_the_log(client, user, mocker):
+    _login(client, user)
+    s, d = _connections(client)
+    p = client.post("/pipelines", json=_payload(s, d, name="orders-copy")).json()
+    mocker.patch("dataroute.api.pipelines.get_registry", create=True)
+    assert client.delete(f"/pipelines/{p['id']}").status_code in (200, 204)
+
+    [event] = [e for e in _events(client) if e["action"] == "pipeline.delete"]
+
+    assert event["target_name"] == "orders-copy"
+    assert event["target_id"] == p["id"]
+    assert client.get(f"/pipelines/{p['id']}").status_code == 404
+
+
+def test_a_refused_request_records_nothing(client, member, api_engine):
+    _login(client, member)
+    assert client.delete(f"/pipelines/{uuid.uuid4()}").status_code == 403
+    assert client.post("/connections", json={}).status_code == 403
+
+    with Session(api_engine) as s:
+        actions = [e.action for e in s.scalars(select(AuditEvent))]
+    assert [a for a in actions if a != "auth.login"] == []
+
+
+def test_a_request_that_failed_records_nothing(client, user):
+    _login(client, user)
+    assert client.delete(f"/pipelines/{uuid.uuid4()}").status_code == 404
+    assert client.post(f"/pipelines/{uuid.uuid4()}/pause").status_code == 404
+    assert "pipeline.delete" not in _actions(client)
+    assert "pipeline.pause" not in _actions(client)
+
+
+def test_user_management_is_recorded(client, user):
+    _login(client, user)
+    created = client.post(
+        "/users", json={"email": "new@b.com", "password": "s3cret-pass", "role": "MEMBER"}
+    ).json()
+    client.patch(f"/users/{created['id']}", json={"role": "ADMIN"})
+    client.delete(f"/users/{created['id']}")
+
+    events = {e["action"]: e for e in _events(client) if e["action"].startswith("user.")}
+
+    assert events["user.create"]["target_name"] == "new@b.com"
+    assert events["user.update"]["detail"]["fields"] == ["role"]
+    assert events["user.delete"]["target_name"] == "new@b.com"
+    assert "s3cret" not in str(_events(client))
+
+
+def test_the_log_outlives_the_actor_and_the_target(client, user, new_client):
+    _login(client, user)
+    client.post("/users", json={"email": "gone@b.com", "password": "s3cret-pass", "role": "ADMIN"})
+    leaver = new_client()
+    leaver.post("/auth/login", json={"email": "gone@b.com", "password": "s3cret-pass"})
+    leaver.post("/connections", json={"name": "made-by-leaver", "role": "source",
+                "connector": "postgres", "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"}})
+    gone_id = next(u["id"] for u in client.get("/users").json() if u["email"] == "gone@b.com")
+
+    assert client.delete(f"/users/{gone_id}").status_code == 204
+
+    made = [e for e in _events(client) if e["target_name"] == "made-by-leaver"]
+    assert [e["actor_email"] for e in made] == ["gone@b.com"]
+
+
+def test_the_newest_event_comes_first_and_paging_works(client, user):
+    _login(client, user)
+    for i in range(5):
+        client.post("/connections", json={"name": f"c{i}", "role": "source",
+                    "connector": "postgres", "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"}})
+
+    names = [e["target_name"] for e in _events(client) if e["action"] == "connection.create"]
+    assert names == ["c4", "c3", "c2", "c1", "c0"]
+
+    page = _events(client, limit=2, offset=1)
+    assert len(page) == 2
+    assert [e["id"] for e in page] == [e["id"] for e in _events(client)[1:3]]
+
+
+def test_the_action_filter_matches_a_prefix(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    client.post("/pipelines", json=_payload(s, d))
+
+    assert set(_actions(client, action="connection.")) == {"connection.create"}
+    assert set(_actions(client, action="pipeline.create")) == {"pipeline.create"}
+
+
+def test_the_limit_is_bounded(client, user):
+    _login(client, user)
+    assert client.get("/audit", params={"limit": 0}).status_code == 422
+    assert client.get("/audit", params={"limit": 201}).status_code == 422
+    assert client.get("/audit", params={"offset": -1}).status_code == 422
+
+
+def test_one_tenant_never_sees_anothers_events(client, user, api_engine, new_client):
+    with Session(api_engine) as s:
+        other = Tenant(id=uuid.uuid4(), name="other")
+        s.add(other)
+        s.flush()
+        s.add(User(
+            id=uuid.uuid4(), tenant_id=other.id, email="elsewhere@x.com",
+            password_hash=hash_password("pw"), role=UserRole.ADMIN,
+        ))
+        s.commit()
+    outsider = new_client()
+    outsider.post("/auth/login", json={"email": "elsewhere@x.com", "password": "pw"})
+    outsider.post("/connections", json={"name": "secret-conn", "role": "source",
+                  "connector": "postgres", "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"}})
+
+    _login(client, user)
+
+    assert "secret-conn" not in str(_events(client))
+
+
+def test_a_failing_audit_write_does_not_fail_the_action(client, user, mocker):
+    _login(client, user)
+    s, d = _connections(client)
+    p = client.post("/pipelines", json=_payload(s, d)).json()
+    mocker.patch("dataroute.api.audit._insert", side_effect=RuntimeError("audit store down"))
+
+    r = client.post(f"/pipelines/{p['id']}/pause")
+
+    assert r.status_code == 200
+    assert r.json()["status"] == "PAUSED"

@@ -57,6 +57,10 @@ def create_user(session, tenant_id, payload) -> dict:
     return _serialize(row)
 
 
+def get_user(session, tenant_id, user_id) -> dict:
+    return _serialize(_get_in_tenant(session, tenant_id, user_id))
+
+
 def update_user(session, tenant_id, user_id, actor: User, payload) -> dict:
     row = _get_in_tenant(session, tenant_id, user_id)
     patch = payload.model_dump(exclude_unset=True)

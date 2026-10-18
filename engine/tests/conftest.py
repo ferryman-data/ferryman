@@ -14,6 +14,7 @@ from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.secret import Secret  # noqa: F401
+from dataroute.db.models.audit import AuditEvent  # noqa: F401
 from dataroute.db.models.user import User  # noqa: F401
 
 
