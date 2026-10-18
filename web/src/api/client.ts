@@ -5,6 +5,25 @@ export interface User {
   role: string
   // /me and login only (MeOut): the tenant the user works in.
   tenant_name?: string
+  // What the user may do (engine/src/dataroute/permissions.py). Hides what they can't use; the
+  // API refuses it regardless.
+  permissions: string[]
+}
+
+export interface AuditEvent {
+  id: string
+  actor_email: string
+  action: string
+  target_type: string
+  target_id: string | null
+  target_name: string | null
+  detail: Record<string, unknown> | null
+  created_at: string
+}
+
+export interface AuditPage {
+  items: AuditEvent[]
+  total: number
 }
 
 export interface JsonSchemaProp {
@@ -251,6 +270,14 @@ export const api = {
   logout: () => request<void>('POST', '/auth/logout'),
   me: () => request<User>('GET', '/me'),
 
+  listAudit: (params?: { action?: string; limit?: number; offset?: number }) => {
+    const q = new URLSearchParams()
+    if (params?.action) q.set('action', params.action)
+    if (params?.limit) q.set('limit', String(params.limit))
+    if (params?.offset) q.set('offset', String(params.offset))
+    const qs = q.toString()
+    return request<AuditPage>('GET', `/audit${qs ? `?${qs}` : ''}`)
+  },
   listUsers: () => request<User[]>('GET', '/users'),
   createUser: (body: { email: string; password: string; role: string }) =>
     request<User>('POST', '/users', body),

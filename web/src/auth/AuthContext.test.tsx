@@ -1,11 +1,18 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuth } from './AuthContext'
+import contract from './permissions.contract.json'
 import { api, ApiError, type User } from '../api/client'
 
 afterEach(() => vi.restoreAllMocks())
 
-const admin: User = { id: 'u1', email: 'a@b.com', tenant_id: 't1', role: 'ADMIN' }
+const admin: User = {
+  id: 'u1',
+  email: 'a@b.com',
+  tenant_id: 't1',
+  role: 'ADMIN',
+  permissions: contract.roles.ADMIN,
+}
 
 let ctx: ReturnType<typeof useAuth>
 // Assigned outside the component: a component reassigning a module variable breaks the

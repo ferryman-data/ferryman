@@ -8,8 +8,16 @@ import type { User } from './api/client'
 
 afterEach(() => vi.restoreAllMocks())
 
-const admin = { id: 'u1', email: 'a@b.com', tenant_id: 't1', role: 'ADMIN' } as User
-const member = { ...admin, role: 'MEMBER' } as User
+import contract from './auth/permissions.contract.json'
+
+const admin = {
+  id: 'u1',
+  email: 'a@b.com',
+  tenant_id: 't1',
+  role: 'ADMIN',
+  permissions: contract.roles.ADMIN,
+} as User
+const member = { ...admin, role: 'MEMBER', permissions: contract.roles.MEMBER } as User
 
 const mockAuth = (user: User | null, loading = false) =>
   vi.spyOn(auth, 'useAuth').mockReturnValue({
@@ -95,7 +103,30 @@ describe('App routing', () => {
   it('shows a member the guard instead of the users page', async () => {
     mockAuth(member)
     at('/admin/users')
-    await waitFor(() => expect(screen.getByText('Admins only')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('No access')).toBeInTheDocument())
     expect(screen.queryByText('+ New user')).toBeNull()
+  })
+
+  it.each([
+    ['/admin/audit', 'audit:view'],
+    ['/pipelines/new', 'pipelines:create'],
+    ['/connections/new', 'connections:create'],
+    ['/connections/c1/edit', 'connections:update'],
+  ])('refuses %s to a user without %s', async (path, permission) => {
+    mockAuth({ ...member, permissions: member.permissions.filter((p) => p !== permission) })
+    at(path)
+    await waitFor(() => expect(screen.getByText('No access')).toBeInTheDocument())
+  })
+
+  it('refuses the pipeline editor to a user who cannot update pipelines', async () => {
+    mockAuth({ ...member, permissions: member.permissions.filter((p) => p !== 'pipelines:update') })
+    at('/pipelines/p1/edit')
+    await waitFor(() => expect(screen.getByText('No access')).toBeInTheDocument())
+  })
+
+  it('lets a user with only the audit permission read the audit log', async () => {
+    mockAuth({ ...admin, permissions: ['audit:view'] })
+    at('/admin/audit')
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Audit log' })).toBeInTheDocument())
   })
 })

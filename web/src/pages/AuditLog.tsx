@@ -1,0 +1,122 @@
+import { useEffect, useState } from 'react'
+import { api, type AuditEvent } from '../api/client'
+import Pagination from '../components/Pagination'
+import Select from '../components/Select'
+import { AUDIT_AREAS, actionLabel, detailText } from '../lib/audit'
+import { loadFailed } from '../lib/errors'
+import { listStatus } from '../lib/listState'
+import { useLatestRequest } from '../lib/latest'
+import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
+import { shortWhen } from '../lib/runs'
+
+export default function AuditLog() {
+  const [events, setEvents] = useState<AuditEvent[] | null>(null)
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
+  const [area, setArea] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const beginRequest = useLatestRequest()
+
+  useEffect(() => {
+    const isCurrent = beginRequest()
+    api
+      .listAudit({ limit: pageSize, offset: (page - 1) * pageSize, action: area || undefined })
+      .then((p) => {
+        if (!isCurrent()) return
+        setEvents(p.items)
+        setTotal(p.total)
+        setError(null)
+      })
+      .catch((e) => {
+        if (isCurrent()) setError(loadFailed('the audit log', e))
+      })
+  }, [page, pageSize, area, beginRequest])
+
+  const status = listStatus(events, error)
+
+  return (
+    <div>
+      <div className="page-head">
+        <div className="titles">
+          <h1>Audit log</h1>
+          <span className="subtitle">Who changed what, newest first. Reading is not recorded.</span>
+        </div>
+      </div>
+      {error && <p className="error">{error}</p>}
+      <div className="table-filters">
+        <div className="pager-filter">
+          <span>Area</span>
+          <Select
+            ariaLabel="Filter by area"
+            value={area}
+            options={AUDIT_AREAS}
+            onChange={(v) => {
+              setArea(v)
+              setPage(1)
+            }}
+          />
+        </div>
+      </div>
+      <div className="table-scroll">
+        <table className="grid">
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Who</th>
+              <th>Action</th>
+              <th className="grow">Target</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody>
+            {status === 'loading' && (
+              <tr>
+                <td colSpan={5} className="muted">
+                  Loading…
+                </td>
+              </tr>
+            )}
+            {status === 'empty' && (
+              <tr>
+                <td colSpan={5} className="muted">
+                  {area ? (
+                    <>
+                      No events match this filter ·{' '}
+                      <button type="button" className="link" onClick={() => setArea('')}>
+                        Clear filter
+                      </button>
+                    </>
+                  ) : (
+                    'No events yet.'
+                  )}
+                </td>
+              </tr>
+            )}
+            {(events ?? []).map((e) => (
+              <tr key={e.id}>
+                <td className="mono" title={e.created_at}>
+                  {shortWhen(e.created_at)}
+                </td>
+                <td>{e.actor_email}</td>
+                <td>{actionLabel(e.action)}</td>
+                <td className="grow">{e.target_name ?? e.target_id ?? '—'}</td>
+                <td className="muted">{detailText(e)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Pagination
+        page={page}
+        pageSize={pageSize}
+        total={total}
+        onPage={setPage}
+        onPageSize={(n) => {
+          setPageSize(n)
+          setPage(1)
+        }}
+      />
+    </div>
+  )
+}

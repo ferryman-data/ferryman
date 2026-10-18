@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCan } from '../auth/permissions'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   api,
@@ -32,6 +33,7 @@ function configuredValue(conn: Connection | undefined, key: string): string {
 }
 
 export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+  const can = useCan()
   const [draft] = useState(loadDraft)
   const [params, setParams] = useSearchParams()
   const heading = useRef<HTMLHeadingElement>(null)
@@ -591,7 +593,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       {connectionsLoaded && (sourceConns.length === 0 || destConns.length === 0) && (
         <p className="muted">
           A pipeline needs a source and a destination connection.{' '}
-          <Link to="/connections/new?from=wizard">Add a connection</Link> first.
+          {can('connections:create') ? (
+            <>
+              <Link to="/connections/new?from=wizard">Add a connection</Link> first.
+            </>
+          ) : (
+            'Ask an administrator to add one.'
+          )}
         </p>
       )}
 

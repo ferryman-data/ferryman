@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCan } from '../auth/permissions'
 import { Link } from 'react-router-dom'
 import { api, type Connection, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
@@ -11,6 +12,7 @@ import { usePolling } from '../lib/usePolling'
 const fmt = (n: number) => n.toLocaleString()
 
 export default function Overview() {
+  const can = useCan()
   const [fetchedRuns, setRuns] = useState<Run[] | null>(null)
   const runs = fetchedRuns ?? []
   const [fetchedPipelines, setPipelines] = useState<Pipeline[] | null>(null)
@@ -82,13 +84,19 @@ export default function Overview() {
               : 'Your connections are in place — create the first pipeline.'}
           </p>
           {connections.length === 0 ? (
-            <Link to="/connections/new" className="btn">
-              Add a connection
-            </Link>
+            can('connections:create') ? (
+              <Link to="/connections/new" className="btn">
+                Add a connection
+              </Link>
+            ) : (
+              <p className="muted">Ask an administrator to add one.</p>
+            )
           ) : (
-            <Link to="/pipelines/new" className="btn">
-              New pipeline
-            </Link>
+            can('pipelines:create') && (
+              <Link to="/pipelines/new" className="btn">
+                New pipeline
+              </Link>
+            )
           )}
         </div>
       ) : (

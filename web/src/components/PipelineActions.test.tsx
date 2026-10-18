@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { signInAs } from '../test/signIn'
 import PipelineActions from './PipelineActions'
 import { ApiError, api, type Pipeline } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
@@ -8,6 +9,9 @@ import { ToastProvider } from '../toast/ToastContext'
 const withToasts = (ui: React.ReactElement) => <ToastProvider>{ui}</ToastProvider>
 
 afterEach(() => vi.restoreAllMocks())
+beforeEach(() => {
+  signInAs('ADMIN')
+})
 
 function pipeline(over: Partial<Pipeline> = {}): Pipeline {
   return {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCan } from '../auth/permissions'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, type CatalogOptions, type Connection, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
@@ -28,6 +29,7 @@ export default function PipelineDetail() {
 }
 
 function PipelineDetailPage({ id }: { id: string | undefined }) {
+  const can = useCan()
   const navigate = useNavigate()
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [runs, setRuns] = useState<Run[] | null>(null)
@@ -155,17 +157,19 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       <div className="page-head">
         <Breadcrumb trail={[{ label: 'Pipelines', to: '/pipelines' }, { label: pipeline.name }]} />
         <div className="row-actions">
-          <Link
-            to={`/pipelines/${pipeline.id}/edit`}
-            className="btn-icon"
-            aria-label="Edit pipeline"
-            title="Edit pipeline"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z" />
-              <path d="M14.5 5.5 18.5 9.5" />
-            </svg>
-          </Link>
+          {can('pipelines:update') && (
+            <Link
+              to={`/pipelines/${pipeline.id}/edit`}
+              className="btn-icon"
+              aria-label="Edit pipeline"
+              title="Edit pipeline"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z" />
+                <path d="M14.5 5.5 18.5 9.5" />
+              </svg>
+            </Link>
+          )}
           <PipelineActions
             pipeline={pipeline}
             onChanged={refresh}
@@ -178,16 +182,24 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
 
       <div className="card detail-card">
         <div className="spec">
-          <Link to={`/connections/${pipeline.source_connection_id}/edit`} className="node">
-            {src}
-          </Link>
+          {can('connections:update') ? (
+            <Link to={`/connections/${pipeline.source_connection_id}/edit`} className="node">
+              {src}
+            </Link>
+          ) : (
+            <span className="node">{src}</span>
+          )}
           <span className="tag">{pipeline.stream}</span>
           <svg className="arrow" viewBox="0 0 24 16" aria-hidden="true">
             <path d="M2 8h18M15 3l5 5-5 5" />
           </svg>
-          <Link to={`/connections/${pipeline.destination_connection_id}/edit`} className="node">
-            {dst}
-          </Link>
+          {can('connections:update') ? (
+            <Link to={`/connections/${pipeline.destination_connection_id}/edit`} className="node">
+              {dst}
+            </Link>
+          ) : (
+            <span className="node">{dst}</span>
+          )}
         </div>
         <dl className="kv">
           {pipeline.reads_from && (
@@ -276,7 +288,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       <RunsTable
         runs={runs}
         error={errors.runs ?? null}
-        onCancelled={refresh}
+        onCancelled={can('pipelines:operate') ? refresh : undefined}
         onClearFilters={
           status
             ? () => {

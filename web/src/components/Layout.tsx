@@ -4,40 +4,51 @@ import { useAuth } from '../auth/AuthContext'
 import { useTheme } from '../theme'
 import { useToast } from '../toast/ToastContext'
 
+// Each section is offered to someone who may view it. There is no separate "navigate"
+// permission: a section you can open but not read would be an empty page.
 const NAV = [
   {
     to: '/',
     label: 'Overview',
     end: true,
+    needs: null,
     d: 'M3.5 3.5h6v6h-6zM14.5 3.5h6v6h-6zM3.5 14.5h6v6h-6zM14.5 14.5h6v6h-6z',
   },
-  { to: '/pipelines', label: 'Pipelines', end: false, d: 'M3 7h18M3 12h18M3 17h18' },
+  { to: '/pipelines', label: 'Pipelines', end: false, needs: 'pipelines:view', d: 'M3 7h18M3 12h18M3 17h18' },
   {
     to: '/connections',
     label: 'Connections',
     end: false,
+    needs: 'connections:view',
     d: 'M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2.5 12H9M15 12h6.5',
   },
   {
     to: '/runs',
     label: 'Runs',
     end: false,
+    needs: 'runs:view',
     d: 'M12 7.5V12l3 2.5M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0',
+  },
+  {
+    to: '/admin/users',
+    label: 'Admin',
+    end: false,
+    needs: 'users:view',
+    d: 'M12 3.5 20 7v5.5c0 4.2-3.2 7.4-8 8.5-4.8-1.1-8-4.3-8-8.5V7z',
+  },
+  {
+    to: '/admin/audit',
+    label: 'Audit log',
+    end: false,
+    needs: 'audit:view',
+    d: 'M6.5 3.5h8l3 3v14h-11zM9.5 11h5M9.5 14.5h5',
   },
 ]
 
-// Rendered only for admins. The real enforcement is server-side (every /users call
-// requires the admin role); hiding the link just avoids showing a dead end.
-const ADMIN_NAV = {
-  to: '/admin/users',
-  label: 'Admin',
-  end: false,
-  d: 'M12 3.5 20 7v5.5c0 4.2-3.2 7.4-8 8.5-4.8-1.1-8-4.3-8-8.5V7z',
-}
-
-// Pure so the gating rule is testable without rendering the shell's two contexts.
-export function navItemsFor(role: string | undefined) {
-  return role === 'ADMIN' ? [...NAV, ADMIN_NAV] : NAV
+// Pure so the gating rule is testable without rendering the shell's two contexts. Hiding a
+// link is cosmetic; the API refuses the call regardless.
+export function navItemsFor(permissions: readonly string[] | undefined) {
+  return NAV.filter((n) => n.needs === null || permissions?.includes(n.needs))
 }
 
 export default function Layout() {
@@ -127,7 +138,7 @@ export default function Layout() {
       <aside ref={sidebarRef} id="sidebar" className={open ? 'sidebar open' : 'sidebar'}>
         <div className="brand">DataRoute</div>
         <nav>
-          {navItemsFor(user?.role).map((n, i) => (
+          {navItemsFor(user?.permissions).map((n, i) => (
             <NavLink
               key={n.to}
               ref={i === 0 ? firstLink : undefined}

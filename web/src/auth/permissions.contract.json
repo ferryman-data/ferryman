@@ -1,0 +1,47 @@
+{
+  "all": [
+    "audit:view",
+    "connections:create",
+    "connections:delete",
+    "connections:test",
+    "connections:update",
+    "connections:use",
+    "connections:view",
+    "pipelines:create",
+    "pipelines:delete",
+    "pipelines:operate",
+    "pipelines:update",
+    "pipelines:view",
+    "runs:view",
+    "users:manage",
+    "users:view"
+  ],
+  "roles": {
+    "ADMIN": [
+      "audit:view",
+      "connections:create",
+      "connections:delete",
+      "connections:test",
+      "connections:update",
+      "connections:use",
+      "connections:view",
+      "pipelines:create",
+      "pipelines:delete",
+      "pipelines:operate",
+      "pipelines:update",
+      "pipelines:view",
+      "runs:view",
+      "users:manage",
+      "users:view"
+    ],
+    "MEMBER": [
+      "connections:use",
+      "connections:view",
+      "pipelines:create",
+      "pipelines:operate",
+      "pipelines:update",
+      "pipelines:view",
+      "runs:view"
+    ]
+  }
+}

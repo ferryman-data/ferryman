@@ -1,0 +1,184 @@
+import uuid
+
+import pytest
+from fastapi.routing import APIRoute
+
+from dataroute.api.app import create_app
+from dataroute.api.deps import current_user
+from dataroute.enums import UserRole
+from dataroute.permissions import permissions_for
+
+# The one table that says who may call what. Changing a route's permission means changing this,
+# on purpose.
+EXPECTED = {
+    ("POST", "/connections"): {"connections:create"},
+    ("GET", "/connections"): {"connections:view"},
+    ("GET", "/connections/{conn_id}"): {"connections:view"},
+    ("PATCH", "/connections/{conn_id}"): {"connections:update"},
+    ("DELETE", "/connections/{conn_id}"): {"connections:delete"},
+    ("POST", "/connections/{conn_id}/test"): {"connections:test"},
+    ("GET", "/connections/{conn_id}/streams"): {"connections:use"},
+    ("GET", "/connections/{conn_id}/streams/{stream}/schema"): {"connections:use"},
+    ("GET", "/connections/{conn_id}/namespaces"): {"connections:use"},
+    ("GET", "/connections/{conn_id}/targets"): {"connections:use", "pipelines:view"},
+    ("POST", "/connections/{conn_id}/namespaces"): {"connections:use", "pipelines:create"},
+    ("POST", "/pipelines"): {"pipelines:create", "connections:use"},
+    ("POST", "/pipelines/validate"): {"pipelines:create", "connections:use"},
+    ("GET", "/pipelines"): {"pipelines:view"},
+    ("GET", "/pipelines/{pipeline_id}"): {"pipelines:view"},
+    ("PATCH", "/pipelines/{pipeline_id}"): {"pipelines:update"},
+    ("POST", "/pipelines/{pipeline_id}/pause"): {"pipelines:operate"},
+    ("POST", "/pipelines/{pipeline_id}/resume"): {"pipelines:operate"},
+    ("POST", "/pipelines/{pipeline_id}/disable"): {"pipelines:operate"},
+    ("POST", "/pipelines/{pipeline_id}/enable"): {"pipelines:operate"},
+    ("DELETE", "/pipelines/{pipeline_id}"): {"pipelines:delete"},
+    ("GET", "/runs"): {"runs:view"},
+    ("GET", "/pipelines/{pipeline_id}/runs"): {"runs:view"},
+    ("POST", "/pipelines/{pipeline_id}/runs"): {"pipelines:operate"},
+    ("POST", "/runs/{run_id}/cancel"): {"pipelines:operate"},
+    ("GET", "/users"): {"users:view"},
+    ("POST", "/users"): {"users:manage"},
+    ("PATCH", "/users/{user_id}"): {"users:manage"},
+    ("DELETE", "/users/{user_id}"): {"users:manage"},
+    ("GET", "/audit"): {"audit:view"},
+}
+# Needs a login, nothing more: the shell and the catalog every signed-in user works with.
+AUTHENTICATED_ONLY = {("GET", "/me"), ("GET", "/catalog/connectors"), ("GET", "/catalog/options")}
+# Needs nothing: signing in and out, and the health check.
+OPEN = {("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/health")}
+
+
+def _gate(route):
+    permissions: set[str] = set()
+    authenticated = False
+
+    def walk(dependant):
+        nonlocal authenticated
+        for sub in dependant.dependencies:
+            if sub.call is current_user:
+                authenticated = True
+            permissions.update(getattr(sub.call, "permissions", ()))
+            walk(sub)
+
+    walk(route.dependant)
+    return permissions, authenticated
+
+
+@pytest.fixture
+def routes(api_engine, fernet_key):
+    app = create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key)
+    found = {}
+    for route in app.routes:
+        if isinstance(route, APIRoute):
+            for method in route.methods - {"HEAD", "OPTIONS"}:
+                found[(method, route.path)] = route
+    return found
+
+
+def test_every_route_declares_who_may_call_it(routes):
+    undeclared = sorted(
+        key for key in routes
+        if key not in EXPECTED and key not in AUTHENTICATED_ONLY and key not in OPEN
+    )
+    assert undeclared == [], f"no permission declared in this table for: {undeclared}"
+
+
+def test_the_table_has_no_route_that_no_longer_exists(routes):
+    stale = sorted(k for k in set(EXPECTED) | AUTHENTICATED_ONLY | OPEN if k not in routes)
+    assert stale == []
+
+
+def test_each_route_asks_for_exactly_the_permissions_in_the_table(routes):
+    wrong = {}
+    for key, expected in EXPECTED.items():
+        permissions, authenticated = routes[key] and _gate(routes[key])
+        if permissions != expected or not authenticated:
+            wrong[key] = (permissions, expected, authenticated)
+    assert wrong == {}
+
+
+def test_the_authenticated_only_routes_ask_for_no_permission(routes):
+    for key in AUTHENTICATED_ONLY:
+        permissions, authenticated = _gate(routes[key])
+        assert permissions == set() and authenticated, key
+
+
+def test_the_open_routes_ask_for_nothing(routes):
+    for key in OPEN - {("POST", "/auth/logout")}:
+        permissions, _ = _gate(routes[key])
+        assert permissions == set(), key
+
+
+def _call(client, method, path):
+    url = (
+        path.replace("{conn_id}", str(uuid.uuid4()))
+        .replace("{pipeline_id}", str(uuid.uuid4()))
+        .replace("{run_id}", str(uuid.uuid4()))
+        .replace("{user_id}", str(uuid.uuid4()))
+        .replace("{stream}", "orders")
+    )
+    return client.request(method, url, json={} if method in {"POST", "PATCH"} else None)
+
+
+def _login(client, who):
+    assert client.post("/auth/login", json={"email": who.email, "password": who.password}).status_code == 200
+
+
+@pytest.mark.parametrize("key", sorted(EXPECTED))
+def test_nobody_signed_out_gets_in(client, key):
+    assert _call(client, *key).status_code == 401
+
+
+@pytest.mark.parametrize("key", sorted(EXPECTED))
+@pytest.mark.parametrize("who, role", [("user", UserRole.ADMIN), ("member", UserRole.MEMBER)])
+def test_a_role_is_refused_exactly_what_it_lacks(request, client, key, who, role):
+    _login(client, request.getfixturevalue(who))
+    allowed = EXPECTED[key] <= permissions_for(role)
+
+    status = _call(client, *key).status_code
+
+    if allowed:
+        assert status not in (401, 403), f"{role.value} should reach {key}, got {status}"
+    else:
+        assert status == 403, f"{role.value} should be refused {key}, got {status}"
+
+
+def test_the_refusal_names_the_missing_permission(client, member):
+    _login(client, member)
+    r = client.delete(f"/pipelines/{uuid.uuid4()}")
+    assert r.status_code == 403
+    assert "pipelines:delete" in r.json()["detail"]
+
+
+def test_the_refusal_lists_everything_missing(client, member):
+    _login(client, member)
+    # A member lacks connections:create only; pipelines:create plus connections:use it holds.
+    r = client.post("/connections", json={})
+    assert "connections:create" in r.json()["detail"]
+
+
+def test_a_member_can_still_build_and_run_pipelines(client, member):
+    _login(client, member)
+    assert _call(client, "GET", "/pipelines").status_code == 200
+    assert _call(client, "POST", "/pipelines").status_code == 422
+    assert _call(client, "POST", "/pipelines/{pipeline_id}/pause").status_code == 404
+
+
+def test_the_catalog_and_me_need_only_a_login(client, member):
+    _login(client, member)
+    assert client.get("/me").status_code == 200
+    assert client.get("/catalog/options").status_code == 200
+    assert client.get("/catalog/connectors").status_code == 200
+
+
+def test_me_publishes_the_permissions_the_role_holds(client, member, user):
+    _login(client, member)
+    assert set(client.get("/me").json()["permissions"]) == set(permissions_for(UserRole.MEMBER))
+    client.post("/auth/logout")
+    _login(client, user)
+    assert set(client.get("/me").json()["permissions"]) == set(permissions_for(UserRole.ADMIN))
+
+
+def test_login_returns_the_permissions_too(client, member):
+    r = client.post("/auth/login", json={"email": member.email, "password": member.password})
+    assert set(r.json()["permissions"]) == set(permissions_for(UserRole.MEMBER))

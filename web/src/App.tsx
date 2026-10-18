@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
 import Login from './auth/Login'
@@ -12,8 +13,14 @@ import ConnectionNew from './pages/ConnectionNew'
 import ConnectionEdit from './pages/ConnectionEdit'
 import Runs from './pages/Runs'
 import AdminUsers from './pages/AdminUsers'
-import RequireAdmin from './components/RequireAdmin'
+import RequirePermission from './components/RequirePermission'
+import AuditLog from './pages/AuditLog'
 import NotFound from './pages/NotFound'
+
+// The route table names the permission each page needs, in one place.
+const guard = (permission: string, page: ReactNode) => (
+  <RequirePermission permission={permission}>{page}</RequirePermission>
+)
 
 export default function App() {
   const { user, loading } = useAuth()
@@ -30,22 +37,16 @@ export default function App() {
     <Routes>
       <Route element={<Layout />}>
         <Route path="/" element={<Overview />} />
-        <Route path="/pipelines" element={<Pipelines />} />
-        <Route path="/pipelines/new" element={<PipelineNew />} />
-        <Route path="/pipelines/:id" element={<PipelineDetail />} />
-        <Route path="/pipelines/:id/edit" element={<PipelineEdit />} />
-        <Route path="/connections" element={<Connections />} />
-        <Route path="/connections/new" element={<ConnectionNew />} />
-        <Route path="/connections/:id/edit" element={<ConnectionEdit />} />
-        <Route path="/runs" element={<Runs />} />
-        <Route
-          path="/admin/users"
-          element={
-            <RequireAdmin>
-              <AdminUsers />
-            </RequireAdmin>
-          }
-        />
+        <Route path="/pipelines" element={guard('pipelines:view', <Pipelines />)} />
+        <Route path="/pipelines/new" element={guard('pipelines:create', <PipelineNew />)} />
+        <Route path="/pipelines/:id" element={guard('pipelines:view', <PipelineDetail />)} />
+        <Route path="/pipelines/:id/edit" element={guard('pipelines:update', <PipelineEdit />)} />
+        <Route path="/connections" element={guard('connections:view', <Connections />)} />
+        <Route path="/connections/new" element={guard('connections:create', <ConnectionNew />)} />
+        <Route path="/connections/:id/edit" element={guard('connections:update', <ConnectionEdit />)} />
+        <Route path="/runs" element={guard('runs:view', <Runs />)} />
+        <Route path="/admin/users" element={guard('users:view', <AdminUsers />)} />
+        <Route path="/admin/audit" element={guard('audit:view', <AuditLog />)} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

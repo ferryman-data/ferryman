@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { signInAs } from '../test/signIn'
 import { MemoryRouter } from 'react-router-dom'
 import PipelineDetail from './PipelineDetail'
 import { api, type CatalogOptions, type Connection, type Pipeline, type Run } from '../api/client'
@@ -10,6 +11,9 @@ const params = vi.hoisted(() => ({ id: 'p1' }))
 afterEach(() => {
   vi.restoreAllMocks()
   params.id = 'p1'
+})
+beforeEach(() => {
+  signInAs('ADMIN')
 })
 
 vi.mock('react-router-dom', async (orig) => {

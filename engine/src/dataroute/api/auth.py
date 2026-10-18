@@ -1,6 +1,7 @@
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from dataroute.permissions import permissions_for
 from dataroute.api.security import DUMMY_HASH, verify_password
 from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User
@@ -40,4 +41,5 @@ def me(session, user: User) -> dict:
         "tenant_id": user.tenant_id,
         "role": user.role.value,
         "tenant_name": tenant.name,
+        "permissions": sorted(permissions_for(user.role)),
     }

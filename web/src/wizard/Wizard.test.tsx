@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { signInAs } from '../test/signIn'
 import { useEffect } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import Wizard from './Wizard'
@@ -9,6 +10,9 @@ import { api, type CatalogOptions, type Connection, type ConnectorCatalogEntry }
 afterEach(() => {
   vi.restoreAllMocks()
   sessionStorage.clear()
+})
+beforeEach(() => {
+  signInAs('ADMIN')
 })
 
 let location = ''

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { signInAs } from '../test/signIn'
 import { MemoryRouter } from 'react-router-dom'
 import ConnectionNew from './ConnectionNew'
 import ConnectionEdit from './ConnectionEdit'
@@ -9,6 +10,9 @@ import { api, type Connection, type Pipeline } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 
 afterEach(() => vi.restoreAllMocks())
+beforeEach(() => {
+  signInAs('ADMIN')
+})
 
 const navigate = vi.fn()
 vi.mock('react-router-dom', async (orig) => {

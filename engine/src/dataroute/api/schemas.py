@@ -1,3 +1,4 @@
+from datetime import datetime
 import uuid
 
 from typing import Annotated
@@ -40,6 +41,8 @@ class UserOut(BaseModel):
 class MeOut(UserOut):
     # The signed-in user's own view: the SPA shows which tenant it is working in.
     tenant_name: str
+    # What this user may do; the SPA hides what it can't, the API refuses it regardless.
+    permissions: list[str]
 
 
 class ConnectionCreate(BaseModel):
@@ -270,3 +273,21 @@ class StreamSchemaOut(BaseModel):
 class ValidationOut(BaseModel):
     valid: bool
     errors: list[str]
+
+
+class AuditEventOut(BaseModel):
+    id: uuid.UUID
+    actor_email: str
+    action: str
+    target_type: str
+    target_id: str | None
+    target_name: str | None
+    detail: dict | None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AuditPage(BaseModel):
+    items: list[AuditEventOut]
+    total: int
