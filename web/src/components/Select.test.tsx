@@ -227,4 +227,40 @@ describe('Select disabled options', () => {
 
     expect(activeLabel(trigger)).not.toContain('Bravo')
   })
+
+  it('keeps the label and the note apart, so a long label can shrink without hiding the note', () => {
+    const { trigger } = setup({
+      options: [
+        { value: 'a', label: 'a_very_long_table_name'.repeat(5), disabled: true, note: 'Pipeline already configured: p1' },
+        { value: 'b', label: 'Bravo' },
+      ],
+      value: 'b',
+    })
+    open(trigger)
+
+    const first = document.querySelector('[role=option]') as HTMLElement
+    expect(first.querySelector('.select-label')?.textContent).toBe('a_very_long_table_name'.repeat(5))
+    expect(first.querySelector('.select-note')?.textContent).toBe('Pipeline already configured: p1')
+  })
+
+  it('shows the whole label and note as a tooltip, since either can be cut short', () => {
+    const { trigger } = setup({
+      options: [{ value: 'a', label: 'Alpha', disabled: true, note: 'Pipeline already configured: p1' }],
+      value: '',
+    })
+    open(trigger)
+
+    expect((document.querySelector('[role=option]') as HTMLElement).title).toBe(
+      'Alpha: Pipeline already configured: p1',
+    )
+  })
+
+  it('uses a given tooltip over the generated one', () => {
+    const { trigger } = setup({
+      options: [{ value: 'a', label: 'Alpha', title: 'custom', note: 'n' }],
+      value: '',
+    })
+    open(trigger)
+    expect((document.querySelector('[role=option]') as HTMLElement).title).toBe('custom')
+  })
 })

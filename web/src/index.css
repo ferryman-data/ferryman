@@ -949,7 +949,13 @@ table.grid.col-table input[type='checkbox'] {
   color: var(--muted);
   cursor: not-allowed;
 }
+.select-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .select-note {
+  flex-shrink: 0;
   margin-left: var(--space-2);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
