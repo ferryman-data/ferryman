@@ -38,7 +38,7 @@ Schedules are `FIXED_INTERVAL`, `SLA_DRIVEN` (keep the data no staler than a tar
 | Connector | Read strategies | Notes |
 |---|---|---|
 | PostgreSQL | `FULL_LOAD`, `INCREMENTAL`, `CDC` | CDC uses logical replication through the `wal2json` plugin, with one replication slot per pipeline. See the CDC prerequisites below. |
-| Azure SQL / SQL Server | `FULL_LOAD`, `INCREMENTAL` | Source only. SQL authentication over TLS. Needs the Microsoft ODBC Driver 17 or 18 for SQL Server (the API and worker images include driver 18). No CDC. |
+| Azure SQL / SQL Server | `FULL_LOAD`, `INCREMENTAL` | Source only. SQL authentication over TLS. Needs the Microsoft ODBC Driver 17 or 18 for SQL Server (the API and worker images include driver 18). A table with a primary key is read in pages (the connection's "Rows per query", default 10,000), so a long read holds no locks while rows are written; an `INCREMENTAL` run past its watermark is paged only when an index orders the table by the cursor then the primary key (an index on the cursor alone does, on a table clustered on its primary key), and is otherwise read in one query. No CDC. |
 
 **Destinations**
 
