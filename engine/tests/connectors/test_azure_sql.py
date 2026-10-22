@@ -4,7 +4,10 @@ from dataroute.connectors.sources.azure_sql import (
     AzureSqlSource,
     _build_connection_string,
     _build_extract_query,
+    _build_page_query,
     _cursor_param,
+    _key_cast,
+    _page_key_params,
     _sqlserver_to_pg_type,
 )
 from dataroute.enums import ReadStrategy
@@ -243,6 +246,69 @@ def test_extract_query_escapes_bracket_in_identifier():
     assert _build_extract_query("dbo", "we]ird", None, False) == "SELECT * FROM [dbo].[we]]ird]"
 
 
+@pytest.mark.parametrize("dtype, char_len, precision, scale, dt_precision, collation, expected", [
+    ("int", None, 10, 0, None, None, "CAST(? AS int)"),
+    ("bigint", None, 19, 0, None, None, "CAST(? AS bigint)"),
+    ("uniqueidentifier", None, None, None, None, None, "CAST(? AS uniqueidentifier)"),
+    ("decimal", None, 18, 2, None, None, "CAST(? AS decimal(18,2))"),
+    ("datetime", None, None, None, 3, None, "CAST(? AS datetime)"),
+    ("datetime2", None, None, None, 7, None, "CAST(? AS datetime2(7))"),
+    ("datetimeoffset", None, None, None, 3, None, "CAST(? AS datetimeoffset(3))"),
+    ("binary", 16, None, None, None, None, "CAST(? AS binary(16))"),
+    ("varchar", 20, None, None, None, "Greek_CI_AS", "CAST(? COLLATE Greek_CI_AS AS varchar(20))"),
+    ("NVARCHAR", 50, None, None, None, "Latin1_General_CI_AS",
+     "CAST(? COLLATE Latin1_General_CI_AS AS nvarchar(50))"),
+])
+def test_key_cast_compares_as_the_columns_own_type(
+    dtype, char_len, precision, scale, dt_precision, collation, expected
+):
+    assert _key_cast(dtype, char_len, precision, scale, dt_precision, collation) == expected
+
+
+@pytest.mark.parametrize("dtype, char_len", [
+    ("float", None), ("real", None), ("sql_variant", None), ("hierarchyid", None),
+    ("varchar", -1), ("rowversion", None),
+])
+def test_key_cast_refuses_columns_it_cannot_page_on(dtype, char_len):
+    assert _key_cast(dtype, char_len, None, None, None, None) is None
+
+
+def test_page_query_first_page():
+    key = [("id", "int", "CAST(? AS int)")]
+    assert _build_page_query("dbo", "t", key, after=False) == (
+        "SELECT TOP (?) *, [id] FROM [dbo].[t] AS src ORDER BY src.[id]"
+    )
+
+
+def test_page_query_continues_past_the_last_key():
+    key = [("id", "int", "CAST(? AS int)")]
+    assert _build_page_query("dbo", "t", key, after=True) == (
+        "SELECT TOP (?) *, [id] FROM [dbo].[t] AS src WHERE ([id] > CAST(? AS int)) "
+        "ORDER BY src.[id]"
+    )
+    assert _page_key_params([5]) == [5]
+
+
+def test_page_query_continues_past_a_composite_key():
+    key = [("a", "int", "CAST(? AS int)"), ("b]", "datetime2", "CAST(? AS datetime2(7))")]
+    query = _build_page_query(
+        "dbo", "t", key, after=True, columns=[("a", "int"), ("v", "sql_variant")]
+    )
+    assert query == (
+        "SELECT TOP (?) [a], CAST([v] AS nvarchar(4000)) AS [v], "
+        "[a], CONVERT(nvarchar(40), [b]]], 121) FROM [dbo].[t] AS src "
+        "WHERE [a] >= CAST(? AS int) AND "
+        "(([a] > CAST(? AS int)) OR ([a] = CAST(? AS int) AND [b]]] > CAST(? AS datetime2(7)))) "
+        "ORDER BY src.[a], src.[b]]]"
+    )
+    assert _page_key_params([1, "d"]) == [1, 1, 1, "d"]
+
+
+def test_page_size_is_bounded_in_the_config_schema():
+    prop = AzureSqlSource.config_schema["properties"]["page_size"]
+    assert (prop["type"], prop["minimum"], prop["maximum"]) == ("integer", 1, 1_000_000)
+
+
 # --- Integration tests: real SQL Server container. Skip without pyodbc + Docker.
 # Not run in the macOS dev env (no ODBC driver); verified in the worker image / CI.
 
@@ -323,6 +389,133 @@ def test_extract_incremental(mssql_config):
         src.close()
     assert sorted(r.data["v"] for r in inclusive) == [20, 30]
     assert sorted(r.data["v"] for r in exclusive) == [30]
+
+
+def _extract_paged(config, stream, page_size, state=None):
+    src = AzureSqlSource()
+    src.connect({**config, "page_size": page_size})
+    try:
+        return [r.data for r in src.extract(stream, state)]
+    finally:
+        src.close()
+
+
+@pytest.mark.parametrize("key_ddl, values", [
+    ("k int", [str(i) for i in range(1, 11)]),
+    # A Greek key in a Latin1 database: compared through the database's code page it read
+    # as '???' and sorted below every row.
+    ("k varchar(10) COLLATE Greek_CI_AS", ["N'α'", "N'β'", "N'γ'", "N'δ'", "N'ε'", "N'ω'", "N'αα'"]),
+    ("k datetime", [f"'2026-01-01T00:00:00.{ms:03d}'" for ms in (0, 3, 7, 10, 13, 17, 20)]),
+    # pyodbc reads these as microseconds; distinct only in the seventh digit, they were
+    # one key to the pager.
+    ("k datetime2(7)", [f"'2026-01-01T00:00:00.123456{d}'" for d in range(1, 8)]
+     + ["'2026-01-01T00:00:01.5'"]),
+    ("k datetimeoffset", ["'2026-01-01T00:00:00.0000001+05:00'", "'2026-01-01T00:00:00+00:00'",
+                          "'2026-01-01T00:00:00-05:00'", "'2026-01-01T00:00:01-05:00'"]),
+    ("k time", ["'00:00:00.1234567'", "'00:00:00.1234568'", "'00:00:00.3'", "'12:00:00'"]),
+    ("k uniqueidentifier", [f"'00000000-0000-0000-0000-{i:012d}'" for i in range(1, 6)]
+     + ["'00000000-0000-0000-0001-000000000000'", "'01000000-0000-0000-0000-000000000000'"]),
+    ("k decimal(10,2)", ["1.10", "1.20", "2.00", "-3.50", "10.01"]),
+])
+def test_a_paged_read_returns_every_row_once(mssql_config, key_ddl, values):
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.paged",
+        f"CREATE TABLE dbo.paged ({key_ddl} NOT NULL PRIMARY KEY, n int)",
+        *(f"INSERT INTO dbo.paged VALUES ({v}, {i})" for i, v in enumerate(values)),
+    )
+    for page_size in (1, 2, 3, len(values), 1000):
+        rows = _extract_paged(mssql_config, "paged", page_size)
+        assert sorted(r["n"] for r in rows) == list(range(len(values))), page_size
+
+
+def test_a_composite_key_is_paged_in_key_order(mssql_config):
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.paged",
+        "CREATE TABLE dbo.paged (b int NOT NULL, a nvarchar(5) NOT NULL, n int, "
+        "CONSTRAINT pk_paged PRIMARY KEY (a, b))",
+        "INSERT INTO dbo.paged VALUES (1, 'x', 0), (2, 'x', 1), (3, 'x', 2), (1, 'y', 3), "
+        "(2, 'y', 4), (1, 'z', 5), (9, 'a', 6)",
+    )
+    for page_size in (1, 2, 4, 1000):
+        rows = _extract_paged(mssql_config, "paged", page_size)
+        assert [r["n"] for r in rows] == [6, 0, 1, 2, 3, 4, 5], page_size
+
+
+def test_a_table_without_a_usable_key_is_read_in_one_query(mssql_config, mocker):
+    log = mocker.patch("dataroute.connectors.sources.azure_sql.log")
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.heap",
+        "CREATE TABLE dbo.heap (id int, n int)",
+        "INSERT INTO dbo.heap VALUES (1, 0), (2, 1), (3, 2)",
+    )
+    rows = _extract_paged(mssql_config, "heap", 1)
+    assert sorted(r["n"] for r in rows) == [0, 1, 2]
+    log.warning.assert_called_once()
+
+
+def test_a_watermark_read_is_one_query_and_a_first_incremental_run_is_paged(mssql_config, mocker):
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.paged",
+        "CREATE TABLE dbo.paged (id int NOT NULL PRIMARY KEY, v int)",
+        "INSERT INTO dbo.paged VALUES (1, 10), (2, NULL), (3, 30), (4, 40)",
+    )
+    pages = mocker.spy(AzureSqlSource, "_extract_pages")
+    first = _extract_paged(
+        mssql_config, "paged", 1, {"cursor_column": "v", "cursor_value": None, "inclusive": True}
+    )
+    assert sorted(r["id"] for r in first) == [1, 2, 3, 4]
+    assert pages.call_count == 1
+    later = _extract_paged(
+        mssql_config, "paged", 1, {"cursor_column": "v", "cursor_value": 30, "inclusive": True}
+    )
+    assert sorted(r["id"] for r in later) == [2, 3, 4]
+    assert pages.call_count == 1
+
+
+def test_a_paused_paged_read_holds_no_lock_a_writer_waits_on(mssql_config):
+    # The read pauses after each batch while the worker writes to the destination. A single
+    # SELECT * paused there sat in ASYNC_NETWORK_IO holding a page lock just past what had
+    # been consumed; an UPDATE of that page waited, and on a busy table one of the two was
+    # chosen as a deadlock victim. A page is fetched whole before any row is handed over.
+    import itertools
+
+    import pyodbc
+
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.wide",
+        "CREATE TABLE dbo.wide (id int NOT NULL PRIMARY KEY, pad nchar(400))",
+        "INSERT INTO dbo.wide SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), N'x' "
+        "FROM sys.all_columns a CROSS JOIN sys.all_columns b",
+    )
+    src = AzureSqlSource()
+    src.connect({**mssql_config, "page_size": 5000})
+    reader = src._conn.cursor().execute("SELECT @@SPID").fetchone()[0]
+    rows = src.extract("wide", None)
+    try:
+        list(itertools.islice(rows, 1000))
+        mon = pyodbc.connect(_build_connection_string(mssql_config), autocommit=True)
+        try:
+            cur = mon.cursor()
+            locks = cur.execute(
+                "SELECT resource_type FROM sys.dm_tran_locks "
+                "WHERE request_session_id = ? AND resource_type NOT IN ('DATABASE', 'METADATA')",
+                reader,
+            ).fetchall()
+            assert locks == []
+            cur.execute("SET LOCK_TIMEOUT 2000")
+            cur.execute("UPDATE dbo.wide SET pad = N'y' WHERE id IN (1001, 4000, 5001, 19000)")
+            assert cur.rowcount == 4
+        finally:
+            mon.close()
+        assert len(list(rows)) == 19000
+    finally:
+        rows.close()
+        src.close()
 
 
 def test_has_unique_key(mssql_config):

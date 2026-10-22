@@ -1,3 +1,4 @@
+import logging
 import struct
 from datetime import datetime, timedelta, timezone
 from typing import Iterator
@@ -8,7 +9,11 @@ from dataroute.enums import ReadStrategy
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 
+log = logging.getLogger(__name__)
+
 _FETCH_SIZE = 1000
+_DEFAULT_PAGE_SIZE = 10_000
+_MAX_PAGE_SIZE = 1_000_000
 _DEFAULT_DRIVER = "ODBC Driver 18 for SQL Server"
 # unixODBC treats DRIVER={/some/path} as a shared library to load, so a free-text driver let
 # any user make the API process load any file on the host. Microsoft's drivers only.
@@ -165,6 +170,73 @@ def _build_extract_query(
     return query
 
 
+_PLAIN_KEY_TYPES = frozenset({
+    "tinyint", "smallint", "int", "bigint", "bit", "money", "smallmoney",
+    "date", "datetime", "smalldatetime", "uniqueidentifier",
+})
+_SIZED_KEY_TYPES = frozenset({"char", "varchar", "nchar", "nvarchar", "binary", "varbinary"})
+_CHAR_KEY_TYPES = frozenset({"char", "varchar", "nchar", "nvarchar"})
+_FRACTIONAL_KEY_TYPES = frozenset({"datetime2", "time", "datetimeoffset"})
+
+
+def _key_cast(dtype, char_len, precision, scale, dt_precision, collation) -> str | None:
+    # A key value is compared as the column's own declared type: a parameter compared as
+    # some other type (a datetime2 against a datetime column) can sort a row before itself.
+    # Character values take the column's collation before the CAST: a CAST alone converts
+    # them through the database's code page, and a Greek key in a Latin1 database came back
+    # as '???' and compared below every row. None: the column can't be paged on.
+    t = dtype.lower()
+    if t in _PLAIN_KEY_TYPES:
+        target = t
+    elif t in ("decimal", "numeric"):
+        target = f"{t}({precision},{scale or 0})"
+    elif t in _SIZED_KEY_TYPES and char_len not in (None, -1):
+        target = f"{t}({char_len})"
+    elif t in _FRACTIONAL_KEY_TYPES and dt_precision is not None:
+        target = f"{t}({dt_precision})"
+    else:
+        return None
+    if t in _CHAR_KEY_TYPES and collation:
+        return f"CAST(? COLLATE {collation} AS {target})"
+    return f"CAST(? AS {target})"
+
+
+def _bookmark_expr(name: str, dtype: str) -> str:
+    # How a page reports its last key. pyodbc cuts datetime2, time and datetimeoffset to
+    # microseconds (and binding drops the offset), so a key like .1234567 came back as
+    # .123456 and the next page re-read it; style 121 is the exact value as text.
+    if dtype.lower() in _FRACTIONAL_KEY_TYPES:
+        return f"CONVERT(nvarchar(40), {_qi(name)}, 121)"
+    return _qi(name)
+
+
+def _build_page_query(schema: str, table: str, key, after: bool, columns=None) -> str:
+    # Keyset paging on the source's primary key, `key` being (name, dtype, cast) in key
+    # order: each page is an index seek past the last key read. Every row ends with the
+    # key's bookmark columns. Parameters: the page size, then (when `after`)
+    # _page_key_params of the last row's bookmark.
+    select = _select_list(columns) if columns else "*"
+    bookmark = ", ".join(_bookmark_expr(name, dtype) for name, dtype, _ in key)
+    query = f"SELECT TOP (?) {select}, {bookmark} FROM {_qi(schema)}.{_qi(table)} AS src"
+    if after:
+        terms = []
+        for i, (name, _, cast) in enumerate(key):
+            equal = [f"{_qi(n)} = {c}" for n, _, c in key[:i]]
+            terms.append("(" + " AND ".join(equal + [f"{_qi(name)} > {cast}"]) + ")")
+        predicate = " OR ".join(terms)
+        if len(key) > 1:
+            # The leading bound lets the optimizer seek; the OR alone can turn into a scan.
+            predicate = f"{_qi(key[0][0])} >= {key[0][2]} AND ({predicate})"
+        query += f" WHERE {predicate}"
+    # Qualified: the bookmark repeats the key columns, so a bare name is ambiguous here.
+    return query + " ORDER BY " + ", ".join(f"src.{_qi(name)}" for name, _, _ in key)
+
+
+def _page_key_params(last: list) -> list:
+    params = [p for i in range(len(last)) for p in last[: i + 1]]
+    return [last[0], *params] if len(last) > 1 else params
+
+
 class AzureSqlSource(BaseSource):
     name = "azuresql"
     version = "1.0.0"
@@ -224,6 +296,19 @@ class AzureSqlSource(BaseSource):
                 "default": _DEFAULT_DRIVER,
                 "description": "ODBC driver name.",
             },
+            "page_size": {
+                "type": "integer",
+                "title": "Rows per query",
+                "minimum": 1,
+                "maximum": _MAX_PAGE_SIZE,
+                "examples": [_DEFAULT_PAGE_SIZE],
+                "description": (
+                    "A table with a primary key is read in queries of this many rows, each "
+                    "finished before anything is written, so a long read holds no locks while "
+                    "DataRoute writes. Larger is fewer queries and more worker memory. "
+                    f"Defaults to {_DEFAULT_PAGE_SIZE:,}."
+                ),
+            },
             "user": {
                 "type": "string",
                 "title": "User",
@@ -245,12 +330,14 @@ class AzureSqlSource(BaseSource):
     def __init__(self) -> None:
         self._conn = None
         self._schema = "dbo"
+        self._page_size = _DEFAULT_PAGE_SIZE
 
     def connect(self, config: dict) -> None:
         import pyodbc  # lazy: the native driver lives in the worker image, not every host
 
         check_endpoint(config["server"], config.get("port", 1433))
         self._schema = config.get("schema", "dbo")
+        self._page_size = config.get("page_size", _DEFAULT_PAGE_SIZE)
         self._conn = pyodbc.connect(
             _build_connection_string(config), timeout=CONNECT_TIMEOUT_SECONDS
         )
@@ -329,20 +416,37 @@ class AzureSqlSource(BaseSource):
         cursor_column = None
         cur = self._conn.cursor()
         cur.execute(
-            "SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS "
+            "SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, "
+            "NUMERIC_SCALE, DATETIME_PRECISION, COLLATION_NAME "
+            "FROM INFORMATION_SCHEMA.COLUMNS "
             "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
             schema_name,
             table,
         )
-        columns = [tuple(row) for row in cur.fetchall()]
+        described = cur.fetchall()
         cur.close()
+        columns = [(row[0], row[1]) for row in described]
+        select_columns = columns if _needs_select_list(columns) else None
         params: list = []
         if state and state.get("cursor_value") is not None:
             cursor_column = state["cursor_column"]
             params.append(_cursor_param(state["cursor_value"], dict(columns).get(cursor_column)))
+        else:
+            # A read of the whole table is paged. A run reading past a watermark is not: it
+            # reads only changed rows, and paging it on the key would scan the whole table
+            # where an index on the cursor column now seeks.
+            key = self._page_key(schema_name, table, described)
+            if key is not None:
+                yield from self._extract_pages(stream, schema_name, table, key, select_columns)
+                return
+            log.warning(
+                "%s.%s has no primary key that can be paged on; reading it in one query, "
+                "which holds a lock wherever it pauses while rows are written",
+                schema_name, table,
+            )
         query = _build_extract_query(
             schema_name, table, cursor_column, bool(state and state.get("inclusive")),
-            columns=columns if _needs_select_list(columns) else None,
+            columns=select_columns,
         )
         cur = self._conn.cursor()
         try:
@@ -360,6 +464,54 @@ class AzureSqlSource(BaseSource):
                     )
         finally:
             cur.close()
+
+    def _page_key(self, schema_name: str, table: str, described) -> list | None:
+        # The primary key: unique, NOT NULL and indexed in this order, so every row is read
+        # exactly once and each page is a seek.
+        by_name = {row[0]: row for row in described}
+        key = []
+        for name in self._primary_key(schema_name, table):
+            _, dtype, char_len, precision, scale, dt_precision, collation = by_name[name]
+            cast = _key_cast(dtype, char_len, precision, scale, dt_precision, collation)
+            if cast is None:
+                return None
+            key.append((name, dtype, cast))
+        return key or None
+
+    def _extract_pages(self, stream, schema_name, table, key, select_columns) -> Iterator[Record]:
+        # Each page is fetched whole before any row is yielded. Yielding mid-statement let
+        # SQL Server park the scan in ASYNC_NETWORK_IO, holding a page lock, for as long as
+        # the worker spent writing a batch; a writer needing that page waited, and on a busy
+        # table the read ended as a deadlock victim.
+        last = None
+        while True:
+            query = _build_page_query(
+                schema_name, table, key, after=last is not None, columns=select_columns
+            )
+            params = [self._page_size] + (_page_key_params(last) if last is not None else [])
+            cur = self._conn.cursor()
+            try:
+                cur.execute(query, *params)
+                col_names = [d[0] for d in cur.description][: -len(key)]
+                rows = cur.fetchall()
+            finally:
+                cur.close()
+            if not rows:
+                return
+            next_last = list(rows[-1][-len(key):])
+            if next_last == last:
+                raise RuntimeError(
+                    f"paging {schema_name}.{table} made no progress past key {last!r}"
+                )
+            last = next_last
+            for row in rows:
+                yield Record(
+                    stream=stream,
+                    data=dict(zip(col_names, row)),
+                    extracted_at=datetime.now(timezone.utc),
+                )
+            if len(rows) < self._page_size:
+                return
 
     def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
         schema_name, table = self._locate(stream)
