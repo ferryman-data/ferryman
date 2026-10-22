@@ -777,6 +777,30 @@ def test_drop_staging_table_removes_it(pg_config):
         dest.close()
 
 
+def test_drop_staging_table_gives_up_on_a_lock_instead_of_hanging(pg_config):
+    import time
+
+    from psycopg2 import errors
+
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    reader = psycopg2.connect(**pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        with reader.cursor() as cur:
+            cur.execute(f"SELECT count(*) FROM public.{STAGING}")  # holds ACCESS SHARE
+        started = time.monotonic()
+        with pytest.raises(errors.LockNotAvailable):
+            dest.drop_staging_table(STAGING)
+        assert time.monotonic() - started < 15
+        reader.rollback()
+        dest.drop_staging_table(STAGING)
+        assert _rows(pg_config, f"SELECT to_regclass('public.{STAGING}')")[0][0] is None
+    finally:
+        reader.close()
+        dest.close()
+
+
 def test_drop_final_table_quotes_awkward_names(pg_config):
     _exec(pg_config, 'CREATE TABLE "weird name" (id integer)')
     dest = PostgresDestination()

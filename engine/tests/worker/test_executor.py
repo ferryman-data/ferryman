@@ -175,6 +175,31 @@ def test_connector_close_failures_after_a_run_are_logged(session, tenant, mocker
     assert any("destination" in w for w in warnings)
 
 
+def test_a_successful_run_drops_its_staging_table(session, tenant, mocker):
+    # Nothing dropped it after the merge: a pipeline alone in its schema kept a second copy
+    # of its last load (1.4 GB beside a 1.5 GB table at 5M rows) until something else ran.
+    dst = _make_fake_dst(WriteResult(records_written=1, records_skipped=0, bytes_written=0))
+    run, _ = _run_to_success(session, tenant, mocker, fake_dst=dst)
+    assert run.status == RunStatus.SUCCEEDED
+    dst.drop_staging_table.assert_called_once_with(staging_table_name(run.pipeline_id))
+
+
+def test_a_failed_run_keeps_its_staging_table(session, tenant, mocker):
+    dst = _make_fake_dst()
+    dst.merge_to_final.side_effect = RuntimeError("merge failed")
+    run, _ = _run_to_success(session, tenant, mocker, fake_dst=dst)
+    assert run.status == RunStatus.FAILED
+    dst.drop_staging_table.assert_not_called()
+
+
+def test_a_staging_table_that_cannot_be_dropped_leaves_the_run_succeeded(session, tenant, mocker):
+    dst = _make_fake_dst(WriteResult(records_written=1, records_skipped=0, bytes_written=0))
+    dst.drop_staging_table.side_effect = RuntimeError("canceling statement due to lock timeout")
+    run, warnings = _run_to_success(session, tenant, mocker, fake_dst=dst)
+    assert run.status == RunStatus.SUCCEEDED
+    assert any("clean up" in w for w in warnings)
+
+
 def test_a_claim_that_cannot_be_released_is_logged(session, tenant, mocker):
     # The run is SUCCEEDED but its claim row lingers until the sweeper; that must be visible.
     mocker.patch.object(RunExecutor, "_delete_claim", side_effect=RuntimeError("db down"))

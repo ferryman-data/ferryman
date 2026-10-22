@@ -78,6 +78,53 @@ def test_full_load_merge_end_to_end(pg_config, session, tenant):
     assert names == ["Alice", "Bob"]
 
 
+def test_a_successful_run_leaves_no_staging_table_end_to_end(pg_config, session, tenant):
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.users (id int PRIMARY KEY, name text)")
+        cur.execute("INSERT INTO src.users VALUES (1, 'Alice')")
+    src.close()
+    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+                      config={**pg_config, "schema": "src"})
+    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+                           config={**pg_config, "schema": "dst"})
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="alone", source_config_id=sc.id,
+        destination_config_id=dc.id, stream="users", read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+    run = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
+        claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0",
+    )
+    session.add(run)
+    session.commit()
+    session.add(RunClaim(run_id=run.id, worker_id="w0"))
+    session.commit()
+    registry = ConnectorRegistry()
+    registry.register_source(PostgresSource)
+    registry.register_destination(PostgresDestination)
+
+    RunExecutor(session=session, registry=registry, worker_id="w0").execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    check = psycopg2.connect(**pg_config)
+    with check.cursor() as cur:
+        cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = 'dst'")
+        tables = sorted(name for (name,) in cur.fetchall())
+    check.close()
+    assert tables == ["users"]
+
+
 def test_incremental_two_run_merge_end_to_end(pg_config, session, tenant):
     src = psycopg2.connect(**pg_config)
     src.autocommit = True

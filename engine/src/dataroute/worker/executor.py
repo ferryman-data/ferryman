@@ -275,6 +275,13 @@ class RunExecutor:
                 succeeded["checkpoint_data"] = watermark
             self._set_run(run_id, token, **succeeded)
             finished = True
+            # Nothing reads staging once the apply has committed (a retry re-extracts into a
+            # new one). Left until another pipeline's run in the schema dropped it, a pipeline
+            # alone in its schema kept a second copy of its last load there for good.
+            self._housekeep(
+                "this run's staging table",
+                lambda: destination.drop_staging_table(staging_table),
+            )
 
         except _ClaimLost:
             self._session.rollback()
@@ -348,8 +355,8 @@ class RunExecutor:
             self._session.rollback()
 
     def _housekeep(self, what: str, cleanup) -> None:
-        # Cleanup for other pipelines' leftovers; its failure (a table another role owns, a
-        # lock timeout) is not this run's failure.
+        # Cleanup of leftovers, this run's or other pipelines'; its failure (a table another
+        # role owns, a lock timeout) is not this run's failure.
         try:
             cleanup()
         except Exception:
