@@ -163,11 +163,19 @@ def _build_extract_query(
     select = _select_list(columns) if columns else "*"
     query = f"SELECT {select} FROM {_qi(schema)}.{_qi(table)}"
     if cursor_column:
-        operator = ">=" if inclusive else ">"
-        # NULL never compares past a watermark; re-reading such rows is harmless (writes
-        # dedup on the PK) and is the only way they ever get synced.
-        query += f" WHERE ({_qi(cursor_column)} {operator} ? OR {_qi(cursor_column)} IS NULL)"
+        query += f" WHERE {_cursor_predicate(cursor_column, inclusive)}"
     return query
+
+
+def _cursor_operator(inclusive: bool) -> str:
+    return ">=" if inclusive else ">"
+
+
+def _cursor_predicate(cursor_column: str, inclusive: bool) -> str:
+    # NULL never compares past a watermark; re-reading such rows is harmless (writes
+    # dedup on the PK) and is the only way they ever get synced.
+    name = _qi(cursor_column)
+    return f"({name} {_cursor_operator(inclusive)} ? OR {name} IS NULL)"
 
 
 _PLAIN_KEY_TYPES = frozenset({
@@ -194,6 +202,8 @@ def _key_cast(dtype, char_len, precision, scale, dt_precision, collation) -> str
         target = f"{t}({char_len})"
     elif t in _FRACTIONAL_KEY_TYPES and dt_precision is not None:
         target = f"{t}({dt_precision})"
+    elif t in ("timestamp", "rowversion"):
+        target = "binary(8)"
     else:
         return None
     if t in _CHAR_KEY_TYPES and collation:
@@ -210,31 +220,56 @@ def _bookmark_expr(name: str, dtype: str) -> str:
     return _qi(name)
 
 
-def _build_page_query(schema: str, table: str, key, after: bool, columns=None) -> str:
-    # Keyset paging on the source's primary key, `key` being (name, dtype, cast) in key
-    # order: each page is an index seek past the last key read. Every row ends with the
-    # key's bookmark columns. Parameters: the page size, then (when `after`)
-    # _page_key_params of the last row's bookmark.
+def _build_page_query(schema: str, table: str, order, where: str | None, columns=None) -> str:
+    # Keyset paging, `order` being (name, dtype, cast) in index order: each page is an index
+    # seek past the last row read. Every row ends with the order's bookmark columns.
+    # Parameters: the page size, then those of `where`.
     select = _select_list(columns) if columns else "*"
-    bookmark = ", ".join(_bookmark_expr(name, dtype) for name, dtype, _ in key)
+    bookmark = ", ".join(_bookmark_expr(name, dtype) for name, dtype, _ in order)
     query = f"SELECT TOP (?) {select}, {bookmark} FROM {_qi(schema)}.{_qi(table)} AS src"
-    if after:
-        terms = []
-        for i, (name, _, cast) in enumerate(key):
-            equal = [f"{_qi(n)} = {c}" for n, _, c in key[:i]]
-            terms.append("(" + " AND ".join(equal + [f"{_qi(name)} > {cast}"]) + ")")
-        predicate = " OR ".join(terms)
-        if len(key) > 1:
-            # The leading bound lets the optimizer seek; the OR alone can turn into a scan.
-            predicate = f"{_qi(key[0][0])} >= {key[0][2]} AND ({predicate})"
-        query += f" WHERE {predicate}"
-    # Qualified: the bookmark repeats the key columns, so a bare name is ambiguous here.
-    return query + " ORDER BY " + ", ".join(f"src.{_qi(name)}" for name, _, _ in key)
+    if where:
+        query += f" WHERE {where}"
+    # Qualified: the bookmark repeats the order's columns, so a bare name is ambiguous here.
+    return query + " ORDER BY " + ", ".join(f"src.{_qi(name)}" for name, _, _ in order)
 
 
-def _page_key_params(last: list) -> list:
+def _after(order, last: list) -> tuple[str, list]:
+    # The rows past `last`, a bookmark, in `order`, and the parameters that predicate takes.
+    terms = []
+    for i, (name, _, cast) in enumerate(order):
+        equal = [f"{_qi(n)} = {c}" for n, _, c in order[:i]]
+        terms.append("(" + " AND ".join(equal + [f"{_qi(name)} > {cast}"]) + ")")
+    predicate = " OR ".join(terms)
     params = [p for i in range(len(last)) for p in last[: i + 1]]
-    return [last[0], *params] if len(last) > 1 else params
+    if len(order) > 1:
+        # The leading bound lets the optimizer seek; the OR alone can turn into a scan.
+        predicate = f"{_qi(order[0][0])} >= {order[0][2]} AND ({predicate})"
+        params = [last[0], *params]
+    return predicate, params
+
+
+def _key_page_filter(order):
+    def page_filter(last):
+        return (None, []) if last is None else _after(order, last)
+    return page_filter
+
+
+def _cursor_page_filter(order, inclusive: bool, watermark):
+    # `order` is the cursor, then the rest of the primary key. NULL cursors sort first and
+    # are always read (see _cursor_predicate); past them the pages run in (cursor, key)
+    # order, and every cursor past a bookmark's is past the watermark too.
+    name = _qi(order[0][0])
+    def page_filter(last):
+        if last is None:
+            return _cursor_predicate(order[0][0], inclusive), [watermark]
+        if last[0] is None:
+            after, params = _after(order[1:], last[1:])
+            return (
+                f"(({name} IS NULL AND {after}) OR {name} {_cursor_operator(inclusive)} ?)",
+                [*params, watermark],
+            )
+        return _after(order, last)
+    return page_filter
 
 
 class AzureSqlSource(BaseSource):
@@ -428,16 +463,34 @@ class AzureSqlSource(BaseSource):
         columns = [(row[0], row[1]) for row in described]
         select_columns = columns if _needs_select_list(columns) else None
         params: list = []
+        key = self._primary_key(schema_name, table)
         if state and state.get("cursor_value") is not None:
             cursor_column = state["cursor_column"]
-            params.append(_cursor_param(state["cursor_value"], dict(columns).get(cursor_column)))
+            watermark = _cursor_param(state["cursor_value"], dict(columns).get(cursor_column))
+            inclusive = bool(state.get("inclusive"))
+            # Paged only when an index is in this order: without one every page was a scan of
+            # the whole table and a sort (10 s a page at 5M rows, against 38 s for the one
+            # query), where the index makes each page a seek.
+            names = [cursor_column] + [k for k in key if k != cursor_column]
+            order = self._order(names, described) if key else None
+            if order is not None and self._has_index_ordered_by(schema_name, table, names):
+                yield from self._extract_pages(
+                    stream, schema_name, table, order, select_columns,
+                    _cursor_page_filter(order, inclusive, watermark),
+                )
+                return
+            log.warning(
+                "%s.%s has no index on (%s); reading its rows past the watermark in one "
+                "query, which holds a lock wherever it pauses while rows are written",
+                schema_name, table, ", ".join(names),
+            )
+            params.append(watermark)
         else:
-            # A read of the whole table is paged. A run reading past a watermark is not: it
-            # reads only changed rows, and paging it on the key would scan the whole table
-            # where an index on the cursor column now seeks.
-            key = self._page_key(schema_name, table, described)
-            if key is not None:
-                yield from self._extract_pages(stream, schema_name, table, key, select_columns)
+            order = self._order(key, described)
+            if order is not None:
+                yield from self._extract_pages(
+                    stream, schema_name, table, order, select_columns, _key_page_filter(order)
+                )
                 return
             log.warning(
                 "%s.%s has no primary key that can be paged on; reading it in one query, "
@@ -465,43 +518,72 @@ class AzureSqlSource(BaseSource):
         finally:
             cur.close()
 
-    def _page_key(self, schema_name: str, table: str, described) -> list | None:
-        # The primary key: unique, NOT NULL and indexed in this order, so every row is read
-        # exactly once and each page is a seek.
+    @staticmethod
+    def _order(names: list[str], described) -> list | None:
+        # The columns a read is paged on, with how each is compared; None when one of them
+        # can't be compared exactly. Paged on the primary key (unique, NOT NULL), every row
+        # is read exactly once.
         by_name = {row[0]: row for row in described}
-        key = []
-        for name in self._primary_key(schema_name, table):
+        order = []
+        for name in names:
             _, dtype, char_len, precision, scale, dt_precision, collation = by_name[name]
             cast = _key_cast(dtype, char_len, precision, scale, dt_precision, collation)
             if cast is None:
                 return None
-            key.append((name, dtype, cast))
-        return key or None
+            order.append((name, dtype, cast))
+        return order or None
 
-    def _extract_pages(self, stream, schema_name, table, key, select_columns) -> Iterator[Record]:
+    def _has_index_ordered_by(self, schema_name: str, table: str, names: list[str]) -> bool:
+        # An index whose keys begin with `names`. A non-unique nonclustered index also
+        # carries the clustered index's keys after its own, so on a table clustered on its
+        # primary key an index on the cursor alone qualifies.
+        cur = self._conn.cursor()
+        cur.execute(
+            "SELECT i.index_id, i.type, i.is_unique, c.name FROM sys.indexes i "
+            "JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id "
+            "JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id "
+            "WHERE i.object_id = OBJECT_ID(QUOTENAME(?) + '.' + QUOTENAME(?)) "
+            "AND i.is_disabled = 0 AND i.has_filter = 0 AND i.is_hypothetical = 0 "
+            "AND ic.key_ordinal > 0 "
+            "ORDER BY i.index_id, ic.key_ordinal",
+            schema_name,
+            table,
+        )
+        indexes: dict = {}
+        for index_id, kind, unique, column in cur.fetchall():
+            indexes.setdefault(index_id, (kind, unique, []))[2].append(column)
+        cur.close()
+        clustered = next((cols for kind, _, cols in indexes.values() if kind == 1), [])
+        for kind, unique, cols in indexes.values():
+            keys = cols if kind == 1 or unique else cols + [c for c in clustered if c not in cols]
+            if keys[: len(names)] == names:
+                return True
+        return False
+
+    def _extract_pages(
+        self, stream, schema_name, table, order, select_columns, page_filter
+    ) -> Iterator[Record]:
         # Each page is fetched whole before any row is yielded. Yielding mid-statement let
         # SQL Server park the scan in ASYNC_NETWORK_IO, holding a page lock, for as long as
         # the worker spent writing a batch; a writer needing that page waited, and on a busy
         # table the read ended as a deadlock victim.
         last = None
         while True:
-            query = _build_page_query(
-                schema_name, table, key, after=last is not None, columns=select_columns
-            )
-            params = [self._page_size] + (_page_key_params(last) if last is not None else [])
+            where, where_params = page_filter(last)
+            query = _build_page_query(schema_name, table, order, where, columns=select_columns)
             cur = self._conn.cursor()
             try:
-                cur.execute(query, *params)
-                col_names = [d[0] for d in cur.description][: -len(key)]
+                cur.execute(query, self._page_size, *where_params)
+                col_names = [d[0] for d in cur.description][: -len(order)]
                 rows = cur.fetchall()
             finally:
                 cur.close()
             if not rows:
                 return
-            next_last = list(rows[-1][-len(key):])
+            next_last = list(rows[-1][-len(order):])
             if next_last == last:
                 raise RuntimeError(
-                    f"paging {schema_name}.{table} made no progress past key {last!r}"
+                    f"paging {schema_name}.{table} made no progress past {last!r}"
                 )
             last = next_last
             for row in rows:

@@ -4,10 +4,11 @@ from dataroute.connectors.sources.azure_sql import (
     AzureSqlSource,
     _build_connection_string,
     _build_extract_query,
+    _after,
     _build_page_query,
+    _cursor_page_filter,
     _cursor_param,
     _key_cast,
-    _page_key_params,
     _sqlserver_to_pg_type,
 )
 from dataroute.enums import ReadStrategy
@@ -255,6 +256,9 @@ def test_extract_query_escapes_bracket_in_identifier():
     ("datetime2", None, None, None, 7, None, "CAST(? AS datetime2(7))"),
     ("datetimeoffset", None, None, None, 3, None, "CAST(? AS datetimeoffset(3))"),
     ("binary", 16, None, None, None, None, "CAST(? AS binary(16))"),
+    # rowversion, a common INCREMENTAL cursor; INFORMATION_SCHEMA calls it "timestamp".
+    ("timestamp", None, None, None, None, None, "CAST(? AS binary(8))"),
+    ("rowversion", None, None, None, None, None, "CAST(? AS binary(8))"),
     ("varchar", 20, None, None, None, "Greek_CI_AS", "CAST(? COLLATE Greek_CI_AS AS varchar(20))"),
     ("NVARCHAR", 50, None, None, None, "Latin1_General_CI_AS",
      "CAST(? COLLATE Latin1_General_CI_AS AS nvarchar(50))"),
@@ -267,33 +271,36 @@ def test_key_cast_compares_as_the_columns_own_type(
 
 @pytest.mark.parametrize("dtype, char_len", [
     ("float", None), ("real", None), ("sql_variant", None), ("hierarchyid", None),
-    ("varchar", -1), ("rowversion", None),
+    ("varchar", -1),
 ])
 def test_key_cast_refuses_columns_it_cannot_page_on(dtype, char_len):
     assert _key_cast(dtype, char_len, None, None, None, None) is None
 
 
+_ID = ("id", "int", "CAST(? AS int)")
+_V = ("v", "int", "CAST(? AS int)")
+
+
 def test_page_query_first_page():
-    key = [("id", "int", "CAST(? AS int)")]
-    assert _build_page_query("dbo", "t", key, after=False) == (
+    assert _build_page_query("dbo", "t", [_ID], None) == (
         "SELECT TOP (?) *, [id] FROM [dbo].[t] AS src ORDER BY src.[id]"
     )
 
 
 def test_page_query_continues_past_the_last_key():
-    key = [("id", "int", "CAST(? AS int)")]
-    assert _build_page_query("dbo", "t", key, after=True) == (
+    where, params = _after([_ID], [5])
+    assert (where, params) == ("([id] > CAST(? AS int))", [5])
+    assert _build_page_query("dbo", "t", [_ID], where) == (
         "SELECT TOP (?) *, [id] FROM [dbo].[t] AS src WHERE ([id] > CAST(? AS int)) "
         "ORDER BY src.[id]"
     )
-    assert _page_key_params([5]) == [5]
 
 
 def test_page_query_continues_past_a_composite_key():
-    key = [("a", "int", "CAST(? AS int)"), ("b]", "datetime2", "CAST(? AS datetime2(7))")]
-    query = _build_page_query(
-        "dbo", "t", key, after=True, columns=[("a", "int"), ("v", "sql_variant")]
-    )
+    order = [("a", "int", "CAST(? AS int)"), ("b]", "datetime2", "CAST(? AS datetime2(7))")]
+    where, params = _after(order, [1, "d"])
+    assert params == [1, 1, 1, "d"]
+    query = _build_page_query("dbo", "t", order, where, columns=[("a", "int"), ("v", "sql_variant")])
     assert query == (
         "SELECT TOP (?) [a], CAST([v] AS nvarchar(4000)) AS [v], "
         "[a], CONVERT(nvarchar(40), [b]]], 121) FROM [dbo].[t] AS src "
@@ -301,7 +308,27 @@ def test_page_query_continues_past_a_composite_key():
         "(([a] > CAST(? AS int)) OR ([a] = CAST(? AS int) AND [b]]] > CAST(? AS datetime2(7)))) "
         "ORDER BY src.[a], src.[b]]]"
     )
-    assert _page_key_params([1, "d"]) == [1, 1, 1, "d"]
+
+
+def test_a_cursor_read_starts_at_the_watermark_with_null_cursors():
+    page_filter = _cursor_page_filter([_V, _ID], inclusive=True, watermark=20)
+    assert page_filter(None) == ("([v] >= ? OR [v] IS NULL)", [20])
+
+
+def test_a_cursor_read_past_a_null_cursor_finishes_the_nulls_then_takes_the_watermark():
+    page_filter = _cursor_page_filter([_V, _ID], inclusive=False, watermark=20)
+    assert page_filter([None, 7]) == (
+        "(([v] IS NULL AND ([id] > CAST(? AS int))) OR [v] > ?)", [7, 20]
+    )
+
+
+def test_a_cursor_read_past_a_cursor_value_runs_in_cursor_then_key_order():
+    page_filter = _cursor_page_filter([_V, _ID], inclusive=True, watermark=20)
+    assert page_filter([30, 7]) == (
+        "[v] >= CAST(? AS int) AND (([v] > CAST(? AS int)) OR "
+        "([v] = CAST(? AS int) AND [id] > CAST(? AS int)))",
+        [30, 30, 30, 7],
+    )
 
 
 def test_page_size_is_bounded_in_the_config_schema():
@@ -324,6 +351,16 @@ def _mssql_exec(config, *statements):
         cur.execute(stmt)
     cur.close()
     conn.close()
+
+
+def _mssql_query(config, query, *params):
+    import pyodbc
+
+    conn = pyodbc.connect(_build_connection_string(config), autocommit=True)
+    try:
+        return [tuple(row) for row in conn.cursor().execute(query, *params).fetchall()]
+    finally:
+        conn.close()
 
 
 def test_discover_maps_sqlserver_types(mssql_config):
@@ -456,7 +493,7 @@ def test_a_table_without_a_usable_key_is_read_in_one_query(mssql_config, mocker)
     log.warning.assert_called_once()
 
 
-def test_a_watermark_read_is_one_query_and_a_first_incremental_run_is_paged(mssql_config, mocker):
+def test_a_first_incremental_run_is_paged_on_the_key(mssql_config, mocker):
     _mssql_exec(
         mssql_config,
         "DROP TABLE IF EXISTS dbo.paged",
@@ -464,16 +501,116 @@ def test_a_watermark_read_is_one_query_and_a_first_incremental_run_is_paged(mssq
         "INSERT INTO dbo.paged VALUES (1, 10), (2, NULL), (3, 30), (4, 40)",
     )
     pages = mocker.spy(AzureSqlSource, "_extract_pages")
-    first = _extract_paged(
+    rows = _extract_paged(
         mssql_config, "paged", 1, {"cursor_column": "v", "cursor_value": None, "inclusive": True}
     )
-    assert sorted(r["id"] for r in first) == [1, 2, 3, 4]
+    assert sorted(r["id"] for r in rows) == [1, 2, 3, 4]
     assert pages.call_count == 1
-    later = _extract_paged(
+
+
+def test_a_watermark_read_without_an_index_on_the_cursor_is_one_query(mssql_config, mocker):
+    # Paged without the index, every page scanned and sorted the whole table.
+    log = mocker.patch("dataroute.connectors.sources.azure_sql.log")
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.paged",
+        "CREATE TABLE dbo.paged (id int NOT NULL PRIMARY KEY, v int)",
+        "INSERT INTO dbo.paged VALUES (1, 10), (2, NULL), (3, 30), (4, 40)",
+    )
+    pages = mocker.spy(AzureSqlSource, "_extract_pages")
+    rows = _extract_paged(
         mssql_config, "paged", 1, {"cursor_column": "v", "cursor_value": 30, "inclusive": True}
     )
-    assert sorted(r["id"] for r in later) == [2, 3, 4]
-    assert pages.call_count == 1
+    assert sorted(r["id"] for r in rows) == [2, 3, 4]
+    assert pages.call_count == 0
+    log.warning.assert_called_once()
+
+
+@pytest.mark.parametrize("ddl, ordered", [
+    # A non-unique nonclustered index carries the clustered primary key after its own keys.
+    (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY, v int)",
+      "CREATE INDEX ix_v ON dbo.ix (v)"], True),
+    (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY NONCLUSTERED, v int)",
+      "CREATE INDEX ix_v ON dbo.ix (v, id)"], True),
+    (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY CLUSTERED, v int)",
+      "CREATE INDEX ix_v ON dbo.ix (v, id) WHERE v > 0"], False),
+    # On a heap the nonclustered index carries a row id, not the primary key.
+    (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY NONCLUSTERED, v int)",
+      "CREATE INDEX ix_v ON dbo.ix (v)"], False),
+    # A unique index keeps the clustered key out of its key columns.
+    (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY, v int)",
+      "CREATE UNIQUE INDEX ix_v ON dbo.ix (v)"], False),
+    (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY, v int)",
+      "CREATE INDEX ix_v ON dbo.ix (v)", "ALTER INDEX ix_v ON dbo.ix DISABLE"], False),
+    (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY, v int)"], False),
+])
+def test_an_index_orders_by_cursor_then_key(mssql_config, ddl, ordered):
+    _mssql_exec(mssql_config, "DROP TABLE IF EXISTS dbo.ix", *ddl)
+    src = AzureSqlSource()
+    src.connect(mssql_config)
+    try:
+        assert src._has_index_ordered_by("dbo", "ix", ["v", "id"]) is ordered
+    finally:
+        src.close()
+
+
+@pytest.mark.parametrize("cursor_ddl, values, watermark", [
+    # Ties on the cursor span pages; NULL cursors are read every run.
+    ("v int", ["NULL", "NULL", "5", "20", "20", "20", "30", "NULL", "40", "20"], 20),
+    ("v datetime2(7)", ["'2026-01-01T00:00:00.1234561'", "NULL", "'2026-01-01T00:00:00.1234567'",
+                        "'2026-01-01T00:00:00.1234567'", "'2026-01-01T00:00:00.1234565'",
+                        "'2025-01-01T00:00:00'"], "2026-01-01T00:00:00.123456"),
+    ("v datetime", ["'2026-01-01T00:00:00.003'", "'2026-01-01T00:00:00.007'", "NULL",
+                    "'2026-01-01T00:00:00.007'", "'2025-01-01T00:00:00'"], "2026-01-01T00:00:00.003000"),
+])
+@pytest.mark.parametrize("inclusive", [True, False])
+def test_a_watermark_read_is_paged_on_cursor_then_key(
+    mssql_config, mocker, cursor_ddl, values, watermark, inclusive
+):
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.paged",
+        f"CREATE TABLE dbo.paged (id int NOT NULL PRIMARY KEY, {cursor_ddl})",
+        "CREATE INDEX ix_v ON dbo.paged (v)",
+        *(f"INSERT INTO dbo.paged VALUES ({i}, {v})" for i, v in enumerate(values)),
+    )
+    state = {"cursor_column": "v", "cursor_value": watermark, "inclusive": inclusive}
+    expected = sorted(
+        id_ for (id_,) in _mssql_query(
+            mssql_config,
+            f"SELECT id FROM dbo.paged WHERE v {'>=' if inclusive else '>'} ? OR v IS NULL",
+            _cursor_param(watermark, cursor_ddl.split()[1].split("(")[0]),
+        )
+    )
+    pages = mocker.spy(AzureSqlSource, "_extract_pages")
+    for page_size in (1, 2, 3, 1000):
+        rows = _extract_paged(mssql_config, "paged", page_size, state)
+        assert sorted(r["id"] for r in rows) == expected, page_size
+    assert pages.call_count == 4
+
+
+def test_a_watermark_read_on_a_composite_key_and_rowversion_cursor(mssql_config):
+    from dataroute.worker.executor import _serialize_cursor
+
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.paged",
+        "CREATE TABLE dbo.paged (a nvarchar(5) NOT NULL, b int NOT NULL, rv rowversion, "
+        "CONSTRAINT pk_paged PRIMARY KEY (a, b))",
+        "CREATE INDEX ix_rv ON dbo.paged (rv)",
+        "INSERT INTO dbo.paged (a, b) VALUES ('x', 1), ('x', 2), ('y', 1), ('z', 9)",
+    )
+    first = _extract_paged(mssql_config, "paged", 2)
+    watermark = _serialize_cursor(max(r["rv"] for r in first))
+    _mssql_exec(
+        mssql_config,
+        "UPDATE dbo.paged SET b = b WHERE a IN ('x', 'z')",
+        "INSERT INTO dbo.paged (a, b) VALUES ('w', 3)",
+    )
+    state = {"cursor_column": "rv", "cursor_value": watermark, "inclusive": False}
+    for page_size in (1, 2, 1000):
+        rows = _extract_paged(mssql_config, "paged", page_size, state)
+        assert sorted((r["a"], r["b"]) for r in rows) == [("w", 3), ("x", 1), ("x", 2), ("z", 9)]
 
 
 def test_a_paused_paged_read_holds_no_lock_a_writer_waits_on(mssql_config):
