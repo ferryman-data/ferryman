@@ -284,6 +284,8 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   }
   const shown = forRole.filter((c) => c.name.toLowerCase().includes(filter.toLowerCase()))
 
+  const picking = pickerOpen && !editing
+
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (!busy && canSubmit) void save()
@@ -293,10 +295,12 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     // A real form: Enter submits, and the primary rule (`.form .actions
     // button[type='submit']`) styles the action — as a type="button" it rendered unstyled.
     // noValidate: canSubmit gates submission; browser bubbles would duplicate it.
-    <form className="card form form-page" onSubmit={submit} noValidate>
+    // While choosing, the role and connector cards stand on the page like the cards elsewhere
+    // (pipeline detail), at the wide-form width; once a connector is picked its settings are a card.
+    <form className={picking ? 'form picker-page' : 'card form form-page'} onSubmit={submit} noValidate>
       {error && <p className="error">{error}</p>}
 
-      {pickerOpen && !editing ? (
+      {picking ? (
         <>
           {/* The wizard's option cards: a radio, a title and a line of what it means, the chosen
               one ringed in the accent. A segmented toggle marked the choice by one shade of fill. */}

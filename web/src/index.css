@@ -1161,6 +1161,18 @@ table.grid td.last-run {
 }
 
 /* Connector picker: a role, then a connector, each a group of the wizard's option cards. */
+.form.picker-page {
+  max-width: var(--w-form-wide);
+}
+/* Standing on the page, the cards take the card surface and shadow like any other on the page;
+   the chosen one's tint is laid over that surface, not over the backdrop. */
+.picker-page .option-card {
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.picker-page .option-card.on {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface);
+}
 .picker-step {
   min-width: 0;
   margin: 0;
@@ -1183,7 +1195,9 @@ table.grid td.last-run {
   display: grid;
   /* auto-fill, not auto-fit: a role with one connector shows one card-width card, not a
      card stretched across the form. */
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  /* 240px holds the longest product name ("SQL Server / Azure SQL") on one line beside the
+     chevron; at 180px, inside the 460px form card, it wrapped. */
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: var(--space-2);
 }
 .choice-grid > .option-card {
