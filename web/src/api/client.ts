@@ -214,9 +214,9 @@ export interface Run {
   checkpoint_data: Record<string, unknown> | null
 }
 
-// Totals over a pipeline's successful runs. The change counts start at changes_counted_since:
+// Totals over successful runs: a pipeline's, or the whole tenant's. The change counts start at changes_counted_since:
 // older runs count towards records_read only.
-export interface PipelineStats {
+export interface RunStats {
   succeeded_runs: number
   records_read: number
   records_inserted: number
@@ -390,7 +390,8 @@ export const api = {
     const qs = q.toString()
     return request<RunPage>('GET', `/runs${qs ? `?${qs}` : ''}`)
   },
-  pipelineStats: (id: string) => request<PipelineStats>('GET', `/pipelines/${id}/stats`),
+  pipelineStats: (id: string) => request<RunStats>('GET', `/pipelines/${id}/stats`),
+  runStats: () => request<RunStats>('GET', '/runs/stats'),
   pipelineRuns: (id: string, params?: { status?: string; limit?: number; offset?: number }) => {
     const q = new URLSearchParams()
     if (params?.status) q.set('status', params.status)

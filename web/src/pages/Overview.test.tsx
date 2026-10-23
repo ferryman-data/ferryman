@@ -3,15 +3,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
 import { MemoryRouter } from 'react-router-dom'
 import Overview from './Overview'
-import { api, type Connection, type Pipeline, type Run } from '../api/client'
+import { api, type Connection, type Pipeline, type Run, type RunStats } from '../api/client'
 
 afterEach(() => vi.restoreAllMocks())
 beforeEach(() => {
   signInAs('ADMIN')
 })
+const noStats: RunStats = {
+  succeeded_runs: 0,
+  records_read: 0,
+  records_inserted: 0,
+  records_updated: 0,
+  records_deleted: 0,
+  changes_counted_since: null,
+}
+
 beforeEach(() => {
   vi.spyOn(api, 'listConnections').mockResolvedValue([])
+  vi.spyOn(api, 'runStats').mockResolvedValue(noStats)
 })
+
+const cell = (label: string) => screen.getByText(label, { selector: '.k' }).closest('.cell') as HTMLElement
 
 const run = (over: Partial<Run> = {}): Run =>
   ({
@@ -36,15 +48,37 @@ const run = (over: Partial<Run> = {}): Run =>
   }) as Run
 
 describe('Overview metrics', () => {
-  it('totals extracted and written across runs', async () => {
+  it('takes the record totals from the server, over every successful run, as pipeline detail does', async () => {
+    // They used to add up the 50 runs listed below, failed ones included, in the browser.
+    vi.spyOn(api, 'runStats').mockResolvedValue({
+      succeeded_runs: 40,
+      records_read: 48200,
+      records_inserted: 310,
+      records_updated: 47800,
+      records_deleted: 90,
+      changes_counted_since: '2026-10-01T10:00:00Z',
+    })
     vi.spyOn(api, 'listRuns').mockResolvedValue({
-      items: [run(), run({ id: 'r2', records_extracted: 50, records_written: 25 })],
+      items: [run({ records_extracted: 999 }), run({ id: 'r2', status: 'FAILED', records_extracted: 5 })],
       total: 2,
     })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     render(<Overview />, { wrapper: MemoryRouter })
-    await waitFor(() => expect(screen.getByText('150')).toBeInTheDocument())
-    expect(screen.getByText('115')).toBeInTheDocument()
+    await waitFor(() => expect(cell('Records read').querySelector('.n')).toHaveTextContent('48,200'))
+    expect(cell('Records read').querySelector('.sub')).toHaveTextContent('40 successful runs')
+    expect(cell('Inserted').querySelector('.n')).toHaveTextContent('310')
+    expect(cell('Updated').querySelector('.n')).toHaveTextContent('47,800')
+    expect(cell('Deleted').querySelector('.n')).toHaveTextContent('90')
+    expect(cell('Deleted').querySelector('.sub')?.textContent).toMatch(/^since /)
+    expect(screen.queryByText('Records extracted')).toBeNull()
+  })
+
+  it('shows a dash, not a zero, while the totals load', async () => {
+    vi.spyOn(api, 'runStats').mockReturnValue(new Promise(() => {}))
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    render(<Overview />, { wrapper: MemoryRouter })
+    await waitFor(() => expect(cell('Records read').querySelector('.n')).toHaveTextContent('—'))
   })
 
   it('counts failures including CONFIG_ERROR', async () => {
@@ -64,7 +98,9 @@ describe('Overview metrics', () => {
         screen.getByText('Failed', { selector: '.k' }).closest('.cell')?.querySelector('.n'),
       ).toHaveTextContent('2'),
     )
-    expect(screen.getByText('Totals over the last 3 runs.')).toBeInTheDocument()
+    // These two still count the recent runs listed below, and say so.
+    expect(cell('Failed').querySelector('.sub')).toHaveTextContent('of the last 3 runs')
+    expect(cell('Succeeded').querySelector('.sub')).toHaveTextContent('of the last 3 runs')
   })
 
   it('renders zeros rather than blanks when pipelines have no runs yet', async () => {

@@ -8,7 +8,7 @@ import {
   type CatalogOptions,
   type Connection,
   type Pipeline,
-  type PipelineStats,
+  type RunStats,
   type Run,
 } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
@@ -74,7 +74,7 @@ const options = {
   constraints: {},
 } as unknown as CatalogOptions
 
-const noStats: PipelineStats = {
+const noStats: RunStats = {
   succeeded_runs: 0,
   records_read: 0,
   records_inserted: 0,
@@ -94,7 +94,7 @@ function stub(
     runs?: Run[]
     total?: number
     chartRuns?: Run[]
-    stats?: PipelineStats
+    stats?: RunStats
   } = {},
 ) {
   vi.spyOn(api, 'getPipeline').mockResolvedValue(over.pipeline ?? pipeline)

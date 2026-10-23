@@ -475,3 +475,33 @@ def test_runs_carry_the_change_counts(client, user, api_engine):
     _login(client, user)
     run = client.get(f"/pipelines/{pid}/runs").json()["items"][0]
     assert (run["records_inserted"], run["records_updated"], run["records_deleted"]) == (3, 2, 1)
+
+
+def test_run_stats_require_auth(client):
+    assert client.get("/runs/stats").status_code == 401
+
+
+def test_run_stats_total_the_tenants_successful_runs_across_its_pipelines(client, user, api_engine):
+    first = _seed_pipeline_only(api_engine, user.tenant_id)
+    with Session(api_engine) as s:
+        other = Tenant(id=uuid.uuid4(), name="other")
+        s.add(other)
+        s.commit()
+        other_id = other.id
+    theirs = _seed_pipeline_only(api_engine, other_id)
+    # _seed adds a successful run from before the change counts (10 read) and a failed one.
+    second, _, _ = _seed(api_engine, user.tenant_id)
+    _add_runs(api_engine, user.tenant_id, first, (20, RunStatus.SUCCEEDED, 50, (10, 40, 2)))
+    _add_runs(api_engine, user.tenant_id, first, (10, RunStatus.FAILED, 999, None))
+    _add_runs(api_engine, user.tenant_id, second, (5, RunStatus.SUCCEEDED, 7, (1, 6, 0)))
+    _add_runs(api_engine, other_id, theirs, (5, RunStatus.SUCCEEDED, 1000, (1000, 0, 0)))
+    _login(client, user)
+    body = client.get("/runs/stats").json()
+    assert {k: v for k, v in body.items() if k != "changes_counted_since"} == {
+        "succeeded_runs": 3,
+        "records_read": 67,
+        "records_inserted": 11,
+        "records_updated": 46,
+        "records_deleted": 2,
+    }
+    assert body["changes_counted_since"] is not None

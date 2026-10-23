@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { Link } from 'react-router-dom'
-import { api, type Connection, type Pipeline, type Run } from '../api/client'
+import { api, type Connection, type Pipeline, type Run, type RunStats } from '../api/client'
+import RecordTotals from '../components/RecordTotals'
 import RunsTable from '../components/RunsTable'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
 import { isActive } from '../lib/runs'
 import { usePolling } from '../lib/usePolling'
-
-const fmt = (n: number) => n.toLocaleString()
 
 export default function Overview() {
   const can = useCan()
@@ -18,8 +17,10 @@ export default function Overview() {
   const [fetchedPipelines, setPipelines] = useState<Pipeline[] | null>(null)
   const pipelines = useMemo(() => fetchedPipelines ?? [], [fetchedPipelines])
   const [connections, setConnections] = useState<Connection[] | null>(null)
+  const [stats, setStats] = useState<RunStats | null>(null)
   const [error, setErrorFor, errors] = useErrorSlots()
   const beginRunsRequest = useLatestRequest()
+  const beginStatsRequest = useLatestRequest()
 
   const loadRuns = useCallback(() => {
     // Latest wins, and a successful poll clears an earlier failure of its own.
@@ -34,7 +35,19 @@ export default function Overview() {
       .catch((e) => {
         if (isCurrent()) setErrorFor('runs', loadFailed('runs', e))
       })
-  }, [beginRunsRequest, setErrorFor])
+    // Reloaded with the runs, so a run that finishes while the page polls moves the totals too.
+    const statsCurrent = beginStatsRequest()
+    api
+      .runStats()
+      .then((s) => {
+        if (!statsCurrent()) return
+        setStats(s)
+        setErrorFor('stats', null)
+      })
+      .catch((e) => {
+        if (statsCurrent()) setErrorFor('stats', loadFailed('the totals', e))
+      })
+  }, [beginRunsRequest, beginStatsRequest, setErrorFor])
 
   useEffect(() => {
     loadRuns()
@@ -60,8 +73,10 @@ export default function Overview() {
   const active = runs.filter((r) =>
     ['QUEUED', 'CLAIMED', 'RUNNING', 'STAGED', 'MERGING'].includes(r.status),
   ).length
-  const extracted = runs.reduce((s, r) => s + (r.records_extracted || 0), 0)
-  const written = runs.reduce((s, r) => s + (r.records_written || 0), 0)
+
+  // Succeeded and Failed count the recent runs listed below; the record totals are all time.
+  const recentWindow =
+    runs.length === 0 ? 'no runs yet' : `of the last ${runs.length} ${runs.length === 1 ? 'run' : 'runs'}`
 
   // Nothing configured and nothing run: zeros and an empty table would say nothing, and nothing
   // on this page works until there is a connection, so point at the first step instead.
@@ -72,11 +87,6 @@ export default function Overview() {
       <div className="page-head">
         <div className="titles">
           <h1>Overview</h1>
-          {runs.length > 0 && (
-            <span className="subtitle">
-              Totals over the last {runs.length} {runs.length === 1 ? 'run' : 'runs'}.
-            </span>
-          )}
         </div>
       </div>
       {error && <p className="error">{error}</p>}
@@ -109,16 +119,7 @@ export default function Overview() {
       ) : (
         <>
           <div className="metric-strip">
-            <div className="cell">
-              <div className="k">Records extracted</div>
-              <div className="n">{fmt(extracted)}</div>
-              <div className="sub">pulled from sources</div>
-            </div>
-            <div className="cell">
-              <div className="k">Records written</div>
-              <div className="n">{fmt(written)}</div>
-              <div className="sub">merged into destinations</div>
-            </div>
+            <RecordTotals stats={stats} />
             <div className="cell">
               <div className="k">Pipelines</div>
               <div className="n">{pipelines.length}</div>
@@ -127,12 +128,12 @@ export default function Overview() {
             <div className="cell">
               <div className="k">Succeeded</div>
               <div className="n ok">{succeeded}</div>
-              <div className="sub">recent</div>
+              <div className="sub">{recentWindow}</div>
             </div>
             <div className="cell">
               <div className="k">Failed</div>
               <div className={failed ? 'n fail' : 'n'}>{failed}</div>
-              <div className="sub">recent</div>
+              <div className="sub">{recentWindow}</div>
             </div>
           </div>
 
