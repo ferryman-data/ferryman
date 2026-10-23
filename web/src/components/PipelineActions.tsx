@@ -4,6 +4,7 @@ import { useToast } from '../toast/ToastContext'
 import DeleteButton from './DeleteButton'
 import ConfirmDialog from './ConfirmDialog'
 import { useCan } from '../auth/permissions'
+import { writesToText } from '../lib/target'
 
 interface Props {
   pipeline: Pipeline
@@ -95,6 +96,11 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
     }
   }
 
+  // What a dropped table is: the destination's schema.table (server's writes_to), typed to confirm.
+  // The pipeline's name can hold characters that are hard to type, and the source stream is not
+  // the table that gets dropped when the pipeline writes under another name.
+  const dropTarget = pipeline.writes_to ? writesToText(pipeline.writes_to) : pipeline.stream
+
   return (
     <>
       <div className="row-actions">
@@ -164,14 +170,14 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
               undone.
             </>
           }
-          requireTyped={dropTable ? pipeline.name : undefined}
+          requireTyped={dropTable ? dropTarget : undefined}
           error={modalError}
           busy={busy}
           onConfirm={() => void confirmDelete()}
           onCancel={() => setConfirming(false)}
         >
           <label className="toggle-field">
-            Also drop the destination table ({pipeline.stream})
+            Also drop the destination table ({dropTarget})
             <span className="switch">
               <input
                 type="checkbox"
