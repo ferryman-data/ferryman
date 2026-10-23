@@ -2378,7 +2378,8 @@ td.empty .empty-t {
   /* A phone shows each row as a card: the first cell is its title, the rest a two-column grid
      of fields, each under its column's name (data-label, which the markup sets from the
      header). Panned sideways, a row showed a name and its actions and hid the rest; cards show
-     every field, the tiered ones included. The primary-key picker keeps its three columns. */
+     every field, the tiered ones included, except a .card-hide cell. The primary-key picker
+     keeps its three columns. */
   .table-scroll:has(> table.grid:not(.col-table)) {
     overflow: visible;
     border-radius: 0;
@@ -2452,6 +2453,9 @@ td.empty .empty-t {
   }
   table.grid:not(.col-table) > tbody > tr > td[colspan].empty {
     text-align: center;
+  }
+  table.grid:not(.col-table) > tbody > tr > td.card-hide {
+    display: none;
   }
   table.grid:not(.col-table) .cap {
     max-width: 100%;
