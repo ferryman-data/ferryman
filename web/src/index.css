@@ -1161,6 +1161,18 @@ table.grid td.last-run {
 }
 
 /* Connector picker: a role, then a connector, each a group of the wizard's option cards. */
+.form.picker-page {
+  max-width: var(--w-form-wide);
+}
+/* Standing on the page, the cards take the card surface and shadow like any other on the page;
+   the chosen one's tint is laid over that surface, not over the backdrop. */
+.picker-page .option-card {
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.picker-page .option-card.on {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface);
+}
 .picker-step {
   min-width: 0;
   margin: 0;
@@ -1183,7 +1195,9 @@ table.grid td.last-run {
   display: grid;
   /* auto-fill, not auto-fit: a role with one connector shows one card-width card, not a
      card stretched across the form. */
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  /* 240px holds the longest product name ("SQL Server / Azure SQL") on one line beside the
+     chevron; at 180px, inside the 460px form card, it wrapped. */
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: var(--space-2);
 }
 .choice-grid > .option-card {
@@ -1940,31 +1954,20 @@ table.grid td.last-run {
   /* Wraps a long enum (sslmode's six values) into even rows instead of breaking words. */
   flex: 1 1 116px;
   white-space: nowrap;
-  height: var(--h-md);
-  padding: 0 var(--space-3);
+  height: var(--h-sm);
   font-size: var(--fs-base);
   font-weight: var(--fw-regular);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
   cursor: pointer;
-  transition:
-    border-color var(--t),
-    background var(--t);
 }
 /* Long enums sit in even thirds, so a leftover option doesn't stretch across its row. */
 .radio-row:has(> :nth-child(4)) > .radio-inline {
   flex: 0 0 calc((100% - 2 * var(--space-2)) / 3);
 }
-.radio-inline:hover {
-  border-color: var(--border-strong);
-}
-.radio-inline:has(input:checked) {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
+/* A plain radio group: the radio's own accent dot marks the choice. Each option used to be a
+   bordered box ringed and tinted in the accent when chosen, which outlined a whole line. */
 .radio-inline input {
+  margin: 0;
   accent-color: var(--accent);
 }
 

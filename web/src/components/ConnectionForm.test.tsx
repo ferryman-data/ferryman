@@ -97,6 +97,19 @@ describe('ConnectionForm single page', () => {
     expect(screen.getByText('PostgreSQL', { selector: 'strong' })).toBeInTheDocument()
   })
 
+  it('stands the picker on the page and puts the settings in a card once a connector is picked', () => {
+    const { container } = render(
+      <ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />,
+    )
+    // The role and connector cards sat inside the form's card: cards on a card.
+    expect(container.querySelector('form')).not.toHaveClass('card')
+    expect(container.querySelector('form')).toHaveClass('picker-page')
+
+    fireEvent.click(screen.getByRole('button', { name: /PostgreSQL/ }))
+
+    expect(container.querySelector('form')).toHaveClass('card')
+  })
+
   it('picking a connector collapses the picker and reveals fields', () => {
     pick(catalog, 'postgres')
     expect(screen.getByText('Host', { selector: 'label' })).toHaveTextContent('Host *')
