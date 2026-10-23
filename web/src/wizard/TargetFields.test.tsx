@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { TargetSchema } from '../api/client'
 import TargetFields from './TargetFields'
+import { ToastProvider } from '../toast/ToastContext'
 
 const schema: TargetSchema = {
   properties: {
@@ -26,10 +27,15 @@ function setup(over: Partial<React.ComponentProps<typeof TargetFields>> = {}) {
     createError: null as string | null,
     onNamespace: vi.fn(),
     onTable: vi.fn(),
-    onCreateNamespace: vi.fn(),
+    destinationName: 'pg-dst',
+    onCreateNamespace: vi.fn(async () => true),
     ...over,
   }
-  render(<TargetFields {...props} />)
+  render(
+    <ToastProvider>
+      <TargetFields {...props} />
+    </ToastProvider>,
+  )
   return props
 }
 
@@ -122,7 +128,12 @@ describe('TargetFields', () => {
       ) as HTMLElement,
     )
     fireEvent.change(await screen.findByLabelText('New schema name'), { target: { value: 'x' } })
-    expect((screen.getByRole('button', { name: /Creat/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Creating…' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('says it is creating a missing schema while the request is out', () => {
+    setup({ missing: true, namespace: 'archive', creating: true })
+    expect((screen.getByRole('button', { name: 'Creating…' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('says when the schema is not on the destination and offers to create it', () => {
@@ -132,6 +143,23 @@ describe('TargetFields', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create it' }))
 
     expect(props.onCreateNamespace).toHaveBeenCalledWith('archive')
+  })
+
+  it('confirms a created schema', async () => {
+    setup({ missing: true, namespace: 'archive' })
+    fireEvent.click(screen.getByRole('button', { name: 'Create it' }))
+    expect(await screen.findByText("Schema 'archive' created on pg-dst")).toBeInTheDocument()
+  })
+
+  it('does not confirm a create that failed', async () => {
+    const failed = vi.fn(async () => false)
+    setup({ missing: true, namespace: 'archive', onCreateNamespace: failed })
+    fireEvent.click(screen.getByRole('button', { name: 'Create it' }))
+    // Let the create settle first, or the absence below is checked before anything could appear.
+    await act(async () => {
+      await failed.mock.results[0].value
+    })
+    expect(screen.queryByText(/created on/)).toBeNull()
   })
 
   it('says nothing about a missing schema when it is there', () => {
@@ -151,7 +179,9 @@ describe('TargetFields', () => {
 
   it('shows why a create failed', () => {
     setup({ createError: 'permission denied for database' })
-    expect(screen.getByText('permission denied for database')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not create the schema: permission denied for database',
+    )
   })
 
   it('shows only the table for a destination without a namespace', () => {

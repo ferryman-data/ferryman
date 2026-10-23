@@ -5,6 +5,7 @@ import { useEffect } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import Wizard from './Wizard'
 import { DRAFT_KEY } from './draft'
+import { ToastProvider } from '../toast/ToastContext'
 import { api, type CatalogOptions, type Connection, type ConnectorCatalogEntry } from '../api/client'
 
 afterEach(() => {
@@ -26,12 +27,14 @@ function LocationProbe() {
 
 function renderWizard(at = '/pipelines/new', onCancel = () => {}) {
   return render(
-    <MemoryRouter initialEntries={[at]}>
-      <Routes>
-        <Route path="/pipelines/new" element={<Wizard onDone={() => {}} onCancel={onCancel} />} />
-      </Routes>
-      <LocationProbe />
-    </MemoryRouter>,
+    <ToastProvider>
+      <MemoryRouter initialEntries={[at]}>
+        <Routes>
+          <Route path="/pipelines/new" element={<Wizard onDone={() => {}} onCancel={onCancel} />} />
+        </Routes>
+        <LocationProbe />
+      </MemoryRouter>
+    </ToastProvider>,
   )
 }
 
@@ -958,6 +961,8 @@ describe('Wizard destination target', () => {
 
     await waitFor(() => expect(api.createNamespace).toHaveBeenCalledWith('d1', 'sales'))
     await waitFor(() => expect(screen.queryByText(/doesn't exist on the destination/)).toBeNull())
+    // The notice vanishing was the only sign it had worked.
+    expect(await screen.findByText("Schema 'sales' created on pg-dst")).toBeInTheDocument()
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
   })
 
@@ -967,8 +972,11 @@ describe('Wizard destination target', () => {
     await toDestination()
     fireEvent.click(await screen.findByRole('button', { name: 'Create it' }))
 
-    await screen.findByText(/permission denied for database/)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not create the schema: permission denied for database',
+    )
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByText(/created on/)).toBeNull()
   })
 
   it('suggests <schema>_<table> when the default is already written, and says so if that is too', async () => {
