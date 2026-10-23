@@ -139,12 +139,16 @@ export default function Connections() {
                       c.name
                     )}
                   </td>
-                  <td><span className={c.role === 'source' ? 'tag accent' : 'tag'}>{c.role}</span></td>
-                  <td><span className="tag">{c.connector}</span></td>
-                  <td className="mono">
+                  <td data-label="Role">
+                    <span className={c.role === 'source' ? 'tag accent' : 'tag'}>{c.role}</span>
+                  </td>
+                  <td data-label="Connector">
+                    <span className="tag">{c.connector}</span>
+                  </td>
+                  <td className="mono" data-label="Server">
                     <span className="cap" title={serverOf(c.config)}>{serverOf(c.config)}</span>
                   </td>
-                  <td className="mono">
+                  <td className="mono" data-label="Schema">
                     <span className="cap" title={schemaOf(c.config)}>{schemaOf(c.config)}</span>
                   </td>
                   <td className="actions-cell" onClick={(e) => e.stopPropagation()}>

@@ -98,12 +98,12 @@ export default function AuditLog() {
                 <td className="mono" title={e.created_at}>
                   {shortWhen(e.created_at)}
                 </td>
-                <td>{e.actor_email}</td>
-                <td>{actionLabel(e.action)}</td>
-                <td className="grow" title={e.target_id ?? undefined}>
+                <td data-label="Who">{e.actor_email}</td>
+                <td data-label="Action">{actionLabel(e.action)}</td>
+                <td className="grow" data-label="Target" title={e.target_id ?? undefined}>
                   {targetText(e)}
                 </td>
-                <td className="muted">
+                <td className="muted card-full" data-label="Details">
                   <span className="cap" title={e.detail ? JSON.stringify(e.detail) : undefined}>
                     {detailText(e)}
                   </span>

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import AdminUsers from './AdminUsers'
 import { api, type Role, type User } from '../api/client'
+import { expectCardLabels } from '../test/cards'
 import { ToastProvider } from '../toast/ToastContext'
 import contract from '../auth/permissions.contract.json'
 import * as auth from '../auth/AuthContext'
@@ -68,6 +69,12 @@ describe('AdminUsers self-protection', () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('admin@x.dev')).toBeInTheDocument())
     expect(document.querySelector('table.grid')?.parentElement).toHaveClass('table-scroll')
+  })
+
+  it('names each cell after its column, for the stacked cards a phone shows', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getByText('admin@x.dev')).toBeInTheDocument())
+    expectCardLabels(document.querySelector('table.grid')!)
   })
 
   it('offers delete for others but not for yourself', async () => {

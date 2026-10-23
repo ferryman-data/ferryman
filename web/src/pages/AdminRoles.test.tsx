@@ -5,6 +5,7 @@ import AdminRoles from './AdminRoles'
 import { api, type PermissionInfo, type Role } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 import { signInAs } from '../test/signIn'
+import { expectCardLabels } from '../test/cards'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -61,6 +62,14 @@ describe('Roles page', () => {
     expect(within(row).queryByText('Built in')).toBeNull()
     const builtin = screen.getByText('Admin').closest('tr')!
     expect(within(builtin).getByText('Built in')).toBeInTheDocument()
+  })
+
+  it('names each cell after its column, for the stacked cards a phone shows', async () => {
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    renderPage()
+    await screen.findByText('Operators')
+    expectCardLabels(document.querySelector('table.grid')!)
   })
 
   it('shows loading, then an error and not an empty list when the load fails', async () => {

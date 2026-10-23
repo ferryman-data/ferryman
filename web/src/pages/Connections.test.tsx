@@ -4,6 +4,7 @@ import { signInAs } from '../test/signIn'
 import { MemoryRouter } from 'react-router-dom'
 import Connections from './Connections'
 import { api, ApiError, type Connection } from '../api/client'
+import { expectCardLabels } from '../test/cards'
 import { ToastProvider } from '../toast/ToastContext'
 
 afterEach(() => vi.restoreAllMocks())
@@ -56,6 +57,13 @@ describe('Connections page', () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('db')).toBeInTheDocument())
     expect(document.querySelector('table.grid')?.parentElement).toHaveClass('table-scroll')
+  })
+
+  it('names each cell after its column, for the stacked cards a phone shows', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('db')).toBeInTheDocument())
+    expectCardLabels(document.querySelector('table.grid')!)
   })
 
   it('falls back to a dash when the config has neither', async () => {

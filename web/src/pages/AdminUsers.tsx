@@ -195,7 +195,7 @@ export default function AdminUsers() {
                     {u.email}
                     {isSelf && <span className="muted small"> · you</span>}
                   </td>
-                  <td>
+                  <td data-label="Role">
                     {isSelf || beyond || !can('users:set_role') || roles.length === 0 ? (
                       // The server refuses these; don't offer the control.
                       <span className="tag">{roleText}</span>

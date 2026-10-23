@@ -101,17 +101,17 @@ export default function Pipelines() {
                     )}
                   </span>
                 </td>
-                <td className="opt-col">
+                <td className="opt-col card-full" data-label="Route">
                   <RouteCell from={p.reads_from ? writesToText(p.reads_from) : p.stream} to={writesToText(p.writes_to)} />
                 </td>
-                <td className="wide-col">
+                <td className="wide-col" data-label="Read">
                   <span className="tag">{p.read_strategy}</span>
                 </td>
-                <td className="wide-col">
+                <td className="wide-col" data-label="Write">
                   <span className="tag">{p.write_mode}</span>
                 </td>
-                <td className="opt-col">{scheduleText(p.schedule_type, p.schedule_config)}</td>
-                <td className="last-run">
+                <td className="opt-col" data-label="Schedule">{scheduleText(p.schedule_type, p.schedule_config)}</td>
+                <td className="last-run" data-label="Last run">
                   {p.last_run ? (
                     <>
                       <span className={statusClass(p.last_run.status)}>{statusLabel(p.last_run.status)}</span>
