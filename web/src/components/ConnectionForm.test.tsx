@@ -61,6 +61,28 @@ describe('ConnectionForm single page', () => {
     expect(screen.queryByText('Create connection')).not.toBeInTheDocument()
   })
 
+  it('offers the role as radios that say which is chosen, and lists the connectors for it', () => {
+    const both: ConnectorCatalogEntry[] = [
+      ...catalog,
+      { ...catalog[0], name: 'warehouse', role: 'destination' },
+    ]
+    render(<ConnectionForm catalog={both} onCreated={() => {}} onCancel={() => {}} />)
+    const source = screen.getByRole('radio', { name: /^Source/ })
+    const destination = screen.getByRole('radio', { name: /^Destination/ })
+    // A segmented toggle told a screen reader nothing about which was on.
+    expect(source).toBeChecked()
+    expect(source.closest('.option-card')).toHaveClass('on')
+    expect(screen.getByRole('group', { name: 'Role' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /postgres/ })).toBeInTheDocument()
+
+    fireEvent.click(destination)
+
+    expect(destination).toBeChecked()
+    expect(source.closest('.option-card')).not.toHaveClass('on')
+    expect(screen.getByRole('button', { name: /warehouse/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /postgres/ })).toBeNull()
+  })
+
   it('picking a connector collapses the picker and reveals fields', () => {
     pick(catalog, 'postgres')
     expect(screen.getByText('Host', { selector: 'label' })).toHaveTextContent('Host *')
@@ -114,8 +136,8 @@ describe('ConnectionForm single page', () => {
 
   it('marks Name required and names the roles in sentence case', () => {
     render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
-    expect(screen.getByRole('button', { name: 'Source' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Destination' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^Source/ })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^Destination/ })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /postgres/ }))
     expect(screen.getByText('Name', { selector: 'label' })).toHaveTextContent('Name *')
   })

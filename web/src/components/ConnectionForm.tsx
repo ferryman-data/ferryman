@@ -14,6 +14,12 @@ const ROLE_LABELS: Record<string, string> = { source: 'Source', destination: 'De
 
 const isKeptSecret = (v: unknown): v is string => typeof v === 'string' && v.startsWith('kv:')
 
+// What each role is for, under its name on the role card.
+const ROLE_HINTS: Record<string, string> = {
+  source: 'Pipelines read from it.',
+  destination: 'Pipelines write to it.',
+}
+
 const BLURBS: Record<string, string> = {
   postgres: 'PostgreSQL database',
   azuresql: 'SQL Server / Azure SQL',
@@ -297,35 +303,54 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
 
       {pickerOpen && !editing ? (
         <>
-          <div className="seg" role="radiogroup" aria-label="Role">
-            {(['source', 'destination'] as Role[]).map((r) => (
-              <button key={r} type="button" className={role === r ? 'on' : ''} onClick={() => changeRole(r)}>
-                {ROLE_LABELS[r]}
-              </button>
-            ))}
-          </div>
-          {forRole.length > 8 && (
-            <input
-              className="picker-filter"
-              placeholder="Filter connectors…"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-          )}
-          {shown.length === 0 && <p className="muted small">No {role} connectors available.</p>}
-          <div className="picker-grid">
-            {shown.map((c) => (
-              <button
-                key={c.name}
-                type="button"
-                className={connector === c.name ? 'picker-card on' : 'picker-card'}
-                onClick={() => pickConnector(c.name)}
-              >
-                <span className="t mono">{c.name}</span>
-                {BLURBS[c.name] && <span className="s">{BLURBS[c.name]}</span>}
-              </button>
-            ))}
-          </div>
+          {/* The wizard's option cards: a radio, a title and a line of what it means, the chosen
+              one ringed in the accent. A segmented toggle marked the choice by one shade of fill. */}
+          <fieldset className="picker-step">
+            <legend>Role</legend>
+            <div className="choice-grid">
+              {(['source', 'destination'] as Role[]).map((r) => (
+                <label key={r} className={role === r ? 'option-card on' : 'option-card'}>
+                  <input type="radio" name="cf-role" checked={role === r} onChange={() => changeRole(r)} />
+                  <span>
+                    <span className="t">{ROLE_LABELS[r]}</span>
+                    <span className="d">{ROLE_HINTS[r]}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset className="picker-step">
+            <legend>Connector</legend>
+            {forRole.length > 8 && (
+              <input
+                className="picker-filter"
+                placeholder="Filter connectors…"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              />
+            )}
+            {shown.length === 0 && <p className="muted small">No {role} connectors available.</p>}
+            {/* Picking one moves straight on to its settings, so these are buttons with a chevron,
+                not radios. */}
+            <div className="choice-grid">
+              {shown.map((c) => (
+                <button
+                  key={c.name}
+                  type="button"
+                  className={connector === c.name ? 'option-card picker-card on' : 'option-card picker-card'}
+                  onClick={() => pickConnector(c.name)}
+                >
+                  <span className="picker-text">
+                    <span className="t mono">{c.name}</span>
+                    {BLURBS[c.name] && <span className="d">{BLURBS[c.name]}</span>}
+                  </span>
+                  <svg className="picker-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9.5 6 15.5 12 9.5 18" />
+                  </svg>
+                </button>
+              ))}
+            </div>
+          </fieldset>
         </>
       ) : (
         connector && (
