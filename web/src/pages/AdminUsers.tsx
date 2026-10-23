@@ -178,7 +178,7 @@ export default function AdminUsers() {
             <tr>
               <th className="grow">Email</th>
               <th>Role</th>
-              <th />
+              <th className="actions-cell" />
             </tr>
           </thead>
           <tbody>
@@ -191,7 +191,7 @@ export default function AdminUsers() {
                 : [...roleOptions, { value: u.role, label: roleText, disabled: true, note: undefined }]
               return (
                 <tr key={u.id}>
-                  <td className="grow">
+                  <td className="grow" title={u.email}>
                     {u.email}
                     {isSelf && <span className="muted small"> · you</span>}
                   </td>
@@ -213,7 +213,7 @@ export default function AdminUsers() {
                       />
                     )}
                   </td>
-                  <td>
+                  <td className="actions-cell">
                     <div className="row-actions">
                       {can('users:update') && !beyond && (
                         <button className="btn-ghost" disabled={busy} onClick={() => openReset(u)}>

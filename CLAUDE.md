@@ -570,7 +570,7 @@ Only what the user typed is state (`destNsEdit`, `destTableEdit`, empty = defaul
 A default table that another pipeline already writes (from `GET /connections/{id}/targets`) becomes `<source namespace>_<table>` if that is free; a typed name is only reported.
 A destination namespace that is not on the destination shows "<Label> '<x>' doesn't exist on the destination" with a "Create it" button, which calls `POST /connections/{id}/namespaces`; Next is blocked with the reason until it exists, and `blocker`/`reachable` share `targetProblem()`.
 The wizard sends `target_config` (`{namespace, table}`, only `{table}` when the connection fixes the namespace) with pre-flight and create, and nothing for a destination that declares no `target_schema`.
-The header and the review summary both name the route as `<connection> · <namespace>.<table> → <connection> · <namespace>.<table>` (one label, `fromLabel`/`toLabel`; the review used to say `pg-src.orders` with a dot), and the suggested pipeline name is built from the qualified source stream so same-named tables don't suggest the same name; it is derived from the current route (only what the user typed is state, `nameEdit`), so changing the source or destination before saving updates it, and a typed name is kept.
+The header and the review summary both name the route as `<connection> · <namespace>.<table> → <connection> · <namespace>.<table>` (`components/RouteLabel`, and `lib/target.ts:routeEndText` for the plain-text header; the review used to say `pg-src.orders` with a dot); pipeline detail and the edit form use the same component, so the route reads one way everywhere, and the suggested pipeline name is built from the qualified source stream so same-named tables don't suggest the same name; it is derived from the current route (only what the user typed is state, `nameEdit`), so changing the source or destination before saving updates it, and a typed name is kept.
 `PipelineEditForm` has the same hazard for the *saved* key and cursor: once the schema loads it deselects a key column, or clears a cursor, that the table no longer has and shows a notice, which blocks Save until a valid one is picked (they were invisible in the column list, so couldn't be unticked); if the schema can't be read it blocks nothing, so a down source doesn't stop a rename.
 Column existence is `Object.hasOwn(columns, name)`, never `in`, which also matches inherited names such as `constructor`.
 Auth = **app login + tenant isolation** plus **permissions**.
@@ -685,13 +685,13 @@ typography of any older mockup before treating it as a spec.
     460px; `Name *`; roles read Source/Destination.
     **Where a pipeline reads and writes is the server's answer** (`PipelineOut.reads_from` and `writes_to`, each `{namespace, table}`): `api/pipelines.py:_places` runs `effective_source` and `effective_target` (the executor's own rule, both built on `validation.effective_namespace`: the pipeline's value, else the connection's, else the connector's default, which the "taken tables" matching uses too), with one query for all the source connections and one for all the destinations, and the list and detail only display them through `lib/target.ts:writesToText`; a connector that is no longer installed gives `{namespace: null, table}`.
     **The Pipelines list shows health** (UX review UX-11): a Last run column (status pill + relative
-    time, "Never" without one), the schedule as a cadence (`lib/schedule.ts:scheduleText` — "every
+    time, "Never" without one), a Route column (`src.orders → dst.orders`, each end capped at 13ch, the whole route the tooltip; it replaced separate Stream and Writes to columns), the pipeline's status beside its name only when it isn't Active (a column of "Active" cost the 84px the name needed at 1280px), the schedule as a cadence (`lib/schedule.ts:scheduleText` — "every
     15m", "SLA 1h", "Manual", with `scheduler/evaluator.py`'s defaults for omitted keys) and a
     client-side name filter. A row's `onClick` navigation skips clicks that came from its own link (`closest('a')`): the click bubbled and navigated twice, and a ctrl/cmd-click on the link also moved the current tab. `PipelineOut.last_run` (`{id, status, queued_at, completed_at}`) comes
     from one latest-run-per-pipeline window query (`api/pipelines.py:_latest_runs`); every endpoint
     that returns a pipeline includes it.
-    **Pipeline detail is a key/value grid** (UX review UX-12): a `<dl class="kv">` with sentence-case
-    keys — Reads from and Writes to (the schema and table, first), Read, Write, Delete, Primary key, Cursor (INCREMENTAL only), Schedule (as a cadence),
+    **Pipeline detail is a key/value grid** (UX review UX-12): the route label (`components/RouteLabel`, each connection linked) heads the card, the status sits under the title like a list page's subtitle (not among the action buttons), then a `<dl class="kv">` with sentence-case
+    keys — Read, Write, Delete, Primary key, Cursor (INCREMENTAL only), Schedule (as a cadence),
     Next run (when there is one), Description (when set) — and a health line: the pipeline's `last_run` plus "N of the last M runs
     failed" (FAILED + CONFIG_ERROR) from its own `limit: 20` runs request, separate from the paged,
     filterable table.
@@ -725,12 +725,15 @@ typography of any older mockup before treating it as a spec.
     **Every `table.grid` sits in a `div.table-scroll`** (UX review UX-17): the wrapper scrolls
     sideways, clips the corners and carries the shadow, so a wide table pans inside its box instead
     of the whole content pane (at 375px Pipelines measured 807px wide). The table itself must not be
-    `overflow: hidden`, or a sticky cell inside it never sticks. At the 640px breakpoint, columns
-    marked `opt-col` (Pipelines: Stream, Writes to, Write, Schedule) are hidden and `actions-cell` is sticky on
-    the right. New tables get the wrapper; mark low-value columns `opt-col`.
-    **At phone width (640px) the sidebar is a drawer behind a menu button** (`components/Layout.tsx`): a slim `.topbar` carries the brand and a three-line `.menu-toggle` (`aria-expanded`, `aria-controls="sidebar"`, label "Open menu"/"Close menu"), and the sidebar slides in from the left over a `.sidebar-backdrop`.
-    It closes on a link, the backdrop, Escape (focus returns to the button) and on leaving phone width (`matchMedia`); opening moves focus to the first link.
-    A closed drawer is `visibility: hidden` (set after the slide-out), not just off-screen, so its links are out of the tab order and the accessibility tree; the top bar, the button and the backdrop are `display: none` above 640px, and the drawer's own brand is hidden below it, so one brand shows at any width (the DOM holds two, so tests use `getAllByText('DataRoute')`).
+    `overflow: hidden`, or a sticky cell inside it never sticks. Columns go in two tiers: `wide-col`
+    is hidden below 1600px (Pipelines: Read, Write) and `opt-col` up to 1023px (Pipelines: Route, Schedule; Runs:
+    Duration, Skip). `actions-cell` is sticky on the right at every width, with a fade the panned row slides under,
+    so a table wider than its box never carries its actions off-screen; every table with row actions uses it
+    (Users didn't, and its buttons were off-screen on a phone). New tables get the wrapper, an `actions-cell`
+    for row actions, and their low-value columns a tier.
+    **Up to 1023px the sidebar is a drawer behind a menu button** (it was 640px, which left a tablet about 540px beside the sidebar; `DRAWER_QUERY` in `Layout.tsx` and the media query in `index.css` must agree) (`components/Layout.tsx`): a slim `.topbar` carries the brand and a three-line `.menu-toggle` (`aria-expanded`, `aria-controls="sidebar"`, label "Open menu"/"Close menu"), and the sidebar slides in from the left over a `.sidebar-backdrop`.
+    It closes on a link, the backdrop, Escape (focus returns to the button) and on leaving drawer width (`matchMedia`); opening moves focus to the first link.
+    A closed drawer is `visibility: hidden` (set after the slide-out), not just off-screen, so its links are out of the tab order and the accessibility tree; the top bar, the button and the backdrop are `display: none` above 1023px, and the drawer's own brand is hidden below it, so one brand shows at any width (the DOM holds two, so tests use `getAllByText('DataRoute')`).
     While it is open the page behind (`main` and the skip link) is `inert`, so focus and screen readers stay out of it, and Tab and Shift+Tab loop through the button and the menu's links (a focus that has strayed outside comes back to the button); checked with the real keyboard, since jsdom doesn't implement `inert`.
     **A disabled wizard button says why** (UX review UX-18): `Wizard.tsx:blocker` returns the first
     unmet requirement in the order the step shows its fields ("Pick a cursor column for
@@ -766,6 +769,10 @@ typography of any older mockup before treating it as a spec.
       input and select takes a height token and centres its content with inline-flex — never
       vertical padding;
     - radii `--radius-sm/md/lg/full` 4/6/8/999;
+    - layout: a page is at most `--w-page` 1440px wide (on a 1920px screen a run's pipeline and status sat 1000px
+      apart); a form is `--w-form` 460px (single column) or `--w-form-wide` 960px (wizard, pipeline edit, role editor),
+      where there were three widths; every group of buttons (form actions, row actions, pager, dialogs) is
+      `--gap-actions` 12px apart, where they were 4, 8 or 16;
     - elevation: in-page surfaces (cards, tables, the metric strip) take `--shadow-sm`, overlays
       (dialog, popover, toast, tooltip) `--shadow-overlay`.
     Fonts are IBM Plex Sans (interface and headings) and IBM Plex Mono (identifiers, code), chosen
@@ -773,6 +780,11 @@ typography of any older mockup before treating it as a spec.
     the neutral `--primary-bg`/`--primary-fg`; lime is signal only (focus, active nav, selection,
     brand, the PK tag, switches). Tables: a filled container with a tinted header band and the
     hover wipe; `th`/`td` shrink to content and the one `.grow` column takes the rest and truncates.
+    Every table has a `.grow` column (run history, which had none, spread its columns evenly across the width),
+    and any other value that can be long sits in a `.cap` span that ellipsizes it at `--col-cap` with the full
+    value as its `title` (a block inside the cell: browsers ignore `max-width` on a cell). Uncapped, one
+    63-character table name widened its column to 545px, squeezed the name to 160px and pushed Last run and
+    the actions off-screen at 1280px.
     The surfaces, borders, honeycomb backdrop and hue-cycling login are the pre-2026-10-12 ones: the
     user kept that review's spacing, sizing, fonts and neutral primary buttons but not its other
     visual changes. Icons are inline SVG at

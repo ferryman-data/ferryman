@@ -58,11 +58,14 @@ export function navItemsFor(permissions: readonly string[] | undefined) {
   return NAV.filter((n) => n.needs === null || permissions?.includes(n.needs))
 }
 
+// The width at which the sidebar becomes a drawer; the same breakpoint as index.css.
+const DRAWER_QUERY = '(max-width: 1023px)'
+
 export default function Layout() {
   const { user, logout } = useAuth()
   const { theme, toggle } = useTheme()
   const toast = useToast()
-  // The sidebar is a drawer only at phone width (CSS); the state means nothing elsewhere.
+  // The sidebar is a drawer only below DRAWER_QUERY (CSS); the state means nothing elsewhere.
   const [open, setOpen] = useState(false)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const firstLink = useRef<HTMLAnchorElement>(null)
@@ -106,10 +109,10 @@ export default function Layout() {
     return () => document.removeEventListener('keydown', onKey)
   }, [open])
 
-  // Leaving phone width with the drawer open would otherwise reopen it on the way back.
+  // Leaving drawer width with the drawer open would otherwise reopen it on the way back.
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return
-    const query = window.matchMedia('(max-width: 640px)')
+    const query = window.matchMedia(DRAWER_QUERY)
     const onChange = (e: MediaQueryListEvent) => {
       if (!e.matches) setOpen(false)
     }

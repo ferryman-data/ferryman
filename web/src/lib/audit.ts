@@ -33,11 +33,23 @@ export const AUDIT_AREAS = [
   { value: 'user.', label: 'Users' },
 ]
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// An id reads as its first block; whole, a column of them was mostly truncated hex.
+export const shortId = (value: string) => (UUID.test(value) ? value.slice(0, 8) : value)
+
+// A run has no name, so its target is the kind of thing and its short id.
+export function targetText(event: AuditEvent): string {
+  if (event.target_name) return event.target_name
+  if (event.target_id) return `${event.target_type} ${shortId(event.target_id)}`
+  return '—'
+}
+
 export function detailText(event: AuditEvent): string {
   const detail = event.detail
   if (!detail) return ''
   if (Array.isArray(detail.fields)) return `Changed ${detail.fields.join(', ')}`
   return Object.entries(detail)
-    .map(([k, v]) => `${k}: ${String(v)}`)
+    .map(([k, v]) => `${k}: ${shortId(String(v))}`)
     .join(', ')
 }

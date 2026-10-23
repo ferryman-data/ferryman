@@ -18,8 +18,8 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
     slaSeconds: 3600,
     minIntervalSeconds: 60,
     name: 'orders → pg-dst',
-    from: 'pg-src · orders',
-    to: 'pg-dst',
+    from: { connection: 'pg-src', place: 'orders' },
+    to: { connection: 'pg-dst' },
     readStrategy: 'FULL_LOAD',
     writeMode: 'MERGE',
     deleteStrategy: 'SOFT_DELETE',
@@ -40,8 +40,8 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
 describe('ScheduleStep summary', () => {
   it('summarises the route and every behaviour choice', () => {
     setup()
-    expect(screen.getByText('pg-src · orders')).toBeInTheDocument()
-    expect(screen.getByText('pg-dst')).toBeInTheDocument()
+    const ends = [...document.querySelectorAll('.summary .route-end')].map((e) => e.textContent)
+    expect(ends).toEqual(['pg-src·orders', 'pg-dst'])
     const summary = document.querySelector('.summary')?.textContent ?? ''
     expect(summary).toContain('FULL_LOAD')
     expect(summary).toContain('MERGE')
@@ -95,8 +95,11 @@ describe('ScheduleStep pre-flight feedback', () => {
 
 describe('ScheduleStep route', () => {
   it('says where the data comes from and where it goes, as given', () => {
-    setup({ from: 'pg-src · sales.orders', to: 'warehouse · archive.orders_copy' })
-    expect(screen.getByText('pg-src · sales.orders')).toBeInTheDocument()
-    expect(screen.getByText('warehouse · archive.orders_copy')).toBeInTheDocument()
+    setup({
+      from: { connection: 'pg-src', place: 'sales.orders' },
+      to: { connection: 'warehouse', place: 'archive.orders_copy' },
+    })
+    const ends = [...document.querySelectorAll('.spec .route-end')].map((e) => e.textContent)
+    expect(ends).toEqual(['pg-src·sales.orders', 'warehouse·archive.orders_copy'])
   })
 })

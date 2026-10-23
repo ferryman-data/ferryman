@@ -42,6 +42,15 @@
   --row-h-actions: 40px;
   --icon-sm: 14px;
   --icon-md: 16px;
+  /* Layout widths. A page never grows past --w-page, so on a wide screen a row's cells stay
+     within one glance; forms are one of two widths, single-column or wide. */
+  --w-page: 1440px;
+  --w-form: 460px;
+  --w-form-wide: 960px;
+  /* The longest a capped table value gets before it ellipsizes (.cap). */
+  --col-cap: 28ch;
+  /* The one gap between buttons in a group (form actions, row actions, pager, dialogs). */
+  --gap-actions: var(--space-3);
   /* Surfaces — near-black with a faint cool tint, layered for real depth */
   --bg: #0a0b0d;
   --bg-tint: 222 14%;
@@ -651,6 +660,10 @@ input::placeholder {
   padding: var(--space-6) var(--space-8) var(--space-12);
   overflow: auto;
 }
+/* Unbounded, a 1920px screen put a run's pipeline and its status 1000px apart. */
+.content > * {
+  max-width: var(--w-page);
+}
 /* Honeycomb backdrop: a tileable hexagon grid blooming from the top-right and
    dissolving toward the centre, so it reads as engineered surface rather than
    wallpaper. Fixed to the viewport (an absolute layer would scroll away on long
@@ -731,9 +744,12 @@ input::placeholder {
 }
 
 /* ---------- Tables ---------- */
-/* Flat: one hairline container, a header that is text on the page (no fill), fixed-height
-   rows. Columns shrink to their content and one .grow column takes the rest, truncating —
-   so on a wide screen the data stays together instead of spreading evenly across 1650px. */
+/* Flat: one hairline container, a tinted header band, fixed-height rows. Columns shrink to
+   their content and one .grow column takes the rest, truncating, so on a wide screen the data
+   stays together. Every table has a .grow column: without one the browser spread the spare
+   width evenly over the columns. Any other value that can be long sits in a .cap, which
+   ellipsizes it at --col-cap: uncapped, one 63-character table name made its column 545px
+   wide, squeezed the .grow column to its minimum and pushed the row's actions off-screen. */
 table.grid {
   width: 100%;
   border-collapse: separate;
@@ -778,6 +794,43 @@ table.grid td.grow {
   max-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* A block inside the cell: browsers ignore max-width on a table cell itself. */
+.cap {
+  display: block;
+  max-width: var(--col-cap);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A source and its destination in one cell, each end capped on its own so a long source
+   name can't hide where the data goes. */
+.route-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.route-cell .cap {
+  max-width: 13ch;
+}
+/* A name that truncates beside a status that must not. */
+.name-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.name-cell .link {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.name-cell .pill {
+  flex-shrink: 0;
+}
+.route-cell .arrow {
+  color: var(--muted);
+  flex-shrink: 0;
 }
 /* Message rows and the expanded run panel span the table and wrap normally. */
 table.grid td[colspan] {
@@ -843,8 +896,8 @@ table.grid td .select-trigger {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
 }
-table.grid.col-table {
-  max-width: 460px;
+.table-scroll:has(> table.grid.col-table) {
+  max-width: var(--w-form);
 }
 table.grid.col-table td {
   height: var(--h-md);
@@ -1015,7 +1068,7 @@ table.grid td.last-run {
 .pager .pager-nav {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--gap-actions);
   margin-left: auto;
 }
 .pager .pager-page {
@@ -1038,7 +1091,7 @@ table.grid td.last-run {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  max-width: 460px;
+  max-width: var(--w-form);
 }
 /* .opt and .chip lay their own contents out in a row; without excluding them here
    this rule's higher specificity forces them into a column, stacking each radio
@@ -1056,7 +1109,7 @@ table.grid td.last-run {
 .form .actions {
   flex-direction: row;
   display: flex;
-  gap: var(--space-2);
+  gap: var(--gap-actions);
   align-items: center;
   margin-top: var(--space-2);
 }
@@ -1159,7 +1212,7 @@ table.grid td.last-run {
 }
 /* The approved stacked layout: one column, 460px (spec 2026-07-18). */
 .form-page {
-  max-width: 460px;
+  max-width: var(--w-form);
 }
 
 /* Status: colored dot + plain text */
@@ -1173,9 +1226,11 @@ table.grid td.last-run {
   cursor: pointer;
 }
 
+/* Aligned on the text's baseline, the dot centred on its own: aligned on centre, the line's
+   baseline fell on the dot and the label sat 2px below the words beside it. */
 .pill {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2);
   font-size: inherit;
   font-weight: var(--fw-regular);
@@ -1183,6 +1238,7 @@ table.grid td.last-run {
 }
 .pill::before {
   content: '';
+  align-self: center;
   width: 6px;
   height: 6px;
   border-radius: var(--radius-full);
@@ -1214,7 +1270,7 @@ table.grid td.last-run {
   vertical-align: middle;
 }
 .stage-seg {
-  width: var(--space-4);
+  width: var(--space-3);
   height: var(--space-1);
   border-radius: var(--radius-full);
   background: var(--border-strong);
@@ -1502,6 +1558,11 @@ table.grid td.last-run {
   color: var(--muted);
   margin: var(--space-6) 0 var(--space-2);
 }
+/* Directly in a form the form's gap already spaces it: with its own margins on top, a section
+   there sat 48px below the last one, where the same section in a column sat 32px. */
+.form > .label {
+  margin: var(--space-2) 0 0;
+}
 .interval {
   display: flex;
   flex-direction: column;
@@ -1513,7 +1574,7 @@ table.grid td.last-run {
 
 /* ---------- Wizard ---------- */
 .wizard {
-  max-width: 860px;
+  max-width: var(--w-form-wide);
 }
 .steps-head {
   display: flex;
@@ -1590,6 +1651,9 @@ table.grid td.last-run {
   display: flex;
   gap: var(--space-6);
   align-items: flex-start;
+  /* A form's children are flex items that can't shrink below their content by default, so at
+     375px the primary-key table pushed this past the card instead of scrolling in its box. */
+  min-width: 0;
 }
 .behavior-cols > div {
   flex: 1;
@@ -1640,9 +1704,11 @@ table.grid td.last-run {
 .kv dt {
   margin: 0;
 }
+/* Break only what can't otherwise fit (a long table name); break-all also split prose
+   mid-word ("data base", "15 mi nutes"). */
 .kv dd {
   margin: 0;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 /* Field tooltip */
 .field-name {
@@ -1653,9 +1719,14 @@ table.grid td.last-run {
 .field-label {
   cursor: pointer;
 }
+/* The tip is placed against its whole field, not the icon: from the icon, a 280px tip beside a
+   short label (Password, User) ran past the edge of a phone screen. */
 .tip-wrap {
-  position: relative;
   display: inline-flex;
+}
+.form .field,
+.form fieldset.enum-field {
+  position: relative;
 }
 .tip {
   display: inline-flex;
@@ -1685,7 +1756,7 @@ table.grid td.last-run {
   bottom: calc(100% + var(--space-2));
   z-index: 10;
   width: max-content;
-  max-width: 280px;
+  max-width: min(280px, 100%);
   padding: var(--space-2) var(--space-3);
   background: var(--surface-3);
   color: var(--text);
@@ -1700,6 +1771,13 @@ table.grid td.last-run {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--t), visibility var(--t);
+}
+/* The narrow right-hand field of a pair (Port, Schema) opens its tip leftwards, over its
+   neighbour, at the full width. */
+.field-pair > :last-child .tip-text {
+  left: auto;
+  right: 0;
+  max-width: 280px;
 }
 .tip:hover + .tip-text,
 .tip:focus + .tip-text {
@@ -1725,7 +1803,7 @@ table.grid td.last-run {
   color: var(--text-2);
 }
 .roles-editor {
-  max-width: 960px;
+  max-width: var(--w-form-wide);
   margin-top: var(--space-6);
   padding: var(--space-8);
   gap: var(--space-6);
@@ -1954,10 +2032,25 @@ table.grid td.last-run {
   border-color: var(--border-strong);
   background: var(--surface-3);
 }
-/* Actions pinned to the right edge of a row. */
+/* Actions pinned to the right edge of a row, at every width: whenever a table is wider than
+   its box (a phone, a tablet, a long value) the row pans under them instead of carrying them
+   off-screen. The fade is the cell's own background, so panned text slides under it rather
+   than being cut at a hard edge (it covered half a tag before), and over the row's own
+   background it is invisible. */
 table.grid th.actions-cell,
 table.grid td.actions-cell {
+  position: sticky;
+  right: 0;
   text-align: right;
+  padding-left: var(--space-4);
+  background: linear-gradient(to right, transparent, var(--surface) var(--space-4));
+}
+/* The header cell is empty: solid, a fade showed the table through the header band. */
+table.grid th.actions-cell {
+  background: var(--surface-2);
+}
+table.grid tbody tr:hover td.actions-cell {
+  background: linear-gradient(to right, transparent, var(--surface-2) var(--space-4));
 }
 
 /* A wide table pans inside its own box, not the whole content pane (UX-17). The wrapper
@@ -1991,7 +2084,8 @@ table.grid td.actions-cell .row-actions {
   /* Outlined, not filled: a --surface-2 fill matched the table header band. */
   background: transparent;
   color: var(--text-2);
-  border: 1px solid var(--border);
+  /* --border vanished on the page background (the detail page's header actions). */
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   box-shadow: none;
   transition: background var(--t), border-color var(--t), color var(--t), box-shadow var(--t);
@@ -2043,7 +2137,7 @@ table.grid td.actions-cell .row-actions {
 }
 .row-actions {
   display: inline-flex;
-  gap: var(--space-4);
+  gap: var(--gap-actions);
   align-items: center;
 }
 .test-result {
@@ -2089,6 +2183,23 @@ td.empty .empty-t {
 }
 .spec .node:hover {
   color: var(--accent);
+}
+.spec .route-end {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  min-width: 0;
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  overflow-wrap: anywhere;
+}
+.spec .sep {
+  color: var(--muted);
+}
+.spec .place {
+  font-family: var(--font-mono);
+  color: var(--text-2);
 }
 .detail-card {
   display: flex;
@@ -2144,25 +2255,29 @@ td.empty .empty-t {
 }
 
 /* ---------- Responsive ---------- */
-/* Tablet: tighten gutters, let the hero metrics reflow */
+/* Three widths. Below 1600px the least-needed table columns (.wide-col) go; up to 1023px the
+   sidebar is a drawer behind a menu button and the next tier (.opt-col) goes; up to 640px
+   fields stack and the metrics take two columns. The drawer used to start at 640px, so a
+   tablet kept the 224px sidebar and had about 540px left for tables. */
+@media (max-width: 1599px) {
+  table.grid .wide-col {
+    display: none;
+  }
+}
 @media (max-width: 1024px) {
   .content {
     padding: var(--space-6) var(--space-6) var(--space-10);
   }
 }
 @media (max-width: 820px) {
-  .metric-strip {
-    flex-wrap: wrap;
-  }
-  .metric-strip .cell {
-    flex: 1 1 33%;
-  }
+  /* Stacked, the sections take the card's width; left at flex-start they took their content's,
+     and the primary-key table ran 80px past the card at 375px. */
   .behavior-cols {
     flex-direction: column;
+    align-items: stretch;
   }
 }
 
-/* Narrow: the sidebar is a drawer behind a menu button; single-column stats and fields */
 .topbar,
 .sidebar-backdrop {
   display: none;
@@ -2176,7 +2291,8 @@ td.empty .empty-t {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-@media (max-width: 640px) {
+/* Keep in step with DRAWER_QUERY in components/Layout.tsx. */
+@media (max-width: 1023px) {
   .app {
     flex-direction: column;
   }
@@ -2228,30 +2344,35 @@ td.empty .empty-t {
     z-index: 40;
     background: color-mix(in srgb, var(--bg) 72%, transparent);
   }
+  table.grid .opt-col {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
   .content {
     padding: var(--space-5) var(--space-4) var(--space-8);
   }
+  /* Two columns divided by the gap, an odd last metric across both: as a wrapping row the
+     fifth sat alone on half a line and the dividers ran down the strip's edge. */
+  .metric-strip {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1px;
+    overflow: hidden;
+    background: var(--border);
+  }
   .metric-strip .cell {
-    flex: 1 1 50%;
+    border-left: 0;
+    background: var(--surface);
+  }
+  .metric-strip .cell:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
   .field-pair {
     flex-wrap: wrap;
   }
   .page-head {
     flex-wrap: wrap;
-  }
-  table.grid .opt-col {
-    display: none;
-  }
-  /* Row actions stay in reach while the rest of the row pans. */
-  table.grid th.actions-cell,
-  table.grid td.actions-cell {
-    position: sticky;
-    right: 0;
-    background: var(--surface);
-  }
-  table.grid th.actions-cell {
-    background: var(--surface-2);
   }
 }
 /* ---- Modal ---- */
@@ -2318,7 +2439,7 @@ td.empty .empty-t {
 .modal-actions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--space-2);
+  gap: var(--gap-actions);
   margin-top: var(--space-6);
 }
 /* The .toggle-field rule is scoped to .form; the modal reuses the control. */

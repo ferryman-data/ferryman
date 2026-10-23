@@ -141,8 +141,12 @@ export default function Connections() {
                   </td>
                   <td><span className={c.role === 'source' ? 'tag accent' : 'tag'}>{c.role}</span></td>
                   <td><span className="tag">{c.connector}</span></td>
-                  <td className="mono">{serverOf(c.config)}</td>
-                  <td className="mono">{schemaOf(c.config)}</td>
+                  <td className="mono">
+                    <span className="cap" title={serverOf(c.config)}>{serverOf(c.config)}</span>
+                  </td>
+                  <td className="mono">
+                    <span className="cap" title={schemaOf(c.config)}>{schemaOf(c.config)}</span>
+                  </td>
                   <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                     <div className="row-actions">
                       {can('connections:test') && (

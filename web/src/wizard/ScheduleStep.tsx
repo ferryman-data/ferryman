@@ -1,5 +1,7 @@
 import type { CatalogOptions, ValidateResult } from '../api/client'
+import RouteLabel from '../components/RouteLabel'
 import ScheduleFields from '../components/ScheduleFields'
+import type { RouteEnd } from '../lib/target'
 import { buildScheduleConfig, scheduleText } from '../lib/schedule'
 
 interface Props {
@@ -9,9 +11,9 @@ interface Props {
   slaSeconds: number
   minIntervalSeconds: number
   name: string
-  // Where the data comes from and where it goes, already worded (connection, namespace, table).
-  from: string
-  to: string
+  // Where the data comes from and where it goes: connection, then namespace and table.
+  from: RouteEnd
+  to: RouteEnd
   readStrategy: string
   writeMode: string
   deleteStrategy: string
@@ -46,11 +48,7 @@ export default function ScheduleStep(p: Props) {
       </label>
 
       <div className="summary">
-        <div className="spec">
-          <span className="node">{p.from}</span>
-          <span className="arrow">→</span>
-          <span className="node">{p.to}</span>
-        </div>
+        <RouteLabel from={p.from} to={p.to} />
         <dl className="kv">
           <div>
             <dt className="muted">Read</dt>

@@ -10,6 +10,7 @@ import {
 } from '../api/client'
 import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
 import { byteLength } from '../lib/bytes'
+import { routeEndText } from '../lib/target'
 import { suggestName } from '../lib/schedule'
 import RouteStep from './RouteStep'
 import BehaviorStep from './BehaviorStep'
@@ -179,13 +180,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       ? { ...(destNsInfo && !destFixedNs ? { namespace: targetNamespace } : {}), table: targetTable.trim() }
       : undefined
 
-  // The route in words: connection, then the namespace and table inside it. A connection is
-  // joined with "·" and a table to its namespace with ".", so the two don't read alike.
+  // The route: connection, then the namespace and table inside it (components/RouteLabel).
   const qualified = (ns: string, name: string) => (ns ? `${ns}.${name}` : name)
-  const fromLabel = `${sourceConn?.name ?? '…'} · ${qualified(configuredNamespace || namespace, stream)}`
-  const toLabel = hasTarget
-    ? `${destConn?.name ?? '…'} · ${qualified(targetNamespace, targetTable)}`
-    : (destConn?.name ?? '…')
+  const fromEnd = { connection: sourceConn?.name ?? '…', place: qualified(configuredNamespace || namespace, stream) }
+  const toEnd = {
+    connection: destConn?.name ?? '…',
+    place: hasTarget ? qualified(targetNamespace, targetTable) : null,
+  }
 
   // Qualified, so same-named tables from two namespaces don't suggest the same name. Derived
   // from the route, so changing the source or destination before saving updates it; a name the
@@ -585,7 +586,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           {STEPS[step]}
         </h2>
         <span className="crumb">
-          {stream && `${fromLabel} → ${toLabel} · `}step {step + 1}/
+          {stream && `${routeEndText(fromEnd)} → ${routeEndText(toEnd)} · `}step {step + 1}/
           {STEPS.length}
         </span>
       </div>
@@ -673,8 +674,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           slaSeconds={slaSeconds}
           minIntervalSeconds={minIntervalSeconds}
           name={name}
-          from={fromLabel}
-          to={toLabel}
+          from={fromEnd}
+          to={toEnd}
           readStrategy={readStrategy}
           writeMode={writeMode}
           deleteStrategy={deleteStrategy}
