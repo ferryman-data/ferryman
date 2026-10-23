@@ -66,15 +66,17 @@
   /* ≥4.5:1 on --bg, --surface and --surface-2 (WCAG AA); the approved mockups' label colour. */
   --muted: #828a96;
 
-  /* Chart series, from the data-viz reference palette, validated on --surface in each theme
-     (CVD and normal-vision separation between neighbours, contrast): 1-4 the row counts,
-     5-7 the run timing, so no colour means two things on one page. Never text colours. */
+  /* Chart series, from the data-viz reference palette, validated on --surface in each theme,
+     every pair within a chart (lines cross, so any two can meet) and >= 3:1: 1-4 the row
+     counts (blue, green, yellow, magenta), 5-7 the run timing (orange, aqua, violet), so no
+     colour means two things on one page. Green and yellow are the closest pair for protan
+     vision (ΔE ~7), so Updated also has square markers. Never text colours. */
   --chart-1: #3987e5;
-  --chart-2: #d95926;
-  --chart-3: #199e70;
-  --chart-4: #c98500;
-  --chart-5: #d55181;
-  --chart-6: #008300;
+  --chart-2: #008300;
+  --chart-3: #c98500;
+  --chart-4: #d55181;
+  --chart-5: #d95926;
+  --chart-6: #199e70;
   --chart-7: #9085e9;
 
   /* Signal lime — the route is live */
@@ -144,13 +146,15 @@
   --text-2: #43463c;
   --muted: #6c6f66; /* ≥4.5:1 on --surface-2, the table-header background */
 
-  /* Below 3:1 on white: --chart-3, --chart-4 and --chart-5, so every chart has a table view. */
+  /* Yellow, magenta and aqua are the reference palette's light steps darkened (same hue and
+     chroma, lower OKLCH L) to reach 3:1 on white: #c68609 (was #eda100), #dc709a (was #e87ba4),
+     #05a873 (was #1baf7a). */
   --chart-1: #2a78d6;
-  --chart-2: #eb6834;
-  --chart-3: #1baf7a;
-  --chart-4: #eda100;
-  --chart-5: #e87ba4;
-  --chart-6: #008300;
+  --chart-2: #008300;
+  --chart-3: #c68609;
+  --chart-4: #dc709a;
+  --chart-5: #eb6834;
+  --chart-6: #05a873;
   --chart-7: #6250d6;
 
   --accent: #4b790f; /* ≥4.5:1 on --surface-2 and on the --accent-soft tag fill */
@@ -2354,6 +2358,11 @@ td.empty .empty-t {
   height: var(--space-2);
   border-radius: var(--radius-full);
   flex: none;
+}
+/* Matches the series' square markers: its second cue beside colour. */
+.chart-legend .swatch.square,
+.chart-tooltip .swatch.square {
+  border-radius: 0;
 }
 .chart-plot {
   min-width: 0;

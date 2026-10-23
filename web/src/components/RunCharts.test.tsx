@@ -48,6 +48,13 @@ describe('RowsChart', () => {
     ])
   })
 
+  it('gives Updated a square swatch, its cue beside a colour close to Inserted green', () => {
+    render(<RowsChart runs={[run({})]} />)
+    const legend = document.querySelector('.chart-legend') as HTMLElement
+    const square = [...legend.querySelectorAll('li')].filter((li) => li.querySelector('.swatch.square'))
+    expect(square.map((li) => li.textContent)).toEqual(['Updated'])
+  })
+
   it('carries every value in a table, newest run first like the run history', () => {
     render(
       <RowsChart
