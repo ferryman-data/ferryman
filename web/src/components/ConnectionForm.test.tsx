@@ -6,6 +6,7 @@ import { api, type Connection, type ConnectorCatalogEntry } from '../api/client'
 const azure: ConnectorCatalogEntry[] = [
   {
     name: 'azuresql',
+    display_name: 'SQL Server / Azure SQL',
     role: 'source',
     config_schema: {
       type: 'object',
@@ -29,6 +30,7 @@ const azure: ConnectorCatalogEntry[] = [
 const catalog: ConnectorCatalogEntry[] = [
   {
     name: 'postgres',
+    display_name: 'PostgreSQL',
     role: 'source',
     config_schema: {
       type: 'object',
@@ -59,6 +61,40 @@ describe('ConnectionForm single page', () => {
     expect(screen.getByRole('button', { name: /postgres/ })).toBeInTheDocument()
     expect(screen.queryByText('Host', { selector: 'label' })).not.toBeInTheDocument()
     expect(screen.queryByText('Create connection')).not.toBeInTheDocument()
+  })
+
+  it('offers the role as radios that say which is chosen, and lists the connectors for it', () => {
+    const both: ConnectorCatalogEntry[] = [
+      ...catalog,
+      { ...catalog[0], name: 'warehouse', role: 'destination' },
+    ]
+    render(<ConnectionForm catalog={both} onCreated={() => {}} onCancel={() => {}} />)
+    const source = screen.getByRole('radio', { name: /^Source/ })
+    const destination = screen.getByRole('radio', { name: /^Destination/ })
+    // A segmented toggle told a screen reader nothing about which was on.
+    expect(source).toBeChecked()
+    expect(source.closest('.option-card')).toHaveClass('on')
+    expect(screen.getByRole('group', { name: 'Role' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /postgres/ })).toBeInTheDocument()
+
+    fireEvent.click(destination)
+
+    expect(destination).toBeChecked()
+    expect(source.closest('.option-card')).not.toHaveClass('on')
+    expect(screen.getByRole('button', { name: /warehouse/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /postgres/ })).toBeNull()
+  })
+
+  it('titles each connector card by its product name, the key beneath it', () => {
+    render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
+    const card = screen.getByRole('button', { name: /PostgreSQL/ })
+    expect(card.querySelector('.t')).toHaveTextContent('PostgreSQL')
+    expect(card.querySelector('.d')).toHaveTextContent('postgres')
+
+    fireEvent.click(card)
+
+    // The summary over the form names it the same way.
+    expect(screen.getByText('PostgreSQL', { selector: 'strong' })).toBeInTheDocument()
   })
 
   it('picking a connector collapses the picker and reveals fields', () => {
@@ -114,8 +150,8 @@ describe('ConnectionForm single page', () => {
 
   it('marks Name required and names the roles in sentence case', () => {
     render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
-    expect(screen.getByRole('button', { name: 'Source' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Destination' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^Source/ })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^Destination/ })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /postgres/ }))
     expect(screen.getByText('Name', { selector: 'label' })).toHaveTextContent('Name *')
   })
@@ -184,6 +220,7 @@ describe('ConnectionForm single page', () => {
     const withDesc: ConnectorCatalogEntry[] = [
       {
         name: 'postgres',
+        display_name: 'PostgreSQL',
         role: 'source',
         config_schema: {
           type: 'object',
@@ -205,6 +242,7 @@ describe('ConnectionForm single page', () => {
     const withDesc: ConnectorCatalogEntry[] = [
       {
         name: 'postgres',
+        display_name: 'PostgreSQL',
         role: 'source',
         config_schema: {
           type: 'object',
@@ -238,6 +276,7 @@ describe('ConnectionForm single page', () => {
     const ssl: ConnectorCatalogEntry[] = [
       {
         name: 'postgres',
+        display_name: 'PostgreSQL',
         role: 'source',
         config_schema: {
           type: 'object',
@@ -271,6 +310,7 @@ describe('ConnectionForm single page', () => {
     const sslCatalog: ConnectorCatalogEntry[] = [
       {
         name: 'postgres',
+        display_name: 'PostgreSQL',
         role: 'source',
         config_schema: {
           type: 'object',

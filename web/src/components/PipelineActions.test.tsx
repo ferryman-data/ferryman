@@ -149,19 +149,46 @@ describe('PipelineActions — delete', () => {
     await waitFor(() => expect(onDeleted).toHaveBeenCalled())
   })
 
-  it('passes the toggle through and requires the typed name', async () => {
+  it('passes the toggle through and requires the destination table typed exactly', async () => {
     const del = vi.spyOn(api, 'deletePipeline').mockResolvedValue(undefined)
-    render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={() => {}} />))
+    // A name that is hard to type, and a destination that differs from the source stream.
+    const p = pipeline({
+      name: 'Orders → DW (EU) ✓',
+      writes_to: { namespace: 'analytics', table: 'orders_eu' },
+      reads_from: { namespace: 'src', table: 'orders' },
+    })
+    render(withToasts(<PipelineActions pipeline={p} onChanged={() => {}} />))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Demo' }))
+    fireEvent.click(screen.getByRole('button', { name: `Delete ${p.name}` }))
     fireEvent.click(screen.getByRole('switch', { name: /destination table/i }))
+    expect(screen.getByText('Also drop the destination table (analytics.orders_eu)')).toBeInTheDocument()
 
     const confirm = screen.getByRole('button', { name: 'Delete' })
+    const typed = screen.getByLabelText(/type/i)
     expect(confirm).toBeDisabled()
-    fireEvent.change(screen.getByLabelText(/type/i), { target: { value: 'Demo' } })
+    for (const wrong of [p.name, 'src.orders', 'Analytics.Orders_EU', 'orders_eu']) {
+      fireEvent.change(typed, { target: { value: wrong } })
+      expect(confirm).toBeDisabled()
+    }
+    fireEvent.change(typed, { target: { value: 'analytics.orders_eu' } })
     fireEvent.click(confirm)
 
     await waitFor(() => expect(del).toHaveBeenCalledWith('p1', true))
+  })
+
+  it('asks for the bare table when the destination has no namespace', () => {
+    render(
+      withToasts(
+        <PipelineActions
+          pipeline={pipeline({ writes_to: { namespace: null, table: 'orders' } })}
+          onChanged={() => {}}
+        />,
+      ),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Demo' }))
+    fireEvent.click(screen.getByRole('switch', { name: /destination table/i }))
+    fireEvent.change(screen.getByLabelText(/type/i), { target: { value: 'orders' } })
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled()
   })
 
   it('shows a server 409 inside the modal', async () => {

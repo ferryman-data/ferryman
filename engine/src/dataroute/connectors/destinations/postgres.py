@@ -243,6 +243,7 @@ def _copy_field(value, kind: str) -> str:
 
 class PostgresDestination(BaseDestination):
     name = "postgres"
+    display_name = "PostgreSQL"
     version = "1.0.0"
     supported_write_modes = [WriteMode.APPEND, WriteMode.MERGE, WriteMode.REPLACE]
     supported_delete_strategies = [

@@ -360,6 +360,12 @@ def test_config_schema_accepts_valid_configs(connector, config):
     validate_connector_config(connector, config)
 
 
+# The new-connection picker titles each connector by its product name, its key beneath.
+@pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource])
+def test_every_connector_declares_its_product_name(connector):
+    assert connector.display_name and connector.display_name != connector.name
+
+
 # UX-10: the connection form showed raw keys ("Dbname", "Sslmode"), no placeholders, and filed
 # User under Connection. The schema is what the form renders, so it carries the presentation.
 @pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource])

@@ -75,6 +75,25 @@ def test_a_source_without_a_namespace_publishes_none(client, user, mocker):
     assert "namespace" not in by[("postgres", "source")]
 
 
+def test_catalog_names_each_connector_by_its_product(client, user):
+    _login(client, user)
+    by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
+
+    assert by[("postgres", "source")]["display_name"] == "PostgreSQL"
+    assert by[("postgres", "destination")]["display_name"] == "PostgreSQL"
+    assert by[("azuresql", "source")]["display_name"] == "SQL Server / Azure SQL"
+
+
+def test_a_connector_without_a_display_name_is_shown_by_its_key(client, user, mocker):
+    from dataroute.connectors.sources.postgres import PostgresSource
+
+    mocker.patch.object(PostgresSource, "display_name", "")
+    _login(client, user)
+    by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
+
+    assert by[("postgres", "source")]["display_name"] == "postgres"
+
+
 def test_catalog_options(client, user):
     _login(client, user)
     opts = client.get("/catalog/options").json()
