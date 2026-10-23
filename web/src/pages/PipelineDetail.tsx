@@ -127,10 +127,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       due,
   )
 
-  const names = useMemo(
-    () => Object.fromEntries(connections.map((c) => [c.id, c.name])),
-    [connections],
-  )
+  const names = useMemo(() => Object.fromEntries(connections.map((c) => [c.id, c.name])), [connections])
 
   // Without the error branch a failed fetch left this spinning on "Loading…" forever.
   if (!pipeline) {
@@ -178,11 +175,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
               </svg>
             </Link>
           )}
-          <PipelineActions
-            pipeline={pipeline}
-            onChanged={refresh}
-            onDeleted={() => navigate('/pipelines')}
-          />
+          <PipelineActions pipeline={pipeline} onChanged={refresh} onDeleted={() => navigate('/pipelines')} />
         </div>
       </div>
       {error && <p className="error">{error}</p>}
@@ -192,12 +185,16 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           from={{
             connection: src,
             place: pipeline.reads_from ? writesToText(pipeline.reads_from) : pipeline.stream,
-            href: can('connections:update') ? `/connections/${pipeline.source_connection_id}/edit` : undefined,
+            href: can('connections:update')
+              ? `/connections/${pipeline.source_connection_id}/edit`
+              : undefined,
           }}
           to={{
             connection: dst,
             place: pipeline.writes_to ? writesToText(pipeline.writes_to) : null,
-            href: can('connections:update') ? `/connections/${pipeline.destination_connection_id}/edit` : undefined,
+            href: can('connections:update')
+              ? `/connections/${pipeline.destination_connection_id}/edit`
+              : undefined,
           }}
         />
         <dl className="kv">
@@ -261,7 +258,9 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             {pipeline.last_run && (
               <>
                 <span className="muted">Last run</span>{' '}
-                <span className={statusClass(pipeline.last_run.status)}>{statusLabel(pipeline.last_run.status)}</span>{' '}
+                <span className={statusClass(pipeline.last_run.status)}>
+                  {statusLabel(pipeline.last_run.status)}
+                </span>{' '}
                 <span className="muted">{relativeTime(pipeline.last_run.queued_at)}</span>
               </>
             )}

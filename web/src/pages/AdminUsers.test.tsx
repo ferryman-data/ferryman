@@ -130,7 +130,9 @@ describe('AdminUsers actions', () => {
 
   it('changes another user role', async () => {
     renderPage()
-    const setRole = vi.spyOn(api, 'setUserRole').mockResolvedValue({ ...other, role: 'ADMIN', role_name: 'Admin' })
+    const setRole = vi
+      .spyOn(api, 'setUserRole')
+      .mockResolvedValue({ ...other, role: 'ADMIN', role_name: 'Admin' })
     await waitFor(() => expect(screen.getByLabelText('Role for member@x.dev')).toBeInTheDocument())
 
     fireEvent.click(screen.getByLabelText('Role for member@x.dev'))
@@ -186,7 +188,10 @@ describe('AdminUsers actions', () => {
 describe('AdminUsers empty state', () => {
   it('does not claim there are no users when the load failed', async () => {
     vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: me, loading: false, login: vi.fn(), logout: vi.fn(),
+      user: me,
+      loading: false,
+      login: vi.fn(),
+      logout: vi.fn(),
     } as never)
     vi.spyOn(api, 'listRoles').mockResolvedValue([])
     vi.spyOn(api, 'listUsers').mockRejectedValue(new Error('gateway timeout'))
@@ -289,7 +294,9 @@ describe('AdminUsers permissions', () => {
     fireEvent.click(screen.getByLabelText('Role for small@x.dev'))
     await waitFor(() => expect(document.querySelectorAll('[role=option]').length).toBeGreaterThan(0))
     const offered = [...document.querySelectorAll<HTMLElement>('[role=option]')]
-    const enabled = offered.filter((o) => o.getAttribute('aria-disabled') !== 'true').map((o) => o.textContent)
+    const enabled = offered
+      .filter((o) => o.getAttribute('aria-disabled') !== 'true')
+      .map((o) => o.textContent)
     expect(enabled).toEqual(['Runs only'])
   })
 

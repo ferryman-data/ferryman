@@ -41,12 +41,7 @@ function OptionCard({
 }) {
   return (
     <label className={selected === opt.value ? 'option-card on' : 'option-card'}>
-      <input
-        type="radio"
-        name={group}
-        checked={selected === opt.value}
-        onChange={() => onPick(opt.value)}
-      />
+      <input type="radio" name={group} checked={selected === opt.value} onChange={() => onPick(opt.value)} />
       <span>
         <span className="t mono">{opt.value}</span>
         <span className="d">{opt.description}</span>
@@ -80,9 +75,7 @@ function OptionGroup({
       {available.map((o) => (
         <OptionCard key={o.value} opt={o} group={group} selected={selected} onPick={onPick} />
       ))}
-      {available.length === 0 && (
-        <p className="muted small">No option here works with the choices above.</p>
-      )}
+      {available.length === 0 && <p className="muted small">No option here works with the choices above.</p>}
     </>
   )
 }
@@ -143,9 +136,7 @@ export default function BehaviorStep(p: Props) {
         <div className="label">
           Primary key — the dedup key <span className="req">Required</span>
         </div>
-        {p.primaryKeyLocked && (
-          <p className="muted small">Primary key taken from the source's own key.</p>
-        )}
+        {p.primaryKeyLocked && <p className="muted small">Primary key taken from the source's own key.</p>}
         <ColumnTable
           columns={p.columns}
           selectable

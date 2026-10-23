@@ -97,102 +97,101 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
 
   return (
     <>
-    <div className="row-actions">
-      {canOperate && (
-        <>
-          <button
-            type="button"
-            className="btn-icon"
-            disabled={busy || disabled}
-            aria-label={`Run ${pipeline.name} now`}
-            title={blocked ?? 'Run now'}
-            onClick={() => void act(() => api.triggerRun(pipeline.id), 'run queued')}
-          >
-            <RunIcon />
-          </button>
-          <button
-            type="button"
-            className="btn-icon"
-            disabled={busy || disabled}
-            aria-label={`${toggleLabel} for ${pipeline.name}`}
-            title={blocked ?? toggleLabel}
-            onClick={() =>
-              void act(
-                () => (paused ? api.resumePipeline(pipeline.id) : api.pausePipeline(pipeline.id)),
-                paused ? 'schedule resumed' : 'schedule paused',
-              )
-            }
-          >
-            {paused ? <ResumeIcon /> : <PauseIcon />}
-          </button>
-          <button
-            type="button"
-            className="btn-icon"
-            disabled={busy}
-            aria-label={`${disabled ? 'Enable' : 'Disable'} ${pipeline.name}`}
-            title={disabled ? 'Enable pipeline' : 'Disable pipeline'}
-            onClick={() =>
-              void act(
-                () => (disabled ? api.enablePipeline(pipeline.id) : api.disablePipeline(pipeline.id)),
-                disabled ? 'pipeline enabled' : 'pipeline disabled',
-              )
-            }
-          >
-            {disabled ? <EnableIcon /> : <DisableIcon />}
-          </button>
-        </>
-      )}
-      {canDelete && (
-        <DeleteButton
-          label={`Delete ${pipeline.name}`}
-          title="Delete pipeline"
-          disabled={busy}
-          onClick={() => {
-            setDropTable(false)
-            setModalError(null)
-            setConfirming(true)
-          }}
-        />
-      )}
-    </div>
-    {confirming && (
-      <ConfirmDialog
-        title="Delete pipeline"
-        body={
+      <div className="row-actions">
+        {canOperate && (
           <>
-            <strong>{pipeline.name}</strong> and its entire run history will be removed. This
-            cannot be undone.
+            <button
+              type="button"
+              className="btn-icon"
+              disabled={busy || disabled}
+              aria-label={`Run ${pipeline.name} now`}
+              title={blocked ?? 'Run now'}
+              onClick={() => void act(() => api.triggerRun(pipeline.id), 'run queued')}
+            >
+              <RunIcon />
+            </button>
+            <button
+              type="button"
+              className="btn-icon"
+              disabled={busy || disabled}
+              aria-label={`${toggleLabel} for ${pipeline.name}`}
+              title={blocked ?? toggleLabel}
+              onClick={() =>
+                void act(
+                  () => (paused ? api.resumePipeline(pipeline.id) : api.pausePipeline(pipeline.id)),
+                  paused ? 'schedule resumed' : 'schedule paused',
+                )
+              }
+            >
+              {paused ? <ResumeIcon /> : <PauseIcon />}
+            </button>
+            <button
+              type="button"
+              className="btn-icon"
+              disabled={busy}
+              aria-label={`${disabled ? 'Enable' : 'Disable'} ${pipeline.name}`}
+              title={disabled ? 'Enable pipeline' : 'Disable pipeline'}
+              onClick={() =>
+                void act(
+                  () => (disabled ? api.enablePipeline(pipeline.id) : api.disablePipeline(pipeline.id)),
+                  disabled ? 'pipeline enabled' : 'pipeline disabled',
+                )
+              }
+            >
+              {disabled ? <EnableIcon /> : <DisableIcon />}
+            </button>
           </>
-        }
-        requireTyped={dropTable ? pipeline.name : undefined}
-        error={modalError}
-        busy={busy}
-        onConfirm={() => void confirmDelete()}
-        onCancel={() => setConfirming(false)}
-      >
-        <label className="toggle-field">
-          Also drop the destination table ({pipeline.stream})
-          <span className="switch">
-            <input
-              type="checkbox"
-              role="switch"
-              aria-label="Also drop the destination table"
-              checked={dropTable}
-              onChange={(e) => setDropTable(e.target.checked)}
-            />
-            <span className="track" aria-hidden>
-              <span className="knob" />
-            </span>
-          </span>
-        </label>
-        {dropTable && (
-          <p className="warn-line">
-            The table and all rows in it are destroyed. DataRoute may not have created this
-            table.
-          </p>
         )}
-      </ConfirmDialog>
-    )}
+        {canDelete && (
+          <DeleteButton
+            label={`Delete ${pipeline.name}`}
+            title="Delete pipeline"
+            disabled={busy}
+            onClick={() => {
+              setDropTable(false)
+              setModalError(null)
+              setConfirming(true)
+            }}
+          />
+        )}
+      </div>
+      {confirming && (
+        <ConfirmDialog
+          title="Delete pipeline"
+          body={
+            <>
+              <strong>{pipeline.name}</strong> and its entire run history will be removed. This cannot be
+              undone.
+            </>
+          }
+          requireTyped={dropTable ? pipeline.name : undefined}
+          error={modalError}
+          busy={busy}
+          onConfirm={() => void confirmDelete()}
+          onCancel={() => setConfirming(false)}
+        >
+          <label className="toggle-field">
+            Also drop the destination table ({pipeline.stream})
+            <span className="switch">
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label="Also drop the destination table"
+                checked={dropTable}
+                onChange={(e) => setDropTable(e.target.checked)}
+              />
+              <span className="track" aria-hidden>
+                <span className="knob" />
+              </span>
+            </span>
+          </label>
+          {dropTable && (
+            <p className="warn-line">
+              The table and all rows in it are destroyed. DataRoute may not have created this table.
+            </p>
+          )}
+        </ConfirmDialog>
+      )}
     </>
   )
 }

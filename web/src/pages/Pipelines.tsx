@@ -37,7 +37,10 @@ export default function Pipelines() {
   useEffect(load, [beginRequest])
 
   // Follow a queued or running pipeline without a reload; stops once none is in flight.
-  usePolling(load, (pipelines ?? []).some((p) => p.last_run != null && isActive(p.last_run.status)))
+  usePolling(
+    load,
+    (pipelines ?? []).some((p) => p.last_run != null && isActive(p.last_run.status)),
+  )
 
   const needle = filter.trim().toLowerCase()
   const shown = (pipelines ?? []).filter((p) => p.name.toLowerCase().includes(needle))
@@ -102,7 +105,10 @@ export default function Pipelines() {
                   </span>
                 </td>
                 <td className="opt-col card-full" data-label="Route">
-                  <RouteCell from={p.reads_from ? writesToText(p.reads_from) : p.stream} to={writesToText(p.writes_to)} />
+                  <RouteCell
+                    from={p.reads_from ? writesToText(p.reads_from) : p.stream}
+                    to={writesToText(p.writes_to)}
+                  />
                 </td>
                 <td className="wide-col" data-label="Read">
                   <span className="tag">{p.read_strategy}</span>
@@ -110,7 +116,9 @@ export default function Pipelines() {
                 <td className="wide-col" data-label="Write">
                   <span className="tag">{p.write_mode}</span>
                 </td>
-                <td className="opt-col" data-label="Schedule">{scheduleText(p.schedule_type, p.schedule_config)}</td>
+                <td className="opt-col" data-label="Schedule">
+                  {scheduleText(p.schedule_type, p.schedule_config)}
+                </td>
                 <td className="last-run" data-label="Last run">
                   {p.last_run ? (
                     <>
@@ -161,7 +169,14 @@ function RouteCell({ from, to }: { from: string; to: string }) {
     <span className="route-cell mono" title={`${from} → ${to}`}>
       <span className="cap">{from}</span>
       <svg className="arrow" width="16" height="12" viewBox="0 0 24 16" aria-label="to" role="img">
-        <path d="M2 8h18M15 3l5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        <path
+          d="M2 8h18M15 3l5 5-5 5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
       </svg>
       <span className="cap">{to}</span>
     </span>

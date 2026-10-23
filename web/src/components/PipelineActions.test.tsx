@@ -41,7 +41,10 @@ describe('PipelineActions', () => {
       withToasts(
         <>
           <PipelineActions pipeline={pipeline()} onChanged={() => {}} />
-          <PipelineActions pipeline={pipeline({ id: 'p2', name: 'Orders', status: 'DISABLED' })} onChanged={() => {}} />
+          <PipelineActions
+            pipeline={pipeline({ id: 'p2', name: 'Orders', status: 'DISABLED' })}
+            onChanged={() => {}}
+          />
         </>,
       ),
     )
@@ -80,16 +83,12 @@ describe('PipelineActions', () => {
   })
 
   it('shows the server message when a run is already in progress', async () => {
-    vi.spyOn(api, 'triggerRun').mockRejectedValue(
-      new ApiError(409, 'A run is already in progress'),
-    )
+    vi.spyOn(api, 'triggerRun').mockRejectedValue(new ApiError(409, 'A run is already in progress'))
     render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={() => {}} />))
 
     fireEvent.click(screen.getByRole('button', { name: /run demo now/i }))
 
-    await waitFor(() =>
-      expect(screen.getByText('Demo: A run is already in progress')).toBeTruthy(),
-    )
+    await waitFor(() => expect(screen.getByText('Demo: A run is already in progress')).toBeTruthy())
   })
 
   it('resumes a paused pipeline', async () => {
@@ -141,11 +140,7 @@ describe('PipelineActions — delete', () => {
   it('opens the modal and deletes without dropping the table', async () => {
     const del = vi.spyOn(api, 'deletePipeline').mockResolvedValue(undefined)
     const onDeleted = vi.fn()
-    render(
-      withToasts(
-        <PipelineActions pipeline={pipeline()} onChanged={() => {}} onDeleted={onDeleted} />,
-      ),
-    )
+    render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={() => {}} onDeleted={onDeleted} />))
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete Demo' }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))

@@ -113,8 +113,12 @@ describe('RouteStep namespace', () => {
 
   it('locks the selector to the value the connection sets', () => {
     setup({
-      sourceConnId: 's1', namespaceLabel: 'Schema', namespace: 'sales', namespaceLocked: true,
-      namespaces: null, streams: ['orders'],
+      sourceConnId: 's1',
+      namespaceLabel: 'Schema',
+      namespace: 'sales',
+      namespaceLocked: true,
+      namespaces: null,
+      streams: ['orders'],
     })
     const trigger = labelled('Schema') as HTMLButtonElement
     expect(trigger.disabled).toBe(true)
@@ -136,7 +140,8 @@ describe('RouteStep namespace', () => {
 
   it('disables a table that has a pipeline and names it', () => {
     const props = setup({
-      sourceConnId: 's1', streams: ['items', 'orders'],
+      sourceConnId: 's1',
+      streams: ['items', 'orders'],
       taken: { orders: { id: 'p1', name: 'sales-orders' } },
     })
 

@@ -48,9 +48,7 @@ function stub(total = 1, items = [run()]) {
 it('keeps a pipelines load failure when the runs request succeeds afterwards', async () => {
   // Both requests wrote the one error slot, and a successful runs fetch cleared it.
   let resolveRuns: (v: { items: Run[]; total: number }) => void = () => {}
-  vi.spyOn(api, 'listRuns').mockImplementation(
-    () => new Promise((r) => (resolveRuns = r)),
-  )
+  vi.spyOn(api, 'listRuns').mockImplementation(() => new Promise((r) => (resolveRuns = r)))
   vi.spyOn(api, 'listPipelines').mockRejectedValue(new Error('boom'))
   vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
   const { container } = render(<Runs />, { wrapper: MemoryRouter })
@@ -99,9 +97,7 @@ describe('Runs page', () => {
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
 
     fireEvent.click(screen.getByText('Next'))
-    await waitFor(() =>
-      expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 10 })),
-    )
+    await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 10 })))
   })
 
   it('surfaces a load failure', async () => {
@@ -154,7 +150,10 @@ describe('Runs empty state', () => {
 })
 
 describe('Runs page follows a run in flight', () => {
-  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const tick = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
   })
@@ -170,7 +169,9 @@ describe('Runs page follows a run in flight', () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([{ id: 'p1', name: 'Demo' } as Pipeline])
     vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
     render(<Runs />, { wrapper: MemoryRouter })
-    await waitFor(() => expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuetext', 'Staged, step 4 of 5'))
+    await waitFor(() =>
+      expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuetext', 'Staged, step 4 of 5'),
+    )
 
     await tick(3000)
     await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull())

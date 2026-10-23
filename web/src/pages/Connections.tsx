@@ -9,8 +9,7 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import { listStatus } from '../lib/listState'
 
 // Postgres stores the host as `host`, Azure SQL as `server`.
-const serverOf = (config: Record<string, unknown>) =>
-  String(config.host ?? config.server ?? '—')
+const serverOf = (config: Record<string, unknown>) => String(config.host ?? config.server ?? '—')
 
 // The connector supplies a default schema (public / dbo) when unset, but that default
 // isn't stored on the connection — so show what's configured rather than inventing one.
@@ -146,10 +145,14 @@ export default function Connections() {
                     <span className="tag">{c.connector}</span>
                   </td>
                   <td className="mono" data-label="Server">
-                    <span className="cap" title={serverOf(c.config)}>{serverOf(c.config)}</span>
+                    <span className="cap" title={serverOf(c.config)}>
+                      {serverOf(c.config)}
+                    </span>
                   </td>
                   <td className="mono" data-label="Schema">
-                    <span className="cap" title={schemaOf(c.config)}>{schemaOf(c.config)}</span>
+                    <span className="cap" title={schemaOf(c.config)}>
+                      {schemaOf(c.config)}
+                    </span>
                   </td>
                   <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                     <div className="row-actions">
@@ -201,8 +204,8 @@ export default function Connections() {
           title="Delete connection"
           body={
             <>
-              <strong>{pendingDelete.name}</strong> will be removed. A connection in use by a
-              pipeline can't be deleted; delete or repoint those pipelines first.
+              <strong>{pendingDelete.name}</strong> will be removed. A connection in use by a pipeline can't
+              be deleted; delete or repoint those pipelines first.
             </>
           }
           busy={deleting}

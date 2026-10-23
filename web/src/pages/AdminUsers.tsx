@@ -46,20 +46,32 @@ export default function AdminUsers() {
   const mine = me?.permissions ?? []
   const canViewRoles = can('roles:view')
   useEffect(() => {
-    if (canViewRoles) api.listRoles().then(setRoles).catch((e) => setErrorFor('roles', loadFailed('roles', e)))
+    if (canViewRoles)
+      api
+        .listRoles()
+        .then(setRoles)
+        .catch((e) => setErrorFor('roles', loadFailed('roles', e)))
   }, [canViewRoles, setErrorFor])
 
   // Nobody hands out more than they hold, and nobody acts on a user whose role allows more than
   // theirs; the server enforces both, this only decides what is worth offering.
   const roleOptions = roles.map((r) => {
     const grantable = canGrant(r, mine)
-    return { value: r.id, label: r.name, disabled: !grantable, note: grantable ? undefined : 'allows more than yours' }
+    return {
+      value: r.id,
+      label: r.name,
+      disabled: !grantable,
+      note: grantable ? undefined : 'allows more than yours',
+    }
   })
   const outranks = (u: User) => {
     const theirs = roles.find((r) => r.id === u.role)
     return theirs !== undefined && !canGrant(theirs, mine)
   }
-  const defaultRole = roleOptions.find((o) => o.value === 'MEMBER' && !o.disabled)?.value ?? roleOptions.find((o) => !o.disabled)?.value ?? 'MEMBER'
+  const defaultRole =
+    roleOptions.find((o) => o.value === 'MEMBER' && !o.disabled)?.value ??
+    roleOptions.find((o) => !o.disabled)?.value ??
+    'MEMBER'
 
   const act = async (fn: () => Promise<unknown>, done: string) => {
     setBusy(true)
@@ -256,8 +268,7 @@ export default function AdminUsers() {
           title="Reset password"
           body={
             <>
-              <strong>{resetting.email}</strong> will be signed out everywhere and must use the
-              new password.
+              <strong>{resetting.email}</strong> will be signed out everywhere and must use the new password.
             </>
           }
           confirmLabel="Reset password"

@@ -27,8 +27,7 @@ export default function RequirePermission({
       <div className="card">
         <p className="muted">
           This page needs <span className="tag">{permission}</span>. Your account has the{' '}
-          <span className="tag">{user?.role ?? 'MEMBER'}</span> role. Ask an administrator if you
-          need access.
+          <span className="tag">{user?.role ?? 'MEMBER'}</span> role. Ask an administrator if you need access.
         </p>
         <p>
           <Link to="/" className="link">

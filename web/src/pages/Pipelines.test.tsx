@@ -72,7 +72,12 @@ describe('Pipelines page', () => {
   it("shows each pipeline's last run and its schedule as a cadence", async () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([
       pipeline({
-        last_run: { id: 'r1', status: 'FAILED', queued_at: new Date(Date.now() - 5 * 60_000).toISOString(), completed_at: null },
+        last_run: {
+          id: 'r1',
+          status: 'FAILED',
+          queued_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+          completed_at: null,
+        },
       }),
       pipeline({ id: 'p2', name: 'Fresh', schedule_type: 'MANUAL', schedule_config: null, last_run: null }),
     ])
@@ -158,7 +163,7 @@ describe('Pipelines page', () => {
     expect(navigate).toHaveBeenCalledWith('/pipelines/p1')
   })
 
-  it('lets the name link navigate by itself instead of also pushing the row\'s own navigation', async () => {
+  it("lets the name link navigate by itself instead of also pushing the row's own navigation", async () => {
     // The click bubbled from the link to the row, which navigated again: two history entries
     // for one click (Back appeared to do nothing), and a ctrl/cmd-click that should open a
     // new tab also moved the current one.
@@ -232,13 +237,15 @@ describe('Pipelines empty state', () => {
   })
 })
 
-
 describe('Pipelines page follows a run in flight', () => {
   const inFlight = (status: string) =>
     pipeline({
       last_run: { id: 'r1', status, queued_at: new Date().toISOString(), completed_at: null },
     })
-  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const tick = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
 
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
@@ -255,7 +262,10 @@ describe('Pipelines page follows a run in flight', () => {
       .mockResolvedValue([
         pipeline({
           last_run: {
-            id: 'r1', status: 'SUCCEEDED', queued_at: new Date().toISOString(), completed_at: new Date().toISOString(),
+            id: 'r1',
+            status: 'SUCCEEDED',
+            queued_at: new Date().toISOString(),
+            completed_at: new Date().toISOString(),
           },
         }),
       ])

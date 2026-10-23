@@ -33,8 +33,7 @@ vi.mock('./api/client', async (orig) => {
   const stub = new Proxy(
     {},
     {
-      get: (_t, prop) =>
-        prop === 'then' ? undefined : () => new Promise(() => {}), // never settles
+      get: (_t, prop) => (prop === 'then' ? undefined : () => new Promise(() => {})), // never settles
     },
   )
   return { ...actual, api: stub }
@@ -68,9 +67,7 @@ describe('App routing', () => {
   it('renders the app shell for a signed-in user', async () => {
     mockAuth(admin)
     at('/')
-    await waitFor(() =>
-      expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument(),
-    )
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument())
     // Twice in the DOM (the top bar and the sidebar); CSS shows one at any width.
     expect(screen.getAllByText('DataRoute').length).toBeGreaterThan(0)
   })
@@ -90,7 +87,9 @@ describe('App routing', () => {
     // UX-33: page titles were h2 and no page had an h1.
     mockAuth(admin)
     at('/pipelines')
-    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Pipelines' })).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 1, name: 'Pipelines' })).toBeInTheDocument(),
+    )
     expect(document.querySelectorAll('h1')).toHaveLength(1)
   })
 
@@ -128,6 +127,8 @@ describe('App routing', () => {
   it('lets a user with only the audit permission read the audit log', async () => {
     mockAuth({ ...admin, permissions: ['audit:view'] })
     at('/admin/audit')
-    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Audit log' })).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 1, name: 'Audit log' })).toBeInTheDocument(),
+    )
   })
 })

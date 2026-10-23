@@ -54,7 +54,10 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    void api.catalogOptions().then(setOptions).catch((e) => setError(loadFailed('options', e)))
+    void api
+      .catalogOptions()
+      .then(setOptions)
+      .catch((e) => setError(loadFailed('options', e)))
     void api
       .catalogConnectors()
       .then(setConnectors)
@@ -88,7 +91,11 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
           )
         }
         const savedCursor = (pipeline.read_config as { cursor_column?: string } | null)?.cursor_column
-        if (pipeline.read_strategy === 'INCREMENTAL' && savedCursor && !Object.hasOwn(s.columns, savedCursor)) {
+        if (
+          pipeline.read_strategy === 'INCREMENTAL' &&
+          savedCursor &&
+          !Object.hasOwn(s.columns, savedCursor)
+        ) {
           setCursorColumn((c) => (Object.hasOwn(s.columns, c) ? c : ''))
           notices.push(
             `Cursor column ${savedCursor} no longer exists in ${pipeline.stream} and was cleared. Pick another.`,
@@ -103,12 +110,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
 
   const sourceConn = connections.find((c) => c.id === pipeline.source_connection_id)
   const destConn = connections.find((c) => c.id === pipeline.destination_connection_id)
-  const sourceConnector = connectors.find(
-    (c) => c.role === 'source' && c.name === sourceConn?.connector,
-  )
-  const destConnector = connectors.find(
-    (c) => c.role === 'destination' && c.name === destConn?.connector,
-  )
+  const sourceConnector = connectors.find((c) => c.role === 'source' && c.name === sourceConn?.connector)
+  const destConnector = connectors.find((c) => c.role === 'destination' && c.name === destConn?.connector)
   const supportedRead = useMemo(() => sourceConnector?.supported_strategies ?? [], [sourceConnector])
 
   const readReason = (rs: string) =>
@@ -247,16 +250,16 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
           ))}
           {keyDiffers && (
             <p className="muted small" role="status">
-              This pipeline's key ({pipeline.primary_key_columns.join(', ')}) differs from the
-              source's primary key ({sourceKey.join(', ')}). It is kept as it is; tick the
-              source's columns to match it.
+              This pipeline's key ({pipeline.primary_key_columns.join(', ')}) differs from the source's
+              primary key ({sourceKey.join(', ')}). It is kept as it is; tick the source's columns to match
+              it.
             </p>
           )}
           {pkChanged && (
             <p className="error small">
-              Changing the primary key makes the next run create a unique index on the new key.
-              If the destination table already holds duplicates on it, that run ends in
-              CONFIG_ERROR until the data is cleaned up.
+              Changing the primary key makes the next run create a unique index on the new key. If the
+              destination table already holds duplicates on it, that run ends in CONFIG_ERROR until the data
+              is cleaned up.
             </p>
           )}
 

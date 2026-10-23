@@ -179,11 +179,13 @@ function RunRows({
           )}
         </td>
         <td className="when" data-label="Started">
-          {r.started_at ? shortWhen(r.started_at) : <span className="muted">queued {shortWhen(r.queued_at)}</span>}
+          {r.started_at ? (
+            shortWhen(r.started_at)
+          ) : (
+            <span className="muted">queued {shortWhen(r.queued_at)}</span>
+          )}
         </td>
-        <td className="opt-col card-hide">
-          {formatDuration(r)}
-        </td>
+        <td className="opt-col card-hide">{formatDuration(r)}</td>
         {/* A zero is real only once every phase was reached, i.e. the run succeeded; the counts
             default to 0, so for any other run it says nothing and stays a dash. Skipped is a
             dash at zero regardless: a column of zeros on every run is noise. */}
@@ -193,9 +195,7 @@ function RunRows({
         <td className="num" data-label="Write">
           {r.records_written || (r.status === 'SUCCEEDED' ? 0 : '—')}
         </td>
-        <td className="num opt-col card-hide">
-          {r.records_skipped || '—'}
-        </td>
+        <td className="num opt-col card-hide">{r.records_skipped || '—'}</td>
       </tr>
       {isOpen && (
         <tr id={`run-${r.id}`}>

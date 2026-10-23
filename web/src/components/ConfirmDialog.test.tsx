@@ -15,12 +15,7 @@ describe('ConfirmDialog', () => {
   it('keeps confirm disabled until the typed value matches', () => {
     const onConfirm = vi.fn()
     render(
-      <ConfirmDialog
-        title="Delete thing"
-        requireTyped="my-pipeline"
-        onConfirm={onConfirm}
-        onCancel={noop}
-      />,
+      <ConfirmDialog title="Delete thing" requireTyped="my-pipeline" onConfirm={onConfirm} onCancel={noop} />,
     )
     const confirm = screen.getByRole('button', { name: 'Delete' })
     expect(confirm).toBeDisabled()
@@ -134,7 +129,9 @@ describe('ConfirmDialog while busy and under pointer and keyboard edge cases', (
     render(
       <ConfirmDialog title="Delete thing" onConfirm={noop} onCancel={noop}>
         <input aria-label="locked" disabled />
-        <select aria-label="pick"><option>a</option></select>
+        <select aria-label="pick">
+          <option>a</option>
+        </select>
       </ConfirmDialog>,
     )
     const confirm = screen.getByRole('button', { name: 'Delete' })

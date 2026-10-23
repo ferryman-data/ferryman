@@ -67,7 +67,12 @@ export default function RouteStep(p: Props) {
             options={p.streams.map((s) => {
               const pipeline = Object.hasOwn(p.taken, s) ? p.taken[s] : undefined
               return pipeline
-                ? { value: s, label: s, disabled: true, note: `Pipeline already configured: ${pipeline.name}` }
+                ? {
+                    value: s,
+                    label: s,
+                    disabled: true,
+                    note: `Pipeline already configured: ${pipeline.name}`,
+                  }
                 : { value: s, label: s }
             })}
             onChange={p.onSelectStream}

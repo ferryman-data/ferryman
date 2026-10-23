@@ -90,8 +90,7 @@ const stubPipelineApis = () => {
 }
 
 describe('pipeline row actions', () => {
-  const labels = () =>
-    screen.queryAllByRole('button').map((b) => b.getAttribute('aria-label') ?? '')
+  const labels = () => screen.queryAllByRole('button').map((b) => b.getAttribute('aria-label') ?? '')
 
   it('offer a member run, pause and disable, and no delete', () => {
     signInAs('MEMBER')
@@ -170,7 +169,9 @@ describe('Pipeline detail', () => {
     signInAs('ADMIN')
     stubPipelineApis()
     inShell(<PipelineDetail />)
-    await waitFor(() => expect(screen.getByText('src').closest('a')).toHaveAttribute('href', '/connections/s1/edit'))
+    await waitFor(() =>
+      expect(screen.getByText('src').closest('a')).toHaveAttribute('href', '/connections/s1/edit'),
+    )
   })
 })
 

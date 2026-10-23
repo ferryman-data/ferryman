@@ -282,8 +282,7 @@ const namespaceQuery = (namespace?: string) =>
   namespace ? `?namespace=${encodeURIComponent(namespace)}` : ''
 
 export const api = {
-  login: (email: string, password: string) =>
-    request<User>('POST', '/auth/login', { email, password }),
+  login: (email: string, password: string) => request<User>('POST', '/auth/login', { email, password }),
   logout: () => request<void>('POST', '/auth/logout'),
   me: () => request<User>('GET', '/me'),
 
@@ -298,8 +297,7 @@ export const api = {
   listUsers: () => request<User[]>('GET', '/users'),
   createUser: (body: { email: string; password: string; role: string }) =>
     request<User>('POST', '/users', body),
-  updateUser: (id: string, body: { password: string }) =>
-    request<User>('PATCH', `/users/${id}`, body),
+  updateUser: (id: string, body: { password: string }) => request<User>('PATCH', `/users/${id}`, body),
   setUserRole: (id: string, role: string) => request<User>('PUT', `/users/${id}/role`, { role }),
   deleteUser: (id: string) => request<void>('DELETE', `/users/${id}`),
 
@@ -307,10 +305,8 @@ export const api = {
   rolePermissions: () => request<PermissionInfo[]>('GET', '/roles/permissions'),
   createRole: (body: { name: string; description: string | null; permissions: string[] }) =>
     request<Role>('POST', '/roles', body),
-  updateRole: (
-    id: string,
-    body: { name?: string; description?: string | null; permissions?: string[] },
-  ) => request<Role>('PATCH', `/roles/${id}`, body),
+  updateRole: (id: string, body: { name?: string; description?: string | null; permissions?: string[] }) =>
+    request<Role>('PATCH', `/roles/${id}`, body),
   deleteRole: (id: string) => request<void>('DELETE', `/roles/${id}`),
 
   catalogConnectors: () => request<ConnectorCatalogEntry[]>('GET', '/catalog/connectors'),
@@ -334,10 +330,9 @@ export const api = {
     request<{ namespaces: string[] }>('POST', `/connections/${connId}/namespaces`, { name }),
   // What the pipelines on a destination connection write, so the wizard can avoid a collision.
   listTargets: (connId: string) =>
-    request<{ targets: { namespace: string | null; table: string; pipeline: { id: string; name: string } }[] }>(
-      'GET',
-      `/connections/${connId}/targets`,
-    ),
+    request<{
+      targets: { namespace: string | null; table: string; pipeline: { id: string; name: string } }[]
+    }>('GET', `/connections/${connId}/targets`),
   listNamespaces: (connId: string) =>
     request<{ namespaces: string[] }>('GET', `/connections/${connId}/namespaces`),
   // `pipelines` names the streams that already have a pipeline in this namespace.
@@ -371,12 +366,7 @@ export const api = {
       `/pipelines/${id}?drop_destination_table=${dropTable}`,
     ),
 
-  listRuns: (params?: {
-    pipeline_id?: string
-    status?: string
-    limit?: number
-    offset?: number
-  }) => {
+  listRuns: (params?: { pipeline_id?: string; status?: string; limit?: number; offset?: number }) => {
     const q = new URLSearchParams()
     if (params?.pipeline_id) q.set('pipeline_id', params.pipeline_id)
     if (params?.status) q.set('status', params.status)

@@ -149,9 +149,7 @@ describe('PipelineEdit', () => {
   it('shows the error instead of the form when the pipeline cannot load', async () => {
     vi.spyOn(api, 'getPipeline').mockRejectedValue(new Error('gone'))
     wrap(<PipelineEdit />)
-    await waitFor(() =>
-      expect(screen.getByText(/Could not load this pipeline: gone/)).toBeInTheDocument(),
-    )
+    await waitFor(() => expect(screen.getByText(/Could not load this pipeline: gone/)).toBeInTheDocument())
     expect(screen.queryByText('Loading…')).toBeNull()
   })
 })

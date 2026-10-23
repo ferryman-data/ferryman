@@ -496,7 +496,7 @@ docker run -p 8000:8000 \
 `.github/workflows/ci.yml` runs on every pull request and on pushes to `master`, as four jobs:
 `engine` (`uv run pytest tests/` with Docker for testcontainers), `azure-sql` (builds the worker
 image and runs `test_azure_sql.py` inside it, as in Commands), `images` (builds the scheduler and
-API images) and `web` (lint, test, build, and `check-image.sh` for the production web image). Integration fixtures **skip** when Docker or the ODBC
+API images) and `web` (lint, Prettier check, test, build, and `check-image.sh` for the production web image). Integration fixtures **skip** when Docker or the ODBC
 driver is missing, which would let a broken CI setup pass green, so CI sets
 `DATAROUTE_REQUIRE_DOCKER` / `DATAROUTE_REQUIRE_MSSQL` and `tests/conftest.py:unavailable` turns
 those skips into failures. Use `unavailable(kind, reason)`, not `pytest.skip`, in any new
@@ -819,7 +819,10 @@ typography of any older mockup before treating it as a spec.
     `/pipelines` shadowed the SPA's own routes — a hard refresh returned the API's JSON
     instead of `index.html`; any prod reverse proxy must forward `/api/*` with the prefix
     stripped and serve `index.html` for everything else. `npm run build`, `npm test`
-    (vitest), `npm run lint` (clean as of review L-30 — keep it that way; CI's `web` job runs it, with `npm test` and the build, on every pull request). The two auto-correct effects carry a reasoned
+    (vitest), `npm run lint` (clean as of review L-30 — keep it that way; CI's `web` job runs it, with `npm test` and the build, on every pull request).
+    **Formatting is Prettier's** (`web/.prettierrc`: no semicolons, single quotes, 110 columns, the closest fit to the hand-formatted code it replaced; `prettier` pinned exactly, unlike the other dev dependencies, because Prettier changes its output in minor releases): `npm run format` rewrites `src`, `npm run format:check` is the CI step, so run `format` before committing.
+    Never run Prettier on these files without the config: its defaults (double quotes, semicolons, 80 columns) rewrite every line.
+    The one-time reformat is listed in `.git-blame-ignore-revs`, which GitHub's blame honours; locally run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once per clone. The two auto-correct effects carry a reasoned
     `react-hooks/set-state-in-effect` disable; `only-export-components` allows the `useAuth`/`useToast`
     hooks and `navItemsFor` beside their components. `node_modules`/`dist` gitignored. Note: tsconfig has `erasableSyntaxOnly`
     (no TS param-properties).

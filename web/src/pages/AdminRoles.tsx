@@ -39,7 +39,10 @@ export default function AdminRoles() {
   }
   useEffect(() => {
     load()
-    api.rolePermissions().then(setCatalog).catch((e) => setError(loadFailed('the permission list', e)))
+    api
+      .rolePermissions()
+      .then(setCatalog)
+      .catch((e) => setError(loadFailed('the permission list', e)))
   }, [])
 
   const current = roles?.find((r) => r.id === selected) ?? null
@@ -69,7 +72,9 @@ export default function AdminRoles() {
   }
 
   const toggle = (permission: string) =>
-    setPerms((p) => (p.has(permission) ? withoutDependents(p, permission, catalog) : withImplied(p, permission, catalog)))
+    setPerms((p) =>
+      p.has(permission) ? withoutDependents(p, permission, catalog) : withImplied(p, permission, catalog),
+    )
 
   const save = async () => {
     setBusy(true)
@@ -143,7 +148,12 @@ export default function AdminRoles() {
             {(roles ?? []).map((r) => (
               <tr key={r.id} className={r.id === selected ? 'selected' : undefined}>
                 <td>
-                  <button type="button" className="link" aria-label={`Open ${r.name}`} onClick={() => select(r)}>
+                  <button
+                    type="button"
+                    className="link"
+                    aria-label={`Open ${r.name}`}
+                    onClick={() => select(r)}
+                  >
                     {r.name}
                   </button>{' '}
                   {r.builtin && <span className="tag">Built in</span>}
@@ -189,7 +199,12 @@ export default function AdminRoles() {
           <div className="role-fields">
             <label>
               Name
-              <input value={name} onChange={(e) => setName(e.target.value)} disabled={!editable} maxLength={60} />
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                disabled={!editable}
+                maxLength={60}
+              />
             </label>
             <label>
               Description
@@ -202,28 +217,28 @@ export default function AdminRoles() {
             </label>
           </div>
           <div className="perm-groups">
-          {groupPermissions(catalog).map((group) => (
-            <fieldset key={group.label} className="perm-group">
-              <legend>{group.label}</legend>
-              {group.items.map((item) => (
-                <label key={item.permission} className="perm">
-                  <input
-                    type="checkbox"
-                    aria-label={item.description}
-                    checked={perms.has(item.permission)}
-                    disabled={!editable || !mine.includes(item.permission)}
-                    title={
-                      editable && !mine.includes(item.permission)
-                        ? "You don't hold this permission, so you can't grant it"
-                        : undefined
-                    }
-                    onChange={() => toggle(item.permission)}
-                  />
-                  <span>{item.description}</span>
-                </label>
-              ))}
-            </fieldset>
-          ))}
+            {groupPermissions(catalog).map((group) => (
+              <fieldset key={group.label} className="perm-group">
+                <legend>{group.label}</legend>
+                {group.items.map((item) => (
+                  <label key={item.permission} className="perm">
+                    <input
+                      type="checkbox"
+                      aria-label={item.description}
+                      checked={perms.has(item.permission)}
+                      disabled={!editable || !mine.includes(item.permission)}
+                      title={
+                        editable && !mine.includes(item.permission)
+                          ? "You don't hold this permission, so you can't grant it"
+                          : undefined
+                      }
+                      onChange={() => toggle(item.permission)}
+                    />
+                    <span>{item.description}</span>
+                  </label>
+                ))}
+              </fieldset>
+            ))}
           </div>
           <div className="actions">
             {editable && (
@@ -243,7 +258,9 @@ export default function AdminRoles() {
                   onClick={() => setConfirmingDelete(true)}
                 />
                 {inUse && (
-                  <span className="muted small">{usersText(current.user_count)}. Give them another role first.</span>
+                  <span className="muted small">
+                    {usersText(current.user_count)}. Give them another role first.
+                  </span>
                 )}
               </>
             )}

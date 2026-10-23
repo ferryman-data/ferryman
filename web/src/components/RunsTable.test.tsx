@@ -94,7 +94,14 @@ describe('RunsTable', () => {
     // UX-24: a run that never started read "— queue wait / — extract + stage / — merge".
     render(
       <RunsTable
-        runs={[run({ status: 'CONFIG_ERROR', started_at: null, staged_at: null, completed_at: '2026-08-08T10:00:01Z' })]}
+        runs={[
+          run({
+            status: 'CONFIG_ERROR',
+            started_at: null,
+            staged_at: null,
+            completed_at: '2026-08-08T10:00:01Z',
+          }),
+        ]}
       />,
     )
     fireEvent.click(screen.getByText('Config error'))
@@ -114,7 +121,9 @@ describe('RunsTable', () => {
     const cells = (status: string) => {
       const { container, unmount } = render(
         <RunsTable
-          runs={[run({ status, records_extracted: 0, records_written: 0, records_skipped: 0 } as Partial<Run>)]}
+          runs={[
+            run({ status, records_extracted: 0, records_written: 0, records_skipped: 0 } as Partial<Run>),
+          ]}
         />,
       )
       const texts = [...container.querySelectorAll('td.num')].map((c) => c.textContent)
@@ -184,7 +193,9 @@ describe('RunsTable', () => {
   })
 
   it('shows the attempt count and retry state of a failed run', () => {
-    render(<RunsTable runs={[run({ status: 'FAILED', attempt: 4, retry: 'exhausted', error_message: 'x' })]} />)
+    render(
+      <RunsTable runs={[run({ status: 'FAILED', attempt: 4, retry: 'exhausted', error_message: 'x' })]} />,
+    )
     expect(screen.getByText(/attempt 4 of 4/)).toBeInTheDocument()
     fireEvent.click(screen.getByText('Failed'))
     expect(screen.getByText('Attempt 4 of 4 · retries exhausted')).toBeInTheDocument()
@@ -212,7 +223,6 @@ describe('RunsTable', () => {
     expect(screen.getByText('Status')).toBeInTheDocument()
   })
 })
-
 
 describe('RunsTable cancel', () => {
   afterEach(() => vi.restoreAllMocks())

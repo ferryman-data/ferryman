@@ -34,31 +34,19 @@ export default function Pagination({ page, pageSize, total, onPage, onPageSize }
         />
       </div>
 
-      <span className="pager-range mono">
-        {total > 0 ? `${from}–${to} of ${total}` : '0 of 0'}
-      </span>
+      <span className="pager-range mono">{total > 0 ? `${from}–${to} of ${total}` : '0 of 0'}</span>
 
       <div className="pager-nav">
         <button type="button" className="btn-ghost" disabled={atStart} onClick={() => onPage(1)}>
           First
         </button>
-        <button
-          type="button"
-          className="btn-ghost"
-          disabled={atStart}
-          onClick={() => onPage(page - 1)}
-        >
+        <button type="button" className="btn-ghost" disabled={atStart} onClick={() => onPage(page - 1)}>
           Prev
         </button>
         <span className="pager-page mono">
           {page} / {pages}
         </span>
-        <button
-          type="button"
-          className="btn-ghost"
-          disabled={atEnd}
-          onClick={() => onPage(page + 1)}
-        >
+        <button type="button" className="btn-ghost" disabled={atEnd} onClick={() => onPage(page + 1)}>
           Next
         </button>
         <button type="button" className="btn-ghost" disabled={atEnd} onClick={() => onPage(pages)}>

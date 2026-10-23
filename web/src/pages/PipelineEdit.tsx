@@ -17,7 +17,11 @@ function PipelineEditPage({ id }: { id: string | undefined }) {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (id) api.getPipeline(id).then(setPipeline).catch((e) => setError(loadFailed('this pipeline', e)))
+    if (id)
+      api
+        .getPipeline(id)
+        .then(setPipeline)
+        .catch((e) => setError(loadFailed('this pipeline', e)))
   }, [id])
 
   if (error) return <p className="error">{error}</p>

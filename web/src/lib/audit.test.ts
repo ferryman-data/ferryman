@@ -48,7 +48,14 @@ describe('detailText', () => {
 describe('AUDIT_AREAS', () => {
   it('start with everything and filter by the action prefix the API matches', () => {
     expect(AUDIT_AREAS[0]).toEqual({ value: '', label: 'All activity' })
-    expect(AUDIT_AREAS.map((a) => a.value)).toEqual(['', 'auth.', 'connection.', 'pipeline.', 'run.', 'user.'])
+    expect(AUDIT_AREAS.map((a) => a.value)).toEqual([
+      '',
+      'auth.',
+      'connection.',
+      'pipeline.',
+      'run.',
+      'user.',
+    ])
   })
 })
 

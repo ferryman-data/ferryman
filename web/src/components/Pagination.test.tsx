@@ -5,16 +5,7 @@ import Pagination from './Pagination'
 const setup = (over: Partial<Parameters<typeof Pagination>[0]> = {}) => {
   const onPage = vi.fn()
   const onPageSize = vi.fn()
-  render(
-    <Pagination
-      page={1}
-      pageSize={25}
-      total={1455}
-      onPage={onPage}
-      onPageSize={onPageSize}
-      {...over}
-    />,
-  )
+  render(<Pagination page={1} pageSize={25} total={1455} onPage={onPage} onPageSize={onPageSize} {...over} />)
   return { onPage, onPageSize }
 }
 

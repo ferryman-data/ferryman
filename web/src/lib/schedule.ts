@@ -32,10 +32,7 @@ export interface ScheduleValues {
 
 // Keys must match scheduler/evaluator.py: interval_seconds for FIXED_INTERVAL,
 // sla_seconds + min_interval_seconds for SLA_DRIVEN.
-export function buildScheduleConfig(
-  scheduleType: string,
-  v: ScheduleValues,
-): Record<string, number> | null {
+export function buildScheduleConfig(scheduleType: string, v: ScheduleValues): Record<string, number> | null {
   if (scheduleType === 'FIXED_INTERVAL') return { interval_seconds: v.intervalSeconds }
   if (scheduleType === 'SLA_DRIVEN')
     return { sla_seconds: v.slaSeconds, min_interval_seconds: v.minIntervalSeconds }
@@ -60,7 +57,8 @@ export function formatSeconds(total: number): string {
 
 // Omitted keys fall back to scheduler/evaluator.py's defaults, as the scheduler does.
 export function scheduleText(scheduleType: string, config: Record<string, unknown> | null): string {
-  const n = (key: string, fallback: number) => (typeof config?.[key] === 'number' ? (config[key] as number) : fallback)
+  const n = (key: string, fallback: number) =>
+    typeof config?.[key] === 'number' ? (config[key] as number) : fallback
   if (scheduleType === 'FIXED_INTERVAL') return `every ${formatSeconds(n('interval_seconds', 3600))}`
   if (scheduleType === 'SLA_DRIVEN') return `SLA ${formatSeconds(n('sla_seconds', 3600))}`
   if (scheduleType === 'MANUAL') return 'Manual'

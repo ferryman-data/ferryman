@@ -159,7 +159,9 @@
 html,
 body {
   margin: 0;
-  transition: background var(--t), color var(--t);
+  transition:
+    background var(--t),
+    color var(--t);
 }
 /* The page background lives on <html> only (it propagates to the canvas). body must
    stay transparent: an opaque body background paints above negative z-index
@@ -233,7 +235,11 @@ a {
 button {
   font: inherit;
   cursor: pointer;
-  transition: background var(--t), border-color var(--t), color var(--t), transform var(--t),
+  transition:
+    background var(--t),
+    border-color var(--t),
+    color var(--t),
+    transform var(--t),
     box-shadow var(--t);
 }
 /* One focus indicator for everything focusable. A solid accent outline clears 3:1 against
@@ -367,7 +373,9 @@ textarea {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 0 var(--space-3);
-  transition: border-color var(--t), background var(--t);
+  transition:
+    border-color var(--t),
+    background var(--t);
 }
 input:not([type='checkbox']):not([type='radio']),
 select {
@@ -593,7 +601,9 @@ input::placeholder {
   border-radius: var(--radius-md);
   font-size: var(--fs-base);
   font-weight: var(--fw-medium);
-  transition: background var(--t), color var(--t);
+  transition:
+    background var(--t),
+    color var(--t);
 }
 .nav-icon {
   width: var(--icon-md);
@@ -681,13 +691,23 @@ input::placeholder {
      layers composite additively, so each reveals its own region. Fixed, not random:
      re-rolling positions per load would make the background feel unstable. */
   -webkit-mask-image:
-    radial-gradient(min(58vw, 900px) min(52vh, 560px) at 100% 0%, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 78%),
+    radial-gradient(
+      min(58vw, 900px) min(52vh, 560px) at 100% 0%,
+      #000 0%,
+      rgba(0, 0, 0, 0.55) 45%,
+      transparent 78%
+    ),
     radial-gradient(26% 30% at 12% 78%, #000 0%, transparent 70%),
     radial-gradient(15% 20% at 46% 34%, rgba(0, 0, 0, 0.75) 0%, transparent 72%),
     radial-gradient(19% 24% at 72% 88%, rgba(0, 0, 0, 0.85) 0%, transparent 70%),
     radial-gradient(11% 14% at 30% 12%, rgba(0, 0, 0, 0.6) 0%, transparent 74%);
   mask-image:
-    radial-gradient(min(58vw, 900px) min(52vh, 560px) at 100% 0%, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 78%),
+    radial-gradient(
+      min(58vw, 900px) min(52vh, 560px) at 100% 0%,
+      #000 0%,
+      rgba(0, 0, 0, 0.55) 45%,
+      transparent 78%
+    ),
     radial-gradient(26% 30% at 12% 78%, #000 0%, transparent 70%),
     radial-gradient(15% 20% at 46% 34%, rgba(0, 0, 0, 0.75) 0%, transparent 72%),
     radial-gradient(19% 24% at 72% 88%, rgba(0, 0, 0, 0.85) 0%, transparent 70%),
@@ -929,7 +949,10 @@ table.grid.col-table input[type='checkbox'] {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 0 var(--space-3);
-  transition: border-color var(--t), box-shadow var(--t), background var(--t);
+  transition:
+    border-color var(--t),
+    box-shadow var(--t),
+    background var(--t);
 }
 .select-trigger:hover:not(:disabled) {
   border-color: var(--border-strong);
@@ -1096,7 +1119,10 @@ table.grid td.last-run {
 /* .opt and .chip lay their own contents out in a row; without excluding them here
    this rule's higher specificity forces them into a column, stacking each radio
    above its label. */
-.form label:not(.option-card):not(.toggle-field):not(.opt):not(.chip):not(.field-label):not(.radio-inline):not(.perm),
+.form
+  label:not(.option-card):not(.toggle-field):not(.opt):not(.chip):not(.field-label):not(.radio-inline):not(
+    .perm
+  ),
 .form .field {
   display: flex;
   flex-direction: column;
@@ -1603,7 +1629,9 @@ table.grid td.last-run {
   border-radius: var(--radius-md);
   background: var(--surface-2);
   cursor: pointer;
-  transition: border-color var(--t), background var(--t);
+  transition:
+    border-color var(--t),
+    background var(--t);
 }
 /* Option cards are 8px apart everywhere; as direct children of a form they would also
    take the form's 16px gap. */
@@ -1770,7 +1798,9 @@ table.grid td.last-run {
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--t), visibility var(--t);
+  transition:
+    opacity var(--t),
+    visibility var(--t);
 }
 /* The narrow right-hand field of a pair (Port, Schema) opens its tip leftwards, over its
    neighbour, at the full width. */
@@ -1901,7 +1931,9 @@ table.grid td.last-run {
   border-radius: var(--radius-md);
   background: var(--surface-2);
   cursor: pointer;
-  transition: border-color var(--t), background var(--t);
+  transition:
+    border-color var(--t),
+    background var(--t);
 }
 /* Long enums sit in even thirds, so a leftover option doesn't stretch across its row. */
 .radio-row:has(> :nth-child(4)) > .radio-inline {
@@ -1955,14 +1987,18 @@ table.grid td.last-run {
   border-radius: var(--radius-full);
   background: var(--surface-3);
   border: 1px solid var(--border-strong);
-  transition: background var(--t), border-color var(--t);
+  transition:
+    background var(--t),
+    border-color var(--t);
 }
 .switch .knob {
   width: 12px;
   height: 12px;
   border-radius: var(--radius-full);
   background: var(--muted);
-  transition: transform var(--t), background var(--t);
+  transition:
+    transform var(--t),
+    background var(--t);
 }
 .switch input:checked + .track {
   background: var(--accent-soft);
@@ -2088,7 +2124,11 @@ table.grid td.actions-cell .row-actions {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   box-shadow: none;
-  transition: background var(--t), border-color var(--t), color var(--t), box-shadow var(--t);
+  transition:
+    background var(--t),
+    border-color var(--t),
+    color var(--t),
+    box-shadow var(--t);
 }
 /* Accent ring on hover, deepening when pressed, so the action reads as live. */
 .btn-icon:hover:not(:disabled),

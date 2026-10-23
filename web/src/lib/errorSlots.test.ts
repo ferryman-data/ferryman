@@ -8,14 +8,14 @@ describe('useErrorSlots', () => {
     expect(result.current[0]).toBeNull()
   })
 
-  it('a success in one slot does not clear another slot\'s failure', () => {
+  it("a success in one slot does not clear another slot's failure", () => {
     const { result } = renderHook(() => useErrorSlots())
     act(() => result.current[1]('pipelines', 'Could not load pipelines'))
     act(() => result.current[1]('runs', null))
     expect(result.current[0]).toBe('Could not load pipelines')
   })
 
-  it('exposes each slot, so a table can show only its own request\'s failure', () => {
+  it("exposes each slot, so a table can show only its own request's failure", () => {
     const { result } = renderHook(() => useErrorSlots())
     act(() => result.current[1]('runs', 'Could not load runs'))
     act(() => result.current[1]('connections', 'Could not load connections'))

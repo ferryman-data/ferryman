@@ -72,7 +72,14 @@ describe('Layout footer', () => {
   it('names the tenant above the signed-in user', () => {
     // UX-35: the IA spec puts the team in the sidebar footer; it showed only the email.
     vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN', tenant_name: 'acme', permissions: contract.roles.ADMIN },
+      user: {
+        id: 'u1',
+        email: 'a@b.com',
+        tenant_id: 't',
+        role: 'ADMIN',
+        tenant_name: 'acme',
+        permissions: contract.roles.ADMIN,
+      },
       loading: false,
       login: vi.fn(),
       logout: vi.fn(),
@@ -216,8 +223,9 @@ describe('Layout mobile menu focus', () => {
   }
   const toggle = () => screen.getByRole('button', { name: /menu/i })
   const main = () => document.querySelector('main') as HTMLElement
-  const sidebarControls = () =>
-    [...document.querySelectorAll<HTMLElement>('aside.sidebar a, aside.sidebar button')]
+  const sidebarControls = () => [
+    ...document.querySelectorAll<HTMLElement>('aside.sidebar a, aside.sidebar button'),
+  ]
   const tab = (shift = false) =>
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Tab', shiftKey: shift })
 

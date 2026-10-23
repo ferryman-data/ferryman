@@ -154,7 +154,12 @@ describe('ConnectionForm single page', () => {
 
   it('does not count a whitespace-only secret as entered', () => {
     pick(
-      [{ ...catalog[0], config_schema: { ...catalog[0].config_schema, required: ['host', 'dbname', 'user', 'password'] } }],
+      [
+        {
+          ...catalog[0],
+          config_schema: { ...catalog[0].config_schema, required: ['host', 'dbname', 'user', 'password'] },
+        },
+      ],
       'postgres',
     )
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'pg' } })
@@ -252,7 +257,9 @@ describe('ConnectionForm single page', () => {
     fireEvent.click(within(group).getByRole('radio', { name: 'Default' }))
     expect(within(group).getByRole('radio', { name: 'Default' })).toBeChecked()
     // A field with its own default has nothing to fall back to.
-    expect(within(screen.getByRole('group', { name: /Driver/ })).queryByRole('radio', { name: 'Default' })).toBeNull()
+    expect(
+      within(screen.getByRole('group', { name: /Driver/ })).queryByRole('radio', { name: 'Default' }),
+    ).toBeNull()
 
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'pg' } })
     fireEvent.submit(document.querySelector('form') as HTMLFormElement)
@@ -294,9 +301,7 @@ describe('ConnectionForm single page', () => {
       connector: 'postgres',
       config: { host: 'h', dbname: 'd', user: 'u', password: 'kv:abc123' },
     }
-    render(
-      <ConnectionForm catalog={catalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />,
-    )
+    render(<ConnectionForm catalog={catalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />)
     expect(screen.getByDisplayValue('prod-pg')).toBeInTheDocument()
     expect(screen.getByDisplayValue('h')).toBeInTheDocument()
     const pw = screen.getByLabelText('Password')
@@ -321,9 +326,7 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
 
   function edit() {
     const update = vi.spyOn(api, 'updateConnection').mockResolvedValue(existing)
-    render(
-      <ConnectionForm catalog={catalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />,
-    )
+    render(<ConnectionForm catalog={catalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />)
     return update
   }
 
@@ -333,7 +336,11 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     fireEvent.click(screen.getByText('Save changes'))
     await waitFor(() => expect(update).toHaveBeenCalled())
     expect(update.mock.calls[0][1].config).toEqual({
-      host: 'h', port: 5432, dbname: 'd', user: 'u', password: 'kv:abc123',
+      host: 'h',
+      port: 5432,
+      dbname: 'd',
+      user: 'u',
+      password: 'kv:abc123',
     })
   })
 

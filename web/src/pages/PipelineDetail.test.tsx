@@ -140,8 +140,8 @@ describe('PipelineDetail', () => {
     const keys = [...document.querySelectorAll('.detail-card dl dt')].map((d) => d.textContent)
     expect(keys).toEqual(['Read', 'Write', 'Delete', 'Primary key', 'Cursor', 'Schedule', 'Description'])
     const value = (k: string) =>
-      [...document.querySelectorAll('.detail-card dl dt')].find((d) => d.textContent === k)?.nextElementSibling
-        ?.textContent
+      [...document.querySelectorAll('.detail-card dl dt')].find((d) => d.textContent === k)
+        ?.nextElementSibling?.textContent
     expect(value('Cursor')).toBe('updated_at')
     expect(value('Schedule')).toBe('every 15m')
     expect(value('Description')).toBe('Orders for the finance mart')
@@ -176,7 +176,12 @@ describe('PipelineDetail', () => {
     const pr = stub({
       pipeline: {
         ...pipeline,
-        last_run: { id: 'r9', status: 'FAILED', queued_at: new Date(Date.now() - 2 * 60_000).toISOString(), completed_at: null },
+        last_run: {
+          id: 'r9',
+          status: 'FAILED',
+          queued_at: new Date(Date.now() - 2 * 60_000).toISOString(),
+          completed_at: null,
+        },
       },
     })
     pr.mockImplementation(async (_id, p) =>
@@ -199,7 +204,10 @@ describe('PipelineDetail', () => {
   it('links the source and destination to their connections', async () => {
     stub()
     renderPage()
-    expect(await screen.findByRole('link', { name: 'pg-src' })).toHaveAttribute('href', '/connections/s1/edit')
+    expect(await screen.findByRole('link', { name: 'pg-src' })).toHaveAttribute(
+      'href',
+      '/connections/s1/edit',
+    )
     expect(screen.getByRole('link', { name: 'pg-dst' })).toHaveAttribute('href', '/connections/d1/edit')
   })
 
@@ -246,7 +254,10 @@ describe('PipelineDetail', () => {
     vi.spyOn(api, 'pipelineRuns').mockImplementation((_id, p) => {
       const page = (p?.offset ?? 0) / 10 + 1
       if (page === 2) return new Promise((resolve) => (releasePage2 = resolve))
-      return Promise.resolve({ items: [{ ...run, id: `r${page}`, records_extracted: page * 100 }], total: 100 })
+      return Promise.resolve({
+        items: [{ ...run, id: `r${page}`, records_extracted: page * 100 }],
+        total: 100,
+      })
     })
     renderPage()
     await screen.findByText('100')
@@ -301,7 +312,10 @@ describe('PipelineDetail loading', () => {
 })
 
 describe('PipelineDetail follows a run in flight', () => {
-  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const tick = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
   })
@@ -372,7 +386,10 @@ describe('PipelineDetail route', () => {
 })
 
 describe('PipelineDetail next run', () => {
-  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const tick = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
   const inSeconds = (n: number) => new Date(Date.now() + n * 1000).toISOString()
 
   beforeEach(() => {
@@ -383,7 +400,9 @@ describe('PipelineDetail next run', () => {
   })
 
   it('shows when the pipeline runs next', async () => {
-    stub({ pipeline: { ...pipeline, next_run: { at: inSeconds(12 * 60 + 30), attempt: 1, kind: 'scheduled' } } })
+    stub({
+      pipeline: { ...pipeline, next_run: { at: inSeconds(12 * 60 + 30), attempt: 1, kind: 'scheduled' } },
+    })
     renderPage()
 
     expect(await screen.findByText('Next run')).toBeInTheDocument()
@@ -399,7 +418,9 @@ describe('PipelineDetail next run', () => {
   })
 
   it('keeps counting down while the page is open', async () => {
-    stub({ pipeline: { ...pipeline, next_run: { at: inSeconds(2 * 60 + 30), attempt: 1, kind: 'scheduled' } } })
+    stub({
+      pipeline: { ...pipeline, next_run: { at: inSeconds(2 * 60 + 30), attempt: 1, kind: 'scheduled' } },
+    })
     renderPage()
     await screen.findByText('in 2m')
 
@@ -411,10 +432,14 @@ describe('PipelineDetail next run', () => {
   it('looks for the run the scheduler queues once the time has come, and stops when it has', async () => {
     const due = { ...pipeline, next_run: { at: inSeconds(-10), attempt: 1, kind: 'scheduled' as const } }
     stub({ pipeline: due })
-    const get = vi.spyOn(api, 'getPipeline')
+    const get = vi
+      .spyOn(api, 'getPipeline')
       .mockResolvedValueOnce(due)
       .mockResolvedValueOnce(due)
-      .mockResolvedValue({ ...pipeline, next_run: { at: inSeconds(900), attempt: 1, kind: 'scheduled' } } as Pipeline)
+      .mockResolvedValue({
+        ...pipeline,
+        next_run: { at: inSeconds(900), attempt: 1, kind: 'scheduled' },
+      } as Pipeline)
     renderPage()
     await screen.findByText('due now')
 

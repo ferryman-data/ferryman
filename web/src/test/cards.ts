@@ -10,7 +10,8 @@ export function expectCardLabels(table: HTMLTableElement) {
   for (const tr of rows) {
     const cells = [...tr.children] as HTMLElement[]
     cells.forEach((td, i) => {
-      if (i === 0 || td.classList.contains('actions-cell') || td.classList.contains('card-hide')) expect(td.dataset.label).toBeUndefined()
+      if (i === 0 || td.classList.contains('actions-cell') || td.classList.contains('card-hide'))
+        expect(td.dataset.label).toBeUndefined()
       else expect(td.dataset.label).toBe(headers[i])
     })
   }

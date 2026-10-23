@@ -106,8 +106,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     )
   const storedSecret = (k: string) => editing && existing != null && isKeptSecret(existing.config[k])
   const keptSecret = (k: string) => storedSecret(k) && !settingsChanged
-  const mustReenter = (k: string) =>
-    Boolean(props[k]?.['x-secret']) && storedSecret(k) && settingsChanged
+  const mustReenter = (k: string) => Boolean(props[k]?.['x-secret']) && storedSecret(k) && settingsChanged
   const missingRequired = Object.keys(props).filter((k) => {
     if ((config[k] ?? '').trim()) return false
     if (mustReenter(k)) return true
@@ -153,7 +152,12 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const fieldTip = (key: string, prop: JsonSchemaProp) =>
     prop.description ? (
       <span className="tip-wrap">
-        <button type="button" className="tip" aria-label={`About ${labelText(key, prop)}`} aria-describedby={tipId(key)}>
+        <button
+          type="button"
+          className="tip"
+          aria-label={`About ${labelText(key, prop)}`}
+          aria-describedby={tipId(key)}
+        >
           {/* An SVG, not the ⓘ character: no UI font carries that glyph, so the OS drew it. */}
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <circle cx="8" cy="8" r="6.25" />
@@ -220,18 +224,20 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           <div className="radio-row">
             {/* An optional field with no default of its own can go back to unset ('' is omitted
                 on save), so a radio group isn't a one-way door. */}
-            {[...(required.includes(key) || prop.default !== undefined ? [] : ['']), ...prop.enum].map((opt) => (
-              <label key={opt} className="radio-inline">
-                <input
-                  type="radio"
-                  name={key}
-                  value={opt}
-                  checked={(config[key] ?? '') === opt}
-                  onChange={() => setConfig((c) => ({ ...c, [key]: opt }))}
-                />
-                {opt || 'Default'}
-              </label>
-            ))}
+            {[...(required.includes(key) || prop.default !== undefined ? [] : ['']), ...prop.enum].map(
+              (opt) => (
+                <label key={opt} className="radio-inline">
+                  <input
+                    type="radio"
+                    name={key}
+                    value={opt}
+                    checked={(config[key] ?? '') === opt}
+                    onChange={() => setConfig((c) => ({ ...c, [key]: opt }))}
+                  />
+                  {opt || 'Default'}
+                </label>
+              ),
+            )}
           </div>
         </fieldset>
       )
@@ -245,7 +251,9 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           aria-describedby={describedBy(key, prop)}
           type={inputType(prop)}
           value={config[key] ?? ''}
-          placeholder={secretKept ? '•••••••• unchanged' : prop.examples?.length ? String(prop.examples[0]) : undefined}
+          placeholder={
+            secretKept ? '•••••••• unchanged' : prop.examples?.length ? String(prop.examples[0]) : undefined
+          }
           onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.value }))}
           required={(required.includes(key) && !secretKept) || mustReenter(key)}
         />
@@ -291,12 +299,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
         <>
           <div className="seg" role="radiogroup" aria-label="Role">
             {(['source', 'destination'] as Role[]).map((r) => (
-              <button
-                key={r}
-                type="button"
-                className={role === r ? 'on' : ''}
-                onClick={() => changeRole(r)}
-              >
+              <button key={r} type="button" className={role === r ? 'on' : ''} onClick={() => changeRole(r)}>
                 {ROLE_LABELS[r]}
               </button>
             ))}

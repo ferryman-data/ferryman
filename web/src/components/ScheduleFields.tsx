@@ -1,12 +1,7 @@
 import { useState } from 'react'
 import type { CatalogOptions } from '../api/client'
 import Select from './Select'
-import {
-  INTERVAL_PRESETS,
-  MIN_INTERVAL_PRESETS,
-  SLA_PRESETS,
-  toSeconds,
-} from '../lib/schedule'
+import { INTERVAL_PRESETS, MIN_INTERVAL_PRESETS, SLA_PRESETS, toSeconds } from '../lib/schedule'
 
 interface Props {
   options: CatalogOptions
@@ -105,22 +100,19 @@ export default function ScheduleFields(p: Props) {
   return (
     <>
       {p.options.schedule_types.map((o) => (
-          <label
-            key={o.value}
-            className={p.scheduleType === o.value ? 'option-card on' : 'option-card'}
-          >
-            <input
-              type="radio"
-              name="schedule"
-              checked={p.scheduleType === o.value}
-              onChange={() => p.onScheduleType(o.value)}
-            />
-            <span>
-              <span className="t mono">{o.value}</span>
-              <span className="d">{o.description}</span>
-            </span>
-          </label>
-        ))}
+        <label key={o.value} className={p.scheduleType === o.value ? 'option-card on' : 'option-card'}>
+          <input
+            type="radio"
+            name="schedule"
+            checked={p.scheduleType === o.value}
+            onChange={() => p.onScheduleType(o.value)}
+          />
+          <span>
+            <span className="t mono">{o.value}</span>
+            <span className="d">{o.description}</span>
+          </span>
+        </label>
+      ))}
 
       {p.scheduleType === 'FIXED_INTERVAL' && (
         <DurationField

@@ -27,11 +27,7 @@ export default function ConnectionNew() {
         <Breadcrumb trail={[{ label: 'Connections', to: '/connections' }, { label: 'New connection' }]} />
       </div>
       {error && <p className="error">{error}</p>}
-      <ConnectionForm
-        catalog={catalog}
-        onCreated={() => navigate(back)}
-        onCancel={() => navigate(back)}
-      />
+      <ConnectionForm catalog={catalog} onCreated={() => navigate(back)} onCancel={() => navigate(back)} />
     </div>
   )
 }

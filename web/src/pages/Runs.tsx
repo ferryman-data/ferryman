@@ -46,24 +46,32 @@ export default function Runs() {
   }, [page, pageSize, status, pipelineId, refresh, beginRequest, setErrorFor])
 
   useEffect(() => {
-    api.listPipelines().then(setPipelines).catch((e) => setErrorFor('pipelines', loadFailed('pipelines', e)))
-    api.catalogOptions().then(setOptions).catch((e) => setErrorFor('options', loadFailed('filter options', e)))
+    api
+      .listPipelines()
+      .then(setPipelines)
+      .catch((e) => setErrorFor('pipelines', loadFailed('pipelines', e)))
+    api
+      .catalogOptions()
+      .then(setOptions)
+      .catch((e) => setErrorFor('options', loadFailed('filter options', e)))
   }, [setErrorFor])
 
   // Follow a queued or running run without a reload; stops once none is in flight.
-  usePolling(() => setRefresh((n) => n + 1), (runs ?? []).some((r) => isActive(r.status)))
-
-  const names = useMemo(
-    () => Object.fromEntries(pipelines.map((p) => [p.id, p.name])),
-    [pipelines],
+  usePolling(
+    () => setRefresh((n) => n + 1),
+    (runs ?? []).some((r) => isActive(r.status)),
   )
+
+  const names = useMemo(() => Object.fromEntries(pipelines.map((p) => [p.id, p.name])), [pipelines])
 
   return (
     <div>
       <div className="page-head">
         <div className="titles">
           <h1>Runs</h1>
-          <span className="subtitle">Execution history across all pipelines. Click a run for its timeline and errors.</span>
+          <span className="subtitle">
+            Execution history across all pipelines. Click a run for its timeline and errors.
+          </span>
         </div>
       </div>
       {error && <p className="error">{error}</p>}
