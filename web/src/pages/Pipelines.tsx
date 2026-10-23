@@ -10,6 +10,7 @@ import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 import { useLatestRequest } from '../lib/latest'
 import { usePolling } from '../lib/usePolling'
+import { behaviorTagClass } from '../lib/behaviorTags'
 import StageProgress from '../components/StageProgress'
 
 export default function Pipelines() {
@@ -111,10 +112,10 @@ export default function Pipelines() {
                   />
                 </td>
                 <td className="wide-col" data-label="Read">
-                  <span className="tag">{p.read_strategy}</span>
+                  <span className={behaviorTagClass(p.read_strategy)}>{p.read_strategy}</span>
                 </td>
                 <td className="wide-col" data-label="Write">
-                  <span className="tag">{p.write_mode}</span>
+                  <span className={behaviorTagClass(p.write_mode)}>{p.write_mode}</span>
                 </td>
                 <td className="opt-col" data-label="Schedule">
                   {scheduleText(p.schedule_type, p.schedule_config)}

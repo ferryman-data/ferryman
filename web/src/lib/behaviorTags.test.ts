@@ -1,0 +1,24 @@
+import { describe, expect, it } from 'vitest'
+import { behaviorTagClass } from './behaviorTags'
+
+describe('behaviorTagClass', () => {
+  it('gives every value of one setting its own look', () => {
+    for (const values of [
+      ['FULL_LOAD', 'INCREMENTAL', 'CDC'],
+      ['MERGE', 'APPEND', 'REPLACE'],
+      ['IGNORE', 'SOFT_DELETE', 'HARD_DELETE'],
+    ]) {
+      expect(new Set(values.map(behaviorTagClass)).size).toBe(values.length)
+    }
+  })
+
+  it('marks the two settings that remove destination rows alike', () => {
+    expect(behaviorTagClass('REPLACE')).toBe('tag tone-magenta')
+    expect(behaviorTagClass('HARD_DELETE')).toBe('tag tone-magenta')
+  })
+
+  it('leaves an unknown value, or an inherited name, as a plain tag', () => {
+    expect(behaviorTagClass('SOMETHING_NEW')).toBe('tag')
+    expect(behaviorTagClass('constructor')).toBe('tag')
+  })
+})

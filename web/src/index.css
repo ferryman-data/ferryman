@@ -91,6 +91,12 @@
   --primary-fg: var(--bg);
   --primary-bg-hover: color-mix(in srgb, var(--text) 86%, var(--bg));
 
+  /* Behaviour tag inks (.tag.tone-*): not status hues and not the lime, and not the chart
+     series (those are never text). */
+  --tag-blue: #7eaef0;
+  --tag-violet: #b0a6f3;
+  --tag-magenta: #ec8db5;
+
   /* Status — kept distinct from the lime accent */
   --ok: #5fd6a0;
   --warn: #fcc34a;
@@ -162,6 +168,10 @@
   --accent-contrast: #ffffff;
   --accent-soft: rgba(75, 121, 15, 0.1);
   --accent-line: rgba(75, 121, 15, 0.3);
+
+  --tag-blue: #1d5ba8;
+  --tag-violet: #5240c0;
+  --tag-magenta: #a8306a;
 
   --ok: #15803d;
   --warn: #b45309;
@@ -2052,6 +2062,21 @@ table.grid td.last-run {
 .tag.accent {
   color: var(--accent);
   background: var(--accent-soft);
+}
+/* Behaviour tags (lib/behaviorTags.ts): the tone's ink on a 14% wash of it, mixed with
+   transparent so it sits on whatever is behind (a hovered row too). Text >= 4.5:1 on the wash
+   over --surface and --surface-2 in both themes. */
+.tag.tone-blue {
+  color: var(--tag-blue);
+  background: color-mix(in srgb, var(--tag-blue) 14%, transparent);
+}
+.tag.tone-violet {
+  color: var(--tag-violet);
+  background: color-mix(in srgb, var(--tag-violet) 14%, transparent);
+}
+.tag.tone-magenta {
+  color: var(--tag-magenta);
+  background: color-mix(in srgb, var(--tag-magenta) 14%, transparent);
 }
 
 /* Secondary / ghost button */

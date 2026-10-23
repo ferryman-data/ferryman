@@ -25,6 +25,7 @@ import { useLatestRequest } from '../lib/latest'
 import { writesToText } from '../lib/target'
 import { useNow } from '../lib/useNow'
 import { usePolling } from '../lib/usePolling'
+import { behaviorTagClass } from '../lib/behaviorTags'
 
 const RunCharts = lazy(() => import('../components/RunCharts'))
 
@@ -240,19 +241,19 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           <div>
             <dt>Read</dt>
             <dd>
-              <span className="tag">{pipeline.read_strategy}</span>
+              <span className={behaviorTagClass(pipeline.read_strategy)}>{pipeline.read_strategy}</span>
             </dd>
           </div>
           <div>
             <dt>Write</dt>
             <dd>
-              <span className="tag">{pipeline.write_mode}</span>
+              <span className={behaviorTagClass(pipeline.write_mode)}>{pipeline.write_mode}</span>
             </dd>
           </div>
           <div>
             <dt>Delete</dt>
             <dd>
-              <span className="tag">{pipeline.delete_strategy}</span>
+              <span className={behaviorTagClass(pipeline.delete_strategy)}>{pipeline.delete_strategy}</span>
             </dd>
           </div>
           <div>

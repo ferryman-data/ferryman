@@ -817,6 +817,9 @@ typography of any older mockup before treating it as a spec.
     through `lib/runs.ts:statusLabel` ("Config error") in tables *and* the status filter, roles as
     "Admin"/"Member" (`AdminUsers.tsx:ROLES`). Read strategies, write modes and delete strategies
     stay as their enum names — they are the technical vocabulary the wizard teaches.
+    **Their badges differ per value** (`lib/behaviorTags.ts:behaviorTagClass`, `.tag.tone-blue/violet/magenta`, inks `--tag-*` in both themes): within each setting every value looks different (FULL_LOAD, MERGE and IGNORE keep the neutral tag; INCREMENTAL and APPEND blue; CDC and SOFT_DELETE violet; REPLACE and HARD_DELETE, the two that remove destination rows, magenta), so a Read or Write column can be scanned.
+    Hues repeat across settings, which is safe only because each tag sits under its own column or tile label. The tones avoid the status colours, the lime and the chart series; the wash is the ink at 14% mixed with transparent, and the ink is ≥4.5:1 on it over `--surface` and `--surface-2` in both themes.
+    Connector, role and "Built in" tags stay neutral: roles are unbounded (custom roles) and none of them is a behaviour.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting
