@@ -147,6 +147,22 @@ describe('PipelineDetail', () => {
     expect(value('Description')).toBe('Orders for the finance mart')
   })
 
+  it('lays the settings out as one tile per key, with the description in a list of its own', async () => {
+    // The tiles fill the card's width (auto-fit); a description spanning the whole grid would
+    // keep every column and leave the right of the card empty again.
+    stub({ pipeline: { ...pipeline, description: 'Orders for the finance mart' } })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    const lists = [...document.querySelectorAll('.detail-card dl.kv')]
+    expect(lists).toHaveLength(2)
+    for (const dl of lists)
+      for (const child of dl.children) {
+        expect(child.tagName).toBe('DIV')
+        expect([...child.children].map((c) => c.tagName)).toEqual(['DT', 'DD'])
+      }
+    expect([...lists[1].querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Description'])
+  })
+
   it('leaves out rows that do not apply', async () => {
     stub()
     renderPage()

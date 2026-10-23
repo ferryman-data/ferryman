@@ -692,7 +692,8 @@ typography of any older mockup before treating it as a spec.
     that returns a pipeline includes it.
     **Pipeline detail is a key/value grid** (UX review UX-12): the route label (`components/RouteLabel`, each connection linked) heads the card, the status sits under the title like a list page's subtitle (not among the action buttons), then a `<dl class="kv">` with sentence-case
     keys — Read, Write, Delete, Primary key, Cursor (INCREMENTAL only), Schedule (as a cadence),
-    Next run (when there is one), Description (when set) — and a health line: the pipeline's `last_run` plus "N of the last M runs
+    Next run (when there is one), Description (when set) — laid out as tiles, each pair in its own `div` with the key above the value, in an `auto-fit` grid of at least 112px columns, so the seven settings share one row from 1280px up and two columns on a phone (one column of key/value rows left most of a wide card empty); the description is a second `dl.kv` below, because an item spanning `1 / -1` keeps every auto-fit column and brings the empty space back —
+    and a health line: the pipeline's `last_run` plus "N of the last M runs
     failed" (FAILED + CONFIG_ERROR) from its own `limit: 20` runs request, separate from the paged,
     filterable table.
     **Next run is the scheduler's own answer**: `scheduler/evaluator.py:upcoming_run(pipeline, last_run)` is the single rule for what is queued next (`UpcomingRun(at, attempt, kind)`, `kind` = `scheduled` | `retry`, or `None` for a pipeline that isn't ACTIVE, a MANUAL one with nothing to retry, or one with a run in flight).
