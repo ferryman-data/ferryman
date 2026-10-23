@@ -206,8 +206,23 @@ export interface Run {
   records_extracted: number
   records_written: number
   records_skipped: number
+  // null for runs from before these were recorded, and until a run succeeds.
+  records_inserted: number | null
+  records_updated: number | null
+  records_deleted: number | null
   error_message: string | null
   checkpoint_data: Record<string, unknown> | null
+}
+
+// Totals over a pipeline's successful runs. The change counts start at changes_counted_since:
+// older runs count towards records_read only.
+export interface PipelineStats {
+  succeeded_runs: number
+  records_read: number
+  records_inserted: number
+  records_updated: number
+  records_deleted: number
+  changes_counted_since: string | null
 }
 
 export class ApiError extends Error {
@@ -375,6 +390,7 @@ export const api = {
     const qs = q.toString()
     return request<RunPage>('GET', `/runs${qs ? `?${qs}` : ''}`)
   },
+  pipelineStats: (id: string) => request<PipelineStats>('GET', `/pipelines/${id}/stats`),
   pipelineRuns: (id: string, params?: { status?: string; limit?: number; offset?: number }) => {
     const q = new URLSearchParams()
     if (params?.status) q.set('status', params.status)
