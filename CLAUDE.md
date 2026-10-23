@@ -800,7 +800,7 @@ typography of any older mockup before treating it as a spec.
     on 2026-10-12 over Geist, Inter and Hanken + JetBrains Mono from live renders. Primary buttons are
     the neutral `--primary-bg`/`--primary-fg`; lime is signal only (focus, active nav, selection,
     brand, the PK tag, switches). Tables: a filled container with a tinted header band and the
-    hover wipe; `th`/`td` shrink to content and the one `.grow` column takes the rest and truncates.
+    plain hover highlight (no animation: the wipe-in was removed as distracting, 2026-10-23); `th`/`td` shrink to content and the one `.grow` column takes the rest and truncates.
     Every table has a `.grow` column (run history, which had none, spread its columns evenly across the width),
     and any other value that can be long sits in a `.cap` span that ellipsizes it at `--col-cap` with the full
     value as its `title` (a block inside the cell: browsers ignore `max-width` on a cell). Uncapped, one
