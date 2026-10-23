@@ -1038,7 +1038,18 @@ class PostgresDestination(BaseDestination):
         self._drop(sql.Identifier(schema, table))
 
     def drop_staging_table(self, staging_table: str) -> None:
-        self._drop(self._staging_ident(staging_table))
+        # Bounded like cleanup_stale_staging_tables: a session reading the table (a BI tool
+        # in a long transaction) fails the drop instead of hanging the worker behind it.
+        try:
+            with self._conn.cursor() as cur:
+                cur.execute("SET LOCAL lock_timeout = '5s'")
+                cur.execute(
+                    sql.SQL("DROP TABLE IF EXISTS {}").format(self._staging_ident(staging_table))
+                )
+            self._conn.commit()
+        except Exception:
+            self._conn.rollback()
+            raise
 
     def _drop(self, ident) -> None:
         with self._conn.cursor() as cur:

@@ -1755,7 +1755,13 @@ table.grid td.last-run {
   border-radius: var(--radius-md);
 }
 .form fieldset.perm-group legend {
-  padding: 0 var(--space-2);
+  /* A fieldset draws its first legend across its top border, so on a filled tile the title
+     sat half outside it. A floated legend is laid out as ordinary content instead, here the
+     first item of the flex column. */
+  float: left;
+  width: 100%;
+  padding: 0;
+  margin-bottom: var(--space-2);
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   font-weight: var(--fw-semibold);
