@@ -66,15 +66,17 @@
   /* ≥4.5:1 on --bg, --surface and --surface-2 (WCAG AA); the approved mockups' label colour. */
   --muted: #828a96;
 
-  /* Chart series, from the data-viz reference palette, validated on --surface in each theme
-     (CVD and normal-vision separation between neighbours, contrast): 1-4 the row counts,
-     5-7 the run timing, so no colour means two things on one page. Never text colours. */
+  /* Chart series, from the data-viz reference palette, validated on --surface in each theme,
+     every pair within a chart (lines cross, so any two can meet) and >= 3:1: 1-4 the row
+     counts (blue, green, yellow, magenta), 5-7 the run timing (orange, aqua, violet), so no
+     colour means two things on one page. Green and yellow are the closest pair for protan
+     vision (ΔE ~7), so Updated also has square markers. Never text colours. */
   --chart-1: #3987e5;
-  --chart-2: #d95926;
-  --chart-3: #199e70;
-  --chart-4: #c98500;
-  --chart-5: #d55181;
-  --chart-6: #008300;
+  --chart-2: #008300;
+  --chart-3: #c98500;
+  --chart-4: #d55181;
+  --chart-5: #d95926;
+  --chart-6: #199e70;
   --chart-7: #9085e9;
 
   /* Signal lime — the route is live */
@@ -88,6 +90,12 @@
   --primary-bg: var(--text);
   --primary-fg: var(--bg);
   --primary-bg-hover: color-mix(in srgb, var(--text) 86%, var(--bg));
+
+  /* Behaviour tag inks (.tag.tone-*): not status hues and not the lime, and not the chart
+     series (those are never text). */
+  --tag-blue: #7eaef0;
+  --tag-violet: #b0a6f3;
+  --tag-magenta: #ec8db5;
 
   /* Status — kept distinct from the lime accent */
   --ok: #5fd6a0;
@@ -144,13 +152,15 @@
   --text-2: #43463c;
   --muted: #6c6f66; /* ≥4.5:1 on --surface-2, the table-header background */
 
-  /* Below 3:1 on white: --chart-3, --chart-4 and --chart-5, so every chart has a table view. */
+  /* Yellow, magenta and aqua are the reference palette's light steps darkened (same hue and
+     chroma, lower OKLCH L) to reach 3:1 on white: #c68609 (was #eda100), #dc709a (was #e87ba4),
+     #05a873 (was #1baf7a). */
   --chart-1: #2a78d6;
-  --chart-2: #eb6834;
-  --chart-3: #1baf7a;
-  --chart-4: #eda100;
-  --chart-5: #e87ba4;
-  --chart-6: #008300;
+  --chart-2: #008300;
+  --chart-3: #c68609;
+  --chart-4: #dc709a;
+  --chart-5: #eb6834;
+  --chart-6: #05a873;
   --chart-7: #6250d6;
 
   --accent: #4b790f; /* ≥4.5:1 on --surface-2 and on the --accent-soft tag fill */
@@ -158,6 +168,10 @@
   --accent-contrast: #ffffff;
   --accent-soft: rgba(75, 121, 15, 0.1);
   --accent-line: rgba(75, 121, 15, 0.3);
+
+  --tag-blue: #1d5ba8;
+  --tag-violet: #5240c0;
+  --tag-magenta: #a8306a;
 
   --ok: #15803d;
   --warn: #b45309;
@@ -882,22 +896,8 @@ table.grid td[colspan] {
 table.grid tbody tr:last-child td {
   border-bottom: 0;
 }
-/* Hover highlight wipes in from the left: a gradient layer whose width animates
-   0% -> 100%. Transitioning background-size avoids a pseudo-element, which a
-   <tr> can't host reliably. */
-table.grid tbody tr {
-  background-image: linear-gradient(var(--surface-2), var(--surface-2));
-  background-repeat: no-repeat;
-  background-size: 0% 100%;
-  transition: background-size 200ms cubic-bezier(0.4, 0, 0.2, 1);
-}
-@media (prefers-reduced-motion: reduce) {
-  table.grid tbody tr {
-    transition: none;
-  }
-}
 table.grid tbody tr:hover {
-  background-size: 100% 100%;
+  background: var(--surface-2);
 }
 .num {
   font-family: var(--font-mono);
@@ -2063,6 +2063,21 @@ table.grid td.last-run {
   color: var(--accent);
   background: var(--accent-soft);
 }
+/* Behaviour tags (lib/behaviorTags.ts): the tone's ink on a 14% wash of it, mixed with
+   transparent so it sits on whatever is behind (a hovered row too). Text >= 4.5:1 on the wash
+   over --surface and --surface-2 in both themes. */
+.tag.tone-blue {
+  color: var(--tag-blue);
+  background: color-mix(in srgb, var(--tag-blue) 14%, transparent);
+}
+.tag.tone-violet {
+  color: var(--tag-violet);
+  background: color-mix(in srgb, var(--tag-violet) 14%, transparent);
+}
+.tag.tone-magenta {
+  color: var(--tag-magenta);
+  background: color-mix(in srgb, var(--tag-magenta) 14%, transparent);
+}
 
 /* Secondary / ghost button */
 /* `.page-head button` is the primary-CTA rule and outranks a bare `.btn-ghost`,
@@ -2368,6 +2383,11 @@ td.empty .empty-t {
   height: var(--space-2);
   border-radius: var(--radius-full);
   flex: none;
+}
+/* Matches the series' square markers: its second cue beside colour. */
+.chart-legend .swatch.square,
+.chart-tooltip .swatch.square {
+  border-radius: 0;
 }
 .chart-plot {
   min-width: 0;

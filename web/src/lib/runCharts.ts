@@ -4,6 +4,8 @@ export interface Series<K extends string> {
   key: K
   label: string
   color: string
+  // Square markers and swatches: a second cue for a series whose colour sits close to another's.
+  square?: boolean
 }
 
 export type RowKey = 'read' | 'inserted' | 'updated' | 'deleted'
@@ -12,7 +14,7 @@ export type TimingKey = 'queue' | 'extract' | 'merge'
 export const ROW_SERIES: Series<RowKey>[] = [
   { key: 'read', label: 'Read', color: 'var(--chart-1)' },
   { key: 'inserted', label: 'Inserted', color: 'var(--chart-2)' },
-  { key: 'updated', label: 'Updated', color: 'var(--chart-3)' },
+  { key: 'updated', label: 'Updated', color: 'var(--chart-3)', square: true },
   { key: 'deleted', label: 'Deleted', color: 'var(--chart-4)' },
 ]
 

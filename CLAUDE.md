@@ -707,8 +707,10 @@ typography of any older mockup before treating it as a spec.
     (Overview used to add up the last 50 runs of every status in the browser, failed runs' partial extracts included.)
     **Run charts** sit between the card and the run history, over the last 30 successful runs (their own `pipelineRuns(id, {status: 'SUCCEEDED', limit: 30})` request): "Rows per run" (lines: read, inserted, updated, deleted) and "Run timing" (stacked columns: queued, extract, merge, from `queued_at`/`started_at`/`staged_at`/`completed_at`).
     Built with **Recharts** (`components/RunCharts.tsx`, the data in `lib/runCharts.ts`), loaded with `React.lazy` so its ~110 KB gzipped reaches only this page (the main bundle stayed at ~104 KB).
-    Colours are `--chart-1…7` in both theme blocks, taken from the data-viz reference palette and run through its validator against `--surface` in each theme (adjacent CVD and normal-vision separation, contrast); 1–4 are the row series and 5–7 the timing ones, so no colour means two things on one page.
-    Three light-theme colours are below 3:1 on white, so every chart has a "View as table" `<details>` with every value (a `table.grid`, so it has phone cards and `data-label`s), and a legend in text colours: never colour alone.
+    Colours are `--chart-1…7` in both theme blocks, taken from the data-viz reference palette and run through its validator against `--surface` in each theme with `--pairs all` (lines cross, so any two series can meet): 1–4 the row series (blue, green, yellow, magenta), 5–7 the timing ones (orange, aqua, violet), so no colour means two things on one page.
+    Every colour is at least 3:1 on its surface: the light theme's yellow, magenta and aqua are the reference steps darkened in OKLCH (same hue and chroma), where the originals were 2.1–2.7:1 on white.
+    The rows were orange and yellow beside each other before, nearly identical to deutan vision (ΔE 4.8 dark, 1.4 once the yellow was darkened); no four of the seven hues clear ΔE 8 for every pair in both themes, and the closest pair left, green and yellow, is ~7 (protan), so Updated also has square markers and a square swatch (`Series.square`).
+    Every chart keeps a "View as table" `<details>` with every value (a `table.grid`, so it has phone cards and `data-label`s), and a legend in text colours: never colour alone.
     A run from before the change counts shows "—" in the table and a note under the chart, never a zero; the x axis shows times of day when every plotted run falls within one day (dates repeated "Oct 23" otherwise).
     **Next run is the scheduler's own answer**: `scheduler/evaluator.py:upcoming_run(pipeline, last_run)` is the single rule for what is queued next (`UpcomingRun(at, attempt, kind)`, `kind` = `scheduled` | `retry`, or `None` for a pipeline that isn't ACTIVE, a MANUAL one with nothing to retry, or one with a run in flight).
     Both scheduler passes read it, each acting only on its own `kind` and keeping their order, and `PipelineOut.next_run` is built from it with the latest run `_latest_runs` already loads.
@@ -800,7 +802,7 @@ typography of any older mockup before treating it as a spec.
     on 2026-10-12 over Geist, Inter and Hanken + JetBrains Mono from live renders. Primary buttons are
     the neutral `--primary-bg`/`--primary-fg`; lime is signal only (focus, active nav, selection,
     brand, the PK tag, switches). Tables: a filled container with a tinted header band and the
-    hover wipe; `th`/`td` shrink to content and the one `.grow` column takes the rest and truncates.
+    plain hover highlight (no animation: the wipe-in was removed as distracting, 2026-10-23); `th`/`td` shrink to content and the one `.grow` column takes the rest and truncates.
     Every table has a `.grow` column (run history, which had none, spread its columns evenly across the width),
     and any other value that can be long sits in a `.cap` span that ellipsizes it at `--col-cap` with the full
     value as its `title` (a block inside the cell: browsers ignore `max-width` on a cell). Uncapped, one
@@ -815,6 +817,9 @@ typography of any older mockup before treating it as a spec.
     through `lib/runs.ts:statusLabel` ("Config error") in tables *and* the status filter, roles as
     "Admin"/"Member" (`AdminUsers.tsx:ROLES`). Read strategies, write modes and delete strategies
     stay as their enum names — they are the technical vocabulary the wizard teaches.
+    **Their badges differ per value** (`lib/behaviorTags.ts:behaviorTagClass`, `.tag.tone-blue/violet/magenta`, inks `--tag-*` in both themes): within each setting every value looks different (FULL_LOAD, MERGE and IGNORE keep the neutral tag; INCREMENTAL and APPEND blue; CDC and SOFT_DELETE violet; REPLACE and HARD_DELETE, the two that remove destination rows, magenta), so a Read or Write column can be scanned.
+    Hues repeat across settings, which is safe only because each tag sits under its own column or tile label. The tones avoid the status colours, the lime and the chart series; the wash is the ink at 14% mixed with transparent, and the ink is ≥4.5:1 on it over `--surface` and `--surface-2` in both themes.
+    Connector, role and "Built in" tags stay neutral: roles are unbounded (custom roles) and none of them is a behaviour.
     **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
     response, its empty-state copy only after a response with no items, and neither after a load
     error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting

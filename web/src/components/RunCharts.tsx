@@ -37,7 +37,11 @@ function Legend<K extends string>({ series }: { series: Series<K>[] }) {
     <ul className="chart-legend">
       {series.map((s) => (
         <li key={s.key}>
-          <span className="swatch" style={{ background: s.color }} aria-hidden="true" />
+          <span
+            className={s.square ? 'swatch square' : 'swatch'}
+            style={{ background: s.color }}
+            aria-hidden="true"
+          />
           {s.label}
         </li>
       ))}
@@ -67,7 +71,11 @@ function ChartTooltip<K extends string>({
       {/* A stack lists top segment first, as it is drawn; lines follow the legend. */}
       {(stacked ? [...series].reverse() : series).map((s) => (
         <div key={s.key} className="row">
-          <span className="swatch" style={{ background: s.color }} aria-hidden="true" />
+          <span
+            className={s.square ? 'swatch square' : 'swatch'}
+            style={{ background: s.color }}
+            aria-hidden="true"
+          />
           <span className="name">{s.label}</span>
           <span className="value">{format(point[s.key] as number | null)}</span>
         </div>
@@ -140,6 +148,21 @@ function ChartCard<K extends string>({
 
 const countText = (v: number | null) => (v === null ? '—' : v.toLocaleString())
 
+type DotProps = { cx?: number; cy?: number; index?: number }
+
+// A square series draws its own marker, sized to cover the same area as the circle (r * 1.8 a side).
+function marker<K extends string>(s: Series<K>, r: number) {
+  const ring = { fill: s.color, stroke: 'var(--surface)', strokeWidth: 2 }
+  if (!s.square) return { r, ...ring }
+  const side = r * 1.8
+  return ({ cx, cy, index }: DotProps) =>
+    cx == null || cy == null ? (
+      <g key={index} />
+    ) : (
+      <rect key={index} x={cx - side / 2} y={cy - side / 2} width={side} height={side} {...ring} />
+    )
+}
+
 export function RowsChart({ runs }: { runs: Run[] }) {
   const points = rowPoints(runs)
   return (
@@ -186,8 +209,8 @@ export function RowsChart({ runs }: { runs: Run[] }) {
               name={s.label}
               stroke={s.color}
               strokeWidth={2}
-              dot={{ r: 4, fill: s.color, stroke: 'var(--surface)', strokeWidth: 2 }}
-              activeDot={{ r: 5, fill: s.color, stroke: 'var(--surface)', strokeWidth: 2 }}
+              dot={marker(s, 4)}
+              activeDot={marker(s, 5)}
               isAnimationActive={false}
             />
           ))}
