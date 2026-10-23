@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { TargetSchema } from '../api/client'
 import Select from '../components/Select'
 import { byteLength } from '../lib/bytes'
+import { useToast } from '../toast/ToastContext'
 
 interface Props {
   // What the destination says a pipeline may set, in the order it should be shown.
@@ -23,7 +24,10 @@ interface Props {
   createError: string | null
   onNamespace: (n: string) => void
   onTable: (t: string) => void
-  onCreateNamespace: (name: string) => void
+  // The destination connection's name, for the message that confirms a namespace was created.
+  destinationName: string
+  // Resolves true once the namespace exists; a failure arrives as createError.
+  onCreateNamespace: (name: string) => Promise<boolean>
 }
 
 const CREATE = '__create__'
@@ -31,6 +35,13 @@ const CREATE = '__create__'
 export default function TargetFields(p: Props) {
   const [adding, setAdding] = useState(false)
   const [newName, setNewName] = useState('')
+  const toast = useToast()
+  // The missing-namespace notice just disappears on success, which read as nothing happening.
+  const create = async (name: string) => {
+    if (await p.onCreateNamespace(name)) {
+      toast.success(`${p.namespaceLabel} '${name}' created on ${p.destinationName || 'the destination'}`)
+    }
+  }
   const noun = p.namespaceLabel.toLowerCase()
   const props = p.schema?.properties ?? {}
   // Hides itself once the namespace it was creating is the one chosen.
@@ -74,7 +85,7 @@ export default function TargetFields(p: Props) {
               type="button"
               className="btn-ghost"
               disabled={p.creating || !newName.trim() || over(newName)}
-              onClick={() => p.onCreateNamespace(newName.trim())}
+              onClick={() => void create(newName.trim())}
             >
               {p.creating ? 'Creating…' : `Create ${noun}`}
             </button>
@@ -98,7 +109,7 @@ export default function TargetFields(p: Props) {
                 type="button"
                 className="btn-ghost"
                 disabled={p.creating}
-                onClick={() => p.onCreateNamespace(p.namespace)}
+                onClick={() => void create(p.namespace)}
               >
                 {p.creating ? 'Creating…' : 'Create it'}
               </button>

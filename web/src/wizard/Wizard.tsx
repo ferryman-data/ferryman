@@ -19,7 +19,6 @@ import { buildScheduleConfig } from '../lib/schedule'
 import { useLatestRequest } from '../lib/latest'
 import { loadFailed } from '../lib/errors'
 import { clearDraft, loadDraft, saveDraft } from './draft'
-import { useToast } from '../toast/ToastContext'
 
 const STEPS = ['Route', 'Behavior', 'Schedule & review']
 
@@ -59,7 +58,6 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [destNamespaces, setDestNamespaces] = useState<string[] | null>(null)
   const [targets, setTargets] = useState<WrittenTarget[]>([])
   const [creatingNs, setCreatingNs] = useState(false)
-  const toast = useToast()
   const [createNsError, setCreateNsError] = useState<string | null>(null)
   const [writeMode, setWriteMode] = useState(draft.writeMode ?? 'MERGE')
   const [deleteStrategy, setDeleteStrategy] = useState(draft.deleteStrategy ?? 'IGNORE')
@@ -400,24 +398,23 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
   // Creating a namespace is deliberate and happens here, never in a run: the run would only
   // fail on a missing one.
-  const createDestNamespace = async (name: string) => {
+  // Says whether it worked, so the step can confirm it; a failure is shown through createNsError.
+  const createDestNamespace = async (name: string): Promise<boolean> => {
     const isCurrent = beginCreateNsRequest()
     setCreatingNs(true)
     setCreateNsError(null)
     try {
       const { namespaces } = await api.createNamespace(destConnId, name)
-      if (!isCurrent()) return
+      if (!isCurrent()) return false
       setDestNamespaces(namespaces)
       setDestNsEdit(name)
-      // The missing-namespace notice just disappears on success, which read as nothing happening.
-      toast.success(
-        `${destNsInfo?.label ?? 'Namespace'} '${name}' created on ${destConn?.name ?? 'the destination'}`,
-      )
+      return true
     } catch (e) {
       if (isCurrent()) setCreateNsError(e instanceof Error ? e.message : String(e))
     } finally {
       if (isCurrent()) setCreatingNs(false)
     }
+    return false
   }
   const selectNamespace = async (n: string) => {
     setNamespace(n)
@@ -654,7 +651,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
                   createError: createNsError,
                   onNamespace: setDestNsEdit,
                   onTable: setDestTableEdit,
-                  onCreateNamespace: (n) => void createDestNamespace(n),
+                  destinationName: destConn?.name ?? '',
+                  onCreateNamespace: createDestNamespace,
                 }
               : null
           }
