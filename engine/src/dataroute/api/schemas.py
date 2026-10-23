@@ -195,8 +195,22 @@ class RunOut(BaseModel):
     records_extracted: int
     records_written: int
     records_skipped: int
+    # None for runs from before these were recorded, and until a run succeeds.
+    records_inserted: int | None
+    records_updated: int | None
+    records_deleted: int | None
     error_message: str | None
     checkpoint_data: dict | None
+
+
+class PipelineStatsOut(BaseModel):
+    succeeded_runs: int
+    records_read: int
+    records_inserted: int
+    records_updated: int
+    records_deleted: int
+    # When the change counts start: older successful runs count towards records_read only.
+    changes_counted_since: str | None
 
 
 class EnumOption(BaseModel):
