@@ -36,6 +36,9 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None) -> dict:
         "records_extracted": r.records_extracted,
         "records_written": r.records_written,
         "records_skipped": r.records_skipped,
+        "records_inserted": r.records_inserted,
+        "records_updated": r.records_updated,
+        "records_deleted": r.records_deleted,
         "error_message": r.error_message,
         "checkpoint_data": r.checkpoint_data,
     }
@@ -111,6 +114,38 @@ def list_pipeline_runs(
     return list_runs(
         session, tenant_id, pipeline_id=pipeline_id, status=status, limit=limit, offset=offset
     )
+
+
+def pipeline_stats(session, tenant_id, pipeline_id) -> dict:
+    pipeline = session.get(Pipeline, pipeline_id)
+    if pipeline is None or pipeline.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Pipeline not found")
+    # Successful runs only: a failed run's extract count is partial and its retry reads the same
+    # rows again, and the change counts are only ever recorded on success.
+    succeeded = (PipelineRun.pipeline_id == pipeline_id, PipelineRun.status == RunStatus.SUCCEEDED)
+    runs, read, inserted, updated, deleted = session.execute(
+        select(
+            func.count(),
+            func.coalesce(func.sum(PipelineRun.records_extracted), 0),
+            func.coalesce(func.sum(PipelineRun.records_inserted), 0),
+            func.coalesce(func.sum(PipelineRun.records_updated), 0),
+            func.coalesce(func.sum(PipelineRun.records_deleted), 0),
+        ).where(*succeeded)
+    ).one()
+    # Runs from before migration 0015 have no change counts; the SPA says where they start.
+    counted_since = session.scalar(
+        select(func.min(PipelineRun.queued_at)).where(
+            *succeeded, PipelineRun.records_inserted.is_not(None)
+        )
+    )
+    return {
+        "succeeded_runs": runs,
+        "records_read": int(read),
+        "records_inserted": int(inserted),
+        "records_updated": int(updated),
+        "records_deleted": int(deleted),
+        "changes_counted_since": _iso(counted_since),
+    }
 
 
 def trigger_run(session, tenant_id, pipeline_id) -> dict:

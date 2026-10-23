@@ -59,6 +59,9 @@ const runningRun = {
   records_extracted: 0,
   records_written: 0,
   records_skipped: 0,
+  records_inserted: null,
+  records_updated: null,
+  records_deleted: null,
   error_message: null,
   checkpoint_data: null,
 } as Run

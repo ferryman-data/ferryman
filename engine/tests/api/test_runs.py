@@ -8,6 +8,7 @@ from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.source_config import SourceConfig
+from dataroute.db.models.tenant import Tenant
 from dataroute.enums import (
     DeleteStrategy,
     PipelineStatus,
@@ -401,3 +402,76 @@ def test_retry_matches_the_attempt_that_followed_this_run(client, user, api_engi
     assert runs[first]["next_attempt_at"] is None
     assert runs[first_retry]["retry"] == "exhausted"
     assert runs[second]["next_attempt_at"] == runs[second_retry]["scheduled_for"]
+
+
+def _add_runs(api_engine, tenant_id, pipeline_id, *runs):
+    now = datetime.now(timezone.utc)
+    with Session(api_engine) as s:
+        for minutes_ago, status, extracted, changes in runs:
+            inserted, updated, deleted = changes or (None, None, None)
+            s.add(PipelineRun(
+                id=uuid.uuid4(), tenant_id=tenant_id, pipeline_id=uuid.UUID(pipeline_id),
+                status=status, queued_at=now - timedelta(minutes=minutes_ago),
+                records_extracted=extracted, records_inserted=inserted,
+                records_updated=updated, records_deleted=deleted,
+            ))
+            s.flush()
+        s.commit()
+    return now
+
+
+def test_pipeline_stats_require_auth(client, user, api_engine):
+    pid = _seed_pipeline_only(api_engine, user.tenant_id)
+    assert client.get(f"/pipelines/{pid}/stats").status_code == 401
+
+
+def test_pipeline_stats_total_successful_runs_only(client, user, api_engine):
+    pid = _seed_pipeline_only(api_engine, user.tenant_id)
+    now = _add_runs(
+        api_engine, user.tenant_id, pid,
+        (30, RunStatus.SUCCEEDED, 100, None),         # before the change counts were recorded
+        (20, RunStatus.SUCCEEDED, 50, (10, 40, 2)),
+        (10, RunStatus.FAILED, 999, None),            # partial extract, read again by its retry
+        (5, RunStatus.SUCCEEDED, 7, (1, 6, 0)),
+    )
+    _login(client, user)
+    body = client.get(f"/pipelines/{pid}/stats").json()
+    assert {k: v for k, v in body.items() if k != "changes_counted_since"} == {
+        "succeeded_runs": 3,
+        "records_read": 157,
+        "records_inserted": 11,
+        "records_updated": 46,
+        "records_deleted": 2,
+    }
+    since = datetime.fromisoformat(body["changes_counted_since"])
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    assert abs(since - (now - timedelta(minutes=20))) < timedelta(seconds=1)
+
+
+def test_pipeline_stats_of_a_pipeline_without_runs_are_zero(client, user, api_engine):
+    pid = _seed_pipeline_only(api_engine, user.tenant_id)
+    _login(client, user)
+    assert client.get(f"/pipelines/{pid}/stats").json() == {
+        "succeeded_runs": 0, "records_read": 0, "records_inserted": 0,
+        "records_updated": 0, "records_deleted": 0, "changes_counted_since": None,
+    }
+
+
+def test_pipeline_stats_of_another_tenants_pipeline_is_404(client, user, api_engine):
+    with Session(api_engine) as s:
+        other = Tenant(id=uuid.uuid4(), name="other")
+        s.add(other)
+        s.commit()
+        other_id = other.id
+    pid = _seed_pipeline_only(api_engine, other_id)
+    _login(client, user)
+    assert client.get(f"/pipelines/{pid}/stats").status_code == 404
+
+
+def test_runs_carry_the_change_counts(client, user, api_engine):
+    pid = _seed_pipeline_only(api_engine, user.tenant_id)
+    _add_runs(api_engine, user.tenant_id, pid, (1, RunStatus.SUCCEEDED, 5, (3, 2, 1)))
+    _login(client, user)
+    run = client.get(f"/pipelines/{pid}/runs").json()["items"][0]
+    assert (run["records_inserted"], run["records_updated"], run["records_deleted"]) == (3, 2, 1)

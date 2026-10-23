@@ -3,7 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
 import { MemoryRouter } from 'react-router-dom'
 import PipelineDetail from './PipelineDetail'
-import { api, type CatalogOptions, type Connection, type Pipeline, type Run } from '../api/client'
+import {
+  api,
+  type CatalogOptions,
+  type Connection,
+  type Pipeline,
+  type PipelineStats,
+  type Run,
+} from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 
 const params = vi.hoisted(() => ({ id: 'p1' }))
@@ -51,6 +58,9 @@ const run = {
   records_extracted: 10,
   records_written: 10,
   records_skipped: 0,
+  records_inserted: null,
+  records_updated: null,
+  records_deleted: null,
   error_message: null,
   checkpoint_data: null,
 } as Run
@@ -64,11 +74,38 @@ const options = {
   constraints: {},
 } as unknown as CatalogOptions
 
-function stub(over: { pipeline?: Pipeline | null; runs?: Run[]; total?: number } = {}) {
+const noStats: PipelineStats = {
+  succeeded_runs: 0,
+  records_read: 0,
+  records_inserted: 0,
+  records_updated: 0,
+  records_deleted: 0,
+  changes_counted_since: null,
+}
+
+// The charts ask for the successful runs only; a test that is about the run table gets none
+// there unless it says otherwise.
+const isChartRequest = (p?: { status?: string; limit?: number }) =>
+  p?.status === 'SUCCEEDED' && p.limit === 30
+
+function stub(
+  over: {
+    pipeline?: Pipeline | null
+    runs?: Run[]
+    total?: number
+    chartRuns?: Run[]
+    stats?: PipelineStats
+  } = {},
+) {
   vi.spyOn(api, 'getPipeline').mockResolvedValue(over.pipeline ?? pipeline)
+  vi.spyOn(api, 'pipelineStats').mockResolvedValue(over.stats ?? noStats)
   const pr = vi
     .spyOn(api, 'pipelineRuns')
-    .mockResolvedValue({ items: over.runs ?? [run], total: over.total ?? 1 })
+    .mockImplementation(async (_id, p) =>
+      isChartRequest(p)
+        ? { items: over.chartRuns ?? [], total: over.chartRuns?.length ?? 0 }
+        : { items: over.runs ?? [run], total: over.total ?? 1 },
+    )
   vi.spyOn(api, 'listConnections').mockResolvedValue([
     { id: 's1', name: 'pg-src', role: 'source', connector: 'postgres', config: {} },
     { id: 'd1', name: 'pg-dst', role: 'destination', connector: 'postgres', config: {} },
@@ -252,6 +289,7 @@ describe('PipelineDetail', () => {
     stub({ total: 100 })
     let releasePage2: (v: { items: Run[]; total: number }) => void = () => {}
     vi.spyOn(api, 'pipelineRuns').mockImplementation((_id, p) => {
+      if (isChartRequest(p)) return Promise.resolve({ items: [], total: 0 })
       const page = (p?.offset ?? 0) / 10 + 1
       if (page === 2) return new Promise((resolve) => (releasePage2 = resolve))
       return Promise.resolve({
@@ -325,11 +363,12 @@ describe('PipelineDetail follows a run in flight', () => {
 
   it('refreshes the runs while one is in flight, and stops once it finishes', async () => {
     stub()
-    const runs = vi
-      .spyOn(api, 'pipelineRuns')
-      .mockResolvedValueOnce({ items: [{ ...run, status: 'RUNNING', completed_at: null } as Run], total: 1 })
-      .mockResolvedValueOnce({ items: [{ ...run, status: 'RUNNING', completed_at: null } as Run], total: 1 })
-      .mockResolvedValue({ items: [run], total: 1 })
+    const running = { items: [{ ...run, status: 'RUNNING', completed_at: null } as Run], total: 1 }
+    const tableCalls = { n: 0 }
+    const runs = vi.spyOn(api, 'pipelineRuns').mockImplementation(async (_id, p) => {
+      if (isChartRequest(p)) return { items: [], total: 0 }
+      return ++tableCalls.n <= 2 ? running : { items: [run], total: 1 }
+    })
     renderPage()
     await waitFor(() => expect(screen.getAllByRole('progressbar').length).toBeGreaterThan(0))
 
@@ -450,5 +489,60 @@ describe('PipelineDetail next run', () => {
     const calls = get.mock.calls.length
     await tick(15000)
     expect(get.mock.calls.length).toBe(calls)
+  })
+})
+
+describe('PipelineDetail totals and charts', () => {
+  it("shows the pipeline's totals in the details card, added up by the server", async () => {
+    stub({
+      stats: {
+        succeeded_runs: 12,
+        records_read: 48200,
+        records_inserted: 310,
+        records_updated: 47800,
+        records_deleted: 90,
+        changes_counted_since: '2026-10-01T10:00:00Z',
+      },
+    })
+    renderPage()
+    const totals = await screen.findByLabelText('Totals')
+    expect(totals.closest('.detail-card')).not.toBeNull()
+    const cells = [...totals.querySelectorAll('.cell')].map((c) => [
+      c.querySelector('.k')?.textContent,
+      c.querySelector('.n')?.textContent,
+    ])
+    expect(cells).toEqual([
+      ['Records read', '48,200'],
+      ['Inserted', '310'],
+      ['Updated', '47,800'],
+      ['Deleted', '90'],
+    ])
+    expect(totals.querySelector('.cell .sub')?.textContent).toBe('12 successful runs')
+    expect(totals.querySelectorAll('.cell')[1].querySelector('.sub')?.textContent).toMatch(/^since /)
+  })
+
+  it('says the change counts are not recorded yet for a pipeline whose runs predate them', async () => {
+    stub({ stats: { ...noStats, succeeded_runs: 3, records_read: 30 } })
+    renderPage()
+    const totals = await screen.findByLabelText('Totals')
+    expect(totals.querySelectorAll('.cell')[1].querySelector('.sub')?.textContent).toBe('not recorded yet')
+  })
+
+  it('charts the last successful runs above the run history', async () => {
+    stub({ chartRuns: [run, { ...run, id: 'r0' }] })
+    renderPage()
+    expect(await screen.findByText('Last 2 successful runs')).toBeInTheDocument()
+    // Loaded on demand, so it arrives after the label.
+    expect(await screen.findByRole('heading', { level: 2, name: 'Rows per run' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Run timing' })).toBeInTheDocument()
+    expect(api.pipelineRuns).toHaveBeenCalledWith('p1', { status: 'SUCCEEDED', limit: 30 })
+  })
+
+  it('shows no charts before the pipeline has a successful run', async () => {
+    stub()
+    renderPage()
+    await screen.findByLabelText('Totals')
+    expect(screen.queryByText(/^Last \d+ successful runs$/)).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Rows per run' })).toBeNull()
   })
 })

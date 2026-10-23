@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, type CatalogOptions, type Connection, type Pipeline, type Run } from '../api/client'
+import {
+  api,
+  type CatalogOptions,
+  type Connection,
+  type Pipeline,
+  type PipelineStats,
+  type Run,
+} from '../api/client'
 import RunsTable from '../components/RunsTable'
 import Breadcrumb from '../components/Breadcrumb'
 import PipelineActions from '../components/PipelineActions'
@@ -18,7 +25,11 @@ import { writesToText } from '../lib/target'
 import { useNow } from '../lib/useNow'
 import { usePolling } from '../lib/usePolling'
 
+const RunCharts = lazy(() => import('../components/RunCharts'))
+
 const HEALTH_WINDOW = 20
+// The charts' window: enough runs to show a trend, few enough that each stays readable.
+const CHART_WINDOW = 30
 const FAILURES = new Set(['FAILED', 'CONFIG_ERROR'])
 const CLOCK_MS = 15000
 
@@ -42,10 +53,14 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   const [connections, setConnections] = useState<Connection[]>([])
   // The health line's own window: the last runs, whatever the table below is filtered to.
   const [recent, setRecent] = useState<Run[] | null>(null)
+  const [chartRuns, setChartRuns] = useState<Run[] | null>(null)
+  const [stats, setStats] = useState<PipelineStats | null>(null)
   const [error, setErrorFor, errors] = useErrorSlots()
   const beginRequest = useLatestRequest()
   const beginPipelineRequest = useLatestRequest()
   const beginHealthRequest = useLatestRequest()
+  const beginChartRequest = useLatestRequest()
+  const beginStatsRequest = useLatestRequest()
 
   // Latest wins for each: polling overlaps with the reloads an action triggers.
   const loadPipeline = useCallback(() => {
@@ -72,7 +87,30 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       .catch((e) => {
         if (healthCurrent()) setErrorFor('health', loadFailed('recent runs', e))
       })
-  }, [id, beginPipelineRequest, beginHealthRequest, setErrorFor])
+    // Successful runs only: a failed run has no merge, and its counts stop part way.
+    const chartCurrent = beginChartRequest()
+    api
+      .pipelineRuns(id, { status: 'SUCCEEDED', limit: CHART_WINDOW })
+      .then((p) => {
+        if (!chartCurrent()) return
+        setChartRuns(p.items)
+        setErrorFor('charts', null)
+      })
+      .catch((e) => {
+        if (chartCurrent()) setErrorFor('charts', loadFailed('the charts', e))
+      })
+    const statsCurrent = beginStatsRequest()
+    api
+      .pipelineStats(id)
+      .then((s) => {
+        if (!statsCurrent()) return
+        setStats(s)
+        setErrorFor('stats', null)
+      })
+      .catch((e) => {
+        if (statsCurrent()) setErrorFor('stats', loadFailed('the totals', e))
+      })
+  }, [id, beginPipelineRequest, beginHealthRequest, beginChartRequest, beginStatsRequest, setErrorFor])
 
   const loadRuns = useCallback(() => {
     if (!id) return
@@ -253,6 +291,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             </div>
           </dl>
         )}
+        {stats && <Totals stats={stats} />}
         {(pipeline.last_run || (recent && recent.length > 0)) && (
           <p className="health">
             {pipeline.last_run && (
@@ -273,6 +312,15 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           </p>
         )}
       </div>
+
+      {chartRuns && chartRuns.length > 0 && (
+        <>
+          <div className="label">Last {chartRuns.length} successful runs</div>
+          <Suspense fallback={<p className="muted">Loading charts…</p>}>
+            <RunCharts runs={chartRuns} />
+          </Suspense>
+        </>
+      )}
 
       <div className="label">Run history</div>
       <RunFilters
@@ -306,6 +354,43 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           setPage(1)
         }}
       />
+    </div>
+  )
+}
+
+const count = (n: number) => n.toLocaleString()
+
+// The homepage's metric strip, over this pipeline's successful runs, added up by the API so it
+// doesn't change with the run table's page.
+function Totals({ stats }: { stats: PipelineStats }) {
+  const runs = `${count(stats.succeeded_runs)} successful ${stats.succeeded_runs === 1 ? 'run' : 'runs'}`
+  const changes = stats.changes_counted_since
+    ? `since ${shortWhen(stats.changes_counted_since)}`
+    : stats.succeeded_runs > 0
+      ? 'not recorded yet'
+      : runs
+  return (
+    <div className="metric-strip totals" aria-label="Totals">
+      <div className="cell">
+        <div className="k">Records read</div>
+        <div className="n">{count(stats.records_read)}</div>
+        <div className="sub">{runs}</div>
+      </div>
+      <div className="cell">
+        <div className="k">Inserted</div>
+        <div className="n">{count(stats.records_inserted)}</div>
+        <div className="sub">{changes}</div>
+      </div>
+      <div className="cell">
+        <div className="k">Updated</div>
+        <div className="n">{count(stats.records_updated)}</div>
+        <div className="sub">{changes}</div>
+      </div>
+      <div className="cell">
+        <div className="k">Deleted</div>
+        <div className="n">{count(stats.records_deleted)}</div>
+        <div className="sub">{changes}</div>
+      </div>
     </div>
   )
 }

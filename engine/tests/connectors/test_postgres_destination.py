@@ -1549,3 +1549,136 @@ def test_the_destination_refuses_a_reserved_schema_name(pg_config):
             dst.create_namespace("pg_catalog")
     finally:
         dst.close()
+
+
+def _counts(result):
+    return (result.records_inserted, result.records_updated, result.records_deleted)
+
+
+def _restage(dest, records):
+    dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    dest.write_staging(STAGING, iter(records))
+
+
+def test_merge_counts_inserts_apart_from_updates(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice"), _rec(2, "Bob")])
+    try:
+        first = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+        _restage(dest, [_rec(1, "Alicia"), _rec(3, "Cara")])
+        second = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _counts(first) == (2, 0, 0)
+    assert _counts(second) == (1, 1, 0)
+    assert second.records_written == 2
+
+
+def test_merge_counts_an_unchanged_existing_row_as_updated(pg_config):
+    # MERGE rewrites every existing key (it refreshes _extracted_at), so "updated" means
+    # rewritten, not changed.
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+        _restage(dest, [_rec(1, "Alice")])
+        again = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _counts(again) == (0, 1, 0)
+
+
+def test_append_counts_only_new_keys_as_inserted(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.APPEND, DeleteStrategy.IGNORE)
+        _restage(dest, [_rec(1, "Alice"), _rec(2, "Bob")])
+        result = dest.merge_to_final(STAGING, "users", PK, WriteMode.APPEND, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _counts(result) == (1, 0, 0)
+    assert result.records_skipped == 1
+
+
+def test_replace_counts_the_rows_it_truncated_as_deleted(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice"), _rec(2, "Bob")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.REPLACE, DeleteStrategy.IGNORE)
+        _restage(dest, [_rec(3, "Cara")])
+        result = dest.merge_to_final(STAGING, "users", PK, WriteMode.REPLACE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _counts(result) == (1, 0, 2)
+
+
+def test_hard_delete_counts_the_keys_it_removed(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice"), _rec(2, "Bob"), _rec(3, "Cara")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.HARD_DELETE)
+        _restage(dest, [_rec(1, "Alice")])
+        result = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.HARD_DELETE)
+    finally:
+        dest.close()
+    assert _counts(result) == (0, 1, 2)
+
+
+def test_soft_delete_counts_newly_marked_rows_only(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice"), _rec(2, "Bob")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+        _restage(dest, [_rec(1, "Alice")])
+        marked = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+        _restage(dest, [_rec(1, "Alice")])
+        again = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+    finally:
+        dest.close()
+    assert _counts(marked) == (0, 1, 1)
+    # Already marked: the IS NULL guard leaves it alone, so it isn't deleted twice.
+    assert _counts(again) == (0, 1, 0)
+
+
+def test_apply_changes_counts_inserts_updates_and_deletes(pg_config):
+    dest = _prepared_dest(pg_config, [
+        _rec(1, "Alice", operation=Operation.INSERT),
+        _rec(2, "Bob", operation=Operation.INSERT),
+    ])
+    try:
+        first = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
+        _restage(dest, [
+            _rec(1, "Alicia", operation=Operation.UPDATE),
+            _rec(2, "Bob", operation=Operation.DELETE),
+            _rec(3, "Cara", operation=Operation.INSERT),
+        ])
+        second = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
+    finally:
+        dest.close()
+    assert _counts(first) == (2, 0, 0)
+    assert _counts(second) == (1, 1, 1)
+
+
+def test_apply_changes_counts_a_source_truncate_as_deletes(pg_config):
+    dest = _prepared_dest(pg_config, [
+        _rec(1, "Alice", operation=Operation.INSERT),
+        _rec(2, "Bob", operation=Operation.INSERT),
+    ])
+    try:
+        dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
+        _restage(dest, [
+            Record(stream="users", data={}, extracted_at=datetime.now(timezone.utc),
+                   operation=Operation.TRUNCATE),
+            _rec(5, "Eve", operation=Operation.INSERT),
+        ])
+        result = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
+    finally:
+        dest.close()
+    assert _counts(result) == (1, 0, 2)
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {5: "Eve"}
+
+
+def test_apply_changes_ignore_counts_no_deletes(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice", operation=Operation.INSERT)])
+    try:
+        dest.apply_changes(STAGING, "users", PK, DeleteStrategy.IGNORE)
+        _restage(dest, [_rec(1, "Alice", operation=Operation.DELETE)])
+        result = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _counts(result) == (0, 0, 0)

@@ -66,6 +66,17 @@
   /* ≥4.5:1 on --bg, --surface and --surface-2 (WCAG AA); the approved mockups' label colour. */
   --muted: #828a96;
 
+  /* Chart series, from the data-viz reference palette, validated on --surface in each theme
+     (CVD and normal-vision separation between neighbours, contrast): 1-4 the row counts,
+     5-7 the run timing, so no colour means two things on one page. Never text colours. */
+  --chart-1: #3987e5;
+  --chart-2: #d95926;
+  --chart-3: #199e70;
+  --chart-4: #c98500;
+  --chart-5: #d55181;
+  --chart-6: #008300;
+  --chart-7: #9085e9;
+
   /* Signal lime — the route is live */
   --accent: #b6f53d;
   --accent-2: #c8ff5e;
@@ -132,6 +143,15 @@
   --text: #14160f;
   --text-2: #43463c;
   --muted: #6c6f66; /* ≥4.5:1 on --surface-2, the table-header background */
+
+  /* Below 3:1 on white: --chart-3, --chart-4 and --chart-5, so every chart has a table view. */
+  --chart-1: #2a78d6;
+  --chart-2: #eb6834;
+  --chart-3: #1baf7a;
+  --chart-4: #eda100;
+  --chart-5: #e87ba4;
+  --chart-6: #008300;
+  --chart-7: #6250d6;
 
   --accent: #4b790f; /* ≥4.5:1 on --surface-2 and on the --accent-soft tag fill */
   --accent-2: #3f6212;
@@ -2282,6 +2302,119 @@ td.empty .empty-t {
   border-top: 1px solid var(--hairline);
   font-size: var(--fs-base);
 }
+/* The homepage's metric strip, set inside the details card: the card is already the surface. */
+.detail-card .metric-strip.totals {
+  margin: 0;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  border-radius: 0;
+  box-shadow: none;
+}
+.detail-card .metric-strip.totals .cell {
+  padding: var(--space-4) var(--space-5) 0;
+}
+.detail-card .metric-strip.totals .cell:first-child {
+  padding-left: 0;
+}
+
+/* Run charts: two cards side by side, one above the other when there's no room for both. */
+.chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: var(--space-6);
+  margin-bottom: var(--space-6);
+}
+.chart-card {
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+.chart-title {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: var(--lh-md);
+  font-weight: var(--fw-semibold);
+}
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--text-2);
+}
+.chart-legend li,
+.chart-tooltip .row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.chart-legend .swatch,
+.chart-tooltip .swatch {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-full);
+  flex: none;
+}
+.chart-plot {
+  min-width: 0;
+}
+.chart-plot .recharts-text {
+  font-family: var(--font-mono);
+}
+.chart-note {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--muted);
+}
+.chart-table summary {
+  cursor: pointer;
+  width: max-content;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+}
+.chart-table[open] summary {
+  margin-bottom: var(--space-3);
+}
+.chart-tooltip {
+  min-width: 160px;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-3);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-overlay);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+}
+.chart-tooltip .when {
+  color: var(--muted);
+  margin-bottom: var(--space-1);
+}
+.chart-tooltip .name {
+  flex: 1;
+  color: var(--text-2);
+}
+.chart-tooltip .value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
 
 @keyframes pulse {
   0%,
@@ -2399,6 +2532,10 @@ td.empty .empty-t {
 @media (max-width: 640px) {
   .content {
     padding: var(--space-5) var(--space-4) var(--space-8);
+  }
+  /* Two columns here: each row starts at the card's edge, not only the first cell. */
+  .detail-card .metric-strip.totals .cell {
+    padding: var(--space-4) var(--space-4) 0 0;
   }
   /* Two columns divided by the gap, an odd last metric across both: as a wrapping row the
      fifth sat alone on half a line and the dividers ran down the strip's edge. */

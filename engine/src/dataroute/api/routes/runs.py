@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends
 
 from dataroute.api import audit, runs as svc
 from dataroute.api.deps import get_session, require
-from dataroute.api.schemas import RunOut, RunPage
+from dataroute.api.schemas import PipelineStatsOut, RunOut, RunPage
 
 router = APIRouter()
 
@@ -31,6 +31,11 @@ def list_pipeline_runs(
     db=Depends(get_session),
 ):
     return svc.list_pipeline_runs(db, user.tenant_id, pipeline_id, status, limit, offset)
+
+
+@router.get("/pipelines/{pipeline_id}/stats", response_model=PipelineStatsOut)
+def pipeline_stats(pipeline_id: uuid.UUID, user=Depends(require("runs:view")), db=Depends(get_session)):
+    return svc.pipeline_stats(db, user.tenant_id, pipeline_id)
 
 
 @router.post("/pipelines/{pipeline_id}/runs", response_model=RunOut, status_code=201)

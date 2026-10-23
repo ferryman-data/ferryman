@@ -781,8 +781,9 @@ class PostgresDestination(BaseDestination):
                         f"clear the destination table yourself."
                     )
 
+            deleted = 0
             if write_mode == WriteMode.REPLACE:
-                cur.execute(sql.SQL("TRUNCATE {}").format(final_ident))
+                deleted = self._truncate_counted(cur, final_ident)
 
             ts_col = sql.Identifier(_CURATED_TS)
             insert_cols = sql.SQL("{}, {}").format(col_list, ts_col)
@@ -810,17 +811,18 @@ class PostgresDestination(BaseDestination):
                 # _extracted_at is kept.
                 action = sql.SQL("DO NOTHING")
             latest = self._latest_per_key(staging_ident, select_inner, pk)
-            cur.execute(
+            inserted, updated = self._upsert_counted(
+                cur,
                 sql.SQL(
                     "INSERT INTO {final} ({cols}) SELECT {cols} FROM ({latest}) s "
                     "ON CONFLICT ({conflict}) {action}"
                 ).format(final=final_ident, cols=insert_cols, latest=latest,
-                         conflict=conflict, action=action)
+                         conflict=conflict, action=action),
             )
-            written = cur.rowcount
+            written = inserted + updated
 
             if delete_strategy == DeleteStrategy.HARD_DELETE:
-                self._delete_absent_from_staging(cur, final_ident, staging_ident, pk)
+                deleted += self._delete_absent_from_staging(cur, final_ident, staging_ident, pk)
             elif delete_strategy == DeleteStrategy.SOFT_DELETE:
                 # The IS NULL guard keeps this idempotent: without it every run would bump
                 # every already-marked row, so the column would report the last run rather
@@ -836,9 +838,13 @@ class PostgresDestination(BaseDestination):
                         match=self._pk_match(pk, sql.SQL("f"), sql.SQL("s")),
                     )
                 )
+                deleted += cur.rowcount
 
         self._conn.commit()
-        return WriteResult(records_written=written, records_skipped=staged - written, bytes_written=0)
+        return WriteResult(
+            records_written=written, records_skipped=staged - written, bytes_written=0,
+            records_inserted=inserted, records_updated=updated, records_deleted=deleted,
+        )
 
     def apply_changes(
         self,
@@ -862,6 +868,7 @@ class PostgresDestination(BaseDestination):
 
             ts_col = sql.Identifier(_CURATED_TS)
             insert_cols = sql.SQL("{}, {}").format(col_list, ts_col)
+            deleted = 0
             conditions = [sql.SQL("_dr_operation IS DISTINCT FROM 'TRUNCATE'")]
             if delete_strategy == DeleteStrategy.HARD_DELETE:
                 # A source TRUNCATE empties the table at that point in the stream: clear the
@@ -874,7 +881,7 @@ class PostgresDestination(BaseDestination):
                 )
                 truncated_at = cur.fetchone()[0]
                 if truncated_at is not None:
-                    cur.execute(sql.SQL("TRUNCATE {}").format(final_ident))
+                    deleted += self._truncate_counted(cur, final_ident)
                     conditions.append(sql.SQL("_dr_seq > {}").format(sql.Literal(truncated_at)))
             else:
                 conditions.append(sql.SQL("_dr_operation IS DISTINCT FROM 'DELETE'"))
@@ -898,6 +905,7 @@ class PostgresDestination(BaseDestination):
                         match=self._pk_match(pk, sql.SQL("f"), sql.SQL("l")),
                     )
                 )
+                deleted += cur.rowcount
 
             update_cols = [c for c in data_cols if c not in pk]
             conflict = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
@@ -945,7 +953,8 @@ class PostgresDestination(BaseDestination):
                 )
                 if omitted else sql.SQL("")
             )
-            cur.execute(
+            inserted, updated = self._upsert_counted(
+                cur,
                 sql.SQL(
                     "INSERT INTO {final} ({cols}) "
                     "SELECT {values}, l.{ts} FROM ({latest}) l {join} "
@@ -953,17 +962,19 @@ class PostgresDestination(BaseDestination):
                     "ON CONFLICT ({conflict}) {action}"
                 ).format(final=final_ident, cols=insert_cols, values=sql.SQL(", ").join(values),
                          ts=ts_col, latest=latest_values, join=join_final,
-                         conflict=conflict, action=conflict_action)
+                         conflict=conflict, action=conflict_action),
             )
-            written = cur.rowcount
 
             # Staging holds the whole table (snapshot) plus every change since, so a key absent
             # from it was deleted before the snapshot — in a gap no DELETE event survives.
             if full_snapshot and delete_strategy == DeleteStrategy.HARD_DELETE:
-                self._delete_absent_from_staging(cur, final_ident, staging_ident, pk)
+                deleted += self._delete_absent_from_staging(cur, final_ident, staging_ident, pk)
 
         self._conn.commit()
-        return WriteResult(records_written=written, records_skipped=0, bytes_written=0)
+        return WriteResult(
+            records_written=inserted + updated, records_skipped=0, bytes_written=0,
+            records_inserted=inserted, records_updated=updated, records_deleted=deleted,
+        )
 
     def _omitted_columns(self, cur, staging_ident, candidates: list[str]) -> set[str]:
         # DELETE and TRUNCATE events omit every non-key column by nature; only other events'
@@ -976,7 +987,7 @@ class PostgresDestination(BaseDestination):
         )
         return {c for (c,) in cur.fetchall()} & set(candidates)
 
-    def _delete_absent_from_staging(self, cur, final_ident, staging_ident, pk) -> None:
+    def _delete_absent_from_staging(self, cur, final_ident, staging_ident, pk) -> int:
         cur.execute(
             sql.SQL(
                 "DELETE FROM {final} f WHERE NOT EXISTS "
@@ -986,6 +997,27 @@ class PostgresDestination(BaseDestination):
                 match=self._pk_match(pk, sql.SQL("f"), sql.SQL("s")),
             )
         )
+        return cur.rowcount
+
+    def _upsert_counted(self, cur, upsert) -> tuple[int, int]:
+        # A row the upsert inserted has no deleting transaction yet (xmax = 0); one it updated
+        # carries this transaction's id. Counted in the server, so no row comes back here.
+        cur.execute(
+            sql.SQL(
+                "WITH w AS ({} RETURNING (xmax = 0) AS inserted) "
+                "SELECT count(*) FILTER (WHERE inserted), count(*) FILTER (WHERE NOT inserted) "
+                "FROM w"
+            ).format(upsert)
+        )
+        inserted, updated = cur.fetchone()
+        return inserted, updated
+
+    def _truncate_counted(self, cur, final_ident) -> int:
+        # TRUNCATE reports no row count; counting first costs one scan of the table.
+        cur.execute(sql.SQL("SELECT count(*) FROM {}").format(final_ident))
+        removed = cur.fetchone()[0]
+        cur.execute(sql.SQL("TRUNCATE {}").format(final_ident))
+        return removed
 
     def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int:
         active = {pid.replace("-", "") for pid in active_pipeline_ids}

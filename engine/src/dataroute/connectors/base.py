@@ -35,6 +35,10 @@ class WriteResult:
     records_written: int
     records_skipped: int
     bytes_written: int
+    # None when a destination can't tell them apart; records_written stays inserted + updated.
+    records_inserted: int | None = None
+    records_updated: int | None = None
+    records_deleted: int | None = None
 
 
 class BaseSource(ABC):
