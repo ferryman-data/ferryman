@@ -122,7 +122,12 @@ describe('TargetFields', () => {
       ) as HTMLElement,
     )
     fireEvent.change(await screen.findByLabelText('New schema name'), { target: { value: 'x' } })
-    expect((screen.getByRole('button', { name: /Creat/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Creating…' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('says it is creating a missing schema while the request is out', () => {
+    setup({ missing: true, namespace: 'archive', creating: true })
+    expect((screen.getByRole('button', { name: 'Creating…' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('says when the schema is not on the destination and offers to create it', () => {
@@ -151,7 +156,9 @@ describe('TargetFields', () => {
 
   it('shows why a create failed', () => {
     setup({ createError: 'permission denied for database' })
-    expect(screen.getByText('permission denied for database')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not create the schema: permission denied for database',
+    )
   })
 
   it('shows only the table for a destination without a namespace', () => {

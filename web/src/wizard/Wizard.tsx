@@ -19,6 +19,7 @@ import { buildScheduleConfig } from '../lib/schedule'
 import { useLatestRequest } from '../lib/latest'
 import { loadFailed } from '../lib/errors'
 import { clearDraft, loadDraft, saveDraft } from './draft'
+import { useToast } from '../toast/ToastContext'
 
 const STEPS = ['Route', 'Behavior', 'Schedule & review']
 
@@ -58,6 +59,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [destNamespaces, setDestNamespaces] = useState<string[] | null>(null)
   const [targets, setTargets] = useState<WrittenTarget[]>([])
   const [creatingNs, setCreatingNs] = useState(false)
+  const toast = useToast()
   const [createNsError, setCreateNsError] = useState<string | null>(null)
   const [writeMode, setWriteMode] = useState(draft.writeMode ?? 'MERGE')
   const [deleteStrategy, setDeleteStrategy] = useState(draft.deleteStrategy ?? 'IGNORE')
@@ -407,6 +409,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       if (!isCurrent()) return
       setDestNamespaces(namespaces)
       setDestNsEdit(name)
+      // The missing-namespace notice just disappears on success, which read as nothing happening.
+      toast.success(
+        `${destNsInfo?.label ?? 'Namespace'} '${name}' created on ${destConn?.name ?? 'the destination'}`,
+      )
     } catch (e) {
       if (isCurrent()) setCreateNsError(e instanceof Error ? e.message : String(e))
     } finally {
