@@ -312,8 +312,11 @@ describe('PipelineDetail follows a run in flight', () => {
   })
 })
 
-describe('PipelineDetail where it reads', () => {
-  it('shows the source schema and table, ahead of where it writes', async () => {
+describe('PipelineDetail route', () => {
+  // The route is said once, at the top: each end's connection, then its schema and table. It
+  // was the connection names around a stream tag here, with the schema and table repeated as
+  // "Reads from" and "Writes to" rows below.
+  it('names each end by connection, schema and table', async () => {
     stub({
       pipeline: {
         ...pipeline,
@@ -324,43 +327,31 @@ describe('PipelineDetail where it reads', () => {
     renderPage()
 
     expect(await screen.findByText('sales.orders')).toBeInTheDocument()
+    const ends = [...document.querySelectorAll('.spec .route-end')].map((e) => e.textContent)
+    expect(ends).toHaveLength(2)
+    expect(ends[0]).toMatch(/·sales\.orders$/)
+    expect(ends[1]).toMatch(/·warehouse\.orders_copy$/)
     const keys = [...document.querySelectorAll('dl.kv dt')].map((d) => d.textContent)
-    expect(keys.slice(0, 2)).toEqual(['Reads from', 'Writes to'])
+    expect(keys).not.toContain('Reads from')
+    expect(keys).not.toContain('Writes to')
   })
 
-  it('shows a table alone for a source without a namespace', async () => {
-    stub({ pipeline: { ...pipeline, reads_from: { namespace: null, table: 'orders' } } })
-    renderPage()
-
-    expect(await screen.findByText('Reads from')).toBeInTheDocument()
-    expect(screen.getByText('orders', { selector: 'dd' })).toBeInTheDocument()
-  })
-
-  it('leaves the row out when the server did not say', async () => {
-    stub({ pipeline: { ...pipeline, reads_from: undefined } })
+  it('falls back to the stream, and to the bare connection, when the server did not say', async () => {
+    stub({ pipeline: { ...pipeline, reads_from: undefined, writes_to: undefined } })
     renderPage()
 
     await screen.findByText('Schedule')
-    expect(screen.queryByText('Reads from')).toBeNull()
-  })
-})
-
-describe('PipelineDetail where it writes', () => {
-  it('shows the schema and table, first in the grid', async () => {
-    stub({ pipeline: { ...pipeline, writes_to: { namespace: 'warehouse', table: 'orders_copy' } } })
-    renderPage()
-
-    expect(await screen.findByText('warehouse.orders_copy')).toBeInTheDocument()
-    const keys = [...document.querySelectorAll('dl.kv dt')].map((d) => d.textContent)
-    expect(keys).toContain('Writes to')
+    const places = [...document.querySelectorAll('.spec .place')].map((e) => e.textContent)
+    expect(places).toEqual([pipeline.stream])
   })
 
-  it('leaves the row out when the server did not say', async () => {
-    stub({ pipeline: { ...pipeline, writes_to: undefined } })
+  it('shows the status under the title, not among the actions', async () => {
+    stub({ pipeline })
     renderPage()
 
-    await screen.findByText('Schedule')
-    expect(screen.queryByText('Writes to')).toBeNull()
+    const status = await screen.findByText('Active')
+    expect(status.closest('.titles')).not.toBeNull()
+    expect(status.closest('.row-actions')).toBeNull()
   })
 })
 

@@ -71,13 +71,11 @@ export default function Pipelines() {
           <thead>
             <tr>
               <th className="grow">Name</th>
-              <th className="opt-col">Stream</th>
-              <th className="opt-col">Writes to</th>
-              <th>Read</th>
-              <th className="opt-col">Write</th>
+              <th className="opt-col">Route</th>
+              <th className="wide-col">Read</th>
+              <th className="wide-col">Write</th>
               <th className="opt-col">Schedule</th>
               <th>Last run</th>
-              <th>Status</th>
               <th className="actions-cell" />
             </tr>
           </thead>
@@ -92,14 +90,24 @@ export default function Pipelines() {
                 }}
               >
                 <td className="grow">
-                  <Link to={`/pipelines/${p.id}`} className="link" title={p.name}>
-                    {p.name}
-                  </Link>
+                  {/* The status shows only when it isn't the normal one: a column of "Active"
+                      took 84px the route and the name needed at 1280px. */}
+                  <span className="name-cell">
+                    <Link to={`/pipelines/${p.id}`} className="link" title={p.name}>
+                      {p.name}
+                    </Link>
+                    {p.status !== 'ACTIVE' && (
+                      <span className={pipelineStatusClass(p.status)}>{statusLabel(p.status)}</span>
+                    )}
+                  </span>
                 </td>
-                <td className="mono opt-col">{p.stream}</td>
-                <td className="mono opt-col">{writesToText(p.writes_to)}</td>
-                <td><span className="tag">{p.read_strategy}</span></td>
                 <td className="opt-col">
+                  <RouteCell from={p.reads_from ? writesToText(p.reads_from) : p.stream} to={writesToText(p.writes_to)} />
+                </td>
+                <td className="wide-col">
+                  <span className="tag">{p.read_strategy}</span>
+                </td>
+                <td className="wide-col">
                   <span className="tag">{p.write_mode}</span>
                 </td>
                 <td className="opt-col">{scheduleText(p.schedule_type, p.schedule_config)}</td>
@@ -114,7 +122,6 @@ export default function Pipelines() {
                     <span className="muted">Never</span>
                   )}
                 </td>
-                <td><span className={pipelineStatusClass(p.status)}>{statusLabel(p.status)}</span></td>
                 <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                   <PipelineActions pipeline={p} onChanged={load} />
                 </td>
@@ -122,21 +129,21 @@ export default function Pipelines() {
             ))}
             {listStatus(pipelines, error) === 'loading' && (
               <tr>
-                <td colSpan={9} className="muted">
+                <td colSpan={7} className="muted">
                   Loading…
                 </td>
               </tr>
             )}
             {pipelines && pipelines.length > 0 && shown.length === 0 && (
               <tr>
-                <td colSpan={9} className="muted">
+                <td colSpan={7} className="muted">
                   No pipelines match “{filter}”.
                 </td>
               </tr>
             )}
             {listStatus(pipelines, error) === 'empty' && (
               <tr>
-                <td colSpan={9} className="empty">
+                <td colSpan={7} className="empty">
                   <span className="empty-t">No pipelines yet</span>
                   Create one to start routing data.
                 </td>
@@ -146,5 +153,17 @@ export default function Pipelines() {
         </table>
       </div>
     </div>
+  )
+}
+
+function RouteCell({ from, to }: { from: string; to: string }) {
+  return (
+    <span className="route-cell mono" title={`${from} → ${to}`}>
+      <span className="cap">{from}</span>
+      <svg className="arrow" width="16" height="12" viewBox="0 0 24 16" aria-label="to" role="img">
+        <path d="M2 8h18M15 3l5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      <span className="cap">{to}</span>
+    </span>
   )
 }

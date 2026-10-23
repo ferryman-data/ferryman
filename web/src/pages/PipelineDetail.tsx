@@ -6,6 +6,7 @@ import RunsTable from '../components/RunsTable'
 import Breadcrumb from '../components/Breadcrumb'
 import PipelineActions from '../components/PipelineActions'
 import Pagination from '../components/Pagination'
+import RouteLabel from '../components/RouteLabel'
 import RunFilters from '../components/RunFilters'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { isActive, pipelineStatusClass, relativeTime, shortWhen, statusClass, statusLabel } from '../lib/runs'
@@ -155,7 +156,14 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   return (
     <div>
       <div className="page-head">
-        <Breadcrumb trail={[{ label: 'Pipelines', to: '/pipelines' }, { label: pipeline.name }]} />
+        {/* Title and status above, actions to the right, as on the list pages; the status sat
+            among the action buttons before and read as one of them. */}
+        <div className="titles">
+          <Breadcrumb trail={[{ label: 'Pipelines', to: '/pipelines' }, { label: pipeline.name }]} />
+          <span className="subtitle">
+            <span className={pipelineStatusClass(pipeline.status)}>{statusLabel(pipeline.status)}</span>
+          </span>
+        </div>
         <div className="row-actions">
           {can('pipelines:update') && (
             <Link
@@ -175,45 +183,24 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             onChanged={refresh}
             onDeleted={() => navigate('/pipelines')}
           />
-          <span className={pipelineStatusClass(pipeline.status)}>{statusLabel(pipeline.status)}</span>
         </div>
       </div>
       {error && <p className="error">{error}</p>}
 
       <div className="card detail-card">
-        <div className="spec">
-          {can('connections:update') ? (
-            <Link to={`/connections/${pipeline.source_connection_id}/edit`} className="node">
-              {src}
-            </Link>
-          ) : (
-            <span className="node">{src}</span>
-          )}
-          <span className="tag">{pipeline.stream}</span>
-          <svg className="arrow" viewBox="0 0 24 16" aria-hidden="true">
-            <path d="M2 8h18M15 3l5 5-5 5" />
-          </svg>
-          {can('connections:update') ? (
-            <Link to={`/connections/${pipeline.destination_connection_id}/edit`} className="node">
-              {dst}
-            </Link>
-          ) : (
-            <span className="node">{dst}</span>
-          )}
-        </div>
+        <RouteLabel
+          from={{
+            connection: src,
+            place: pipeline.reads_from ? writesToText(pipeline.reads_from) : pipeline.stream,
+            href: can('connections:update') ? `/connections/${pipeline.source_connection_id}/edit` : undefined,
+          }}
+          to={{
+            connection: dst,
+            place: pipeline.writes_to ? writesToText(pipeline.writes_to) : null,
+            href: can('connections:update') ? `/connections/${pipeline.destination_connection_id}/edit` : undefined,
+          }}
+        />
         <dl className="kv">
-          {pipeline.reads_from && (
-            <>
-              <dt>Reads from</dt>
-              <dd className="mono">{writesToText(pipeline.reads_from)}</dd>
-            </>
-          )}
-          {pipeline.writes_to && (
-            <>
-              <dt>Writes to</dt>
-              <dd className="mono">{writesToText(pipeline.writes_to)}</dd>
-            </>
-          )}
           <dt>Read</dt>
           <dd>
             <span className="tag">{pipeline.read_strategy}</span>

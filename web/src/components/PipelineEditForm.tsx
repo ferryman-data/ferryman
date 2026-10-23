@@ -8,6 +8,8 @@ import {
 } from '../api/client'
 import { deleteStrategyInvalidReason, writeModeInvalidReason } from '../wizard/matrix'
 import BehaviorStep from '../wizard/BehaviorStep'
+import RouteLabel from './RouteLabel'
+import { writesToText } from '../lib/target'
 import ScheduleFields from './ScheduleFields'
 import { buildScheduleConfig } from '../lib/schedule'
 import { useToast } from '../toast/ToastContext'
@@ -192,9 +194,18 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
 
   return (
     <div className="card form wizard full">
-      <div className="crumb">
-        route (not editable) · {sourceConn?.name ?? '—'}.{pipeline.stream} →{' '}
-        {destConn?.name ?? '—'}
+      <div className="field">
+        <span>Route · can't be changed</span>
+        <RouteLabel
+          from={{
+            connection: sourceConn?.name ?? '—',
+            place: pipeline.reads_from ? writesToText(pipeline.reads_from) : pipeline.stream,
+          }}
+          to={{
+            connection: destConn?.name ?? '—',
+            place: pipeline.writes_to ? writesToText(pipeline.writes_to) : null,
+          }}
+        />
       </div>
 
       {error && <p className="error">{error}</p>}

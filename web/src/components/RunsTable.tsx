@@ -58,12 +58,14 @@ export default function RunsTable({ runs, error = null, pipelineName, onCancelle
           <thead>
             <tr>
               {pipelineName && <th className="grow">Pipeline</th>}
-              <th>Status</th>
+              {/* Without a pipeline column the status takes the spare width: a table with no
+                  .grow column had its columns spread evenly across it. */}
+              <th className={pipelineName ? undefined : 'grow'}>Status</th>
               <th>Started</th>
-              <th>Duration</th>
+              <th className="opt-col">Duration</th>
               <th className="num">Extract</th>
               <th className="num">Write</th>
-              <th className="num">Skip</th>
+              <th className="num opt-col">Skip</th>
             </tr>
           </thead>
           <tbody>
@@ -155,7 +157,7 @@ function RunRows({
             </Link>
           </td>
         )}
-        <td>
+        <td className={pipelineName ? undefined : 'grow'}>
           <button
             type="button"
             className="row-toggle"
@@ -179,13 +181,13 @@ function RunRows({
         <td className="when">
           {r.started_at ? shortWhen(r.started_at) : <span className="muted">queued {shortWhen(r.queued_at)}</span>}
         </td>
-        <td>{formatDuration(r)}</td>
+        <td className="opt-col">{formatDuration(r)}</td>
         {/* A zero is real only once every phase was reached, i.e. the run succeeded; the counts
             default to 0, so for any other run it says nothing and stays a dash. Skipped is a
             dash at zero regardless: a column of zeros on every run is noise. */}
         <td className="num">{r.records_extracted || (r.status === 'SUCCEEDED' ? 0 : '—')}</td>
         <td className="num">{r.records_written || (r.status === 'SUCCEEDED' ? 0 : '—')}</td>
-        <td className="num">{r.records_skipped || '—'}</td>
+        <td className="num opt-col">{r.records_skipped || '—'}</td>
       </tr>
       {isOpen && (
         <tr id={`run-${r.id}`}>

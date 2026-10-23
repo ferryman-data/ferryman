@@ -1071,8 +1071,8 @@ describe('Wizard destination target', () => {
   it('names the route, schemas included, on the review step', async () => {
     fireEvent.click(await toReview())
 
-    expect(screen.getAllByText('pg-src · sales.orders').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('pg-dst · sales.orders').length).toBeGreaterThan(0)
+    const ends = [...document.querySelectorAll('.summary .route-end')].map((e) => e.textContent)
+    expect(ends).toEqual(['pg-src·sales.orders', 'pg-dst·sales.orders'])
   })
 
   it('blocks Next when the source table name is longer than the destination allows', async () => {

@@ -90,9 +90,11 @@ describe('PipelineEditForm', () => {
   it('shows the locked route as read-only context', async () => {
     stubCatalog()
     renderForm(pipeline())
-    await waitFor(() => expect(screen.getByText(/not editable/i)).toBeTruthy())
-    expect(screen.getByText(/src-db\.orders/)).toBeTruthy()
-    expect(screen.getByText(/warehouse/)).toBeTruthy()
+    await waitFor(() => expect(screen.getByText(/can't be changed/i)).toBeTruthy())
+    // The same route label as the detail page: connection, then where inside it.
+    const ends = [...document.querySelectorAll('.spec .route-end')].map((e) => e.textContent)
+    expect(ends[0]).toMatch(/^src-db·/)
+    expect(ends[1]).toMatch(/^warehouse/)
     // the stream is context, not an editable field
     expect(screen.queryByDisplayValue('orders')).toBeNull()
   })

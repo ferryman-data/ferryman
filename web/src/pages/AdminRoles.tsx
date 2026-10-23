@@ -123,7 +123,7 @@ export default function AdminRoles() {
         </div>
         {can('roles:create') && (
           <button type="button" onClick={() => select(NEW)}>
-            New role
+            + New role
           </button>
         )}
       </div>

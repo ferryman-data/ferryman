@@ -54,7 +54,16 @@ describe('Pipelines page', () => {
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
     expect(screen.getByText('orders')).toBeInTheDocument()
     expect(screen.getByText('FULL_LOAD')).toBeInTheDocument()
-    expect(screen.getByText('Active')).toBeInTheDocument()
+    // Active is the normal state and goes unsaid; anything else is shown beside the name.
+    expect(screen.queryByText('Active')).toBeNull()
+  })
+
+  it('shows a paused pipeline as paused beside its name', async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline({ status: 'PAUSED' })])
+    renderPage()
+    const tag = await screen.findByText('Paused')
+    expect(tag).toHaveClass('pill', 'paused')
+    expect(tag.closest('td')).toHaveTextContent('Demo')
   })
 
   // UX-11: the list had no last run and showed the schedule enum, so nobody could see from it
@@ -77,15 +86,33 @@ describe('Pipelines page', () => {
     expect(screen.queryByText('FIXED_INTERVAL')).toBeNull()
   })
 
-  it('scrolls the table inside its own wrapper and marks the columns a phone can drop', async () => {
+  it('scrolls the table inside its own wrapper and marks the columns narrower screens drop', async () => {
     // UX-17: without a wrapper a wide table scrolled the whole content pane sideways at 375px.
     vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
     renderPage()
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
     expect(document.querySelector('table.grid')?.parentElement).toHaveClass('table-scroll')
     const optional = [...document.querySelectorAll('th.opt-col')].map((t) => t.textContent)
-    expect(optional).toEqual(['Stream', 'Writes to', 'Write', 'Schedule'])
-    expect(document.querySelectorAll('td.opt-col')).toHaveLength(4)
+    expect(optional).toEqual(['Route', 'Schedule'])
+    expect(document.querySelectorAll('td.opt-col')).toHaveLength(2)
+    const wide = [...document.querySelectorAll('th.wide-col')].map((t) => t.textContent)
+    expect(wide).toEqual(['Read', 'Write'])
+  })
+
+  it('shows where a pipeline reads and writes in one capped route cell', async () => {
+    // A 63-character stream name in a column of its own grew it to 545px and pushed the
+    // row's actions off-screen; each end is now capped, with the whole route as the tooltip.
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline({
+        reads_from: { namespace: 'src', table: 'orders' },
+        writes_to: { namespace: 'dst', table: 'orders_copy' },
+      }),
+    ])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    const route = screen.getByTitle('src.orders → dst.orders_copy')
+    expect(route.querySelectorAll('.cap')).toHaveLength(2)
+    expect(route).toHaveTextContent('src.ordersdst.orders_copy')
   })
 
   it('filters the list by name', async () => {
@@ -257,7 +284,7 @@ describe('Pipelines where it writes', () => {
 
     // The header is there from the first render; the row only once the list has loaded.
     expect(await screen.findByText('warehouse.orders_copy')).toBeInTheDocument()
-    expect(screen.getByText('Writes to')).toBeInTheDocument()
+    expect(screen.getByText('Route')).toBeInTheDocument()
   })
 
   it('says so when the server gave none', async () => {

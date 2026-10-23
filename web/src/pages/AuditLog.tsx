@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, type AuditEvent } from '../api/client'
 import Pagination from '../components/Pagination'
 import Select from '../components/Select'
-import { AUDIT_AREAS, actionLabel, detailText } from '../lib/audit'
+import { AUDIT_AREAS, actionLabel, detailText, targetText } from '../lib/audit'
 import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 import { useLatestRequest } from '../lib/latest'
@@ -100,8 +100,14 @@ export default function AuditLog() {
                 </td>
                 <td>{e.actor_email}</td>
                 <td>{actionLabel(e.action)}</td>
-                <td className="grow">{e.target_name ?? e.target_id ?? '—'}</td>
-                <td className="muted">{detailText(e)}</td>
+                <td className="grow" title={e.target_id ?? undefined}>
+                  {targetText(e)}
+                </td>
+                <td className="muted">
+                  <span className="cap" title={e.detail ? JSON.stringify(e.detail) : undefined}>
+                    {detailText(e)}
+                  </span>
+                </td>
               </tr>
             ))}
           </tbody>
