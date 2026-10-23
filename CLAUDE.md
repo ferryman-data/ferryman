@@ -636,7 +636,7 @@ typography of any older mockup before treating it as a spec.
     Each fetch is latest-wins, so a slow poll can't overwrite a newer reload.
     `components/StageProgress` shows where a run is as five segments (the stages in `lib/runs.ts:STAGES`, which also defines `isActive`) and deliberately no percentage: the total is never known.
     The Extract column of a running row is a live count: the executor sets `records_extracted=0` on the RUNNING transition (a run handed back or reclaimed keeps its partial count while queued) and writes it, fenced, after each staged batch (`batch_size`, default 1000); STAGED writes the total.
-    A FAILED run therefore shows the rows staged before it failed, and Overview's "Records extracted" includes them.
+    A FAILED run therefore shows the rows staged before it failed in its own row; the record totals on Overview and pipeline detail leave it out (successful runs only).
     Measured at 1.5 M rows and the default batch: about 0.3 s (3%) on a 9 s extract, inside the old code's own spread.
     **Known limit:** a screen with nothing in flight doesn't poll, so a run the scheduler starts while it is open appears on the next reload or action.
     **One focus indicator** (UX review UX-04): a global `:focus-visible` 2px solid `--accent` outline at
