@@ -43,6 +43,9 @@ class WriteResult:
 
 class BaseSource(ABC):
     name: str
+    # The product name people pick a connector by ("PostgreSQL"); `name` is the stable key
+    # stored on a connection. Empty falls back to the key in the catalog.
+    display_name: str = ""
     version: str
     supports_batch: bool = True
     supports_streaming: bool = False  # reserved for future
@@ -111,6 +114,8 @@ class BaseSource(ABC):
 
 class BaseDestination(ABC):
     name: str
+    # As on BaseSource.
+    display_name: str = ""
     version: str
     supported_write_modes: list
     supported_delete_strategies: list

@@ -71,7 +71,10 @@ interface JsonSchema {
 }
 
 export interface ConnectorCatalogEntry {
+  // The stable key a connection stores ("postgres"); display_name is the product name people
+  // pick it by ("PostgreSQL"), the key when a connector declares none.
   name: string
+  display_name: string
   role: 'source' | 'destination'
   config_schema: JsonSchema
   // Sources offering CDC: what the source database must provide.

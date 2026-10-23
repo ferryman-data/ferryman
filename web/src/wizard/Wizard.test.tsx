@@ -77,15 +77,23 @@ const connections: Connection[] = [
 const connectors: ConnectorCatalogEntry[] = [
   {
     name: 'postgres',
+    display_name: 'PostgreSQL',
     role: 'source',
     config_schema: {},
     supported_strategies: ['FULL_LOAD', 'INCREMENTAL', 'CDC'],
     cdc_prerequisites: ['wal_level = logical on the source server.'],
   },
   // Azure SQL has no CDC — the read strategy must not be offered for it at all.
-  { name: 'azuresql', role: 'source', config_schema: {}, supported_strategies: ['FULL_LOAD', 'INCREMENTAL'] },
+  {
+    name: 'azuresql',
+    display_name: 'SQL Server / Azure SQL',
+    role: 'source',
+    config_schema: {},
+    supported_strategies: ['FULL_LOAD', 'INCREMENTAL'],
+  },
   {
     name: 'postgres',
+    display_name: 'PostgreSQL',
     role: 'destination',
     config_schema: {},
     supported_write_modes: ['APPEND', 'MERGE', 'REPLACE'],

@@ -73,6 +73,7 @@ def build_connectors(registry) -> list[dict]:
         offers_cdc = ReadStrategy.CDC in src.supported_strategies
         out.append({
             "name": name,
+            "display_name": src.display_name or name,
             "role": "source",
             "config_schema": src.config_schema,
             "supported_strategies": [s.value for s in src.supported_strategies],
@@ -87,6 +88,7 @@ def build_connectors(registry) -> list[dict]:
         dst = registry.get_destination(name)
         out.append({
             "name": name,
+            "display_name": dst.display_name or name,
             "role": "destination",
             "config_schema": dst.config_schema,
             "supported_write_modes": [w.value for w in dst.supported_write_modes],

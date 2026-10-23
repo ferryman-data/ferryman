@@ -238,6 +238,7 @@ class CatalogConnectorOut(BaseModel):
     # Sources carry supported_strategies, destinations the other two; the route drops the
     # ones that don't apply (response_model_exclude_none).
     name: str
+    display_name: str
     role: str
     config_schema: dict
     supported_strategies: list[str] | None = None

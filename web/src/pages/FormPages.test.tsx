@@ -64,7 +64,12 @@ describe('ConnectionNew', () => {
   it('returns to the pipeline wizard when the wizard sent the user here', async () => {
     // UX-07: the wizard's "Add a connection" link used to end the wizard.
     vi.spyOn(api, 'catalogConnectors').mockResolvedValue([
-      { name: 'postgres', role: 'source', config_schema: { type: 'object', properties: {} } },
+      {
+        name: 'postgres',
+        display_name: 'PostgreSQL',
+        role: 'source',
+        config_schema: { type: 'object', properties: {} },
+      },
     ])
     render(
       <MemoryRouter initialEntries={['/connections/new?from=wizard']}>

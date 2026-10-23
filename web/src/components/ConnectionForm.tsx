@@ -20,11 +20,6 @@ const ROLE_HINTS: Record<string, string> = {
   destination: 'Pipelines write to it.',
 }
 
-const BLURBS: Record<string, string> = {
-  postgres: 'PostgreSQL database',
-  azuresql: 'SQL Server / Azure SQL',
-}
-
 interface Props {
   catalog: ConnectorCatalogEntry[]
   onCreated: () => void
@@ -340,9 +335,10 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                   className={connector === c.name ? 'option-card picker-card on' : 'option-card picker-card'}
                   onClick={() => pickConnector(c.name)}
                 >
+                  {/* The product name leads; the key a connection stores sits beneath it. */}
                   <span className="picker-text">
-                    <span className="t mono">{c.name}</span>
-                    {BLURBS[c.name] && <span className="d">{BLURBS[c.name]}</span>}
+                    <span className="t">{c.display_name}</span>
+                    <span className="d mono">{c.name}</span>
                   </span>
                   <svg className="picker-chevron" viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M9.5 6 15.5 12 9.5 18" />
@@ -357,7 +353,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           <div className="picker-summary">
             <span>
               <span className="muted">{ROLE_LABELS[role]} · </span>
-              <strong className="mono">{connector}</strong>
+              <strong>{selected?.display_name ?? connector}</strong>
             </span>
             {!editing && (
               <button type="button" className="link" onClick={() => setPickerOpen(true)}>
