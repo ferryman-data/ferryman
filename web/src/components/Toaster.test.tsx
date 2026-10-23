@@ -17,10 +17,7 @@ describe('Toaster', () => {
 
   it('uses role=status for success and role=alert for errors', () => {
     render(
-      <Toaster
-        toasts={[toast(), toast({ id: 2, kind: 'error', message: 'boom' })]}
-        onDismiss={() => {}}
-      />,
+      <Toaster toasts={[toast(), toast({ id: 2, kind: 'error', message: 'boom' })]} onDismiss={() => {}} />,
     )
     // Errors are assertive so a screen reader interrupts; successes are polite.
     expect(screen.getByRole('status')).toHaveTextContent('saved')
@@ -29,9 +26,7 @@ describe('Toaster', () => {
 
   it('dismisses the toast that was clicked', () => {
     const onDismiss = vi.fn()
-    render(
-      <Toaster toasts={[toast(), toast({ id: 2, message: 'second' })]} onDismiss={onDismiss} />,
-    )
+    render(<Toaster toasts={[toast(), toast({ id: 2, message: 'second' })]} onDismiss={onDismiss} />)
     fireEvent.click(screen.getAllByLabelText('Dismiss')[1])
     expect(onDismiss).toHaveBeenCalledWith(2)
   })

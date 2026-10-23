@@ -80,7 +80,11 @@ describe('TargetFields', () => {
   it('reports the schema chosen', () => {
     const props = setup()
     fireEvent.click(trigger('Schema') as HTMLElement)
-    fireEvent.click([...document.querySelectorAll<HTMLElement>('[role=option]')].find((o) => o.textContent === 'public') as HTMLElement)
+    fireEvent.click(
+      [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
+        (o) => o.textContent === 'public',
+      ) as HTMLElement,
+    )
     expect(props.onNamespace).toHaveBeenCalledWith('public')
   })
 
@@ -93,7 +97,11 @@ describe('TargetFields', () => {
   it('asks for a name to create, and creates it', async () => {
     const props = setup()
     fireEvent.click(trigger('Schema') as HTMLElement)
-    fireEvent.click([...document.querySelectorAll<HTMLElement>('[role=option]')].find((o) => o.textContent === 'Create a schema…') as HTMLElement)
+    fireEvent.click(
+      [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
+        (o) => o.textContent === 'Create a schema…',
+      ) as HTMLElement,
+    )
 
     const name = (await screen.findByLabelText('New schema name')) as HTMLInputElement
     const create = screen.getByRole('button', { name: 'Create schema' }) as HTMLButtonElement
@@ -108,12 +116,16 @@ describe('TargetFields', () => {
   it('does not allow creating while a create is in flight', async () => {
     setup({ creating: true })
     fireEvent.click(trigger('Schema') as HTMLElement)
-    fireEvent.click([...document.querySelectorAll<HTMLElement>('[role=option]')].find((o) => o.textContent === 'Create a schema…') as HTMLElement)
+    fireEvent.click(
+      [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
+        (o) => o.textContent === 'Create a schema…',
+      ) as HTMLElement,
+    )
     fireEvent.change(await screen.findByLabelText('New schema name'), { target: { value: 'x' } })
     expect((screen.getByRole('button', { name: /Creat/ }) as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it("says when the schema is not on the destination and offers to create it", () => {
+  it('says when the schema is not on the destination and offers to create it', () => {
     const props = setup({ missing: true, namespace: 'archive' })
     expect(screen.getByText(/Schema 'archive' doesn't exist on the destination/)).toBeInTheDocument()
 
@@ -182,7 +194,11 @@ describe('TargetFields', () => {
   it('will not create a new schema whose name is too long', async () => {
     setup({ maxBytes: 63 })
     fireEvent.click(trigger('Schema') as HTMLElement)
-    fireEvent.click([...document.querySelectorAll<HTMLElement>('[role=option]')].find((o) => o.textContent === 'Create a schema…') as HTMLElement)
+    fireEvent.click(
+      [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
+        (o) => o.textContent === 'Create a schema…',
+      ) as HTMLElement,
+    )
     fireEvent.change(await screen.findByLabelText('New schema name'), { target: { value: 'x'.repeat(64) } })
 
     expect((screen.getByRole('button', { name: 'Create schema' }) as HTMLButtonElement).disabled).toBe(true)

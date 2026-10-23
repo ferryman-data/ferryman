@@ -51,8 +51,8 @@ describe('ScheduleStep summary', () => {
 
   // UX-28: the summary read "FIXED_INTERVAL · 900s" right under a picker that says 15m.
   const scheduleCell = () =>
-    [...document.querySelectorAll('.summary dt')].find((d) => d.textContent === 'Schedule')?.nextElementSibling
-      ?.textContent
+    [...document.querySelectorAll('.summary dt')].find((d) => d.textContent === 'Schedule')
+      ?.nextElementSibling?.textContent
 
   it('reads a fixed schedule as its cadence', () => {
     setup()

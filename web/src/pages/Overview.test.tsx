@@ -56,7 +56,11 @@ describe('Overview metrics', () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     render(<Overview />, { wrapper: MemoryRouter })
     // A terminal config error is a failure for triage purposes even though it never retries.
-    await waitFor(() => expect(screen.getByText('Failed', { selector: '.k' }).closest('.cell')?.querySelector('.n')).toHaveTextContent('2'))
+    await waitFor(() =>
+      expect(
+        screen.getByText('Failed', { selector: '.k' }).closest('.cell')?.querySelector('.n'),
+      ).toHaveTextContent('2'),
+    )
     expect(screen.getByText('Totals over the last 3 runs.')).toBeInTheDocument()
   })
 
@@ -74,7 +78,10 @@ describe('Overview metrics', () => {
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     render(<Overview />, { wrapper: MemoryRouter })
-    expect(await screen.findByRole('link', { name: 'Add a connection' })).toHaveAttribute('href', '/connections/new')
+    expect(await screen.findByRole('link', { name: 'Add a connection' })).toHaveAttribute(
+      'href',
+      '/connections/new',
+    )
     expect(document.querySelector('.metric-strip')).toBeNull()
   })
 
@@ -83,7 +90,10 @@ describe('Overview metrics', () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     vi.spyOn(api, 'listConnections').mockResolvedValue([{ id: 'c1' } as Connection])
     render(<Overview />, { wrapper: MemoryRouter })
-    expect(await screen.findByRole('link', { name: 'New pipeline' })).toHaveAttribute('href', '/pipelines/new')
+    expect(await screen.findByRole('link', { name: 'New pipeline' })).toHaveAttribute(
+      'href',
+      '/pipelines/new',
+    )
   })
 
   it('surfaces a load failure instead of showing an empty dashboard', async () => {
@@ -102,7 +112,10 @@ describe('Overview metrics', () => {
 })
 
 describe('Overview follows a run in flight', () => {
-  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const tick = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
   })

@@ -21,9 +21,7 @@ const optionText = () => [...document.querySelectorAll('[role=option]')].map((o)
 
 // The trigger shows the selected label too, so match inside the listbox only.
 function clickOption(text: string) {
-  const opt = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
-    (o) => o.textContent === text,
-  )
+  const opt = [...document.querySelectorAll<HTMLElement>('[role=option]')].find((o) => o.textContent === text)
   fireEvent.click(opt as HTMLElement)
 }
 

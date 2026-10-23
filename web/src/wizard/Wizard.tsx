@@ -172,7 +172,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (!targetTable.trim()) return 'Give the destination table a name.'
     if (maxName !== null && byteLength(targetTable) > maxName)
       return `The table name is ${byteLength(targetTable)} bytes; the destination allows ${maxName}. Name the destination table.`
-    if (takenBy) return `${takenBy} already writes ${targetNamespace ? `${targetNamespace}.` : ''}${targetTable}.`
+    if (takenBy)
+      return `${takenBy} already writes ${targetNamespace ? `${targetNamespace}.` : ''}${targetTable}.`
     return null
   }
   const targetConfig = (): Record<string, string> | undefined =>
@@ -182,7 +183,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
 
   // The route: connection, then the namespace and table inside it (components/RouteLabel).
   const qualified = (ns: string, name: string) => (ns ? `${ns}.${name}` : name)
-  const fromEnd = { connection: sourceConn?.name ?? '…', place: qualified(configuredNamespace || namespace, stream) }
+  const fromEnd = {
+    connection: sourceConn?.name ?? '…',
+    place: qualified(configuredNamespace || namespace, stream),
+  }
   const toEnd = {
     connection: destConn?.name ?? '…',
     place: hasTarget ? qualified(targetNamespace, targetTable) : null,
@@ -243,11 +247,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
 
   const readReason = (rs: string) => (supportedRead.includes(rs) ? null : `source doesn't support ${rs}`)
   const writeReason = (m: string) => {
-    if (destConnector && !destConnector.supported_write_modes?.includes(m)) return `destination doesn't support ${m}`
+    if (destConnector && !destConnector.supported_write_modes?.includes(m))
+      return `destination doesn't support ${m}`
     return options ? writeModeInvalidReason(m, readStrategy, options.constraints) : null
   }
   const deleteReason = (d: string) => {
-    if (destConnector && !destConnector.supported_delete_strategies?.includes(d)) return `destination doesn't support ${d}`
+    if (destConnector && !destConnector.supported_delete_strategies?.includes(d))
+      return `destination doesn't support ${d}`
     return options ? deleteStrategyInvalidReason(d, readStrategy, writeMode, options.constraints) : null
   }
 
@@ -485,7 +491,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         setConnectorsLoaded(true)
       })
       .catch((e) => setError(loadFailed('connectors', e)))
-    api.catalogOptions().then(setOptions).catch((e) => setError(loadFailed('pipeline options', e)))
+    api
+      .catalogOptions()
+      .then(setOptions)
+      .catch((e) => setError(loadFailed('pipeline options', e)))
     // Mount only: the restore reads the draft as it was loaded, not later edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -544,7 +553,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       const del = deleteReason(deleteStrategy)
       if (del) return `Pick another delete handling: ${del}.`
       if (primaryKey.length === 0) return 'Pick at least one primary-key column.'
-      if (!primaryKey.every((c) => Object.hasOwn(columns, c))) return 'Pick primary-key columns from this table.'
+      if (!primaryKey.every((c) => Object.hasOwn(columns, c)))
+        return 'Pick primary-key columns from this table.'
       return null
     }
     return name.trim() ? null : 'Give the pipeline a name.'
@@ -586,8 +596,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           {STEPS[step]}
         </h2>
         <span className="crumb">
-          {stream && `${routeEndText(fromEnd)} → ${routeEndText(toEnd)} · `}step {step + 1}/
-          {STEPS.length}
+          {stream && `${routeEndText(fromEnd)} → ${routeEndText(toEnd)} · `}step {step + 1}/{STEPS.length}
         </span>
       </div>
       {error && <p className="error">{error}</p>}
@@ -700,7 +709,12 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           </button>
         )}
         {step < STEPS.length - 1 ? (
-          <button type="button" disabled={Boolean(why)} aria-describedby={why ? 'wizard-why' : undefined} onClick={next}>
+          <button
+            type="button"
+            disabled={Boolean(why)}
+            aria-describedby={why ? 'wizard-why' : undefined}
+            onClick={next}
+          >
             Next
           </button>
         ) : (

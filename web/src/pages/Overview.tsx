@@ -38,21 +38,28 @@ export default function Overview() {
 
   useEffect(() => {
     loadRuns()
-    api.listPipelines().then(setPipelines).catch((e) => setErrorFor('pipelines', loadFailed('pipelines', e)))
-    api.listConnections().then(setConnections).catch((e) => setErrorFor('connections', loadFailed('connections', e)))
+    api
+      .listPipelines()
+      .then(setPipelines)
+      .catch((e) => setErrorFor('pipelines', loadFailed('pipelines', e)))
+    api
+      .listConnections()
+      .then(setConnections)
+      .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
   }, [loadRuns, setErrorFor])
 
   // Follow a queued or running run without a reload; stops once none is in flight.
-  usePolling(loadRuns, (fetchedRuns ?? []).some((r) => isActive(r.status)))
-
-  const names = useMemo(
-    () => Object.fromEntries(pipelines.map((p) => [p.id, p.name])),
-    [pipelines],
+  usePolling(
+    loadRuns,
+    (fetchedRuns ?? []).some((r) => isActive(r.status)),
   )
+
+  const names = useMemo(() => Object.fromEntries(pipelines.map((p) => [p.id, p.name])), [pipelines])
   const succeeded = runs.filter((r) => r.status === 'SUCCEEDED').length
   const failed = runs.filter((r) => r.status === 'FAILED' || r.status === 'CONFIG_ERROR').length
-  const active = runs.filter((r) => ['QUEUED', 'CLAIMED', 'RUNNING', 'STAGED', 'MERGING'].includes(r.status))
-    .length
+  const active = runs.filter((r) =>
+    ['QUEUED', 'CLAIMED', 'RUNNING', 'STAGED', 'MERGING'].includes(r.status),
+  ).length
   const extracted = runs.reduce((s, r) => s + (r.records_extracted || 0), 0)
   const written = runs.reduce((s, r) => s + (r.records_written || 0), 0)
 
@@ -101,36 +108,40 @@ export default function Overview() {
         </div>
       ) : (
         <>
-      <div className="metric-strip">
-        <div className="cell">
-          <div className="k">Records extracted</div>
-          <div className="n">{fmt(extracted)}</div>
-          <div className="sub">pulled from sources</div>
-        </div>
-        <div className="cell">
-          <div className="k">Records written</div>
-          <div className="n">{fmt(written)}</div>
-          <div className="sub">merged into destinations</div>
-        </div>
-        <div className="cell">
-          <div className="k">Pipelines</div>
-          <div className="n">{pipelines.length}</div>
-          <div className="sub">configured</div>
-        </div>
-        <div className="cell">
-          <div className="k">Succeeded</div>
-          <div className="n ok">{succeeded}</div>
-          <div className="sub">recent</div>
-        </div>
-        <div className="cell">
-          <div className="k">Failed</div>
-          <div className={failed ? 'n fail' : 'n'}>{failed}</div>
-          <div className="sub">recent</div>
-        </div>
-      </div>
+          <div className="metric-strip">
+            <div className="cell">
+              <div className="k">Records extracted</div>
+              <div className="n">{fmt(extracted)}</div>
+              <div className="sub">pulled from sources</div>
+            </div>
+            <div className="cell">
+              <div className="k">Records written</div>
+              <div className="n">{fmt(written)}</div>
+              <div className="sub">merged into destinations</div>
+            </div>
+            <div className="cell">
+              <div className="k">Pipelines</div>
+              <div className="n">{pipelines.length}</div>
+              <div className="sub">configured</div>
+            </div>
+            <div className="cell">
+              <div className="k">Succeeded</div>
+              <div className="n ok">{succeeded}</div>
+              <div className="sub">recent</div>
+            </div>
+            <div className="cell">
+              <div className="k">Failed</div>
+              <div className={failed ? 'n fail' : 'n'}>{failed}</div>
+              <div className="sub">recent</div>
+            </div>
+          </div>
 
-      <div className="label">Recent runs{active > 0 ? ` · ${active} in flight` : ''}</div>
-      <RunsTable runs={fetchedRuns && fetchedRuns.slice(0, 15)} error={errors.runs ?? null} pipelineName={(id) => names[id] ?? id.slice(0, 8)} />
+          <div className="label">Recent runs{active > 0 ? ` · ${active} in flight` : ''}</div>
+          <RunsTable
+            runs={fetchedRuns && fetchedRuns.slice(0, 15)}
+            error={errors.runs ?? null}
+            pipelineName={(id) => names[id] ?? id.slice(0, 8)}
+          />
         </>
       )}
     </div>

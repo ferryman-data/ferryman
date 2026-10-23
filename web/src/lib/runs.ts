@@ -53,7 +53,12 @@ export function errorHeadline(message: string): string {
 
 export function shortWhen(iso: string | null): string {
   if (!iso) return '—'
-  return new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  return new Date(iso).toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
 }
 
 export function relativeTime(iso: string | null, now: Date = new Date()): string {
@@ -70,7 +75,8 @@ function clock(iso: string): string {
 }
 
 export function retryLine(run: Run): string | null {
-  if (run.status === 'CONFIG_ERROR') return "Terminal — fix the pipeline configuration; this run won't be retried."
+  if (run.status === 'CONFIG_ERROR')
+    return "Terminal — fix the pipeline configuration; this run won't be retried."
   if (run.status !== 'FAILED') return null
   const count = `Attempt ${run.attempt} of ${run.max_attempts}`
   switch (run.retry) {

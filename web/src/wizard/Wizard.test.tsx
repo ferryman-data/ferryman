@@ -110,9 +110,7 @@ beforeEach(() => {
 async function choose(labelText: string, optionText: string) {
   let trigger: HTMLElement | undefined
   await waitFor(() => {
-    const label = [...document.querySelectorAll('label')].find((l) =>
-      l.textContent?.startsWith(labelText),
-    )
+    const label = [...document.querySelectorAll('label')].find((l) => l.textContent?.startsWith(labelText))
     trigger = label?.querySelector('button[role=combobox]') as HTMLElement | undefined
     expect(trigger).toBeTruthy()
   })
@@ -313,7 +311,7 @@ describe('Wizard going Back to change the route', () => {
     await waitFor(() => expect(offered('read')).toEqual(['FULL_LOAD', 'INCREMENTAL']))
   }
 
-  it('does not offer the previous table\'s columns while the new table\'s schema is unavailable', async () => {
+  it("does not offer the previous table's columns while the new table's schema is unavailable", async () => {
     // Picking another table cleared the primary key and cursor but kept the old columns, so
     // when the new schema failed (or hadn't arrived) a key from the old table could be picked
     // and passed the "exists in this table" check; the server then ended every run CONFIG_ERROR.
@@ -489,15 +487,16 @@ describe('Wizard survives leaving the page', () => {
     )
     renderWizard('/pipelines/new?step=2')
     await screen.findByText('Route')
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '{}')).toMatchObject({
-      sourceConnId: '',
-      stream: '',
-      primaryKey: [],
-      destConnId: 'd1',
-    }))
+    await waitFor(() =>
+      expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '{}')).toMatchObject({
+        sourceConnId: '',
+        stream: '',
+        primaryKey: [],
+        destConnId: 'd1',
+      }),
+    )
   })
 })
-
 
 describe('Wizard when the connector catalog arrives after everything else', () => {
   // The auto-correct effects read the source and destination connectors, which only exist
@@ -520,8 +519,12 @@ describe('Wizard when the connector catalog arrives after everything else', () =
     sessionStorage.setItem(
       DRAFT_KEY,
       JSON.stringify({
-        sourceConnId: 's1', stream: 'orders', destConnId: 'd1', readStrategy: 'FULL_LOAD',
-        writeMode: 'REPLACE', primaryKey: ['id'],
+        sourceConnId: 's1',
+        stream: 'orders',
+        destConnId: 'd1',
+        readStrategy: 'FULL_LOAD',
+        writeMode: 'REPLACE',
+        primaryKey: ['id'],
       }),
     )
     renderWizard('/pipelines/new?step=2')
@@ -535,8 +538,12 @@ describe('Wizard when the connector catalog arrives after everything else', () =
     sessionStorage.setItem(
       DRAFT_KEY,
       JSON.stringify({
-        sourceConnId: 's2', stream: 'orders', destConnId: 'd1', readStrategy: 'CDC',
-        writeMode: 'MERGE', primaryKey: ['id'],
+        sourceConnId: 's2',
+        stream: 'orders',
+        destConnId: 'd1',
+        readStrategy: 'CDC',
+        writeMode: 'MERGE',
+        primaryKey: ['id'],
       }),
     )
     renderWizard('/pipelines/new?step=2')
@@ -546,11 +553,15 @@ describe('Wizard when the connector catalog arrives after everything else', () =
   })
 })
 
-
 describe('Wizard URL and pre-flight edge cases', () => {
   const fullDraft = {
-    sourceConnId: 's1', stream: 'orders', destConnId: 'd1', readStrategy: 'FULL_LOAD',
-    writeMode: 'MERGE', deleteStrategy: 'IGNORE', primaryKey: ['id'],
+    sourceConnId: 's1',
+    stream: 'orders',
+    destConnId: 'd1',
+    readStrategy: 'FULL_LOAD',
+    writeMode: 'MERGE',
+    deleteStrategy: 'IGNORE',
+    primaryKey: ['id'],
   }
 
   it('treats a non-integer ?step= as the first step, not a step that does not exist', async () => {
@@ -587,7 +598,6 @@ describe('Wizard URL and pre-flight edge cases', () => {
   })
 })
 
-
 describe('Wizard column checks', () => {
   it('does not take an inherited property name for a column of the table', async () => {
     // `'constructor' in columns` is true for any object, so a key named like an inherited
@@ -595,8 +605,13 @@ describe('Wizard column checks', () => {
     sessionStorage.setItem(
       DRAFT_KEY,
       JSON.stringify({
-        sourceConnId: 's1', stream: 'orders', destConnId: 'd1', readStrategy: 'FULL_LOAD',
-        writeMode: 'MERGE', deleteStrategy: 'IGNORE', primaryKey: ['constructor'],
+        sourceConnId: 's1',
+        stream: 'orders',
+        destConnId: 'd1',
+        readStrategy: 'FULL_LOAD',
+        writeMode: 'MERGE',
+        deleteStrategy: 'IGNORE',
+        primaryKey: ['constructor'],
       }),
     )
     renderWizard('/pipelines/new?step=2')
@@ -621,9 +636,7 @@ describe('Wizard source namespace', () => {
   })
 
   const trigger = (labelText: string) => {
-    const label = [...document.querySelectorAll('label')].find((l) =>
-      l.textContent?.startsWith(labelText),
-    )
+    const label = [...document.querySelectorAll('label')].find((l) => l.textContent?.startsWith(labelText))
     return (label?.querySelector('button[role=combobox]') as HTMLButtonElement | null) ?? null
   }
 
@@ -840,8 +853,18 @@ describe('Wizard destination target', () => {
   const sourceNs = { key: 'schema', label: 'Schema', default: 'public' }
   const targetSchema = {
     properties: {
-      namespace: { type: 'string', title: 'Schema', examples: ['sales'], 'x-default-from': 'source.namespace' as const },
-      table: { type: 'string', title: 'Table', examples: ['orders'], 'x-default-from': 'source.stream' as const },
+      namespace: {
+        type: 'string',
+        title: 'Schema',
+        examples: ['sales'],
+        'x-default-from': 'source.namespace' as const,
+      },
+      table: {
+        type: 'string',
+        title: 'Table',
+        examples: ['orders'],
+        'x-default-from': 'source.stream' as const,
+      },
     },
   }
   const catalog = (over: { destNs?: boolean; withTarget?: boolean } = {}): ConnectorCatalogEntry[] =>
@@ -902,7 +925,9 @@ describe('Wizard destination target', () => {
 
   it("falls back to the destination's own default when the source has no namespace", async () => {
     vi.spyOn(api, 'catalogConnectors').mockResolvedValue(
-      catalog().map((c) => (c.role === 'source' && c.name === 'postgres' ? { ...c, namespace: undefined } : c)),
+      catalog().map((c) =>
+        c.role === 'source' && c.name === 'postgres' ? { ...c, namespace: undefined } : c,
+      ),
     )
     renderWizard()
     await screen.findByText('Route')
@@ -1056,8 +1081,12 @@ describe('Wizard destination target', () => {
     sessionStorage.setItem(
       DRAFT_KEY,
       JSON.stringify({
-        sourceConnId: 's1', namespace: 'sales', stream: 'orders', destConnId: 'd1',
-        name: 'old suggestion', nameTouched: false,
+        sourceConnId: 's1',
+        namespace: 'sales',
+        stream: 'orders',
+        destConnId: 'd1',
+        name: 'old suggestion',
+        nameTouched: false,
       }),
     )
     destNamespaces = ['public', 'sales']
@@ -1176,7 +1205,8 @@ describe('Wizard destination target', () => {
 
     await waitFor(() => expect(create).toHaveBeenCalled())
     expect(vi.mocked(api.validatePipeline).mock.calls[0][0].target_config).toEqual({
-      namespace: 'sales', table: 'orders',
+      namespace: 'sales',
+      table: 'orders',
     })
     expect(create.mock.calls[0][0].target_config).toEqual({ namespace: 'sales', table: 'orders' })
   })
@@ -1218,8 +1248,12 @@ describe('Wizard destination target', () => {
     sessionStorage.setItem(
       DRAFT_KEY,
       JSON.stringify({
-        sourceConnId: 's1', namespace: 'sales', stream: 'orders', destConnId: 'd1',
-        destNamespace: 'archive', destTable: 'orders_copy',
+        sourceConnId: 's1',
+        namespace: 'sales',
+        stream: 'orders',
+        destConnId: 'd1',
+        destNamespace: 'archive',
+        destTable: 'orders_copy',
       }),
     )
     destNamespaces = ['public', 'archive']
@@ -1333,7 +1367,10 @@ describe('Wizard source primary key', () => {
     sessionStorage.setItem(
       DRAFT_KEY,
       JSON.stringify({
-        sourceConnId: 's1', stream: 'orders', destConnId: 'd1', primaryKey: ['name'],
+        sourceConnId: 's1',
+        stream: 'orders',
+        destConnId: 'd1',
+        primaryKey: ['name'],
       }),
     )
     renderWizard('/pipelines/new?step=2')

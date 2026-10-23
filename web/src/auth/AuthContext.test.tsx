@@ -144,7 +144,10 @@ describe('AuthProvider session loss', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
-        ok: false, status: 401, statusText: 'Unauthorized', json: async () => ({ detail: 'Not authenticated' }),
+        ok: false,
+        status: 401,
+        statusText: 'Unauthorized',
+        json: async () => ({ detail: 'Not authenticated' }),
       } as Response),
     )
     await act(async () => {

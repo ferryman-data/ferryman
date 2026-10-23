@@ -42,7 +42,11 @@ export function groupPermissions(catalog: PermissionInfo[]): PermissionGroup[] {
 }
 
 // Ticking a permission ticks what it needs; the server refuses a role without them.
-export function withImplied(selected: Set<string>, permission: string, catalog: PermissionInfo[]): Set<string> {
+export function withImplied(
+  selected: Set<string>,
+  permission: string,
+  catalog: PermissionInfo[],
+): Set<string> {
   const next = new Set(selected)
   const add = (p: string) => {
     if (next.has(p)) return
@@ -54,7 +58,11 @@ export function withImplied(selected: Set<string>, permission: string, catalog: 
 }
 
 // Unticking one unticks everything that needs it.
-export function withoutDependents(selected: Set<string>, permission: string, catalog: PermissionInfo[]): Set<string> {
+export function withoutDependents(
+  selected: Set<string>,
+  permission: string,
+  catalog: PermissionInfo[],
+): Set<string> {
   const next = new Set(selected)
   const remove = (p: string) => {
     if (!next.delete(p)) return

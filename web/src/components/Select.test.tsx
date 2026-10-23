@@ -10,15 +10,7 @@ const options: SelectOption[] = [
 
 function setup(over: Partial<React.ComponentProps<typeof Select>> = {}) {
   const onChange = vi.fn()
-  render(
-    <Select
-      value="a"
-      options={options}
-      onChange={onChange}
-      ariaLabel="Letter"
-      {...over}
-    />,
-  )
+  render(<Select value="a" options={options} onChange={onChange} ariaLabel="Letter" {...over} />)
   const trigger = screen.getByRole('combobox', { name: 'Letter' })
   return { onChange, trigger }
 }
@@ -231,7 +223,12 @@ describe('Select disabled options', () => {
   it('keeps the label and the note apart, so a long label can shrink without hiding the note', () => {
     const { trigger } = setup({
       options: [
-        { value: 'a', label: 'a_very_long_table_name'.repeat(5), disabled: true, note: 'Pipeline already configured: p1' },
+        {
+          value: 'a',
+          label: 'a_very_long_table_name'.repeat(5),
+          disabled: true,
+          note: 'Pipeline already configured: p1',
+        },
         { value: 'b', label: 'Bravo' },
       ],
       value: 'b',

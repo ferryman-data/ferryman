@@ -143,9 +143,7 @@ export default function Select({
     typed.current.buffer = now - typed.current.at > TYPEAHEAD_MS ? key : typed.current.buffer + key
     typed.current.at = now
     const prefix = typed.current.buffer.toLowerCase()
-    const found = options.findIndex(
-      (o) => !o.disabled && o.label.toLowerCase().startsWith(prefix),
-    )
+    const found = options.findIndex((o) => !o.disabled && o.label.toLowerCase().startsWith(prefix))
     if (found >= 0) setActive(found)
   }
 

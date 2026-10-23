@@ -7,7 +7,13 @@ describe('Breadcrumb', () => {
   it('links every crumb that has a target and marks the last as the current page', () => {
     render(
       <MemoryRouter>
-        <Breadcrumb trail={[{ label: 'Pipelines', to: '/pipelines' }, { label: 'orders', to: '/pipelines/p1' }, { label: 'Edit' }]} />
+        <Breadcrumb
+          trail={[
+            { label: 'Pipelines', to: '/pipelines' },
+            { label: 'orders', to: '/pipelines/p1' },
+            { label: 'Edit' },
+          ]}
+        />
       </MemoryRouter>,
     )
     const heading = screen.getByRole('heading', { level: 1 })

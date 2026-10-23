@@ -54,8 +54,19 @@ describe('Audit log', () => {
   it('leaves an empty Details cell out of the phone card, with no label over nothing', async () => {
     vi.spyOn(api, 'listAudit').mockResolvedValue({
       items: [
-        event({ id: 'e1', action: 'auth.login', target_type: 'user', target_name: 'admin@x.dev', detail: null }),
-        event({ id: 'e2', action: 'connection.update', target_name: 'warehouse', detail: { fields: ['config'] } }),
+        event({
+          id: 'e1',
+          action: 'auth.login',
+          target_type: 'user',
+          target_name: 'admin@x.dev',
+          detail: null,
+        }),
+        event({
+          id: 'e2',
+          action: 'connection.update',
+          target_name: 'warehouse',
+          detail: { fields: ['config'] },
+        }),
       ],
       total: 2,
     })
@@ -71,7 +82,9 @@ describe('Audit log', () => {
 
   it('shows what an update changed, never a value', async () => {
     vi.spyOn(api, 'listAudit').mockResolvedValue({
-      items: [event({ action: 'connection.update', target_name: 'warehouse', detail: { fields: ['config'] } })],
+      items: [
+        event({ action: 'connection.update', target_name: 'warehouse', detail: { fields: ['config'] } }),
+      ],
       total: 1,
     })
     renderPage()

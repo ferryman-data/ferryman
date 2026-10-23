@@ -23,7 +23,10 @@ function ConnectionEditPage({ id }: { id: string | undefined }) {
       .then(setCatalog)
       .catch((e) => setError(loadFailed('the connector catalog', e)))
     if (id) {
-      api.getConnection(id).then(setExisting).catch((e) => setError(loadFailed('this connection', e)))
+      api
+        .getConnection(id)
+        .then(setExisting)
+        .catch((e) => setError(loadFailed('this connection', e)))
     }
   }, [id])
 

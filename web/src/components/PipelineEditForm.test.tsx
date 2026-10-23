@@ -75,9 +75,7 @@ describe('PipelineEditForm', () => {
     stubCatalog()
     renderForm(pipeline({ read_config: { cursor_column: 'updated_at', namespace: 'sales' } }))
 
-    await waitFor(() =>
-      expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', 'sales'),
-    )
+    await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', 'sales'))
   })
 
   it('asks for no namespace when the pipeline has none', async () => {
@@ -173,8 +171,11 @@ describe('PipelineEditForm', () => {
       release([
         { name: 'postgres', role: 'source', config_schema: {}, supported_strategies: ['FULL_LOAD'] },
         {
-          name: 'postgres', role: 'destination', config_schema: {},
-          supported_write_modes: ['MERGE'], supported_delete_strategies: ['IGNORE'],
+          name: 'postgres',
+          role: 'destination',
+          config_schema: {},
+          supported_write_modes: ['MERGE'],
+          supported_delete_strategies: ['IGNORE'],
         },
       ] as never),
     )
@@ -188,9 +189,7 @@ describe('PipelineEditForm', () => {
     stubCatalog()
     const { container } = renderForm(pipeline())
     // The PK picker is the shared ColumnTable, same as the create wizard.
-    await waitFor(() =>
-      expect(container.querySelectorAll('table input[type=checkbox]').length).toBe(2),
-    )
+    await waitFor(() => expect(container.querySelectorAll('table input[type=checkbox]').length).toBe(2))
     expect(screen.queryByText(/unique index on the new key/i)).toBeNull()
 
     const rows = [...container.querySelectorAll('table tbody tr')] as HTMLElement[]
@@ -215,10 +214,13 @@ describe('PipelineEditForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
-    expect(update).toHaveBeenCalledWith('p1', expect.objectContaining({
-      schedule_type: 'SLA_DRIVEN',
-      schedule_config: { sla_seconds: 14400, min_interval_seconds: 300 },
-    }))
+    expect(update).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining({
+        schedule_type: 'SLA_DRIVEN',
+        schedule_config: { sla_seconds: 14400, min_interval_seconds: 300 },
+      }),
+    )
   })
 
   it('submits the edited configuration', async () => {
@@ -233,12 +235,15 @@ describe('PipelineEditForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
-    expect(update).toHaveBeenCalledWith('p1', expect.objectContaining({
-      name: 'Renamed',
-      schedule_config: { interval_seconds: 3600 },
-      read_config: { cursor_column: 'updated_at' },
-      primary_key_columns: ['id'],
-    }))
+    expect(update).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining({
+        name: 'Renamed',
+        schedule_config: { interval_seconds: 3600 },
+        read_config: { cursor_column: 'updated_at' },
+        primary_key_columns: ['id'],
+      }),
+    )
   })
 
   describe('source primary key', () => {
@@ -270,7 +275,7 @@ describe('PipelineEditForm', () => {
       expect(boxes(container).every((b) => b.disabled)).toBe(true)
     })
 
-    it("a rename on a locked pipeline saves the same key", async () => {
+    it('a rename on a locked pipeline saves the same key', async () => {
       stubCatalog()
       schemaWith(['id'])
       const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())

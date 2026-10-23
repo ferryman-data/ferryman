@@ -40,7 +40,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       // Errors persist until dismissed — a message the user looked away from
       // shouldn't disappear.
       if (kind === 'success') {
-        timers.current.set(id, setTimeout(() => dismiss(id), AUTO_DISMISS_MS))
+        timers.current.set(
+          id,
+          setTimeout(() => dismiss(id), AUTO_DISMISS_MS),
+        )
       }
     },
     [dismiss],

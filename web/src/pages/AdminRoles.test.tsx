@@ -31,8 +31,21 @@ const role = (over: Partial<Role> = {}): Role => ({
   user_count: 0,
   ...over,
 })
-const admin = role({ id: 'ADMIN', name: 'Admin', description: 'Everything', builtin: true, permissions: ALL, user_count: 1 })
-const member = role({ id: 'MEMBER', name: 'Member', builtin: true, permissions: ['pipelines:view', 'runs:view'], user_count: 2 })
+const admin = role({
+  id: 'ADMIN',
+  name: 'Admin',
+  description: 'Everything',
+  builtin: true,
+  permissions: ALL,
+  user_count: 1,
+})
+const member = role({
+  id: 'MEMBER',
+  name: 'Member',
+  builtin: true,
+  permissions: ['pipelines:view', 'runs:view'],
+  user_count: 2,
+})
 
 const stub = (roles: Role[] = [admin, member, role()]) => {
   vi.spyOn(api, 'listRoles').mockResolvedValue(roles)
@@ -230,7 +243,10 @@ describe('Roles page', () => {
   })
 
   it('hides Delete from someone without roles:delete', async () => {
-    signInAs(ALL.filter((p) => p !== 'roles:delete'), { role: 'custom' })
+    signInAs(
+      ALL.filter((p) => p !== 'roles:delete'),
+      { role: 'custom' },
+    )
     stub()
     renderPage()
     await open('Operators')

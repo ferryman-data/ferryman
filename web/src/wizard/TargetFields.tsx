@@ -53,9 +53,7 @@ export default function TargetFields(p: Props) {
             placeholder={`Select a ${noun}…`}
             options={[
               ...choices.map((n) => ({ value: n, label: n })),
-              ...(p.creatable && !p.namespaceLocked
-                ? [{ value: CREATE, label: `Create a ${noun}…` }]
-                : []),
+              ...(p.creatable && !p.namespaceLocked ? [{ value: CREATE, label: `Create a ${noun}…` }] : []),
             ]}
             onChange={(v) => {
               if (v === CREATE) setAdding(true)

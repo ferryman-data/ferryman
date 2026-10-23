@@ -101,9 +101,7 @@ describe('Connections page', () => {
   it('shows a spinner and disables the button while testing', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
     let release: (v: { ok: boolean; error: null }) => void = () => {}
-    vi.spyOn(api, 'testConnection').mockImplementation(
-      () => new Promise((r) => (release = r as never)),
-    )
+    vi.spyOn(api, 'testConnection').mockImplementation(() => new Promise((r) => (release = r as never)))
     renderPage()
     await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
 
@@ -175,7 +173,7 @@ describe('Connections page', () => {
     expect(await screen.findByText(/Used by pipelines: orders/)).toBeInTheDocument()
   })
 
-  it('lets the name link navigate by itself instead of also pushing the row\'s own navigation', async () => {
+  it("lets the name link navigate by itself instead of also pushing the row's own navigation", async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
     renderPage()
     await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())

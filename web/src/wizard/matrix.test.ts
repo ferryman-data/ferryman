@@ -42,9 +42,7 @@ describe('write mode matrix', () => {
 
 describe('delete strategy matrix', () => {
   it('HARD_DELETE requires FULL_LOAD or CDC', () => {
-    expect(deleteStrategyInvalidReason('HARD_DELETE', 'INCREMENTAL', 'MERGE', C)).toMatch(
-      /FULL_LOAD or CDC/,
-    )
+    expect(deleteStrategyInvalidReason('HARD_DELETE', 'INCREMENTAL', 'MERGE', C)).toMatch(/FULL_LOAD or CDC/)
     expect(deleteStrategyInvalidReason('HARD_DELETE', 'FULL_LOAD', 'MERGE', C)).toBeNull()
     expect(deleteStrategyInvalidReason('HARD_DELETE', 'CDC', 'MERGE', C)).toBeNull()
   })

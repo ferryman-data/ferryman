@@ -12,14 +12,7 @@ interface Props {
   onPipeline?: (v: string) => void
 }
 
-export default function RunFilters({
-  statuses,
-  status,
-  onStatus,
-  pipelines,
-  pipelineId,
-  onPipeline,
-}: Props) {
+export default function RunFilters({ statuses, status, onStatus, pipelines, pipelineId, onPipeline }: Props) {
   return (
     <div className="table-filters">
       {pipelines && onPipeline && (
