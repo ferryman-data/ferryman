@@ -814,9 +814,12 @@ typography of any older mockup before treating it as a spec.
     value as its `title` (a block inside the cell: browsers ignore `max-width` on a cell). Uncapped, one
     63-character table name widened its column to 545px, squeezed the name to 160px and pushed Last run and
     the actions off-screen at 1280px.
-    The surfaces, borders, honeycomb backdrop and hue-cycling login are the pre-2026-10-12 ones: the
+    The surfaces, borders and hue-cycling login are the pre-2026-10-12 ones: the
     user kept that review's spacing, sizing, fonts and neutral primary buttons but not its other
-    visual changes. Icons are inline SVG at
+    visual changes.
+    Signed in, the page is a solid `--bg`; the honeycomb is a bloom in the sidebar's top-left corner, behind the brand (`.sidebar::before`, over an accent wash in `::after`; the sidebar is `isolation: isolate` so they paint above its background).
+    It used to bloom from the content area's top-right with four patches across the page (2026-10-23); the login page keeps its own lattice.
+    Sidebar links have no fill, which sat oddly on the honeycomb: hover only brightens the text, and the selected link is marked by a 2px accent bar at the sidebar's edge (like the warning bars' 2px), the accent icon and semibold text (`.nav-item.active`). Icons are inline SVG at
     `--icon-sm/md` with stroke 1.5 — never a Unicode glyph the fonts may not carry (ⓘ and ▸ rendered
     in Hiragino and Menlo).
     **Enums are shown in words where a user picks or reads a state** (UX review UX-25): run statuses
