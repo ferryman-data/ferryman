@@ -93,23 +93,30 @@ export default function AuditLog() {
                 </td>
               </tr>
             )}
-            {(events ?? []).map((e) => (
-              <tr key={e.id}>
-                <td className="mono" title={e.created_at}>
-                  {shortWhen(e.created_at)}
-                </td>
-                <td data-label="Who">{e.actor_email}</td>
-                <td data-label="Action">{actionLabel(e.action)}</td>
-                <td className="grow" data-label="Target" title={e.target_id ?? undefined}>
-                  {targetText(e)}
-                </td>
-                <td className="muted card-full" data-label="Details">
-                  <span className="cap" title={e.detail ? JSON.stringify(e.detail) : undefined}>
-                    {detailText(e)}
-                  </span>
-                </td>
-              </tr>
-            ))}
+            {(events ?? []).map((e) => {
+              const detail = detailText(e)
+              return (
+                <tr key={e.id}>
+                  <td className="mono" title={e.created_at}>
+                    {shortWhen(e.created_at)}
+                  </td>
+                  <td data-label="Who">{e.actor_email}</td>
+                  <td data-label="Action">{actionLabel(e.action)}</td>
+                  <td className="grow" data-label="Target" title={e.target_id ?? undefined}>
+                    {targetText(e)}
+                  </td>
+                  {/* A sign-in or a create has no details: its phone card showed the label over nothing. */}
+                  <td
+                    className={detail ? 'muted card-full' : 'muted card-hide'}
+                    data-label={detail ? 'Details' : undefined}
+                  >
+                    <span className="cap" title={e.detail ? JSON.stringify(e.detail) : undefined}>
+                      {detail}
+                    </span>
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>

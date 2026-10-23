@@ -51,6 +51,24 @@ describe('Audit log', () => {
     expectCardLabels(document.querySelector('table.grid')!)
   })
 
+  it('leaves an empty Details cell out of the phone card, with no label over nothing', async () => {
+    vi.spyOn(api, 'listAudit').mockResolvedValue({
+      items: [
+        event({ id: 'e1', action: 'auth.login', target_type: 'user', target_name: 'admin@x.dev', detail: null }),
+        event({ id: 'e2', action: 'connection.update', target_name: 'warehouse', detail: { fields: ['config'] } }),
+      ],
+      total: 2,
+    })
+    renderPage()
+    await screen.findByText('Changed config')
+    const details = [...document.querySelectorAll('tbody tr')].map((tr) => tr.lastElementChild as HTMLElement)
+    expect(details[0]).toHaveClass('card-hide')
+    expect(details[0].dataset.label).toBeUndefined()
+    expect(details[1]).not.toHaveClass('card-hide')
+    expect(details[1].dataset.label).toBe('Details')
+    expectCardLabels(document.querySelector('table.grid')!)
+  })
+
   it('shows what an update changed, never a value', async () => {
     vi.spyOn(api, 'listAudit').mockResolvedValue({
       items: [event({ action: 'connection.update', target_name: 'warehouse', detail: { fields: ['config'] } })],

@@ -734,7 +734,7 @@ typography of any older mockup before treating it as a spec.
     for row actions, and their low-value columns a tier.
     **Up to 640px a list table is a stack of cards, not a sideways pan** (`index.css`, `table.grid:not(.col-table)`): each row is a two-column card, the first cell its full-width title, every other cell labelled from its own `data-label` (which must equal its column header; `test/cards.ts:expectCardLabels` checks it in each list page's test), `card-full` cells (Pipelines' Route, a role's Description, audit Details) and the actions take the full width, and the actions sit on the right under a hairline instead of sticky.
     The column tiers don't apply to cards: a card shows every column, `wide-col` and `opt-col` included (the card rule outranks the tier rules), since it stacks them instead of squeezing them.
-    A cell a card should leave out says so itself with `card-hide` and carries no `data-label`: a run's Duration and Skip, which made every run card six fields tall.
+    A cell a card should leave out says so itself with `card-hide` and carries no `data-label`: a run's Duration and Skip, which made every run card six fields tall, and an audit event's Details when it has none (a sign-in, a create), which showed the label over nothing.
     The primary-key picker (`table.grid.col-table`) stays a table and still pans in its wrapper: its checkbox columns only read as a grid.
     A new list table needs `data-label` on every cell but the first, the actions and any `card-hide` cell.
     Not checked: whether a screen reader still announces a CSS-restyled table as a table on every browser.
