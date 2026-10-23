@@ -181,7 +181,7 @@ function RunRows({
         <td className="when" data-label="Started">
           {r.started_at ? shortWhen(r.started_at) : <span className="muted">queued {shortWhen(r.queued_at)}</span>}
         </td>
-        <td className="opt-col" data-label="Duration">
+        <td className="opt-col card-hide">
           {formatDuration(r)}
         </td>
         {/* A zero is real only once every phase was reached, i.e. the run succeeded; the counts
@@ -193,7 +193,7 @@ function RunRows({
         <td className="num" data-label="Write">
           {r.records_written || (r.status === 'SUCCEEDED' ? 0 : '—')}
         </td>
-        <td className="num opt-col" data-label="Skip">
+        <td className="num opt-col card-hide">
           {r.records_skipped || '—'}
         </td>
       </tr>

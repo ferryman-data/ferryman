@@ -2206,13 +2206,21 @@ td.empty .empty-t {
   flex-direction: column;
   gap: var(--space-5);
 }
-/* Sentence-case keys in a two-column grid (modernization spec: no tracked capitals). */
+/* Sentence-case keys over their values, as tiles across the card: in one column of key/value
+   rows the short values left most of a wide card empty. auto-fit stretches the tiles over the
+   tracks they don't fill; the description is its own list below, since an item spanning
+   1 / -1 would keep every track and leave the right of the card empty again. */
 .detail-card .kv {
   display: grid;
-  grid-template-columns: 112px 1fr;
-  gap: var(--space-3) var(--space-4);
-  align-items: center;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: var(--space-4) var(--space-6);
   margin: 0;
+}
+.detail-card .kv > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
 }
 .detail-card .kv dt {
   font-size: var(--fs-sm);
@@ -2378,7 +2386,8 @@ td.empty .empty-t {
   /* A phone shows each row as a card: the first cell is its title, the rest a two-column grid
      of fields, each under its column's name (data-label, which the markup sets from the
      header). Panned sideways, a row showed a name and its actions and hid the rest; cards show
-     every field, the tiered ones included. The primary-key picker keeps its three columns. */
+     every field, the tiered ones included, except a .card-hide cell. The primary-key picker
+     keeps its three columns. */
   .table-scroll:has(> table.grid:not(.col-table)) {
     overflow: visible;
     border-radius: 0;
@@ -2452,6 +2461,9 @@ td.empty .empty-t {
   }
   table.grid:not(.col-table) > tbody > tr > td[colspan].empty {
     text-align: center;
+  }
+  table.grid:not(.col-table) > tbody > tr > td.card-hide {
+    display: none;
   }
   table.grid:not(.col-table) .cap {
     max-width: 100%;

@@ -201,49 +201,61 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           }}
         />
         <dl className="kv">
-          <dt>Read</dt>
-          <dd>
-            <span className="tag">{pipeline.read_strategy}</span>
-          </dd>
-          <dt>Write</dt>
-          <dd>
-            <span className="tag">{pipeline.write_mode}</span>
-          </dd>
-          <dt>Delete</dt>
-          <dd>
-            <span className="tag">{pipeline.delete_strategy}</span>
-          </dd>
-          <dt>Primary key</dt>
-          <dd>
-            {pipeline.primary_key_columns.map((c) => (
-              <span key={c} className="tag accent">
-                {c}
-              </span>
-            ))}
-          </dd>
+          <div>
+            <dt>Read</dt>
+            <dd>
+              <span className="tag">{pipeline.read_strategy}</span>
+            </dd>
+          </div>
+          <div>
+            <dt>Write</dt>
+            <dd>
+              <span className="tag">{pipeline.write_mode}</span>
+            </dd>
+          </div>
+          <div>
+            <dt>Delete</dt>
+            <dd>
+              <span className="tag">{pipeline.delete_strategy}</span>
+            </dd>
+          </div>
+          <div>
+            <dt>Primary key</dt>
+            <dd>
+              {pipeline.primary_key_columns.map((c) => (
+                <span key={c} className="tag accent">
+                  {c}
+                </span>
+              ))}
+            </dd>
+          </div>
           {cursor && (
-            <>
+            <div>
               <dt>Cursor</dt>
               <dd>
                 <span className="tag">{cursor}</span>
               </dd>
-            </>
+            </div>
           )}
-          <dt>Schedule</dt>
-          <dd>{scheduleText(pipeline.schedule_type, pipeline.schedule_config)}</dd>
+          <div>
+            <dt>Schedule</dt>
+            <dd>{scheduleText(pipeline.schedule_type, pipeline.schedule_config)}</dd>
+          </div>
           {nextRun && (
-            <>
+            <div>
               <dt>Next run</dt>
               <dd title={shortWhen(nextRun.at)}>{nextRunText(nextRun, now)}</dd>
-            </>
-          )}
-          {pipeline.description && (
-            <>
-              <dt>Description</dt>
-              <dd>{pipeline.description}</dd>
-            </>
+            </div>
           )}
         </dl>
+        {pipeline.description && (
+          <dl className="kv">
+            <div>
+              <dt>Description</dt>
+              <dd>{pipeline.description}</dd>
+            </div>
+          </dl>
+        )}
         {(pipeline.last_run || (recent && recent.length > 0)) && (
           <p className="health">
             {pipeline.last_run && (

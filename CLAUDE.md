@@ -692,7 +692,8 @@ typography of any older mockup before treating it as a spec.
     that returns a pipeline includes it.
     **Pipeline detail is a key/value grid** (UX review UX-12): the route label (`components/RouteLabel`, each connection linked) heads the card, the status sits under the title like a list page's subtitle (not among the action buttons), then a `<dl class="kv">` with sentence-case
     keys — Read, Write, Delete, Primary key, Cursor (INCREMENTAL only), Schedule (as a cadence),
-    Next run (when there is one), Description (when set) — and a health line: the pipeline's `last_run` plus "N of the last M runs
+    Next run (when there is one), Description (when set) — laid out as tiles, each pair in its own `div` with the key above the value, in an `auto-fit` grid of at least 112px columns, so the seven settings share one row from 1280px up and two columns on a phone (one column of key/value rows left most of a wide card empty); the description is a second `dl.kv` below, because an item spanning `1 / -1` keeps every auto-fit column and brings the empty space back —
+    and a health line: the pipeline's `last_run` plus "N of the last M runs
     failed" (FAILED + CONFIG_ERROR) from its own `limit: 20` runs request, separate from the paged,
     filterable table.
     **Next run is the scheduler's own answer**: `scheduler/evaluator.py:upcoming_run(pipeline, last_run)` is the single rule for what is queued next (`UpcomingRun(at, attempt, kind)`, `kind` = `scheduled` | `retry`, or `None` for a pipeline that isn't ACTIVE, a MANUAL one with nothing to retry, or one with a run in flight).
@@ -733,8 +734,9 @@ typography of any older mockup before treating it as a spec.
     for row actions, and their low-value columns a tier.
     **Up to 640px a list table is a stack of cards, not a sideways pan** (`index.css`, `table.grid:not(.col-table)`): each row is a two-column card, the first cell its full-width title, every other cell labelled from its own `data-label` (which must equal its column header; `test/cards.ts:expectCardLabels` checks it in each list page's test), `card-full` cells (Pipelines' Route, a role's Description, audit Details) and the actions take the full width, and the actions sit on the right under a hairline instead of sticky.
     The column tiers don't apply to cards: a card shows every column, `wide-col` and `opt-col` included (the card rule outranks the tier rules), since it stacks them instead of squeezing them.
+    A cell a card should leave out says so itself with `card-hide` and carries no `data-label`: a run's Duration and Skip, which made every run card six fields tall.
     The primary-key picker (`table.grid.col-table`) stays a table and still pans in its wrapper: its checkbox columns only read as a grid.
-    A new list table needs `data-label` on every cell but the first and the actions.
+    A new list table needs `data-label` on every cell but the first, the actions and any `card-hide` cell.
     Not checked: whether a screen reader still announces a CSS-restyled table as a table on every browser.
     **Up to 1023px the sidebar is a drawer behind a menu button** (it was 640px, which left a tablet about 540px beside the sidebar; `DRAWER_QUERY` in `Layout.tsx` and the media query in `index.css` must agree) (`components/Layout.tsx`): a slim `.topbar` carries the brand and a three-line `.menu-toggle` (`aria-expanded`, `aria-controls="sidebar"`, label "Open menu"/"Close menu"), and the sidebar slides in from the left over a `.sidebar-backdrop`.
     It closes on a link, the backdrop, Escape (focus returns to the button) and on leaving drawer width (`matchMedia`); opening moves focus to the first link.

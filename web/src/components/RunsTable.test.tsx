@@ -40,6 +40,14 @@ describe('RunsTable', () => {
     expectCardLabels(document.querySelector('table.grid')!)
   })
 
+  it('leaves duration and skipped out of a phone card', () => {
+    render(<RunsTable runs={[run()]} />)
+    const cells = [...document.querySelectorAll('tbody tr:first-child td.card-hide')]
+    const headers = [...document.querySelectorAll('thead th')].map((th) => th.textContent)
+    const all = [...document.querySelectorAll('tbody tr:first-child td')]
+    expect(cells.map((td) => headers[all.indexOf(td)])).toEqual(['Duration', 'Skip'])
+  })
+
   it('shows the pipeline column only when a name resolver is supplied', () => {
     const { rerender } = render(<RunsTable runs={[run()]} />)
     expect(screen.queryByText('Pipeline')).toBeNull()
