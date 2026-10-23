@@ -1954,31 +1954,20 @@ table.grid td.last-run {
   /* Wraps a long enum (sslmode's six values) into even rows instead of breaking words. */
   flex: 1 1 116px;
   white-space: nowrap;
-  height: var(--h-md);
-  padding: 0 var(--space-3);
+  height: var(--h-sm);
   font-size: var(--fs-base);
   font-weight: var(--fw-regular);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
   cursor: pointer;
-  transition:
-    border-color var(--t),
-    background var(--t);
 }
 /* Long enums sit in even thirds, so a leftover option doesn't stretch across its row. */
 .radio-row:has(> :nth-child(4)) > .radio-inline {
   flex: 0 0 calc((100% - 2 * var(--space-2)) / 3);
 }
-.radio-inline:hover {
-  border-color: var(--border-strong);
-}
-.radio-inline:has(input:checked) {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
+/* A plain radio group: the radio's own accent dot marks the choice. Each option used to be a
+   bordered box ringed and tinted in the accent when chosen, which outlined a whole line. */
 .radio-inline input {
+  margin: 0;
   accent-color: var(--accent);
 }
 
