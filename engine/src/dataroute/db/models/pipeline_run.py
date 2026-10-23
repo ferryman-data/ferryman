@@ -58,6 +58,10 @@ class PipelineRun(Base):
     records_skipped: Mapped[int] = mapped_column(
         sa.BigInteger, nullable=False, default=0, server_default="0"
     )
+    # NULL on runs from before migration 0015 and while a run is still in flight.
+    records_inserted: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
+    records_updated: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
+    records_deleted: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
     error_message: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     checkpoint_data: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
 

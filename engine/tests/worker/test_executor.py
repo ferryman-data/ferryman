@@ -275,6 +275,37 @@ def test_shutdown_is_noticed_between_records_not_only_when_a_batch_fills(session
     assert run.status == RunStatus.QUEUED
 
 
+def test_a_succeeded_run_records_what_the_merge_inserted_updated_and_deleted(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = _make_fake_dst(WriteResult(
+        records_written=5, records_skipped=0, bytes_written=0,
+        records_inserted=3, records_updated=2, records_deleted=4,
+    ))
+
+    RunExecutor(session=session, registry=registry, worker_id="w", batch_size=100).execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED
+    assert (run.records_inserted, run.records_updated, run.records_deleted) == (3, 2, 4)
+
+
+def test_a_destination_that_cannot_split_its_writes_leaves_the_counts_unknown(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = _make_fake_dst(
+        WriteResult(records_written=1, records_skipped=0, bytes_written=0)
+    )
+
+    RunExecutor(session=session, registry=registry, worker_id="w", batch_size=100).execute(run.id)
+
+    session.refresh(run)
+    assert run.records_written == 1
+    assert (run.records_inserted, run.records_updated, run.records_deleted) == (None, None, None)
+
+
 def test_executor_succeeds(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
 

@@ -266,6 +266,9 @@ class RunExecutor:
                 "completed_at": datetime.now(timezone.utc),
                 "records_written": result.records_written,
                 "records_skipped": result.records_skipped,
+                "records_inserted": result.records_inserted,
+                "records_updated": result.records_updated,
+                "records_deleted": result.records_deleted,
             }
             if pipeline.read_strategy == ReadStrategy.CDC:
                 cp = source.checkpoint()
