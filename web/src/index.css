@@ -126,7 +126,7 @@
   /* Accent-stroked tile — login only, where the pattern cycles hue. */
   --hex-pattern-accent: url("data:image/svg+xml,%3Csvg width='56' height='100' viewBox='0 0 56 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23b6f53d' stroke-width='1.5'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100'/%3E%3Cpath d='M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34'/%3E%3C/g%3E%3C/svg%3E");
 
-  /* Shared honeycomb tile — used by the app backdrop and the login page. */
+  /* Shared honeycomb tile — used by the sidebar's corner bloom. */
   --hex-pattern: url("data:image/svg+xml,%3Csvg width='56' height='100' viewBox='0 0 56 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='1.5'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100'/%3E%3Cpath d='M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34'/%3E%3C/g%3E%3C/svg%3E");
 
   font-family: var(--font-ui);
@@ -197,9 +197,7 @@ body {
     background var(--t),
     color var(--t);
 }
-/* The page background lives on <html> only (it propagates to the canvas). body must
-   stay transparent: an opaque body background paints above negative z-index
-   descendants and would hide the honeycomb layer on .content. */
+/* The page background lives on <html> only (it propagates to the canvas). */
 html {
   background: var(--bg);
 }
@@ -599,6 +597,48 @@ input::placeholder {
   top: 0;
   height: 100vh;
 }
+/* Honeycomb bloom in the sidebar's top-left corner, behind the brand: the hexes (::before)
+   over a soft accent wash (::after), both under the sidebar's content. The page itself is
+   a solid --bg. `isolation` keeps the negative z-index layers above the sidebar's own
+   background instead of behind it. */
+.sidebar {
+  isolation: isolate;
+}
+.sidebar::before,
+.sidebar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.sidebar::before {
+  z-index: -1;
+  opacity: 0.2;
+  background-image: var(--hex-pattern);
+  background-size: 34px 60px;
+  -webkit-mask-image: radial-gradient(
+    300px 360px at 0% 0%,
+    #000 0%,
+    rgba(0, 0, 0, 0.55) 45%,
+    transparent 78%
+  );
+  mask-image: radial-gradient(300px 360px at 0% 0%, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 78%);
+}
+:root[data-theme='light'] .sidebar::before {
+  opacity: 0.14;
+}
+.sidebar::after {
+  --hex-wash: 10%;
+  z-index: -2;
+  background: radial-gradient(
+    340px 420px at 0% 0%,
+    color-mix(in srgb, var(--accent) var(--hex-wash), transparent),
+    transparent 70%
+  );
+}
+:root[data-theme='light'] .sidebar::after {
+  --hex-wash: 7%;
+}
 .brand {
   display: flex;
   align-items: center;
@@ -707,75 +747,6 @@ input::placeholder {
 /* Unbounded, a 1920px screen put a run's pipeline and its status 1000px apart. */
 .content > * {
   max-width: var(--w-page);
-}
-/* Honeycomb backdrop: a tileable hexagon grid blooming from the top-right and
-   dissolving toward the centre, so it reads as engineered surface rather than
-   wallpaper. Fixed to the viewport (an absolute layer would scroll away on long
-   lists); the sidebar is opaque at every breakpoint, so it can't leak past it. */
-.content::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  opacity: 0.2;
-  background-image: var(--hex-pattern);
-  background-size: 34px 60px;
-  /* The top-right bloom plus four fixed patches at varied size and strength. Mask
-     layers composite additively, so each reveals its own region. Fixed, not random:
-     re-rolling positions per load would make the background feel unstable. */
-  -webkit-mask-image:
-    radial-gradient(
-      min(58vw, 900px) min(52vh, 560px) at 100% 0%,
-      #000 0%,
-      rgba(0, 0, 0, 0.55) 45%,
-      transparent 78%
-    ),
-    radial-gradient(26% 30% at 12% 78%, #000 0%, transparent 70%),
-    radial-gradient(15% 20% at 46% 34%, rgba(0, 0, 0, 0.75) 0%, transparent 72%),
-    radial-gradient(19% 24% at 72% 88%, rgba(0, 0, 0, 0.85) 0%, transparent 70%),
-    radial-gradient(11% 14% at 30% 12%, rgba(0, 0, 0, 0.6) 0%, transparent 74%);
-  mask-image:
-    radial-gradient(
-      min(58vw, 900px) min(52vh, 560px) at 100% 0%,
-      #000 0%,
-      rgba(0, 0, 0, 0.55) 45%,
-      transparent 78%
-    ),
-    radial-gradient(26% 30% at 12% 78%, #000 0%, transparent 70%),
-    radial-gradient(15% 20% at 46% 34%, rgba(0, 0, 0, 0.75) 0%, transparent 72%),
-    radial-gradient(19% 24% at 72% 88%, rgba(0, 0, 0, 0.85) 0%, transparent 70%),
-    radial-gradient(11% 14% at 30% 12%, rgba(0, 0, 0, 0.6) 0%, transparent 74%);
-}
-:root[data-theme='light'] .content::before {
-  opacity: 0.14;
-}
-/* A soft accent wash sitting *behind* the hexes (z-index -2 vs -1), so the geometry
-   stays neutral and only the atmosphere is tinted. Strength is a variable so each
-   theme can dial it without repeating the gradient. */
-.content::after {
-  --hex-wash: 10%;
-  --hex-wash-spot: 6%;
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -2;
-  pointer-events: none;
-  background:
-    radial-gradient(
-      min(70vw, 1000px) min(60vh, 640px) at 100% 0%,
-      color-mix(in srgb, var(--accent) var(--hex-wash), transparent),
-      transparent 70%
-    ),
-    radial-gradient(
-      30% 34% at 12% 78%,
-      color-mix(in srgb, var(--accent) var(--hex-wash-spot), transparent),
-      transparent 70%
-    );
-}
-:root[data-theme='light'] .content::after {
-  --hex-wash: 7%;
-  --hex-wash-spot: 4%;
 }
 .loading {
   display: flex;
