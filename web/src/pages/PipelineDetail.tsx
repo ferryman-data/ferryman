@@ -6,9 +6,10 @@ import {
   type CatalogOptions,
   type Connection,
   type Pipeline,
-  type PipelineStats,
+  type RunStats,
   type Run,
 } from '../api/client'
+import RecordTotals from '../components/RecordTotals'
 import RunsTable from '../components/RunsTable'
 import Breadcrumb from '../components/Breadcrumb'
 import PipelineActions from '../components/PipelineActions'
@@ -54,7 +55,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   // The health line's own window: the last runs, whatever the table below is filtered to.
   const [recent, setRecent] = useState<Run[] | null>(null)
   const [chartRuns, setChartRuns] = useState<Run[] | null>(null)
-  const [stats, setStats] = useState<PipelineStats | null>(null)
+  const [stats, setStats] = useState<RunStats | null>(null)
   const [error, setErrorFor, errors] = useErrorSlots()
   const beginRequest = useLatestRequest()
   const beginPipelineRequest = useLatestRequest()
@@ -291,7 +292,11 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             </div>
           </dl>
         )}
-        {stats && <Totals stats={stats} />}
+        {stats && (
+          <div className="metric-strip totals" aria-label="Totals">
+            <RecordTotals stats={stats} />
+          </div>
+        )}
         {(pipeline.last_run || (recent && recent.length > 0)) && (
           <p className="health">
             {pipeline.last_run && (
@@ -354,43 +359,6 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           setPage(1)
         }}
       />
-    </div>
-  )
-}
-
-const count = (n: number) => n.toLocaleString()
-
-// The homepage's metric strip, over this pipeline's successful runs, added up by the API so it
-// doesn't change with the run table's page.
-function Totals({ stats }: { stats: PipelineStats }) {
-  const runs = `${count(stats.succeeded_runs)} successful ${stats.succeeded_runs === 1 ? 'run' : 'runs'}`
-  const changes = stats.changes_counted_since
-    ? `since ${shortWhen(stats.changes_counted_since)}`
-    : stats.succeeded_runs > 0
-      ? 'not recorded yet'
-      : runs
-  return (
-    <div className="metric-strip totals" aria-label="Totals">
-      <div className="cell">
-        <div className="k">Records read</div>
-        <div className="n">{count(stats.records_read)}</div>
-        <div className="sub">{runs}</div>
-      </div>
-      <div className="cell">
-        <div className="k">Inserted</div>
-        <div className="n">{count(stats.records_inserted)}</div>
-        <div className="sub">{changes}</div>
-      </div>
-      <div className="cell">
-        <div className="k">Updated</div>
-        <div className="n">{count(stats.records_updated)}</div>
-        <div className="sub">{changes}</div>
-      </div>
-      <div className="cell">
-        <div className="k">Deleted</div>
-        <div className="n">{count(stats.records_deleted)}</div>
-        <div className="sub">{changes}</div>
-      </div>
     </div>
   )
 }

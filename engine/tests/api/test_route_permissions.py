@@ -33,6 +33,7 @@ EXPECTED = {
     ("POST", "/pipelines/{pipeline_id}/enable"): {"pipelines:operate"},
     ("DELETE", "/pipelines/{pipeline_id}"): {"pipelines:delete"},
     ("GET", "/runs"): {"runs:view"},
+    ("GET", "/runs/stats"): {"runs:view"},
     ("GET", "/pipelines/{pipeline_id}/runs"): {"runs:view"},
     ("GET", "/pipelines/{pipeline_id}/stats"): {"runs:view"},
     ("POST", "/pipelines/{pipeline_id}/runs"): {"pipelines:operate"},

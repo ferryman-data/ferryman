@@ -203,7 +203,7 @@ class RunOut(BaseModel):
     checkpoint_data: dict | None
 
 
-class PipelineStatsOut(BaseModel):
+class RunStatsOut(BaseModel):
     succeeded_runs: int
     records_read: int
     records_inserted: int

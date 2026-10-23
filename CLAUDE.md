@@ -636,7 +636,7 @@ typography of any older mockup before treating it as a spec.
     Each fetch is latest-wins, so a slow poll can't overwrite a newer reload.
     `components/StageProgress` shows where a run is as five segments (the stages in `lib/runs.ts:STAGES`, which also defines `isActive`) and deliberately no percentage: the total is never known.
     The Extract column of a running row is a live count: the executor sets `records_extracted=0` on the RUNNING transition (a run handed back or reclaimed keeps its partial count while queued) and writes it, fenced, after each staged batch (`batch_size`, default 1000); STAGED writes the total.
-    A FAILED run therefore shows the rows staged before it failed, and Overview's "Records extracted" includes them.
+    A FAILED run therefore shows the rows staged before it failed in its own row; the record totals on Overview and pipeline detail leave it out (successful runs only).
     Measured at 1.5 M rows and the default batch: about 0.3 s (3%) on a 9 s extract, inside the old code's own spread.
     **Known limit:** a screen with nothing in flight doesn't poll, so a run the scheduler starts while it is open appears on the next reload or action.
     **One focus indicator** (UX review UX-04): a global `:focus-visible` 2px solid `--accent` outline at
@@ -702,7 +702,9 @@ typography of any older mockup before treating it as a spec.
     filterable table.
     Between the tiles and the health line, the homepage's metric strip (`.metric-strip.totals`, flattened into the card) gives Records read, Inserted, Updated and Deleted from `GET /pipelines/{id}/stats` (`runs:view`; `api/runs.py:pipeline_stats`): sums over the pipeline's **successful** runs only, since a failed run's extract count is partial and its retry reads the same rows again, added up by the server so they don't move with the table's page.
     `changes_counted_since` is the first successful run with change counts; the strip says "since <date>", or "not recorded yet" when the pipeline has only older runs.
-    (The Overview strip still adds up the last 50 runs of every status in the browser: a different, older rule, left as it is.)
+    Overview's strip starts with the same four cells, tenant-wide, from `GET /runs/stats` (`runs:view`; `api/runs.py:run_stats`): both endpoints are `_stats` over a different scope and answer `RunStatsOut`, and both pages render `components/RecordTotals`, so the rule can't drift between them.
+    Overview reloads them with its runs, so polling moves them as runs finish; its Succeeded and Failed cells still count the recent runs listed below and say "of the last N runs".
+    (Overview used to add up the last 50 runs of every status in the browser, failed runs' partial extracts included.)
     **Run charts** sit between the card and the run history, over the last 30 successful runs (their own `pipelineRuns(id, {status: 'SUCCEEDED', limit: 30})` request): "Rows per run" (lines: read, inserted, updated, deleted) and "Run timing" (stacked columns: queued, extract, merge, from `queued_at`/`started_at`/`staged_at`/`completed_at`).
     Built with **Recharts** (`components/RunCharts.tsx`, the data in `lib/runCharts.ts`), loaded with `React.lazy` so its ~110 KB gzipped reaches only this page (the main bundle stayed at ~104 KB).
     Colours are `--chart-1…7` in both theme blocks, taken from the data-viz reference palette and run through its validator against `--surface` in each theme (adjacent CVD and normal-vision separation, contrast); 1–4 are the row series and 5–7 the timing ones, so no colour means two things on one page.

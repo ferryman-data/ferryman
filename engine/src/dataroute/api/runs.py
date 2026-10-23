@@ -116,13 +116,10 @@ def list_pipeline_runs(
     )
 
 
-def pipeline_stats(session, tenant_id, pipeline_id) -> dict:
-    pipeline = session.get(Pipeline, pipeline_id)
-    if pipeline is None or pipeline.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
+def _stats(session, *scope) -> dict:
     # Successful runs only: a failed run's extract count is partial and its retry reads the same
     # rows again, and the change counts are only ever recorded on success.
-    succeeded = (PipelineRun.pipeline_id == pipeline_id, PipelineRun.status == RunStatus.SUCCEEDED)
+    succeeded = (*scope, PipelineRun.status == RunStatus.SUCCEEDED)
     runs, read, inserted, updated, deleted = session.execute(
         select(
             func.count(),
@@ -146,6 +143,17 @@ def pipeline_stats(session, tenant_id, pipeline_id) -> dict:
         "records_deleted": int(deleted),
         "changes_counted_since": _iso(counted_since),
     }
+
+
+def pipeline_stats(session, tenant_id, pipeline_id) -> dict:
+    pipeline = session.get(Pipeline, pipeline_id)
+    if pipeline is None or pipeline.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Pipeline not found")
+    return _stats(session, PipelineRun.pipeline_id == pipeline_id)
+
+
+def run_stats(session, tenant_id) -> dict:
+    return _stats(session, PipelineRun.tenant_id == tenant_id)
 
 
 def trigger_run(session, tenant_id, pipeline_id) -> dict:
