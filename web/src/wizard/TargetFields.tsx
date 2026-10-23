@@ -72,6 +72,7 @@ export default function TargetFields(p: Props) {
             </label>
             <button
               type="button"
+              className="btn-ghost"
               disabled={p.creating || !newName.trim() || over(newName)}
               onClick={() => p.onCreateNamespace(newName.trim())}
             >
@@ -93,7 +94,12 @@ export default function TargetFields(p: Props) {
           <p className="error small" role="status">
             {p.namespaceLabel} '{p.namespace}' doesn't exist on the destination.{' '}
             {p.creatable && (
-              <button type="button" disabled={p.creating} onClick={() => p.onCreateNamespace(p.namespace)}>
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={p.creating}
+                onClick={() => p.onCreateNamespace(p.namespace)}
+              >
                 {p.creating ? 'Creating…' : 'Create it'}
               </button>
             )}

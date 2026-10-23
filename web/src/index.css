@@ -1256,6 +1256,12 @@ table.grid td.last-run {
 .field-pair > .toggle-field {
   flex: 1;
 }
+/* A button beside an input (the wizard's "Create schema") lines up with the input, not with
+   the label above it: stretched, it was a grey block as tall as label and input together. */
+.field-pair > button {
+  align-self: flex-end;
+  height: var(--h-md);
+}
 /* The approved stacked layout: one column, 460px (spec 2026-07-18). */
 .form-page {
   max-width: var(--w-form);
