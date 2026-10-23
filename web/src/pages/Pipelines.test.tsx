@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
+import { expectCardLabels } from '../test/cards'
 import { MemoryRouter } from 'react-router-dom'
 import Pipelines from './Pipelines'
 import { api, type Pipeline } from '../api/client'
@@ -97,6 +98,13 @@ describe('Pipelines page', () => {
     expect(document.querySelectorAll('td.opt-col')).toHaveLength(2)
     const wide = [...document.querySelectorAll('th.wide-col')].map((t) => t.textContent)
     expect(wide).toEqual(['Read', 'Write'])
+  })
+
+  it('names each cell after its column, for the stacked cards a phone shows', async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    expectCardLabels(document.querySelector('table.grid')!)
   })
 
   it('shows where a pipeline reads and writes in one capped route cell', async () => {

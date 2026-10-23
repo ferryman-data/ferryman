@@ -2374,6 +2374,92 @@ td.empty .empty-t {
   .page-head {
     flex-wrap: wrap;
   }
+
+  /* A phone shows each row as a card: the first cell is its title, the rest a two-column grid
+     of fields, each under its column's name (data-label, which the markup sets from the
+     header). Panned sideways, a row showed a name and its actions and hid the rest; cards show
+     every field, the tiered ones included. The primary-key picker keeps its three columns. */
+  .table-scroll:has(> table.grid:not(.col-table)) {
+    overflow: visible;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  table.grid:not(.col-table),
+  table.grid:not(.col-table) > tbody {
+    display: block;
+    background: none;
+    border: 0;
+    box-shadow: none;
+  }
+  table.grid:not(.col-table) > thead {
+    display: none;
+  }
+  table.grid:not(.col-table) > tbody > tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3) var(--space-4);
+    margin-bottom: var(--space-3);
+    padding: var(--space-4);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+  }
+  /* A block, not a flex column: a cell's own contents (a status, its progress, "1m ago") flow
+     inline as in the table instead of stacking one per line. */
+  table.grid:not(.col-table) > tbody > tr > td {
+    display: block;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    height: auto;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+  table.grid:not(.col-table):has(.row-actions) > tbody > tr > td:not([colspan]) {
+    height: auto;
+  }
+  table.grid:not(.col-table) > tbody > tr > td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: var(--space-1);
+    font-family: var(--font-ui);
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+    font-weight: var(--fw-medium);
+    color: var(--muted);
+  }
+  table.grid:not(.col-table) > tbody > tr > td:first-child {
+    font-weight: var(--fw-medium);
+  }
+  table.grid:not(.col-table) > tbody > tr > td:first-child,
+  table.grid:not(.col-table) > tbody > tr > td.card-full,
+  table.grid:not(.col-table) > tbody > tr > td[colspan] {
+    grid-column: 1 / -1;
+  }
+  table.grid:not(.col-table) > tbody > tr > td.actions-cell {
+    grid-column: 1 / -1;
+    position: static;
+    display: flex;
+    justify-content: flex-end;
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--hairline);
+    background: none;
+  }
+  table.grid:not(.col-table) > tbody > tr > td[colspan].empty {
+    text-align: center;
+  }
+  table.grid:not(.col-table) .cap {
+    max-width: 100%;
+  }
+  table.grid:not(.col-table) .name-cell,
+  table.grid:not(.col-table) .route-cell {
+    flex-wrap: wrap;
+  }
 }
 /* ---- Modal ---- */
 .modal-backdrop {

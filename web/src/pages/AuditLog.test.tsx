@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import AuditLog from './AuditLog'
 import { api, type AuditEvent } from '../api/client'
+import { expectCardLabels } from '../test/cards'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -41,6 +42,13 @@ describe('Audit log', () => {
     const row = (await screen.findByText('orders-copy')).closest('tr')!
     expect(within(row).getByText('admin@x.dev')).toBeInTheDocument()
     expect(within(row).getByText('Deleted pipeline')).toBeInTheDocument()
+  })
+
+  it('names each cell after its column, for the stacked cards a phone shows', async () => {
+    vi.spyOn(api, 'listAudit').mockResolvedValue({ items: [event()], total: 1 })
+    renderPage()
+    await screen.findByText('orders-copy')
+    expectCardLabels(document.querySelector('table.grid')!)
   })
 
   it('shows what an update changed, never a value', async () => {

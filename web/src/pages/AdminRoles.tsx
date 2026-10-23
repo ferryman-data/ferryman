@@ -148,9 +148,15 @@ export default function AdminRoles() {
                   </button>{' '}
                   {r.builtin && <span className="tag">Built in</span>}
                 </td>
-                <td className="grow muted">{r.description}</td>
-                <td className="num">{r.user_count}</td>
-                <td className="num">{r.permissions.length}</td>
+                <td className="grow muted card-full" data-label="Description">
+                  {r.description}
+                </td>
+                <td className="num" data-label="Users">
+                  {r.user_count}
+                </td>
+                <td className="num" data-label="Permissions">
+                  {r.permissions.length}
+                </td>
               </tr>
             ))}
             {listStatus(roles, error) === 'loading' && (

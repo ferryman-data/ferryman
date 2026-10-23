@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import RunsTable from './RunsTable'
 import { api, ApiError, type Run } from '../api/client'
+import { expectCardLabels } from '../test/cards'
 
 const render = (ui: ReactElement) => rtlRender(ui, { wrapper: MemoryRouter })
 
@@ -32,6 +33,13 @@ function run(over: Partial<Run> = {}): Run {
 }
 
 describe('RunsTable', () => {
+  it('names each cell after its column, for the stacked cards a phone shows', () => {
+    const { rerender } = render(<RunsTable runs={[run()]} />)
+    expectCardLabels(document.querySelector('table.grid')!)
+    rerender(<RunsTable runs={[run()]} pipelineName={() => 'Demo'} />)
+    expectCardLabels(document.querySelector('table.grid')!)
+  })
+
   it('shows the pipeline column only when a name resolver is supplied', () => {
     const { rerender } = render(<RunsTable runs={[run()]} />)
     expect(screen.queryByText('Pipeline')).toBeNull()
