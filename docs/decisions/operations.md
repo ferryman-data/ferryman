@@ -66,3 +66,46 @@ Moved verbatim from CLAUDE.md on 2026-10-24. This is the record of why things ar
   Not built: per-pipeline routing or muting, email, and an alert when the scheduler itself is down (that is Prometheus's job).
   `scripts/seed.py` has **no default credentials** — it exits unless all four `DATAROUTE_SEED_*` vars are set (it ships in the API image).
   Review L-33.
+
+## Rotating the secret key (2026-10-24)
+
+`DATAROUTE_SECRET_KEY` was one Fernet key, so changing it made every stored connection password and alert URL unreadable at once. Those runs ended `CONFIG_ERROR` until each secret was re-entered.
+
+**Changes:**
+- **A key list.** The variable now takes a comma-separated list, built only through `secrets.build_fernet` into `cryptography`'s `MultiFernet`: the first key encrypts and any of them decrypts. One key means what it did, so nothing changes for a deployment that doesn't rotate.
+- **A rotation command.** `dataroute-rotate-secrets` re-encrypts the `secrets` table under the first key, 500 rows a batch. `--check` counts what is left without writing.
+- **Explicit, not automatic.** Rotation is an explicit command, not scheduler work: an operator needs a definite "nothing left under the old key" before removing it, which a background job hides.
+
+**Why a single list, not a separate "previous key" variable.** The safe procedure has a step where the new key is *decrypt-only*:
+1. Deploy `old,new`.
+2. Deploy `new,old`.
+3. Rotate.
+4. Deploy `new`.
+
+A process still holding only the old key can't read a secret written under the new one, so a rolling deploy straight to `new,old` could end a run `CONFIG_ERROR`, which is terminal. A "previous" variable can't express step 1. A list can.
+
+**The guarded update.** Each row is rewritten with an update guarded on the ciphertext the command read. Unguarded, a password re-entered in the UI between the read and the write was put back to the old value. `test_a_secret_re_entered_during_the_rotation_keeps_its_new_value` fails without the guard. On Postgres, `test_secret_rotation_pg.py` checks that the guard compares `bytea` as bytes.
+
+**Keys are validated outside `Settings`.** They are validated by `build_fernet`, once at startup in each process; the error names the key's position, never the key. A failed `Settings` validation printed every input value, secrets included (`input_value={…}`); fixed separately, below.
+
+**Checked live** against the dev stack's 8 stored secrets, following the four steps:
+- step 2: an alert channel created through the API, and a run whose source password was still under the old key, which succeeded;
+- step 3: `--check` exited 1, the rotation exited 0, and `--check` then showed 9 under the first key;
+- step 4: on the new key alone, four connections tested ok and a run succeeded, while the old key alone could read none of the 9.
+
+## Settings errors no longer print the environment (2026-10-24)
+
+Any `Settings` validation error, such as a heartbeat slower than the stale threshold or an out-of-range port, put pydantic's `input_value` in its message.
+
+For a model validator, `input_value` is the whole input, so the crash log entry (`logs.configure_logging`'s excepthook) carried:
+- `DATAROUTE_SECRET_KEY`;
+- `DATAROUTE_API_SESSION_SECRET`;
+- the database URL with its password.
+
+The reproduction was `DATAROUTE_WORKER_HEARTBEAT_SECONDS=9999 DATAROUTE_SECRET_KEY=… dataroute-scheduler`.
+
+`model_config` now sets `hide_input_in_errors`, so the message names the setting and the rule and nothing else.
+
+`ValidationError.errors()` still returns the input. Nothing in the engine logs it for `Settings`; the two `errors()` callers handle request bodies.
+
+`test_a_settings_error_names_the_problem_without_echoing_any_value` formats the exception the way the log does. It covers a model validator, a bound and a parse error, and fails without the setting.

@@ -112,7 +112,7 @@ def send_test(db, fernet, tenant_id, channel_id) -> dict:
         engine.post(url, engine.render(channel.format, payload, None))
     except InvalidToken:
         # DATAROUTE_SECRET_KEY changed since the URL was stored: it has to be entered again.
-        error = "The stored URL can't be decrypted with the current secret key; change the URL"
+        error = "The stored URL can't be decrypted with any key in DATAROUTE_SECRET_KEY; change the URL"
     except engine.SendError as exc:
         error = str(exc)
     now = datetime.now(timezone.utc)

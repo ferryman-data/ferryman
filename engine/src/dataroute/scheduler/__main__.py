@@ -5,6 +5,7 @@ from dataroute.config import Settings
 from dataroute.db.session import build_engine, build_session_factory
 from dataroute.logs import configure_logging
 from dataroute.ops import OpsServer, Progress, database_reachable
+from dataroute.secrets import build_fernet
 from dataroute.scheduler.service import SchedulerService
 from dataroute.worker.signals import ShutdownFlag, install_signal_handler
 
@@ -14,6 +15,8 @@ log = logging.getLogger(__name__)
 def main() -> None:
     settings = Settings()
     configure_logging(settings.log_format)
+    # Built once, so a malformed DATAROUTE_SECRET_KEY stops the scheduler at startup.
+    fernet = build_fernet(settings.secret_key)
     engine = build_engine(settings.db_url)
     Session = build_session_factory(engine)
     shutdown = ShutdownFlag()
@@ -30,7 +33,7 @@ def main() -> None:
     # DATAROUTE_SECRET_KEY like the API and the worker.
     dispatcher = AlertDispatcher(
         Session,
-        lambda session: channel_url_resolver(session, settings.secret_key),
+        lambda session: channel_url_resolver(session, fernet),
         settings.public_url,
     )
     dispatcher.start()

@@ -1,6 +1,5 @@
 import time
 
-from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
@@ -25,6 +24,7 @@ from dataroute.api.throttle import KeyRateLimit, LoginThrottle
 from dataroute.config import Settings
 from dataroute.db.session import build_engine, build_session_factory
 from dataroute.ops import database_reachable
+from dataroute.secrets import build_fernet
 
 # Shipped as the default before the API required a configured secret; it is public.
 _PUBLISHED_SECRETS = frozenset({"dev-insecure-change-me"})
@@ -78,7 +78,7 @@ def create_app(
         include_in_schema=False,
     )
     app.state.session_factory = build_session_factory(engine)
-    app.state.fernet = Fernet(key) if key else None  # secret store; None until configured
+    app.state.fernet = build_fernet(key)  # secret store; None until configured
     app.state.login_throttle = LoginThrottle()
     app.state.key_rate_limit = KeyRateLimit(settings.api_key_rate_limit)
     signing_key = session_secret or settings.api_session_secret

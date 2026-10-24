@@ -506,15 +506,14 @@ class _NoSecretKey:
         )
 
 
-def channel_url_resolver(session: Session, secret_key: str | None):
-    # A channel's URL is always a row of `secrets` (never an environment reference).
-    if not secret_key:
+def channel_url_resolver(session: Session, fernet):
+    # A channel's URL is always a row of `secrets` (never an environment reference). `fernet`
+    # is secrets.build_fernet's, None when the scheduler has no DATAROUTE_SECRET_KEY.
+    if fernet is None:
         return _NoSecretKey()
-    from cryptography.fernet import Fernet
-
     from dataroute.secrets import DbSecretResolver
 
-    return DbSecretResolver(session, Fernet(secret_key))
+    return DbSecretResolver(session, fernet)
 
 
 class AlertDispatcher:

@@ -1,5 +1,9 @@
 import socket
+import traceback
+
 import pytest
+from pydantic import ValidationError
+
 from dataroute.config import Settings
 
 
@@ -105,3 +109,29 @@ def test_the_key_rate_limit_is_0_to_10000(monkeypatch, value):
     monkeypatch.setenv("DATAROUTE_API_KEY_RATE_LIMIT", value)
     with pytest.raises(ValueError, match="api_key_rate_limit"):
         Settings()
+
+
+SECRETS = {
+    "DATAROUTE_SECRET_KEY": "SECRET-KEY-VALUE",
+    "DATAROUTE_API_SESSION_SECRET": "SESSION-SECRET-VALUE",
+    "DATAROUTE_DB_URL": "postgresql://u:DB-PASSWORD@db/dataroute",
+}
+
+
+@pytest.mark.parametrize("bad", [
+    {"DATAROUTE_WORKER_HEARTBEAT_SECONDS": "9999"},  # a model validator, which saw every input
+    {"DATAROUTE_OPS_PORT": "0"},
+    {"DATAROUTE_OPS_PORT": "not-a-port"},
+])
+def test_a_settings_error_names_the_problem_without_echoing_any_value(monkeypatch, bad):
+    # The error becomes the crash log entry (logs.configure_logging's excepthook); pydantic put
+    # every input value in it, so one bad setting logged the Fernet key and the session secret.
+    for name, value in {**SECRETS, **bad}.items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(ValidationError) as exc:
+        Settings()
+    # What the crash log carries: the formatted traceback (exc.errors() still holds the input,
+    # but nothing logs it).
+    text = "".join(traceback.format_exception(exc.value))
+    assert not [value for value in SECRETS.values() if value in text]
+    assert "input_value" not in text

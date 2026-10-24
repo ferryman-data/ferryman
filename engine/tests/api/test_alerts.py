@@ -198,5 +198,5 @@ def test_a_test_of_a_url_stored_under_another_key_says_so(client, user, api_engi
     assert r.status_code == 200
     assert r.json() == {
         "ok": False,
-        "error": "The stored URL can't be decrypted with the current secret key; change the URL",
+        "error": "The stored URL can't be decrypted with any key in DATAROUTE_SECRET_KEY; change the URL",
     }
