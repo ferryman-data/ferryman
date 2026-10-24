@@ -365,6 +365,7 @@ class AzureSqlSource(BaseSource):
 
     def __init__(self) -> None:
         self._conn = None
+        self._last_cursor = None
         self._schema = "dbo"
         self._page_size = _DEFAULT_PAGE_SIZE
 
@@ -386,7 +387,7 @@ class AzureSqlSource(BaseSource):
         return self._schema, stream
 
     def list_namespaces(self) -> list[str]:
-        cur = self._conn.cursor()
+        cur = self._cursor()
         cur.execute(
             "SELECT name FROM sys.schemas "
             "WHERE name NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest') "
@@ -397,7 +398,7 @@ class AzureSqlSource(BaseSource):
         return namespaces
 
     def list_streams(self) -> list[str]:
-        cur = self._conn.cursor()
+        cur = self._cursor()
         cur.execute(
             "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES "
             "WHERE TABLE_SCHEMA = ? AND TABLE_TYPE IN ('BASE TABLE', 'VIEW') "
@@ -410,7 +411,7 @@ class AzureSqlSource(BaseSource):
 
     def discover(self, stream: str) -> SourceSchema:
         schema_name, table = self._locate(stream)
-        cur = self._conn.cursor()
+        cur = self._cursor()
         cur.execute(
             "SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, "
             "NUMERIC_PRECISION, NUMERIC_SCALE, IS_NULLABLE "
@@ -432,7 +433,7 @@ class AzureSqlSource(BaseSource):
         )
 
     def _primary_key(self, schema_name: str, table: str) -> list[str]:
-        cur = self._conn.cursor()
+        cur = self._cursor()
         cur.execute(
             "SELECT c.name FROM sys.indexes i "
             "JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id "
@@ -450,7 +451,7 @@ class AzureSqlSource(BaseSource):
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
         schema_name, table = self._locate(stream)
         cursor_column = None
-        cur = self._conn.cursor()
+        cur = self._cursor()
         cur.execute(
             "SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, "
             "NUMERIC_SCALE, DATETIME_PRECISION, COLLATION_NAME "
@@ -502,7 +503,7 @@ class AzureSqlSource(BaseSource):
             schema_name, table, cursor_column, bool(state and state.get("inclusive")),
             columns=select_columns,
         )
-        cur = self._conn.cursor()
+        cur = self._cursor()
         try:
             cur.execute(query, *params)
             col_names = [d[0] for d in cur.description]
@@ -538,7 +539,7 @@ class AzureSqlSource(BaseSource):
         # An index whose keys begin with `names`. A non-unique nonclustered index also
         # carries the clustered index's keys after its own, so on a table clustered on its
         # primary key an index on the cursor alone qualifies.
-        cur = self._conn.cursor()
+        cur = self._cursor()
         cur.execute(
             "SELECT i.index_id, i.type, i.is_unique, c.name FROM sys.indexes i "
             "JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id "
@@ -572,7 +573,7 @@ class AzureSqlSource(BaseSource):
         while True:
             where, where_params = page_filter(last)
             query = _build_page_query(schema_name, table, order, where, columns=select_columns)
-            cur = self._conn.cursor()
+            cur = self._cursor()
             try:
                 cur.execute(query, self._page_size, *where_params)
                 col_names = [d[0] for d in cur.description][: -len(order)]
@@ -599,7 +600,7 @@ class AzureSqlSource(BaseSource):
     def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
         schema_name, table = self._locate(stream)
         target = set(columns)
-        cur = self._conn.cursor()
+        cur = self._cursor()
         cur.execute(
             "SELECT TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES "
             "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
@@ -628,6 +629,18 @@ class AzureSqlSource(BaseSource):
             by_index.setdefault(index_id, set()).add(col)
         cur.close()
         return any(cols <= target for cols in by_index.values())
+
+    def _cursor(self):
+        # Every statement runs on the newest cursor, which is the one cancel() interrupts.
+        self._last_cursor = self._conn.cursor()
+        return self._last_cursor
+
+    def cancel(self) -> None:
+        # pyodbc's Cursor.cancel is SQLCancel, made to be called from another thread while
+        # the statement runs there; the blocked fetch then raises.
+        cur = self._last_cursor
+        if cur is not None:
+            cur.cancel()
 
     def close(self) -> None:
         if self._conn is not None:

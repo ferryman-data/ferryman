@@ -185,3 +185,81 @@ def test_the_thread_logs_with_the_ids_bound_where_it_was_created(file_engine):
     time.sleep(0.1)
     hb.stop()
     assert seen and seen[0] == {"run_id": str(run_id), "worker_id": "w-1"}
+
+
+def _run_row(engine, run_id):
+    with Session(engine) as s:
+        run = s.get(PipelineRun, run_id)
+        claim = s.get(RunClaim, run_id)
+        return run.status, run.error_message, run.claim_token, claim
+
+
+def test_expire_fails_the_run_and_revokes_its_claim(file_engine):
+    token = uuid.uuid4()
+    run_id = _claimed_run(file_engine, token)
+    hb = ClaimHeartbeat(file_engine, run_id, token, interval_seconds=60, timeout_message="too long")
+    assert hb.expire() is True
+    status, message, claim_token, claim = _run_row(file_engine, run_id)
+    assert (status, message, claim_token, claim) == (RunStatus.FAILED, "too long", None, None)
+
+
+def test_expire_leaves_a_run_that_another_worker_owns(file_engine):
+    run_id = _claimed_run(file_engine, uuid.uuid4())
+    hb = ClaimHeartbeat(file_engine, run_id, uuid.uuid4(), interval_seconds=60, timeout_message="x")
+    assert hb.expire() is False
+    status, _, claim_token, claim = _run_row(file_engine, run_id)
+    assert status == RunStatus.RUNNING and claim_token is not None and claim is not None
+
+
+def test_expire_leaves_a_run_that_already_finished(file_engine):
+    token = uuid.uuid4()
+    run_id = _claimed_run(file_engine, token)
+    with Session(file_engine) as s:
+        s.execute(sa.update(PipelineRun).values(status=RunStatus.SUCCEEDED))
+        s.commit()
+    hb = ClaimHeartbeat(file_engine, run_id, token, interval_seconds=60, timeout_message="x")
+    assert hb.expire() is False
+    assert _run_row(file_engine, run_id)[0] == RunStatus.SUCCEEDED
+
+
+def test_past_its_deadline_the_thread_stops_the_run_cancels_once_and_goes_quiet(file_engine, mocker):
+    mocker.patch("dataroute.worker.heartbeat.log")
+    token = uuid.uuid4()
+    run_id = _claimed_run(file_engine, token)
+    cancelled, beats = [], []
+    hb = ClaimHeartbeat(
+        file_engine, run_id, token, interval_seconds=0.02,
+        on_beat=lambda: beats.append(1),
+        deadline=time.monotonic() + 0.1, timeout_message="too long",
+        on_timeout=lambda: cancelled.append(1),
+    )
+    hb.start()
+    time.sleep(0.4)
+    beats_after = len(beats)
+    time.sleep(0.2)
+    hb.stop()
+    assert hb.timed_out and hb.lost
+    assert cancelled == [1]
+    # Silent once stopped: a worker whose stuck call could not be cancelled must stop looking
+    # live, so the orchestrator restarts it.
+    assert len(beats) == beats_after
+    assert _run_row(file_engine, run_id)[0] == RunStatus.FAILED
+
+
+def test_a_run_finished_before_its_deadline_is_not_cancelled(file_engine, mocker):
+    mocker.patch("dataroute.worker.heartbeat.log")
+    token = uuid.uuid4()
+    run_id = _claimed_run(file_engine, token)
+    with Session(file_engine) as s:
+        s.execute(sa.update(PipelineRun).values(status=RunStatus.SUCCEEDED))
+        s.commit()
+    cancelled = []
+    hb = ClaimHeartbeat(
+        file_engine, run_id, token, interval_seconds=0.02,
+        deadline=time.monotonic(), timeout_message="x", on_timeout=lambda: cancelled.append(1),
+    )
+    hb.start()
+    time.sleep(0.2)
+    hb.stop()
+    assert not hb.timed_out
+    assert cancelled == []

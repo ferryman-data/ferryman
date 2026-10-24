@@ -54,6 +54,7 @@ def _run(settings: Settings) -> None:
             heartbeat_interval_seconds=settings.worker_heartbeat_seconds,
             shutdown=shutdown,
             progress=progress,
+            run_timeout_seconds=settings.run_timeout_seconds,
         )
         worker = BatchWorker(
             session=session,

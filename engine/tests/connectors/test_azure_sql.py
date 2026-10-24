@@ -937,3 +937,49 @@ def test_mapped_types_round_trip_through_postgres(pg_config, pg_type):
         f"source emits {pg_type!r} but Postgres reports {reported!r}; "
         "reconcile compares these as strings and will fail"
     )
+
+
+def test_cancel_interrupts_the_newest_cursor():
+    from unittest.mock import MagicMock
+
+    src = AzureSqlSource()
+    src._conn = MagicMock()
+    src._cursor()
+    newest = src._cursor()
+    src.cancel()
+    newest.cancel.assert_called_once()
+
+
+def test_cancel_before_any_statement_does_nothing():
+    AzureSqlSource().cancel()
+
+
+def test_cancel_from_another_thread_interrupts_a_running_statement(mssql_config):
+    # What the heartbeat thread does to a run past its time limit. pyodbc's Cursor.cancel is
+    # SQLCancel, meant to be called from another thread while the statement runs there.
+    import threading
+    import time
+
+    import pyodbc
+
+    src = AzureSqlSource()
+    src.connect(mssql_config)
+    errors = []
+
+    def blocked():
+        try:
+            src._cursor().execute("WAITFOR DELAY '00:00:30'")
+        except Exception as exc:
+            errors.append(exc)
+
+    try:
+        thread = threading.Thread(target=blocked)
+        started = time.monotonic()
+        thread.start()
+        time.sleep(1)
+        src.cancel()
+        thread.join(15)
+        assert len(errors) == 1 and isinstance(errors[0], pyodbc.Error)
+        assert time.monotonic() - started < 10
+    finally:
+        src.close()
