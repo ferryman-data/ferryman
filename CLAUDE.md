@@ -836,6 +836,12 @@ typography of any older mockup before treating it as a spec.
       that worse). From the "glass" review (2026-10-24) only that edge was kept: translucency needs
       a busy backdrop and breaks the text-contrast checks, and a lime ring on every element made a
       focused field or a selected option look like all the others, since lime is signal only.
+      Text inputs, textareas and Select triggers are outlined in `--border-control` (dark `#626874`,
+      light `#8a8a80`: at least 3:1 on `--bg`, `--surface` and `--surface-2`, WCAG 1.4.11), and
+      hover moves it to `--muted`. On `--border` an empty field measured 1.06–1.29:1 and could not
+      be seen. Measured but left as they are: native checkboxes and radios (drawn by the browser,
+      4.3–5:1), icon-button glyphs (8.5–9.6:1), and option cards and preset chips, which their
+      radio or their text identifies; their selected state is lime and passes.
     Fonts are IBM Plex Sans (interface and headings) and IBM Plex Mono (identifiers, code), chosen
     on 2026-10-12 over Geist, Inter and Hanken + JetBrains Mono from live renders. Primary buttons are
     the neutral `--primary-bg`/`--primary-fg`; lime is signal only (focus, active nav, selection,
