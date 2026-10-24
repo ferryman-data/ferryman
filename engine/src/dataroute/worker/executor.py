@@ -346,6 +346,15 @@ class RunExecutor:
                     succeeded["checkpoint_data"] = cp
             elif watermark is not None:
                 succeeded["checkpoint_data"] = watermark
+            if pipeline.restart_id is not None:
+                # Committed with SUCCEEDED by _set_run, and rolled back with it if the claim was
+                # lost; guarded on the id, so a restart set again during this run stays.
+                self._session.execute(
+                    sa.update(Pipeline)
+                    .where(Pipeline.id == pipeline.id, Pipeline.restart_id == pipeline.restart_id)
+                    .values(restart_from=None, restart_id=None)
+                    .execution_options(synchronize_session=False)
+                )
             self._set_run(run_id, token, **succeeded)
             finished = True
             outcome = "succeeded"
@@ -512,8 +521,17 @@ class RunExecutor:
         return False
 
     def _build_extract_state(self, pipeline: Pipeline, run_id: uuid.UUID):
+        # A restart set from the UI takes the place of the stored checkpoint until a run succeeds.
+        restart = pipeline.restart_from
+        rewind = restart is not None and restart.get("from") == "run"
         if pipeline.read_strategy == ReadStrategy.CDC:
-            prior = self._load_checkpoint(pipeline.id, run_id)
+            if rewind:
+                raise PipelineConfigError(
+                    "This pipeline is set to restart from a past run, which only an INCREMENTAL "
+                    "read can do. Cancel the restart, or restart it from the beginning."
+                )
+            # No position: the source re-snapshots, then streams from its slot, as on a first run.
+            prior = None if restart is not None else self._load_checkpoint(pipeline.id, run_id)
             state = {
                 "slot": f"dr_slot_{pipeline.id.hex}",
                 "lsn": prior.get("lsn") if prior else None,
@@ -530,7 +548,18 @@ class RunExecutor:
                 "read_config.cursor_column is required for INCREMENTAL pipelines"
             )
 
-        prior_value = self._load_cursor_value(pipeline.id, run_id, cursor_column)
+        if restart is None:
+            prior_value = self._load_cursor_value(pipeline.id, run_id, cursor_column)
+        elif not rewind:
+            prior_value = None
+        elif restart.get("cursor_column") != cursor_column:
+            raise PipelineConfigError(
+                f"This pipeline is set to restart from a past run's {restart.get('cursor_column')!r} "
+                f"watermark, but it now reads cursor column {cursor_column!r}. Cancel the restart "
+                "or set it again."
+            )
+        else:
+            prior_value = restart.get("cursor_value")
         state = {
             "cursor_column": cursor_column,
             "cursor_value": prior_value,

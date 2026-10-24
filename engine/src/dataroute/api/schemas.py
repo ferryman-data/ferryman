@@ -157,6 +157,32 @@ class PlaceOut(BaseModel):
     table: str
 
 
+class RestartOut(BaseModel):
+    # Where the next run starts instead of the last checkpoint: "start", or "run" (an incremental
+    # rewind to that run's watermark, copied in).
+    from_: Literal["start", "run"] = Field(alias="from", serialization_alias="from")
+    run_id: str | None = None
+    cursor_column: str | None = None
+    # As the watermark was stored: a string for dates, decimals and the like, a number for an
+    # integer or float cursor.
+    cursor_value: int | float | str | None = None
+    completed_at: str | None = None
+    set_at: str
+
+    model_config = {"populate_by_name": True}
+
+
+class RestartRequest(BaseModel):
+    from_: Literal["start", "run"] = Field(alias="from")
+    run_id: uuid.UUID | None = None
+
+
+class RestartPointOut(BaseModel):
+    run_id: uuid.UUID
+    completed_at: datetime | None
+    cursor_value: int | float | str
+
+
 class PipelineOut(BaseModel):
     id: str
     name: str
@@ -178,6 +204,7 @@ class PipelineOut(BaseModel):
     next_run: NextRunOut | None = None
     reads_from: PlaceOut | None = None
     writes_to: PlaceOut | None = None
+    restart: RestartOut | None = None
 
 
 class RunPage(BaseModel):

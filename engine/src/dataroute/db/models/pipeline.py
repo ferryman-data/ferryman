@@ -64,6 +64,15 @@ class Pipeline(Base):
     # once; cleared, with a recovery alert, when it recovers. NULL is "no open alert".
     alert_failure_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     alert_sla_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    # Where the next run reads from instead of the last successful run's checkpoint, set from the
+    # UI ("Restart from…"): {"from": "start"}, or {"from": "run", "run_id", "cursor_column",
+    # "cursor_value", "completed_at"} to rewind an incremental read. It stays until a run
+    # succeeds (retries keep using it); that run clears it, guarded on restart_id, so a restart
+    # set again while the run was going isn't cleared by it.
+    # none_as_null: clearing it must leave SQL NULL; a plain sa.JSON stores None as JSON null,
+    # which IS NOT NULL.
+    restart_from: Mapped[dict | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
+    restart_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)
     status: Mapped[PipelineStatus] = mapped_column(
         sa.Enum(PipelineStatus, name="pipeline_status", native_enum=False, length=50),
         nullable=False,

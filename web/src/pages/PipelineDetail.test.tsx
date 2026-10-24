@@ -570,4 +570,24 @@ describe('PipelineDetail totals and charts', () => {
     expect(screen.queryByText(/^Last \d+ successful runs$/)).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Rows per run' })).toBeNull()
   })
+
+  it('offers a restart only where a run keeps a position, and shows one pending', async () => {
+    stub()
+    const { unmount } = renderPage()
+    await screen.findByText('pg-src')
+    expect(screen.queryByRole('button', { name: 'Restart Demo from…' })).toBeNull()
+    unmount()
+    stub({
+      pipeline: {
+        ...pipeline,
+        read_strategy: 'INCREMENTAL',
+        delete_strategy: 'IGNORE',
+        read_config: { cursor_column: 'updated_at' },
+        restart: { from: 'start', set_at: '2026-10-24T10:00:00Z' },
+      } as Pipeline,
+    })
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Restart Demo from…' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('starts from the beginning')
+  })
 })

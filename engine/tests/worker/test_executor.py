@@ -1787,3 +1787,167 @@ def test_a_time_limit_reads_in_hours_minutes_and_seconds(seconds, text):
     from dataroute.worker.executor import _duration
 
     assert _duration(seconds) == text
+
+
+# Restart from the beginning or a past run --------------------------------------------------
+
+def _with_prior_watermark(session, tenant, pipeline, value):
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        checkpoint_data={"cursor_column": "updated_at", "cursor_value": value},
+    ))
+    session.commit()
+
+
+def _restart(session, pipeline, restart_from):
+    rid = uuid.uuid4()
+    session.execute(
+        sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(restart_from=restart_from, restart_id=rid)
+    )
+    session.commit()
+    return rid
+
+
+def _pending(session, pipeline):
+    session.expire_all()
+    row = session.get(Pipeline, pipeline.id)
+    # SQL NULL once cleared, not a stored JSON null, which IS NOT NULL.
+    is_null = session.scalar(sa.select(Pipeline.restart_from.is_(None)).where(Pipeline.id == pipeline.id))
+    assert is_null == (row.restart_from is None)
+    return row.restart_from, row.restart_id
+
+
+def test_a_restart_from_the_beginning_reads_past_no_watermark_and_is_then_cleared(session, tenant):
+    pipeline, run, _, _ = _make_incremental_pipeline(session, tenant)
+    _with_prior_watermark(session, tenant, pipeline, "2026-01-05T00:00:00+00:00")
+    _restart(session, pipeline, {"from": "start"})
+    t = datetime(2026, 1, 9, tzinfo=timezone.utc)
+    registry, fake_src, _ = _inc_registry([_ts_rec(1, "a", t)], WriteResult(1, 0, 0))
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+
+    assert fake_src.extract.call_args.args[1]["cursor_value"] is None
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED
+    assert run.checkpoint_data["cursor_value"] == t.isoformat()
+    assert _pending(session, pipeline) == (None, None)
+
+
+def test_a_rewind_reads_past_the_chosen_run_s_watermark(session, tenant):
+    pipeline, run, _, _ = _make_incremental_pipeline(session, tenant)
+    _with_prior_watermark(session, tenant, pipeline, "2026-01-05T00:00:00+00:00")
+    _restart(session, pipeline, {
+        "from": "run", "run_id": str(uuid.uuid4()), "cursor_column": "updated_at",
+        "cursor_value": "2026-01-01T00:00:00+00:00", "completed_at": "2026-01-01T00:05:00+00:00",
+    })
+    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0, 0))
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+
+    assert fake_src.extract.call_args.args[1]["cursor_value"] == "2026-01-01T00:00:00+00:00"
+    session.refresh(run)
+    # Nothing past it: the watermark is the rewound one, not the run before the restart.
+    assert run.checkpoint_data["cursor_value"] == "2026-01-01T00:00:00+00:00"
+    assert _pending(session, pipeline) == (None, None)
+
+
+def test_a_failed_run_leaves_the_restart_for_its_retry(session, tenant):
+    pipeline, run, _, _ = _make_incremental_pipeline(session, tenant)
+    rid = _restart(session, pipeline, {"from": "start"})
+    registry, _, _ = _inc_registry(RuntimeError("boom"))
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.FAILED
+    assert _pending(session, pipeline) == ({"from": "start"}, rid)
+
+
+def test_a_restart_set_again_during_the_run_is_not_cleared_by_it(session, tenant):
+    pipeline, run, _, _ = _make_incremental_pipeline(session, tenant)
+    _restart(session, pipeline, {"from": "start"})
+    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0, 0))
+    newer = uuid.uuid4()
+
+    def set_again(*_):
+        # Committed mid-run, as a second "Restart from…" from the UI would be (in-memory SQLite
+        # gives another connection an empty database, so it goes through the same session).
+        session.execute(sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(restart_id=newer))
+        session.commit()
+        return iter([])
+
+    fake_src.extract.side_effect = set_again
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED
+    assert _pending(session, pipeline) == ({"from": "start"}, newer)
+
+
+def test_a_rewind_on_a_cursor_column_the_pipeline_no_longer_reads_is_a_config_error(session, tenant):
+    pipeline, run, _, _ = _make_incremental_pipeline(session, tenant)
+    rid = _restart(session, pipeline, {
+        "from": "run", "run_id": str(uuid.uuid4()), "cursor_column": "created_at",
+        "cursor_value": "2026-01-01T00:00:00+00:00", "completed_at": "2026-01-01T00:05:00+00:00",
+    })
+    registry, fake_src, _ = _inc_registry([])
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "'created_at'" in run.error_message and "'updated_at'" in run.error_message
+    fake_src.connect.assert_not_called()
+    assert _pending(session, pipeline)[1] == rid
+
+
+def _cdc_run(session, tenant):
+    pipeline, run, _, _ = _make_full_pipeline(session, tenant)
+    pipeline.read_strategy = ReadStrategy.CDC
+    pipeline.delete_strategy = DeleteStrategy.HARD_DELETE
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        checkpoint_data={"lsn": 100},
+    ))
+    session.commit()
+    fake_src = MagicMock()
+    fake_src.supported_strategies = [ReadStrategy.CDC]
+    fake_src.replica_identity_columns.return_value = {"id"}
+    fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer"})
+    fake_src.extract.return_value = iter([])
+    fake_src.checkpoint.return_value = {"lsn": 300}
+    fake_dst = _make_fake_dst()
+    fake_dst.apply_changes.return_value = WriteResult(0, 0, 0)
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+    return pipeline, run, registry, fake_src
+
+
+def test_a_cdc_restart_from_the_beginning_re_snapshots(session, tenant):
+    pipeline, run, registry, fake_src = _cdc_run(session, tenant)
+    _restart(session, pipeline, {"from": "start"})
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+
+    # No position is what makes the source snapshot first, as on a pipeline's first run.
+    assert fake_src.extract.call_args.args[1]["lsn"] is None
+    session.refresh(run)
+    assert (run.status, run.checkpoint_data) == (RunStatus.SUCCEEDED, {"lsn": 300})
+    assert _pending(session, pipeline) == (None, None)
+
+
+def test_a_cdc_pipeline_can_t_rewind_to_a_past_run(session, tenant):
+    pipeline, run, registry, fake_src = _cdc_run(session, tenant)
+    _restart(session, pipeline, {
+        "from": "run", "run_id": str(uuid.uuid4()), "cursor_column": "updated_at",
+        "cursor_value": "x", "completed_at": "2026-01-01T00:05:00+00:00",
+    })
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "only an INCREMENTAL read" in run.error_message
