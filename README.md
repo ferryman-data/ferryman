@@ -301,6 +301,7 @@ The SPA and the API share one origin through this proxy (no CORS is configured),
 ### Operating notes
 
 - **Shutdown.** Give workers a stop grace period of at least two minutes. On `SIGTERM` a worker hands an extracting run back to the queue without spending a retry; a merge already under way is allowed to finish.
+- **Control-plane connections are bounded.** Every process connects to its database with a 10-second connect timeout, a 30-second `tcp_user_timeout` and TCP keepalives, so a connection whose server has gone (a failover, a dropped network path) errors in about 30 seconds instead of blocking for minutes. These bound a dead connection, not a long query.
 - **Network reach.** The API and workers must be able to reach your source and destination databases. Link-local addresses (cloud metadata) are always refused.
 - **CDC and replication slots.** Each CDC pipeline holds a replication slot on its source database, so WAL is retained until runs consume it. Deleting a pipeline drops its slot when it can; if the last CDC pipeline on a database is removed, check for a leftover `dr_slot_*` slot and drop it with `pg_drop_replication_slot`.
 - **Login throttling is per process.** Each API replica keeps its own failure counts, a restart resets them, and behind a proxy the client address is the proxy's unless the API server is configured to trust forwarded headers.

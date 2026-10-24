@@ -91,6 +91,7 @@
   Context travels in a `ContextVar`: `log_context(**fields)` binds for a block and its exit drops anything `bind_log_context` added inside, so a run's ids never reach the next run. The worker binds `worker_id` for its life, `execute()` binds `run_id` and, once the run is loaded, `pipeline_id`. `ClaimHeartbeat` starts its thread in `contextvars.copy_context()`, so heartbeat lines carry the run's ids too. JSON lines: `timestamp` (UTC), `level`, `logger`, `message`, the bound ids, and the traceback in one `exception` field.
   `configure_logging` also sets `sys.excepthook`, so a crash (the database unreachable at startup) is one entry, not a bare traceback a collector splits per line.
   The executor logs each run's start (with its attempt), its end (`Run finished: <outcome> after <s>`), a FAILED run's traceback (`log.exception`) and a CONFIG_ERROR's message without one; before this a run, even a failed one, wrote nothing to the log, and its traceback lived only in `error_message`.
+  **Control-plane connections are bounded** (`db/session.py:POSTGRES_CONNECT_ARGS`, every `build_engine` on Postgres): `connect_timeout` 10, `tcp_user_timeout` 30 s and keepalives (30/10/3). Measured against a real server behind dropped packets: a query on a dead connection blocked past 400 s before, errors at 30 s now, and a 75 s `pg_sleep` still completes. They end dead connections, never long queries.
   `scripts/seed.py` has **no default credentials** — it exits unless all four `DATAROUTE_SEED_*` vars are set (it ships in the API image).
   Review L-33.
 
