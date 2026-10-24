@@ -828,7 +828,14 @@ typography of any older mockup before treating it as a spec.
       where there were three widths; every group of buttons (form actions, row actions, pager, dialogs) is
       `--gap-actions` 12px apart, where they were 4, 8 or 16;
     - elevation: in-page surfaces (cards, tables, the metric strip) take `--shadow-sm`, overlays
-      (dialog, popover, toast, tooltip) `--shadow-overlay`.
+      (dialog, popover, toast, tooltip) `--shadow-overlay`. Every such surface, and the login card, is
+      outlined in `--border-container` (dark `#353a44`, 1.73:1 on `--bg`; light `#c4c4ba`, 1.68:1);
+      `--border` (1.21:1) stays for dividers and the panels nested inside them. In the dark theme both
+      shadows also carry a 5% white inset along the top edge. Before this a dark card was 1.08:1 on
+      the page and its border 1.21:1, so it had no visible edge (the honeycomb, once behind it, made
+      that worse). From the "glass" review (2026-10-24) only that edge was kept: translucency needs
+      a busy backdrop and breaks the text-contrast checks, and a lime ring on every element made a
+      focused field or a selected option look like all the others, since lime is signal only.
     Fonts are IBM Plex Sans (interface and headings) and IBM Plex Mono (identifiers, code), chosen
     on 2026-10-12 over Geist, Inter and Hanken + JetBrains Mono from live renders. Primary buttons are
     the neutral `--primary-bg`/`--primary-fg`; lime is signal only (focus, active nav, selection,
