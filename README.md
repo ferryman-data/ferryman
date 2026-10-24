@@ -158,7 +158,7 @@ curl -X POST -H "Authorization: Bearer drk_…" https://dataroute.example.com/ap
 
 Only `Authorization: Bearer drk_…` is read as a key. Such a request is judged by the key alone (a session cookie is ignored) and needs no `X-Requested-With` header, which every other state-changing request must carry. Any other `Authorization` header, such as one a login proxy adds, is ignored and the session decides. Keys start with `drk_`, so a secret scanner can be given that pattern.
 
-The API describes itself at `/openapi.json`, with interactive documentation at `/docs`, on the API's own port (8000).
+The API describes itself at `/openapi.json`, with interactive documentation at `/docs` (through the web app, `/api/openapi.json` and `/api/docs`). Its **Try it out** sends requests with your browser session, so it can read but not change anything: a state-changing request needs the `X-Requested-With` header, which the documentation page doesn't send, and there is no field to enter an API key.
 
 ## Running locally
 
@@ -428,7 +428,6 @@ A worker's lines carry `worker_id`, and while it executes a run, `run_id` and `p
 - **Access:** `connections:use` (browsing tables and schemas, which `pipelines:create` needs) reaches every connection of the tenant through its stored credentials, for users and keys alike; there is no per-connection access. Emails are unique across tenants, since sign-in is by email alone.
 - **Throttling is per process.** Each API replica keeps its own sign-in failure and key request counts, a restart clears them, and behind a proxy the client address is the proxy's unless uvicorn is told to trust forwarded headers.
 - **Sign-in is email and password only.** OAuth/SSO is not implemented.
-- **The interactive API documentation** works only on the API's own port: through the web image, `/api/docs` asks for `/openapi.json` without the `/api` prefix and gets the SPA instead.
 
 ## Repository layout
 

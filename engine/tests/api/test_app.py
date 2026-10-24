@@ -26,3 +26,22 @@ def test_refuses_the_old_published_default(engine, monkeypatch):
 def test_starts_with_a_configured_secret(engine, monkeypatch):
     monkeypatch.setenv("DATAROUTE_API_SESSION_SECRET", "a-real-deployment-secret")
     assert create_app(engine=engine) is not None
+
+
+# The web image serves the API under /api with the prefix stripped, so a docs page that asks for
+# /openapi.json (absolute) got the SPA's index.html there: /api/docs was a blank page. Relative
+# URLs resolve under whatever prefix the page was reached through.
+@pytest.mark.parametrize("page", ["/docs", "/redoc"])
+def test_the_docs_pages_load_the_spec_by_a_relative_url(client, page):
+    r = client.get(page)
+    assert r.status_code == 200
+    assert "openapi.json" in r.text
+    assert "/openapi.json" not in r.text
+
+
+def test_the_spec_sends_try_it_out_requests_beside_itself(client):
+    # With no servers entry, OpenAPI's default server is "/", the host's root: behind the web
+    # image every request from the docs page went to the SPA.
+    spec = client.get("/openapi.json").json()
+    assert spec["servers"] == [{"url": "."}]
+    assert "/docs" not in spec["paths"] and "/redoc" not in spec["paths"]
