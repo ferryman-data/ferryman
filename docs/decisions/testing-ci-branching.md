@@ -117,3 +117,13 @@ ever goes public or onto a paid plan and treat the hook as belt-and-braces from 
 **Merging.** One pull request per change, from a branch named for its commit type (`fix/…`, `chore/…`, `docs/…`, `feat/…`) and deleted after it merges.
 Merge with a **merge commit**, not a squash: each fix is its own commit and its message explains the bug it fixes.
 Merge only once all four CI jobs (`engine`, `azure-sql`, `images`, `web`) are green.
+
+## A directory's CLAUDE.md loads only through the file tools (2026-10-24)
+
+After the split, `web/CLAUDE.md` never appeared during a whole task in `web/`.
+
+The test: a probe `CLAUDE.md`, created through the shell in a new folder under `web/`, was injected into context the moment the Read tool opened a file beside it.
+
+Reading the same folder through `sed`, `grep` or `python3` injects nothing, and that task had been done entirely that way. (`web/CLAUDE.md` itself was also already in that session's context, because the session had written it.)
+
+So the root file now says to open a file with the Read tool before changing anything in `engine/` or `web/`.

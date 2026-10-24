@@ -273,3 +273,22 @@ typography of any older mockup before treating it as a spec.
     `/users` requires an admin a fresh DB then had nobody who could promote anyone
     (`tests/api/test_seed.py` is the regression).
   - (`Dockerfile.api` exists — serves `:8000`, verified on arm64.)
+
+## ConfirmDialog renders at the body (2026-10-24)
+
+`ConfirmDialog` rendered where it was opened.
+A dialog opened from the pipeline detail head sat inside `.page-head`, so `.page-head button` styled its buttons:
+- Delete pipeline's Cancel was 12px text at 28px tall, against 14px at 32px everywhere else;
+- the Restart dialog's run picker drew as a primary button.
+
+The Restart dialog got its own portal first, which fixed that one dialog and left the rest. Now `ConfirmDialog` portals itself to `document.body`, and the one-off portal is gone.
+
+Checked by dumping the computed styles of every element in every reachable dialog, at 1280px and 375px, before and after. The dialogs checked:
+- pipeline delete from the list and from the detail page;
+- restart;
+- connection, user and alert channel delete;
+- key rotate and revoke.
+
+Only the detail page's Cancel button changed. Every `.modal` rule is rooted at the dialog itself, so nothing depended on where it was mounted.
+
+React events still bubble through the component tree from a portal, so behaviour inside table rows is unchanged.

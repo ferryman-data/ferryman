@@ -29,6 +29,18 @@ describe('ConfirmDialog', () => {
     expect(onConfirm).toHaveBeenCalledTimes(1)
   })
 
+  it('renders at the body, outside the container that opened it', () => {
+    // Inside .page-head the dialog's own buttons took the page head's button style.
+    const { container } = render(
+      <div className="page-head">
+        <ConfirmDialog title="Delete thing" onConfirm={noop} onCancel={noop} />
+      </div>,
+    )
+    const backdrop = screen.getByTestId('modal-backdrop')
+    expect(container.contains(backdrop)).toBe(false)
+    expect(backdrop.parentElement).toBe(document.body)
+  })
+
   it('cancels on Escape and on backdrop click', () => {
     const onCancel = vi.fn()
     const { rerender } = render(<ConfirmDialog title="T" onConfirm={noop} onCancel={onCancel} />)

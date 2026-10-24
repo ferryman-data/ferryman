@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 interface Props {
   title: string
@@ -89,7 +90,9 @@ export default function ConfirmDialog({
 
   const satisfied = requireTyped === undefined || typed === requireTyped
 
-  return (
+  // Rendered at <body>, so a dialog opened from inside a styled container (the page head, a
+  // table cell) doesn't take that container's button and text styles.
+  return createPortal(
     <div
       className="modal-backdrop"
       data-testid="modal-backdrop"
@@ -141,6 +144,7 @@ export default function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
