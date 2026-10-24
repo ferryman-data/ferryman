@@ -1,0 +1,32 @@
+import { describe, expect, it } from 'vitest'
+import { canRestart, restartText } from './restart'
+
+describe('restartText', () => {
+  it('says what a restart from the beginning reads, by strategy', () => {
+    const start = { from: 'start' as const, set_at: '2026-10-24T10:00:00Z' }
+    expect(restartText(start, 'INCREMENTAL')).toMatch(/reads the whole table/)
+    expect(restartText(start, 'CDC')).toMatch(/snapshots the table again, then streams changes/)
+  })
+
+  it('names the watermark and the run a rewind came from', () => {
+    const text = restartText(
+      {
+        from: 'run',
+        run_id: 'r1',
+        cursor_column: 'updated_at',
+        cursor_value: '2026-10-19T08:00:00+00:00',
+        completed_at: '2026-10-19T08:01:00Z',
+        set_at: '2026-10-24T10:00:00Z',
+      },
+      'INCREMENTAL',
+    )
+    expect(text).toContain('reads past updated_at 2026-10-19T08:00:00+00:00')
+    expect(text).toContain('(the run of ')
+  })
+})
+
+describe('canRestart', () => {
+  it('is offered only where a run keeps a position', () => {
+    expect(['FULL_LOAD', 'INCREMENTAL', 'CDC'].filter(canRestart)).toEqual(['INCREMENTAL', 'CDC'])
+  })
+})

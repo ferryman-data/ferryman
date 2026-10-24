@@ -71,6 +71,8 @@ describe('labels for every recorded action', () => {
     expect(actionLabel('role.delete')).toBe('Deleted role')
     expect(actionLabel('api_key.create')).toBe('Created API key')
     expect(actionLabel('api_key.revoke')).toBe('Revoked API key')
+    expect(actionLabel('pipeline.restart')).toBe('Set pipeline restart')
+    expect(actionLabel('pipeline.restart_cancel')).toBe('Cancelled pipeline restart')
   })
 })
 

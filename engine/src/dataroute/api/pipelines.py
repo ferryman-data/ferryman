@@ -311,6 +311,7 @@ def _serialize(p, last_run=None, reads_from=None, writes_to=None) -> dict:
         "next_run": _next_run(p, last_run),
         "reads_from": reads_from,
         "writes_to": writes_to,
+        "restart": p.restart_from,
     }
 
 
@@ -529,6 +530,18 @@ def update_pipeline(session, tenant_id, pipeline_id, payload) -> dict:
                 status_code=409,
                 detail="Cannot change pipeline behaviour while a run is in progress",
             )
+    # A pending restart from a past run is a watermark on one cursor column of an incremental
+    # read; under another, every run would end CONFIG_ERROR until the restart was cancelled.
+    restart = row.restart_from
+    if restart is not None and restart.get("from") == "run" and (
+        read_strategy != ReadStrategy.INCREMENTAL
+        or (merged["read_config"] or {}).get("cursor_column") != restart.get("cursor_column")
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=f"This pipeline is set to restart from a past run's {restart.get('cursor_column')!r} "
+            "watermark. Cancel the restart before changing its read strategy or cursor column.",
+        )
 
     src, dst = _connectors(session, tenant_id, row.source_config_id, row.destination_config_id)
     spec = SimpleNamespace(

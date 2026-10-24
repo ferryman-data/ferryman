@@ -175,6 +175,25 @@ export interface Pipeline {
   // Where it reads, the same way: the pipeline's namespace, else the connection's, else the
   // connector's default.
   reads_from?: { namespace: string | null; table: string } | null
+  // Set from "Restart from…": where the next run starts instead of the last checkpoint, until a
+  // run succeeds.
+  restart?: Restart | null
+}
+
+export interface Restart {
+  from: 'start' | 'run'
+  // For "run": the run chosen, and its watermark, copied in.
+  run_id?: string | null
+  cursor_column?: string | null
+  cursor_value?: string | number | null
+  completed_at?: string | null
+  set_at: string
+}
+
+export interface RestartPoint {
+  run_id: string
+  completed_at: string | null
+  cursor_value: string | number
 }
 
 export interface PipelineCreate {
@@ -448,6 +467,10 @@ export const api = {
   updatePipeline: (id: string, body: Record<string, unknown>) =>
     request<Pipeline>('PATCH', `/pipelines/${id}`, body),
   triggerRun: (id: string) => request<Run>('POST', `/pipelines/${id}/runs`),
+  restartPoints: (id: string) => request<RestartPoint[]>('GET', `/pipelines/${id}/restart-points`),
+  setRestart: (id: string, body: { from: 'start' } | { from: 'run'; run_id: string }) =>
+    request<Pipeline>('PUT', `/pipelines/${id}/restart`, body),
+  cancelRestart: (id: string) => request<Pipeline>('DELETE', `/pipelines/${id}/restart`),
   cancelRun: (id: string) => request<Run>('POST', `/runs/${id}/cancel`),
   pausePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/pause`),
   resumePipeline: (id: string) => request<Pipeline>('POST', `/pipelines/${id}/resume`),

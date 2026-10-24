@@ -13,6 +13,7 @@ import RecordTotals from '../components/RecordTotals'
 import RunsTable from '../components/RunsTable'
 import Breadcrumb from '../components/Breadcrumb'
 import PipelineActions from '../components/PipelineActions'
+import { RestartButton, RestartNotice } from '../components/RestartPipeline'
 import Pagination from '../components/Pagination'
 import RouteLabel from '../components/RouteLabel'
 import RunFilters from '../components/RunFilters'
@@ -22,6 +23,7 @@ import { nextRunText, runTimeoutText, scheduleText } from '../lib/schedule'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
+import { canRestart } from '../lib/restart'
 import { writesToText } from '../lib/target'
 import { useNow } from '../lib/useNow'
 import { usePolling } from '../lib/usePolling'
@@ -215,12 +217,16 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
               </svg>
             </Link>
           )}
+          {can('pipelines:update') && canRestart(pipeline.read_strategy) && (
+            <RestartButton pipeline={pipeline} onChanged={refresh} />
+          )}
           <PipelineActions pipeline={pipeline} onChanged={refresh} onDeleted={() => navigate('/pipelines')} />
         </div>
       </div>
       {error && <p className="error">{error}</p>}
 
       <div className="card detail-card">
+        <RestartNotice pipeline={pipeline} onChanged={refresh} />
         <RouteLabel
           from={{
             connection: src,

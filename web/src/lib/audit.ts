@@ -13,6 +13,8 @@ const LABELS: Record<string, string> = {
   'pipeline.disable': 'Disabled pipeline',
   'pipeline.enable': 'Enabled pipeline',
   'pipeline.delete': 'Deleted pipeline',
+  'pipeline.restart': 'Set pipeline restart',
+  'pipeline.restart_cancel': 'Cancelled pipeline restart',
   'run.trigger': 'Started run',
   'run.cancel': 'Cancelled run',
   'user.create': 'Created user',
