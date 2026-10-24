@@ -86,9 +86,26 @@ A process still holding only the old key can't read a secret written under the n
 
 **The guarded update.** Each row is rewritten with an update guarded on the ciphertext the command read. Unguarded, a password re-entered in the UI between the read and the write was put back to the old value. `test_a_secret_re_entered_during_the_rotation_keeps_its_new_value` fails without the guard. On Postgres, `test_secret_rotation_pg.py` checks that the guard compares `bytea` as bytes.
 
-**Keys are validated outside `Settings`.** They are validated by `build_fernet`, once at startup in each process; the error names the key's position, never the key. A failed `Settings` validation prints every input value, secrets included (`input_value={…}`). That is reported as its own fix.
+**Keys are validated outside `Settings`.** They are validated by `build_fernet`, once at startup in each process; the error names the key's position, never the key. A failed `Settings` validation printed every input value, secrets included (`input_value={…}`); fixed separately, below.
 
 **Checked live** against the dev stack's 8 stored secrets, following the four steps:
 - step 2: an alert channel created through the API, and a run whose source password was still under the old key, which succeeded;
 - step 3: `--check` exited 1, the rotation exited 0, and `--check` then showed 9 under the first key;
 - step 4: on the new key alone, four connections tested ok and a run succeeded, while the old key alone could read none of the 9.
+
+## Settings errors no longer print the environment (2026-10-24)
+
+Any `Settings` validation error, such as a heartbeat slower than the stale threshold or an out-of-range port, put pydantic's `input_value` in its message.
+
+For a model validator, `input_value` is the whole input, so the crash log entry (`logs.configure_logging`'s excepthook) carried:
+- `DATAROUTE_SECRET_KEY`;
+- `DATAROUTE_API_SESSION_SECRET`;
+- the database URL with its password.
+
+The reproduction was `DATAROUTE_WORKER_HEARTBEAT_SECONDS=9999 DATAROUTE_SECRET_KEY=… dataroute-scheduler`.
+
+`model_config` now sets `hide_input_in_errors`, so the message names the setting and the rule and nothing else.
+
+`ValidationError.errors()` still returns the input. Nothing in the engine logs it for `Settings`; the two `errors()` callers handle request bodies.
+
+`test_a_settings_error_names_the_problem_without_echoing_any_value` formats the exception the way the log does. It covers a model validator, a bound and a parse error, and fails without the setting.

@@ -53,7 +53,9 @@ class Settings(BaseSettings):
     # "json" for a log collector (the images set it); "text" for a terminal.
     log_format: LogFormat = "text"
 
-    model_config = {"env_prefix": "DATAROUTE_"}
+    # hide_input_in_errors: a validation error becomes the crash log entry, and pydantic's
+    # included every input value, DATAROUTE_SECRET_KEY and the session secret among them.
+    model_config = {"env_prefix": "DATAROUTE_", "hide_input_in_errors": True}
 
     @model_validator(mode="after")
     def _heartbeat_inside_stale_threshold(self) -> "Settings":

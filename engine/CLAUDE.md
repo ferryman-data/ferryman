@@ -90,7 +90,8 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - `EnvSecretResolver` refuses `DATAROUTE_SECRET_KEY`.
   - `DbSecretResolver` is tenant-scoped: another tenant's secret reads as missing.
   - An undecryptable secret is a `CONFIG_ERROR`, re-raised by the chain, never hidden by a fallback.
-  - `DATAROUTE_SECRET_KEY` is a key list: build the cipher only through `secrets.build_fernet`/`secret_keys` (the first key encrypts, any decrypts), never `Fernet(settings.secret_key)`. Build it once at startup so a malformed key stops the process, and never validate keys in `Settings`: its errors print every input value.
+  - `DATAROUTE_SECRET_KEY` is a key list: build the cipher only through `secrets.build_fernet`/`secret_keys` (the first key encrypts, any decrypts), never `Fernet(settings.secret_key)`. Build it once at startup so a malformed key stops the process.
+  - `Settings` keeps `hide_input_in_errors`: without it a bad setting logged every `DATAROUTE_*` value, secrets included. Its `ValidationError.errors()` still holds the input, so never log that.
   - `dataroute-rotate-secrets` rewrites a row only with a guarded update on the ciphertext it read, so a secret re-entered mid-run keeps its new value.
 - **CDC slot cleanup** passes every tenant's CDC pipelines, never a tenant-scoped list: slots live per source database, and tenants share databases.
 
