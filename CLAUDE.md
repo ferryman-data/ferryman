@@ -72,6 +72,7 @@ DataRoute moves tables between databases on a schedule, through a database-backe
 - `engine/CLAUDE.md` covers the engine, worker, scheduler and API.
 - `web/CLAUDE.md` covers the SPA and the design system.
 - Each loads when you work in its directory. Read the other one too when a change crosses into it.
+- Before changing anything in `engine/` or `web/`, open a file there with the Read tool, so that directory's CLAUDE.md loads; shell reads (`cat`, `sed`, `grep`) don't load it.
 
 **Where the reasons are:**
 - `docs/decisions/` records why each rule exists: measurements, incidents, review findings and history.
