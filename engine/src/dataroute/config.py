@@ -3,6 +3,8 @@ import socket
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings
 
+from dataroute.logs import LogFormat
+
 
 class Settings(BaseSettings):
     db_url: str = "postgresql://localhost/dataroute"
@@ -32,6 +34,8 @@ class Settings(BaseSettings):
     # Where the worker and the scheduler answer /livez and /readyz. Internal only: nothing
     # routes to it, unlike the API's port, which the web image proxies under /api.
     ops_port: int = Field(default=9110, ge=1, le=65535)
+    # "json" for a log collector (the images set it); "text" for a terminal.
+    log_format: LogFormat = "text"
 
     model_config = {"env_prefix": "DATAROUTE_"}
 

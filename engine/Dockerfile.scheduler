@@ -11,6 +11,8 @@ COPY src/ ./src/
 
 ENV PYTHONPATH=/app/src
 ENV PYTHONUNBUFFERED=1
+# One JSON object per log line, for the cluster's log collector.
+ENV DATAROUTE_LOG_FORMAT=json
 # The synced venv runs directly: `uv run` re-resolved the environment at every start (and
 # writes to /app, which the non-root user can't), and this way Python is PID 1 and gets
 # SIGTERM itself.

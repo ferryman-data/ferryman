@@ -3,6 +3,7 @@ import logging
 from dataroute.config import Settings
 from dataroute.connectors.registry import get_registry
 from dataroute.db.session import build_engine, build_session_factory
+from dataroute.logs import configure_logging, log_context
 from dataroute.ops import OpsServer, Progress, database_reachable
 from dataroute.secrets import build_secret_resolver
 from dataroute.worker.cleanup import startup_cleanup
@@ -10,12 +11,17 @@ from dataroute.worker.executor import RunExecutor
 from dataroute.worker.service import BatchWorker
 from dataroute.worker.signals import ShutdownFlag, install_signal_handler
 
-logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
 
 
 def main() -> None:
     settings = Settings()
+    configure_logging(settings.log_format)
+    with log_context(worker_id=settings.worker_id):
+        _run(settings)
+
+
+def _run(settings: Settings) -> None:
     engine = build_engine(settings.db_url)
     Session = build_session_factory(engine)
     registry = get_registry()

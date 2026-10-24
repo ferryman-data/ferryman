@@ -1,3 +1,4 @@
+import contextvars
 import logging
 import threading
 import uuid
@@ -45,8 +46,10 @@ class ClaimHeartbeat:
         self._interval = interval_seconds
         self._stop = threading.Event()
         self._lost = threading.Event()
+        # In a copy of the creator's context, so its log lines carry the run's ids.
         self._thread = threading.Thread(
-            target=self._loop, name=f"heartbeat-{run_id}", daemon=True
+            target=contextvars.copy_context().run, args=(self._loop,),
+            name=f"heartbeat-{run_id}", daemon=True,
         )
 
     @property

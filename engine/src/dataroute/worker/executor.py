@@ -27,6 +27,7 @@ from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, ReadStrategy, RunStatus, WriteMode
+from dataroute.logs import bind_log_context, log_context
 from dataroute.ops import Progress
 from dataroute.records import Record
 from dataroute.secrets import EnvSecretResolver, SecretResolver, resolve_config
@@ -112,11 +113,16 @@ class RunExecutor:
         self._progress = progress
 
     def execute(self, run_id: uuid.UUID) -> None:
+        with log_context(run_id=run_id):
+            self._execute(run_id)
+
+    def _execute(self, run_id: uuid.UUID) -> None:
         run = self._session.get(PipelineRun, run_id)
         if run is None:
             self._session.execute(sa.delete(RunClaim).where(RunClaim.run_id == run_id))
             self._session.commit()
             return
+        bind_log_context(pipeline_id=run.pipeline_id)
 
         # Every write below is conditioned on this token. If the stale-claim sweep re-queued
         # the run and another worker claimed it, the writes stop matching and this execution
@@ -126,6 +132,7 @@ class RunExecutor:
             # Cancel and the stale-claim sweep clear the token, and `claim_token = NULL`
             # would match it, so every fenced write below would resurrect the run.
             return
+        log.info("Run started (attempt %d)", run.attempt)
         pipeline = self._session.get(Pipeline, run.pipeline_id)
         if pipeline is not None:
             # A copy outside the session, so the commits below can't expire it: the run
@@ -337,18 +344,22 @@ class RunExecutor:
                 run_id, token, RunStatus.CANCELLED, "The pipeline was disabled before this run started."
             )
 
-        except PipelineConfigError:
+        except PipelineConfigError as exc:
             outcome = "config_error"
+            log.warning("Run stopped on a configuration error: %s", exc)
             finished = self._finish(run_id, token, RunStatus.CONFIG_ERROR, traceback.format_exc())
 
         except Exception:
             outcome = "failed"
+            log.exception("Run failed")
             finished = self._finish(run_id, token, RunStatus.FAILED, traceback.format_exc())
 
         finally:
             if outcome is not None:
+                elapsed = time_module.monotonic() - started
                 RUNS_FINISHED.labels(outcome).inc()
-                RUN_SECONDS.labels(outcome).observe(time_module.monotonic() - started)
+                RUN_SECONDS.labels(outcome).observe(elapsed)
+                log.info("Run finished: %s after %.1fs", outcome, elapsed)
             if heartbeat is not None:
                 heartbeat.stop()
             if source is not None:

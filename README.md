@@ -208,6 +208,7 @@ All engine settings are environment variables with the `DATAROUTE_` prefix.
 | `DATAROUTE_SCHEDULER_INTERVAL_SECONDS` | `10` | How often the scheduler ticks. |
 | `DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS` | `600` | A run whose worker stops heartbeating for this long is re-queued. |
 | `DATAROUTE_WORKER_HEARTBEAT_SECONDS` | `30` | Must be positive and below the stale threshold, or the process refuses to start. |
+| `DATAROUTE_LOG_FORMAT` | `text` | `json` writes one JSON object per log line, for a log collector; the images set it. `text` is for a terminal. |
 | `DATAROUTE_OPS_PORT` | `9110` | Where every engine process serves `/metrics`, and the scheduler and the worker `/livez` and `/readyz`. Keep it internal; the API serves its probes on its own port instead. |
 
 ### Steps
@@ -245,6 +246,8 @@ Every engine process serves Prometheus metrics at `GET /metrics` on `DATAROUTE_O
 
 No metric carries a pipeline or tenant label: series would grow with every customer, and which pipeline is failing is the product's question (runs, statuses and errors are in the UI), not the metrics backend's.
 
+The database is the record of every run, its status and its row counts; the UI and the API read it. `dataroute_rows_total` and the run counters are the same events added up for operators, and they lose increments when a process restarts or dies between scrapes. When the two disagree, the database is right. For per-pipeline charts in Grafana, query `pipeline_runs` through a Postgres data source rather than adding labels here.
+
 | Metric | Type | From | What it says |
 |---|---|---|---|
 | `dataroute_runs_finished_total{outcome}` | counter | worker | Runs a worker stopped executing: `succeeded`, `failed`, `config_error`, `cancelled`, `handed_back` (a graceful stop returned it to the queue) or `claim_lost` (cancelled, or re-queued under it). |
@@ -273,6 +276,16 @@ Starting points for alerts, based on general practice rather than measured thres
 - Runs failing: `sum(rate(dataroute_runs_finished_total{outcome=~"failed|config_error"}[15m])) > 0`. The UI says which pipeline.
 - Scheduler stopped: `time() - max(dataroute_scheduler_last_tick_timestamp_seconds) > 300`.
 - Workers reclaimed: `increase(dataroute_stale_claims_reclaimed_total[1h]) > 0` means workers are dying mid-run (OOM, eviction).
+
+### Logs
+
+Every engine process writes its log to stderr. With `DATAROUTE_LOG_FORMAT=json`, which the images set, each line is one JSON object:
+
+```json
+{"timestamp": "2026-10-24T02:21:40.112+00:00", "level": "WARNING", "logger": "dataroute.worker.executor", "message": "...", "worker_id": "worker-7d9f", "run_id": "…", "pipeline_id": "…"}
+```
+
+A worker's lines carry `worker_id`, and while it executes a run, `run_id` and `pipeline_id`, including the lines its heartbeat thread writes. A worker logs each run's start and how it finished, with a failed run's traceback. A traceback goes in one `exception` field, not across lines, and so does a crash. The API's own lines and uvicorn's access log go through the same formatter. In `text` format the same ids follow the message in brackets.
 
 ### Serving the web app
 

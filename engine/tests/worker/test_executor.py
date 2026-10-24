@@ -1662,3 +1662,47 @@ def test_a_misconfigured_run_is_counted_as_a_config_error(session, tenant):
 
     assert run.status == RunStatus.CONFIG_ERROR
     assert _metric("dataroute_runs_finished_total", outcome="config_error") == before + 1
+
+
+
+def test_a_run_logs_with_its_run_and_pipeline_ids_and_drops_them_after(session, tenant):
+    from dataroute.logs import _context
+
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    seen = []
+    source = _make_fake_source()
+    source.extract.side_effect = lambda *a: (seen.append(_context.get()), iter([]))[1]
+    registry = MagicMock()
+    registry.get_source.return_value = source
+    registry.get_destination.return_value = _make_fake_dst()
+
+    RunExecutor(session=session, registry=registry, worker_id="w", batch_size=100).execute(run.id)
+
+    assert seen == [{"run_id": str(run.id), "pipeline_id": str(pipeline.id)}]
+    assert _context.get() == {}
+
+
+def test_a_run_logs_its_start_and_how_it_finished(session, tenant, mocker):
+    log = mocker.patch("dataroute.worker.executor.log")
+    _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(1, 0, 0))
+    log.info.assert_any_call("Run started (attempt %d)", 1)
+    finished = [c for c in log.info.call_args_list if c.args[0].startswith("Run finished")]
+    assert [c.args[1] for c in finished] == ["succeeded"]
+
+
+def test_a_failed_run_logs_its_traceback(session, tenant, mocker):
+    log = mocker.patch("dataroute.worker.executor.log")
+    source = _make_fake_source()
+    source.extract.side_effect = RuntimeError("connection reset")
+    _run_for_metrics(session, tenant, source)
+    log.exception.assert_called_once_with("Run failed")
+
+
+def test_a_config_error_logs_its_message_without_a_traceback(session, tenant, mocker):
+    log = mocker.patch("dataroute.worker.executor.log")
+    source = _make_fake_source()
+    source.discover.return_value = SourceSchema(stream="users", columns={})
+    _run_for_metrics(session, tenant, source)
+    (call,) = [c for c in log.warning.call_args_list if c.args[0].startswith("Run stopped")]
+    assert "not found" in str(call.args[1])
+    log.exception.assert_not_called()

@@ -2,16 +2,17 @@ import logging
 
 from dataroute.config import Settings
 from dataroute.db.session import build_engine, build_session_factory
+from dataroute.logs import configure_logging
 from dataroute.ops import OpsServer, Progress, database_reachable
 from dataroute.scheduler.service import SchedulerService
 from dataroute.worker.signals import ShutdownFlag, install_signal_handler
 
-logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
 
 
 def main() -> None:
     settings = Settings()
+    configure_logging(settings.log_format)
     engine = build_engine(settings.db_url)
     Session = build_session_factory(engine)
     shutdown = ShutdownFlag()

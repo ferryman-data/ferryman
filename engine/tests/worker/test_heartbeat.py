@@ -169,3 +169,19 @@ def test_the_thread_reports_each_beat_even_one_that_failed(file_engine, monkeypa
     hb.stop()
     assert len(reported) >= 2
     assert REGISTRY.get_sample_value("dataroute_heartbeat_failures_total") - failures == len(reported)
+
+
+def test_the_thread_logs_with_the_ids_bound_where_it_was_created(file_engine):
+    from dataroute.logs import _context, log_context
+
+    token = uuid.uuid4()
+    run_id = _claimed_run(file_engine, token)
+    seen = []
+    with log_context(run_id=run_id, worker_id="w-1"):
+        hb = ClaimHeartbeat(
+            file_engine, run_id, token, interval_seconds=0.02, on_beat=lambda: seen.append(_context.get())
+        )
+    hb.start()
+    time.sleep(0.1)
+    hb.stop()
+    assert seen and seen[0] == {"run_id": str(run_id), "worker_id": "w-1"}
