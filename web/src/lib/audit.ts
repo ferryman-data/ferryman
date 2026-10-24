@@ -17,7 +17,11 @@ const LABELS: Record<string, string> = {
   'run.cancel': 'Cancelled run',
   'user.create': 'Created user',
   'user.update': 'Edited user',
+  'user.set_role': 'Changed role',
   'user.delete': 'Deleted user',
+  'role.create': 'Created role',
+  'role.update': 'Edited role',
+  'role.delete': 'Deleted role',
   'alert_channel.create': 'Added alert channel',
   'alert_channel.update': 'Edited alert channel',
   'alert_channel.delete': 'Deleted alert channel',
@@ -34,6 +38,7 @@ export const AUDIT_AREAS = [
   { value: 'pipeline.', label: 'Pipelines' },
   { value: 'run.', label: 'Runs' },
   { value: 'user.', label: 'Users' },
+  { value: 'role.', label: 'Roles' },
   { value: 'alert_channel.', label: 'Alerts' },
 ]
 

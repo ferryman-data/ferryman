@@ -55,8 +55,18 @@ describe('AUDIT_AREAS', () => {
       'pipeline.',
       'run.',
       'user.',
+      'role.',
       'alert_channel.',
     ])
+  })
+})
+
+describe('labels for every recorded action', () => {
+  it('words role changes too', () => {
+    expect(actionLabel('user.set_role')).toBe('Changed role')
+    expect(actionLabel('role.create')).toBe('Created role')
+    expect(actionLabel('role.update')).toBe('Edited role')
+    expect(actionLabel('role.delete')).toBe('Deleted role')
   })
 })
 
