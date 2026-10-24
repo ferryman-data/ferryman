@@ -98,4 +98,14 @@ class PipelineRun(Base):
         sa.Index("ix_pipeline_runs_pipeline_queued", "pipeline_id", "queued_at"),
         # The retention purge: runs queued before a cutoff, across every tenant.
         sa.Index("ix_pipeline_runs_queued_at", "queued_at"),
+        # A pipeline's latest run holding a checkpoint: what the next run resumes from
+        # (executor._load_checkpoint) and what the retention purge keeps. Without it, a
+        # pipeline with no checkpoints was scanned end to end for one.
+        sa.Index(
+            "ix_pipeline_runs_checkpoint",
+            "pipeline_id",
+            "queued_at",
+            postgresql_where=sa.text("checkpoint_data IS NOT NULL"),
+            sqlite_where=sa.text("checkpoint_data IS NOT NULL"),
+        ),
     )
