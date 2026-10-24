@@ -3,6 +3,7 @@ import time
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import JSONResponse
 from prometheus_client import Counter, Histogram
 from sqlalchemy import Engine
@@ -58,7 +59,23 @@ def create_app(
         engine = build_engine(settings.db_url)
     key = secret_key or settings.secret_key
 
-    app = FastAPI(title="DataRoute API", version="0.1.0")
+    # The docs pages and their "Try it out" requests use relative URLs: the web image serves the
+    # API under /api, so FastAPI's absolute /openapi.json (and OpenAPI's default server "/")
+    # reached the SPA there, and /api/docs was a blank page. Relative, the same pages work at
+    # /docs on the API's own port and at /api/docs behind the proxy.
+    app = FastAPI(
+        title="DataRoute API", version="0.1.0", docs_url=None, redoc_url=None, servers=[{"url": "."}]
+    )
+    app.add_route(
+        "/docs",
+        lambda request: get_swagger_ui_html(openapi_url="openapi.json", title="DataRoute API"),
+        include_in_schema=False,
+    )
+    app.add_route(
+        "/redoc",
+        lambda request: get_redoc_html(openapi_url="openapi.json", title="DataRoute API"),
+        include_in_schema=False,
+    )
     app.state.session_factory = build_session_factory(engine)
     app.state.fernet = Fernet(key) if key else None  # secret store; None until configured
     app.state.login_throttle = LoginThrottle()
