@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { api, type Pipeline, type RestartPoint } from '../api/client'
 import { useCan } from '../auth/permissions'
 import { restartText } from '../lib/restart'
@@ -106,87 +105,84 @@ export function RestartButton({ pipeline, onChanged }: Props) {
       >
         <RestartIcon />
       </button>
-      {/* Portalled: rendered inside .page-head, its Select took the page head's button style. */}
-      {open &&
-        createPortal(
-          <ConfirmDialog
-            title={`Restart ${pipeline.name}`}
-            body="Choose where the next run starts. Rows already in the destination are matched on the primary key, so nothing is duplicated."
-            confirmLabel="Restart"
-            danger={false}
-            busy={busy}
-            error={error}
-            canConfirm={from === 'start' || runId !== ''}
-            onConfirm={() => void confirm()}
-            onCancel={() => setOpen(false)}
-          >
-            <fieldset className="modal-field restart-choices">
-              <legend>
-                <span className="field-name">Start from</span>
-              </legend>
+      {open && (
+        <ConfirmDialog
+          title={`Restart ${pipeline.name}`}
+          body="Choose where the next run starts. Rows already in the destination are matched on the primary key, so nothing is duplicated."
+          confirmLabel="Restart"
+          danger={false}
+          busy={busy}
+          error={error}
+          canConfirm={from === 'start' || runId !== ''}
+          onConfirm={() => void confirm()}
+          onCancel={() => setOpen(false)}
+        >
+          <fieldset className="modal-field restart-choices">
+            <legend>
+              <span className="field-name">Start from</span>
+            </legend>
+            <label className="radio-block">
+              <input
+                type="radio"
+                name="restart-from"
+                checked={from === 'start'}
+                onChange={() => setFrom('start')}
+              />
+              <span>
+                The beginning
+                <span className="muted small">{beginning}</span>
+              </span>
+            </label>
+            {incremental && (
               <label className="radio-block">
                 <input
                   type="radio"
                   name="restart-from"
-                  checked={from === 'start'}
-                  onChange={() => setFrom('start')}
+                  checked={from === 'run'}
+                  disabled={points !== null && points.length === 0}
+                  onChange={() => setFrom('run')}
                 />
                 <span>
-                  The beginning
-                  <span className="muted small">{beginning}</span>
-                </span>
-              </label>
-              {incremental && (
-                <label className="radio-block">
-                  <input
-                    type="radio"
-                    name="restart-from"
-                    checked={from === 'run'}
-                    disabled={points !== null && points.length === 0}
-                    onChange={() => setFrom('run')}
-                  />
-                  <span>
-                    A past run
-                    <span className="muted small">
-                      {points !== null && points.length === 0
-                        ? 'No successful run has left a watermark to go back to.'
-                        : "Reads the rows past that run's watermark again."}
-                    </span>
-                  </span>
-                </label>
-              )}
-              {incremental && from === 'run' && points && points.length > 0 && (
-                <Select
-                  ariaLabel="Run to restart from"
-                  value={runId}
-                  options={points.map((p) => ({
-                    value: p.run_id,
-                    label: `${shortWhen(p.completed_at)} · ${String(p.cursor_value)}`,
-                  }))}
-                  onChange={setRunId}
-                />
-              )}
-            </fieldset>
-            {mayRun && (
-              <label className="toggle-field modal-field">
-                Run now
-                <span className="switch">
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-label="Run now"
-                    checked={runNow}
-                    onChange={(e) => setRunNow(e.target.checked)}
-                  />
-                  <span className="track" aria-hidden>
-                    <span className="knob" />
+                  A past run
+                  <span className="muted small">
+                    {points !== null && points.length === 0
+                      ? 'No successful run has left a watermark to go back to.'
+                      : "Reads the rows past that run's watermark again."}
                   </span>
                 </span>
               </label>
             )}
-          </ConfirmDialog>,
-          document.body,
-        )}
+            {incremental && from === 'run' && points && points.length > 0 && (
+              <Select
+                ariaLabel="Run to restart from"
+                value={runId}
+                options={points.map((p) => ({
+                  value: p.run_id,
+                  label: `${shortWhen(p.completed_at)} · ${String(p.cursor_value)}`,
+                }))}
+                onChange={setRunId}
+              />
+            )}
+          </fieldset>
+          {mayRun && (
+            <label className="toggle-field modal-field">
+              Run now
+              <span className="switch">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label="Run now"
+                  checked={runNow}
+                  onChange={(e) => setRunNow(e.target.checked)}
+                />
+                <span className="track" aria-hidden>
+                  <span className="knob" />
+                </span>
+              </span>
+            </label>
+          )}
+        </ConfirmDialog>
+      )}
     </>
   )
 }

@@ -88,7 +88,7 @@ npm run build
 - **Dialogs:**
   - Use `ConfirmDialog`: it can't be dismissed while `busy`, ignores a drag that ends on the backdrop, and traps Tab.
   - A dialog that shows a secret once is `dismissible={false}`.
-  - Portal a dialog to `document.body` when it renders inside a styled container (`RestartButton`).
+  - `ConfirmDialog` renders itself at `document.body`, so it inherits nothing from where it is opened. Never add a second portal around one, and never style a dialog through an ancestor selector.
 - **Tables (`table.grid`):**
   - Every one sits in a `div.table-scroll` and has one `.grow` column. Never make the table `overflow: hidden`.
   - Long values go in a `.cap` span with a `title`.
