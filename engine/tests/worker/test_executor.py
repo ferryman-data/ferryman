@@ -1599,3 +1599,66 @@ def test_unwritable_terminal_status_keeps_the_claim_for_the_sweeper(session, ten
     SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
     session.expire_all()
     assert session.get(PipelineRun, run.id).status == RunStatus.QUEUED
+
+
+def _metric(name, **labels):
+    from prometheus_client import REGISTRY
+
+    return REGISTRY.get_sample_value(name, labels) or 0
+
+
+def _run_for_metrics(session, tenant, source, write_result=None):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    registry = MagicMock()
+    registry.get_source.return_value = source
+    registry.get_destination.return_value = _make_fake_dst(write_result)
+    RunExecutor(session=session, registry=registry, worker_id="w", batch_size=100).execute(run.id)
+    session.refresh(run)
+    return run
+
+
+def test_a_succeeded_run_is_counted_with_the_rows_it_moved(session, tenant):
+    before = {
+        "succeeded": _metric("dataroute_runs_finished_total", outcome="succeeded"),
+        "timed": _metric("dataroute_run_duration_seconds_count", outcome="succeeded"),
+        **{k: _metric("dataroute_rows_total", kind=k) for k in ("extracted", "inserted", "updated", "deleted")},
+    }
+    run = _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(
+        records_written=5, records_skipped=0, bytes_written=0,
+        records_inserted=3, records_updated=2, records_deleted=4,
+    ))
+    assert run.status == RunStatus.SUCCEEDED
+    assert _metric("dataroute_runs_finished_total", outcome="succeeded") == before["succeeded"] + 1
+    assert _metric("dataroute_run_duration_seconds_count", outcome="succeeded") == before["timed"] + 1
+    for kind, moved in (("extracted", 1), ("inserted", 3), ("updated", 2), ("deleted", 4)):
+        assert _metric("dataroute_rows_total", kind=kind) == before[kind] + moved
+
+
+def test_counts_a_destination_cannot_tell_are_not_counted_as_zero_rows(session, tenant):
+    before = _metric("dataroute_rows_total", kind="inserted")
+    _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(1, 0, 0))
+    assert _metric("dataroute_rows_total", kind="inserted") == before
+
+
+def test_a_failed_run_is_counted_as_failed_and_moves_no_rows(session, tenant):
+    source = _make_fake_source()
+    source.extract.side_effect = RuntimeError("connection reset")
+    failed = _metric("dataroute_runs_finished_total", outcome="failed")
+    extracted = _metric("dataroute_rows_total", kind="extracted")
+
+    run = _run_for_metrics(session, tenant, source)
+
+    assert run.status == RunStatus.FAILED
+    assert _metric("dataroute_runs_finished_total", outcome="failed") == failed + 1
+    assert _metric("dataroute_rows_total", kind="extracted") == extracted
+
+
+def test_a_misconfigured_run_is_counted_as_a_config_error(session, tenant):
+    source = _make_fake_source()
+    source.discover.return_value = SourceSchema(stream="users", columns={})
+    before = _metric("dataroute_runs_finished_total", outcome="config_error")
+
+    run = _run_for_metrics(session, tenant, source)
+
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert _metric("dataroute_runs_finished_total", outcome="config_error") == before + 1

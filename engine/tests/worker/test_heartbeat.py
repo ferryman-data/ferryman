@@ -161,7 +161,11 @@ def test_the_thread_reports_each_beat_even_one_that_failed(file_engine, monkeypa
 
     monkeypatch.setattr(hb, "beat", failing)
     mocker.patch("dataroute.worker.heartbeat.log")
+    from prometheus_client import REGISTRY
+
+    failures = REGISTRY.get_sample_value("dataroute_heartbeat_failures_total") or 0
     hb.start()
     time.sleep(0.3)
     hb.stop()
     assert len(reported) >= 2
+    assert REGISTRY.get_sample_value("dataroute_heartbeat_failures_total") - failures == len(reported)

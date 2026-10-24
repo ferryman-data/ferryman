@@ -5,6 +5,8 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import sqlalchemy as sa
+from prometheus_client import REGISTRY
+from prometheus_client.exposition import choose_encoder
 from sqlalchemy import Engine
 from sqlalchemy.pool import NullPool
 
@@ -52,11 +54,15 @@ def database_reachable(engine: Engine) -> Check:
 
 
 class OpsServer:
-    # Probes for the worker and scheduler, which serve no other HTTP. It runs on its own
-    # port and thread; the API answers its probes on its own port instead, where they prove
-    # the server that handles requests is serving.
-    def __init__(self, port: int, live: Check, ready: Check, host: str = "0.0.0.0") -> None:
-        self._server = ThreadingHTTPServer((host, port), _handler({"/livez": live, "/readyz": ready}))
+    # /metrics for every process, and the probes of the worker and scheduler, which serve no
+    # other HTTP. Its own port and thread, which nothing routes to. The API answers its probes
+    # on its own port, where they prove the server handling requests is serving, but never
+    # its metrics: the web image forwards everything under /api to that port.
+    def __init__(
+        self, port: int, live: Check | None = None, ready: Check | None = None, host: str = "0.0.0.0"
+    ) -> None:
+        checks = {path: c for path, c in (("/livez", live), ("/readyz", ready)) if c is not None}
+        self._server = ThreadingHTTPServer((host, port), _handler(checks))
         self._server.daemon_threads = True
         self._thread = threading.Thread(target=self._server.serve_forever, name="ops-server", daemon=True)
 
@@ -75,6 +81,10 @@ class OpsServer:
 def _handler(checks: dict[str, Check]) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
+            if self.path == "/metrics":
+                encode, content_type = choose_encoder(self.headers.get("Accept", ""))
+                self._reply(200, encode(REGISTRY), content_type)
+                return
             check = checks.get(self.path)
             if check is None:
                 self._reply(404, b"not found\n")
@@ -83,9 +93,9 @@ def _handler(checks: dict[str, Check]) -> type[BaseHTTPRequestHandler]:
             else:
                 self._reply(503, b"unavailable\n")
 
-        def _reply(self, status: int, body: bytes) -> None:
+        def _reply(self, status: int, body: bytes, content_type: str = "text/plain; charset=utf-8") -> None:
             self.send_response(status)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

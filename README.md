@@ -136,12 +136,12 @@ DATAROUTE_SEED_MEMBER_EMAIL=member@example.com DATAROUTE_SEED_MEMBER_PASSWORD=ch
 Run the three engine processes, each in its own terminal with the same environment:
 
 ```bash
-uv run dataroute-api                               # listens on :8000
-uv run dataroute-scheduler                         # probes on :9110
-DATAROUTE_OPS_PORT=9111 uv run dataroute-worker    # probes on :9111
+DATAROUTE_OPS_PORT=9112 uv run dataroute-api      # :8000, metrics on :9112
+uv run dataroute-scheduler                        # probes and metrics on :9110
+DATAROUTE_OPS_PORT=9111 uv run dataroute-worker   # probes and metrics on :9111
 ```
 
-The scheduler and the worker each serve their health probes on `DATAROUTE_OPS_PORT` (9110 by default), so on one machine give each process its own port, or the second fails to start with "Address already in use".
+Every engine process serves `/metrics` (and the scheduler and worker their health probes) on `DATAROUTE_OPS_PORT`, 9110 by default, so on one machine give each process its own port, or the second fails to start with "Address already in use".
 
 Run the UI:
 
@@ -183,9 +183,9 @@ git config core.hooksPath .githooks
 |---|---|---|---|
 | Control-plane Postgres | Any Postgres 16 you operate | 1 | Holds all state and the job queue. Back it up. |
 | Migrations | `engine/Dockerfile.api` image, `alembic upgrade head` | Once per release | Run it to completion before starting the new API, scheduler and worker. |
-| API | `engine/Dockerfile.api`, `dataroute-api` | 1 or more | Listens on `0.0.0.0:8000`, which also serves its health probes (see below). |
-| Scheduler | `engine/Dockerfile.scheduler`, `dataroute-scheduler` | 1 | Running more is safe: the database prevents a duplicate run being queued. Health probes on port `9110`. |
-| Worker | `engine/Dockerfile.worker`, `dataroute-worker` | 1 or more | Scale out for throughput; workers claim runs through the database. Includes the SQL Server ODBC driver. Health probes on port `9110`. |
+| API | `engine/Dockerfile.api`, `dataroute-api` | 1 or more | Listens on `0.0.0.0:8000`, which also serves its health probes (see below). Metrics on port `9110`. |
+| Scheduler | `engine/Dockerfile.scheduler`, `dataroute-scheduler` | 1 | Running more is safe: the database prevents a duplicate run being queued. Health probes and metrics on port `9110`. |
+| Worker | `engine/Dockerfile.worker`, `dataroute-worker` | 1 or more | Scale out for throughput; workers claim runs through the database. Includes the SQL Server ODBC driver. Health probes and metrics on port `9110`. |
 | Web | `web/Dockerfile`, `--target web` (nginx) | 1 or more | Serves the SPA and forwards `/api/*` to the API. Listens on `8080`. See below. |
 
 The images run as an unprivileged user (uid 10001) and start their process directly, so it receives `SIGTERM` itself.
@@ -208,7 +208,7 @@ All engine settings are environment variables with the `DATAROUTE_` prefix.
 | `DATAROUTE_SCHEDULER_INTERVAL_SECONDS` | `10` | How often the scheduler ticks. |
 | `DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS` | `600` | A run whose worker stops heartbeating for this long is re-queued. |
 | `DATAROUTE_WORKER_HEARTBEAT_SECONDS` | `30` | Must be positive and below the stale threshold, or the process refuses to start. |
-| `DATAROUTE_OPS_PORT` | `9110` | Where the scheduler and the worker serve `/livez` and `/readyz`. Keep it internal; the API serves its probes on its own port instead. |
+| `DATAROUTE_OPS_PORT` | `9110` | Where every engine process serves `/metrics`, and the scheduler and the worker `/livez` and `/readyz`. Keep it internal; the API serves its probes on its own port instead. |
 
 ### Steps
 
@@ -238,6 +238,41 @@ Every engine process answers two probes. Both return `200` or `503`, and neither
 The API's probes are on its public port, and the web image forwards `/api/*`, so `/api/livez` and `/api/readyz` are reachable from outside. They reveal only whether the API can reach its database. The ops port has nothing behind the web image and should not be exposed.
 
 On Kubernetes, point `livenessProbe` and `readinessProbe` at these paths. The liveness window is already ten minutes by default (the stale-claim threshold), so a short probe period with a `failureThreshold` of 3 is enough. Give the readiness probe a `timeoutSeconds` of at least 5: the database check waits up to 3 seconds to connect before answering 503, and Kubernetes' default of 1 second would count a slow answer as a failure before it arrives. The images also define a Docker `HEALTHCHECK` on `/livez`.
+
+### Metrics
+
+Every engine process serves Prometheus metrics at `GET /metrics` on `DATAROUTE_OPS_PORT` (9110), in the text format or OpenMetrics, whichever the scraper asks for. Scrape all of them. The port is internal: the API's metrics are deliberately not on port 8000, which the web image exposes under `/api`.
+
+No metric carries a pipeline or tenant label: series would grow with every customer, and which pipeline is failing is the product's question (runs, statuses and errors are in the UI), not the metrics backend's.
+
+| Metric | Type | From | What it says |
+|---|---|---|---|
+| `dataroute_runs_finished_total{outcome}` | counter | worker | Runs a worker stopped executing: `succeeded`, `failed`, `config_error`, `cancelled`, `handed_back` (a graceful stop returned it to the queue) or `claim_lost` (cancelled, or re-queued under it). |
+| `dataroute_run_duration_seconds{outcome}` | histogram | worker | Time a worker spent on a run, claim to finish. |
+| `dataroute_rows_total{kind}` | counter | worker | Rows moved by successful runs: `extracted`, `inserted`, `updated`, `deleted` (the last three only where the destination can tell). |
+| `dataroute_worker_busy` | gauge | worker | 1 while executing a run. Averaged over workers, it is utilisation. |
+| `dataroute_worker_loop_errors_total` | counter | worker | Claiming or bookkeeping that raised, apart from runs' own failures. |
+| `dataroute_heartbeat_failures_total` | counter | worker | Claim heartbeats that could not reach the database. Enough in a row and the sweep re-queues a live run. |
+| `dataroute_runs_active{status}` | gauge | scheduler | Runs in each active status (`QUEUED` … `MERGING`), across every tenant, as of the last tick. |
+| `dataroute_oldest_queued_run_age_seconds` | gauge | scheduler | How long the oldest run a worker could claim has waited; a retry still in its backoff doesn't count. |
+| `dataroute_runs_enqueued_total{kind}` | counter | scheduler | Runs queued, `scheduled` or `retry`. |
+| `dataroute_stale_claims_reclaimed_total` | counter | scheduler | Runs taken back from a worker that stopped heartbeating. |
+| `dataroute_scheduler_tick_duration_seconds` | histogram | scheduler | Time per tick. |
+| `dataroute_scheduler_tick_errors_total` | counter | scheduler | Ticks that raised. |
+| `dataroute_scheduler_last_tick_timestamp_seconds` | gauge | scheduler | When the last tick finished without raising. |
+| `dataroute_http_requests_total{method,route,status}` | counter | API | Requests by route template (`/pipelines/{pipeline_id}`), never the raw path. `route="unmatched"` is a request no route took, including the CSRF check's refusals. |
+| `dataroute_http_request_duration_seconds{method,route}` | histogram | API | Request time by route template. |
+
+Each process also exports the client library's standard `process_*` and `python_*` metrics (memory, CPU, open files, garbage collection).
+
+The two queue gauges are read from the database by every scheduler replica, so they agree: aggregate them with `max`, never `sum`. Every other metric is per process; sum across pods.
+
+Starting points for alerts, based on general practice rather than measured thresholds for this system:
+
+- Workers falling behind: `max(dataroute_oldest_queued_run_age_seconds) > 600`.
+- Runs failing: `sum(rate(dataroute_runs_finished_total{outcome=~"failed|config_error"}[15m])) > 0`. The UI says which pipeline.
+- Scheduler stopped: `time() - max(dataroute_scheduler_last_tick_timestamp_seconds) > 300`.
+- Workers reclaimed: `increase(dataroute_stale_claims_reclaimed_total[1h]) > 0` means workers are dying mid-run (OOM, eviction).
 
 ### Serving the web app
 

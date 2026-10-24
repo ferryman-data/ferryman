@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime, timezone
 
 import sqlalchemy as sa
+from prometheus_client import Counter, Gauge
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,6 +18,13 @@ from dataroute.worker.signals import ShutdownFlag
 log = logging.getLogger(__name__)
 
 _SHUTDOWN_POLL_SECONDS = 1.0
+
+BUSY = Gauge("dataroute_worker_busy", "1 while this worker is executing a run, else 0.")
+LOOP_ERRORS = Counter(
+    "dataroute_worker_loop_errors",
+    "Worker loop iterations that raised: claiming or bookkeeping, not a run's own failure, "
+    "which the run records.",
+)
 
 
 class BatchWorker:
@@ -43,6 +51,7 @@ class BatchWorker:
             try:
                 self.run_once()
             except Exception:
+                LOOP_ERRORS.inc()
                 log.exception("Worker iteration failed")
                 self._session.rollback()
             self._session.expire_all()
@@ -62,7 +71,8 @@ class BatchWorker:
     def run_once(self) -> None:
         run_id = self._try_claim_next_run()
         if run_id is not None:
-            self._executor.execute(run_id)
+            with BUSY.track_inprogress():
+                self._executor.execute(run_id)
 
     def _try_claim_next_run(self) -> uuid.UUID | None:
         now = datetime.now(timezone.utc)

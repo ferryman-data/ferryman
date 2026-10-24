@@ -7,6 +7,7 @@ from datetime import date, datetime, time, timezone
 from decimal import Decimal
 
 import sqlalchemy as sa
+from prometheus_client import Counter, Histogram
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -43,6 +44,25 @@ log = logging.getLogger(__name__)
 # sweep re-queues the run once the heartbeat has stopped refreshing it.
 _FINISH_ATTEMPTS = 3
 _FINISH_RETRY_DELAY = 2.0
+
+RUNS_FINISHED = Counter(
+    "dataroute_runs_finished",
+    "Runs this worker stopped executing, by how they ended: succeeded, failed, config_error, "
+    "cancelled, handed_back (a graceful stop) or claim_lost (cancelled or re-queued under it).",
+    ["outcome"],
+)
+RUN_SECONDS = Histogram(
+    "dataroute_run_duration_seconds",
+    "Time this worker spent executing a run, by how it ended.",
+    ["outcome"],
+    buckets=(1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600),
+)
+ROWS = Counter(
+    "dataroute_rows",
+    "Rows moved by runs that succeeded: extracted from the source, and inserted, updated and "
+    "deleted at the destination where it can tell.",
+    ["kind"],
+)
 
 
 class _ClaimLost(Exception):
@@ -116,6 +136,8 @@ class RunExecutor:
         source = None
         destination = None
         finished = False
+        outcome = None
+        started = time_module.monotonic()
         heartbeat = None
         if self._heartbeat_interval:
             # The worker's loop is blocked in this call for the whole run, so the heartbeat
@@ -287,6 +309,12 @@ class RunExecutor:
                 succeeded["checkpoint_data"] = watermark
             self._set_run(run_id, token, **succeeded)
             finished = True
+            outcome = "succeeded"
+            ROWS.labels("extracted").inc(records_extracted)
+            for kind in ("inserted", "updated", "deleted"):
+                count = getattr(result, f"records_{kind}")
+                if count is not None:
+                    ROWS.labels(kind).inc(count)
             # Nothing reads staging once the apply has committed (a retry re-extracts into a
             # new one). Left until another pipeline's run in the schema dropped it, a pipeline
             # alone in its schema kept a second copy of its last load there for good.
@@ -296,23 +324,31 @@ class RunExecutor:
             )
 
         except _ClaimLost:
+            outcome = "claim_lost"
             self._session.rollback()
 
         except _ShuttingDown:
+            outcome = "handed_back"
             self._hand_back(run_id, token)
 
         except _PipelineDisabled:
+            outcome = "cancelled"
             finished = self._finish(
                 run_id, token, RunStatus.CANCELLED, "The pipeline was disabled before this run started."
             )
 
         except PipelineConfigError:
+            outcome = "config_error"
             finished = self._finish(run_id, token, RunStatus.CONFIG_ERROR, traceback.format_exc())
 
         except Exception:
+            outcome = "failed"
             finished = self._finish(run_id, token, RunStatus.FAILED, traceback.format_exc())
 
         finally:
+            if outcome is not None:
+                RUNS_FINISHED.labels(outcome).inc()
+                RUN_SECONDS.labels(outcome).observe(time_module.monotonic() - started)
             if heartbeat is not None:
                 heartbeat.stop()
             if source is not None:

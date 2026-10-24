@@ -67,7 +67,7 @@ def _get(server: OpsServer, path: str) -> tuple[int, str]:
 def serve():
     servers = []
 
-    def start(live, ready):
+    def start(live=None, ready=None):
         server = OpsServer(0, live=live, ready=ready, host="127.0.0.1")
         server.start()
         servers.append(server)
@@ -97,5 +97,31 @@ def test_a_failing_liveness_check_is_503(serve):
 
 def test_any_other_path_is_404(serve):
     server = serve(live=lambda: True, ready=lambda: True)
-    assert _get(server, "/metrics")[0] == 404
     assert _get(server, "/")[0] == 404
+    assert _get(server, "/livez/")[0] == 404
+
+
+def test_metrics_serves_the_process_registry(serve):
+    from prometheus_client import Counter
+
+    Counter("dataroute_test_ops_served", "Proves /metrics reads the process registry.").inc()
+    status, body = _get(serve(), "/metrics")
+    assert status == 200
+    assert "dataroute_test_ops_served_total 1.0" in body
+    assert "python_info" in body
+
+
+def test_metrics_speaks_openmetrics_to_a_scraper_that_asks_for_it(serve):
+    request = urllib.request.Request(f"http://127.0.0.1:{serve().port}/metrics")
+    request.add_header("Accept", "application/openmetrics-text; version=1.0.0")
+    with urllib.request.urlopen(request, timeout=5) as r:
+        assert r.headers["Content-Type"].startswith("application/openmetrics-text")
+        assert r.read().decode().rstrip().endswith("# EOF")
+
+
+def test_a_server_without_probes_answers_only_metrics(serve):
+    # The API's: its probes are on its own port.
+    server = serve()
+    assert _get(server, "/livez")[0] == 404
+    assert _get(server, "/readyz")[0] == 404
+    assert _get(server, "/metrics")[0] == 200

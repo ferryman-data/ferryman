@@ -3,6 +3,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import sqlalchemy as sa
+from prometheus_client import Counter, Gauge, Histogram
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -16,6 +17,37 @@ from dataroute.worker.cleanup import reclaim_run
 from dataroute.worker.signals import ShutdownFlag
 
 log = logging.getLogger(__name__)
+
+TICK_SECONDS = Histogram(
+    "dataroute_scheduler_tick_duration_seconds",
+    "Time one scheduler tick took.",
+    buckets=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60),
+)
+TICK_ERRORS = Counter("dataroute_scheduler_tick_errors", "Scheduler ticks that raised.")
+LAST_TICK = Gauge(
+    "dataroute_scheduler_last_tick_timestamp_seconds",
+    "When this scheduler last finished a tick without raising.",
+)
+RUNS_ENQUEUED = Counter(
+    "dataroute_runs_enqueued",
+    "Runs this scheduler queued: scheduled, or a retry of a failed run.",
+    ["kind"],
+)
+STALE_CLAIMS_RECLAIMED = Counter(
+    "dataroute_stale_claims_reclaimed",
+    "Runs whose worker stopped heartbeating, taken back by this scheduler.",
+)
+# Read from the database each tick, so every scheduler replica reports the same queue;
+# aggregate them with max(), not sum().
+RUNS_ACTIVE = Gauge(
+    "dataroute_runs_active",
+    "Runs in each active status across every tenant, as of this scheduler's last tick.",
+    ["status"],
+)
+OLDEST_QUEUED_SECONDS = Gauge(
+    "dataroute_oldest_queued_run_age_seconds",
+    "How long the oldest run a worker could claim now has been queued; 0 when there is none.",
+)
 
 
 def _is_unique_violation(exc: IntegrityError) -> bool:
@@ -42,9 +74,17 @@ class SchedulerService:
                 progress.beat()
             # One process schedules every tenant: an error must cost one tick, not the loop.
             try:
-                self.tick()
+                with TICK_SECONDS.time():
+                    self.tick()
+                LAST_TICK.set_to_current_time()
             except Exception:
+                TICK_ERRORS.inc()
                 log.exception("Scheduler tick failed")
+                self._session.rollback()
+            try:
+                self.observe_queue()
+            except Exception:
+                log.exception("Could not read the queue for metrics")
                 self._session.rollback()
             self._session.expire_all()
             if not (shutdown is not None and shutdown.is_set()):
@@ -54,6 +94,30 @@ class SchedulerService:
         self._enqueue_scheduled_runs()
         self._sweep_stale_claims()
         self._enqueue_retries()
+
+    def observe_queue(self) -> None:
+        counts = dict(
+            self._session.execute(
+                sa.select(PipelineRun.status, sa.func.count())
+                .where(PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)))
+                .group_by(PipelineRun.status)
+            ).all()
+        )
+        for status in ACTIVE_RUN_STATUSES:
+            RUNS_ACTIVE.labels(status.value).set(counts.get(status, 0))
+        now = datetime.now(timezone.utc)
+        # The worker's own claim filter: a retry waiting out its backoff is queued but not
+        # yet claimable, and counting it would read as workers falling behind.
+        oldest = self._session.scalar(
+            sa.select(sa.func.min(PipelineRun.queued_at)).where(
+                PipelineRun.status == RunStatus.QUEUED,
+                sa.or_(PipelineRun.scheduled_for.is_(None), PipelineRun.scheduled_for <= now),
+            )
+        )
+        if oldest is not None and oldest.tzinfo is None:
+            oldest = oldest.replace(tzinfo=timezone.utc)
+        OLDEST_QUEUED_SECONDS.set(max((now - oldest).total_seconds(), 0) if oldest else 0)
+        self._session.rollback()
 
     def _enqueue_scheduled_runs(self) -> None:
         pipelines = self._session.scalars(
@@ -76,7 +140,8 @@ class SchedulerService:
         if plan.at > datetime.now(timezone.utc):
             return
 
-        self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt)
+        if self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt):
+            RUNS_ENQUEUED.labels("scheduled").inc()
 
     def _sweep_stale_claims(self) -> None:
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=self._stale_threshold)
@@ -89,13 +154,15 @@ class SchedulerService:
             # Each claim commits on its own: one whose reclaim raises must not abort the rest
             # of the sweep or, by escaping tick(), skip the retry pass for every tenant.
             try:
-                self._reclaim_stale_claim(run_id, cutoff)
+                reclaimed = self._reclaim_stale_claim(run_id, cutoff)
                 self._session.commit()
+                if reclaimed:
+                    STALE_CLAIMS_RECLAIMED.inc()
             except Exception:
                 log.exception("Could not reclaim the stale claim of run %s", run_id)
                 self._session.rollback()
 
-    def _reclaim_stale_claim(self, run_id, cutoff: datetime) -> None:
+    def _reclaim_stale_claim(self, run_id, cutoff: datetime) -> bool:
         # Re-checks staleness in the delete itself: a heartbeat can refresh the claim after
         # the select, and the loaded row still says it is stale. The delete also locks the
         # row, so a heartbeat landing next sees no claim and stops.
@@ -105,10 +172,12 @@ class SchedulerService:
             .execution_options(synchronize_session=False)
         )
         if won.rowcount != 1:
-            return
+            return False
         run = self._session.get(PipelineRun, run_id)
         if run and run.status in ACTIVE_RUN_STATUSES:
             reclaim_run(self._session, run)
+            return True
+        return False
 
     def _enqueue_retries(self) -> None:
         # Walk the active pipelines and look at each one's latest run (indexed), rather than
@@ -128,7 +197,8 @@ class SchedulerService:
         plan = upcoming_run(pipeline, self._latest_run(pipeline.id))
         if plan is None or plan.kind != "retry":
             return
-        self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt)
+        if self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt):
+            RUNS_ENQUEUED.labels("retry").inc()
 
     def _latest_run(self, pipeline_id) -> PipelineRun | None:
         return self._session.scalar(
@@ -140,7 +210,7 @@ class SchedulerService:
 
     def _try_insert_run(
         self, pipeline: Pipeline, scheduled_for: datetime, attempt: int
-    ) -> None:
+    ) -> bool:
         try:
             with self._session.begin_nested():
                 run = PipelineRun(
@@ -153,6 +223,7 @@ class SchedulerService:
                 )
                 self._session.add(run)
             self._session.commit()
+            return True
         except IntegrityError as exc:
             # A unique violation is the expected "another scheduler took this slot" or "a run
             # is already active". Anything else (foreign key, NOT NULL) is a real failure that
@@ -160,3 +231,4 @@ class SchedulerService:
             # per-pipeline handler logs it.
             if not _is_unique_violation(exc):
                 raise
+            return False

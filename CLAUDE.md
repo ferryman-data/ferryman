@@ -80,6 +80,12 @@
   **Liveness never touches the database**, and a failed iteration or failed heartbeat still beats: an outage must make processes unready, not restart every pod. Readiness is `database_reachable`: a `SELECT 1` through its own `NullPool` engine with a 3s `connect_timeout` (`READY_TIMEOUT_SECONDS`); through the process's pool, a probe against a stopped database hung past curl's 10s timeout and held a pool slot. Probe `timeoutSeconds` must be ≥ 5.
   Known limit: a run hung inside a connector call keeps its heartbeat beating, so liveness catches a wedged process, not a stuck run; that needs a run timeout.
   `/health` was replaced by `/livez` (2026-10-24). The images' `HEALTHCHECK`s probe `/livez`; run liveness for the queue is still `run_claims` (heartbeat + stale sweep).
+  **Metrics** (Prometheus, `prometheus-client`, decided over OpenTelemetry on 2026-10-24 for vendor neutrality): `OpsServer` also serves `/metrics` from the default registry (`choose_encoder`, so OpenMetrics when the scraper asks), in every process; the API starts one from `api/__main__.py` with no probes, because port 8000 is proxied publicly under `/api`.
+  Metric objects live at the top of the module that updates them (`worker/executor.py`, `worker/service.py`, `worker/heartbeat.py`, `scheduler/service.py`, `api/app.py`), all named `dataroute_*`; the README's Metrics table lists them, so add a row with a new one.
+  **No pipeline or tenant label**, ever: cardinality would grow with customers, and per-pipeline failure is the product's own alerting problem. The API labels by route template (`request.scope["route"].path`), `unmatched` when no route ran.
+  The run counters count each `execute()` once, by `outcome` (`succeeded`/`failed`/`config_error`/`cancelled`/`handed_back`/`claim_lost`); rows only for successful runs, like the UI totals, and an unknown insert/update/delete count adds nothing.
+  The queue gauges (`dataroute_runs_active`, `dataroute_oldest_queued_run_age_seconds`, the worker's own claim filter) are read by `SchedulerService.observe_queue` after each tick, in its own try, so every scheduler replica reports the same values (aggregate with `max`).
+  Tests read the global `REGISTRY` as before/after deltas (`REGISTRY.get_sample_value`), since the registry outlives each test.
   `scripts/seed.py` has **no default credentials** — it exits unless all four `DATAROUTE_SEED_*` vars are set (it ships in the API image).
   Review L-33.
 
