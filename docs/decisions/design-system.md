@@ -1,0 +1,76 @@
+# Web: the design system
+
+Moved verbatim from CLAUDE.md on 2026-10-24. This is the record of why things are the way they are: measurements, incidents, review findings (`review M-14`, `UX review UX-08`) and the history behind each rule. Sessions don't load it and it is not kept current: the rules are in `CLAUDE.md`, `engine/CLAUDE.md` and `web/CLAUDE.md`, and the code has the final word. Record a new decision as a dated section at the end of the file it belongs to, rather than rewriting an old one.
+
+    **One design system, all tokens** (UX review UX-16; visual design review 2026-10-12). Everything in `index.css` comes from the
+    scales at the top of `:root`; a literal is a bug:
+    - spacing `--space-1…12` on a 4px grid (4·8·12·16·20·24·32·40·48);
+    - type as size/line-height pairs: `--fs-sm`/`--lh-sm` 12/16 (labels, table headers, meta),
+      `--fs-base` 14/20 (UI and table text), `--fs-md` 16/24 (section and card titles, brand),
+      `--fs-lg` 18/24 (dialog titles), `--fs-xl` 22/28 (page titles), `--fs-2xl` 28/32 (metric figures);
+      `--fs-xs` 11 exists for counters only and nothing renders it today. A rule that sets a size
+      sets that step's line-height;
+    - weights `--fw-regular` 400, `--fw-medium` 500 (controls, nav, labels), `--fw-semibold` 600
+      (titles; `strong` too). No 700;
+    - control heights `--h-xs/sm/md/lg` 24/28/32/36 and table rows `--row-h` 32 — `--row-h-actions`
+      40 on any table with a `.row-actions` cell (Pipelines, Connections, Users), so 28px action
+      buttons in neighbouring rows sit 12px apart instead of 4. Icon buttons are outlined (transparent
+      fill): filled, they matched the header band. Every button,
+      input and select takes a height token and centres its content with inline-flex — never
+      vertical padding;
+    - radii `--radius-sm/md/lg/full` 4/6/8/999;
+    - layout: a page is at most `--w-page` 1440px wide (on a 1920px screen a run's pipeline and status sat 1000px
+      apart); a form is `--w-form` 460px (single column) or `--w-form-wide` 960px (wizard, pipeline edit, role editor),
+      where there were three widths; every group of buttons (form actions, row actions, pager, dialogs) is
+      `--gap-actions` 12px apart, where they were 4, 8 or 16;
+    - elevation: in-page surfaces (cards, tables, the metric strip) take `--shadow-sm`, overlays
+      (dialog, popover, toast, tooltip) `--shadow-overlay`. Every such surface, and the login card, is
+      outlined in `--border-container` (dark `#353a44`, 1.73:1 on `--bg`; light `#c4c4ba`, 1.68:1);
+      `--border` (1.21:1) stays for dividers and the panels nested inside them. In the dark theme both
+      shadows also carry a 5% white inset along the top edge. Before this a dark card was 1.08:1 on
+      the page and its border 1.21:1, so it had no visible edge (the honeycomb, once behind it, made
+      that worse). From the "glass" review (2026-10-24) only that edge was kept: translucency needs
+      a busy backdrop and breaks the text-contrast checks, and a lime ring on every element made a
+      focused field or a selected option look like all the others, since lime is signal only.
+      Text inputs, textareas and Select triggers are outlined in `--border-control` (dark `#626874`,
+      light `#8a8a80`: at least 3:1 on `--bg`, `--surface` and `--surface-2`, WCAG 1.4.11), and
+      hover moves it to `--muted`. On `--border` an empty field measured 1.06–1.29:1 and could not
+      be seen. Measured but left as they are: native checkboxes and radios (drawn by the browser,
+      4.3–5:1), icon-button glyphs (8.5–9.6:1), and option cards and preset chips, which their
+      radio or their text identifies; their selected state is lime and passes.
+    Fonts are IBM Plex Sans (interface and headings) and IBM Plex Mono (identifiers, code), chosen
+    on 2026-10-12 over Geist, Inter and Hanken + JetBrains Mono from live renders. Primary buttons are
+    the neutral `--primary-bg`/`--primary-fg`; lime is signal only (focus, active nav, selection,
+    brand, the PK tag, switches). Tables: a filled container with a tinted header band and the
+    plain hover highlight (no animation: the wipe-in was removed as distracting, 2026-10-23); `th`/`td` shrink to content and the one `.grow` column takes the rest and truncates.
+    Every table has a `.grow` column (run history, which had none, spread its columns evenly across the width),
+    and any other value that can be long sits in a `.cap` span that ellipsizes it at `--col-cap` with the full
+    value as its `title` (a block inside the cell: browsers ignore `max-width` on a cell). Uncapped, one
+    63-character table name widened its column to 545px, squeezed the name to 160px and pushed Last run and
+    the actions off-screen at 1280px.
+    The surfaces, borders and hue-cycling login are the pre-2026-10-12 ones: the
+    user kept that review's spacing, sizing, fonts and neutral primary buttons but not its other
+    visual changes.
+    Signed in, the page is a solid `--bg`; the honeycomb is a bloom in the sidebar's top-left corner, behind the brand (`.sidebar::before`, over an accent wash in `::after`; the sidebar is `isolation: isolate` so they paint above its background).
+    It used to bloom from the content area's top-right with four patches across the page (2026-10-23); the login page keeps its own lattice.
+    Sidebar links have no fill, which sat oddly on the honeycomb: hover only brightens the text, and the selected link is marked by a 2px accent bar at the sidebar's edge (like the warning bars' 2px), the accent icon and semibold text (`.nav-item.active`). Icons are inline SVG at
+    `--icon-sm/md` with stroke 1.5 — never a Unicode glyph the fonts may not carry (ⓘ and ▸ rendered
+    in Hiragino and Menlo).
+
+## Stylelint enforces the token rule (2026-10-24)
+
+"A literal is a bug" was a prose rule, and literals kept coming back.
+`web/.stylelintrc.json`, run by `npm run lint` and so by CI, now fails on:
+- a colour literal (hex, named or a colour function) outside the two token blocks, which are fenced with a disable/enable pair;
+- a length on padding, margin, gap, `font-size`, `line-height` or `border-radius`;
+- a `font-weight` or `font-family` that isn't a token.
+
+Border and outline widths, component dimensions and breakpoints stay literal: they have no scale, and forcing one would only rename the numbers.
+
+When this landed, the only hits outside the token blocks were:
+- the two honeycomb masks (`#000` in a mask, which reads only alpha);
+- the toast dot's 6px centring offset;
+- the 1px divider gap of the phone metric strip.
+
+Each now carries a disable comment with its reason. No visual change was needed.
+Inline `style={{…}}` in TSX isn't checked. Three exist (the Select popover's position, two chart legend swatches); all are computed values.

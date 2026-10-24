@@ -1,0 +1,119 @@
+# Constraints, testing, commands, CI and branching
+
+Moved verbatim from CLAUDE.md on 2026-10-24. This is the record of why things are the way they are: measurements, incidents, review findings (`review M-14`, `UX review UX-08`) and the history behind each rule. Sessions don't load it and it is not kept current: the rules are in `CLAUDE.md`, `engine/CLAUDE.md` and `web/CLAUDE.md`, and the code has the final word. Record a new decision as a dated section at the end of the file it belongs to, rather than rewriting an old one.
+
+### Key Constraints
+
+- No Celery, Redis, or external message brokers — DB-backed queue only.
+- No `pip`, `poetry`, `virtualenv` — `uv` only.
+- No cron expressions — schedule types are `SLA_DRIVEN`, `FIXED_INTERVAL`, `MANUAL`.
+- SQLite-compatibility required for tests — use dialect-agnostic types in models and migrations. SQLite returns naive datetimes from `DateTime(timezone=True)` columns; normalize when comparing with `datetime.now(timezone.utc)`.
+- No `batch.clear()` after `iter(batch)` — creates an empty iterator. Use `batch = []` to start a new list.
+- Control-plane/unit tests use `Base.metadata.create_all(engine)` with SQLite in-memory, not Alembic. The one exception is the dedicated migration test, which runs Alembic against real Postgres on purpose.
+
+### Testing Requirements
+
+- Every new module must have a corresponding test file.
+- Tests use SQLite in-memory fixtures defined in `engine/tests/conftest.py` (`db_engine`, `session`, `tenant`, `source_config`, `dest_config`).
+  **Foreign keys are enforced** on every SQLite test connection (a `connect` listener in `tests/conftest.py`; review L-19) — SQLite ignores them otherwise, and an FK bug passed every test.
+  The models declare no `relationship()`, so `add_all` doesn't order inserts by FK: add/flush parents first.
+- Connector tests use concrete subclass implementations, not mocks of the ABC, and run against real Postgres via the `pg_config` testcontainers fixture (`engine/tests/connectors/conftest.py`); they skip without Docker.
+  Tests that need real Postgres live under `engine/tests/connectors/` even when they exercise API code (`test_pipeline_delete_lock.py`), because the fixture is there; it drops every schema before each test, so `Base.metadata.create_all` into `public` is safe.
+  SQLite ignores `SELECT … FOR UPDATE`, so anything that depends on a row lock needs such a test.
+- **Test timing traps** (two flakes traced to their causes, neither was load): `Settings.worker_id` read `socket.gethostname()` in a class-body default, so it was fixed at import and a host renamed afterwards disagreed with itself (it is a `default_factory` now); and a list test waited for a column header, which exists from the first render, before asserting on a row that only exists after the data loads.
+  Wait for the thing you assert on, and when asserting something is *absent* wait first for the content that would contain it, or it passes before there is anything to find.
+  A slow mocked response (`mockImplementation(() => new Promise(r => setTimeout(() => r(data), 300)))`) shows such a race at once.
+- **Known intermittent test:** `tests/connectors/test_postgres_cdc.py::test_cdc_drain_deadline_checkpoints_only_what_was_received` failed once (2026-10-14) with `psycopg2.DatabaseError: error with status PGRES_COPY_BOTH and no message from the libpq`, from the replication read, and has passed every run since; the cause is unknown.
+  If it fails again, re-run it alone and the job before suspecting a change, then investigate properly (loop it, check load and Docker timing, check whether an earlier test's walsender still holds the slot) rather than retrying or skipping it.
+- Worker/scheduler tests mock only external boundaries (connectors, time) and use the real SQLite session; when the executor calls `validate_capabilities`, mock connectors must set `supported_strategies` / `supported_write_modes` / `supported_delete_strategies` (helpers `_make_fake_source` / `_make_fake_dst`).
+- A migration test (`tests/connectors/test_migrations.py`) runs `alembic upgrade head` against real Postgres and asserts **`compare_metadata(...) == []`** (types and server defaults included) — SQLite `create_all` does not exercise the migrations, and tests build their schema from the models, so the two must agree (review L-17/L-18).
+  A model change without its migration now fails this test.
+- All tests must pass before any commit (Docker running): `uv run pytest tests/ -q`. CI runs the same on every PR (see CI).
+
+### Commands
+
+```bash
+# test
+cd engine && uv run pytest tests/ -q
+cd engine && uv run pytest tests/ -v --tb=short   # verbose
+
+# azuresql integration tests need pyodbc + the ODBC driver, which aren't on the dev Mac
+# (they pytest.skip there). Run them inside the driver-equipped worker image, with the
+# Docker socket mounted so testcontainers can spawn SQL Server as a sibling. --user root:
+# the image runs as an unprivileged user, and uv must create /opt/venv and use the socket. Verified
+# passing against mcr.microsoft.com/mssql/server:2022-latest.
+cd engine && docker build -f Dockerfile.worker -t dataroute-worker:dev .
+docker run --rm --user root \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v "$PWD/engine":/app -w /app \
+  -e UV_PROJECT_ENVIRONMENT=/opt/venv \
+  -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal \
+  -e TESTCONTAINERS_RYUK_DISABLED=true \
+  dataroute-worker:dev \
+  uv run --extra azuresql pytest tests/connectors/test_azure_sql.py -v
+
+# install dependencies
+cd engine && uv sync
+
+# add a dependency
+cd engine && uv add <package>
+
+# run entry points (requires DB)
+cd engine && uv run dataroute-worker
+cd engine && uv run dataroute-scheduler
+
+# generate migration SQL (no DB needed)
+cd engine && uv run alembic upgrade head --sql
+
+# apply migrations (requires DB)
+cd engine && DATAROUTE_DB_URL=postgresql://... uv run alembic upgrade head
+
+# docker build
+cd engine && docker build -f Dockerfile.worker -t dataroute-worker:dev .
+cd engine && docker build -f Dockerfile.scheduler -t dataroute-scheduler:dev .
+cd engine && docker build -f Dockerfile.api -t dataroute-api:dev .   # FastAPI + ODBC drivers; serves :8000
+
+# run the API locally (needs a DB; set the env)
+docker run -p 8000:8000 \
+  -e DATAROUTE_DB_URL=postgresql://... \
+  -e DATAROUTE_API_SESSION_SECRET=... -e DATAROUTE_SECRET_KEY=<fernet-key> \
+  dataroute-api:dev
+```
+
+### CI
+
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `master`, as four jobs:
+`engine` (`uv run pytest tests/` with Docker for testcontainers), `azure-sql` (builds the worker
+image and runs `test_azure_sql.py` inside it, as in Commands), `images` (builds the scheduler and
+API images) and `web` (lint, Prettier check, test, build, and `check-image.sh` for the production web image). Integration fixtures **skip** when Docker or the ODBC
+driver is missing, which would let a broken CI setup pass green, so CI sets
+`DATAROUTE_REQUIRE_DOCKER` / `DATAROUTE_REQUIRE_MSSQL` and `tests/conftest.py:unavailable` turns
+those skips into failures. Use `unavailable(kind, reason)`, not `pytest.skip`, in any new
+integration fixture, and pass `broken=True` when the dependency is installed but did not answer (a container that
+would not start): that fails unless `DATAROUTE_ALLOW_SKIP_<kind>` is set, while something merely not installed (the
+ODBC driver on a Mac) still skips. Actions are pinned (`setup-uv` publishes no floating major tag; uv is
+pinned to the same version as the Dockerfiles). Nothing enforces a green run before merging:
+the ruleset that would require it can't be applied on the current plan (see Branching).
+
+### Branching
+
+`master` is the default branch and changes land through pull requests. GitHub's own branch
+protection is unavailable here — it requires Pro on a private repo — so the rule is enforced
+by a tracked `pre-push` hook that refuses direct pushes to `master`/`main` and refuses to
+delete them. **`core.hooksPath` is per-clone, so every clone must opt in:**
+
+```bash
+git config core.hooksPath .githooks
+```
+
+It is a guardrail, not protection: `--no-verify` bypasses it, a clone that skips the config
+above is unprotected, and it cannot see anything done through the GitHub web UI.
+
+The real ruleset is already written — `.github/rulesets/master.json`, with the reasoning in
+that directory's README. It cannot be applied on the current plan (GitHub gates both classic
+protection and rulesets behind Pro for private repos, returning 403), so apply it if the repo
+ever goes public or onto a paid plan and treat the hook as belt-and-braces from then on.
+
+**Merging.** One pull request per change, from a branch named for its commit type (`fix/…`, `chore/…`, `docs/…`, `feat/…`) and deleted after it merges.
+Merge with a **merge commit**, not a squash: each fix is its own commit and its message explains the bug it fixes.
+Merge only once all four CI jobs (`engine`, `azure-sql`, `images`, `web`) are green.

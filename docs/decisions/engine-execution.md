@@ -1,0 +1,117 @@
+# Engine: concurrency, execution, failure classification, the strategy matrix
+
+Moved verbatim from CLAUDE.md on 2026-10-24. This is the record of why things are the way they are: measurements, incidents, review findings (`review M-14`, `UX review UX-08`) and the history behind each rule. Sessions don't load it and it is not kept current: the rules are in `CLAUDE.md`, `engine/CLAUDE.md` and `web/CLAUDE.md`, and the code has the final word. Record a new decision as a dated section at the end of the file it belongs to, rather than rewriting an old one.
+
+**Concurrency model:**
+- Worker claim: `_try_claim_next_run` selects QUEUED candidates; `_attempt_claim` runs a **status-guarded** `UPDATE pipeline_runs SET status=CLAIMED WHERE id=:id AND status=QUEUED` and treats `rowcount != 1` as "lost the claim" (rollback, try next) — this is the real gate and prevents re-claiming a terminal run whose `RunClaim` row was already deleted.
+  It then inserts `RunClaim(run_id PK)` (cross-worker gate; `IntegrityError` → rollback/skip) and commits.
+  Each attempt is its own transaction.
+  (Savepoints via `session.begin_nested()` are used by the scheduler's `_try_insert_run`, not here.) The claim also sets a fresh **`pipeline_runs.claim_token`** (uuid4, migration `0007`).
+- **Claim fencing:** every executor write to its run — each status transition, `error_message`, `checkpoint_data` — is `UPDATE … WHERE id=:id AND claim_token=:mine` (`RunExecutor._set_run`), and the claim delete is conditioned the same way (`heartbeat.owns_run`).
+  `rowcount != 1` means the claim was revoked → `_ClaimLost`: the executor stops, writes **no** status and deletes **no** claim (both now belong to whoever re-claimed the run).
+  Fence on the token, never `worker_id`: it defaults to the hostname, which two workers on one host share.
+  Never write a run's status via ORM attribute assignment in the executor — that is an unfenced by-PK update.
+- **Heartbeat:** `worker/heartbeat.py` `ClaimHeartbeat` refreshes `run_claims.claimed_at` every `Settings.worker_heartbeat_seconds` (default 30) from **its own thread and connection** for the whole of `execute()`, because a merge is one statement that can outlast the stale-claim threshold — the old per-extract-batch heartbeat let the sweeper re-queue live runs mid-merge (and mid-prepare).
+  `Settings` rejects a heartbeat ≥ `stale_claim_threshold_seconds`.
+  A beat that matches no row sets `lost`, which the extract loop checks between batches.
+  Tests that construct `RunExecutor` without `heartbeat_interval_seconds` get no thread (in-memory SQLite gives a second connection an empty database); heartbeat/executor-thread tests use a file-backed SQLite engine.
+- **Cancel** (`POST /runs/{id}/cancel`, `api/runs.py:cancel_run`; the SPA's `RunsTable` offers it on active runs when the page passes `onCancelled`): a guarded update to `CANCELLED` that clears `claim_token` and deletes the claim, so a worker executing the run stops at its next fenced write or heartbeat without writing.
+  Best effort: a merge already in flight on the destination still commits.
+  CANCELLED is terminal and never retried (review M-18).
+- **Stale-claim sweep** (`SchedulerService._sweep_stale_claims`) and `startup_cleanup` both reclaim through `worker/cleanup.py:reclaim_run` (`startup_cleanup` takes only this worker's runs whose claim is older than `grace_seconds`, `2 × worker_heartbeat_seconds` from `__main__` — `worker_id` defaults to the hostname, which two worker processes on one host share, and matching on it alone re-queued the live sibling's run mid-merge; a predecessor that died inside the grace period is left to the sweep): a guarded `UPDATE … WHERE claim_token=<read> AND status IN active` (an owner that commits a terminal status between the read and write wins) that clears `claim_token` to revoke the old owner's fenced writes.
+  **A reclaim counts as an attempt** (`attempt + 1`); once `attempt > max_retries` the run ends FAILED ("worker stopped responding") instead — a run that killed its worker every time (OOM) used to be re-queued forever (review M-18).
+  A deploy's SIGKILL mid-run also spends an attempt.
+  The sweep is isolated per claim (`_reclaim_stale_claim`, each in its own `try`/commit/rollback, logged on failure): the loop used to share one commit and sit before `_enqueue_retries` in `tick()`, so one claim whose reclaim raised aborted the sweep and skipped retries for every tenant, every tick.
+  A failed claim is simply retried next tick.
+- **Graceful stop** (review L-03): the worker's `ShutdownFlag` (SIGTERM/SIGINT) is passed to `RunExecutor(shutdown=)`, which checks it between extract records (a per-record flag read, like the lost-claim check — they ran only when a batch filled, so a source that trickles rows kept a stopping or revoked run going) and once more before `MERGING`.
+  A stop there **hands the run back** (`_hand_back`): one fenced `UPDATE … WHERE claim_token=:mine` to `QUEUED` (clearing `claim_token`/`worker_id`, **no attempt spent** — nothing failed) plus the claim delete, in one commit; the half-loaded staging is recreated by the next run's `prepare_staging_table`.
+  A merge already under way is left to finish — compose gives the worker `stop_grace_period: 2m` for that (Docker's default is 10s).
+  Verified `uv run` (the image's PID 1) forwards SIGTERM.
+  A source that blocks without yielding (e.g. a CDC drain waiting on its marker) is not interrupted until it yields.
+  An idle worker's poll sleep is sliced (`BatchWorker._sleep_unless_stopping`, 1 s) so SIGTERM ends it promptly: one `time.sleep(poll_interval)` resumes after the handler returns (PEP 475).
+- **A run uses one pipeline config** (review L-04): `execute()` replaces the loaded `Pipeline` with a column-for-column copy that is **not in the session**, so the commits of `_set_run` can't expire it and reload a newer config.
+  The API's "no behaviour edit while a run is active" 409 is an unlocked check-then-commit, so an edit can still commit mid-run; before this the run re-read `read_strategy`/`delete_strategy` after each commit and could stage under FULL_LOAD and apply as CDC.
+  Don't read pipeline config through the session inside `execute()`.
+- **Destination staging lock:** `PostgresDestination.prepare_staging_table` takes a session-level `pg_try_advisory_lock` keyed on `<schema>.<staging_table>` before touching staging and holds it until `close()`.
+  `close()` releases it explicitly (`pg_advisory_unlock_all()`, best effort, logged on failure): a session lock is otherwise dropped only when the server backend exits, asynchronously, so a run starting right after one closed could still find it held (a flaky `test_second_run_cannot_touch_staging_held_by_a_live_run`).
+  Staging is per pipeline, so this is what stops a second run of the same pipeline from dropping a live run's half-loaded staging table (which the merge would then treat as the full snapshot — HARD_DELETE deleted live rows).
+  Failing to get the lock is a plain `RuntimeError` → `FAILED` (retryable), raised before anything is dropped.
+  `cleanup_stale_staging_tables` uses the same lock as its in-use test: it drops a stale-looking staging table only if it can take that table's lock (the active-pipeline list is read before the tables are listed, so a run claimed in between used to lose its fresh staging table — review M-27), under a 5s `lock_timeout`, and rolls its connection back on failure.
+  The executor runs both cleanups (staging, slots) through `_housekeep`: a cleanup failure is logged, never the run's failure.
+  **A successful run drops its own staging table** right after `SUCCEEDED` is committed (`destination.drop_staging_table`, through `_housekeep`): nothing reads it once the apply has committed, and a retry re-extracts into a new one.
+  It used to stay until another pipeline's run in the same schema cleaned it up, so a pipeline alone in its schema kept a second full copy of its last load there for good (1.4 GB beside a 1.5 GB table at 5M rows).
+  A FAILED, CONFIG_ERROR, cancelled or handed-back run leaves it for the next run or the stale-staging cleanup.
+  `PostgresDestination.drop_staging_table` sets `lock_timeout = '5s'` like that cleanup, so a session reading the table fails the drop instead of hanging the worker (pipeline delete uses the same method, where a failure was already a warning).
+- **Pipeline status transitions are explicit** (`api/pipelines.py:_TRANSITIONS`, review L-08): pause/resume only from ACTIVE or PAUSED, enable only from DISABLED or ACTIVE, disable from anything; anything else is 409.
+  DISABLED is a hard stop (no schedule, no manual runs) that only `enable` lifts — `pause` on a disabled pipeline used to set PAUSED, which allows manual runs.
+  The worker enforces it too: a run claimed for a DISABLED pipeline (queued before the disable) ends `CANCELLED` ("The pipeline was disabled before this run started.") before connecting to anything, instead of executing and recreating the tables a delete just dropped; a PAUSED pipeline's run still executes, as pause stops only the schedule.
+- **Pipeline delete closes the door first** (`api/pipelines.py:delete_pipeline`, review M-17): it sets the pipeline DISABLED and commits *before* any destination I/O (the scheduler, retries and Run now all refuse non-ACTIVE, so nothing new can be queued), checks for active runs, drops the final table (fatal on failure) and staging table (warning), then **re-checks** for a run that started meanwhile before deleting rows.
+  Any abort restores the original status.
+  The last checks (still DISABLED, no active run) run in `_lock_and_recheck` under `SELECT … FOR UPDATE` on the pipeline row, in the same transaction as `_delete_rows`, whose commit releases it; `set_status` and `trigger_run` take the same lock, so an `enable` or Run now arriving after that point waits and then gets a 404, where the checks used to run before `dest.close()` in a transaction of their own and left a window to reopen a pipeline about to be deleted.
+  The restore covers a failure in the final delete too, and uses the id read at the start (an error handler must not touch an instance another request may have deleted).
+  SQLite ignores `FOR UPDATE`, so the blocking itself is proved against Postgres (`tests/connectors/test_pipeline_delete_lock.py`); the API tests pin the order of checks and that `set_status` asks for the lock.
+  Before this a run started mid-delete recreated the table the user had just dropped.
+- **One scheduler serves every tenant**, so it must not trust or die on per-pipeline data: the API validates `schedule_config` per `schedule_type` on create and update (`api/pipelines.py:_check_schedule_config`; strict positive ints ≤ 366 days, unknown keys rejected, MANUAL must be empty; omitted keys fall back to `scheduler/evaluator.py`'s defaults), and `SchedulerService` isolates each pipeline (`_enqueue_if_due` in try/except → log + rollback) and each tick (review H-07).
+- **Bounded polling** (review M-26): the worker's claim poll is served by the partial index `ix_pipeline_runs_queued` on `queued_at WHERE status = 'QUEUED'` (migration `0010`), and `SchedulerService._enqueue_retries` walks the ACTIVE pipelines and checks each one's latest run (`_latest_run`, indexed) instead of loading every FAILED run in history each tick — so per-tick work scales with pipelines, not with how long the system has run (`test_retry_scan_does_not_grow_with_run_history`).
+  Each pipeline costs one indexed latest-run query per pass and nothing else: whether a run is active is read off that run (at most one is active — the unique index — and it is always the newest), where a separate `COUNT` used to double the cost (`test_the_scheduled_pass_costs_one_query_per_pipeline_plus_the_list`).
+  A single window query over all runs would be fewer statements but would scan every run in history each tick, so the per-pipeline lookup stays; each pass also lists the active pipelines afresh (a constant, and the sweep between the passes can change what they should see).
+- **Retries own a failed pipeline until they run out** (review L-01): while the latest run is FAILED with `attempt <= max_retries`, `_enqueue_if_due` leaves the pipeline to `_enqueue_retries` (backoff `retry_delay_seconds * 2**(attempt-1)`), counted from the failed run's `completed_at` (else `queued_at`), not from when a scheduler notices — `now + delay` made the slot differ between schedulers and added their lag to the backoff, against the L-02 rule; a slot already in the past is simply due; the normal schedule resumes with `attempt=1` once retries are exhausted.
+  The scheduled pass runs first in a tick and used to pre-empt every retry.
+- Scheduler dedup: partial unique index on `(pipeline_id, scheduled_for WHERE scheduled_for IS NOT NULL)`.
+  Use `IntegrityError` + rollback in `_try_insert_run`, but only a *unique violation* (`_is_unique_violation`: pgcode 23505 / SQLite "UNIQUE constraint failed") is the expected lost race; any other `IntegrityError` (FK, NOT NULL) is re-raised to the per-pipeline handler — it used to be swallowed, leaving the pipeline silently unscheduled.
+  It only works because `next_run_time` derives the slot from state every scheduler sees alike — never from `now` (review L-02): a first run is slotted at `pipeline.created_at` (`first_run_at`), a breached SLA keeps its computed time, and FIXED_INTERVAL anchors on the last run's `completed_at`, else its `queued_at`.
+  With `now` the index never matched, so a scheduler that read "no runs yet" after another's run had already finished queued a second one (the one-active-run index can't see a finished run).
+  A slot must never repeat an earlier run's, or that insert is refused on every tick.
+- `Pipeline.active_run_id` — column exists, clear-sites exist, but nothing sets it in v1.
+  **One active run per pipeline is enforced by the database**: partial unique index `uix_pipeline_runs_one_active` on `pipeline_runs(pipeline_id) WHERE status IN (active)` (migration `0008`; declared with both `postgresql_where` and `sqlite_where` so SQLite tests get the same partial semantics).
+  The API's and scheduler's "no active run" checks only give the friendly answer — they raced each other and queued two runs (review H-11); the loser of the insert now gets `IntegrityError` → API 409 / scheduler skip.
+  It also makes multiple scheduler instances safe from double-queuing.
+  Migration `0008` cancelled surplus QUEUED duplicates (the first writer of `CANCELLED`).
+
+**Two-phase execution:** QUEUED → CLAIMED → RUNNING → STAGED → MERGING → SUCCEEDED.
+Terminal: SUCCEEDED, FAILED, CANCELLED, **CONFIG_ERROR**.
+The worker writes all extracted records to a staging table before applying — never delete from final table during extraction phase.
+For snapshot strategies the apply step is `destination.merge_to_final`; for `CDC` it is `destination.apply_changes` (the executor branches on `read_strategy`).
+
+**Terminal status is the claim's release:** the executor deletes its claim **only after** a terminal status (SUCCEEDED/FAILED/CONFIG_ERROR) is committed.
+`_finish` retries that write (`_FINISH_ATTEMPTS`, rolling back between tries so `pool_pre_ping` hands out a fresh connection); if it still can't be written the claim is left in place, the stopped heartbeat lets it go stale, and the sweep re-queues the run.
+Failures while closing the connectors or releasing the claim after a run are logged at warning (they were `pass`), and `ClaimHeartbeat.stop()` joins its thread with a timeout (`_STOP_TIMEOUT_SECONDS`, then logs and abandons the daemon thread) so a beat hung on the control-plane connection can't keep the executor in its `finally`.
+`BatchWorker.run` and `SchedulerService.run` catch, log and roll back per iteration, so no single run or pipeline can end either process.
+Before this a failed FAILED-commit deleted the claim anyway and re-raised, leaving the run RUNNING forever (blocking the pipeline's schedule, Run now, edits and delete) and killing the worker (review H-08).
+
+**Failure classification (executor):** raise `PipelineConfigError` (from `dataroute/errors.py`) for any pre-flight misconfiguration → run ends `CONFIG_ERROR` (**terminal, never retried** — the scheduler only retries `FAILED`).
+Any other exception → `FAILED` (retryable up to `max_retries`).
+Config checks (capability validation, `cursor_column` presence) must run **before** `connect()` so a bad pipeline fails without opening connections or creating staging tables.
+The exceptions are the checks that inherently need the live source, all in **`validation.validate_source_stream`**: the empty-schema check, the **INCREMENTAL cursor column existing in `discover()`'s columns** (a typo'd cursor used to run a silent full load on every run and report SUCCEEDED — review M-06), `validate_source_primary_key`, and for CDC **`BaseSource.cdc_prerequisite_problems()`** (default `[]`; `PostgresSource` reports `wal_level` ≠ logical, `output_plugin_libraries` without wal2json, a user without REPLICATION — before this a missing setting failed every run and was retried).
+They run after `discover()` but still before any staging table is created or data written.
+The same function backs the wizard's pre-flight: `POST /pipelines/validate` with a `stream` (and `read_config`) connects to the source and runs it, so "Pre-flight passed" means what the first run would check (UX review UX-05 — it used to check only the strategy matrix, and passed a non-unique key that then ended CONFIG_ERROR).
+A source it can't reach is reported as `Could not check the source: …`.
+The pre-flight request is latest-wins like the other fetches whose inputs can change: after Back, a change and Next, a slower answer for the old configuration can't replace the new one's.
+`prepare_staging_table` raises `PipelineConfigError` too, against the live destination: a source column named like a curated column (`_extracted_at`/`_deleted_at`), an incompatible/narrowing type change, and existing NULLs blocking a `SET NOT NULL` — so those are also post-connect `CONFIG_ERROR`s.
+The API applies the same `read_config` rule on create as on update (`_check_read_config`: INCREMENTAL needs `cursor_column`) and rejects an empty `stream`.
+
+**Delivery semantics:** at-least-once.
+The destination commits on its own psycopg2 connection, separate from the control-plane session, so a crash between the destination commit and the `SUCCEEDED` commit causes a retry that re-applies. all write modes are idempotent on the primary key (MERGE/CDC upsert; APPEND/REPLACE skip existing keys via `ON CONFLICT DO NOTHING`), so a retry never produces duplicate rows.
+(This is row-dedup idempotency, not transactional exactly-once — a crash can still re-apply a batch, but the PK dedup makes that harmless.)
+
+**Strategy × write-mode × delete-strategy matrix (enforced in `validate_capabilities`):** these combinations are invalid because they assume a complete snapshot that a partial read can't provide — adding a new combo means checking this:
+- `write_mode == REPLACE` requires `read_strategy == FULL_LOAD` (REPLACE truncates then loads the staged set).
+- `delete_strategy == HARD_DELETE` requires `FULL_LOAD` (snapshot delete-detection: delete rows absent from staging) or `CDC` (explicit delete events). **Never `INCREMENTAL`** — it would delete every unchanged row.
+- `delete_strategy == SOFT_DELETE` requires `FULL_LOAD` **and** `write_mode == MERGE`.
+  Rows absent from the snapshot are marked with the curated `_deleted_at timestamptz` on the final table (NULL = live) rather than deleted, and a key that reappears has the marker cleared by the MERGE `DO UPDATE`.
+  The marking `UPDATE` carries a `_deleted_at IS NULL` guard so re-runs don't bump an existing marker.
+  `INCREMENTAL` is excluded for the same reason as HARD_DELETE; `REPLACE` would truncate the marker history away and `APPEND`'s `DO NOTHING` could never clear a returning row's marker; `CDC` is not implemented (`apply_changes` still raises, and the matrix makes it unreachable).
+  **Downstream consumers must filter `WHERE _deleted_at IS NULL`**, and nothing purges soft-deleted rows.
+  Because a delete strategy now constrains a write mode, `catalog.py` publishes a fourth constraint kind, `delete_strategy_requires_write_mode`.
+- `read_strategy == CDC` requires `write_mode == MERGE`.
+- **Empty-snapshot guard** (review M-20): when `merge_to_final` stages **zero** rows and the mode would remove rows (HARD_DELETE, SOFT_DELETE or REPLACE) while the final table still has live rows, it raises before touching anything → `FAILED`.
+  An empty snapshot is far likelier a source problem (a revoked grant, an RLS policy, a transiently empty view) than a genuinely emptied table; retries hit the same guard, so a source that really was emptied needs the user to clear the destination table.
+  Not covered: a CDC re-snapshot (`full_snapshot`) that comes back empty, since its staging mixes snapshot and streamed rows.
+
+**Records:** `records.py` holds the `Record` dataclass only (`stream`, `data`, `extracted_at`, `operation`).
+There is no row hashing — dedup is by the business primary key in SQL (`ON CONFLICT` + `DISTINCT ON`).
+`record_key`/`content_hash` were removed when the destination moved to PK-based upsert; don't reintroduce per-row hashing (it crashed on `bytea`/array values and nothing read it).
+
+**Type hints:** Use `X | None` not `Optional[X]`. Use `uuid.UUID | None` not `Optional[uuid.UUID]`.
+
+**Comments:** Write no comments unless explaining a non-obvious invariant. No docstrings.

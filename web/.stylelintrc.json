@@ -1,0 +1,17 @@
+{
+  "rules": {
+    "color-no-hex": true,
+    "color-named": "never",
+    "function-disallowed-list": ["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch"],
+    "declaration-property-unit-disallowed-list": {
+      "/^(padding|margin)(-(top|right|bottom|left|inline|block)(-(start|end))?)?$/": ["px", "rem", "em"],
+      "/^(gap|row-gap|column-gap)$/": ["px", "rem", "em"],
+      "/^(font-size|line-height)$/": ["px", "rem", "em", "pt"],
+      "/^border(-(top|bottom)-(left|right))?-radius$/": ["px", "rem", "em"]
+    },
+    "declaration-property-value-allowed-list": {
+      "font-weight": ["/^var\\(--fw-/", "inherit"],
+      "font-family": ["/^var\\(--font-/", "inherit"]
+    }
+  }
+}
