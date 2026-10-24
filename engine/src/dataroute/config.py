@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     # Where the worker and the scheduler answer /livez and /readyz. Internal only: nothing
     # routes to it, unlike the API's port, which the web image proxies under /api.
     ops_port: int = Field(default=9110, ge=1, le=65535)
+    # How long one run may take before the worker stops it and records it FAILED (retried
+    # like any failure); a pipeline can set its own. 24 hours by default, so a run stuck in a
+    # connector call can't hold its pipeline forever.
+    run_timeout_seconds: int = Field(default=86_400, gt=0)
     # "json" for a log collector (the images set it); "text" for a terminal.
     log_format: LogFormat = "text"
 

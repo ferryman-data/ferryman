@@ -1,6 +1,7 @@
 import contextvars
 import logging
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
+from dataroute.enums import ACTIVE_RUN_STATUSES, RunStatus
 
 _STOP_TIMEOUT_SECONDS = 10
 log = logging.getLogger(__name__)
@@ -38,9 +40,16 @@ class ClaimHeartbeat:
         claim_token: uuid.UUID | None,
         interval_seconds: float,
         on_beat: Callable[[], None] | None = None,
+        deadline: float | None = None,
+        timeout_message: str = "",
+        on_timeout: Callable[[], None] | None = None,
     ) -> None:
         self._engine = engine
         self._on_beat = on_beat
+        self._deadline = deadline
+        self._timeout_message = timeout_message
+        self._on_timeout = on_timeout
+        self._timed_out = threading.Event()
         self._run_id = run_id
         self._claim_token = claim_token
         self._interval = interval_seconds
@@ -55,6 +64,10 @@ class ClaimHeartbeat:
     @property
     def lost(self) -> bool:
         return self._lost.is_set()
+
+    @property
+    def timed_out(self) -> bool:
+        return self._timed_out.is_set()
 
     def start(self) -> None:
         self._thread.start()
@@ -83,8 +96,61 @@ class ClaimHeartbeat:
         if result.rowcount == 0:
             self._lost.set()
 
+    def expire(self) -> bool:
+        # The run's time limit, enforced from this thread because the run's own thread may be
+        # blocked in a call that never returns. Fenced like every write to the run, and it
+        # revokes the token and the claim as a cancel does: the stuck thread's later writes
+        # stop matching, and the pipeline is free for its retry at once.
+        with Session(self._engine) as session:
+            result = session.execute(
+                sa.update(PipelineRun)
+                .where(
+                    PipelineRun.id == self._run_id,
+                    PipelineRun.claim_token == self._claim_token,
+                    PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
+                )
+                .values(
+                    status=RunStatus.FAILED,
+                    completed_at=datetime.now(timezone.utc),
+                    error_message=self._timeout_message,
+                    claim_token=None,
+                    worker_id=None,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            if result.rowcount == 1:
+                session.execute(sa.delete(RunClaim).where(RunClaim.run_id == self._run_id))
+            session.commit()
+        return result.rowcount == 1
+
+    def _past_deadline(self) -> bool:
+        if self._deadline is None or time.monotonic() < self._deadline:
+            return False
+        try:
+            expired = self.expire()
+        except Exception:
+            log.exception("Run %s is past its time limit, but stopping it failed; retrying", self._run_id)
+            return False
+        self._deadline = None
+        # A run that finished (or lost its claim) first is not stopped: nothing is cancelled.
+        if not expired:
+            return False
+        self._timed_out.set()
+        self._lost.set()
+        log.warning("Run %s exceeded its time limit and was stopped", self._run_id)
+        if self._on_timeout is not None:
+            try:
+                self._on_timeout()
+            except Exception:
+                log.exception("Run %s: could not cancel its connectors' calls", self._run_id)
+        return True
+
     def _loop(self) -> None:
         while not self._stop.wait(self._interval):
+            # Once past its limit the thread stops, beats included, so a worker whose stuck
+            # call could not be cancelled stops looking live and the orchestrator restarts it.
+            if self._past_deadline():
+                return
             try:
                 self.beat()
             except Exception:

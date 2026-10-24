@@ -1706,3 +1706,84 @@ def test_a_config_error_logs_its_message_without_a_traceback(session, tenant, mo
     (call,) = [c for c in log.warning.call_args_list if c.args[0].startswith("Run stopped")]
     assert "not found" in str(call.args[1])
     log.exception.assert_not_called()
+
+
+def _blocked_until_cancelled(session, tenant, *, pipeline_limit=None, worker_limit=None):
+    # A merge that never returns on its own, as on a destination lock or a dead network path,
+    # until the destination's cancel() interrupts it the way a driver's cancel does.
+    import threading
+
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    if pipeline_limit is not None:
+        session.execute(
+            sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(run_timeout_seconds=pipeline_limit)
+        )
+        session.commit()
+    cancelled = threading.Event()
+
+    def merge(**kw):
+        if not cancelled.wait(10):
+            raise AssertionError("never cancelled")
+        raise RuntimeError("canceling statement due to user request")
+
+    fake_dst = _make_fake_dst()
+    fake_dst.merge_to_final.side_effect = merge
+    fake_dst.cancel.side_effect = cancelled.set
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = fake_dst
+    RunExecutor(
+        session=session, registry=registry, worker_id="w",
+        heartbeat_interval_seconds=0.1, run_timeout_seconds=worker_limit,
+    ).execute(run.id)
+    session.expire_all()
+    return session.get(PipelineRun, run.id), fake_dst
+
+
+def test_a_run_past_its_pipelines_time_limit_is_failed_and_its_blocked_call_cancelled(file_session, mocker):
+    session, tenant = file_session
+    log = mocker.patch("dataroute.worker.executor.log")
+    mocker.patch("dataroute.worker.heartbeat.log")
+    timed_out = _metric("dataroute_runs_finished_total", outcome="timed_out")
+
+    run, fake_dst = _blocked_until_cancelled(session, tenant, pipeline_limit=1, worker_limit=3600)
+
+    assert run.status == RunStatus.FAILED
+    assert run.error_message == "The run exceeded its time limit of 1s and was stopped."
+    assert run.claim_token is None
+    assert session.get(RunClaim, run.id) is None
+    fake_dst.cancel.assert_called_once()
+    assert _metric("dataroute_runs_finished_total", outcome="timed_out") == timed_out + 1
+    # Not reported as a failure of its own: the cancelled call's error is the stop, not a cause.
+    log.exception.assert_not_called()
+
+
+def test_the_deployment_limit_applies_to_a_pipeline_without_its_own(file_session, mocker):
+    session, tenant = file_session
+    mocker.patch("dataroute.worker.executor.log")
+    mocker.patch("dataroute.worker.heartbeat.log")
+    run, _ = _blocked_until_cancelled(session, tenant, worker_limit=1)
+    assert run.error_message == "The run exceeded its time limit of 1s and was stopped."
+
+
+def test_a_run_inside_its_limit_is_not_touched(file_session):
+    session, tenant = file_session
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    fake_dst = _make_fake_dst(WriteResult(1, 0, 0))
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = fake_dst
+    RunExecutor(
+        session=session, registry=registry, worker_id="w",
+        heartbeat_interval_seconds=0.05, run_timeout_seconds=60,
+    ).execute(run.id)
+    session.expire_all()
+    assert session.get(PipelineRun, run.id).status == RunStatus.SUCCEEDED
+    fake_dst.cancel.assert_not_called()
+
+
+@pytest.mark.parametrize("seconds, text", [(86_400, "24h"), (5_400, "1h 30m"), (90, "1m 30s"), (1, "1s")])
+def test_a_time_limit_reads_in_hours_minutes_and_seconds(seconds, text):
+    from dataroute.worker.executor import _duration
+
+    assert _duration(seconds) == text

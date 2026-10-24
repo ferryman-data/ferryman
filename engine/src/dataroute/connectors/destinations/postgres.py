@@ -1089,6 +1089,13 @@ class PostgresDestination(BaseDestination):
             cur.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(ident))
         self._conn.commit()
 
+    def cancel(self) -> None:
+        # As PostgresSource.cancel. The cancelled statement's transaction rolls back, so a
+        # merge stopped here leaves the final table as it was.
+        conn = self._conn
+        if conn is not None:
+            conn.cancel()
+
     def close(self) -> None:
         if self._conn is not None:
             # The staging lock is session-level, and closing the connection releases it only

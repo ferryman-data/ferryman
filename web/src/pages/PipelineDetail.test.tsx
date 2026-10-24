@@ -71,6 +71,7 @@ const options = {
   delete_strategies: [],
   schedule_types: [],
   run_statuses: [{ value: 'FAILED', description: 'broke' }],
+  run_timeout_default_seconds: 86400,
   constraints: {},
 } as unknown as CatalogOptions
 
@@ -175,7 +176,16 @@ describe('PipelineDetail', () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
     const keys = [...document.querySelectorAll('.detail-card dl dt')].map((d) => d.textContent)
-    expect(keys).toEqual(['Read', 'Write', 'Delete', 'Primary key', 'Cursor', 'Schedule', 'Description'])
+    expect(keys).toEqual([
+      'Read',
+      'Write',
+      'Delete',
+      'Primary key',
+      'Cursor',
+      'Schedule',
+      'Time limit',
+      'Description',
+    ])
     const value = (k: string) =>
       [...document.querySelectorAll('.detail-card dl dt')].find((d) => d.textContent === k)
         ?.nextElementSibling?.textContent
@@ -198,6 +208,19 @@ describe('PipelineDetail', () => {
         expect([...child.children].map((c) => c.tagName)).toEqual(['DT', 'DD'])
       }
     expect([...lists[1].querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Description'])
+  })
+
+  it("shows the pipeline's time limit, or the deployment default it follows", async () => {
+    const value = () =>
+      [...document.querySelectorAll('.detail-card dl dt')].find((d) => d.textContent === 'Time limit')
+        ?.nextElementSibling?.textContent
+    stub()
+    const { unmount } = renderPage()
+    await waitFor(() => expect(value()).toBe('24h (default)'))
+    unmount()
+    stub({ pipeline: { ...pipeline, run_timeout_seconds: 5400 } })
+    renderPage()
+    await waitFor(() => expect(value()).toBe('1h 30m'))
   })
 
   it('leaves out rows that do not apply', async () => {

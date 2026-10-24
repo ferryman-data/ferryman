@@ -605,6 +605,14 @@ class PostgresSource(BaseSource):
             return None
         return {"lsn": self._last_lsn}
 
+    def cancel(self) -> None:
+        # libpq sends the cancel on a connection of its own, so this is safe from another
+        # thread; the blocked query raises QueryCanceledError. A CDC drain reads its stream on
+        # a separate replication connection and is bounded by its own deadline instead.
+        conn = self._conn
+        if conn is not None:
+            conn.cancel()
+
     def close(self) -> None:
         if self._conn is not None:
             self._conn.close()

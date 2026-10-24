@@ -208,6 +208,7 @@ All engine settings are environment variables with the `DATAROUTE_` prefix.
 | `DATAROUTE_SCHEDULER_INTERVAL_SECONDS` | `10` | How often the scheduler ticks. |
 | `DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS` | `600` | A run whose worker stops heartbeating for this long is re-queued. |
 | `DATAROUTE_WORKER_HEARTBEAT_SECONDS` | `30` | Must be positive and below the stale threshold, or the process refuses to start. |
+| `DATAROUTE_RUN_TIMEOUT_SECONDS` | `86400` | How long one run may take (24 hours). A run past it is stopped and recorded FAILED, and retried like any failure. A pipeline can set its own limit (wizard Schedule step, or Edit), which wins. The API reads it too, to name the default in the UI, so set it on the API and the workers alike. |
 | `DATAROUTE_LOG_FORMAT` | `text` | `json` writes one JSON object per log line, for a log collector; the images set it. `text` is for a terminal. |
 | `DATAROUTE_OPS_PORT` | `9110` | Where every engine process serves `/metrics`, and the scheduler and the worker `/livez` and `/readyz`. Keep it internal; the API serves its probes on its own port instead. |
 
@@ -250,7 +251,7 @@ The database is the record of every run, its status and its row counts; the UI a
 
 | Metric | Type | From | What it says |
 |---|---|---|---|
-| `dataroute_runs_finished_total{outcome}` | counter | worker | Runs a worker stopped executing: `succeeded`, `failed`, `config_error`, `cancelled`, `handed_back` (a graceful stop returned it to the queue) or `claim_lost` (cancelled, or re-queued under it). |
+| `dataroute_runs_finished_total{outcome}` | counter | worker | Runs a worker stopped executing: `succeeded`, `failed`, `config_error`, `cancelled`, `timed_out` (stopped at its time limit), `handed_back` (a graceful stop returned it to the queue) or `claim_lost` (cancelled, or re-queued under it). |
 | `dataroute_run_duration_seconds{outcome}` | histogram | worker | Time a worker spent on a run, claim to finish. |
 | `dataroute_rows_total{kind}` | counter | worker | Rows moved by successful runs: `extracted`, `inserted`, `updated`, `deleted` (the last three only where the destination can tell). |
 | `dataroute_worker_busy` | gauge | worker | 1 while executing a run. Averaged over workers, it is utilisation. |
@@ -301,6 +302,8 @@ The SPA and the API share one origin through this proxy (no CORS is configured),
 ### Operating notes
 
 - **Shutdown.** Give workers a stop grace period of at least two minutes. On `SIGTERM` a worker hands an extracting run back to the queue without spending a retry; a merge already under way is allowed to finish.
+- **Run time limit.** A run that takes longer than its limit (the pipeline's own, else `DATAROUTE_RUN_TIMEOUT_SECONDS`, 24 hours by default) is stopped: it is recorded FAILED with "The run exceeded its time limit of …", retried like any failure, and its pipeline is free at once. The database call it was blocked in is cancelled (Postgres and SQL Server both), which rolls back an unfinished merge. The limit is checked on every heartbeat, so it can fire up to `DATAROUTE_WORKER_HEARTBEAT_SECONDS` late. If the cancel can't reach the server (a dead network path), the worker stops reporting progress and its liveness probe fails after the stale-claim threshold, so the orchestrator restarts it. A CDC drain is not cancelled; it has its own 15-minute bound.
+- **Control-plane connections are bounded.** Every process connects to its database with a 10-second connect timeout, a 30-second `tcp_user_timeout` and TCP keepalives, so a connection whose server has gone (a failover, a dropped network path) errors in about 30 seconds instead of blocking for minutes. These bound a dead connection, not a long query.
 - **Network reach.** The API and workers must be able to reach your source and destination databases. Link-local addresses (cloud metadata) are always refused.
 - **CDC and replication slots.** Each CDC pipeline holds a replication slot on its source database, so WAL is retained until runs consume it. Deleting a pipeline drops its slot when it can; if the last CDC pipeline on a database is removed, check for a leftover `dr_slot_*` slot and drop it with `pg_drop_replication_slot`.
 - **Login throttling is per process.** Each API replica keeps its own failure counts, a restart resets them, and behind a proxy the client address is the proxy's unless the API server is configured to trust forwarded headers.

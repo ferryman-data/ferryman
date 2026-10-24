@@ -49,7 +49,8 @@ _FINISH_RETRY_DELAY = 2.0
 RUNS_FINISHED = Counter(
     "dataroute_runs_finished",
     "Runs this worker stopped executing, by how they ended: succeeded, failed, config_error, "
-    "cancelled, handed_back (a graceful stop) or claim_lost (cancelled or re-queued under it).",
+    "cancelled, timed_out (past its time limit), handed_back (a graceful stop) or claim_lost "
+    "(cancelled or re-queued under it).",
     ["outcome"],
 )
 RUN_SECONDS = Histogram(
@@ -68,6 +69,21 @@ ROWS = Counter(
 
 class _ClaimLost(Exception):
     pass
+
+
+def _duration(seconds: float) -> str:
+    hours, rest = divmod(int(seconds), 3600)
+    minutes, secs = divmod(rest, 60)
+    parts = [f"{hours}h" if hours else "", f"{minutes}m" if minutes else "", f"{secs}s" if secs else ""]
+    return " ".join(p for p in parts if p) or "0s"
+
+
+def _cancel_calls(connectors: list) -> None:
+    for connector in connectors:
+        try:
+            connector.cancel()
+        except Exception:
+            log.warning("Could not cancel a %s call", type(connector).__name__, exc_info=True)
 
 
 class _ShuttingDown(Exception):
@@ -102,6 +118,7 @@ class RunExecutor:
         heartbeat_interval_seconds: float | None = None,
         shutdown: ShutdownFlag | None = None,
         progress: Progress | None = None,
+        run_timeout_seconds: float | None = None,
     ) -> None:
         self._session = session
         self._registry = registry
@@ -111,6 +128,7 @@ class RunExecutor:
         self._heartbeat_interval = heartbeat_interval_seconds
         self._shutdown = shutdown
         self._progress = progress
+        self._run_timeout = run_timeout_seconds
 
     def execute(self, run_id: uuid.UUID) -> None:
         with log_context(run_id=run_id):
@@ -146,15 +164,25 @@ class RunExecutor:
         outcome = None
         started = time_module.monotonic()
         heartbeat = None
+        # The connectors a timed-out run's calls are cancelled on, once they exist.
+        connectors: list = []
+        limit = (pipeline.run_timeout_seconds if pipeline is not None else None) or self._run_timeout
         if self._heartbeat_interval:
             # The worker's loop is blocked in this call for the whole run, so the heartbeat
-            # thread is what tells the liveness probe the worker is still going.
+            # thread is what tells the liveness probe the worker is still going, and what
+            # enforces the time limit.
             heartbeat = ClaimHeartbeat(
                 self._session.get_bind(),
                 run_id,
                 token,
                 self._heartbeat_interval,
                 on_beat=self._progress.beat if self._progress else None,
+                deadline=started + limit if limit else None,
+                timeout_message=(
+                    f"The run exceeded its time limit of {_duration(limit)} and was stopped."
+                    if limit else ""
+                ),
+                on_timeout=lambda: _cancel_calls(connectors),
             )
             heartbeat.start()
 
@@ -174,6 +202,7 @@ class RunExecutor:
 
             source = self._registry.get_source(source_cfg.connector)
             destination = self._registry.get_destination(dest_cfg.connector)
+            connectors.extend([source, destination])
             validate_capabilities(pipeline, source, destination)
             validate_target_config(destination, pipeline.target_config)
             target = pipeline.target_config or {}
@@ -331,7 +360,7 @@ class RunExecutor:
             )
 
         except _ClaimLost:
-            outcome = "claim_lost"
+            outcome = "timed_out" if heartbeat is not None and heartbeat.timed_out else "claim_lost"
             self._session.rollback()
 
         except _ShuttingDown:
@@ -350,9 +379,15 @@ class RunExecutor:
             finished = self._finish(run_id, token, RunStatus.CONFIG_ERROR, traceback.format_exc())
 
         except Exception:
-            outcome = "failed"
-            log.exception("Run failed")
-            finished = self._finish(run_id, token, RunStatus.FAILED, traceback.format_exc())
+            if heartbeat is not None and heartbeat.timed_out:
+                # The cancelled call raising: the run is already recorded FAILED, and this
+                # finish only finds its claim revoked.
+                outcome = "timed_out"
+                self._session.rollback()
+            else:
+                outcome = "failed"
+                log.exception("Run failed")
+                finished = self._finish(run_id, token, RunStatus.FAILED, traceback.format_exc())
 
         finally:
             if outcome is not None:

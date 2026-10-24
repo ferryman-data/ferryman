@@ -16,6 +16,9 @@ class LoginRequest(BaseModel):
 # without one that works.
 Email = Annotated[str, Field(min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+$")]
 NewPassword = Annotated[str, Field(min_length=8, max_length=1024)]
+# A run's time limit: at least a minute (it is checked once per heartbeat, every 30 s by
+# default) and at most 30 days. Strict, so "3600" is refused rather than coerced.
+RunTimeout = Annotated[int, Field(strict=True, ge=60, le=30 * 86_400)]
 
 
 class UserCreate(BaseModel):
@@ -98,6 +101,8 @@ class PipelineCreate(BaseModel):
     target_config: dict | None = None
     schedule_type: str
     schedule_config: dict | None = None
+    # None: the deployment's default (DATAROUTE_RUN_TIMEOUT_SECONDS).
+    run_timeout_seconds: RunTimeout | None = None
 
 
 class PipelineUpdate(BaseModel):
@@ -113,6 +118,8 @@ class PipelineUpdate(BaseModel):
     read_config: dict | None = None
     schedule_type: str | None = None
     schedule_config: dict | None = None
+    # Explicit null goes back to the deployment's default.
+    run_timeout_seconds: RunTimeout | None = None
 
     @model_validator(mode="after")
     def _no_null_for_required_fields(self):
@@ -165,6 +172,7 @@ class PipelineOut(BaseModel):
     target_config: dict | None = None
     schedule_type: str
     schedule_config: dict | None
+    run_timeout_seconds: int | None = None
     status: str
     last_run: LastRunOut | None = None
     next_run: NextRunOut | None = None
@@ -225,6 +233,8 @@ class CatalogOptionsOut(BaseModel):
     schedule_types: list[EnumOption]
     run_statuses: list[EnumOption]
     constraints: dict
+    # What a pipeline with no time limit of its own gets, for the UI to show.
+    run_timeout_default_seconds: int
 
 
 class NamespaceOut(BaseModel):

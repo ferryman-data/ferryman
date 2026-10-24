@@ -124,6 +124,8 @@ export interface CatalogOptions {
   schedule_types: EnumOption[]
   run_statuses: EnumOption[]
   constraints: MatrixConstraints
+  // DATAROUTE_RUN_TIMEOUT_SECONDS: the limit of a pipeline that sets none.
+  run_timeout_default_seconds: number
 }
 
 export interface StreamSchema {
@@ -160,6 +162,8 @@ export interface Pipeline {
   target_config?: Record<string, string> | null
   schedule_type: string
   schedule_config: Record<string, unknown> | null
+  // null: the deployment's default limit.
+  run_timeout_seconds?: number | null
   status: string
   last_run?: { id: string; status: string; queued_at: string | null; completed_at: string | null } | null
   next_run?: NextRun | null
@@ -184,6 +188,7 @@ export interface PipelineCreate {
   target_config?: Record<string, string> | null
   schedule_type: string
   schedule_config?: Record<string, unknown> | null
+  run_timeout_seconds?: number | null
 }
 
 export interface ValidateResult {

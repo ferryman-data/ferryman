@@ -1615,3 +1615,44 @@ def test_a_pipeline_made_before_the_limit_still_lists(client, user, api_engine):
 
     assert got.status_code == 200
     assert got.json()["writes_to"]["table"] == "L" * 100
+
+
+def test_a_pipeline_without_a_time_limit_of_its_own_returns_none(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    body = client.post("/pipelines", json=_payload(s, d)).json()
+    assert body["run_timeout_seconds"] is None
+
+
+def test_a_pipeline_can_be_created_with_its_own_time_limit(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    r = client.post("/pipelines", json=_payload(s, d, run_timeout_seconds=7200))
+    assert r.status_code == 201, r.text
+    assert client.get(f"/pipelines/{r.json()['id']}").json()["run_timeout_seconds"] == 7200
+
+
+@pytest.mark.parametrize("value", [59, 30 * 86_400 + 1, "3600", 3600.5, True])
+def test_a_time_limit_outside_a_minute_to_30_days_or_not_an_integer_is_refused(client, user, value):
+    _login(client, user)
+    s, d = _connections(client)
+    r = client.post("/pipelines", json=_payload(s, d, run_timeout_seconds=value))
+    assert r.status_code == 422
+
+
+def test_a_time_limit_can_be_set_kept_and_cleared_back_to_the_default(client, user):
+    _login(client, user)
+    p = _make(client)
+    url = f"/pipelines/{p['id']}"
+    assert client.patch(url, json={"run_timeout_seconds": 3600}).json()["run_timeout_seconds"] == 3600
+    assert client.patch(url, json={"name": "renamed"}).json()["run_timeout_seconds"] == 3600
+    assert client.patch(url, json={"run_timeout_seconds": None}).json()["run_timeout_seconds"] is None
+
+
+def test_a_time_limit_edit_is_allowed_during_an_active_run(client, user, api_engine):
+    # A run already under way keeps the limit it started with, like a schedule edit.
+    _login(client, user)
+    p = _make(client)
+    _mark_running(api_engine, p["id"], user.tenant_id)
+    res = client.patch(f"/pipelines/{p['id']}", json={"run_timeout_seconds": 600})
+    assert res.status_code == 200

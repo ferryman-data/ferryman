@@ -108,6 +108,12 @@ class BaseSource(ABC):
         # stop retaining WAL. Default no-op (most sources have no slots).
         return 0
 
+    def cancel(self) -> None:
+        # Called from another thread when the run is past its time limit, to abort the call
+        # the run's thread is blocked in (it then raises there). Must be safe to call
+        # concurrently with that call, and while nothing is running. Default: nothing to stop.
+        pass
+
     @abstractmethod
     def close(self) -> None: ...
 
@@ -192,6 +198,10 @@ class BaseDestination(ABC):
 
     def drop_staging_table(self, staging_table: str) -> None:
         raise NotImplementedError
+
+    def cancel(self) -> None:
+        # As BaseSource.cancel: abort the destination call a timed-out run is blocked in.
+        pass
 
     @abstractmethod
     def close(self) -> None: ...

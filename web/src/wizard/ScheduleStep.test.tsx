@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import ScheduleStep from './ScheduleStep'
 import type { CatalogOptions } from '../api/client'
@@ -8,6 +8,7 @@ const options = {
     { value: 'FIXED_INTERVAL', description: 'every N seconds' },
     { value: 'SLA_DRIVEN', description: 'keep fresh' },
   ],
+  run_timeout_default_seconds: 86400,
 } as CatalogOptions
 
 function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
@@ -17,6 +18,7 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
     intervalSeconds: 900,
     slaSeconds: 3600,
     minIntervalSeconds: 60,
+    runTimeoutSeconds: null as number | null,
     name: 'orders → pg-dst',
     from: { connection: 'pg-src', place: 'orders' },
     to: { connection: 'pg-dst' },
@@ -30,6 +32,7 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
     onInterval: vi.fn(),
     onSla: vi.fn(),
     onMinInterval: vi.fn(),
+    onRunTimeout: vi.fn(),
     onName: vi.fn(),
     ...over,
   }
@@ -62,6 +65,29 @@ describe('ScheduleStep summary', () => {
   it('reads an SLA schedule as its SLA', () => {
     setup({ scheduleType: 'SLA_DRIVEN', slaSeconds: 14400 })
     expect(scheduleCell()).toBe('SLA 4h')
+  })
+
+  const limitCell = () =>
+    [...document.querySelectorAll('.summary dt')].find((d) => d.textContent === 'Time limit')
+      ?.nextElementSibling?.textContent
+
+  it("reads an unset time limit as the deployment's default", () => {
+    setup()
+    expect(limitCell()).toBe('24h (default)')
+  })
+
+  it('reads a chosen time limit as its length', () => {
+    setup({ runTimeoutSeconds: 21600 })
+    expect(limitCell()).toBe('6h')
+  })
+
+  it('reports a time limit choice, and the default as null', () => {
+    const p = setup({ runTimeoutSeconds: 3600 })
+    const limit = within(screen.getByRole('group', { name: 'Stop a run after' }))
+    fireEvent.click(limit.getByRole('button', { name: '6h' }))
+    expect(p.onRunTimeout).toHaveBeenLastCalledWith(21600)
+    fireEvent.click(limit.getByRole('button', { name: 'Default (24h)' }))
+    expect(p.onRunTimeout).toHaveBeenLastCalledWith(null)
   })
 
   it('reports name edits', () => {

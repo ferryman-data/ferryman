@@ -56,6 +56,9 @@ class Pipeline(Base):
     retry_delay_seconds: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, default=60, server_default="60"
     )
+    # How long one run may take before it is stopped and failed; NULL = the deployment's
+    # DATAROUTE_RUN_TIMEOUT_SECONDS, so changing that setting moves every pipeline left on it.
+    run_timeout_seconds: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
     status: Mapped[PipelineStatus] = mapped_column(
         sa.Enum(PipelineStatus, name="pipeline_status", native_enum=False, length=50),
         nullable=False,

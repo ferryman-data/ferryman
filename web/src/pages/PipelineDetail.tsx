@@ -18,7 +18,7 @@ import RouteLabel from '../components/RouteLabel'
 import RunFilters from '../components/RunFilters'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { isActive, pipelineStatusClass, relativeTime, shortWhen, statusClass, statusLabel } from '../lib/runs'
-import { nextRunText, scheduleText } from '../lib/schedule'
+import { nextRunText, runTimeoutText, scheduleText } from '../lib/schedule'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
@@ -278,6 +278,14 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             <dt>Schedule</dt>
             <dd>{scheduleText(pipeline.schedule_type, pipeline.schedule_config)}</dd>
           </div>
+          {(pipeline.run_timeout_seconds || options) && (
+            <div>
+              <dt>Time limit</dt>
+              <dd>
+                {runTimeoutText(pipeline.run_timeout_seconds, options?.run_timeout_default_seconds ?? 0)}
+              </dd>
+            </div>
+          )}
           {nextRun && (
             <div>
               <dt>Next run</dt>

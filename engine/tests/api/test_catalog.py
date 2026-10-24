@@ -207,3 +207,11 @@ def test_cdc_sources_publish_their_prerequisites(client, user):
     for needle in ("wal_level", "wal2json", "REPLICATION", "output_plugin_libraries"):
         assert needle in notes
     assert "cdc_prerequisites" not in by[("azuresql", "source")]
+
+
+def test_options_give_the_deployments_default_run_time_limit(client, user, monkeypatch):
+    client.post("/auth/login", json={"email": user.email, "password": user.password})
+    monkeypatch.delenv("DATAROUTE_RUN_TIMEOUT_SECONDS", raising=False)
+    assert client.get("/catalog/options").json()["run_timeout_default_seconds"] == 86_400
+    monkeypatch.setenv("DATAROUTE_RUN_TIMEOUT_SECONDS", "3600")
+    assert client.get("/catalog/options").json()["run_timeout_default_seconds"] == 3600

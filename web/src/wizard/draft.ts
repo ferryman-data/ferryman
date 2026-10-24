@@ -15,13 +15,15 @@ export type WizardDraft = {
   intervalSeconds: number
   slaSeconds: number
   minIntervalSeconds: number
+  // null: the deployment's default.
+  runTimeoutSeconds: number | null
   name: string
   nameTouched: boolean
 }
 
 export const DRAFT_KEY = 'dr-pipeline-draft'
 
-const KINDS: Record<keyof WizardDraft, 'string' | 'number' | 'boolean' | 'strings'> = {
+const KINDS: Record<keyof WizardDraft, 'string' | 'number' | 'number?' | 'boolean' | 'strings'> = {
   sourceConnId: 'string',
   namespace: 'string',
   stream: 'string',
@@ -37,12 +39,14 @@ const KINDS: Record<keyof WizardDraft, 'string' | 'number' | 'boolean' | 'string
   intervalSeconds: 'number',
   slaSeconds: 'number',
   minIntervalSeconds: 'number',
+  runTimeoutSeconds: 'number?',
   name: 'string',
   nameTouched: 'boolean',
 }
 
 function fits(kind: (typeof KINDS)[keyof WizardDraft], v: unknown): boolean {
   if (kind === 'strings') return Array.isArray(v) && v.every((x) => typeof x === 'string')
+  if (kind === 'number?') return v === null || typeof v === 'number'
   return typeof v === kind
 }
 

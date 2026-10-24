@@ -68,3 +68,14 @@ def test_settings_reject_an_ops_port_outside_the_tcp_range(monkeypatch, port):
     monkeypatch.setenv("DATAROUTE_OPS_PORT", port)
     with pytest.raises(ValueError, match="ops_port"):
         Settings()
+
+
+def test_a_run_may_take_24_hours_by_default(monkeypatch):
+    monkeypatch.delenv("DATAROUTE_RUN_TIMEOUT_SECONDS", raising=False)
+    assert Settings().run_timeout_seconds == 86_400
+
+
+def test_settings_reject_a_run_time_limit_of_zero(monkeypatch):
+    monkeypatch.setenv("DATAROUTE_RUN_TIMEOUT_SECONDS", "0")
+    with pytest.raises(ValueError, match="run_timeout_seconds"):
+        Settings()

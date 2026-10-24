@@ -24,6 +24,17 @@ export const MIN_INTERVAL_PRESETS = [
   { label: '1h', seconds: 3600 },
 ]
 
+// How long a run may take before it is stopped; "Default" (no override) is offered beside them.
+export const RUN_TIMEOUT_PRESETS = [
+  { label: '1h', seconds: 3600 },
+  { label: '6h', seconds: 21600 },
+  { label: '12h', seconds: 43200 },
+  { label: '2d', seconds: 172800 },
+]
+
+// api/schemas.py:RunTimeout's bounds are 60 s (toSeconds' floor) to 30 days.
+export const MAX_RUN_TIMEOUT_SECONDS = 30 * 86400
+
 export interface ScheduleValues {
   intervalSeconds: number
   slaSeconds: number
@@ -53,6 +64,10 @@ export function formatSeconds(total: number): string {
   if (total > 3600 && total % 60 === 0) return `${Math.floor(total / 3600)}h ${(total % 3600) / 60}m`
   if (total % 60 === 0) return `${total / 60}m`
   return `${total}s`
+}
+
+export function runTimeoutText(seconds: number | null | undefined, defaultSeconds: number): string {
+  return seconds ? formatSeconds(seconds) : `${formatSeconds(defaultSeconds)} (default)`
 }
 
 // Omitted keys fall back to scheduler/evaluator.py's defaults, as the scheduler does.
