@@ -81,6 +81,7 @@ const noStats: RunStats = {
   records_inserted: 0,
   records_updated: 0,
   records_deleted: 0,
+  counted_since: null,
   changes_counted_since: null,
 }
 
@@ -524,6 +525,7 @@ describe('PipelineDetail totals and charts', () => {
         records_inserted: 310,
         records_updated: 47800,
         records_deleted: 90,
+        counted_since: null,
         changes_counted_since: '2026-10-01T10:00:00Z',
       },
     })

@@ -436,17 +436,20 @@ def test_pipeline_stats_total_successful_runs_only(client, user, api_engine):
     )
     _login(client, user)
     body = client.get(f"/pipelines/{pid}/stats").json()
-    assert {k: v for k, v in body.items() if k != "changes_counted_since"} == {
+    assert {k: v for k, v in body.items() if k not in ("changes_counted_since", "counted_since")} == {
         "succeeded_runs": 3,
         "records_read": 157,
         "records_inserted": 11,
         "records_updated": 46,
         "records_deleted": 2,
     }
-    since = datetime.fromisoformat(body["changes_counted_since"])
-    if since.tzinfo is None:
-        since = since.replace(tzinfo=timezone.utc)
-    assert abs(since - (now - timedelta(minutes=20))) < timedelta(seconds=1)
+    def at(key):
+        t = datetime.fromisoformat(body[key])
+        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+    assert abs(at("changes_counted_since") - (now - timedelta(minutes=20))) < timedelta(seconds=1)
+    # The oldest successful run counted, which run retention moves forward.
+    assert abs(at("counted_since") - (now - timedelta(minutes=30))) < timedelta(seconds=1)
 
 
 def test_pipeline_stats_of_a_pipeline_without_runs_are_zero(client, user, api_engine):
@@ -454,7 +457,8 @@ def test_pipeline_stats_of_a_pipeline_without_runs_are_zero(client, user, api_en
     _login(client, user)
     assert client.get(f"/pipelines/{pid}/stats").json() == {
         "succeeded_runs": 0, "records_read": 0, "records_inserted": 0,
-        "records_updated": 0, "records_deleted": 0, "changes_counted_since": None,
+        "records_updated": 0, "records_deleted": 0, "counted_since": None,
+        "changes_counted_since": None,
     }
 
 
@@ -497,7 +501,7 @@ def test_run_stats_total_the_tenants_successful_runs_across_its_pipelines(client
     _add_runs(api_engine, other_id, theirs, (5, RunStatus.SUCCEEDED, 1000, (1000, 0, 0)))
     _login(client, user)
     body = client.get("/runs/stats").json()
-    assert {k: v for k, v in body.items() if k != "changes_counted_since"} == {
+    assert {k: v for k, v in body.items() if k not in ("changes_counted_since", "counted_since")} == {
         "succeeded_runs": 3,
         "records_read": 67,
         "records_inserted": 11,

@@ -96,4 +96,6 @@ class PipelineRun(Base):
         ),
         sa.Index("ix_pipeline_runs_tenant_queued", "tenant_id", "queued_at"),
         sa.Index("ix_pipeline_runs_pipeline_queued", "pipeline_id", "queued_at"),
+        # The retention purge: runs queued before a cutoff, across every tenant.
+        sa.Index("ix_pipeline_runs_queued_at", "queued_at"),
     )

@@ -12,6 +12,7 @@ from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
 from dataroute.ops import Progress
+from dataroute.retention import PURGE_BATCH, purge_audit, purge_runs
 from dataroute.scheduler.evaluator import upcoming_run
 from dataroute.worker.cleanup import reclaim_run
 from dataroute.worker.signals import ShutdownFlag
@@ -44,6 +45,11 @@ RUNS_ACTIVE = Gauge(
     "Runs in each active status across every tenant, as of this scheduler's last tick.",
     ["status"],
 )
+HISTORY_PURGED = Counter(
+    "dataroute_history_purged",
+    "Rows this scheduler deleted under the retention settings.",
+    ["table"],
+)
 OLDEST_QUEUED_SECONDS = Gauge(
     "dataroute_oldest_queued_run_age_seconds",
     "How long the oldest run a worker could claim now has been queued; 0 when there is none.",
@@ -59,9 +65,13 @@ class SchedulerService:
         self,
         session: Session,
         stale_claim_threshold_seconds: int = 600,
+        run_retention_days: int = 0,
+        audit_retention_days: int = 0,
     ) -> None:
         self._session = session
         self._stale_threshold = stale_claim_threshold_seconds
+        self._retention = {"pipeline_runs": run_retention_days, "audit_events": audit_retention_days}
+        self._next_purge = {table: 0.0 for table in self._retention}
 
     def run(
         self,
@@ -86,6 +96,7 @@ class SchedulerService:
             except Exception:
                 log.exception("Could not read the queue for metrics")
                 self._session.rollback()
+            self.purge_history()
             self._session.expire_all()
             if not (shutdown is not None and shutdown.is_set()):
                 time.sleep(interval_seconds)
@@ -118,6 +129,26 @@ class SchedulerService:
             oldest = oldest.replace(tzinfo=timezone.utc)
         OLDEST_QUEUED_SECONDS.set(max((now - oldest).total_seconds(), 0) if oldest else 0)
         self._session.rollback()
+
+    def purge_history(self, now: float | None = None) -> None:
+        # One batch per table per tick, so a backlog (retention just switched on) drains in
+        # short deletes without holding up scheduling; an hour's rest once a table is caught up.
+        now = time.monotonic() if now is None else now
+        purges = {"pipeline_runs": purge_runs, "audit_events": purge_audit}
+        for table, days in self._retention.items():
+            if days <= 0 or now < self._next_purge[table]:
+                continue
+            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+            try:
+                deleted = purges[table](self._session, cutoff)
+            except Exception:
+                log.exception("Could not purge old %s", table)
+                self._session.rollback()
+                deleted = 0
+            if deleted:
+                HISTORY_PURGED.labels(table).inc(deleted)
+                log.info("Purged %d %s older than %d days", deleted, table, days)
+            self._next_purge[table] = now if deleted >= PURGE_BATCH else now + 3600
 
     def _enqueue_scheduled_runs(self) -> None:
         pipelines = self._session.scalars(

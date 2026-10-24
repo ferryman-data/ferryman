@@ -1,0 +1,158 @@
+import uuid
+from datetime import datetime, timedelta, timezone
+from unittest.mock import MagicMock
+
+import sqlalchemy as sa
+
+from dataroute.db.models.audit import AuditEvent
+from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.pipeline import Pipeline
+from dataroute.db.models.pipeline_run import PipelineRun
+from dataroute.db.models.source_config import SourceConfig
+from dataroute.enums import (
+    DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
+)
+from dataroute.retention import purge_audit, purge_runs
+from dataroute.worker.executor import RunExecutor
+
+NOW = datetime.now(timezone.utc)
+CUTOFF = NOW - timedelta(days=90)
+
+
+def _pipeline(session, tenant, name="p"):
+    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name=f"s-{name}", connector="f", config={})
+    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name=f"d-{name}", connector="f", config={})
+    session.add_all([sc, dc])
+    session.flush()
+    p = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name=name,
+        source_config_id=sc.id, destination_config_id=dc.id, stream="t",
+        read_strategy=ReadStrategy.INCREMENTAL, read_config={"cursor_column": "u"},
+        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE, schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
+    )
+    session.add(p)
+    session.flush()
+    return p
+
+
+def _run(session, pipeline, days_ago, status=RunStatus.SUCCEEDED, checkpoint=None):
+    r = PipelineRun(
+        id=uuid.uuid4(), pipeline_id=pipeline.id, tenant_id=pipeline.tenant_id,
+        status=status, queued_at=NOW - timedelta(days=days_ago),
+        completed_at=None if status not in (RunStatus.SUCCEEDED, RunStatus.FAILED)
+        else NOW - timedelta(days=days_ago),
+    )
+    # Only when there is one, as the executor does: an explicit None is stored as JSON null,
+    # which IS NOT NULL (here and in _load_checkpoint) would take for a checkpoint.
+    if checkpoint is not None:
+        r.checkpoint_data = checkpoint
+    session.add(r)
+    session.flush()
+    return r.id
+
+
+def _left(session, pipeline):
+    return set(session.scalars(
+        sa.select(PipelineRun.id).where(PipelineRun.pipeline_id == pipeline.id)
+    ))
+
+
+def test_purges_old_runs_and_keeps_recent_ones(session, tenant):
+    p = _pipeline(session, tenant)
+    old = _run(session, p, 200)
+    old_failed = _run(session, p, 120, RunStatus.FAILED)
+    recent = _run(session, p, 30)
+    latest = _run(session, p, 1)
+    session.commit()
+
+    assert purge_runs(session, CUTOFF) == 2
+
+    assert _left(session, p) == {recent, latest}
+    assert old not in _left(session, p) and old_failed not in _left(session, p)
+
+
+def test_keeps_a_pipeline_s_latest_run_however_old(session, tenant):
+    # The scheduler, the retry rule and "Last run" all read it: a pipeline idle for a year
+    # must still know when it last ran.
+    p = _pipeline(session, tenant)
+    _run(session, p, 400)
+    latest = _run(session, p, 300)
+    session.commit()
+
+    purge_runs(session, CUTOFF)
+
+    assert _left(session, p) == {latest}
+
+
+def test_keeps_the_run_holding_the_checkpoint_the_next_run_reads(session, tenant):
+    # Purging it would make the next incremental run a full reload, silently.
+    p = _pipeline(session, tenant)
+    _run(session, p, 300, checkpoint={"cursor_column": "u", "cursor_value": "1"})
+    holder = _run(session, p, 200, checkpoint={"cursor_column": "u", "cursor_value": "2"})
+    _run(session, p, 150, RunStatus.FAILED)
+    latest = _run(session, p, 100, RunStatus.FAILED)
+    session.commit()
+    executor = RunExecutor(session=session, registry=MagicMock(), worker_id="w")
+    before = executor._load_checkpoint(p.id, uuid.uuid4())
+
+    purge_runs(session, CUTOFF)
+
+    assert _left(session, p) == {holder, latest}
+    assert executor._load_checkpoint(p.id, uuid.uuid4()) == before == {
+        "cursor_column": "u", "cursor_value": "2",
+    }
+
+
+def test_never_purges_an_active_run(session, tenant):
+    p = _pipeline(session, tenant)
+    stuck = _run(session, p, 200, RunStatus.RUNNING)
+    _run(session, p, 1)
+    session.commit()
+
+    purge_runs(session, CUTOFF)
+
+    assert stuck in _left(session, p)
+
+
+def test_another_pipeline_s_newer_runs_do_not_count(session, tenant):
+    a = _pipeline(session, tenant, "a")
+    b = _pipeline(session, tenant, "b")
+    only = _run(session, a, 200)
+    _run(session, b, 1)
+    session.commit()
+
+    purge_runs(session, CUTOFF)
+
+    assert _left(session, a) == {only}
+
+
+def test_deletes_at_most_one_batch(session, tenant):
+    p = _pipeline(session, tenant)
+    for d in range(200, 205):
+        _run(session, p, d)
+    _run(session, p, 1)
+    session.commit()
+
+    assert purge_runs(session, CUTOFF, limit=2) == 2
+    assert len(_left(session, p)) == 4
+    assert purge_runs(session, CUTOFF, limit=10) == 3
+    assert purge_runs(session, CUTOFF, limit=10) == 0
+
+
+def test_purges_old_audit_events(session, tenant):
+    def event(days_ago):
+        e = AuditEvent(
+            id=uuid.uuid4(), tenant_id=tenant.id, actor_email="a@b.c", action="pipeline.create",
+            target_type="pipeline", created_at=NOW - timedelta(days=days_ago),
+        )
+        session.add(e)
+        return e.id
+
+    event(400)
+    kept = event(10)
+    session.commit()
+
+    assert purge_audit(session, NOW - timedelta(days=365)) == 1
+    assert set(session.scalars(sa.select(AuditEvent.id))) == {kept}

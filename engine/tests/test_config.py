@@ -79,3 +79,16 @@ def test_settings_reject_a_run_time_limit_of_zero(monkeypatch):
     monkeypatch.setenv("DATAROUTE_RUN_TIMEOUT_SECONDS", "0")
     with pytest.raises(ValueError, match="run_timeout_seconds"):
         Settings()
+
+
+def test_run_history_is_kept_90_days_and_the_audit_log_for_good_by_default(monkeypatch):
+    monkeypatch.delenv("DATAROUTE_RUN_RETENTION_DAYS", raising=False)
+    monkeypatch.delenv("DATAROUTE_AUDIT_RETENTION_DAYS", raising=False)
+    s = Settings()
+    assert (s.run_retention_days, s.audit_retention_days) == (90, 0)
+
+
+def test_settings_reject_a_negative_retention(monkeypatch):
+    monkeypatch.setenv("DATAROUTE_AUDIT_RETENTION_DAYS", "-1")
+    with pytest.raises(ValueError, match="audit_retention_days"):
+        Settings()

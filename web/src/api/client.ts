@@ -230,6 +230,8 @@ export interface RunStats {
   records_inserted: number
   records_updated: number
   records_deleted: number
+  // The oldest successful run counted: run retention purges older runs.
+  counted_since: string | null
   changes_counted_since: string | null
 }
 

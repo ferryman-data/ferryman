@@ -9,7 +9,11 @@ from dataroute.db.base import Base
 
 class AuditEvent(Base):
     __tablename__ = "audit_events"
-    __table_args__ = (sa.Index("ix_audit_events_tenant_created", "tenant_id", "created_at"),)
+    __table_args__ = (
+        sa.Index("ix_audit_events_tenant_created", "tenant_id", "created_at"),
+        # The retention purge: events created before a cutoff, across every tenant.
+        sa.Index("ix_audit_events_created_at", "created_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(

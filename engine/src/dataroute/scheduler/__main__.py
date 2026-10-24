@@ -29,6 +29,8 @@ def main() -> None:
         svc = SchedulerService(
             session=session,
             stale_claim_threshold_seconds=settings.stale_claim_threshold_seconds,
+            run_retention_days=settings.run_retention_days,
+            audit_retention_days=settings.audit_retention_days,
         )
         log.info("Scheduler started. interval=%ds", settings.scheduler_interval_seconds)
         svc.run(

@@ -217,6 +217,8 @@ class RunStatsOut(BaseModel):
     records_inserted: int
     records_updated: int
     records_deleted: int
+    # The oldest successful run counted; run retention purges older ones.
+    counted_since: str | None
     # When the change counts start: older successful runs count towards records_read only.
     changes_counted_since: str | None
 
