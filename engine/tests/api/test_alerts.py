@@ -178,3 +178,25 @@ def test_channel_changes_are_audited_by_field_name(client, user, api_engine):
     ]
     assert dict(events)["alert_channel.update"] == {"fields": ["url"]}
     assert "other.example.com/hook" not in str(events)
+
+
+def test_a_url_that_could_never_be_sent_is_refused(client, user):
+    _login(client, user)
+    for url in ("https://exa mple.com/hook", "https://hooks.example.com:port/x"):
+        r = _create(client, url=url)
+        assert r.status_code == 400, url
+
+
+def test_a_test_of_a_url_stored_under_another_key_says_so(client, user, api_engine):
+    _login(client, user)
+    cid = _create(client).json()["id"]
+    with Session(api_engine) as s:
+        channel = s.get(AlertChannel, uuid.UUID(cid))
+        s.get(Secret, channel.url_secret_id).ciphertext = Fernet(Fernet.generate_key()).encrypt(URL.encode())
+        s.commit()
+    r = client.post(f"/alerts/channels/{cid}/test")
+    assert r.status_code == 200
+    assert r.json() == {
+        "ok": False,
+        "error": "The stored URL can't be decrypted with the current secret key; change the URL",
+    }

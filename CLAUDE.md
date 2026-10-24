@@ -116,6 +116,12 @@
   Only `alerts.headline` (the SPA's `errorHeadline` in Python; change one, change the other) leaves DataRoute, never the traceback.
   API `/alerts/channels` (CRUD, `POST …/test` sends now from the API and records it) and `/alerts/deliveries`, permissions `alerts:view/create/update/delete` (admins only by default); the SPA page is `/admin/alerts` (`pages/Alerts.tsx`). Deliveries follow `DATAROUTE_RUN_RETENTION_DAYS` (pending ones are kept).
   Checked end to end against real processes and a local HTTPS receiver: a test alert, a CONFIG_ERROR (twice, one alert) and its recovery, an SLA missed and met, both formats, and a refused connection retried 30 s later and sent.
+  From a gap review before the PR: any exception in a send is a counted attempt (`_deliver`'s catch-all; `http.client`'s `BadStatusLine`/`IncompleteRead` and urllib's `ValueError` are not `OSError`s, escaped, and left a delivery leased and retried every lease forever while holding up the rest of the pass), and `check_url` refuses whitespace, control characters and a bad port when the URL is entered.
+  Deliveries go out in order per channel and pipeline (`deliver_due` skips one while an older one for the same pair is pending), or a recovery sent while its failure was in backoff arrived first.
+  A 429/503 `Retry-After` (seconds, at most an hour) sets that delivery's wait and, through `_pace_channel`, holds back every other pending delivery of the channel without spending their attempts.
+  `send_test` reports an undecryptable URL (`InvalidToken`) instead of a 500.
+  `dataroute_alerts_pending` and `dataroute_oldest_pending_alert_age_seconds` are read in `observe_queue` like the queue gauges.
+  Known limits, documented in the README: at-least-once delivery, a failing SLA pipeline alerting twice, and a failure with a retry left followed by a pause, disable or cancelled retry never alerting.
   Not built: per-pipeline routing or muting, email, and an alert when the scheduler itself is down (that is Prometheus's job).
   `scripts/seed.py` has **no default credentials** — it exits unless all four `DATAROUTE_SEED_*` vars are set (it ships in the API image).
   Review L-33.

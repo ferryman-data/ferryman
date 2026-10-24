@@ -7,6 +7,7 @@ from prometheus_client import Counter, Gauge, Histogram
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from dataroute.db.models.alert import AlertDelivery
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
@@ -45,6 +46,16 @@ RUNS_ACTIVE = Gauge(
     "dataroute_runs_active",
     "Runs in each active status across every tenant, as of this scheduler's last tick.",
     ["status"],
+)
+# Alerts not yet delivered, read from the outbox like the queue gauges: a count that only grows,
+# or an oldest age past an hour, means alerts are not reaching anyone.
+ALERTS_PENDING = Gauge(
+    "dataroute_alerts_pending",
+    "Alert deliveries waiting to be sent or retried, across every tenant.",
+)
+OLDEST_PENDING_ALERT_SECONDS = Gauge(
+    "dataroute_oldest_pending_alert_age_seconds",
+    "How long the oldest alert delivery still pending has waited; 0 when there is none.",
 )
 HISTORY_PURGED = Counter(
     "dataroute_history_purged",
@@ -136,6 +147,15 @@ class SchedulerService:
         if oldest is not None and oldest.tzinfo is None:
             oldest = oldest.replace(tzinfo=timezone.utc)
         OLDEST_QUEUED_SECONDS.set(max((now - oldest).total_seconds(), 0) if oldest else 0)
+        pending, oldest_alert = self._session.execute(
+            sa.select(sa.func.count(), sa.func.min(AlertDelivery.created_at)).where(
+                AlertDelivery.status == "pending"
+            )
+        ).one()
+        if oldest_alert is not None and oldest_alert.tzinfo is None:
+            oldest_alert = oldest_alert.replace(tzinfo=timezone.utc)
+        ALERTS_PENDING.set(pending)
+        OLDEST_PENDING_ALERT_SECONDS.set(max((now - oldest_alert).total_seconds(), 0) if oldest_alert else 0)
         self._session.rollback()
 
     def check_slas(self, now: float | None = None) -> None:

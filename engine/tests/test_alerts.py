@@ -476,3 +476,123 @@ def test_http_errors_are_sorted_into_retry_or_give_up(mocker, code, retry):
 def test_redirects_are_not_followed():
     handler = alerts._NoRedirects()
     assert handler.redirect_request(None, None, 302, "Found", {}, "https://elsewhere/") is None
+
+
+# what a gap review found ------------------------------------------------------------------
+
+
+def test_an_unexpected_error_is_a_counted_attempt_and_does_not_hold_up_the_rest(session, tenant, mocker):
+    # Raised outside SendError (urllib's ValueError for a malformed URL, http.client's
+    # BadStatusLine), it escaped the pass: the delivery was retried every lease without end
+    # and those after it waited.
+    c = _channel(session, tenant)
+    stuck = _pending(session, tenant, c)
+    other = _channel(session, tenant, "other")
+    fine = _pending(session, tenant, other)
+    log = mocker.patch("dataroute.alerts.log")
+
+    def send(url, body):
+        if url == "https://hooks.example.com/abc" and send.calls == 0:
+            send.calls += 1
+            raise ValueError("URL can't contain control characters")
+
+    send.calls = 0
+    _deliver(session, send)
+
+    row = session.get(AlertDelivery, stuck)
+    assert (row.status, row.attempts) == ("pending", 1)
+    assert row.last_error == "Unexpected error: ValueError: URL can't contain control characters"
+    assert session.get(AlertDelivery, fine).status == "sent"
+    log.exception.assert_called_once()
+
+
+def test_a_url_with_spaces_or_a_bad_port_is_refused_before_it_is_stored():
+    for url in ("https://exa mple.com/x", "https://example.com/a\nb", "https://example.com:abc/x"):
+        with pytest.raises(SendError) as exc:
+            alerts.check_url(url)
+        assert exc.value.retry is False
+
+
+def test_an_unreadable_answer_is_retried(mocker):
+    import http.client
+
+    mocker.patch("dataroute.alerts.check_url")
+    opener = mocker.patch("urllib.request.build_opener").return_value
+    opener.open.side_effect = http.client.BadStatusLine("garbage")
+    with pytest.raises(SendError) as exc:
+        alerts.post("https://h/x", {"text": "t"})
+    assert exc.value.retry is True
+
+
+def test_a_429_brings_its_retry_after(mocker):
+    from email.message import Message
+
+    headers = Message()
+    headers["Retry-After"] = "120"
+    mocker.patch("dataroute.alerts.check_url")
+    opener = mocker.patch("urllib.request.build_opener").return_value
+    opener.open.side_effect = urllib.error.HTTPError("https://h/x", 429, "slow down", headers, io.BytesIO())
+    with pytest.raises(SendError) as exc:
+        alerts.post("https://h/x", {"text": "t"})
+    assert (exc.value.retry, exc.value.retry_after) == (True, 120)
+
+
+def _pending_for(session, tenant, channel, pipeline_id, event, created_at):
+    d = AlertDelivery(
+        tenant_id=tenant.id, channel_id=channel.id, channel_name=channel.name, pipeline_id=pipeline_id,
+        pipeline_name="orders", event=event, payload={"event": event, "text": event, "pipeline": None},
+        status="pending", attempts=0, next_attempt_at=datetime.now(timezone.utc) - timedelta(seconds=1),
+        created_at=created_at,
+    )
+    session.add(d)
+    session.commit()
+    return d.id
+
+
+def test_a_recovery_waits_for_the_failure_still_in_its_backoff(session, tenant):
+    c = _channel(session, tenant)
+    p = uuid.uuid4()
+    failed = _pending_for(session, tenant, c, p, RUN_FAILED, NOW - timedelta(minutes=2))
+    session.execute(sa.update(AlertDelivery).where(AlertDelivery.id == failed).values(
+        attempts=1, next_attempt_at=datetime.now(timezone.utc) + timedelta(minutes=5)))
+    session.commit()
+    recovered = _pending_for(session, tenant, c, p, RECOVERED, NOW - timedelta(minutes=1))
+    elsewhere = _pending_for(session, tenant, c, uuid.uuid4(), RUN_FAILED, NOW - timedelta(minutes=1))
+    send = MagicMock()
+
+    _deliver(session, send)
+
+    assert session.get(AlertDelivery, recovered).status == "pending"
+    assert session.get(AlertDelivery, elsewhere).status == "sent"
+
+    session.execute(sa.update(AlertDelivery).where(AlertDelivery.id == failed).values(
+        next_attempt_at=datetime.now(timezone.utc) - timedelta(seconds=1)))
+    session.commit()
+    _deliver(session, send)
+    session.expire_all()
+    # The failure goes first; the recovery is still held while it was pending.
+    assert session.get(AlertDelivery, failed).status == "sent"
+    assert session.get(AlertDelivery, recovered).status == "pending"
+    _deliver(session, send)
+    session.expire_all()
+    assert session.get(AlertDelivery, recovered).status == "sent"
+
+
+def test_retry_after_paces_the_whole_channel_without_spending_attempts(session, tenant):
+    c = _channel(session, tenant)
+    other = _channel(session, tenant, "other")
+    first = _pending_for(session, tenant, c, uuid.uuid4(), RUN_FAILED, NOW - timedelta(minutes=3))
+    queued = _pending_for(session, tenant, c, uuid.uuid4(), RUN_FAILED, NOW - timedelta(minutes=2))
+    unaffected = _pending_for(session, tenant, other, uuid.uuid4(), RUN_FAILED, NOW - timedelta(minutes=1))
+
+    def send(url, body):
+        if url == "https://hooks.example.com/abc":
+            raise SendError("The webhook answered HTTP 429", retry=True, retry_after=600)
+
+    deliver_due(session, channel_url_resolver(session, KEY), None, send=send, limit=1)
+
+    session.expire_all()
+    wait = lambda i: (alerts._utc(session.get(AlertDelivery, i).next_attempt_at) - datetime.now(timezone.utc)).total_seconds()
+    assert session.get(AlertDelivery, first).attempts == 1 and 590 < wait(first) <= 600
+    assert session.get(AlertDelivery, queued).attempts == 0 and 590 < wait(queued) <= 600
+    assert wait(unaffected) < 0

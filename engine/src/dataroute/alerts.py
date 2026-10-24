@@ -1,3 +1,4 @@
+import http.client
 import json
 import logging
 import re
@@ -10,7 +11,7 @@ from urllib.parse import urlsplit
 
 import sqlalchemy as sa
 from prometheus_client import Counter
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from dataroute.connectors.endpoints import check_endpoint
 from dataroute.db.models.alert import AlertChannel, AlertDelivery
@@ -249,9 +250,11 @@ def _check_one_sla(session: Session, p, now: datetime) -> None:
 
 
 class SendError(Exception):
-    def __init__(self, message: str, retry: bool) -> None:
+    def __init__(self, message: str, retry: bool, retry_after: int | None = None) -> None:
         super().__init__(message)
         self.retry = retry
+        # The receiver's Retry-After, in seconds, when it gave one with a 429 or 503.
+        self.retry_after = retry_after
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -264,11 +267,28 @@ def check_url(url: str) -> str:
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
         raise SendError("Webhook URLs must start with https://", retry=False)
+    # urllib refuses these only when it sends, which used to leave such a URL stored and its
+    # every delivery failing outside the error handling.
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url):
+        raise SendError("The webhook URL contains spaces or control characters", retry=False)
     try:
-        check_endpoint(parts.hostname, parts.port or 443)
+        port = parts.port or 443
+    except ValueError as exc:
+        raise SendError("The webhook URL has an invalid port", retry=False) from exc
+    try:
+        check_endpoint(parts.hostname, port)
     except PipelineConfigError as exc:
         raise SendError(str(exc), retry=False) from exc
     return parts.hostname
+
+
+def _retry_after(exc: urllib.error.HTTPError) -> int | None:
+    # Seconds only; the HTTP-date form is rare for webhooks and falls back to the backoff.
+    value = (exc.headers or {}).get("Retry-After")
+    try:
+        return max(0, int(value)) if value is not None else None
+    except ValueError:
+        return None
 
 
 def post(url: str, body: dict) -> None:
@@ -288,10 +308,16 @@ def post(url: str, body: dict) -> None:
         # 408, 429 and 5xx are the receiver's trouble and may pass; any other 4xx (a revoked
         # hook answers 404 or 410) and a refused redirect will fail the same way every time.
         retry = exc.code in (408, 429) or exc.code >= 500
-        raise SendError(f"The webhook answered HTTP {exc.code}", retry=retry) from exc
+        raise SendError(
+            f"The webhook answered HTTP {exc.code}", retry=retry,
+            retry_after=_retry_after(exc) if exc.code in (429, 503) else None,
+        ) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         reason = getattr(exc, "reason", exc)
         raise SendError(f"Could not reach the webhook: {reason}", retry=True) from exc
+    except http.client.HTTPException as exc:
+        # A malformed or cut-off answer (BadStatusLine, IncompleteRead): not an OSError.
+        raise SendError(f"The webhook's answer could not be read: {exc!r}", retry=True) from exc
 
 
 def render(fmt: str, payload: dict, public_url: str | None) -> dict:
@@ -310,11 +336,26 @@ def backoff_seconds(attempts: int) -> int:
     return 30 * 2 ** (attempts - 1)
 
 
+_RETRY_AFTER_MAX_SECONDS = 3600
+
+
 def deliver_due(session: Session, resolver, public_url: str | None, send=post, limit: int = 20) -> int:
     now = datetime.now(timezone.utc)
+    # In order per channel and pipeline: a failure alert still in its backoff holds back the
+    # recovery behind it, which would otherwise arrive first and leave the incident open.
+    older = aliased(AlertDelivery)
+    waiting_behind = sa.exists().where(
+        older.status == "pending",
+        older.channel_id == AlertDelivery.channel_id,
+        older.pipeline_id == AlertDelivery.pipeline_id,
+        sa.or_(
+            older.created_at < AlertDelivery.created_at,
+            sa.and_(older.created_at == AlertDelivery.created_at, older.id < AlertDelivery.id),
+        ),
+    )
     due = session.scalars(
         sa.select(AlertDelivery.id)
-        .where(AlertDelivery.status == "pending", AlertDelivery.next_attempt_at <= now)
+        .where(AlertDelivery.status == "pending", AlertDelivery.next_attempt_at <= now, ~waiting_behind)
         .order_by(AlertDelivery.next_attempt_at)
         .limit(limit)
     ).all()
@@ -340,31 +381,51 @@ def deliver_due(session: Session, resolver, public_url: str | None, send=post, l
     return done
 
 
+def _attempt(session: Session, d: AlertDelivery, resolver, public_url, send) -> None:
+    channel = session.get(AlertChannel, d.channel_id) if d.channel_id else None
+    if channel is None:
+        raise SendError("The channel was deleted", retry=False)
+    if not channel.enabled:
+        raise SendError("The channel was turned off", retry=False)
+    try:
+        url = resolver.resolve(channel.url_secret_id.hex, channel.tenant_id)
+    except PipelineConfigError as exc:
+        raise SendError(str(exc), retry=False) from exc
+    send(url, render(channel.format, d.payload, public_url))
+
+
 def _deliver(session: Session, delivery_id, resolver, public_url, send) -> None:
     d = session.get(AlertDelivery, delivery_id)
     if d is None:
         return
-    channel = session.get(AlertChannel, d.channel_id) if d.channel_id else None
     try:
-        if channel is None:
-            raise SendError("The channel was deleted", retry=False)
-        if not channel.enabled:
-            raise SendError("The channel was turned off", retry=False)
-        try:
-            url = resolver.resolve(channel.url_secret_id.hex, channel.tenant_id)
-        except PipelineConfigError as exc:
-            raise SendError(str(exc), retry=False) from exc
-        send(url, render(channel.format, d.payload, public_url))
+        _attempt(session, d, resolver, public_url, send)
     except SendError as exc:
+        error = exc
+    except Exception as exc:
+        # Anything unforeseen is still an attempt, counted and finally given up on. Escaping,
+        # it left the delivery leased and retried every lease without end, and held up the
+        # rest of the pass.
+        log.exception("Alert %s to %s: unexpected error", delivery_id, d.channel_name)
+        session.rollback()
+        d = session.get(AlertDelivery, delivery_id)
+        error = SendError(f"Unexpected error: {type(exc).__name__}: {exc}", retry=True)
+    else:
+        error = None
+    if error is not None:
         d.attempts += 1
-        d.last_error = str(exc)
-        if exc.retry and d.attempts < MAX_ATTEMPTS:
-            d.next_attempt_at = datetime.now(timezone.utc) + timedelta(seconds=backoff_seconds(d.attempts))
+        d.last_error = str(error)
+        if error.retry and d.attempts < MAX_ATTEMPTS:
+            wait = backoff_seconds(d.attempts)
+            if error.retry_after is not None:
+                wait = max(wait, min(error.retry_after, _RETRY_AFTER_MAX_SECONDS))
+                _pace_channel(session, d, wait)
+            d.next_attempt_at = datetime.now(timezone.utc) + timedelta(seconds=wait)
             ALERTS_SENT.labels("retry").inc()
         else:
             d.status = "failed"
             ALERTS_SENT.labels("failed").inc()
-        log.warning("Alert %s to %s: %s", d.event, d.channel_name, exc)
+        log.warning("Alert %s to %s: %s", d.event, d.channel_name, error)
     else:
         d.attempts += 1
         d.status = "sent"
@@ -372,6 +433,23 @@ def _deliver(session: Session, delivery_id, resolver, public_url, send) -> None:
         d.last_error = None
         ALERTS_SENT.labels("sent").inc()
     session.commit()
+
+
+def _pace_channel(session: Session, d: AlertDelivery, wait: int) -> None:
+    # The receiver said when to come back (a 429 or 503 with Retry-After). Every other
+    # delivery queued for that channel waits too, without spending an attempt: sent anyway,
+    # each would draw its own 429 and, in an outage that alerts many pipelines at once, use up
+    # its attempts within the hour.
+    until = datetime.now(timezone.utc) + timedelta(seconds=wait)
+    session.execute(
+        sa.update(AlertDelivery)
+        .where(
+            AlertDelivery.channel_id == d.channel_id, AlertDelivery.id != d.id,
+            AlertDelivery.status == "pending", AlertDelivery.next_attempt_at < until,
+        )
+        .values(next_attempt_at=until)
+        .execution_options(synchronize_session=False)
+    )
 
 
 class _NoSecretKey:

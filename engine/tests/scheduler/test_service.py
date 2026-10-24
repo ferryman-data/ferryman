@@ -844,3 +844,18 @@ def test_slas_are_checked_once_a_minute_and_a_failure_is_contained(session, mock
     svc.check_slas(now=61)
     assert check.call_count == 2
     log.exception.assert_called_once()
+
+
+def test_the_alert_gauges_count_pending_deliveries_and_age_the_oldest(session, tenant):
+    from dataroute.db.models.alert import AlertDelivery
+
+    for minutes_ago, status in ((30, "pending"), (5, "pending"), (90, "sent")):
+        session.add(AlertDelivery(
+            tenant_id=tenant.id, channel_name="ops", event="run_failed", payload={"text": "t"},
+            status=status, attempts=1, next_attempt_at=datetime.now(timezone.utc),
+            created_at=datetime.now(timezone.utc) - timedelta(minutes=minutes_ago),
+        ))
+    session.commit()
+    SchedulerService(session=session).observe_queue()
+    assert _metric("dataroute_alerts_pending") == 2
+    assert 1795 <= _metric("dataroute_oldest_pending_alert_age_seconds") < 1810

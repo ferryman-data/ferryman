@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 
+from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -99,7 +100,6 @@ def delete_channel(db, tenant_id, channel_id) -> str:
 def send_test(db, fernet, tenant_id, channel_id) -> dict:
     # Sent now, from the API, so the answer is on screen; recorded with the other alerts.
     channel = _channel(db, tenant_id, channel_id)
-    url = fernet.decrypt(db.get(Secret, channel.url_secret_id).ciphertext).decode()
     payload = {
         "event": engine.TEST,
         "text": f"DataRoute: test alert for the channel {channel.name}.",
@@ -108,7 +108,11 @@ def send_test(db, fernet, tenant_id, channel_id) -> dict:
     }
     error = None
     try:
+        url = fernet.decrypt(db.get(Secret, channel.url_secret_id).ciphertext).decode()
         engine.post(url, engine.render(channel.format, payload, None))
+    except InvalidToken:
+        # DATAROUTE_SECRET_KEY changed since the URL was stored: it has to be entered again.
+        error = "The stored URL can't be decrypted with the current secret key; change the URL"
     except engine.SendError as exc:
         error = str(exc)
     now = datetime.now(timezone.utc)
