@@ -8,6 +8,7 @@ Rules for `engine/`. The reasons, measurements and incidents behind them are in 
 uv sync                                   # install; uv add <pkg> to add one. Never pip.
 uv run pytest tests/ -q                   # every test; Docker must be running
 uv run dataroute-worker                   # entry points (need a DB): also dataroute-scheduler, dataroute-api
+uv run dataroute-rotate-secrets [--check] # re-encrypt the secrets table under the first DATAROUTE_SECRET_KEY
 uv run alembic upgrade head --sql         # migration SQL without a DB
 DATAROUTE_DB_URL=postgresql://... uv run alembic upgrade head
 docker build -f Dockerfile.worker -t dataroute-worker:dev .   # also Dockerfile.scheduler, Dockerfile.api
@@ -89,6 +90,8 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - `EnvSecretResolver` refuses `DATAROUTE_SECRET_KEY`.
   - `DbSecretResolver` is tenant-scoped: another tenant's secret reads as missing.
   - An undecryptable secret is a `CONFIG_ERROR`, re-raised by the chain, never hidden by a fallback.
+  - `DATAROUTE_SECRET_KEY` is a key list: build the cipher only through `secrets.build_fernet`/`secret_keys` (the first key encrypts, any decrypts), never `Fernet(settings.secret_key)`. Build it once at startup so a malformed key stops the process, and never validate keys in `Settings`: its errors print every input value.
+  - `dataroute-rotate-secrets` rewrites a row only with a guarded update on the ciphertext it read, so a secret re-entered mid-run keeps its new value.
 - **CDC slot cleanup** passes every tenant's CDC pipelines, never a tenant-scoped list: slots live per source database, and tenants share databases.
 
 ## Writes (why: `docs/decisions/engine-data.md`)

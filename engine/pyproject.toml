@@ -29,6 +29,7 @@ api = [
 dataroute-worker = "dataroute.worker.__main__:main"
 dataroute-scheduler = "dataroute.scheduler.__main__:main"
 dataroute-api = "dataroute.api.__main__:main"
+dataroute-rotate-secrets = "dataroute.secret_rotation:main"
 
 [build-system]
 requires = ["hatchling"]

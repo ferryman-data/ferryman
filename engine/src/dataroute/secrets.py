@@ -3,7 +3,7 @@ import re
 import uuid
 from typing import Protocol
 
-from cryptography.fernet import InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 from dataroute.db.models.secret import Secret
 from dataroute.errors import PipelineConfigError
@@ -44,8 +44,8 @@ class EnvSecretResolver:
 
 
 class DbSecretResolver:
-    # Resolves kv:<secret-id-hex> against the encrypted `secrets` table. `fernet` is a
-    # cryptography.fernet.Fernet built from the deployment's secret key.
+    # Resolves kv:<secret-id-hex> against the encrypted `secrets` table. `fernet` is the
+    # deployment's keys from build_fernet (a MultiFernet) or a single Fernet.
     def __init__(self, session, fernet) -> None:
         self._session = session
         self._fernet = fernet
@@ -66,11 +66,11 @@ class DbSecretResolver:
         try:
             return self._fernet.decrypt(secret.ciphertext).decode()
         except InvalidToken:
-            # Written under another key (DATAROUTE_SECRET_KEY changed). Retrying can't help;
-            # the secret has to be re-entered.
+            # Written under a key DATAROUTE_SECRET_KEY no longer lists. Retrying can't help:
+            # put the old key back in the list, or re-enter the secret.
             raise UndecryptableSecretError(
-                f"Secret reference '{_KV_PREFIX}{key}' cannot be decrypted with the current "
-                f"secret key; re-enter it on the connection"
+                f"Secret reference '{_KV_PREFIX}{key}' cannot be decrypted with any key in "
+                f"DATAROUTE_SECRET_KEY; re-enter it on the connection"
             )
 
 
@@ -101,12 +101,34 @@ def db_then_env_resolver(session, fernet) -> SecretResolver:
     return ChainedSecretResolver(DbSecretResolver(session, fernet), EnvSecretResolver())
 
 
+def secret_keys(secret_key: str) -> list[Fernet]:
+    # DATAROUTE_SECRET_KEY is a comma-separated list: the first key encrypts, any of them
+    # decrypts, which is what lets a key be rotated without losing what it encrypted. The
+    # error names the key's position, never the key.
+    parts = secret_key.split(",")
+    keys = []
+    for i, part in enumerate(parts, 1):
+        try:
+            keys.append(Fernet(part.strip()))
+        except (ValueError, TypeError):
+            raise ValueError(
+                f"DATAROUTE_SECRET_KEY: key {i} of {len(parts)} is not a Fernet key "
+                "(32 url-safe base64-encoded bytes)"
+            ) from None
+    return keys
+
+
+def build_fernet(secret_key: str | None) -> MultiFernet | None:
+    if not secret_key:
+        return None
+    return MultiFernet(secret_keys(secret_key))
+
+
 def build_secret_resolver(session, secret_key: str | None) -> SecretResolver:
     # DbSecretResolver (if a key is configured) with an env fallback; else env only.
-    if secret_key:
-        from cryptography.fernet import Fernet
-
-        return db_then_env_resolver(session, Fernet(secret_key))
+    fernet = build_fernet(secret_key)
+    if fernet is not None:
+        return db_then_env_resolver(session, fernet)
     return EnvSecretResolver()
 
 

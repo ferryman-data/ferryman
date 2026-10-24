@@ -23,6 +23,7 @@ from dataroute.db.models.source_config import SourceConfig
 from dataroute.enums import (
     DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
 )
+from dataroute.secrets import build_fernet
 from dataroute.worker.cleanup import reclaim_run
 
 KEY = Fernet.generate_key().decode()
@@ -367,7 +368,7 @@ def _pending(session, tenant, channel, event=RUN_FAILED):
 
 
 def _deliver(session, send, public_url=None):
-    return deliver_due(session, channel_url_resolver(session, KEY), public_url, send=send)
+    return deliver_due(session, channel_url_resolver(session, build_fernet(KEY)), public_url, send=send)
 
 
 def test_delivery_posts_the_decrypted_url_and_marks_it_sent(session, tenant):
@@ -589,7 +590,7 @@ def test_retry_after_paces_the_whole_channel_without_spending_attempts(session, 
         if url == "https://hooks.example.com/abc":
             raise SendError("The webhook answered HTTP 429", retry=True, retry_after=600)
 
-    deliver_due(session, channel_url_resolver(session, KEY), None, send=send, limit=1)
+    deliver_due(session, channel_url_resolver(session, build_fernet(KEY)), None, send=send, limit=1)
 
     session.expire_all()
     wait = lambda i: (alerts._utc(session.get(AlertDelivery, i).next_attempt_at) - datetime.now(timezone.utc)).total_seconds()
