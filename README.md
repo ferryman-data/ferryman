@@ -248,7 +248,7 @@ cd web && npm test                       # vitest
 cd web && npm run lint && npm run format:check && npm run build
 ```
 
-Without testcontainers installed, the connector tests skip. With Docker installed but not running they **fail** (a run that quietly skipped 30 tests and passed is worse than one that says so); set `DATAROUTE_ALLOW_SKIP_DOCKER=1` to skip them on purpose. CI sets `DATAROUTE_REQUIRE_DOCKER` and `DATAROUTE_REQUIRE_MSSQL`, so a skip there is a failure. The SQL Server integration tests also need the ODBC driver; CI runs them inside the worker image (the command is in `CLAUDE.md`).
+Without testcontainers installed, the connector tests skip. With Docker installed but not running they **fail** (a run that quietly skipped 30 tests and passed is worse than one that says so); set `DATAROUTE_ALLOW_SKIP_DOCKER=1` to skip them on purpose. CI sets `DATAROUTE_REQUIRE_DOCKER` and `DATAROUTE_REQUIRE_MSSQL`, so a skip there is a failure. The SQL Server integration tests also need the ODBC driver; CI runs them inside the worker image (the command is in `engine/CLAUDE.md`).
 
 Changes land through pull requests. Once per clone, enable the hook that blocks direct pushes to `master`:
 
@@ -439,4 +439,5 @@ A worker's lines carry `worker_id`, and while it executes a run, `run_id` and `p
 | `engine/` | The Python package (`src/dataroute/`), tests, Alembic migrations and the three engine Dockerfiles. |
 | `web/` | The React SPA and its Dockerfile. |
 | `docs/superpowers/specs/` | Design documents for individual features. |
-| `CLAUDE.md` | Engineering notes: invariants, conventions and the reasoning behind them. Read it before changing the engine. |
+| `CLAUDE.md`, `engine/CLAUDE.md`, `web/CLAUDE.md` | The rules for working on the code: what holds everywhere, then the engine and API, then the SPA and its design system. |
+| `docs/decisions/` | Why the rules are what they are: measurements, incidents and review findings. Read the relevant file before changing a rule. |

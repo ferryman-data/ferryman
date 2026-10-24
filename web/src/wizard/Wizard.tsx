@@ -269,7 +269,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (writeReason(writeMode)) {
       const ok = options.write_modes.find((m) => !writeReason(m.value))
       // Deliberate: the correction depends on options that arrive asynchronously, so it
-      // can't live only in the change handlers (see "Settled decisions" in CLAUDE.md).
+      // can't live only in the change handlers (see "Wizard and forms" in web/CLAUDE.md).
       // eslint-disable-next-line react-hooks/set-state-in-effect
       if (ok) setWriteMode(ok.value)
     }

@@ -1,0 +1,131 @@
+# Web (React SPA)
+
+Rules for `web/`. The reasons behind them, and the history of each page, are in `docs/decisions/web.md` and `docs/decisions/design-system.md`; read them before changing or dropping a rule.
+The product design is `docs/superpowers/specs/2026-06-01-dataroute-api-and-ux-design.md`.
+
+## Commands
+
+```bash
+npm run dev            # Vite on :5173; proxies /api (prefix stripped) to :8000, or VITE_API_TARGET
+npm run lint           # ESLint, then Stylelint on src/**/*.css; must stay clean
+npm run format         # Prettier with web/.prettierrc; run before committing (CI runs format:check)
+npm test               # vitest
+npm run build
+./check-image.sh       # the production nginx image (Dockerfile --target web) against a stub API
+```
+
+- Never run Prettier without `web/.prettierrc`, which means no semicolons, single quotes and 110 columns.
+- `prettier` is pinned exactly.
+- Locally, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once per clone.
+- An ESLint disable carries its reason, as the two auto-correct effects' `react-hooks/set-state-in-effect` disables do.
+- tsconfig has `erasableSyntaxOnly`, so no TypeScript parameter properties.
+- In `web/Dockerfile`, keep `dev` the last stage.
+- For the whole stack, run `docker compose up --build` from the repo root.
+  - The SPA is at http://localhost:5180. Sign in as `admin@dataroute.dev` / `password123` or `member@dataroute.dev` / `member123`.
+  - The demo source database is host `demo-db` (database, user and password `demo`/`postgres`/`demo`; schemas `src`/`dst`).
+
+## Data and requests
+
+- Every API call goes through `api/client.ts` under `/api`. API routes themselves stay unprefixed.
+- `request()` sends `X-Requested-With`, flattens a 422 `detail`, and reports any 401 except login's through `onUnauthorized`.
+- A fetch whose inputs can change while it is in flight is latest-wins (`lib/latest.ts:useLatestRequest`).
+- Each of a page's requests has its own error slot (`lib/errorSlots.ts:useErrorSlots`).
+- A page keyed by a route param renders an inner component with `key={id}`.
+- **Lists:**
+  - A list is `null` until it loads.
+  - Show "Loading…", then the empty state only after an empty response, and neither after an error (`lib/listState.ts:listStatus`).
+  - A filtered-to-nothing result offers to clear the filters.
+- Follow a run in flight with `lib/usePolling.ts`. Poll only while something on screen is active; stages and `isActive` are in `lib/runs.ts`.
+- Where a pipeline reads, writes and runs next is the server's answer (`reads_from`, `writes_to`, `next_run`, `retry`). Display it; never re-derive it.
+- **Contracts:**
+  - The wizard's option matrix is `wizard/matrix.ts`, tested against `wizard/matrix.contract.json`.
+  - Permissions are read through `auth/permissions.ts` (`canDo`, `useCan`), tested against `auth/permissions.contract.json`.
+  - Regenerate both from the engine; never edit them by hand.
+- **Permissions in the UI:**
+  - Hide what the user can't do. The API is the boundary.
+  - Every route names its permission (`RequirePermission`), and the menu comes from `navItemsFor`.
+  - A page that calls `useCan` needs `signInAs` in its test.
+- Column existence is `Object.hasOwn(columns, name)`, never `in`.
+
+## Wizard and forms
+
+- **Behavior step** (read strategy → write mode → delete):
+  - It narrows downward only, and invalid options are hidden, not disabled.
+  - Write mode is not narrowed by the delete strategy; the delete strategy auto-corrects instead.
+  - The auto-correct effects in `Wizard.tsx` and `PipelineEditForm.tsx` depend on `writeMode` and the destination connector.
+- **Route changes:**
+  - Choices tied to the route reset in the handlers (`selectSource`, `selectStream`, the namespace change), not in effects.
+  - Next re-checks that the read strategy and the key and cursor columns still exist.
+- **State:**
+  - Only what the user typed is state (`nameEdit`, `destNsEdit`, `destTableEdit`, `pkEdit`). Defaults are derived in render.
+  - A disabled wizard button says why: `Wizard.tsx:blocker` is both the gate and the text.
+- **Key and cursor:**
+  - The source's own primary key is preselected and locked (`sourceKey`).
+  - The edit form locks the key only when the saved key equals the source's (`keyLocked`).
+  - It deselects a saved key or cursor column the table no longer has, and blocks Save with a notice.
+- **Wizard persistence:**
+  - The wizard is `/pipelines/new?step=N`. Only an integer names a step.
+  - Its draft lives in `sessionStorage` (`wizard/draft.ts`), type-checked on load and cleared on create and Cancel.
+- **Forms:**
+  - The primary action is a `type="submit"` button in a real `<form onSubmit noValidate>`; every other button inside is `type="button"`.
+  - The connection form is rendered from the connector's `config_schema` (`title`, `examples`, `x-secret`, `x-group`, `x-pair`, `display_name`). Its presentation lives in the schema, not in the SPA.
+- **Tooltips:** an ⓘ tip is a `button.tip` beside the `<label>`, with a `role="tooltip"` `.tip-text` referenced by `aria-describedby`. Never put it inside the label, and never use `title`.
+- **Enums in words:**
+  - Run statuses and roles are shown in words (`statusLabel`, `ROLES`).
+  - Read, write and delete strategies keep their enum names, with a tone per value (`lib/behaviorTags.ts`).
+
+## Structure and accessibility
+
+- **Headings:** every page has exactly one `h1`, its title or `Breadcrumb`. Card and dialog titles are `h2`.
+- Detail, edit and new pages head themselves with `components/Breadcrumb`, and related objects link to each other.
+- **Focus:**
+  - The only focus indicator is the global `:focus-visible` outline. No per-component ring, and never `outline: none`.
+  - The shell starts with a skip link to `main#main`.
+- **Icon buttons:**
+  - A repeated icon button names its object in its `aria-label` ("Delete orders"), with `title` as the short tooltip.
+  - Row deletes use `components/DeleteButton`.
+  - Icons are inline SVG at `--icon-sm`/`--icon-md`, stroke 1.5. Never a Unicode glyph.
+- **Dialogs:**
+  - Use `ConfirmDialog`: it can't be dismissed while `busy`, ignores a drag that ends on the backdrop, and traps Tab.
+  - A dialog that shows a secret once is `dismissible={false}`.
+  - Portal a dialog to `document.body` when it renders inside a styled container (`RestartButton`).
+- **Tables (`table.grid`):**
+  - Every one sits in a `div.table-scroll` and has one `.grow` column. Never make the table `overflow: hidden`.
+  - Long values go in a `.cap` span with a `title`.
+  - Row actions go in a sticky `actions-cell`.
+  - Low-value columns get a tier: `wide-col` hides below 1600px, `opt-col` up to 1023px.
+  - Up to 640px a list table is cards: every cell but the first, the actions and `card-hide` cells carries a `data-label` equal to its header (`test/cards.ts:expectCardLabels`). The primary-key picker (`col-table`) stays a table.
+- **Drawer:** up to 1023px the sidebar is a drawer. `DRAWER_QUERY` in `Layout.tsx` and the CSS media query must agree.
+- **Charts:** use Recharts, lazy-loaded, with `--chart-1…7`. Every chart has a text legend and a "View as table". Never colour alone.
+- Mockups render in the app's real fonts: start with the Google Fonts `<link>` from `index.html`, use token values, and check with CDP `CSS.getPlatformFontsForNode`.
+
+## Design system (`src/index.css`; why: `docs/decisions/design-system.md`)
+
+- **Tokens:** every value comes from the token scales in the `:root` and `:root[data-theme='light']` blocks at the top of `index.css`. A literal is a bug, and Stylelint (`.stylelintrc.json`) fails on these:
+  - a colour literal (hex, named or a colour function) outside the token blocks;
+  - a length on padding, margin or gap;
+  - a length on `font-size`, `line-height` or `border-radius`;
+  - a `font-weight` or `font-family` that isn't a token.
+- **Allowed literals:** border and outline widths (`1px`, `2px`), component dimensions and breakpoints.
+- **Exceptions:** an exception needs a `stylelint-disable-next-line <rule> -- <reason>` comment saying why.
+- **Scales:**
+  - spacing `--space-1…12` on a 4px grid;
+  - type pairs `--fs-sm/--lh-sm` 12/16, `--fs-base` 14/20, `--fs-md` 16/24, `--fs-lg` 18/24, `--fs-xl` 22/28, `--fs-2xl` 28/32. A rule that sets a size sets its line-height;
+  - weights `--fw-regular`, `--fw-medium` (controls, labels), `--fw-semibold` (titles). No 700;
+  - control heights `--h-xs/sm/md/lg` 24/28/32/36; rows `--row-h` 32 and `--row-h-actions` 40;
+  - radii `--radius-sm/md/lg/full`;
+  - widths `--w-page` 1440, `--w-form` 460, `--w-form-wide` 960;
+  - `--gap-actions` 12 between every group of buttons.
+- **Controls:** buttons, inputs and selects take a height token and centre their content with inline-flex, never vertical padding. Icon buttons are outlined.
+- **Surfaces:**
+  - in-page surfaces take `--shadow-sm` and overlays `--shadow-overlay`, both outlined in `--border-container`;
+  - `--border` is for dividers and nested panels;
+  - inputs and Select triggers are outlined in `--border-control`.
+- **Colour roles:**
+  - Lime (`--accent`) is signal only: focus, active nav, selection, brand, the PK tag, switches.
+  - Primary buttons are neutral (`--primary-bg`/`--primary-fg`).
+- **Contrast:**
+  - Text tokens keep at least 4.5:1 on `--bg`, `--surface` and `--surface-2` in both themes, and controls at least 3:1. Measure a new or changed token against all three.
+  - Each theme block sets `color-scheme`.
+- **Fonts:** IBM Plex Sans for the interface and IBM Plex Mono for identifiers and figures. Only the numbers in a table are mono.
+- **Motion:** no decorative motion (no table-row wipe), and honour `prefers-reduced-motion`.

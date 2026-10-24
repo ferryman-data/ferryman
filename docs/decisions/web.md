@@ -1,0 +1,275 @@
+# Web: wizard, pages, behaviour and accessibility decisions
+
+Moved verbatim from CLAUDE.md on 2026-10-24. This is the record of why things are the way they are: measurements, incidents, review findings (`review M-14`, `UX review UX-08`) and the history behind each rule. Sessions don't load it and it is not kept current: the rules are in `CLAUDE.md`, `engine/CLAUDE.md` and `web/CLAUDE.md`, and the code has the final word. Record a new decision as a dated section at the end of the file it belongs to, rather than rewriting an old one.
+
+## API + Web UX (in progress)
+
+Building the first external interface: a **FastAPI** service + a **React SPA** for
+self-service pipeline authoring, connection management, and run monitoring. Full design:
+`docs/superpowers/specs/2026-06-01-dataroute-api-and-ux-design.md`.
+
+**Settled decisions:** mixed technical/non-technical internal users → guided wizard with
+guardrails + ⓘ tooltips, but **admin/technical density** (sidebar nav, dense tables), not
+dumbed-down. Sidebar IA: **Overview · Pipelines · Connections · Runs**. 3-step authoring
+wizard (Route → Behavior → Schedule & review; superseded the original 6-step design per
+`docs/superpowers/specs/2026-07-18-web-form-layouts-design.md`) with the strategy/mode
+matrix **constraining options within steps**; invalid options are **hidden, not
+disabled-with-reason** (reversed 2026-08-08 — the earlier disable-with-reason design traded
+a cleaner form for discoverability, and the cleaner form won). The Behavior step's three
+sections **narrow downward only**: the source gates read strategy, read strategy gates write
+mode, and read strategy + write mode gate delete handling. Write mode is deliberately *not*
+narrowed by delete strategy even though the server enforces that relation — two-way hiding
+would let the pair conceal each other's options, stranding a user who picked `SOFT_DELETE`
+with no route back to `APPEND`. The delete strategy auto-corrects instead, which is what the
+auto-correct effect in `Wizard.tsx` and `PipelineEditForm.tsx` is for; both need `writeMode`
+in their dependency lists for that reason.
+They also depend on the destination connector, which exists only once the connector catalog has loaded (possibly after the options), or a draft restored before it arrived stayed on a mode the destination rejects; the wizard has a read-strategy effect for the same late-catalog case.
+Choices tied to the route reset **in the
+handlers**, not an effect: `selectSource` clears the primary key and cursor and moves the read
+strategy to one the new source supports; `selectStream` clears the primary key and cursor; the
+Behavior step's Next also requires a supported read strategy and PK/cursor columns that exist in
+the current table (after Back + another source, the old CDC choice and PK used to stay selected
+invisibly and be submitted — review H-12).
+The Route step is driven by the source connector's namespace, not by any assumption about schemas: with a namespace declared and not fixed by the connection, the selector (labelled with the connector's word) comes first and no table is listed until one is chosen; a connection that fixes it shows the selector disabled on that value and lists tables at once; a source with none shows no selector.
+Changing the namespace clears the table, key and cursor and reloads the tables, like `selectSource`; a restored draft waits for the connections and the catalog before listing anything, since only they say whether a namespace must be chosen first.
+The wizard sends `read_config.namespace` only for a choice the connection did not make, beside `cursor_column`.
+Tables that already have a pipeline are listed disabled with "Pipeline already configured: <name>" (`Select` options take `disabled` and `note`; keyboard navigation skips them).
+The label and the note are separate spans, and only the label shrinks (with an ellipsis; the whole text is the tooltip): a 97-character SQL Server table name pushed the reason out of sight before.
+A SQL Server source table of that length was checked end to end against a real SQL Server: listed, its schema and primary key read, the default destination name refused on Postgres with the hint to name the destination table, an explicit name accepted, and the run copied its rows.
+The destination half is rendered from the destination's `target_schema` (`wizard/TargetFields.tsx`, presentational like `RouteStep`; the wizard holds the state): the schema field is a `Select` of the destination's namespaces plus "Create a <label>…" when `creatable`, locked when the connection fixes it, and the table is a text input.
+Only what the user typed is state (`destNsEdit`, `destTableEdit`, empty = default); the defaults are derived in render from `x-default-from` (`source.namespace` → the source's effective namespace, `source.stream` → the stream, falling back to the destination's own default namespace), so changing the route can't leave a stale default and needs no effect; the route handlers clear the typed values.
+A default table that another pipeline already writes (from `GET /connections/{id}/targets`) becomes `<source namespace>_<table>` if that is free; a typed name is only reported.
+A destination namespace that is not on the destination shows "<Label> '<x>' doesn't exist on the destination" with a "Create it" button, which calls `POST /connections/{id}/namespaces`; Next is blocked with the reason until it exists, and `blocker`/`reachable` share `targetProblem()`.
+The wizard sends `target_config` (`{namespace, table}`, only `{table}` when the connection fixes the namespace) with pre-flight and create, and nothing for a destination that declares no `target_schema`.
+The header and the review summary both name the route as `<connection> · <namespace>.<table> → <connection> · <namespace>.<table>` (`components/RouteLabel`, and `lib/target.ts:routeEndText` for the plain-text header; the review used to say `pg-src.orders` with a dot); pipeline detail and the edit form use the same component, so the route reads one way everywhere, and the suggested pipeline name is built from the qualified source stream so same-named tables don't suggest the same name; it is derived from the current route (only what the user typed is state, `nameEdit`), so changing the source or destination before saving updates it, and a typed name is kept.
+`PipelineEditForm` has the same hazard for the *saved* key and cursor: once the schema loads it deselects a key column, or clears a cursor, that the table no longer has and shows a notice, which blocks Save until a valid one is picked (they were invisible in the column list, so couldn't be unticked); if the schema can't be read it blocks nothing, so a down source doesn't stop a rename.
+Column existence is `Object.hasOwn(columns, name)`, never `in`, which also matches inherited names such as `constructor`.
+
+**Visual mockups must render in the app's real fonts** (UX review UX-01). The brainstorm
+companion's frame template sets only `font-family: system-ui` and loads no web fonts, and none of
+the app's web fonts (then Bricolage Grotesque, Hanken Grotesk and JetBrains Mono; now IBM Plex Sans
+and IBM Plex Mono) is installed locally — so every mockup
+approved before 2026-10-11 was seen in SF / Helvetica / Courier, and its typography was never
+really approved. Every mockup fragment must start with the Google Fonts `<link>` copied from
+`web/index.html` (the single source; don't paraphrase the URL), and use the token hex values from
+`web/src/index.css`. Check the result with Chrome's `CSS.getPlatformFontsForNode` (via CDP), not
+`document.fonts.check()`, which returns true when no face is registered at all. Re-approve the
+typography of any older mockup before treating it as a spec.
+
+**Build status** (built in small TDD-committed slices; all three phases are done):
+- **Engine additions and the FastAPI service (`dataroute.api`): done.**
+  Auth, catalog (`/catalog/connectors`, `/catalog/options`), connections (CRUD + `test`/`streams`/`schema`), pipelines (CRUD, pause/resume/disable/enable, `/pipelines/validate`) and runs: `GET /runs`, `GET /pipelines/{id}/runs`, `POST /pipelines/{id}/runs` (trigger), `POST /runs/{id}/cancel`.
+  Runs are tenant-scoped, filterable by pipeline and status, newest first; there is no `GET /runs/{id}`.
+- **React SPA (`web/`, Vite + React 19 + TS): done.**
+  App shell and auth, connections (a form rendered from `config_schema`, `x-secret` as a password field, Test/Delete, edit), the catalog-driven wizard, and run monitoring (`components/RunsTable` triage pills and expandable errors, `lib/runs.ts` helpers; Overview, global Runs, the `/pipelines/:id` detail page).
+  Exercised end to end against a live `dataroute-api` container with real Postgres, and in a real browser (2026-08): login, the wizard, run monitoring, the pipeline actions, the Vite `/api` proxy and cookies.
+  The production web image is `web/Dockerfile --target web` (nginx; `/api/*` to `$API_UPSTREAM` with the prefix stripped, `index.html` for every other path, a missing `/assets/` file is a 404): `web/check-image.sh` tests it against a stub API and CI's `web` job runs it.
+  The default target stays the Vite dev server, so compose is unchanged; keep `dev` the last stage.
+  The vitest count grows with the suite: check `cd web && npm test` rather than trusting a number here.
+  - **Dev:** `cd web && npm run dev` (Vite :5173 **proxies `/api` only** → `:8000`, stripping
+    the prefix, so cookies are same-origin, no CORS; target overridable via
+    `VITE_API_TARGET`). **All SPA API calls go under `/api`** (single prefix applied in
+    `api/client.ts`; API routes themselves stay unprefixed).
+    **Async state is latest-request-wins** (`lib/latest.ts:useLatestRequest`): each fetch takes
+    a ticket and only the newest may set state — a slower response for a page, filter or source
+    the user had already left overwrote the newer one (review M-22). Use it for any fetch whose
+    inputs can change while it's in flight.
+    **A page's requests each get their own error slot** (`lib/errorSlots.ts:useErrorSlots`): with one shared error, a request that succeeded cleared another's failure (`Runs`: a good runs fetch hid a failed pipelines load); a list page's own reload clears its error on success (`Pipelines`, `Connections`, `AdminUsers`).
+    **A page keyed by a route param is remounted on it** (`PipelineDetail`, `PipelineEdit`, `ConnectionEdit` render an inner component with `key={id}`): the router reuses the instance when only the id changes, which kept the previous object's data, page and filter on screen and let its late responses overwrite the new one.
+    **Screens follow a run in flight by polling** (`lib/usePolling.ts`, 3 s): `Pipelines`, `Overview`, `Runs` and `PipelineDetail` re-fetch only while something on screen is QUEUED, CLAIMED, RUNNING, STAGED or MERGING, so polling starts when a run appears (Run now, or a reload that finds one) and stops by itself when everything has finished; a hidden tab doesn't poll and refreshes once when it is visible again.
+    Each fetch is latest-wins, so a slow poll can't overwrite a newer reload.
+    `components/StageProgress` shows where a run is as five segments (the stages in `lib/runs.ts:STAGES`, which also defines `isActive`) and deliberately no percentage: the total is never known.
+    The Extract column of a running row is a live count: the executor sets `records_extracted=0` on the RUNNING transition (a run handed back or reclaimed keeps its partial count while queued) and writes it, fenced, after each staged batch (`batch_size`, default 1000); STAGED writes the total.
+    A FAILED run therefore shows the rows staged before it failed in its own row; the record totals on Overview and pipeline detail leave it out (successful runs only).
+    Measured at 1.5 M rows and the default batch: about 0.3 s (3%) on a 9 s extract, inside the old code's own spread.
+    **Known limit:** a screen with nothing in flight doesn't poll, so a run the scheduler starts while it is open appears on the next reload or action.
+    **One focus indicator** (UX review UX-04): a global `:focus-visible` 2px solid `--accent` outline at
+    2px offset (≥3:1 on every surface in both themes); destructive confirm buttons recolour it to
+    `--danger`. Don't add per-component focus rings or `outline: none` on controls — the old
+    button-only halo measured 1.1–2.2:1 and links fell back to the browser's blue ring. The shell
+    starts with a "Skip to content" link to `<main id="main" tabIndex={-1}>`. Every page has exactly
+    one `h1` — its title (or `Breadcrumb`; on Login, the wordmark); card and dialog titles (wizard
+    step, `ConfirmDialog`) are `h2`. Pages used to start at `h2` with no `h1` (UX review UX-33). `ConfirmDialog` cannot be dismissed (Escape, backdrop, Cancel) while `busy`, ignores a backdrop click that began as a press inside the dialog (a text drag), and wraps Shift+Tab from its container.
+    **Native controls follow the app theme** (UX review UX-06): each theme block sets `color-scheme`
+    (`dark` on `:root`, `light` on `:root[data-theme='light']`). Without it the browser picked from
+    the OS, so radios, checkboxes, spinners and scrollbars rendered white on a dark app.
+    **Text tokens meet WCAG AA** (UX review UX-03): `--text`, `--text-2`, `--muted` and the status
+    colours keep ≥4.5:1 on `--bg`, `--surface` and `--surface-2` in both themes — dark `--muted` was
+    3.55:1 on table headers. Check a new or changed token against all three. Light `--accent` is
+    `#4b790f` (was `#4d7c0f`: 4.49:1 on `--surface-2` and 4.39:1 on the primary-key tag's
+    `--accent-soft` fill); its only text use is that tag, so check accent text on `--accent-soft` too.
+    **A form's primary action is a `type="submit"` button inside a real `<form onSubmit>`** (UX review
+    UX-02): the primary style is `.form .actions button[type='submit']`, so a `type="button"` primary
+    rendered as an unstyled browser button (connection form, create user). Use `noValidate` and gate
+    submission in `onSubmit`; every other button inside the form must be `type="button"`.
+    **The wizard has a URL** (UX review UX-07): `/pipelines/new` (`pages/PipelineNew.tsx`), with the
+    step in `?step=N` (1-based; a step the draft hasn't reached is capped to the first incomplete one,
+    replacing the URL); only an integer names a step, so `?step=2.5` is step 1 and is normalised in the URL — a fractional index matched no step and rendered an empty card and the choices in a `sessionStorage` draft (`wizard/draft.ts`, type-checked on
+    load, cleared on create and Cancel). A restored connection that no longer exists is dropped with
+    the table, key and cursor that hung off it. "Add a connection" links to
+    `/connections/new?from=wizard`, which returns to the wizard. It used to be state inside
+    `/pipelines`, so a reload, browser Back or that link threw every choice away.
+    **Run triage leads with the verdict** (UX review UX-08): the expanded run shows
+    `lib/runs.ts:errorHeadline` (the last exception line of the stored `traceback.format_exc()`,
+    module path dropped, and the class name too for `PipelineConfigError`, whose message is written
+    for the user), then `retryLine` (CONFIG_ERROR is terminal; FAILED gives "Attempt N of M" and
+    whether another attempt is coming), with the full traceback in a closed `<details>`. The retry
+    state comes from the API, not the SPA: `RunOut` carries `max_attempts` (`max_retries + 1`),
+    `scheduled_for`, and for FAILED runs `retry` (`exhausted` | `retried` | `pending` | `superseded` |
+    `inactive`) and `next_attempt_at`, computed by `api/runs.py:_retry_state` beside the scheduler's
+    rule (only the latest run of an ACTIVE pipeline is retried, while `attempt <= max_retries`, and
+    the retry is the very next run, at `attempt + 1`). Change one, change the other.
+    **Runs table typography** (UX review UX-09): pipeline names in the UI face at medium weight
+    (`td.pipeline-cell`), Started as a short mono date (`lib/runs.ts:shortWhen`, "Oct 11, 8:50 PM" —
+    the expanded panel keeps full timestamps), and `th.num` headers in the UI face, right-aligned
+    over their figures; only the numbers themselves are mono. Extract and Write show a real `0` for a SUCCEEDED run (every phase was reached) and a dash otherwise, since the counts default to 0; Skipped keeps the dash.
+    **The connection form renders the connector's `config_schema`** (UX review UX-10), so presentation
+    lives in the schema: every property has a `title` (the label; the key, sentence-cased, is only a
+    fallback), free-text fields have `examples` (the first is the placeholder), `user` carries
+    `"x-group": "credentials"` (filed with the `x-secret` password under Credentials), and
+    `"x-pair": true` puts a field on the row of the one before it (Host+Port, Database+Schema), so
+    property order is layout order. `tests/connectors/test_validation.py` holds every connector to
+    this. JSON Schema ignores these keywords, so validation is unchanged. Single column, max-width
+    460px; `Name *`; roles read Source/Destination.
+    A new connection starts with two groups of the wizard's option cards (`fieldset.picker-step`, `.choice-grid`): Role, as radios with a line on what each is for, the chosen one ringed in the accent, then Connector, as buttons with a chevron because picking one moves straight on to its settings.
+    A connector card is titled by its product name with the key beneath in mono, and the summary over the form names it the same way: the name is the connector's own `display_name` (`BaseSource`/`BaseDestination`, `PostgreSQL`, `SQL Server / Azure SQL`), published by `/catalog/connectors` (the key when a connector declares none; `test_validation.py` requires every connector to declare one), where the SPA used to keep a hard-coded list that a new connector was missing from.
+    It was a segmented toggle whose choice was one shade of fill (invisible in the light theme, and announced as two plain buttons) over grey cards like the inputs.
+    While choosing, the form is not a card (`.form.picker-page`, `--w-form-wide`): the cards stand on the page like pipeline detail's, on `--surface` with `--shadow-sm` (the chosen one's accent wash laid over that surface, not over the backdrop), in a grid of at least 240px columns, so "SQL Server / Azure SQL" fits on one line; inside the 460px card they were 200px, wrapped, and were cards on a card.
+    Once a connector is picked the settings are the usual 460px card.
+    A field with an `enum` (sslmode, the ODBC driver) is a plain radio group (`.radio-row` of `.radio-inline`, even thirds past three options): the radio's accent dot marks the choice, with no box per option; each used to be a bordered box ringed and tinted in the accent when chosen.
+    **Where a pipeline reads and writes is the server's answer** (`PipelineOut.reads_from` and `writes_to`, each `{namespace, table}`): `api/pipelines.py:_places` runs `effective_source` and `effective_target` (the executor's own rule, both built on `validation.effective_namespace`: the pipeline's value, else the connection's, else the connector's default, which the "taken tables" matching uses too), with one query for all the source connections and one for all the destinations, and the list and detail only display them through `lib/target.ts:writesToText`; a connector that is no longer installed gives `{namespace: null, table}`.
+    **The Pipelines list shows health** (UX review UX-11): a Last run column (status pill + relative
+    time, "Never" without one), a Route column (`src.orders → dst.orders`, each end capped at 13ch, the whole route the tooltip; it replaced separate Stream and Writes to columns), the pipeline's status beside its name only when it isn't Active (a column of "Active" cost the 84px the name needed at 1280px), the schedule as a cadence (`lib/schedule.ts:scheduleText` — "every
+    15m", "SLA 1h", "Manual", with `scheduler/evaluator.py`'s defaults for omitted keys) and a
+    client-side name filter. A row's `onClick` navigation skips clicks that came from its own link (`closest('a')`): the click bubbled and navigated twice, and a ctrl/cmd-click on the link also moved the current tab. `PipelineOut.last_run` (`{id, status, queued_at, completed_at}`) comes
+    from one latest-run-per-pipeline window query (`api/pipelines.py:_latest_runs`); every endpoint
+    that returns a pipeline includes it.
+    **Pipeline detail is a key/value grid** (UX review UX-12): the route label (`components/RouteLabel`, each connection linked) heads the card, the status sits under the title like a list page's subtitle (not among the action buttons), then a `<dl class="kv">` with sentence-case
+    keys — Read, Write, Delete, Primary key, Cursor (INCREMENTAL only), Schedule (as a cadence),
+    Next run (when there is one), Description (when set) — laid out as tiles, each pair in its own `div` with the key above the value, in an `auto-fit` grid of at least 112px columns, so the seven settings share one row from 1280px up and two columns on a phone (one column of key/value rows left most of a wide card empty); the description is a second `dl.kv` below, because an item spanning `1 / -1` keeps every auto-fit column and brings the empty space back —
+    and a health line: the pipeline's `last_run` plus "N of the last M runs
+    failed" (FAILED + CONFIG_ERROR) from its own `limit: 20` runs request, separate from the paged,
+    filterable table.
+    Between the tiles and the health line, the homepage's metric strip (`.metric-strip.totals`, flattened into the card) gives Records read, Inserted, Updated and Deleted from `GET /pipelines/{id}/stats` (`runs:view`; `api/runs.py:pipeline_stats`): sums over the pipeline's **successful** runs only, since a failed run's extract count is partial and its retry reads the same rows again, added up by the server so they don't move with the table's page.
+    `changes_counted_since` is the first successful run with change counts; the strip says "since <date>", or "not recorded yet" when the pipeline has only older runs.
+    Overview's strip starts with the same four cells, tenant-wide, from `GET /runs/stats` (`runs:view`; `api/runs.py:run_stats`): both endpoints are `_stats` over a different scope and answer `RunStatsOut`, and both pages render `components/RecordTotals`, so the rule can't drift between them.
+    Overview reloads them with its runs, so polling moves them as runs finish; its Succeeded and Failed cells still count the recent runs listed below and say "of the last N runs".
+    (Overview used to add up the last 50 runs of every status in the browser, failed runs' partial extracts included.)
+    **Run charts** sit between the card and the run history, over the last 30 successful runs (their own `pipelineRuns(id, {status: 'SUCCEEDED', limit: 30})` request): "Rows per run" (lines: read, inserted, updated, deleted) and "Run timing" (stacked columns: queued, extract, merge, from `queued_at`/`started_at`/`staged_at`/`completed_at`).
+    Built with **Recharts** (`components/RunCharts.tsx`, the data in `lib/runCharts.ts`), loaded with `React.lazy` so its ~110 KB gzipped reaches only this page (the main bundle stayed at ~104 KB).
+    Colours are `--chart-1…7` in both theme blocks, taken from the data-viz reference palette and run through its validator against `--surface` in each theme with `--pairs all` (lines cross, so any two series can meet): 1–4 the row series (blue, green, yellow, magenta), 5–7 the timing ones (orange, aqua, violet), so no colour means two things on one page.
+    Every colour is at least 3:1 on its surface: the light theme's yellow, magenta and aqua are the reference steps darkened in OKLCH (same hue and chroma), where the originals were 2.1–2.7:1 on white.
+    The rows were orange and yellow beside each other before, nearly identical to deutan vision (ΔE 4.8 dark, 1.4 once the yellow was darkened); no four of the seven hues clear ΔE 8 for every pair in both themes, and the closest pair left, green and yellow, is ~7 (protan), so Updated also has square markers and a square swatch (`Series.square`).
+    Every chart keeps a "View as table" `<details>` with every value (a `table.grid`, so it has phone cards and `data-label`s), and a legend in text colours: never colour alone.
+    A run from before the change counts shows "—" in the table and a note under the chart, never a zero; the x axis shows times of day when every plotted run falls within one day (dates repeated "Oct 23" otherwise).
+    **Next run is the scheduler's own answer**: `scheduler/evaluator.py:upcoming_run(pipeline, last_run)` is the single rule for what is queued next (`UpcomingRun(at, attempt, kind)`, `kind` = `scheduled` | `retry`, or `None` for a pipeline that isn't ACTIVE, a MANUAL one with nothing to retry, or one with a run in flight).
+    Both scheduler passes read it, each acting only on its own `kind` and keeping their order, and `PipelineOut.next_run` is built from it with the latest run `_latest_runs` already loads.
+    Don't restate the rule anywhere else; `api/runs.py:_retry_state` answers a different question (what became of a past failure).
+    A run's `scheduled_for` equals the `at` predicted for it (checked against a real scheduler over five consecutive runs).
+    The page shows `lib/schedule.ts:nextRunText` ("in 12m", "due now", "Retry, attempt 3, in 2m"), re-evaluated every 15 s by `lib/useNow.ts`, and polls once the time has come so it finds the run the scheduler queues; if the scheduler is down it keeps polling every 3 s while the tab is visible.
+    The time is a prediction: a tick runs every `scheduler_interval_seconds` (10 by default), so "due now" can lag, and a run that finishes or fails changes the answer.
+    **One breadcrumb, and related objects link to each other** (UX review UX-13): every detail, edit
+    and new page heads itself with `components/Breadcrumb` — `Section / Object / Action` (Pipelines /
+    name / Edit, Connections / name / Edit, Pipelines / New pipeline), the last crumb
+    `aria-current="page"`; list pages keep a plain title. A run's pipeline name links to the
+    pipeline (the link stops propagation so it doesn't toggle the row), and pipeline detail's source
+    and destination link to their connection pages. `RunsTable` now needs a router in tests.
+    **Row actions name their object** (UX review UX-14): an icon button repeated per row carries the
+    row's name in its `aria-label` — "Run orders now", "Pause schedule for orders", "Disable orders",
+    "Delete orders", like Connections' "Test demo-src" — while `title` keeps the short visible
+    tooltip. Identical names made a screen reader announce five "Run now" buttons in a row. Every
+    row delete is `components/DeleteButton` (trash `btn-icon danger`, `label` + `title`) — Users had a
+    red text link and the icon was copied per file (UX review UX-26).
+    **ⓘ tips are buttons beside the label, not inside it** (UX review UX-15): each connection-form
+    field is a `div.field` holding a `<label htmlFor class="field-label">` (title only; the `*` is
+    `aria-hidden`, `required` carries it), a `<button class="tip" aria-label="About <title>">`
+    followed by a `role="tooltip"` `.tip-text` shown on `:hover` and `:focus` (hidden with
+    `visibility`, so `aria-describedby` still reads it), and the input with `aria-describedby`
+    pointing at that text. No `title`. Inside the label the tip's text became part of every field's
+    accessible name ("Host * ⓘ Database server hostname…"), a hover-only span shut out keyboard and
+    touch users, and `title` doubled the tooltip. A button can't sit inside a `<label>`, which is
+    why the field is a `div`; `.field-pair` children are matched by position, not as `label`.
+    **Every `table.grid` sits in a `div.table-scroll`** (UX review UX-17): the wrapper scrolls
+    sideways, clips the corners and carries the shadow, so a wide table pans inside its box instead
+    of the whole content pane (at 375px Pipelines measured 807px wide). The table itself must not be
+    `overflow: hidden`, or a sticky cell inside it never sticks. Columns go in two tiers: `wide-col`
+    is hidden below 1600px (Pipelines: Read, Write) and `opt-col` up to 1023px (Pipelines: Route, Schedule; Runs:
+    Duration, Skip). `actions-cell` is sticky on the right at every width, with a fade the panned row slides under,
+    so a table wider than its box never carries its actions off-screen; every table with row actions uses it
+    (Users didn't, and its buttons were off-screen on a phone). New tables get the wrapper, an `actions-cell`
+    for row actions, and their low-value columns a tier.
+    **Up to 640px a list table is a stack of cards, not a sideways pan** (`index.css`, `table.grid:not(.col-table)`): each row is a two-column card, the first cell its full-width title, every other cell labelled from its own `data-label` (which must equal its column header; `test/cards.ts:expectCardLabels` checks it in each list page's test), `card-full` cells (Pipelines' Route, a role's Description, audit Details) and the actions take the full width, and the actions sit on the right under a hairline instead of sticky.
+    The column tiers don't apply to cards: a card shows every column, `wide-col` and `opt-col` included (the card rule outranks the tier rules), since it stacks them instead of squeezing them.
+    A cell a card should leave out says so itself with `card-hide` and carries no `data-label`: a run's Duration and Skip, which made every run card six fields tall, and an audit event's Details when it has none (a sign-in, a create), which showed the label over nothing.
+    The primary-key picker (`table.grid.col-table`) stays a table and still pans in its wrapper: its checkbox columns only read as a grid.
+    A new list table needs `data-label` on every cell but the first, the actions and any `card-hide` cell.
+    Not checked: whether a screen reader still announces a CSS-restyled table as a table on every browser.
+    **Up to 1023px the sidebar is a drawer behind a menu button** (it was 640px, which left a tablet about 540px beside the sidebar; `DRAWER_QUERY` in `Layout.tsx` and the media query in `index.css` must agree) (`components/Layout.tsx`): a slim `.topbar` carries the brand and a three-line `.menu-toggle` (`aria-expanded`, `aria-controls="sidebar"`, label "Open menu"/"Close menu"), and the sidebar slides in from the left over a `.sidebar-backdrop`.
+    It closes on a link, the backdrop, Escape (focus returns to the button) and on leaving drawer width (`matchMedia`); opening moves focus to the first link.
+    A closed drawer is `visibility: hidden` (set after the slide-out), not just off-screen, so its links are out of the tab order and the accessibility tree; the top bar, the button and the backdrop are `display: none` above 1023px, and the drawer's own brand is hidden below it, so one brand shows at any width (the DOM holds two, so tests use `getAllByText('DataRoute')`).
+    While it is open the page behind (`main` and the skip link) is `inert`, so focus and screen readers stay out of it, and Tab and Shift+Tab loop through the button and the menu's links (a focus that has strayed outside comes back to the button); checked with the real keyboard, since jsdom doesn't implement `inert`.
+    **A disabled wizard button says why** (UX review UX-18): `Wizard.tsx:blocker` returns the first
+    unmet requirement in the order the step shows its fields ("Pick a cursor column for
+    INCREMENTAL.", "Pick at least one primary-key column.", "Give the pipeline a name."); it is
+    both the gate (`disabled={Boolean(why)}`) and the text under the buttons, which Next/Create
+    reference with `aria-describedby`. One function, so the button and its reason can't disagree.
+    The primary key and cursor carry a `.req` "Required" tag.
+    **The source's own primary key is used when it has one**: `SourceSchema.primary_key` (the PRIMARY KEY constraint's columns in key order, empty for none or a view; a unique index that is not the primary key doesn't count, and Postgres `INCLUDE` columns are left out; Postgres reads `pg_index`, SQL Server `sys.indexes` with `is_primary_key`) goes out in `/streams/{stream}/schema` as `primary_key`.
+    The wizard holds only what the user ticked (`pkEdit`) and the source's key (`sourceKey`); the effective key is derived (`sourceKey` if it has one, else `pkEdit`), so the key is preselected and `ColumnTable` shows it `locked` (disabled, with a "taken from the source's own key" note) and there is nothing to keep in sync; a table without a key stays editable, and changing the table starts over.
+    The edit form uses it too, but only where that changes nothing: the key is locked when the pipeline's saved key is the same set of columns as the source's (`keyLocked`), and a pipeline on a different key stays editable with a note giving both keys (`keyDiffers`).
+    Locking a different key would rewrite it on the next save of anything, a rename included; if the schema can't be read nothing is locked.
+    **Picking CDC lists the source's prerequisites** (UX review UX-19): a source declares
+    `BaseSource.cdc_prerequisites: list[str]` (default `[]`; `PostgresSource`: wal_level=logical,
+    wal2json installed, wal2json in `output_plugin_libraries` from 16.15, a REPLICATION user),
+    `/catalog/connectors` publishes it for sources that offer CDC, and `BehaviorStep` shows it in a
+    `role="note"` under the read strategies while CDC is selected (wizard and edit form). It is the
+    human-readable twin of `cdc_prerequisite_problems()`, which checks the live source at
+    pre-flight — keep the two in step.
+
+    **Enums are shown in words where a user picks or reads a state** (UX review UX-25): run statuses
+    through `lib/runs.ts:statusLabel` ("Config error") in tables *and* the status filter, roles as
+    "Admin"/"Member" (`AdminUsers.tsx:ROLES`). Read strategies, write modes and delete strategies
+    stay as their enum names — they are the technical vocabulary the wizard teaches.
+    **Their badges differ per value** (`lib/behaviorTags.ts:behaviorTagClass`, `.tag.tone-blue/violet/magenta`, inks `--tag-*` in both themes): within each setting every value looks different (FULL_LOAD, MERGE and IGNORE keep the neutral tag; INCREMENTAL and APPEND blue; CDC and SOFT_DELETE violet; REPLACE and HARD_DELETE, the two that remove destination rows, magenta), so a Read or Write column can be scanned.
+    Hues repeat across settings, which is safe only because each tag sits under its own column or tile label. The tones avoid the status colours, the lime and the chart series; the wash is the ink at 14% mixed with transparent, and the ink is ≥4.5:1 on it over `--surface` and `--surface-2` in both themes.
+    Connector, role and "Built in" tags stay neutral: roles are unbounded (custom roles) and none of them is a behaviour.
+    **Lists are `null` until loaded** (review L-23): a table shows "Loading…" before the first
+    response, its empty-state copy only after a response with no items, and neither after a load
+    error (`lib/listState.ts:listStatus`; `RunsTable` takes `runs: Run[] | null` + `error`). Starting
+    lists at `[]` showed "No pipelines yet" while loading and beside load errors. An empty result
+    under an active filter is a third state: `RunsTable` takes `onClearFilters`, passed only while a
+    filter is set, and then says "No runs match these filters · Clear filters" (UX review UX-21). `Pagination` moves to the last page that exists when a shrunken result leaves the current one past the end, and `pageRange` reads such a page as the last (it showed "21–15 of 15").
+    `request()` turns FastAPI's 422 `detail` list into `field: msg; …` (it rendered
+    `[object Object]`), and reports any 401 except from `/auth/login` through `onUnauthorized`,
+    which `AuthContext` uses to drop the user — a session revoked mid-use (M-01 makes logout and
+    password resets do that) used to leave a signed-in shell erroring on every page (review M-23).
+    When it drops a user who *was* signed in it sets `signedOutReason`, which Login shows as a
+    `role="status"` notice; a never-signed-in 401 or a deliberate sign-out sets none (UX review UX-31).
+    The initial `/me` sets one too when it fails with anything but a 401 (server down, a 500) — "Could not check your session (…)" — since the plain sign-in page made a valid session look like a sign-out.
+    `POST /auth/logout` without a session is a 204 (`test_logout_without_a_session_is_a_204_not_a_401`), so signing out with an expired cookie never hits the 401 handler.
+    Proxying bare paths like
+    `/pipelines` shadowed the SPA's own routes — a hard refresh returned the API's JSON
+    instead of `index.html`; any prod reverse proxy must forward `/api/*` with the prefix
+    stripped and serve `index.html` for everything else. `npm run build`, `npm test`
+    (vitest), `npm run lint` (clean as of review L-30 — keep it that way; CI's `web` job runs it, with `npm test` and the build, on every pull request).
+    **Formatting is Prettier's** (`web/.prettierrc`: no semicolons, single quotes, 110 columns, the closest fit to the hand-formatted code it replaced; `prettier` pinned exactly, unlike the other dev dependencies, because Prettier changes its output in minor releases): `npm run format` rewrites `src`, `npm run format:check` is the CI step, so run `format` before committing.
+    Never run Prettier on these files without the config: its defaults (double quotes, semicolons, 80 columns) rewrite every line.
+    The one-time reformat is listed in `.git-blame-ignore-revs`, which GitHub's blame honours; locally run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once per clone. The two auto-correct effects carry a reasoned
+    `react-hooks/set-state-in-effect` disable; `only-export-components` allows the `useAuth`/`useToast`
+    hooks and `navItemsFor` beside their components. `node_modules`/`dist` gitignored. Note: tsconfig has `erasableSyntaxOnly`
+    (no TS param-properties).
+  - **Whole-stack:** `docker compose up --build` (repo root) → db/migrate/api/worker/
+    scheduler/web. SPA at **http://localhost:5180**, sign in `admin@dataroute.dev` /
+    `password123`, or `member@dataroute.dev` / `member123` to exercise the role gate by
+    hand. The migrate one-shot seeds both users into **one tenant**, and a demo
+    `src.demo_customers` table into the separate **`demo-db`** service (`DATAROUTE_DEMO_DB_URL`;
+    point connections at host `demo-db`, db/user/password `demo`/`postgres`/`demo`, schema
+    `src`/`dst`).
+    Sources never use the control-plane `db` (connectors refuse it).
+    Destinations may in this stack, because compose sets `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION=true` for the API and the worker — still never the schema holding DataRoute's own tables.
+    Dev secrets only.
+    `scripts/seed.py` passes `role` **explicitly** — the `User` model
+    defaults to `MEMBER`, so omitting it seeded an "admin" with no admin rights, and since
+    `/users` requires an admin a fresh DB then had nobody who could promote anyone
+    (`tests/api/test_seed.py` is the regression).
+  - (`Dockerfile.api` exists — serves `:8000`, verified on arm64.)

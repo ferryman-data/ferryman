@@ -1,0 +1,243 @@
+# Engine, worker, scheduler and API
+
+Rules for `engine/`. The reasons, measurements and incidents behind them are in `docs/decisions/` (named per section); read the relevant file before changing or dropping a rule.
+
+## Commands
+
+```bash
+uv sync                                   # install; uv add <pkg> to add one. Never pip.
+uv run pytest tests/ -q                   # every test; Docker must be running
+uv run dataroute-worker                   # entry points (need a DB): also dataroute-scheduler, dataroute-api
+uv run alembic upgrade head --sql         # migration SQL without a DB
+DATAROUTE_DB_URL=postgresql://... uv run alembic upgrade head
+docker build -f Dockerfile.worker -t dataroute-worker:dev .   # also Dockerfile.scheduler, Dockerfile.api
+
+# SQL Server tests need pyodbc and the ODBC driver: run them in the worker image, from the repo root
+docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
+  -v "$PWD/engine":/app -w /app -e UV_PROJECT_ENVIRONMENT=/opt/venv \
+  -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal -e TESTCONTAINERS_RYUK_DISABLED=true \
+  dataroute-worker:dev uv run --extra azuresql pytest tests/connectors/test_azure_sql.py -v
+```
+
+## Code
+
+- `src/` layout: source in `src/dataroute/`, tests in `tests/`.
+- Type hints: `X | None`, never `Optional[X]`.
+- SQLAlchemy 2.0: `session.scalars(sa.select(...))`, never `session.query(...)`.
+- No comments except to explain a non-obvious invariant. No docstrings.
+- Enums: all in `enums.py`, as `str, enum.Enum`. `TERMINAL_RUN_STATUSES` and `ACTIVE_RUN_STATUSES` live there too. A new `RunStatus` needs no migration.
+- Cross-cutting exceptions go in `errors.py` (`PipelineConfigError`), not in a connector module.
+- `batch = []` to start a new batch, never `batch.clear()` after `iter(batch)`.
+- Config is `Settings` (`config.py`, `DATAROUTE_` prefix). A new field gets a row in the README's environment-variable table.
+
+## Models and migrations (why: `docs/decisions/engine-data.md`)
+
+- Models live in `db/models/`, using `mapped_column` with explicit `sa.*` types.
+- Every new model is imported in `db/models/__init__.py`, `alembic/env.py` and `tests/conftest.py`.
+- Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
+- Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
+- Migrations are hand-written and sequential (`0022` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
+- SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
+- `pipelines.active_run_id` has no FK (circular), and nothing sets it.
+
+## Tests (why: `docs/decisions/testing-ci-branching.md`)
+
+- Every new module has a test file.
+- Control-plane tests run on SQLite in-memory via `Base.metadata.create_all`, using the `tests/conftest.py` fixtures (`db_engine`, `session`, `tenant`, `source_config`, `dest_config`). Foreign keys are enforced. With no `relationship()`, add and flush parents first.
+- Connector tests use concrete subclasses against real Postgres (the `pg_config` fixture in `tests/connectors/conftest.py`). Anything that needs a row lock (`FOR UPDATE`) or real Postgres belongs under `tests/connectors/`, even when it tests API code.
+- Integration tests fail, not skip, when Docker is installed but not answering, unless `DATAROUTE_ALLOW_SKIP_DOCKER=1`.
+- A new integration fixture calls `tests/conftest.py:unavailable(kind, reason)`, never `pytest.skip`, with `broken=True` when the dependency is installed but didn't answer.
+- Worker and scheduler tests mock only external boundaries (connectors, time). Fake connectors declare `supported_strategies`, `supported_write_modes` and `supported_delete_strategies` (`_make_fake_source`, `_make_fake_dst`).
+- `RunExecutor` without `heartbeat_interval_seconds` runs no heartbeat thread. Tests that need the thread use a file-backed SQLite engine, because in-memory SQLite gives a second connection an empty database.
+- Assert log calls with a mocked `log`, not `caplog`: alembic's `fileConfig` disables existing loggers.
+- Metrics are read as before/after deltas of `REGISTRY.get_sample_value`.
+- API tests: build clients with the `new_client` fixture, which sends the CSRF header, never `TestClient(...)` by hand. Use `base_url="https://testserver"` (cookies are Secure), and assert 401 without login on every route that needs one.
+- Wait for the thing you assert on. To assert absence, first wait for the content that would contain it.
+- If `test_cdc_drain_deadline_checkpoints_only_what_was_received` fails again, investigate it; never retry or skip it.
+
+## Connectors (why: `docs/decisions/engine-data.md`)
+
+- The base classes are in `connectors/base.py`. Sources go in `connectors/sources/`, destinations in `connectors/destinations/`, and the registry discovers them. A module that fails to import is logged and skipped; two classes under one `name` raise.
+- **Source contract:**
+  - `connect(config)`, `discover(stream) -> SourceSchema`, `extract(stream, state)`, `close()`;
+  - optional: `list_streams`, `list_namespaces`, `has_unique_key`, `replica_identity_columns`, `extracted_full_snapshot`, `checkpoint`, `cleanup_stale_slots`, `cdc_prerequisites`/`cdc_prerequisite_problems`, `cancel`.
+- **Destination contract:**
+  - `prepare_staging_table`, `write_staging`, `merge_to_final`, `apply_changes(..., full_snapshot=)`, `drop_staging_table`, `cleanup_stale_staging_tables`, `close()`;
+  - plus the namespace methods, `connect_for_namespaces`, `target_schema`, `max_name_bytes` and `cancel`.
+- Capabilities are declared (`supported_strategies`, `supported_write_modes`, `supported_delete_strategies`) and enforced by `validation.validate_capabilities`. Every connector sets `display_name`.
+- **`config_schema`:**
+  - `additionalProperties: false`, the `sslmode` enum and a `port` range;
+  - every property has a `title`, and free-text ones have `examples`;
+  - `x-secret` marks secrets, `x-group: credentials` and `x-pair` drive layout, and property order is form order;
+  - `tests/connectors/test_validation.py` enforces all of this.
+- `connect()` calls `endpoints.check_endpoint` first. It refuses link-local addresses and the control-plane server; destinations may use the control-plane server only under `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION`, and never its schema. Every connect is bounded by `CONNECT_TIMEOUT_SECONDS`.
+- `SourceSchema` types are canonical Postgres names (`character varying`, not `varchar`), because they feed the Postgres destination's DDL. A non-Postgres source translates them (`AzureSqlSource._sqlserver_to_pg_type`).
+- `pyodbc` is optional and imported inside `AzureSqlSource.connect()`. `odbc_driver` is an allow-list. Brace-quote every free-text ODBC value (`_braced`).
+- **Streams and namespaces:**
+  - A stream is a bare table name in the connection's namespace. A dot is part of the name; there is no `schema.table`.
+  - Never name "schema" outside a connector: namespaces go through `namespace_key`/`namespace_label`/`default_namespace`.
+  - The pipeline's choice is `read_config.namespace`, applied with `validation.apply_namespace`.
+- `stream`, `target_config` and `read_config.namespace` can't change on update (400). Two pipelines writing the same effective `(namespace, table)` on one destination are refused on create and `/pipelines/validate` (409), never at run time. The same goes for `max_name_bytes` (`validation.check_name_lengths`): older pipelines keep running.
+- `validation.effective_target` is the only place that works out where a pipeline writes, and `effective_source`/`effective_namespace` where it reads. Don't re-derive either.
+- **Secrets:**
+  - Only `x-secret` fields resolve `kv:` refs (`secrets.resolve_config`).
+  - Resolved config is never stored or returned.
+  - The API never accepts a client-chosen ref (`api/connections.py:_store_secrets`).
+  - Changing any non-secret field requires re-entering every secret.
+  - A secret leaving its connection is deleted.
+  - `EnvSecretResolver` refuses `DATAROUTE_SECRET_KEY`.
+  - `DbSecretResolver` is tenant-scoped: another tenant's secret reads as missing.
+  - An undecryptable secret is a `CONFIG_ERROR`, re-raised by the chain, never hidden by a fallback.
+- **CDC slot cleanup** passes every tenant's CDC pipelines, never a tenant-scoped list: slots live per source database, and tenants share databases.
+
+## Writes (why: `docs/decisions/engine-data.md`)
+
+- Every write dedups on the pipeline's primary key with `ON CONFLICT (pk)`:
+  - MERGE and CDC upsert;
+  - APPEND and REPLACE use `DO NOTHING`.
+- No mode may produce a duplicate on a retry. A primary key is required and must be unique and NOT NULL at the source (`validate_source_primary_key`).
+- **Staging:**
+  - The staging table is `staging_table_name(pipeline_id)`: business columns plus `_dr_extracted_at`, `_dr_operation`, `_dr_absent` and `_dr_seq`.
+  - A column is data if and only if it doesn't start with `_dr_`.
+  - Staging is always nullable.
+- **The final table** holds business columns plus exactly two curated columns, `_extracted_at` and `_deleted_at`. Source columns with those names, or starting with `_dr_`, are a `CONFIG_ERROR`.
+- `write_staging` uses COPY with the hand serializer `_copy_field`:
+  - `JsonText` and `ServerText` are written verbatim;
+  - JSON is never decoded and re-encoded;
+  - U+0000 is dropped.
+- **Schema mirroring:**
+  - Add columns and widen compatible types.
+  - A narrowing or incompatible change is a `CONFIG_ERROR`.
+  - Never drop a column or mirror defaults or CHECKs.
+  - NOT NULL follows the source, except on added columns and primary-key columns.
+- `WriteResult` counts are `None` when unknown, never a guessed zero. "Updated" means rewritten.
+- **The strategy matrix** (`validate_capabilities`, mirrored in `api/catalog.py` and the web contract):
+  - REPLACE requires FULL_LOAD;
+  - HARD_DELETE requires FULL_LOAD or CDC, never INCREMENTAL;
+  - SOFT_DELETE requires FULL_LOAD and MERGE;
+  - CDC requires MERGE.
+
+  Check the matrix before adding a combination.
+- **Empty-snapshot guard:** an empty stage under a mode that removes rows, onto a non-empty table, raises FAILED.
+
+## CDC and incremental reads (why: `docs/decisions/engine-cdc-incremental.md`)
+
+- CDC is wal2json format-version 2 with `numeric-data-types-as-string` and a server-side `add-tables` filter (`_wal2json_name` escaping). One slot per pipeline: `dr_slot_<id.hex>`.
+- **Stopping and checkpoints:**
+  - A run stops on its own logical-message marker, never on an idle timeout.
+  - It checkpoints the highest position received, never one read up front.
+- Re-snapshot whenever the slot can't replay from the checkpoint: no LSN, a missing slot, or `confirmed_flush_lsn` past the checkpoint. Never key this on `lsn is None` alone.
+- **Event handling:**
+  - A key-changing UPDATE emits a DELETE of the old key first.
+  - TRUNCATE is a keyless record.
+  - Unchanged TOASTed columns are filled at parse time.
+- **INCREMENTAL:**
+  - The boundary is `>=` for MERGE/REPLACE and `>` for APPEND, reading `(c <op> :w OR c IS NULL)`.
+  - The watermark is serialized and checked before the merge, and saved only on success.
+  - A `ServerText` value never becomes a watermark.
+- **Restart** (`Pipeline.restart_from`, `restart_id`) replaces the checkpoint until a run succeeds:
+  - it is cleared in the SUCCEEDED transaction, guarded on `restart_id`;
+  - `from: run` is INCREMENTAL only;
+  - an edit that would strand a pending `from: run` restart is refused (409).
+
+## Execution and concurrency (why: `docs/decisions/engine-execution.md`)
+
+- **Stages:** QUEUED → CLAIMED → RUNNING → STAGED → MERGING → SUCCEEDED.
+  - Terminal states: SUCCEEDED, FAILED, CANCELLED, CONFIG_ERROR.
+  - Extract into staging first; never touch the final table while extracting.
+- **Claim and fencing:**
+  - A claim is a status-guarded `UPDATE` plus a `RunClaim` insert and a fresh `claim_token`.
+  - Every executor write to its run is `WHERE id AND claim_token` (`_set_run`). A mismatch means the claim was lost: write nothing more.
+  - Never fence on `worker_id`, and never assign a run's status through the ORM.
+- The heartbeat beats from its own thread and connection for the whole of `execute()`. It also enforces the run time limit through `expire()`.
+- **Terminal status:**
+  - Delete the claim only after a terminal status is committed (`_finish` retries the write).
+  - Every writer of a terminal status calls `alerts.record_run_finished` in the same transaction, inside a savepoint.
+  - Writers today: `_set_run`, `ClaimHeartbeat.expire`, `reclaim_run`.
+- **Failure classification:**
+  - `PipelineConfigError` means `CONFIG_ERROR`, terminal.
+  - Config checks run before `connect()`. The exceptions are the live-source checks in `validation.validate_source_stream` and the destination's `prepare_staging_table`.
+  - Any other exception means FAILED, retried.
+- A run reads one pipeline config: the detached copy made at the start of `execute()`. Never read pipeline config through the session inside it.
+- **Stopping and reclaiming:**
+  - A reclaim (stale sweep, `startup_cleanup`) goes through `reclaim_run`, is fenced on the token it read, and counts as an attempt.
+  - A graceful stop hands the run back to QUEUED without spending an attempt.
+  - Cancel clears the token and deletes the claim.
+- **Staging lock:**
+  - The staging table is guarded by a session advisory lock until `close()`.
+  - Cleanups go through `_housekeep`, where a failure is logged and never fails the run.
+  - A successful run drops its own staging table.
+- **Pipeline status:**
+  - Transitions are explicit (`api/pipelines.py:_TRANSITIONS`).
+  - DISABLED is a hard stop; the worker cancels a run claimed for a disabled pipeline.
+  - Delete disables and commits before any destination I/O, then rechecks under `FOR UPDATE`.
+- **Scheduler:**
+  - Isolate each pipeline and each tick.
+  - Derive a run's slot from state every scheduler sees, never from `now`.
+  - Treat only a unique violation as a lost race.
+  - Retries own a failed pipeline until `attempt > max_retries`.
+  - `evaluator.upcoming_run` is the one rule for what runs next.
+- **Database guards:** the database enforces one active run per pipeline (`uix_pipeline_runs_one_active`) and one run per slot. The API and scheduler checks only give the friendly answer.
+- **Per-tick cost:** keep it to one indexed latest-run query per pipeline. Never a scan of run history.
+
+## Operations (why: `docs/decisions/operations.md`)
+
+- **Images:** run as uid 10001 and exec the venv's entry points. uv is pinned (`ghcr.io/astral-sh/uv:0.11.29`), with the same version in CI.
+- **Probes:**
+  - Every process serves `/livez` and `/readyz`. The worker and scheduler serve them from `OpsServer` on `ops_port`.
+  - Liveness never touches the database; a failed iteration still beats.
+  - Readiness is `database_reachable`, on its own `NullPool` engine.
+- **Metrics:**
+  - Prometheus, `dataroute_*`, declared at the top of the module that updates them, each with a row in the README's Metrics table.
+  - Never a pipeline or tenant label. API routes are labelled by route template.
+  - Never build product UI on Prometheus.
+- **Logs:**
+  - Every entry point calls `configure_logging(Settings.log_format)`, and nothing else calls `basicConfig`.
+  - Bind ids with `log_context` / `bind_log_context`.
+  - The executor logs each run's start and end, and a FAILED run's traceback.
+- **Control-plane connections** are bounded by `POSTGRES_CONNECT_ARGS` (connect timeout, `tcp_user_timeout`, keepalives).
+- **Retention** (`retention.py`): `purge_runs` never deletes an active run, a pipeline's latest run, or its latest checkpoint run, the same rule as `executor._load_checkpoint`. Change one, change the other.
+- **Alerts** (`alerts.py`):
+  - One alert per incident, through guarded updates of `alert_failure_at` / `alert_sla_at`.
+  - The dispatcher leases deliveries and sends in order per channel and pipeline.
+  - Only `alerts.headline` leaves DataRoute, never a traceback.
+  - Every send passes `check_url` and `check_endpoint`.
+- Record totals (`api/runs.py:_stats`) count successful runs only, summed by the server.
+- `scripts/seed.py` has no default credentials and passes `role` explicitly.
+
+## API (why: `docs/decisions/api.md`)
+
+- **Route/service split:**
+  - `routes/<resource>.py` does injection, request and response handling, and status codes, and declares a Pydantic `response_model` on every route.
+  - Queries, checks and writes live in `api/<resource>.py`, which raises `HTTPException`.
+  - `tests/api/test_route_conventions.py` enforces this.
+- **Auth:**
+  - Routes act on a `Principal` (parameter `actor`) from `deps.require("resource:action", ...)`. They never check a role.
+  - The tenant comes from the principal.
+  - `current_user` serves only `/me` and logout; an API key gets 403 there.
+  - Every route is listed in `tests/api/test_route_permissions.py`.
+- **Permissions:**
+  - They live in `permissions.py` (catalog, `DESCRIPTIONS`, `IMPLIES`, built-in roles) and are read from the database on every request.
+  - Built-in roles are closed under `IMPLIES`.
+  - Nobody grants what they don't hold or acts on someone more powerful.
+  - `pipelines:operate` (run, pause, cancel) stays apart from `pipelines:update` (edits that can destroy data).
+  - `connections:use` is tenant-wide; per-connection access is a known gap.
+  - Regenerate the web contract after a change.
+- **Audit:**
+  - The route records the event after the action succeeds (`audit.record`).
+  - Updates record field names only, never values. Watermarks and secrets are never recorded.
+- **API keys:**
+  - Only `Authorization: Bearer drk_…` counts as a key (`api_keys.presented_key`), and the same function decides the CSRF exemption. Never widen it.
+  - A key is judged alone, without the cookie. Grants come from `KEY_GRANTABLE`.
+- **Sessions:**
+  - The signed cookie has no default secret.
+  - Revocation is `users.session_version`.
+  - CSRF: `X-Requested-With` on every non-GET request.
+- **Responses and limits:**
+  - 422s return only `loc`/`msg`/`type`.
+  - Login and key limits are in-process (`api/throttle.py`).
+  - `/docs` and `/redoc` use relative URLs.
+- `/test`, `/streams`, `/schema` and pipeline delete resolve secrets through `secrets.db_then_env_resolver`, inside their `try`.
+- The API image carries the connector drivers, because it connects for `/test`, `/streams` and `/schema`.
+- `fastapi`, `uvicorn[standard]`, `argon2-cffi` and `itsdangerous` are both the `[api]` extra and dev dependencies.

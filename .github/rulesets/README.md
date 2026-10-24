@@ -13,7 +13,7 @@ GET /repos/nathan-sauer/DataRoute/rulesets
 403 Upgrade to GitHub Pro or make this repository public to enable this feature.
 ```
 
-Until then, `.githooks/pre-push` stands in — see the Branching section of `CLAUDE.md`. That
+Until then, `.githooks/pre-push` stands in — see "Verify, commit, merge" in `CLAUDE.md`. That
 hook is a guardrail, not protection: `--no-verify` bypasses it, it only applies to clones
 that opt in, and it cannot see the GitHub web UI.
 

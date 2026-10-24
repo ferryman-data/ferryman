@@ -1,0 +1,115 @@
+# API: auth, permissions, roles, audit, API keys, conventions
+
+Moved verbatim from CLAUDE.md on 2026-10-24. This is the record of why things are the way they are: measurements, incidents, review findings (`review M-14`, `UX review UX-08`) and the history behind each rule. Sessions don't load it and it is not kept current: the rules are in `CLAUDE.md`, `engine/CLAUDE.md` and `web/CLAUDE.md`, and the code has the final word. Record a new decision as a dated section at the end of the file it belongs to, rather than rewriting an old one.
+
+Auth = **app login + tenant isolation** plus **permissions**.
+A route asks for what it needs, never for a role: `deps.require("pipelines:delete")` (several allowed; all must be held) replaces `require_admin`, and refuses with 403 `Missing permission: …`.
+The catalog, `DESCRIPTIONS` (the role editor's text), `IMPLIES` and the two built-in roles (`UserRole.ADMIN` holds everything, `MEMBER` is view/create/update/operate pipelines plus view/use connections and view runs) live in code in `dataroute/permissions.py`; a role nobody defined holds nothing.
+**Custom roles** are per-tenant rows of `roles` (migration `0014`: name unique per tenant, description, `permissions` JSON); the built-ins are never rows. `users.role` is a plain string holding `ADMIN`, `MEMBER` or a custom role's id (`api/roles.py:find_role`/`permissions_of` resolve it; `deps.require` goes through them on every request, so editing a role takes effect at once). A user whose role was deleted holds nothing; a role in use cannot be deleted.
+- `resource:action`: pipelines `view/create/update/operate/delete`, connections `view/create/update/delete/test/use`, `runs:view`, users `view/create/update/set_role/delete` (`update` is a password reset; role changes are `PUT /users/{id}/role` so each route asks for one permission), roles `view/create/update/delete`, `audit:view`.
+  **`pipelines:operate`** (run, pause, resume, disable, enable, cancel a run) is deliberately apart from `update`: an edit can change the delete strategy or the key and destroy destination data, keeping a pipeline running cannot.
+  **`connections:use`** (tables, schemas, schema creation) is tenant-wide: whoever holds it reaches whatever any connection's stored credentials reach, and `pipelines:create` implies it. Per-connection access is not built; this is a known gap, not an oversight.
+  There is no "navigate" permission: the SPA's menu is derived from the `view` permissions.
+- `IMPLIES` says holding the key requires the value (nobody deletes what they cannot see); `tests/test_permissions.py` checks both built-in roles are closed under it, and `permissions.check_permission_set` refuses a custom role that is not (the editor ticks what a permission needs and unticks what needs it, `lib/roles.ts`).
+- **Default deny, enforced by a test:** `tests/api/test_route_permissions.py` holds one table of every route and the permissions it asks for, reads them back off the real app, and fails on a route missing from the table, a table entry with no route, or any difference. It also calls every route as signed-out, admin and member. A new route must be added there; routes needing only a login (`/me`, the catalog) are listed apart.
+- `/me` and login return `permissions`; the SPA hides what it can't use, the API is the boundary.
+  The SPA reads them through `auth/permissions.ts` (`canDo`, `useCan`): `App.tsx` names the permission each route needs (`RequirePermission`, which explains instead of showing the page), `navItemsFor(permissions)` offers a section to whoever may view it, and a button or link that would only 403 is not rendered (pipeline actions by `operate`/`delete`, New pipeline, Edit, connection create/test/delete/open, cancelling a run, the first-run links).
+  The role editor (`pages/AdminRoles.tsx`) is a wide card (`.roles-editor`, 960px, name and description side by side, the permission groups in an auto-fill grid that stacks to one column at phone width) and shows each permission by its description and a checkbox only, never its `resource:action` key; actions within a group are ordered view, create, update, operate, delete (`lib/roles.ts`). It inherited the 460px single-column form width at first and was thin and cramped.
+  `web/src/auth/permissions.contract.json` is generated from `permissions.py` (`DATAROUTE_UPDATE_CONTRACT=1 uv run pytest tests/test_permissions.py`) and the web tests sign in from it (`test/signIn.ts:signInAs`), so the roles they exercise are the ones the server enforces. Any page that calls `useCan` needs `signInAs` in its test.
+  Permissions are read from the database role on every request, never from the cookie, so a change takes effect at once.
+- **Who may grant and act on what** (`api/roles.py`, `api/users.py`; the reason a non-admin can hold user and role permissions at all):
+  nobody puts in a role, or gives a user, a permission they do not hold (`You can't grant what you don't hold`); nobody resets the password of, demotes or deletes a user whose role allows more than theirs, which is what stops a limited user taking an administrator's account; nobody edits or deletes a role more powerful than their own, or the role they hold; you cannot change your own role or delete yourself; built-in roles cannot be edited or deleted.
+  These make a separate "last admin" check unnecessary: whoever acts holds everything the target holds and is not the target, so someone with that power remains.
+  `connections:use` stays tenant-wide, so a custom role holding it reaches whatever any connection's credentials reach; per-connection access is still the open gap.
+- **Audit log** (`audit_events`, migration `0013`; role changes are `role.create/update/delete` and a user's role change `user.set_role`; `GET /audit`, `audit:view`, admin only, newest first, a `{items, total}` page clamped like `/runs`, `action` prefix filter; the SPA's `/admin/audit`): who, what and to what for sign-in, connection create/update/delete/create_namespace, pipeline create/update/pause/resume/disable/enable/delete, run trigger/cancel and user create/update/delete.
+  Recorded by the **route** after the action succeeded (`audit.record`), so a refused or failed request records nothing. The service commits on its own, so the event cannot share its transaction: a crash between the two loses the event, and a failed audit write is logged and swallowed rather than failing a request that already happened. **Known limit, not exactly-once.**
+  The actor (`actor_kind` `user` or `api_key`, `actor_name` the email or the key's name; migration `0019` renamed `actor_email`) and the target name are copied in and nothing references them, so history outlives both. The SPA shows a key as "API key <name>" (`lib/audit.ts:actorText`). Updates record **field names only, never values** (a connection update carries passwords). Not recorded: reads, failed sign-ins, failed key authentications, and what the worker and scheduler do.
+- **Routes act on a `Principal`, never a `User`** (`api/principal.py`: `kind`, `id`, `tenant_id`, `name`, `permissions` resolved once per request, `user` only for a person, `label` for messages such as "Cancelled by …").
+  `deps.current_principal` builds it and `deps.require` returns it; route parameters are named `actor`. The user and role services still take a `User` (`actor.user`), since only a person can reach them (below).
+  `current_user` is left for `/me` and logout: a person's own profile, 403 "API keys have no profile" with a key.
+  A later credential acting for a user (an MCP server's OAuth token, with scopes) is a new way to build a `kind="user"` principal with fewer permissions, not a change to the routes.
+- **API keys** (2026-10-24, `api/api_keys.py`, `db/models/api_key.py`, migration `0020`; `GET/POST /api-keys`, `POST /api-keys/{id}/rotate`, `DELETE /api-keys/{id}`, `GET /api-keys/permissions`; `api_keys:view/create/revoke`, admins only by default; the SPA's `/admin/api-keys`, `pages/ApiKeys.tsx`).
+  A key belongs to the **tenant**, not a user (decided 2026-10-24: automation must outlive the person who set it up, and a shared login account was the alternative), holds its own `permissions` list fixed at creation (not a role, so editing a role never widens keys; change by making a new key), and records `created_by_*` copied in with no FK.
+  Grantable: `permissions.KEY_GRANTABLE`, everything but `users:*`, `roles:*` and `api_keys:*` (a leaked key that could make a user, role or key would leave access behind after it was revoked; it also keeps the user and role rules from comparing a key with a person), closed under `IMPLIES` and within what the creator holds. `authenticate` intersects with `KEY_GRANTABLE` again, so a tampered row can't use them.
+  `drk_` + `secrets.token_urlsafe(32)`, returned once by create; only `sha256` is stored (`secret_hash`, unique; 256 random bits need no slow hash) and the first 12 characters as `prefix`. Expiry is required, 1–365 days, 90 by default. Revoke deletes the row (the audit log keeps the history).
+  **A request presenting a key is judged by the key alone**: the cookie is ignored, and an unknown or expired key is 401 with `WWW-Authenticate: Bearer`, never a fall back to the session.
+  Presenting a key means exactly `Authorization: Bearer drk_…` (`api_keys.presented_key`), and **the same function decides the CSRF exemption**: a browser can't add that header cross-site without a preflight the API never grants.
+  Any other `Authorization` header is not ours and is ignored, so the session decides and the CSRF check applies: a Basic-auth proxy (browsers re-send Basic credentials on their own, cross-site form posts included) or an SSO proxy forwarding its JWT puts one on every SPA request, and when any header was read as a key every one was refused (the app was unusable behind such a proxy; found in review, never released).
+  Never widen the exemption past the key path: a Basic header that skipped the CSRF check would now reach the session. `test_a_cross_site_post_carrying_basic_credentials_still_needs_the_csrf_header`, `test_a_login_proxy_s_authorization_header_leaves_the_session_in_charge` and `test_the_key_alone_decides_even_with_a_session_cookie` hold the three cases.
+  `last_used_at` is a guarded update at most once a minute (`LAST_USED_RESOLUTION`). `dataroute_api_key_auth_total{outcome}` counts `ok`/`unknown`/`expired`/`throttled`.
+  **Rate limit** (`api/throttle.py:KeyRateLimit`, on `app.state.key_rate_limit`): `Settings.api_key_rate_limit` (`DATAROUTE_API_KEY_RATE_LIMIT`, 600 a minute, 0 = none, at most 10,000 because the limiter keeps a timestamp per request in the window) per key in a sliding minute, checked in `authenticate` after the key is known good (an unknown key spends nothing) and before `last_used_at`; over it, 429 with `Retry-After`, and a refused request doesn't use up the window.
+  In-process like `LoginThrottle`, decided over a database counter (2026-10-24): a write per keyed request and a lock hotspot on a busy key, for a limit meant only to stop a runaway script; N replicas allow N times it.
+  **Expiry alert** (`alerts.check_key_expiry`, `SchedulerService.check_key_expiry` hourly): one `api_key_expiring` alert to every enabled channel when a key is within `alerts.KEY_EXPIRY_WARNING` (14 days, the SPA's `EXPIRY_WARNING_DAYS`; change one, change the other) of expiring, marked by a guarded update of `api_keys.expiry_alerted_at` like the pipelines' alert columns (a tenant with no channel is marked too). A key whose whole lifetime is 14 days or less never warns; that comparison is done in Python because SQLite can't subtract an interval from a column. The alert has no pipeline and links to `/admin/api-keys`.
+  `tests/api/test_route_permissions.py` also calls every route with a key holding all of `KEY_GRANTABLE` and expects 403 on exactly the user, role and key routes.
+  **Rotation** (`POST /api-keys/{id}/rotate`, `api_keys:create`, audited `api_key.rotate`): the same key (id, name, permissions) with a new secret and a new expiry (`expires_in_days`, 90 by default); the old secret stops working at once, with no overlap. It takes what creating the key would (every permission it holds, `_clean_permissions`), resets `last_used_at` and `expiry_alerted_at`, and makes whoever rotated it the creator (`created_by_*`, `created_at`), since they hold the only copy of the secret. A name is unique per tenant, so the 409 on create points at rotation.
+  **Keys outlive their creator** (the point of tenant keys), so incident response has to find them: `ApiKeyOut.created_by_id`, the API keys page's Created by filter (`?created_by=<user id>`), and `components/KeysMadeBy` in the delete-user and reset-password dialogs, which names the user's working keys and links to that filter (or, for someone without `api_keys:view`, says in general terms that their keys keep working). Nothing revokes them automatically.
+  The SPA shows a new or rotated key in a `ConfirmDialog` with `dismissible={false}` (no Cancel; Escape and the backdrop do nothing), since closing it loses the key; it is never put in a draft, the URL or storage.
+  Known limits (README): the rate limit is per process and one number for every key, no IP allowlist, and `connections:use` is tenant-wide for keys as for users.
+**OAuth/SSO is a later add** (`deps._session_user` is mechanism-agnostic, so new login routes slot in without touching the rest). Secrets = **encrypted DB table** (Fernet).
+
+
+**API conventions:**
+- Package `dataroute.api`: `app.py` `create_app(engine=None, session_secret=None, secret_key=None)` (pass an
+  engine for tests); `routes/` (one router per resource, included in `create_app`);
+  `deps.py` (`get_session` yields from `app.state.session_factory`; `current_principal` reads
+  an API key from `Authorization`, else `request.session["user_id"]`, 401 otherwise, **tenant_id comes from the user or key, never the
+  client**; `/me` and login return `MeOut` — the user plus `tenant_name`, which the sidebar footer
+  shows above the email, UX review UX-35); `security.py` (argon2 hash/verify); `schemas.py` (Pydantic, `from_attributes`);
+  `catalog.py` (tooltip copy + matrix constraints — **the single source of truth** for the
+  wizard; mirror `connectors/validation.py`). The three are tied by
+  `web/src/wizard/matrix.contract.json` (published constraints + the enforced verdict for every
+  read × write × delete combination): `tests/api/test_catalog.py` asserts it equals what `catalog.py`
+  and `validate_capabilities` produce, and `matrix.test.ts` runs `matrix.ts` over it (review L-21).
+  After an intended matrix change regenerate it with
+  `DATAROUTE_UPDATE_CONTRACT=1 uv run pytest tests/api/test_catalog.py`. Entry point `dataroute-api`.
+- **Route/service split** (one rule, review L-32): `routes/<resource>.py` does dependency injection, request/session/cookie handling and response status, and declares a Pydantic `response_model` on every route (`tests/api/test_route_conventions.py` enforces both: a model, not a bare `dict`, and no SQLAlchemy/model imports in routes).
+  Everything else — queries, checks, writes — lives in `api/<resource>.py`, which raises `HTTPException` directly (the service layer is deliberately HTTP-aware; there is no separate domain-error mapping).
+  Auth follows it too (`api/auth.py`).
+  The only body-less routes are 204 deletes, logout, and pipeline delete (204, or 200 with `warnings`).
+- **Sessions:** Starlette `SessionMiddleware`, signed cookie, key `Settings.api_session_secret`
+  (`DATAROUTE_API_SESSION_SECRET`). It has **no default**: `create_app` raises if it is unset or the
+  old published default `dev-insecure-change-me`, since anyone holding the key can forge a session for
+  any user (review H-13). Tests pass `session_secret=` explicitly; compose sets a dev value.
+  Cookies are signed, not stored, so revocation is **`users.session_version`** (migration
+  `0009`): login copies it into the cookie, `current_user` rejects a mismatch, and logout or
+  any password change bumps it — ending **every** session that user holds, on all devices
+  (review M-01). Cookies are `Secure` by default (`api_session_https_only`; compose sets it
+  false for plain-http dev) and live `api_session_max_age_seconds` (12h). API tests use
+  `base_url="https://testserver"` because a client won't return a Secure cookie over http.
+  `Settings.secret_key` is the Fernet key for secrets.
+- **CSRF** (review L-11): every non-GET/HEAD/OPTIONS request must carry `X-Requested-With` (`app.CSRF_HEADER`, checked by middleware in `create_app`; 403 otherwise).
+  A cross-site form can't set a custom header and a cross-origin fetch that does needs a CORS preflight the API never grants.
+  Before this the body-less POSTs (trigger, pause, `/test`, logout) accepted form posts from any same-site origin, with SameSite=Lax as the only defence.
+  The SPA's `request()` sends it on every call; API tests get it from the `new_client` factory fixture (`client` is `new_client()`) — build extra clients with it, not `TestClient(...)` by hand.
+- **The docs pages use relative URLs** (`app.py`): `/docs` and `/redoc` are added with `add_route` (not FastAPI's defaults, which ask for an absolute `/openapi.json`) and load `openapi.json`, and the spec declares `servers: [{"url": "."}]` (OpenAPI's default is `/`, the host's root). Behind the web image the API is under `/api` with the prefix stripped, so the absolute URLs reached the SPA and `/api/docs` was a blank page; relative, the same pages work at `/docs` on port 8000 and at `/api/docs`. Checked in a browser both ways, Try it out included. They are Starlette routes, so the route-permission and route-convention tests don't list them.
+- **422s don't echo the request** (review L-12): `create_app` replaces FastAPI's `RequestValidationError` handler with one that returns only `loc`/`msg`/`type` per error.
+  The default included `input`, so a malformed connection create sent the plaintext password back, where proxy and APM logs captured it.
+- **Login hardening** (review M-02): an unknown email is verified against `security.DUMMY_HASH`, so a miss costs the
+  same argon2 work as a wrong password (it was ~1ms vs ~30ms, enumerating accounts). `api/throttle.py:LoginThrottle`
+  (on `app.state.login_throttle`) allows 5 failures per (client address, lower-cased email) per 15 minutes, then
+  429 + `Retry-After`; a success resets the key. Keyed on both so nobody can lock a victim out from elsewhere.
+  It is **in-process**: each API replica has its own budget, a restart clears it, and behind a reverse proxy the
+  client address is the proxy's unless uvicorn trusts it (`--forwarded-allow-ips`).
+- **User input** (review L-10): `UserCreate`/`UserUpdate` require an email of shape `local@domain` (a pattern, not full validation — that needs `email-validator`) and a password of at least 8 characters (`schemas.NewPassword`, mirrored by `AdminUsers.tsx`'s `MIN_PASSWORD`); `""` was accepted on create and silently ignored on reset.
+  **Known limit:** emails are unique across tenants because login is by email alone, so a 409 on `POST /users` tells an admin that address exists in *some* tenant.
+  No message wording hides that; fixing it needs tenant-scoped logins.
+- **Deps:** `fastapi`, `uvicorn[standard]`, `argon2-cffi`, `itsdangerous` are the **`[api]`
+  optional extra** (prod / API image) **and** the dev group (so `uv run pytest` has them);
+  `httpx` (dev) for `TestClient`.
+- **API tests** (`tests/api/`): `conftest.py` builds a SQLite **StaticPool** engine
+  (`check_same_thread=False`) + `create_app(engine=...)` + `TestClient`; fixtures `tenant`,
+  `user` (argon2-hashed), `client`. Auth-required endpoints assert 401 without login.
+- **New models** `User`, `Secret` — add every new model to **`db/models/__init__.py`** (it
+  imports all models so any DB-touching process — API/worker/scheduler — gets the full mapper
+  registry and FKs resolve; missing this 500s with `NoReferencedTableError`), and to
+  `alembic/env.py` + `tests/conftest.py` (for `create_all`). Migrations are hand-written,
+  sequential (`0003`, `0004`).
+- **Secret resolution is end-to-end:** the API connection-create write path encrypts
+  `x-secret` fields into the `secrets` table (`kv:<uuid-hex>` ref); the **worker** builds a
+  `ChainedSecretResolver(DbSecretResolver, EnvSecretResolver)` when `Settings.secret_key` is
+  set (`build_secret_resolver`), so uuid refs resolve from the DB and legacy `kv:<name>` refs
+  fall back to env. The API's `/test`, `/streams`, `/schema` and pipeline delete use the same chain
+  (`secrets.db_then_env_resolver`) — a DB-only API resolver failed `/test` for a legacy connection that
+  runs fine — and `/test` resolves inside its try, so an unresolvable ref is `ok:false`, not a 500 (review L-06).
+- **The API image needs the connector drivers** (psycopg2, pyodbc/msodbcsql18) because
+  `test`/`streams`/`schema` run real `connect()`/`discover()` (`Dockerfile.api` installs them).
