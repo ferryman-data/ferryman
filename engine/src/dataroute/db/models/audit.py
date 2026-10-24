@@ -22,7 +22,11 @@ class AuditEvent(Base):
     # No foreign keys to the actor or the target, and names are copied in: the history has to
     # outlive both, and "who deleted this?" is asked exactly when the row is gone.
     actor_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)
-    actor_email: Mapped[str] = mapped_column(sa.String(320), nullable=False)
+    # "user" (actor_name is the email) or "api_key" (actor_name is the key's name).
+    actor_kind: Mapped[str] = mapped_column(
+        sa.String(20), nullable=False, default="user", server_default="user"
+    )
+    actor_name: Mapped[str] = mapped_column(sa.String(320), nullable=False)
     action: Mapped[str] = mapped_column(sa.String(100), nullable=False)
     target_type: Mapped[str] = mapped_column(sa.String(50), nullable=False)
     target_id: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)

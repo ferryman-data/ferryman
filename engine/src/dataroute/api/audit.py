@@ -8,12 +8,13 @@ from dataroute.db.models.audit import AuditEvent
 log = logging.getLogger(__name__)
 
 
-def _insert(db, user, action, target_type, target_id, target_name, detail):
+def _insert(db, actor, action, target_type, target_id, target_name, detail):
     db.add(
         AuditEvent(
-            tenant_id=user.tenant_id,
-            actor_id=user.id,
-            actor_email=user.email,
+            tenant_id=actor.tenant_id,
+            actor_id=actor.id,
+            actor_kind=actor.kind,
+            actor_name=actor.name,
             action=action,
             target_type=target_type,
             target_id=str(target_id) if target_id is not None else None,
@@ -24,12 +25,12 @@ def _insert(db, user, action, target_type, target_id, target_name, detail):
     db.commit()
 
 
-def record(db, user, action, target_type, target_id=None, target_name=None, detail=None) -> None:
+def record(db, actor, action, target_type, target_id=None, target_name=None, detail=None) -> None:
     # Called by the route after the action has succeeded and committed, so it cannot share
     # that transaction: a crash between the two loses the event. A failure here is logged and
     # swallowed because the action already happened and failing the request would not undo it.
     try:
-        _insert(db, user, action, target_type, target_id, target_name, detail)
+        _insert(db, actor, action, target_type, target_id, target_name, detail)
     except Exception:
         db.rollback()
         log.exception("audit event %s on %s %s was not recorded", action, target_type, target_id)

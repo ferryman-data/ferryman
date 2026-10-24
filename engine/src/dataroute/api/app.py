@@ -8,6 +8,7 @@ from prometheus_client import Counter, Histogram
 from sqlalchemy import Engine
 from starlette.middleware.sessions import SessionMiddleware
 
+from dataroute.api.api_keys import presented_key
 from dataroute.api.routes.auth import router as auth_router
 from dataroute.api.routes.catalog import router as catalog_router
 from dataroute.api.routes.connections import router as connections_router
@@ -17,7 +18,8 @@ from dataroute.api.routes.users import router as users_router
 from dataroute.api.routes.audit import router as audit_router
 from dataroute.api.routes.roles import router as roles_router
 from dataroute.api.routes.alerts import router as alerts_router
-from dataroute.api.throttle import LoginThrottle
+from dataroute.api.routes.api_keys import router as api_keys_router
+from dataroute.api.throttle import KeyRateLimit, LoginThrottle
 from dataroute.config import Settings
 from dataroute.db.session import build_engine, build_session_factory
 from dataroute.ops import database_reachable
@@ -60,6 +62,7 @@ def create_app(
     app.state.session_factory = build_session_factory(engine)
     app.state.fernet = Fernet(key) if key else None  # secret store; None until configured
     app.state.login_throttle = LoginThrottle()
+    app.state.key_rate_limit = KeyRateLimit(settings.api_key_rate_limit)
     signing_key = session_secret or settings.api_session_secret
     if not signing_key or signing_key in _PUBLISHED_SECRETS:
         raise RuntimeError(
@@ -75,7 +78,15 @@ def create_app(
 
     @app.middleware("http")
     async def require_csrf_header(request: Request, call_next):
-        if request.method not in _SAFE_METHODS and CSRF_HEADER not in request.headers:
+        # A request presenting an API key is authenticated by the key alone (deps ignore the
+        # cookie then), and a browser can't add one to a cross-site request without the preflight
+        # this API never grants. Exactly the key path's own test (api_keys.presented_key): a Basic
+        # header, which browsers do re-send cross-site, must not skip this check.
+        if (
+            request.method not in _SAFE_METHODS
+            and CSRF_HEADER not in request.headers
+            and presented_key(request.headers.get("authorization")) is None
+        ):
             return JSONResponse(
                 status_code=403, content={"detail": f"Missing {CSRF_HEADER} header"}
             )
@@ -112,6 +123,7 @@ def create_app(
     app.include_router(audit_router)
     app.include_router(roles_router)
     app.include_router(alerts_router)
+    app.include_router(api_keys_router)
 
     ready = database_reachable(engine)
 

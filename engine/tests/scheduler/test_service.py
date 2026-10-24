@@ -846,6 +846,17 @@ def test_slas_are_checked_once_a_minute_and_a_failure_is_contained(session, mock
     log.exception.assert_called_once()
 
 
+def test_key_expiry_is_checked_hourly_and_a_failure_is_contained(session, mocker):
+    check = mocker.patch("dataroute.scheduler.service.check_key_expiry", side_effect=[RuntimeError("x"), None])
+    log = mocker.patch("dataroute.scheduler.service.log")
+    svc = SchedulerService(session=session)
+    svc.check_key_expiry(now=0)
+    svc.check_key_expiry(now=3599)
+    svc.check_key_expiry(now=3600)
+    assert check.call_count == 2
+    log.exception.assert_called_once()
+
+
 def test_the_alert_gauges_count_pending_deliveries_and_age_the_oldest(session, tenant):
     from dataroute.db.models.alert import AlertDelivery
 

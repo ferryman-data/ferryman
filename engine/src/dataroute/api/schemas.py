@@ -309,7 +309,8 @@ class ValidationOut(BaseModel):
 
 class AuditEventOut(BaseModel):
     id: uuid.UUID
-    actor_email: str
+    actor_kind: str
+    actor_name: str
     action: str
     target_type: str
     target_id: str | None
@@ -405,3 +406,35 @@ class AlertDeliveryOut(BaseModel):
 class AlertDeliveryPage(BaseModel):
     items: list[AlertDeliveryOut]
     total: int
+
+
+# Every key expires: a forgotten one stops working by itself.
+ExpiresInDays = Annotated[int, Field(strict=True, ge=1, le=365)]
+
+
+class ApiKeyCreate(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=100)]
+    permissions: list[str]
+    expires_in_days: ExpiresInDays = 90
+
+
+class ApiKeyRotate(BaseModel):
+    expires_in_days: ExpiresInDays = 90
+
+
+class ApiKeyOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    prefix: str
+    permissions: list[str]
+    created_by: str
+    created_by_id: uuid.UUID | None
+    created_at: datetime
+    expires_at: datetime
+    last_used_at: datetime | None
+    expired: bool
+
+
+class ApiKeyCreated(ApiKeyOut):
+    # The only time the key itself is returned; only its hash is stored.
+    token: str

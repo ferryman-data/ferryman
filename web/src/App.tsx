@@ -17,6 +17,7 @@ import AdminRoles from './pages/AdminRoles'
 import RequirePermission from './components/RequirePermission'
 import AuditLog from './pages/AuditLog'
 import Alerts from './pages/Alerts'
+import ApiKeys from './pages/ApiKeys'
 import NotFound from './pages/NotFound'
 
 // The route table names the permission each page needs, in one place.
@@ -51,6 +52,7 @@ export default function App() {
         <Route path="/admin/roles" element={guard('roles:view', <AdminRoles />)} />
         <Route path="/admin/audit" element={guard('audit:view', <AuditLog />)} />
         <Route path="/admin/alerts" element={guard('alerts:view', <Alerts />)} />
+        <Route path="/admin/api-keys" element={guard('api_keys:view', <ApiKeys />)} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

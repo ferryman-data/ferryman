@@ -8,6 +8,7 @@ from dataroute.enums import UserRole
 from dataroute.permissions import (
     ALL_PERMISSIONS,
     IMPLIES,
+    KEY_GRANTABLE,
     ROLE_PERMISSIONS,
     missing_implied,
     permissions_for,
@@ -23,6 +24,7 @@ CATALOG = {
     "roles:view", "roles:create", "roles:update", "roles:delete",
     "audit:view",
     "alerts:view", "alerts:create", "alerts:update", "alerts:delete",
+    "api_keys:view", "api_keys:create", "api_keys:revoke",
 }
 
 MEMBER = {
@@ -52,6 +54,7 @@ def test_a_member_cannot_delete_manage_users_or_read_the_audit_log():
         "alerts:view", "alerts:create", "alerts:update", "alerts:delete",
         "users:view", "users:create", "users:update", "users:set_role", "users:delete",
         "roles:view", "roles:create", "roles:update", "roles:delete",
+        "api_keys:view", "api_keys:create", "api_keys:revoke",
     }
 
 
@@ -140,3 +143,15 @@ def test_a_custom_role_is_checked_for_what_it_needs():
     problems = check_permission_set({"pipelines:delete", "bogus:thing"})
     assert any("bogus:thing" in p for p in problems)
     assert any("pipelines:delete" in p and "pipelines:view" in p for p in problems)
+
+
+def test_a_key_can_never_be_given_who_signs_in_what_a_role_allows_or_other_keys():
+    assert ALL_PERMISSIONS - KEY_GRANTABLE == {
+        "users:view", "users:create", "users:update", "users:set_role", "users:delete",
+        "roles:view", "roles:create", "roles:update", "roles:delete",
+        "api_keys:view", "api_keys:create", "api_keys:revoke",
+    }
+
+
+def test_what_a_key_may_hold_is_closed_under_implies():
+    assert missing_implied(KEY_GRANTABLE) == {}

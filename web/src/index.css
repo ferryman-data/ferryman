@@ -1069,6 +1069,8 @@ table.grid.col-table input[type='checkbox'] {
   flex-direction: row;
   align-items: center;
   gap: var(--space-2);
+  /* A two-word label ("Created by") wrapped beside its select. */
+  white-space: nowrap;
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   font-weight: var(--fw-regular);
@@ -1300,7 +1302,8 @@ table.grid td.last-run {
 .pill.fail::before {
   background: var(--danger);
 }
-.pill.config::before {
+.pill.config::before,
+.pill.warn::before {
   background: var(--warn);
 }
 .pill.running::before {
@@ -1839,7 +1842,8 @@ table.grid td.last-run {
 }
 
 /* Enum (radio-group) fields */
-.form fieldset.enum-field {
+.form fieldset.enum-field,
+.modal fieldset.modal-field {
   border: 0;
   margin: 0;
   padding: 0;
@@ -1847,7 +1851,8 @@ table.grid td.last-run {
   flex-direction: column;
   gap: var(--space-2);
 }
-.form fieldset.enum-field legend {
+.form fieldset.enum-field legend,
+.modal fieldset.modal-field legend {
   padding: 0;
   margin-bottom: var(--space-2);
   font-size: var(--fs-sm);
@@ -2701,6 +2706,10 @@ td.empty .empty-t {
   font-size: var(--fs-base);
   color: var(--text-2);
 }
+/* A choice inside a dialog, set off from the body above it like a typed confirmation. */
+.modal fieldset.modal-field {
+  margin-top: var(--space-4);
+}
 .modal-typed {
   display: flex;
   flex-direction: column;
@@ -2714,7 +2723,17 @@ td.empty .empty-t {
 .modal-typed input {
   width: 100%;
 }
-.modal-typed code {
+/* A new API key, shown once, beside its Copy button. */
+.token-row {
+  display: flex;
+  gap: var(--gap-actions);
+  margin: var(--space-4) 0 var(--space-2);
+}
+.token-row input {
+  flex: 1;
+  min-width: 0;
+}
+.modal code {
   background: var(--code-bg);
   border-radius: var(--radius-sm);
   padding: 0 var(--space-1);

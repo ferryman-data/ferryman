@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
-from dataroute.api import audit, auth as svc
+from dataroute.api import audit, auth as svc, principal
 from dataroute.api.deps import current_user, get_session
 from dataroute.api.schemas import LoginRequest, MeOut
 
@@ -15,7 +15,7 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_sessio
     request.session.clear()
     request.session["user_id"] = str(user.id)
     request.session["session_version"] = user.session_version
-    audit.record(db, user, "auth.login", "user", user.id, user.email)
+    audit.record(db, principal.of_user(db, user), "auth.login", "user", user.id, user.email)
     return svc.me(db, user)
 
 

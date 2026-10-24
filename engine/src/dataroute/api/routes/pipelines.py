@@ -17,71 +17,71 @@ router = APIRouter()
 
 
 @router.post("/pipelines", response_model=PipelineOut, status_code=201)
-def create(body: PipelineCreate, user=Depends(require("connections:use", "pipelines:create")), db=Depends(get_session)):
-    out = svc.create_pipeline(db, user.tenant_id, body)
-    audit.record(db, user, "pipeline.create", "pipeline", out["id"], out["name"])
+def create(body: PipelineCreate, actor=Depends(require("connections:use", "pipelines:create")), db=Depends(get_session)):
+    out = svc.create_pipeline(db, actor.tenant_id, body)
+    audit.record(db, actor, "pipeline.create", "pipeline", out["id"], out["name"])
     return out
 
 
 @router.post("/pipelines/validate", response_model=ValidationOut)
 def validate(
     body: PipelineValidateRequest,
-    user=Depends(require("connections:use", "pipelines:create")),
+    actor=Depends(require("connections:use", "pipelines:create")),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
-    return svc.validate_pipeline(db, fernet, user.tenant_id, body)
+    return svc.validate_pipeline(db, fernet, actor.tenant_id, body)
 
 
 @router.get("/pipelines", response_model=list[PipelineOut])
-def list_pipelines(user=Depends(require("pipelines:view")), db=Depends(get_session)):
-    return svc.list_pipelines(db, user.tenant_id)
+def list_pipelines(actor=Depends(require("pipelines:view")), db=Depends(get_session)):
+    return svc.list_pipelines(db, actor.tenant_id)
 
 
 @router.get("/pipelines/{pipeline_id}", response_model=PipelineOut)
-def get_pipeline(pipeline_id: uuid.UUID, user=Depends(require("pipelines:view")), db=Depends(get_session)):
-    return svc.get_pipeline(db, user.tenant_id, pipeline_id)
+def get_pipeline(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:view")), db=Depends(get_session)):
+    return svc.get_pipeline(db, actor.tenant_id, pipeline_id)
 
 
 @router.patch("/pipelines/{pipeline_id}", response_model=PipelineOut)
 def update_pipeline(
     pipeline_id: uuid.UUID,
     body: PipelineUpdate,
-    user=Depends(require("pipelines:update")),
+    actor=Depends(require("pipelines:update")),
     db=Depends(get_session),
 ):
-    out = svc.update_pipeline(db, user.tenant_id, pipeline_id, body)
+    out = svc.update_pipeline(db, actor.tenant_id, pipeline_id, body)
     audit.record(
-        db, user, "pipeline.update", "pipeline", out["id"], out["name"], audit.changed_fields(body)
+        db, actor, "pipeline.update", "pipeline", out["id"], out["name"], audit.changed_fields(body)
     )
     return out
 
 
 @router.post("/pipelines/{pipeline_id}/pause", response_model=PipelineOut)
-def pause_pipeline(pipeline_id: uuid.UUID, user=Depends(require("pipelines:operate")), db=Depends(get_session)):
-    out = svc.set_status(db, user.tenant_id, pipeline_id, "pause")
-    audit.record(db, user, "pipeline.pause", "pipeline", out["id"], out["name"])
+def pause_pipeline(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:operate")), db=Depends(get_session)):
+    out = svc.set_status(db, actor.tenant_id, pipeline_id, "pause")
+    audit.record(db, actor, "pipeline.pause", "pipeline", out["id"], out["name"])
     return out
 
 
 @router.post("/pipelines/{pipeline_id}/resume", response_model=PipelineOut)
-def resume_pipeline(pipeline_id: uuid.UUID, user=Depends(require("pipelines:operate")), db=Depends(get_session)):
-    out = svc.set_status(db, user.tenant_id, pipeline_id, "resume")
-    audit.record(db, user, "pipeline.resume", "pipeline", out["id"], out["name"])
+def resume_pipeline(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:operate")), db=Depends(get_session)):
+    out = svc.set_status(db, actor.tenant_id, pipeline_id, "resume")
+    audit.record(db, actor, "pipeline.resume", "pipeline", out["id"], out["name"])
     return out
 
 
 @router.post("/pipelines/{pipeline_id}/disable", response_model=PipelineOut)
-def disable_pipeline(pipeline_id: uuid.UUID, user=Depends(require("pipelines:operate")), db=Depends(get_session)):
-    out = svc.set_status(db, user.tenant_id, pipeline_id, "disable")
-    audit.record(db, user, "pipeline.disable", "pipeline", out["id"], out["name"])
+def disable_pipeline(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:operate")), db=Depends(get_session)):
+    out = svc.set_status(db, actor.tenant_id, pipeline_id, "disable")
+    audit.record(db, actor, "pipeline.disable", "pipeline", out["id"], out["name"])
     return out
 
 
 @router.post("/pipelines/{pipeline_id}/enable", response_model=PipelineOut)
-def enable_pipeline(pipeline_id: uuid.UUID, user=Depends(require("pipelines:operate")), db=Depends(get_session)):
-    out = svc.set_status(db, user.tenant_id, pipeline_id, "enable")
-    audit.record(db, user, "pipeline.enable", "pipeline", out["id"], out["name"])
+def enable_pipeline(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:operate")), db=Depends(get_session)):
+    out = svc.set_status(db, actor.tenant_id, pipeline_id, "enable")
+    audit.record(db, actor, "pipeline.enable", "pipeline", out["id"], out["name"])
     return out
 
 
@@ -89,16 +89,16 @@ def enable_pipeline(pipeline_id: uuid.UUID, user=Depends(require("pipelines:oper
 def delete_pipeline(
     pipeline_id: uuid.UUID,
     drop_destination_table: bool = False,
-    user=Depends(require("pipelines:delete")),
+    actor=Depends(require("pipelines:delete")),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
-    before = svc.get_pipeline(db, user.tenant_id, pipeline_id)
+    before = svc.get_pipeline(db, actor.tenant_id, pipeline_id)
     warnings = svc.delete_pipeline(
-        db, fernet, user.tenant_id, pipeline_id, drop_destination_table
+        db, fernet, actor.tenant_id, pipeline_id, drop_destination_table
     )
     audit.record(
-        db, user, "pipeline.delete", "pipeline", pipeline_id, before["name"],
+        db, actor, "pipeline.delete", "pipeline", pipeline_id, before["name"],
         {"drop_destination_table": drop_destination_table},
     )
     if warnings:

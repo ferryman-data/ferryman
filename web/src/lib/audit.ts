@@ -17,10 +17,16 @@ const LABELS: Record<string, string> = {
   'run.cancel': 'Cancelled run',
   'user.create': 'Created user',
   'user.update': 'Edited user',
+  'user.set_role': 'Changed role',
   'user.delete': 'Deleted user',
+  'role.create': 'Created role',
+  'role.update': 'Edited role',
+  'role.delete': 'Deleted role',
   'alert_channel.create': 'Added alert channel',
   'alert_channel.update': 'Edited alert channel',
   'alert_channel.delete': 'Deleted alert channel',
+  'api_key.create': 'Created API key',
+  'api_key.revoke': 'Revoked API key',
 }
 
 // An action nobody wrote wording for shows as it is: an unreadable event beats a hidden one.
@@ -34,8 +40,14 @@ export const AUDIT_AREAS = [
   { value: 'pipeline.', label: 'Pipelines' },
   { value: 'run.', label: 'Runs' },
   { value: 'user.', label: 'Users' },
+  { value: 'role.', label: 'Roles' },
   { value: 'alert_channel.', label: 'Alerts' },
+  { value: 'api_key.', label: 'API keys' },
 ]
+
+// A key acts in its own name, which is not an email; say what it is.
+export const actorText = (event: AuditEvent) =>
+  event.actor_kind === 'api_key' ? `API key ${event.actor_name}` : event.actor_name
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 

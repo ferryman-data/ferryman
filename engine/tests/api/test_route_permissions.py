@@ -4,9 +4,9 @@ import pytest
 from fastapi.routing import APIRoute
 
 from dataroute.api.app import create_app
-from dataroute.api.deps import current_user
+from dataroute.api.deps import current_principal, current_user
 from dataroute.enums import UserRole
-from dataroute.permissions import permissions_for
+from dataroute.permissions import KEY_GRANTABLE, permissions_for
 
 # The one table that says who may call what. Changing a route's permission means changing this,
 # on purpose.
@@ -55,6 +55,11 @@ EXPECTED = {
     ("DELETE", "/alerts/channels/{channel_id}"): {"alerts:delete"},
     ("POST", "/alerts/channels/{channel_id}/test"): {"alerts:update"},
     ("GET", "/alerts/deliveries"): {"alerts:view"},
+    ("GET", "/api-keys"): {"api_keys:view"},
+    ("GET", "/api-keys/permissions"): {"api_keys:create"},
+    ("POST", "/api-keys"): {"api_keys:create"},
+    ("POST", "/api-keys/{key_id}/rotate"): {"api_keys:create"},
+    ("DELETE", "/api-keys/{key_id}"): {"api_keys:revoke"},
 }
 # Needs a login, nothing more: the shell and the catalog every signed-in user works with.
 AUTHENTICATED_ONLY = {("GET", "/me"), ("GET", "/catalog/connectors"), ("GET", "/catalog/options")}
@@ -69,7 +74,7 @@ def _gate(route):
     def walk(dependant):
         nonlocal authenticated
         for sub in dependant.dependencies:
-            if sub.call is current_user:
+            if sub.call in (current_principal, current_user):
                 authenticated = True
             permissions.update(getattr(sub.call, "permissions", ()))
             walk(sub)
@@ -130,6 +135,8 @@ def _call(client, method, path):
         .replace("{run_id}", str(uuid.uuid4()))
         .replace("{user_id}", str(uuid.uuid4()))
         .replace("{role_id}", str(uuid.uuid4()))
+        .replace("{key_id}", str(uuid.uuid4()))
+        .replace("{channel_id}", str(uuid.uuid4()))
         .replace("{stream}", "orders")
     )
     return client.request(method, url, json={} if method in {"POST", "PATCH", "PUT"} else None)
@@ -156,6 +163,27 @@ def test_a_role_is_refused_exactly_what_it_lacks(request, client, key, who, role
         assert status not in (401, 403), f"{role.value} should reach {key}, got {status}"
     else:
         assert status == 403, f"{role.value} should be refused {key}, got {status}"
+
+
+@pytest.fixture
+def full_key(client, user):
+    # A key holding everything a key may hold.
+    _login(client, user)
+    r = client.post("/api-keys", json={"name": "everything", "permissions": sorted(KEY_GRANTABLE)})
+    assert r.status_code == 201
+    client.post("/auth/logout")
+    return r.json()["token"]
+
+
+@pytest.mark.parametrize("key", sorted(EXPECTED))
+def test_a_key_is_refused_exactly_the_identity_routes(new_client, full_key, key):
+    keyed = new_client()
+    keyed.headers["Authorization"] = f"Bearer {full_key}"
+    status = _call(keyed, *key).status_code
+    if EXPECTED[key] <= KEY_GRANTABLE:
+        assert status not in (401, 403), f"a key should reach {key}, got {status}"
+    else:
+        assert status == 403, f"a key should be refused {key}, got {status}"
 
 
 def test_the_refusal_names_the_missing_permission(client, member):

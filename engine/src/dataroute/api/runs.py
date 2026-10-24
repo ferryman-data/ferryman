@@ -218,7 +218,7 @@ def cancel_run(session, tenant_id, run_id, actor) -> dict:
         .values(
             status=RunStatus.CANCELLED,
             completed_at=datetime.now(timezone.utc),
-            error_message=f"Cancelled by {actor.email}",
+            error_message=f"Cancelled by {actor.label}",
             claim_token=None,
             worker_id=None,
         )

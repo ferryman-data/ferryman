@@ -144,7 +144,7 @@ def test_deletes_at_most_one_batch(session, tenant):
 def test_purges_old_audit_events(session, tenant):
     def event(days_ago):
         e = AuditEvent(
-            id=uuid.uuid4(), tenant_id=tenant.id, actor_email="a@b.c", action="pipeline.create",
+            id=uuid.uuid4(), tenant_id=tenant.id, actor_name="a@b.c", action="pipeline.create",
             target_type="pipeline", created_at=NOW - timedelta(days=days_ago),
         )
         session.add(e)

@@ -13,6 +13,7 @@ _NO_BODY = {
     ("POST", "/auth/logout"), ("DELETE", "/connections/{conn_id}"),
     ("DELETE", "/pipelines/{pipeline_id}"), ("DELETE", "/users/{user_id}"),
     ("DELETE", "/roles/{role_id}"), ("DELETE", "/alerts/channels/{channel_id}"),
+    ("DELETE", "/api-keys/{key_id}"),
 }
 
 

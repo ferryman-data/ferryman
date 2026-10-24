@@ -3,8 +3,9 @@ import uuid
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from dataroute.api import api_keys, principal
+from dataroute.api.principal import Principal
 from dataroute.db.models.user import User
-from dataroute.api.roles import permissions_of
 from dataroute.permissions import ALL_PERMISSIONS
 
 
@@ -26,7 +27,7 @@ def get_session(request: Request) -> Session:
         db.close()
 
 
-def current_user(request: Request, db: Session = Depends(get_session)) -> User:
+def _session_user(request: Request, db: Session) -> User:
     # Mechanism-agnostic: reads the session set by whatever login route ran (local now,
     # OAuth/SSO later). tenant_id is taken from the user, never the client.
     user_id = request.session.get("user_id")
@@ -39,6 +40,22 @@ def current_user(request: Request, db: Session = Depends(get_session)) -> User:
     return user
 
 
+def current_principal(request: Request, db: Session = Depends(get_session)) -> Principal:
+    # A request that presents a key is judged by the key alone: the cookie is ignored, so a
+    # bad key never falls back to whoever is signed in in that browser.
+    token = api_keys.presented_key(request.headers.get("authorization"))
+    if token is not None:
+        return api_keys.authenticate(db, token, request.app.state.key_rate_limit)
+    return principal.of_user(db, _session_user(request, db))
+
+
+def current_user(request: Request, db: Session = Depends(get_session)) -> User:
+    # Routes about the signed-in person (/me). An API key has no profile.
+    if api_keys.presented_key(request.headers.get("authorization")) is not None:
+        raise HTTPException(status_code=403, detail="API keys have no profile; this needs a signed-in user")
+    return _session_user(request, db)
+
+
 def require(*permissions: str):
     # Gating is explicit per route, never inferred from the URL path or a role name. The
     # permissions are kept on the dependency so tests/api/test_route_permissions.py can read
@@ -48,13 +65,13 @@ def require(*permissions: str):
     if unknown or not needed:
         raise ValueError(f"unknown or empty permission set: {sorted(unknown)}")
 
-    def dependency(user: User = Depends(current_user), db: Session = Depends(get_session)) -> User:
-        missing = needed - permissions_of(db, user)
+    def dependency(actor: Principal = Depends(current_principal)) -> Principal:
+        missing = needed - actor.permissions
         if missing:
             raise HTTPException(
                 status_code=403, detail=f"Missing permission: {', '.join(sorted(missing))}"
             )
-        return user
+        return actor
 
     dependency.permissions = needed
     return dependency

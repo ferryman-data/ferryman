@@ -36,6 +36,10 @@ ALERTS_CREATE = "alerts:create"
 # Edit a channel (its URL included) and send it a test alert.
 ALERTS_UPDATE = "alerts:update"
 ALERTS_DELETE = "alerts:delete"
+API_KEYS_VIEW = "api_keys:view"
+API_KEYS_CREATE = "api_keys:create"
+# Revoking only takes access away, so it needs no comparison with what the key holds.
+API_KEYS_REVOKE = "api_keys:revoke"
 
 ALL_PERMISSIONS = frozenset({
     PIPELINES_VIEW, PIPELINES_CREATE, PIPELINES_UPDATE, PIPELINES_OPERATE, PIPELINES_DELETE,
@@ -46,6 +50,16 @@ ALL_PERMISSIONS = frozenset({
     ROLES_VIEW, ROLES_CREATE, ROLES_UPDATE, ROLES_DELETE,
     AUDIT_VIEW,
     ALERTS_VIEW, ALERTS_CREATE, ALERTS_UPDATE, ALERTS_DELETE,
+    API_KEYS_VIEW, API_KEYS_CREATE, API_KEYS_REVOKE,
+})
+
+# What an API key may be given. Never who may sign in, what a role allows, or other keys: a
+# leaked key that could create a user, a role or a key would leave access behind after it is
+# revoked. It also spares the user and role rules from comparing a key with a person.
+KEY_GRANTABLE = ALL_PERMISSIONS - frozenset({
+    USERS_VIEW, USERS_CREATE, USERS_UPDATE, USERS_SET_ROLE, USERS_DELETE,
+    ROLES_VIEW, ROLES_CREATE, ROLES_UPDATE, ROLES_DELETE,
+    API_KEYS_VIEW, API_KEYS_CREATE, API_KEYS_REVOKE,
 })
 
 # Holding the key requires holding the value: nobody should be able to delete what they cannot
@@ -71,6 +85,8 @@ IMPLIES: dict[str, frozenset[str]] = {
     ALERTS_CREATE: frozenset({ALERTS_VIEW}),
     ALERTS_UPDATE: frozenset({ALERTS_VIEW}),
     ALERTS_DELETE: frozenset({ALERTS_VIEW}),
+    API_KEYS_CREATE: frozenset({API_KEYS_VIEW}),
+    API_KEYS_REVOKE: frozenset({API_KEYS_VIEW}),
 }
 
 DESCRIPTIONS: dict[str, str] = {
@@ -100,6 +116,9 @@ DESCRIPTIONS: dict[str, str] = {
     ALERTS_CREATE: "Add alert channels",
     ALERTS_UPDATE: "Edit alert channels and send a test alert",
     ALERTS_DELETE: "Delete alert channels",
+    API_KEYS_VIEW: "See the tenant's API keys",
+    API_KEYS_CREATE: "Create API keys, with permissions you hold",
+    API_KEYS_REVOKE: "Revoke any API key",
 }
 
 ROLE_PERMISSIONS: dict[UserRole, frozenset[str]] = {

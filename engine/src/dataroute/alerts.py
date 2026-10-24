@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, aliased
 
 from dataroute.connectors.endpoints import check_endpoint
 from dataroute.db.models.alert import AlertChannel, AlertDelivery
+from dataroute.db.models.api_key import ApiKey
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.enums import PipelineStatus, RunStatus, ScheduleType
@@ -34,6 +35,11 @@ RECOVERED = "recovered"
 SLA_MISSED = "sla_missed"
 SLA_MET = "sla_met"
 TEST = "test"
+API_KEY_EXPIRING = "api_key_expiring"
+
+# The SPA's lib/apiKeys.ts:EXPIRY_WARNING_DAYS, which marks the key on its page; change one,
+# change the other.
+KEY_EXPIRY_WARNING = timedelta(days=14)
 
 FORMATS = ("slack", "json")
 SEND_TIMEOUT_SECONDS = 10
@@ -213,6 +219,45 @@ def check_sla(session: Session, now: datetime | None = None) -> None:
             session.rollback()
 
 
+def check_key_expiry(session: Session, now: datetime | None = None) -> None:
+    # One alert per key, KEY_EXPIRY_WARNING before it expires. A key made to last no longer
+    # than that is meant to be short, and warning about it as it is made would be noise.
+    now = now or datetime.now(timezone.utc)
+    keys = session.execute(
+        sa.select(ApiKey.id, ApiKey.tenant_id, ApiKey.name, ApiKey.created_at, ApiKey.expires_at).where(
+            ApiKey.expiry_alerted_at.is_(None),
+            ApiKey.expires_at > now,
+            ApiKey.expires_at <= now + KEY_EXPIRY_WARNING,
+        )
+    ).all()
+    for key in keys:
+        # Compared here: SQLite can't subtract an interval from a column.
+        if _utc(key.expires_at) - _utc(key.created_at) <= KEY_EXPIRY_WARNING:
+            continue
+        try:
+            changed = session.execute(
+                sa.update(ApiKey).where(ApiKey.id == key.id, ApiKey.expiry_alerted_at.is_(None))
+                .values(expiry_alerted_at=now).execution_options(synchronize_session=False)
+            )
+            if changed.rowcount == 1:
+                expires = _utc(key.expires_at)
+                days = -(-(expires - now) // timedelta(days=1))
+                left = "1 day" if days == 1 else f"{days} days"
+                enqueue(
+                    session, key.tenant_id, API_KEY_EXPIRING,
+                    f"DataRoute: API key {key.name} expires in {left} ({expires:%Y-%m-%d}). "
+                    "Create a new key and revoke this one.",
+                    detail={
+                        "api_key": {"id": str(key.id), "name": key.name},
+                        "expires_at": expires.isoformat(),
+                    },
+                )
+            session.commit()
+        except Exception:
+            log.exception("Could not alert on the expiry of API key %s", key.id)
+            session.rollback()
+
+
 def _check_one_sla(session: Session, p, now: datetime) -> None:
     # The data is as fresh as the last successful run's read, which starts when it does.
     last = session.execute(
@@ -325,6 +370,8 @@ def render(fmt: str, payload: dict, public_url: str | None) -> dict:
     pipeline = payload.get("pipeline")
     if public_url and pipeline:
         link = f"{public_url.rstrip('/')}/pipelines/{pipeline['id']}"
+    elif public_url and payload.get("api_key"):
+        link = f"{public_url.rstrip('/')}/admin/api-keys"
     text = f"{payload['text']} {link}" if link else payload["text"]
     if fmt == "slack":
         return {"text": text}

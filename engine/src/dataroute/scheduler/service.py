@@ -12,7 +12,7 @@ from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
-from dataroute.alerts import check_sla
+from dataroute.alerts import check_key_expiry, check_sla
 from dataroute.ops import Progress
 from dataroute.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_runs
 from dataroute.scheduler.evaluator import upcoming_run
@@ -90,6 +90,7 @@ class SchedulerService:
         }
         self._next_purge = {table: 0.0 for table in self._retention}
         self._next_sla_check = 0.0
+        self._next_key_check = 0.0
 
     def run(
         self,
@@ -115,6 +116,7 @@ class SchedulerService:
                 log.exception("Could not read the queue for metrics")
                 self._session.rollback()
             self.check_slas()
+            self.check_key_expiry()
             self.purge_history()
             self._session.expire_all()
             if not (shutdown is not None and shutdown.is_set()):
@@ -168,6 +170,18 @@ class SchedulerService:
             check_sla(self._session)
         except Exception:
             log.exception("Could not check SLAs")
+            self._session.rollback()
+
+    def check_key_expiry(self, now: float | None = None) -> None:
+        # Hourly: the warning is two weeks ahead, so an hour late is nothing.
+        now = time.monotonic() if now is None else now
+        if now < self._next_key_check:
+            return
+        self._next_key_check = now + 3600
+        try:
+            check_key_expiry(self._session)
+        except Exception:
+            log.exception("Could not check API key expiry")
             self._session.rollback()
 
     def purge_history(self, now: float | None = None) -> None:
