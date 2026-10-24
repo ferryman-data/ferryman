@@ -1,10 +1,19 @@
 import uvicorn
 
 from dataroute.api.app import create_app
+from dataroute.config import Settings
+from dataroute.logs import configure_logging
+from dataroute.ops import OpsServer
 
 
 def main() -> None:
-    uvicorn.run(create_app(), host="0.0.0.0", port=8000)
+    settings = Settings()
+    configure_logging(settings.log_format)
+    # Metrics only: the API answers its probes on its own port.
+    OpsServer(settings.ops_port).start()
+    # No log_config: uvicorn's own (text, its own handlers) would bypass the format above, and
+    # its loggers then propagate to the root handler like everything else.
+    uvicorn.run(create_app(), host="0.0.0.0", port=8000, log_config=None)
 
 
 if __name__ == "__main__":

@@ -52,6 +52,19 @@ class _OneShotFlag:
         pass
 
 
+def test_each_tick_marks_progress_even_when_it_fails(session):
+    # Liveness hears from this loop. A failed tick (the database is down) still counts:
+    # restarting the scheduler would not bring the database back.
+    from dataroute.ops import Progress
+
+    progress = MagicMock(spec=Progress)
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    with patch.object(svc, "tick", side_effect=RuntimeError("database is down")), \
+            patch("dataroute.scheduler.service.log"):
+        svc.run(interval_seconds=0, shutdown=_OneShotFlag(), progress=progress)
+    progress.beat.assert_called_once()
+
+
 def test_scheduler_run_loop_ticks_once(session, tenant):
     pipeline = _make_pipeline(session, tenant, name="run-loop")
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
@@ -680,3 +693,81 @@ def test_an_active_latest_run_stops_a_due_pipeline_from_queueing_another(session
     SchedulerService(session=session)._enqueue_scheduled_runs()
 
     insert.assert_not_called()
+
+
+def _metric(name, **labels):
+    from prometheus_client import REGISTRY
+
+    return REGISTRY.get_sample_value(name, labels) or 0
+
+
+def _queued(session, tenant, pipeline, *, age_seconds, scheduled_in_seconds=None, status=RunStatus.QUEUED):
+    now = datetime.now(timezone.utc)
+    run = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=status,
+        queued_at=now - timedelta(seconds=age_seconds),
+        scheduled_for=None if scheduled_in_seconds is None else now + timedelta(seconds=scheduled_in_seconds),
+    )
+    session.add(run)
+    session.commit()
+    return run
+
+
+def test_a_queued_scheduled_run_is_counted(session, tenant):
+    _make_pipeline(session, tenant, name="counted")
+    before = _metric("dataroute_runs_enqueued_total", kind="scheduled")
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
+    assert _metric("dataroute_runs_enqueued_total", kind="scheduled") == before + 1
+
+
+def test_a_slot_another_scheduler_already_took_is_not_counted(session, tenant):
+    _make_pipeline(session, tenant, name="taken")
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    svc.tick()
+    before = _metric("dataroute_runs_enqueued_total", kind="scheduled")
+    svc.tick()
+    assert _metric("dataroute_runs_enqueued_total", kind="scheduled") == before
+
+
+def test_a_failed_tick_is_counted_and_a_good_one_timestamped(session):
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    errors = _metric("dataroute_scheduler_tick_errors_total")
+    with patch.object(svc, "tick", side_effect=RuntimeError("database is down")), \
+            patch("dataroute.scheduler.service.log"):
+        svc.run(interval_seconds=0, shutdown=_OneShotFlag())
+    assert _metric("dataroute_scheduler_tick_errors_total") == errors + 1
+
+    started = datetime.now(timezone.utc).timestamp()
+    svc.run(interval_seconds=0, shutdown=_OneShotFlag())
+    assert _metric("dataroute_scheduler_last_tick_timestamp_seconds") >= started
+
+
+def test_the_queue_gauges_count_active_runs_and_age_the_oldest_claimable_one(session, tenant):
+    a = _make_pipeline(session, tenant, name="queue-a")
+    b = _make_pipeline(session, tenant, name="queue-b")
+    c = _make_pipeline(session, tenant, name="queue-c")
+    _queued(session, tenant, a, age_seconds=120)
+    # A retry waiting out its backoff is queued but no worker may claim it yet: it would
+    # read as workers falling behind.
+    _queued(session, tenant, b, age_seconds=900, scheduled_in_seconds=300)
+    _queued(session, tenant, c, age_seconds=5, status=RunStatus.RUNNING)
+
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).observe_queue()
+
+    assert _metric("dataroute_runs_active", status="QUEUED") == 2
+    assert _metric("dataroute_runs_active", status="RUNNING") == 1
+    assert _metric("dataroute_runs_active", status="MERGING") == 0
+    assert 120 <= _metric("dataroute_oldest_queued_run_age_seconds") < 130
+
+
+def test_an_empty_queue_has_no_oldest_run(session):
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).observe_queue()
+    assert _metric("dataroute_oldest_queued_run_age_seconds") == 0
+    assert _metric("dataroute_runs_active", status="QUEUED") == 0
+
+
+def test_a_reclaimed_stale_claim_is_counted(session, tenant):
+    _stale_claimed_run(session, tenant, name="stale-counted")
+    before = _metric("dataroute_stale_claims_reclaimed_total")
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
+    assert _metric("dataroute_stale_claims_reclaimed_total") == before + 1

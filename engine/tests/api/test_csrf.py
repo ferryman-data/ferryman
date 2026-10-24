@@ -39,4 +39,4 @@ def test_login_without_the_header_is_refused(bare_client, user):
 
 
 def test_reads_need_no_header(bare_client):
-    assert bare_client.get("/health").status_code == 200
+    assert bare_client.get("/livez").status_code == 200

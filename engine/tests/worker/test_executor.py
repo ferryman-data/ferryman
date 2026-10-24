@@ -695,6 +695,35 @@ def test_live_run_survives_the_stale_claim_sweep_during_a_long_merge(file_sessio
     assert session.get(RunClaim, run.id) is None
 
 
+
+def test_the_heartbeat_keeps_the_worker_live_through_a_long_merge(file_session):
+    # The worker's loop is blocked in execute() for the whole run, so without these beats a
+    # merge longer than the liveness limit would get a healthy worker restarted mid-merge.
+    import time
+
+    from dataroute.ops import Progress
+
+    session, tenant = file_session
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    progress = MagicMock(spec=Progress)
+
+    def long_merge(**kw):
+        time.sleep(0.5)
+        return WriteResult(1, 0, 0)
+
+    fake_dst = _make_fake_dst()
+    fake_dst.merge_to_final.side_effect = long_merge
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = fake_dst
+
+    RunExecutor(
+        session=session, registry=registry, worker_id="batch-worker-0",
+        heartbeat_interval_seconds=0.1, progress=progress,
+    ).execute(run.id)
+
+    assert progress.beat.call_count >= 3
+
 def test_incremental_first_run_no_cursor_then_writes_checkpoint(session, tenant):
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
     t1 = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -1570,3 +1599,110 @@ def test_unwritable_terminal_status_keeps_the_claim_for_the_sweeper(session, ten
     SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
     session.expire_all()
     assert session.get(PipelineRun, run.id).status == RunStatus.QUEUED
+
+
+def _metric(name, **labels):
+    from prometheus_client import REGISTRY
+
+    return REGISTRY.get_sample_value(name, labels) or 0
+
+
+def _run_for_metrics(session, tenant, source, write_result=None):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    registry = MagicMock()
+    registry.get_source.return_value = source
+    registry.get_destination.return_value = _make_fake_dst(write_result)
+    RunExecutor(session=session, registry=registry, worker_id="w", batch_size=100).execute(run.id)
+    session.refresh(run)
+    return run
+
+
+def test_a_succeeded_run_is_counted_with_the_rows_it_moved(session, tenant):
+    before = {
+        "succeeded": _metric("dataroute_runs_finished_total", outcome="succeeded"),
+        "timed": _metric("dataroute_run_duration_seconds_count", outcome="succeeded"),
+        **{k: _metric("dataroute_rows_total", kind=k) for k in ("extracted", "inserted", "updated", "deleted")},
+    }
+    run = _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(
+        records_written=5, records_skipped=0, bytes_written=0,
+        records_inserted=3, records_updated=2, records_deleted=4,
+    ))
+    assert run.status == RunStatus.SUCCEEDED
+    assert _metric("dataroute_runs_finished_total", outcome="succeeded") == before["succeeded"] + 1
+    assert _metric("dataroute_run_duration_seconds_count", outcome="succeeded") == before["timed"] + 1
+    for kind, moved in (("extracted", 1), ("inserted", 3), ("updated", 2), ("deleted", 4)):
+        assert _metric("dataroute_rows_total", kind=kind) == before[kind] + moved
+
+
+def test_counts_a_destination_cannot_tell_are_not_counted_as_zero_rows(session, tenant):
+    before = _metric("dataroute_rows_total", kind="inserted")
+    _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(1, 0, 0))
+    assert _metric("dataroute_rows_total", kind="inserted") == before
+
+
+def test_a_failed_run_is_counted_as_failed_and_moves_no_rows(session, tenant):
+    source = _make_fake_source()
+    source.extract.side_effect = RuntimeError("connection reset")
+    failed = _metric("dataroute_runs_finished_total", outcome="failed")
+    extracted = _metric("dataroute_rows_total", kind="extracted")
+
+    run = _run_for_metrics(session, tenant, source)
+
+    assert run.status == RunStatus.FAILED
+    assert _metric("dataroute_runs_finished_total", outcome="failed") == failed + 1
+    assert _metric("dataroute_rows_total", kind="extracted") == extracted
+
+
+def test_a_misconfigured_run_is_counted_as_a_config_error(session, tenant):
+    source = _make_fake_source()
+    source.discover.return_value = SourceSchema(stream="users", columns={})
+    before = _metric("dataroute_runs_finished_total", outcome="config_error")
+
+    run = _run_for_metrics(session, tenant, source)
+
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert _metric("dataroute_runs_finished_total", outcome="config_error") == before + 1
+
+
+
+def test_a_run_logs_with_its_run_and_pipeline_ids_and_drops_them_after(session, tenant):
+    from dataroute.logs import _context
+
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    seen = []
+    source = _make_fake_source()
+    source.extract.side_effect = lambda *a: (seen.append(_context.get()), iter([]))[1]
+    registry = MagicMock()
+    registry.get_source.return_value = source
+    registry.get_destination.return_value = _make_fake_dst()
+
+    RunExecutor(session=session, registry=registry, worker_id="w", batch_size=100).execute(run.id)
+
+    assert seen == [{"run_id": str(run.id), "pipeline_id": str(pipeline.id)}]
+    assert _context.get() == {}
+
+
+def test_a_run_logs_its_start_and_how_it_finished(session, tenant, mocker):
+    log = mocker.patch("dataroute.worker.executor.log")
+    _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(1, 0, 0))
+    log.info.assert_any_call("Run started (attempt %d)", 1)
+    finished = [c for c in log.info.call_args_list if c.args[0].startswith("Run finished")]
+    assert [c.args[1] for c in finished] == ["succeeded"]
+
+
+def test_a_failed_run_logs_its_traceback(session, tenant, mocker):
+    log = mocker.patch("dataroute.worker.executor.log")
+    source = _make_fake_source()
+    source.extract.side_effect = RuntimeError("connection reset")
+    _run_for_metrics(session, tenant, source)
+    log.exception.assert_called_once_with("Run failed")
+
+
+def test_a_config_error_logs_its_message_without_a_traceback(session, tenant, mocker):
+    log = mocker.patch("dataroute.worker.executor.log")
+    source = _make_fake_source()
+    source.discover.return_value = SourceSchema(stream="users", columns={})
+    _run_for_metrics(session, tenant, source)
+    (call,) = [c for c in log.warning.call_args_list if c.args[0].startswith("Run stopped")]
+    assert "not found" in str(call.args[1])
+    log.exception.assert_not_called()

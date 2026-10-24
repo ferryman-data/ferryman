@@ -27,6 +27,8 @@ COPY scripts/ ./scripts/
 
 ENV PYTHONPATH=/app/src
 ENV PYTHONUNBUFFERED=1
+# One JSON object per log line, for the cluster's log collector.
+ENV DATAROUTE_LOG_FORMAT=json
 # The synced venv runs directly: `uv run` re-resolved the environment at every start (and
 # writes to /app, which the non-root user can't), and this way Python is PID 1 and gets
 # SIGTERM itself.
@@ -38,6 +40,6 @@ USER dataroute
 # DATAROUTE_SECRET_KEY. uvicorn listens on 0.0.0.0:8000 (see dataroute.api.__main__).
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/livez', timeout=3)"]
 
 CMD ["dataroute-api"]

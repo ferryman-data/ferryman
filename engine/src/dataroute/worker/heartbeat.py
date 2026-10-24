@@ -1,9 +1,12 @@
+import contextvars
 import logging
 import threading
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 import sqlalchemy as sa
+from prometheus_client import Counter
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
@@ -12,6 +15,12 @@ from dataroute.db.models.run_claim import RunClaim
 
 _STOP_TIMEOUT_SECONDS = 10
 log = logging.getLogger(__name__)
+
+HEARTBEAT_FAILURES = Counter(
+    "dataroute_heartbeat_failures",
+    "Claim heartbeats that could not reach the control-plane database. Enough in a row and "
+    "the stale-claim sweep re-queues a live run.",
+)
 
 
 def owns_run(run_id: uuid.UUID, claim_token: uuid.UUID | None):
@@ -28,15 +37,19 @@ class ClaimHeartbeat:
         run_id: uuid.UUID,
         claim_token: uuid.UUID | None,
         interval_seconds: float,
+        on_beat: Callable[[], None] | None = None,
     ) -> None:
         self._engine = engine
+        self._on_beat = on_beat
         self._run_id = run_id
         self._claim_token = claim_token
         self._interval = interval_seconds
         self._stop = threading.Event()
         self._lost = threading.Event()
+        # In a copy of the creator's context, so its log lines carry the run's ids.
         self._thread = threading.Thread(
-            target=self._loop, name=f"heartbeat-{run_id}", daemon=True
+            target=contextvars.copy_context().run, args=(self._loop,),
+            name=f"heartbeat-{run_id}", daemon=True,
         )
 
     @property
@@ -75,7 +88,11 @@ class ClaimHeartbeat:
             try:
                 self.beat()
             except Exception:
+                HEARTBEAT_FAILURES.inc()
                 log.exception("Heartbeat for run %s failed; retrying", self._run_id)
+            # Whether or not the beat reached the database: it says the thread is turning.
+            if self._on_beat is not None:
+                self._on_beat()
             if self.lost:
                 log.warning("Run %s was claimed by another worker", self._run_id)
                 return

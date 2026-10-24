@@ -11,6 +11,8 @@ COPY src/ ./src/
 
 ENV PYTHONPATH=/app/src
 ENV PYTHONUNBUFFERED=1
+# One JSON object per log line, for the cluster's log collector.
+ENV DATAROUTE_LOG_FORMAT=json
 # The synced venv runs directly: `uv run` re-resolved the environment at every start (and
 # writes to /app, which the non-root user can't), and this way Python is PID 1 and gets
 # SIGTERM itself.
@@ -18,5 +20,10 @@ ENV PATH=/app/.venv/bin:$PATH
 
 RUN useradd --system --uid 10001 --no-create-home dataroute
 USER dataroute
+# /livez on the ops port (DATAROUTE_OPS_PORT). It fails once the process has made no progress
+# for DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS; it never depends on the database.
+EXPOSE 9110
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/livez' % os.environ.get('DATAROUTE_OPS_PORT', '9110'), timeout=3)"]
 
 CMD ["dataroute-scheduler"]

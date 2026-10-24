@@ -144,3 +144,44 @@ def test_stop_returns_even_if_a_beat_never_finishes(file_engine, monkeypatch, mo
     release.set()
     assert elapsed < 2
     log.warning.assert_called()
+
+
+def test_the_thread_reports_each_beat_even_one_that_failed(file_engine, monkeypatch, mocker):
+    # The liveness probe hears from this thread while the worker's loop is blocked in a run.
+    # A failed beat still counts: a database outage must not restart a worker that is fine.
+    token = uuid.uuid4()
+    run_id = _claimed_run(file_engine, token)
+    reported = []
+    hb = ClaimHeartbeat(
+        file_engine, run_id, token, interval_seconds=0.05, on_beat=lambda: reported.append(1)
+    )
+
+    def failing():
+        raise sa.exc.OperationalError("UPDATE", {}, Exception("connection reset"))
+
+    monkeypatch.setattr(hb, "beat", failing)
+    mocker.patch("dataroute.worker.heartbeat.log")
+    from prometheus_client import REGISTRY
+
+    failures = REGISTRY.get_sample_value("dataroute_heartbeat_failures_total") or 0
+    hb.start()
+    time.sleep(0.3)
+    hb.stop()
+    assert len(reported) >= 2
+    assert REGISTRY.get_sample_value("dataroute_heartbeat_failures_total") - failures == len(reported)
+
+
+def test_the_thread_logs_with_the_ids_bound_where_it_was_created(file_engine):
+    from dataroute.logs import _context, log_context
+
+    token = uuid.uuid4()
+    run_id = _claimed_run(file_engine, token)
+    seen = []
+    with log_context(run_id=run_id, worker_id="w-1"):
+        hb = ClaimHeartbeat(
+            file_engine, run_id, token, interval_seconds=0.02, on_beat=lambda: seen.append(_context.get())
+        )
+    hb.start()
+    time.sleep(0.1)
+    hb.stop()
+    assert seen and seen[0] == {"run_id": str(run_id), "worker_id": "w-1"}

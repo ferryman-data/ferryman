@@ -7,6 +7,7 @@ from datetime import date, datetime, time, timezone
 from decimal import Decimal
 
 import sqlalchemy as sa
+from prometheus_client import Counter, Histogram
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -26,6 +27,8 @@ from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, ReadStrategy, RunStatus, WriteMode
+from dataroute.logs import bind_log_context, log_context
+from dataroute.ops import Progress
 from dataroute.records import Record
 from dataroute.secrets import EnvSecretResolver, SecretResolver, resolve_config
 from dataroute.worker.heartbeat import ClaimHeartbeat, owns_run
@@ -42,6 +45,25 @@ log = logging.getLogger(__name__)
 # sweep re-queues the run once the heartbeat has stopped refreshing it.
 _FINISH_ATTEMPTS = 3
 _FINISH_RETRY_DELAY = 2.0
+
+RUNS_FINISHED = Counter(
+    "dataroute_runs_finished",
+    "Runs this worker stopped executing, by how they ended: succeeded, failed, config_error, "
+    "cancelled, handed_back (a graceful stop) or claim_lost (cancelled or re-queued under it).",
+    ["outcome"],
+)
+RUN_SECONDS = Histogram(
+    "dataroute_run_duration_seconds",
+    "Time this worker spent executing a run, by how it ended.",
+    ["outcome"],
+    buckets=(1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600),
+)
+ROWS = Counter(
+    "dataroute_rows",
+    "Rows moved by runs that succeeded: extracted from the source, and inserted, updated and "
+    "deleted at the destination where it can tell.",
+    ["kind"],
+)
 
 
 class _ClaimLost(Exception):
@@ -79,6 +101,7 @@ class RunExecutor:
         secret_resolver: SecretResolver | None = None,
         heartbeat_interval_seconds: float | None = None,
         shutdown: ShutdownFlag | None = None,
+        progress: Progress | None = None,
     ) -> None:
         self._session = session
         self._registry = registry
@@ -87,13 +110,19 @@ class RunExecutor:
         self._secret_resolver = secret_resolver or EnvSecretResolver()
         self._heartbeat_interval = heartbeat_interval_seconds
         self._shutdown = shutdown
+        self._progress = progress
 
     def execute(self, run_id: uuid.UUID) -> None:
+        with log_context(run_id=run_id):
+            self._execute(run_id)
+
+    def _execute(self, run_id: uuid.UUID) -> None:
         run = self._session.get(PipelineRun, run_id)
         if run is None:
             self._session.execute(sa.delete(RunClaim).where(RunClaim.run_id == run_id))
             self._session.commit()
             return
+        bind_log_context(pipeline_id=run.pipeline_id)
 
         # Every write below is conditioned on this token. If the stale-claim sweep re-queued
         # the run and another worker claimed it, the writes stop matching and this execution
@@ -103,6 +132,7 @@ class RunExecutor:
             # Cancel and the stale-claim sweep clear the token, and `claim_token = NULL`
             # would match it, so every fenced write below would resurrect the run.
             return
+        log.info("Run started (attempt %d)", run.attempt)
         pipeline = self._session.get(Pipeline, run.pipeline_id)
         if pipeline is not None:
             # A copy outside the session, so the commits below can't expire it: the run
@@ -113,10 +143,18 @@ class RunExecutor:
         source = None
         destination = None
         finished = False
+        outcome = None
+        started = time_module.monotonic()
         heartbeat = None
         if self._heartbeat_interval:
+            # The worker's loop is blocked in this call for the whole run, so the heartbeat
+            # thread is what tells the liveness probe the worker is still going.
             heartbeat = ClaimHeartbeat(
-                self._session.get_bind(), run_id, token, self._heartbeat_interval
+                self._session.get_bind(),
+                run_id,
+                token,
+                self._heartbeat_interval,
+                on_beat=self._progress.beat if self._progress else None,
             )
             heartbeat.start()
 
@@ -278,6 +316,12 @@ class RunExecutor:
                 succeeded["checkpoint_data"] = watermark
             self._set_run(run_id, token, **succeeded)
             finished = True
+            outcome = "succeeded"
+            ROWS.labels("extracted").inc(records_extracted)
+            for kind in ("inserted", "updated", "deleted"):
+                count = getattr(result, f"records_{kind}")
+                if count is not None:
+                    ROWS.labels(kind).inc(count)
             # Nothing reads staging once the apply has committed (a retry re-extracts into a
             # new one). Left until another pipeline's run in the schema dropped it, a pipeline
             # alone in its schema kept a second copy of its last load there for good.
@@ -287,23 +331,35 @@ class RunExecutor:
             )
 
         except _ClaimLost:
+            outcome = "claim_lost"
             self._session.rollback()
 
         except _ShuttingDown:
+            outcome = "handed_back"
             self._hand_back(run_id, token)
 
         except _PipelineDisabled:
+            outcome = "cancelled"
             finished = self._finish(
                 run_id, token, RunStatus.CANCELLED, "The pipeline was disabled before this run started."
             )
 
-        except PipelineConfigError:
+        except PipelineConfigError as exc:
+            outcome = "config_error"
+            log.warning("Run stopped on a configuration error: %s", exc)
             finished = self._finish(run_id, token, RunStatus.CONFIG_ERROR, traceback.format_exc())
 
         except Exception:
+            outcome = "failed"
+            log.exception("Run failed")
             finished = self._finish(run_id, token, RunStatus.FAILED, traceback.format_exc())
 
         finally:
+            if outcome is not None:
+                elapsed = time_module.monotonic() - started
+                RUNS_FINISHED.labels(outcome).inc()
+                RUN_SECONDS.labels(outcome).observe(elapsed)
+                log.info("Run finished: %s after %.1fs", outcome, elapsed)
             if heartbeat is not None:
                 heartbeat.stop()
             if source is not None:

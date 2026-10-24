@@ -1,7 +1,10 @@
+import time
+
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from prometheus_client import Counter, Histogram
 from sqlalchemy import Engine
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -16,6 +19,7 @@ from dataroute.api.routes.roles import router as roles_router
 from dataroute.api.throttle import LoginThrottle
 from dataroute.config import Settings
 from dataroute.db.session import build_engine, build_session_factory
+from dataroute.ops import database_reachable
 
 # Shipped as the default before the API required a configured secret; it is public.
 _PUBLISHED_SECRETS = frozenset({"dev-insecure-change-me"})
@@ -26,6 +30,19 @@ _PUBLISHED_SECRETS = frozenset({"dev-insecure-change-me"})
 # another (same-site) origin.
 CSRF_HEADER = "X-Requested-With"
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+# Labelled by the route's template (/pipelines/{pipeline_id}), never the path, so the series
+# stay bounded however many pipelines and connections exist.
+HTTP_REQUESTS = Counter(
+    "dataroute_http_requests",
+    "API requests, by method, route template and response status.",
+    ["method", "route", "status"],
+)
+HTTP_SECONDS = Histogram(
+    "dataroute_http_request_duration_seconds",
+    "API request time, by method and route template.",
+    ["method", "route"],
+)
 
 
 def create_app(
@@ -69,6 +86,22 @@ def create_app(
         max_age=settings.api_session_max_age_seconds,
         https_only=settings.api_session_https_only,
     )
+
+    # Added last, so it is outermost and also counts what the CSRF check refuses.
+    @app.middleware("http")
+    async def count_requests(request: Request, call_next):
+        started = time.perf_counter()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        finally:
+            route = request.scope.get("route")
+            template = getattr(route, "path", "unmatched")
+            HTTP_REQUESTS.labels(request.method, template, str(status)).inc()
+            HTTP_SECONDS.labels(request.method, template).observe(time.perf_counter() - started)
+
     app.include_router(auth_router)
     app.include_router(catalog_router)
     app.include_router(connections_router)
@@ -78,8 +111,17 @@ def create_app(
     app.include_router(audit_router)
     app.include_router(roles_router)
 
-    @app.get("/health")
-    def health() -> dict:
+    ready = database_reachable(engine)
+
+    # On the API's own port, so they prove the server that handles requests is serving.
+    @app.get("/livez")
+    def livez() -> dict:
         return {"status": "ok"}
+
+    @app.get("/readyz")
+    def readyz() -> JSONResponse:
+        if ready():
+            return JSONResponse({"status": "ok"})
+        return JSONResponse({"status": "unavailable"}, status_code=503)
 
     return app

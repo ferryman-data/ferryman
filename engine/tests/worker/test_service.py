@@ -194,3 +194,55 @@ def test_an_idle_worker_leaves_its_sleep_promptly_after_a_stop_request(session):
     started = time.monotonic()
     worker.run()
     assert time.monotonic() - started < 2.5
+
+
+def test_each_loop_iteration_marks_progress_even_when_it_fails(session):
+    # Liveness hears from this loop while the worker is idle. A failed iteration (the
+    # database is down) still counts: restarting the worker would not bring it back.
+    from dataroute.ops import Progress
+
+    progress = MagicMock(spec=Progress)
+    worker = BatchWorker(
+        session=session,
+        executor=MagicMock(),
+        worker_id="batch-worker-0",
+        poll_interval_seconds=0,
+        shutdown_flag=_OneShotFlag(),
+        progress=progress,
+    )
+    with patch.object(worker, "run_once", side_effect=RuntimeError("database is down")), \
+            patch("dataroute.worker.service.log"):
+        worker.run()
+    progress.beat.assert_called_once()
+
+
+def test_the_busy_gauge_is_one_while_a_run_executes_and_zero_after(session, tenant):
+    from prometheus_client import REGISTRY
+
+    _seed_queued_run(session, tenant)
+    seen = []
+    executor = MagicMock()
+    executor.execute.side_effect = lambda run_id: seen.append(
+        REGISTRY.get_sample_value("dataroute_worker_busy")
+    )
+    worker = BatchWorker(
+        session=session, executor=executor, worker_id="batch-worker-0",
+        poll_interval_seconds=0, shutdown_flag=ShutdownFlag(),
+    )
+    worker.run_once()
+    assert seen == [1.0]
+    assert REGISTRY.get_sample_value("dataroute_worker_busy") == 0.0
+
+
+def test_a_failed_loop_iteration_is_counted(session):
+    from prometheus_client import REGISTRY
+
+    before = REGISTRY.get_sample_value("dataroute_worker_loop_errors_total") or 0
+    worker = BatchWorker(
+        session=session, executor=MagicMock(), worker_id="batch-worker-0",
+        poll_interval_seconds=0, shutdown_flag=_OneShotFlag(),
+    )
+    with patch.object(worker, "run_once", side_effect=RuntimeError("database is down")), \
+            patch("dataroute.worker.service.log"):
+        worker.run()
+    assert REGISTRY.get_sample_value("dataroute_worker_loop_errors_total") == before + 1
