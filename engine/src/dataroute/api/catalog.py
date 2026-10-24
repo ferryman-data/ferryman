@@ -1,3 +1,4 @@
+from dataroute.config import Settings
 from dataroute.enums import DeleteStrategy, ReadStrategy, RunStatus, ScheduleType, WriteMode
 
 # Human descriptions (tooltip copy) live in the API layer, not the engine core.
@@ -63,6 +64,7 @@ def build_options() -> dict:
         "schedule_types": _options(ScheduleType, "schedule_type"),
         "run_statuses": _options(RunStatus, "run_status"),
         "constraints": _CONSTRAINTS,
+        "run_timeout_default_seconds": Settings().run_timeout_seconds,
     }
 
 

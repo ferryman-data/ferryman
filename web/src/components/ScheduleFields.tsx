@@ -1,7 +1,15 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { CatalogOptions } from '../api/client'
 import Select from './Select'
-import { INTERVAL_PRESETS, MIN_INTERVAL_PRESETS, SLA_PRESETS, toSeconds } from '../lib/schedule'
+import {
+  INTERVAL_PRESETS,
+  MAX_RUN_TIMEOUT_SECONDS,
+  MIN_INTERVAL_PRESETS,
+  RUN_TIMEOUT_PRESETS,
+  SLA_PRESETS,
+  formatSeconds,
+  toSeconds,
+} from '../lib/schedule'
 
 interface Props {
   options: CatalogOptions
@@ -16,42 +24,70 @@ interface Props {
 }
 
 // One preset row + custom value/unit pair. Used for the fixed interval, the SLA
-// target and the SLA floor so all three behave identically.
+// target, the SLA floor and the run time limit so all four behave identically.
+// With defaultLabel, a first chip stands for "not set" (seconds null).
 function DurationField({
   label,
   hint,
   presets,
   seconds,
   onChange,
+  defaultLabel,
+  onDefault,
+  maxSeconds,
 }: {
   label: string
   hint?: string
   presets: { label: string; seconds: number }[]
-  seconds: number
+  seconds: number | null
   onChange: (s: number) => void
+  defaultLabel?: string
+  onDefault?: () => void
+  maxSeconds?: number
 }) {
   // A stored value that matches no preset starts as the custom value, or the current
   // schedule would show as nothing selected.
-  const custom = presets.some((pr) => pr.seconds === seconds) ? null : seconds
+  const custom = seconds === null || presets.some((pr) => pr.seconds === seconds) ? null : seconds
   const [customValue, setCustomValue] = useState(() =>
     custom === null ? '' : String(custom % 3600 === 0 ? custom / 3600 : custom / 60),
   )
   const [unit, setUnit] = useState<'minutes' | 'hours'>(() =>
     custom !== null && custom % 3600 === 0 ? 'hours' : 'minutes',
   )
+  const [tooLong, setTooLong] = useState(false)
+  const labelId = useId()
 
   const applyCustom = (value: string, u: 'minutes' | 'hours') => {
     setCustomValue(value)
     setUnit(u)
     const n = Number(value)
-    if (value !== '' && Number.isFinite(n) && n > 0) onChange(toSeconds(n, u))
+    const over = maxSeconds !== undefined && value !== '' && toSeconds(n, u) > maxSeconds
+    setTooLong(over)
+    if (value !== '' && Number.isFinite(n) && n > 0 && !over) onChange(toSeconds(n, u))
   }
 
   return (
-    <div className="interval">
-      <div className="label">{label}</div>
+    // A group named by its label: the forms show up to three of these at once, each with
+    // its own "1h" or "Custom".
+    <div className="interval" role="group" aria-labelledby={labelId}>
+      <div className="label" id={labelId}>
+        {label}
+      </div>
       {hint && <p className="muted small">{hint}</p>}
       <div className="chip-presets">
+        {defaultLabel && onDefault && (
+          <button
+            type="button"
+            className={customValue === '' && seconds === null ? 'preset on' : 'preset'}
+            onClick={() => {
+              setCustomValue('')
+              setTooLong(false)
+              onDefault()
+            }}
+          >
+            {defaultLabel}
+          </button>
+        )}
         {presets.map((pr) => (
           <button
             key={pr.seconds}
@@ -59,6 +95,7 @@ function DurationField({
             className={customValue === '' && seconds === pr.seconds ? 'preset on' : 'preset'}
             onClick={() => {
               setCustomValue('')
+              setTooLong(false)
               onChange(pr.seconds)
             }}
           >
@@ -90,6 +127,11 @@ function DurationField({
           />
         </label>
       </div>
+      {tooLong && maxSeconds !== undefined && (
+        <p className="error small" role="alert">
+          At most {formatSeconds(maxSeconds)}; this value isn't applied.
+        </p>
+      )}
     </div>
   )
 }
@@ -142,5 +184,29 @@ export default function ScheduleFields(p: Props) {
         </>
       )}
     </>
+  )
+}
+
+// Beside the schedule in the wizard and the edit form; null is the deployment's default.
+export function RunTimeoutField({
+  options,
+  seconds,
+  onChange,
+}: {
+  options: CatalogOptions
+  seconds: number | null
+  onChange: (s: number | null) => void
+}) {
+  return (
+    <DurationField
+      label="Stop a run after"
+      hint="A run still going after this long is stopped and fails, and is retried like any failed run."
+      presets={RUN_TIMEOUT_PRESETS}
+      seconds={seconds}
+      onChange={onChange}
+      defaultLabel={`Default (${formatSeconds(options.run_timeout_default_seconds)})`}
+      onDefault={() => onChange(null)}
+      maxSeconds={MAX_RUN_TIMEOUT_SECONDS}
+    />
   )
 }

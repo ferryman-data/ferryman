@@ -1,8 +1,8 @@
 import type { CatalogOptions, ValidateResult } from '../api/client'
 import RouteLabel from '../components/RouteLabel'
-import ScheduleFields from '../components/ScheduleFields'
+import ScheduleFields, { RunTimeoutField } from '../components/ScheduleFields'
 import type { RouteEnd } from '../lib/target'
-import { buildScheduleConfig, scheduleText } from '../lib/schedule'
+import { buildScheduleConfig, runTimeoutText, scheduleText } from '../lib/schedule'
 
 interface Props {
   options: CatalogOptions
@@ -10,6 +10,7 @@ interface Props {
   intervalSeconds: number
   slaSeconds: number
   minIntervalSeconds: number
+  runTimeoutSeconds: number | null
   name: string
   // Where the data comes from and where it goes: connection, then namespace and table.
   from: RouteEnd
@@ -24,6 +25,7 @@ interface Props {
   onInterval: (s: number) => void
   onSla: (s: number) => void
   onMinInterval: (s: number) => void
+  onRunTimeout: (s: number | null) => void
   onName: (v: string) => void
 }
 
@@ -41,6 +43,7 @@ export default function ScheduleStep(p: Props) {
         onSla={p.onSla}
         onMinInterval={p.onMinInterval}
       />
+      <RunTimeoutField options={p.options} seconds={p.runTimeoutSeconds} onChange={p.onRunTimeout} />
 
       <label>
         Pipeline name
@@ -78,6 +81,10 @@ export default function ScheduleStep(p: Props) {
                 }),
               )}
             </dd>
+          </div>
+          <div>
+            <dt className="muted">Time limit</dt>
+            <dd>{runTimeoutText(p.runTimeoutSeconds, p.options.run_timeout_default_seconds)}</dd>
           </div>
         </dl>
       </div>

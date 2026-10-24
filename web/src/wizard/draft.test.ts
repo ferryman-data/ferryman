@@ -17,6 +17,7 @@ const draft: WizardDraft = {
   intervalSeconds: 900,
   slaSeconds: 3600,
   minIntervalSeconds: 60,
+  runTimeoutSeconds: 7200,
   name: 'orders',
   nameTouched: true,
 }
@@ -36,6 +37,13 @@ describe('wizard draft', () => {
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ namespace: 'sales' }))
     expect(loadDraft()).toEqual({ namespace: 'sales' })
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ namespace: ['sales'] }))
+    expect(loadDraft()).toEqual({})
+  })
+
+  it('keeps an unset time limit as null, and drops one of the wrong type', () => {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ runTimeoutSeconds: null }))
+    expect(loadDraft()).toEqual({ runTimeoutSeconds: null })
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ runTimeoutSeconds: '3600' }))
     expect(loadDraft()).toEqual({})
   })
 

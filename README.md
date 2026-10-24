@@ -208,7 +208,7 @@ All engine settings are environment variables with the `DATAROUTE_` prefix.
 | `DATAROUTE_SCHEDULER_INTERVAL_SECONDS` | `10` | How often the scheduler ticks. |
 | `DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS` | `600` | A run whose worker stops heartbeating for this long is re-queued. |
 | `DATAROUTE_WORKER_HEARTBEAT_SECONDS` | `30` | Must be positive and below the stale threshold, or the process refuses to start. |
-| `DATAROUTE_RUN_TIMEOUT_SECONDS` | `86400` | How long one run may take (24 hours). A run past it is stopped and recorded FAILED, and retried like any failure. A pipeline can set its own limit, which wins. |
+| `DATAROUTE_RUN_TIMEOUT_SECONDS` | `86400` | How long one run may take (24 hours). A run past it is stopped and recorded FAILED, and retried like any failure. A pipeline can set its own limit (wizard Schedule step, or Edit), which wins. The API reads it too, to name the default in the UI, so set it on the API and the workers alike. |
 | `DATAROUTE_LOG_FORMAT` | `text` | `json` writes one JSON object per log line, for a log collector; the images set it. `text` is for a terminal. |
 | `DATAROUTE_OPS_PORT` | `9110` | Where every engine process serves `/metrics`, and the scheduler and the worker `/livez` and `/readyz`. Keep it internal; the API serves its probes on its own port instead. |
 

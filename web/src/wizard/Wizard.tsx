@@ -69,6 +69,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [intervalSeconds, setIntervalSeconds] = useState(draft.intervalSeconds ?? 900)
   const [slaSeconds, setSlaSeconds] = useState(draft.slaSeconds ?? 3600)
   const [minIntervalSeconds, setMinIntervalSeconds] = useState(draft.minIntervalSeconds ?? 60)
+  const [runTimeoutSeconds, setRunTimeoutSeconds] = useState<number | null>(draft.runTimeoutSeconds ?? null)
   // What the user typed. The suggestion below is derived from the route, so it follows it.
   const [nameEdit, setNameEdit] = useState(draft.name ?? '')
   const [nameTouched, setNameTouched] = useState(draft.nameTouched ?? false)
@@ -90,6 +91,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       intervalSeconds,
       slaSeconds,
       minIntervalSeconds,
+      runTimeoutSeconds,
       name: nameEdit,
       nameTouched,
     })
@@ -109,6 +111,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     intervalSeconds,
     slaSeconds,
     minIntervalSeconds,
+    runTimeoutSeconds,
     nameEdit,
     nameTouched,
   ])
@@ -584,6 +587,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           slaSeconds,
           minIntervalSeconds,
         }),
+        ...(runTimeoutSeconds !== null && { run_timeout_seconds: runTimeoutSeconds }),
       })
       clearDraft()
       onDone()
@@ -686,6 +690,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           intervalSeconds={intervalSeconds}
           slaSeconds={slaSeconds}
           minIntervalSeconds={minIntervalSeconds}
+          runTimeoutSeconds={runTimeoutSeconds}
           name={name}
           from={fromEnd}
           to={toEnd}
@@ -699,6 +704,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onInterval={setIntervalSeconds}
           onSla={setSlaSeconds}
           onMinInterval={setMinIntervalSeconds}
+          onRunTimeout={setRunTimeoutSeconds}
           onName={(v) => {
             setNameTouched(true)
             setNameEdit(v)

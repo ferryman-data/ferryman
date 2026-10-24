@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
 import { useEffect } from 'react'
@@ -56,6 +56,7 @@ const options: CatalogOptions = {
   ],
   schedule_types: [{ value: 'MANUAL', description: 'on demand' }],
   run_statuses: [{ value: 'SUCCEEDED', description: 'ok' }],
+  run_timeout_default_seconds: 86400,
   constraints: {
     read_strategy_forces_write_mode: { CDC: 'MERGE' },
     write_mode_requires_read_strategy: { REPLACE: ['FULL_LOAD'] },
@@ -408,6 +409,23 @@ describe('Wizard going Back to change the route', () => {
       primary_key_columns: ['cust_id'],
       read_config: null,
     })
+    // No limit picked: the pipeline follows the deployment's default.
+    expect(body).not.toHaveProperty('run_timeout_seconds')
+  })
+
+  it('sends the time limit picked on the schedule step', async () => {
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await chooseCdcThenSwitchToAzure()
+    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    await screen.findByText('Create pipeline')
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Stop a run after' })).getByRole('button', { name: '6h' }),
+    )
+    fireEvent.click(screen.getByText('Create pipeline'))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0]).toMatchObject({ run_timeout_seconds: 21600 })
   })
 })
 

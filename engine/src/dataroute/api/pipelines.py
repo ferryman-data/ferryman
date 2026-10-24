@@ -305,6 +305,7 @@ def _serialize(p, last_run=None, reads_from=None, writes_to=None) -> dict:
         "target_config": p.target_config,
         "schedule_type": p.schedule_type.value,
         "schedule_config": p.schedule_config,
+        "run_timeout_seconds": p.run_timeout_seconds,
         "status": p.status.value,
         "last_run": _run_summary(last_run),
         "next_run": _next_run(p, last_run),
@@ -454,6 +455,7 @@ def create_pipeline(session, tenant_id, payload) -> dict:
         delete_strategy=delete_strategy,
         schedule_type=schedule_type,
         schedule_config=payload.schedule_config,
+        run_timeout_seconds=payload.run_timeout_seconds,
         status=PipelineStatus.ACTIVE,
     )
     session.add(row)
@@ -556,6 +558,10 @@ def update_pipeline(session, tenant_id, pipeline_id, payload) -> dict:
         row.description = patch["description"]
     if "schedule_config" in patch:
         row.schedule_config = patch["schedule_config"]
+    # Like the schedule, not a behaviour change: a run already under way keeps the limit it
+    # started with, so it needs no "run in progress" check.
+    if "run_timeout_seconds" in patch:
+        row.run_timeout_seconds = patch["run_timeout_seconds"]
 
     try:
         session.commit()

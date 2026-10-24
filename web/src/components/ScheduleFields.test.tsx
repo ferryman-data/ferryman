@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import ScheduleFields from './ScheduleFields'
+import ScheduleFields, { RunTimeoutField } from './ScheduleFields'
 import type { CatalogOptions } from '../api/client'
 
 const options = {
@@ -117,5 +117,48 @@ describe('ScheduleFields', () => {
     expect(screen.getByText('15m').className).toContain('on')
     fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '15' } })
     expect(screen.getByText('15m').className).not.toContain('on')
+  })
+})
+
+describe('RunTimeoutField', () => {
+  const opts = { run_timeout_default_seconds: 86400 } as CatalogOptions
+  function limit(seconds: number | null) {
+    const onChange = vi.fn()
+    render(<RunTimeoutField options={opts} seconds={seconds} onChange={onChange} />)
+    return onChange
+  }
+
+  it("offers the deployment's default first, named by its length, and marks it when unset", () => {
+    limit(null)
+    const chips = screen.getAllByRole('button').map((b) => b.textContent)
+    expect(chips).toEqual(['Default (24h)', '1h', '6h', '12h', '2d'])
+    expect(screen.getByText('Default (24h)').className).toContain('on')
+  })
+
+  it('reports a preset as seconds and the default as null', () => {
+    const onChange = limit(21600)
+    expect(screen.getByText('6h').className).toContain('on')
+    expect(screen.getByText('Default (24h)').className).not.toContain('on')
+    fireEvent.click(screen.getByText('12h'))
+    expect(onChange).toHaveBeenLastCalledWith(43200)
+    fireEvent.click(screen.getByText('Default (24h)'))
+    expect(onChange).toHaveBeenLastCalledWith(null)
+  })
+
+  it('shows a stored limit that is no preset as the custom value', () => {
+    limit(5400)
+    expect(screen.getByLabelText('Custom')).toHaveValue(90)
+    expect(document.querySelector('.preset.on')).toBeNull()
+  })
+
+  it('refuses a custom limit past 30 days and says so instead of sending it', () => {
+    // The API refuses more than 30 days; the old value would have been saved without a word.
+    const onChange = limit(null)
+    fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '43201' } })
+    expect(onChange).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent("At most 30d; this value isn't applied.")
+    fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '43200' } })
+    expect(onChange).toHaveBeenLastCalledWith(30 * 86400)
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

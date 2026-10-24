@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import PipelineEditForm from './PipelineEditForm'
 import { api, type CatalogOptions, type Pipeline } from '../api/client'
@@ -22,6 +22,7 @@ const options: CatalogOptions = {
     { value: 'MANUAL', description: 'on demand' },
   ],
   run_statuses: [{ value: 'SUCCEEDED', description: 'ok' }],
+  run_timeout_default_seconds: 86400,
   constraints: {
     read_strategy_forces_write_mode: {},
     write_mode_requires_read_strategy: { REPLACE: ['FULL_LOAD'] },
@@ -231,7 +232,9 @@ describe('PipelineEditForm', () => {
     await waitFor(() => expect(screen.getByDisplayValue('Demo')).toBeTruthy())
 
     fireEvent.change(screen.getByDisplayValue('Demo'), { target: { value: '  Renamed ' } })
-    fireEvent.click(screen.getByRole('button', { name: '1h' }))
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Run every' })).getByRole('button', { name: '1h' }),
+    )
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
@@ -244,6 +247,38 @@ describe('PipelineEditForm', () => {
         primary_key_columns: ['id'],
       }),
     )
+  })
+
+  describe('time limit', () => {
+    const limit = () => within(screen.getByRole('group', { name: 'Stop a run after' }))
+
+    it('keeps the deployment default unless one is picked, and sends it as null', async () => {
+      stubCatalog()
+      const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+      renderForm(pipeline())
+      await waitFor(() => expect(screen.getByDisplayValue('Demo')).toBeTruthy())
+      expect(limit().getByRole('button', { name: 'Default (24h)' }).className).toContain('on')
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+      await waitFor(() => expect(update).toHaveBeenCalled())
+      expect(update.mock.calls[0][1]).toMatchObject({ run_timeout_seconds: null })
+    })
+
+    it('sends the limit picked, and null to go back to the default', async () => {
+      stubCatalog()
+      const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+      renderForm(pipeline({ run_timeout_seconds: 21600 }))
+      await waitFor(() => expect(screen.getByDisplayValue('Demo')).toBeTruthy())
+      expect(limit().getByRole('button', { name: '6h' }).className).toContain('on')
+      fireEvent.click(limit().getByRole('button', { name: '12h' }))
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+      expect(update.mock.calls[0][1]).toMatchObject({ run_timeout_seconds: 43200 })
+
+      fireEvent.click(limit().getByRole('button', { name: 'Default (24h)' }))
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
+      expect(update.mock.calls[1][1]).toMatchObject({ run_timeout_seconds: null })
+    })
   })
 
   describe('source primary key', () => {

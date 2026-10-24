@@ -10,7 +10,7 @@ import { deleteStrategyInvalidReason, writeModeInvalidReason } from '../wizard/m
 import BehaviorStep from '../wizard/BehaviorStep'
 import RouteLabel from './RouteLabel'
 import { writesToText } from '../lib/target'
-import ScheduleFields from './ScheduleFields'
+import ScheduleFields, { RunTimeoutField } from './ScheduleFields'
 import { buildScheduleConfig } from '../lib/schedule'
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
@@ -50,6 +50,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [intervalSeconds, setIntervalSeconds] = useState(cfg?.interval_seconds ?? 900)
   const [slaSeconds, setSlaSeconds] = useState(cfg?.sla_seconds ?? 3600)
   const [minIntervalSeconds, setMinIntervalSeconds] = useState(cfg?.min_interval_seconds ?? 60)
+  const [runTimeoutSeconds, setRunTimeoutSeconds] = useState(pipeline.run_timeout_seconds ?? null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -185,6 +186,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
           slaSeconds,
           minIntervalSeconds,
         }),
+        // null puts the pipeline back on the deployment's default.
+        run_timeout_seconds: runTimeoutSeconds,
       })
       toast.success(`${name}: pipeline updated`)
       onSaved()
@@ -275,6 +278,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             onSla={setSlaSeconds}
             onMinInterval={setMinIntervalSeconds}
           />
+          <RunTimeoutField options={options} seconds={runTimeoutSeconds} onChange={setRunTimeoutSeconds} />
         </>
       )}
 
