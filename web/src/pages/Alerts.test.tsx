@@ -81,6 +81,24 @@ describe('Alerts', () => {
     expect(screen.getAllByRole('link', { name: 'orders' })[0]).toHaveAttribute('href', '/pipelines/p1')
   })
 
+  it('words a key expiry alert, which has no pipeline', async () => {
+    signInAs('ADMIN')
+    stub(
+      [channel()],
+      [
+        delivery({
+          event: 'api_key_expiring',
+          pipeline_id: null,
+          pipeline_name: null,
+          text: 'DataRoute: API key ci-deploy expires in 14 days (2026-11-07). Create a new key and revoke this one.',
+        }),
+      ],
+    )
+    renderPage()
+    const row = (await screen.findByText('API key expiring')).closest('tr')!
+    expect(within(row).getByText('—')).toBeInTheDocument()
+  })
+
   it('names each cell after its column, for the stacked cards a phone shows', async () => {
     signInAs('ADMIN')
     stub()

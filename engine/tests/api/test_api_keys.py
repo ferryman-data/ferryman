@@ -307,6 +307,25 @@ def test_key_authentication_is_counted_by_outcome(client, bare_client, user, api
     assert {o: count(o) - before[o] for o in before} == {"ok": 1, "unknown": 1, "expired": 1}
 
 
+def test_a_key_over_its_rate_limit_is_told_when_to_retry(client, bare_client, user):
+    from dataroute.api.throttle import KeyRateLimit
+
+    def count(outcome):
+        return REGISTRY.get_sample_value("dataroute_api_key_auth_total", {"outcome": outcome}) or 0.0
+
+    created = _key(client, user)
+    other = _create(client, name="other").json()
+    bare_client.app.state.key_rate_limit = KeyRateLimit(per_minute=2)
+    before = count("throttled")
+    assert [bare_client.get("/pipelines", headers=_bearer(created["token"])).status_code for _ in range(2)] == [200, 200]
+    r = bare_client.get("/pipelines", headers=_bearer(created["token"]))
+    assert r.status_code == 429
+    assert 1 <= int(r.headers["Retry-After"]) <= 60
+    assert "Try again in" in r.json()["detail"]
+    assert count("throttled") - before == 1
+    assert bare_client.get("/pipelines", headers=_bearer(other["token"])).status_code == 200
+
+
 def test_the_form_lists_only_what_a_key_may_hold(client, user):
     _login(client, user)
     offered = {p["permission"] for p in client.get("/api-keys/permissions").json()}

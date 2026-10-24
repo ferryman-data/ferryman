@@ -35,3 +35,6 @@ class ApiKey(Base):
     )
     expires_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False)
     last_used_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    # When the alert channels were told this key is about to expire; set once, by the update
+    # that wins, so scheduler replicas don't both send it.
+    expiry_alerted_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)

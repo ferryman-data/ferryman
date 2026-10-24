@@ -2,7 +2,8 @@
 
 The API could only be used from a signed-in browser session, so nothing could automate it (a
 CI job triggering runs, a script managing pipelines). An API key belongs to the tenant, holds
-its own permissions, always expires, and is stored as a sha256 of the key.
+its own permissions, always expires (the alert channels hear two weeks before), and is stored
+as a sha256 of the key.
 
 Revision ID: 0020
 Revises: 0019
@@ -33,6 +34,7 @@ def upgrade() -> None:
         ),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("last_used_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("expiry_alerted_at", sa.DateTime(timezone=True), nullable=True),
         sa.UniqueConstraint("tenant_id", "name", name="uq_api_keys_tenant_name"),
     )
 

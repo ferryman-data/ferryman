@@ -18,7 +18,7 @@ from dataroute.api.routes.audit import router as audit_router
 from dataroute.api.routes.roles import router as roles_router
 from dataroute.api.routes.alerts import router as alerts_router
 from dataroute.api.routes.api_keys import router as api_keys_router
-from dataroute.api.throttle import LoginThrottle
+from dataroute.api.throttle import KeyRateLimit, LoginThrottle
 from dataroute.config import Settings
 from dataroute.db.session import build_engine, build_session_factory
 from dataroute.ops import database_reachable
@@ -61,6 +61,7 @@ def create_app(
     app.state.session_factory = build_session_factory(engine)
     app.state.fernet = Fernet(key) if key else None  # secret store; None until configured
     app.state.login_throttle = LoginThrottle()
+    app.state.key_rate_limit = KeyRateLimit(settings.api_key_rate_limit)
     signing_key = session_secret or settings.api_session_secret
     if not signing_key or signing_key in _PUBLISHED_SECRETS:
         raise RuntimeError(

@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from dataroute.api import roles
 from dataroute.api.principal import API_KEY, Principal
+from dataroute.api.throttle import KeyRateLimit
 from dataroute.db.models.api_key import ApiKey
 from dataroute.permissions import KEY_GRANTABLE, check_permission_set
 
@@ -23,7 +24,7 @@ LAST_USED_RESOLUTION = timedelta(minutes=1)
 
 API_KEY_AUTH = Counter(
     "dataroute_api_key_auth",
-    "Requests that presented an API key, by outcome (ok, unknown, expired).",
+    "Requests that presented an API key, by outcome (ok, unknown, expired, throttled).",
     ["outcome"],
 )
 
@@ -44,7 +45,7 @@ def _refused(detail: str) -> HTTPException:
     return HTTPException(status_code=401, detail=detail, headers={"WWW-Authenticate": "Bearer"})
 
 
-def authenticate(db, header: str, now: datetime | None = None) -> Principal:
+def authenticate(db, header: str, limit: KeyRateLimit | None = None, now: datetime | None = None) -> Principal:
     now = now or datetime.now(timezone.utc)
     scheme, _, token = header.partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
@@ -56,6 +57,14 @@ def authenticate(db, header: str, now: datetime | None = None) -> Principal:
     if _aware(key.expires_at) <= now:
         API_KEY_AUTH.labels("expired").inc()
         raise _refused("This API key has expired")
+    wait = limit.take(key.id) if limit is not None else None
+    if wait is not None:
+        API_KEY_AUTH.labels("throttled").inc()
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many requests for this API key. Try again in {wait} s.",
+            headers={"Retry-After": str(wait)},
+        )
     API_KEY_AUTH.labels("ok").inc()
     if key.last_used_at is None or _aware(key.last_used_at) < now - LAST_USED_RESOLUTION:
         db.execute(

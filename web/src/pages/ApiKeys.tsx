@@ -192,7 +192,7 @@ export default function ApiKeys() {
               </label>
             )}
             <span className="muted small">
-              At most a year. A key that expires stops working; make a new one.
+              At most a year. Alert channels hear two weeks before a key expires; then it stops working.
             </span>
           </fieldset>
           <div className="perm-groups">

@@ -1,4 +1,4 @@
-from dataroute.api.throttle import LoginThrottle
+from dataroute.api.throttle import KeyRateLimit, LoginThrottle
 
 
 class _Clock:
@@ -45,3 +45,32 @@ def test_reset_clears_the_key():
     t.record_failure(key)
     t.reset(key)
     assert t.retry_after(key) is None
+
+
+def test_a_key_gets_its_requests_a_minute_then_waits_for_the_oldest_to_age_out():
+    clock = _Clock()
+    limit = KeyRateLimit(per_minute=3, clock=clock)
+    assert [limit.take("k") for _ in range(3)] == [None, None, None]
+    clock.now += 20
+    assert limit.take("k") == 40
+    clock.now += 40
+    assert limit.take("k") is None
+
+
+def test_a_refused_request_does_not_use_up_the_window():
+    clock = _Clock()
+    limit = KeyRateLimit(per_minute=1, clock=clock)
+    assert limit.take("k") is None
+    for _ in range(5):
+        assert limit.take("k") == 60
+    clock.now += 60
+    assert limit.take("k") is None
+
+
+def test_keys_are_counted_apart_and_zero_means_no_limit():
+    clock = _Clock()
+    limit = KeyRateLimit(per_minute=1, clock=clock)
+    assert limit.take("a") is None and limit.take("b") is None
+    assert limit.take("a") == 60
+    unlimited = KeyRateLimit(per_minute=0, clock=clock)
+    assert all(unlimited.take("a") is None for _ in range(1000))

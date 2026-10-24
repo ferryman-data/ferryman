@@ -596,3 +596,70 @@ def test_retry_after_paces_the_whole_channel_without_spending_attempts(session, 
     assert session.get(AlertDelivery, first).attempts == 1 and 590 < wait(first) <= 600
     assert session.get(AlertDelivery, queued).attempts == 0 and 590 < wait(queued) <= 600
     assert wait(unaffected) < 0
+
+
+# API key expiry ---------------------------------------------------------------------------
+
+NOW = datetime(2026, 10, 24, 12, 0, tzinfo=timezone.utc)
+
+
+def _key(session, tenant, name="ci-deploy", lifetime_days=90, left=timedelta(days=13)):
+    from dataroute.db.models.api_key import ApiKey
+
+    expires = NOW + left
+    key = ApiKey(
+        id=uuid.uuid4(), tenant_id=tenant.id, name=name, prefix="drk_abcdefgh",
+        secret_hash=uuid.uuid4().hex * 2, permissions=["runs:view"], created_by_email="a@b.c",
+        created_at=expires - timedelta(days=lifetime_days), expires_at=expires,
+    )
+    session.add(key)
+    session.commit()
+    return key
+
+
+def test_a_key_two_weeks_from_expiry_alerts_every_channel_once(session, tenant):
+    _channel(session, tenant, "ops")
+    _channel(session, tenant, "sec")
+    _key(session, tenant, left=timedelta(days=13, hours=2))
+    alerts.check_key_expiry(session, now=NOW)
+    alerts.check_key_expiry(session, now=NOW + timedelta(hours=1))
+    sent = _deliveries(session, alerts.API_KEY_EXPIRING)
+    assert sorted(d.channel_name for d in sent) == ["ops", "sec"]
+    assert sent[0].payload["text"] == (
+        "DataRoute: API key ci-deploy expires in 14 days (2026-11-06). Create a new key and revoke this one."
+    )
+    assert sent[0].payload["api_key"]["name"] == "ci-deploy"
+    assert sent[0].pipeline_id is None
+
+
+def test_a_key_further_out_or_already_expired_does_not_alert(session, tenant):
+    _channel(session, tenant)
+    _key(session, tenant, "later", left=timedelta(days=15))
+    _key(session, tenant, "gone", left=-timedelta(hours=1))
+    alerts.check_key_expiry(session, now=NOW)
+    assert _deliveries(session) == []
+
+
+def test_a_key_made_to_be_short_never_warns(session, tenant):
+    _channel(session, tenant)
+    _key(session, tenant, lifetime_days=14, left=timedelta(days=3))
+    alerts.check_key_expiry(session, now=NOW)
+    assert _deliveries(session) == []
+
+
+def test_a_tenant_without_a_channel_still_marks_the_key_so_a_later_channel_hears_nothing_old(session, tenant):
+    from dataroute.db.models.api_key import ApiKey
+
+    key = _key(session, tenant)
+    alerts.check_key_expiry(session, now=NOW)
+    _channel(session, tenant)
+    session.commit()
+    alerts.check_key_expiry(session, now=NOW + timedelta(hours=1))
+    assert _deliveries(session) == []
+    session.expire_all()
+    assert session.get(ApiKey, key.id).expiry_alerted_at is not None
+
+
+def test_a_key_alert_links_to_the_keys_page():
+    payload = {"event": "api_key_expiring", "text": "t", "pipeline": None, "api_key": {"id": "k", "name": "ci"}}
+    assert render("slack", payload, "https://dr.example.com/") == {"text": "t https://dr.example.com/admin/api-keys"}

@@ -3,7 +3,8 @@ import type { ApiKey } from '../api/client'
 export const EXPIRY_PRESETS = [30, 90, 180, 365]
 export const DEFAULT_EXPIRY_DAYS = 90
 export const MAX_EXPIRY_DAYS = 365
-// Inside this many days the list warns, so a CI job's key is replaced before it stops working.
+// Inside this many days the list warns, so a CI job's key is replaced before it stops working. The
+// alert channels are told at the same point (alerts.KEY_EXPIRY_WARNING); change one, change the other.
 export const EXPIRY_WARNING_DAYS = 14
 
 const DAY = 86_400_000

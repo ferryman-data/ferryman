@@ -45,7 +45,7 @@ def current_principal(request: Request, db: Session = Depends(get_session)) -> P
     # bad key never falls back to whoever is signed in in that browser.
     header = request.headers.get("authorization")
     if header is not None:
-        return api_keys.authenticate(db, header)
+        return api_keys.authenticate(db, header, request.app.state.key_rate_limit)
     return principal.of_user(db, _session_user(request, db))
 
 
