@@ -11,6 +11,9 @@ interface Props {
   busy?: boolean
   // False keeps the confirm button disabled, for dialogs whose children collect input.
   canConfirm?: boolean
+  // False: no Cancel, and Escape and the backdrop do nothing, for a dialog whose content is
+  // lost when it closes (a new API key, shown once).
+  dismissible?: boolean
   onConfirm: () => void
   onCancel: () => void
 }
@@ -25,6 +28,7 @@ export default function ConfirmDialog({
   error,
   busy = false,
   canConfirm = true,
+  dismissible = true,
   onConfirm,
   onCancel,
 }: Props) {
@@ -36,13 +40,13 @@ export default function ConfirmDialog({
   const onCancelRef = useRef(onCancel)
   // Nothing may dismiss the dialog while its request is in flight: a failure would be set on a
   // dialog that is already gone. Read through a ref for the same reason as onCancel.
-  const busyRef = useRef(busy)
+  const lockedRef = useRef(busy || !dismissible)
   const dismiss = () => {
-    if (!busyRef.current) onCancelRef.current()
+    if (!lockedRef.current) onCancelRef.current()
   }
   useEffect(() => {
     onCancelRef.current = onCancel
-    busyRef.current = busy
+    lockedRef.current = busy || !dismissible
   })
   // Where the pointer went down: a drag that starts in the dialog and ends on the backdrop
   // clicks the backdrop, and must not close the dialog and discard what was typed.
@@ -53,7 +57,7 @@ export default function ConfirmDialog({
     dialogRef.current?.focus()
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (!busyRef.current) onCancelRef.current()
+        if (!lockedRef.current) onCancelRef.current()
         return
       }
       if (e.key !== 'Tab') return
@@ -122,9 +126,11 @@ export default function ConfirmDialog({
         )}
         {error && <p className="error modal-error">{error}</p>}
         <div className="modal-actions">
-          <button type="button" className="btn-ghost" disabled={busy} onClick={onCancel}>
-            Cancel
-          </button>
+          {dismissible && (
+            <button type="button" className="btn-ghost" disabled={busy} onClick={onCancel}>
+              Cancel
+            </button>
+          )}
           <button
             type="button"
             className={danger ? 'btn-danger' : ''}

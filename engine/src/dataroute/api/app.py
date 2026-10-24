@@ -17,6 +17,7 @@ from dataroute.api.routes.users import router as users_router
 from dataroute.api.routes.audit import router as audit_router
 from dataroute.api.routes.roles import router as roles_router
 from dataroute.api.routes.alerts import router as alerts_router
+from dataroute.api.routes.api_keys import router as api_keys_router
 from dataroute.api.throttle import LoginThrottle
 from dataroute.config import Settings
 from dataroute.db.session import build_engine, build_session_factory
@@ -75,7 +76,14 @@ def create_app(
 
     @app.middleware("http")
     async def require_csrf_header(request: Request, call_next):
-        if request.method not in _SAFE_METHODS and CSRF_HEADER not in request.headers:
+        # A request carrying an API key is authenticated by that header alone (deps ignore the
+        # cookie then), and a browser can't add it to a cross-site request without the preflight
+        # this API never grants.
+        if (
+            request.method not in _SAFE_METHODS
+            and CSRF_HEADER not in request.headers
+            and "authorization" not in request.headers
+        ):
             return JSONResponse(
                 status_code=403, content={"detail": f"Missing {CSRF_HEADER} header"}
             )
@@ -112,6 +120,7 @@ def create_app(
     app.include_router(audit_router)
     app.include_router(roles_router)
     app.include_router(alerts_router)
+    app.include_router(api_keys_router)
 
     ready = database_reachable(engine)
 

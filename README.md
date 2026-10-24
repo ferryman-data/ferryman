@@ -273,6 +273,7 @@ The database is the record of every run, its status and its row counts; the UI a
 | `dataroute_scheduler_last_tick_timestamp_seconds` | gauge | scheduler | When the last tick finished without raising. |
 | `dataroute_http_requests_total{method,route,status}` | counter | API | Requests by route template (`/pipelines/{pipeline_id}`), never the raw path. `route="unmatched"` is a request no route took, including the CSRF check's refusals. |
 | `dataroute_http_request_duration_seconds{method,route}` | histogram | API | Request time by route template. |
+| `dataroute_api_key_auth_total{outcome}` | counter | API | Requests that presented an API key: `ok`, `unknown` (no such key, or revoked) or `expired`. A climbing `expired` is usually a CI job whose key needs replacing. |
 
 Each process also exports the client library's standard metrics: `process_resident_memory_bytes`, `process_cpu_seconds_total`, `process_open_fds` against `process_max_fds`, `process_start_time_seconds`, `python_gc_*` and `python_info`. With one process per container, they are close to each pod's own memory and CPU.
 
@@ -319,6 +320,15 @@ The SPA and the API share one origin through this proxy (no CORS is configured),
 - **Control-plane connections are bounded.** Every process connects to its database with a 10-second connect timeout, a 30-second `tcp_user_timeout` and TCP keepalives, so a connection whose server has gone (a failover, a dropped network path) errors in about 30 seconds instead of blocking for minutes. These bound a dead connection, not a long query.
 - **Network reach.** The API and workers must be able to reach your source and destination databases. Link-local addresses (cloud metadata) are always refused.
 - **CDC and replication slots.** Each CDC pipeline holds a replication slot on its source database, so WAL is retained until runs consume it. Deleting a pipeline drops its slot when it can; if the last CDC pipeline on a database is removed, check for a leftover `dr_slot_*` slot and drop it with `pg_drop_replication_slot`.
+- **API keys.** Under **API keys** (`api_keys:*` permissions; admins only by default), a tenant creates keys for scripts and CI. A key belongs to the tenant, not to the person who made it, so it keeps working after they leave. It holds the permissions it was given at creation (never more than its creator held, and never any to manage users, roles or keys, so a leaked key can't leave access behind), and they can't be changed: make a new key and revoke the old one. Every key expires, after 1 to 365 days (90 by default). Send it as a header:
+
+  ```bash
+  curl -H "Authorization: Bearer drk_…" https://dataroute.example.com/api/pipelines
+  curl -X POST -H "Authorization: Bearer drk_…" https://dataroute.example.com/api/pipelines/<id>/runs
+  ```
+
+  The key is shown once, when it is created; DataRoute stores only its SHA-256. A request carrying an `Authorization` header is judged by the key alone (a session cookie is ignored) and needs no `X-Requested-With` header. What a key does is in the audit log under "API key <name>". Revoking takes effect at once. Keys start with `drk_`, so a secret scanner can be given that pattern. Redact the `Authorization` header in any reverse proxy or APM that logs request headers; DataRoute never logs it.
+  Known limits: no per-key rate limit, no alert before a key expires (the page shows it), no IP allowlist, and a key holding `connections:use` reaches through every connection of the tenant, as a user does.
 - **Login throttling is per process.** Each API replica keeps its own failure counts, a restart resets them, and behind a proxy the client address is the proxy's unless the API server is configured to trust forwarded headers.
 - **Sign-in is app login only** for now. OAuth/SSO is not implemented.
 

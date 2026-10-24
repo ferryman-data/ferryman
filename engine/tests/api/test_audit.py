@@ -40,7 +40,7 @@ def test_a_member_cannot_read_the_audit_log(client, member):
 def test_signing_in_is_recorded(client, user):
     _login(client, user)
     [event] = [e for e in _events(client) if e["action"] == "auth.login"]
-    assert event["actor_email"] == user.email
+    assert event["actor_name"] == user.email
     assert event["target_type"] == "user"
 
 
@@ -49,7 +49,7 @@ def test_creating_a_connection_records_who_what_and_the_name(client, user):
     _connections(client)
     created = [e for e in _events(client) if e["action"] == "connection.create"]
     assert {e["target_name"] for e in created} == {"s", "d"}
-    assert all(e["actor_email"] == user.email and e["target_id"] for e in created)
+    assert all(e["actor_name"] == user.email and e["target_id"] for e in created)
 
 
 def test_a_connection_update_records_field_names_never_values(client, user):
@@ -143,7 +143,7 @@ def test_the_log_outlives_the_actor_and_the_target(client, user, new_client):
     assert client.delete(f"/users/{gone_id}").status_code == 204
 
     made = [e for e in _events(client) if e["target_name"] == "made-by-leaver"]
-    assert [e["actor_email"] for e in made] == ["gone@b.com"]
+    assert [e["actor_name"] for e in made] == ["gone@b.com"]
 
 
 def test_the_newest_event_comes_first_and_paging_works(client, user):

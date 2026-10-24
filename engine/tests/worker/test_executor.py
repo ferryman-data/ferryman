@@ -463,7 +463,7 @@ def test_executor_stops_without_writing_when_its_run_is_cancelled(session, tenan
     session.commit()
     fake_dst = _make_fake_dst(WriteResult(1, 0, 0))
     fake_dst.write_staging.side_effect = lambda *a: cancel_run(
-        session, tenant.id, run.id, SimpleNamespace(email="ops@x.com")
+        session, tenant.id, run.id, SimpleNamespace(label="ops@x.com")
     )
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()

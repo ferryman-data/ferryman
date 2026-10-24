@@ -9,7 +9,8 @@ afterEach(() => vi.restoreAllMocks())
 
 const event = (over: Partial<AuditEvent> = {}): AuditEvent => ({
   id: 'e1',
-  actor_email: 'admin@x.dev',
+  actor_kind: 'user',
+  actor_name: 'admin@x.dev',
   action: 'pipeline.delete',
   target_type: 'pipeline',
   target_id: 'p1',
@@ -42,6 +43,16 @@ describe('Audit log', () => {
     const row = (await screen.findByText('orders-copy')).closest('tr')!
     expect(within(row).getByText('admin@x.dev')).toBeInTheDocument()
     expect(within(row).getByText('Deleted pipeline')).toBeInTheDocument()
+  })
+
+  it('says when an API key, not a person, did it', async () => {
+    vi.spyOn(api, 'listAudit').mockResolvedValue({
+      items: [event({ actor_kind: 'api_key', actor_name: 'ci-deploy', action: 'run.trigger' })],
+      total: 1,
+    })
+    renderPage()
+    const row = (await screen.findByText('Started run')).closest('tr')!
+    expect(within(row).getByText('API key ci-deploy')).toBeInTheDocument()
   })
 
   it('names each cell after its column, for the stacked cards a phone shows', async () => {

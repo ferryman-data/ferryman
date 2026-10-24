@@ -51,6 +51,13 @@ const NAV = [
     d: 'M6 16.5V11a6 6 0 1 1 12 0v5.5l1.5 2h-15zM10 21h4',
   },
   {
+    to: '/admin/api-keys',
+    label: 'API keys',
+    end: false,
+    needs: 'api_keys:view',
+    d: 'M4 15a4 4 0 1 0 8 0 4 4 0 1 0-8 0M10.8 12.2 20 3M16.5 6.5 19 9M14 9l2 2',
+  },
+  {
     to: '/admin/audit',
     label: 'Audit log',
     end: false,

@@ -29,7 +29,9 @@ export interface PermissionInfo {
 
 export interface AuditEvent {
   id: string
-  actor_email: string
+  // A user (actor_name is the email) or an API key (actor_name is the key's name).
+  actor_kind: 'user' | 'api_key'
+  actor_name: string
   action: string
   target_type: string
   target_id: string | null
@@ -259,6 +261,24 @@ export interface AlertDelivery {
   sent_at: string | null
 }
 
+export interface ApiKey {
+  id: string
+  name: string
+  // The key's first characters, to recognise it; never enough to use it.
+  prefix: string
+  permissions: string[]
+  created_by: string
+  created_at: string
+  expires_at: string
+  last_used_at: string | null
+  expired: boolean
+}
+
+export interface ApiKeyCreated extends ApiKey {
+  // Returned once, by create; only its hash is stored.
+  token: string
+}
+
 export interface AlertDeliveryPage {
   items: AlertDelivery[]
   total: number
@@ -356,6 +376,11 @@ export const api = {
   deleteAlertChannel: (id: string) => request<void>('DELETE', `/alerts/channels/${id}`),
   testAlertChannel: (id: string) =>
     request<{ ok: boolean; error: string | null }>('POST', `/alerts/channels/${id}/test`),
+  listApiKeys: () => request<ApiKey[]>('GET', '/api-keys'),
+  apiKeyPermissions: () => request<PermissionInfo[]>('GET', '/api-keys/permissions'),
+  createApiKey: (body: { name: string; permissions: string[]; expires_in_days: number }) =>
+    request<ApiKeyCreated>('POST', '/api-keys', body),
+  revokeApiKey: (id: string) => request<void>('DELETE', `/api-keys/${id}`),
   listAlertDeliveries: (params: { limit: number; offset: number }) =>
     request<AlertDeliveryPage>('GET', `/alerts/deliveries?limit=${params.limit}&offset=${params.offset}`),
   listUsers: () => request<User[]>('GET', '/users'),

@@ -102,6 +102,26 @@ describe('ConfirmDialog while busy and under pointer and keyboard edge cases', (
     expect(onCancel).not.toHaveBeenCalled()
   })
 
+  it('offers only its confirm button when it is not dismissible', () => {
+    const onCancel = vi.fn()
+    const onConfirm = vi.fn()
+    render(
+      <ConfirmDialog
+        title="New key"
+        confirmLabel="Done"
+        dismissible={false}
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />,
+    )
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getByTestId('modal-backdrop'))
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+    expect(onCancel).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(onConfirm).toHaveBeenCalledTimes(1)
+  })
+
   it('stays open when a drag that began inside the dialog ends on the backdrop', () => {
     // Selecting text in the "type the name" input and releasing outside the modal produced a
     // click on the backdrop, which closed the dialog and discarded what was typed.

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, type AuditEvent } from '../api/client'
 import Pagination from '../components/Pagination'
 import Select from '../components/Select'
-import { AUDIT_AREAS, actionLabel, detailText, targetText } from '../lib/audit'
+import { AUDIT_AREAS, actionLabel, actorText, detailText, targetText } from '../lib/audit'
 import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 import { useLatestRequest } from '../lib/latest'
@@ -100,7 +100,7 @@ export default function AuditLog() {
                   <td className="mono" title={e.created_at}>
                     {shortWhen(e.created_at)}
                   </td>
-                  <td data-label="Who">{e.actor_email}</td>
+                  <td data-label="Who">{actorText(e)}</td>
                   <td data-label="Action">{actionLabel(e.action)}</td>
                   <td className="grow" data-label="Target" title={e.target_id ?? undefined}>
                     {targetText(e)}

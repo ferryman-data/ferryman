@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { AUDIT_AREAS, actionLabel, detailText, shortId, targetText } from './audit'
+import { AUDIT_AREAS, actionLabel, actorText, detailText, shortId, targetText } from './audit'
 import type { AuditEvent } from '../api/client'
 
 const event = (over: Partial<AuditEvent>): AuditEvent => ({
   id: 'e1',
-  actor_email: 'a@b.com',
+  actor_kind: 'user',
+  actor_name: 'a@b.com',
   action: 'pipeline.delete',
   target_type: 'pipeline',
   target_id: 'p1',
@@ -57,16 +58,26 @@ describe('AUDIT_AREAS', () => {
       'user.',
       'role.',
       'alert_channel.',
+      'api_key.',
     ])
   })
 })
 
 describe('labels for every recorded action', () => {
-  it('words role changes too', () => {
+  it('words role changes and API keys too', () => {
     expect(actionLabel('user.set_role')).toBe('Changed role')
     expect(actionLabel('role.create')).toBe('Created role')
     expect(actionLabel('role.update')).toBe('Edited role')
     expect(actionLabel('role.delete')).toBe('Deleted role')
+    expect(actionLabel('api_key.create')).toBe('Created API key')
+    expect(actionLabel('api_key.revoke')).toBe('Revoked API key')
+  })
+})
+
+describe('actorText', () => {
+  it('names a user by email and a key as a key', () => {
+    expect(actorText(event({}))).toBe('a@b.com')
+    expect(actorText(event({ actor_kind: 'api_key', actor_name: 'ci' }))).toBe('API key ci')
   })
 })
 

@@ -1300,7 +1300,8 @@ table.grid td.last-run {
 .pill.fail::before {
   background: var(--danger);
 }
-.pill.config::before {
+.pill.config::before,
+.pill.warn::before {
   background: var(--warn);
 }
 .pill.running::before {
@@ -2714,7 +2715,17 @@ td.empty .empty-t {
 .modal-typed input {
   width: 100%;
 }
-.modal-typed code {
+/* A new API key, shown once, beside its Copy button. */
+.token-row {
+  display: flex;
+  gap: var(--gap-actions);
+  margin: var(--space-4) 0 var(--space-2);
+}
+.token-row input {
+  flex: 1;
+  min-width: 0;
+}
+.modal code {
   background: var(--code-bg);
   border-radius: var(--radius-sm);
   padding: 0 var(--space-1);

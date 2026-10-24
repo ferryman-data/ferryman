@@ -81,7 +81,7 @@
   A run hung inside a connector call keeps its heartbeat beating, so liveness alone catches a wedged process, not a stuck run; the run time limit (below) covers the run.
   `/health` was replaced by `/livez` (2026-10-24). The images' `HEALTHCHECK`s probe `/livez`; run liveness for the queue is still `run_claims` (heartbeat + stale sweep).
   **Metrics** (Prometheus, `prometheus-client`, decided over OpenTelemetry on 2026-10-24 for vendor neutrality): `OpsServer` also serves `/metrics` from the default registry (`choose_encoder`, so OpenMetrics when the scraper asks), in every process; the API starts one from `api/__main__.py` with no probes, because port 8000 is proxied publicly under `/api`.
-  Metric objects live at the top of the module that updates them (`worker/executor.py`, `worker/service.py`, `worker/heartbeat.py`, `scheduler/service.py`, `api/app.py`), all named `dataroute_*`; the README's Metrics table lists them, so add a row with a new one.
+  Metric objects live at the top of the module that updates them (`worker/executor.py`, `worker/service.py`, `worker/heartbeat.py`, `scheduler/service.py`, `api/app.py`, `api/api_keys.py`), all named `dataroute_*`; the README's Metrics table lists them, so add a row with a new one.
   **No pipeline or tenant label**, ever: cardinality would grow with customers, and per-pipeline failure is the product's own alerting problem. The API labels by route template (`request.scope["route"].path`), `unmatched` when no route ran.
   The run counters count each `execute()` once, by `outcome` (`succeeded`/`failed`/`config_error`/`cancelled`/`handed_back`/`claim_lost`); rows only for successful runs, like the UI totals, and an unknown insert/update/delete count adds nothing.
   The queue gauges (`dataroute_runs_active`, `dataroute_oldest_queued_run_age_seconds`, the worker's own claim filter) are read by `SchedulerService.observe_queue` after each tick, in its own try, so every scheduler replica reports the same values (aggregate with `max`).
@@ -645,8 +645,21 @@ The catalog, `DESCRIPTIONS` (the role editor's text), `IMPLIES` and the two buil
   `connections:use` stays tenant-wide, so a custom role holding it reaches whatever any connection's credentials reach; per-connection access is still the open gap.
 - **Audit log** (`audit_events`, migration `0013`; role changes are `role.create/update/delete` and a user's role change `user.set_role`; `GET /audit`, `audit:view`, admin only, newest first, a `{items, total}` page clamped like `/runs`, `action` prefix filter; the SPA's `/admin/audit`): who, what and to what for sign-in, connection create/update/delete/create_namespace, pipeline create/update/pause/resume/disable/enable/delete, run trigger/cancel and user create/update/delete.
   Recorded by the **route** after the action succeeded (`audit.record`), so a refused or failed request records nothing. The service commits on its own, so the event cannot share its transaction: a crash between the two loses the event, and a failed audit write is logged and swallowed rather than failing a request that already happened. **Known limit, not exactly-once.**
-  Actor email and target name are copied in and nothing references them, so history outlives both. Updates record **field names only, never values** (a connection update carries passwords). Not recorded: reads, failed sign-ins, and what the worker and scheduler do.
-**OAuth/SSO is a later add** (the `current_user` dep is mechanism-agnostic, so new login routes slot in without touching the rest). Secrets = **encrypted DB table** (Fernet).
+  The actor (`actor_kind` `user` or `api_key`, `actor_name` the email or the key's name; migration `0019` renamed `actor_email`) and the target name are copied in and nothing references them, so history outlives both. The SPA shows a key as "API key <name>" (`lib/audit.ts:actorText`). Updates record **field names only, never values** (a connection update carries passwords). Not recorded: reads, failed sign-ins, failed key authentications, and what the worker and scheduler do.
+- **Routes act on a `Principal`, never a `User`** (`api/principal.py`: `kind`, `id`, `tenant_id`, `name`, `permissions` resolved once per request, `user` only for a person, `label` for messages such as "Cancelled by …").
+  `deps.current_principal` builds it and `deps.require` returns it; route parameters are named `actor`. The user and role services still take a `User` (`actor.user`), since only a person can reach them (below).
+  `current_user` is left for `/me` and logout: a person's own profile, 403 "API keys have no profile" with a key.
+  A later credential acting for a user (an MCP server's OAuth token, with scopes) is a new way to build a `kind="user"` principal with fewer permissions, not a change to the routes.
+- **API keys** (2026-10-24, `api/api_keys.py`, `db/models/api_key.py`, migration `0020`; `GET/POST /api-keys`, `DELETE /api-keys/{id}`, `GET /api-keys/permissions`; `api_keys:view/create/revoke`, admins only by default; the SPA's `/admin/api-keys`, `pages/ApiKeys.tsx`).
+  A key belongs to the **tenant**, not a user (decided 2026-10-24: automation must outlive the person who set it up, and a shared login account was the alternative), holds its own `permissions` list fixed at creation (not a role, so editing a role never widens keys; change by making a new key), and records `created_by_*` copied in with no FK.
+  Grantable: `permissions.KEY_GRANTABLE`, everything but `users:*`, `roles:*` and `api_keys:*` (a leaked key that could make a user, role or key would leave access behind after it was revoked; it also keeps the user and role rules from comparing a key with a person), closed under `IMPLIES` and within what the creator holds. `authenticate` intersects with `KEY_GRANTABLE` again, so a tampered row can't use them.
+  `drk_` + `secrets.token_urlsafe(32)`, returned once by create; only `sha256` is stored (`secret_hash`, unique; 256 random bits need no slow hash) and the first 12 characters as `prefix`. Expiry is required, 1–365 days, 90 by default. Revoke deletes the row (the audit log keeps the history).
+  **A request with an `Authorization` header is judged by the key alone**: the cookie is ignored, and a malformed, unknown or expired key is 401 with `WWW-Authenticate: Bearer`, never a fall back to the session. That is what makes the CSRF middleware's exemption for any request carrying `Authorization` safe (a browser can't add the header cross-site without a preflight the API never grants); `test_the_key_alone_decides_even_with_a_session_cookie` holds both.
+  `last_used_at` is a guarded update at most once a minute (`LAST_USED_RESOLUTION`). `dataroute_api_key_auth_total{outcome}` counts `ok`/`unknown`/`expired`.
+  `tests/api/test_route_permissions.py` also calls every route with a key holding all of `KEY_GRANTABLE` and expects 403 on exactly the user, role and key routes.
+  The SPA shows the new key in a `ConfirmDialog` with `dismissible={false}` (no Cancel; Escape and the backdrop do nothing), since closing it loses the key; it is never put in a draft, the URL or storage.
+  Known limits (README): no per-key rate limit, no alert before expiry, no IP allowlist, and `connections:use` is tenant-wide for keys as for users.
+**OAuth/SSO is a later add** (`deps._session_user` is mechanism-agnostic, so new login routes slot in without touching the rest). Secrets = **encrypted DB table** (Fernet).
 
 **Visual mockups must render in the app's real fonts** (UX review UX-01). The brainstorm
 companion's frame template sets only `font-family: system-ui` and loads no web fonts, and none of
@@ -933,8 +946,8 @@ typography of any older mockup before treating it as a spec.
 **API conventions:**
 - Package `dataroute.api`: `app.py` `create_app(engine=None, session_secret=None, secret_key=None)` (pass an
   engine for tests); `routes/` (one router per resource, included in `create_app`);
-  `deps.py` (`get_session` yields from `app.state.session_factory`; `current_user` reads
-  `request.session["user_id"]`, 401 otherwise, **tenant_id comes from the user, never the
+  `deps.py` (`get_session` yields from `app.state.session_factory`; `current_principal` reads
+  an API key from `Authorization`, else `request.session["user_id"]`, 401 otherwise, **tenant_id comes from the user or key, never the
   client**; `/me` and login return `MeOut` — the user plus `tenant_name`, which the sidebar footer
   shows above the email, UX review UX-35); `security.py` (argon2 hash/verify); `schemas.py` (Pydantic, `from_attributes`);
   `catalog.py` (tooltip copy + matrix constraints — **the single source of truth** for the

@@ -1,0 +1,33 @@
+import uuid
+from dataclasses import dataclass
+from typing import Literal
+
+from dataroute.api.roles import permissions_of
+from dataroute.db.models.user import User
+
+USER = "user"
+API_KEY = "api_key"
+
+
+@dataclass(frozen=True)
+class Principal:
+    # Who is making a request: a signed-in user or an API key. Routes act on this, never on a
+    # User, so a later kind of credential (an OAuth token acting for a user, with scopes) is a
+    # new way to build one, not a change to every route.
+    kind: Literal["user", "api_key"]
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    name: str  # the user's email, or the key's name
+    permissions: frozenset[str]
+    user: User | None = None  # only for kind == "user"
+
+    @property
+    def label(self) -> str:
+        return self.name if self.kind == USER else f"API key {self.name}"
+
+
+def of_user(db, user: User) -> Principal:
+    return Principal(
+        kind=USER, id=user.id, tenant_id=user.tenant_id, name=user.email,
+        permissions=permissions_of(db, user), user=user,
+    )
