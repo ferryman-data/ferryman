@@ -203,6 +203,22 @@ def test_expire_fails_the_run_and_revokes_its_claim(file_engine):
     assert (status, message, claim_token, claim) == (RunStatus.FAILED, "too long", None, None)
 
 
+def test_expire_out_of_retries_raises_the_alert_in_the_same_commit(file_engine):
+    from dataroute.db.models.alert import AlertDelivery
+
+    token = uuid.uuid4()
+    run_id = _claimed_run(file_engine, token)
+    with Session(file_engine) as s:
+        s.execute(sa.update(Pipeline).values(max_retries=0))
+        s.commit()
+    hb = ClaimHeartbeat(file_engine, run_id, token, interval_seconds=60, timeout_message="too long")
+    assert hb.expire() is True
+    with Session(file_engine) as s:
+        assert s.scalar(sa.select(Pipeline.alert_failure_at)) is not None
+        # No channel: the incident is opened all the same, and nothing is queued.
+        assert s.scalars(sa.select(AlertDelivery)).all() == []
+
+
 def test_expire_leaves_a_run_that_another_worker_owns(file_engine):
     run_id = _claimed_run(file_engine, uuid.uuid4())
     hb = ClaimHeartbeat(file_engine, run_id, uuid.uuid4(), interval_seconds=60, timeout_message="x")

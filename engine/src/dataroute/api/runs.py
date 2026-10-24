@@ -129,6 +129,8 @@ def _stats(session, *scope) -> dict:
             func.coalesce(func.sum(PipelineRun.records_deleted), 0),
         ).where(*succeeded)
     ).one()
+    # The oldest run counted: with retention, older runs are gone and the totals start here.
+    since = session.scalar(select(func.min(PipelineRun.queued_at)).where(*succeeded))
     # Runs from before migration 0015 have no change counts; the SPA says where they start.
     counted_since = session.scalar(
         select(func.min(PipelineRun.queued_at)).where(
@@ -141,6 +143,7 @@ def _stats(session, *scope) -> dict:
         "records_inserted": int(inserted),
         "records_updated": int(updated),
         "records_deleted": int(deleted),
+        "counted_since": _iso(since),
         "changes_counted_since": _iso(counted_since),
     }
 

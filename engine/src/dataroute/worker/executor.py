@@ -26,7 +26,10 @@ from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.destination_config import DestinationConfig
-from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, ReadStrategy, RunStatus, WriteMode
+from dataroute.alerts import record_run_finished
+from dataroute.enums import (
+    ACTIVE_RUN_STATUSES, TERMINAL_RUN_STATUSES, PipelineStatus, ReadStrategy, RunStatus, WriteMode,
+)
 from dataroute.logs import bind_log_context, log_context
 from dataroute.ops import Progress
 from dataroute.records import Record
@@ -481,6 +484,8 @@ class RunExecutor:
         if result.rowcount != 1:
             self._session.rollback()
             raise _ClaimLost(run_id)
+        if values.get("status") in TERMINAL_RUN_STATUSES:
+            record_run_finished(self._session, run_id)
         self._session.commit()
 
     def _finish(

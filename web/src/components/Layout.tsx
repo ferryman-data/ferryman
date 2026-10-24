@@ -44,6 +44,13 @@ const NAV = [
     d: 'M12 3.5 20 7v5.5c0 4.2-3.2 7.4-8 8.5-4.8-1.1-8-4.3-8-8.5V7z',
   },
   {
+    to: '/admin/alerts',
+    label: 'Alerts',
+    end: false,
+    needs: 'alerts:view',
+    d: 'M6 16.5V11a6 6 0 1 1 12 0v5.5l1.5 2h-15zM10 21h4',
+  },
+  {
     to: '/admin/audit',
     label: 'Audit log',
     end: false,

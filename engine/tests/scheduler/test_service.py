@@ -771,3 +771,91 @@ def test_a_reclaimed_stale_claim_is_counted(session, tenant):
     before = _metric("dataroute_stale_claims_reclaimed_total")
     SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
     assert _metric("dataroute_stale_claims_reclaimed_total") == before + 1
+
+
+def _old_runs(session, pipeline, count, days_ago=200):
+    for i in range(count):
+        session.add(PipelineRun(
+            id=uuid.uuid4(), pipeline_id=pipeline.id, tenant_id=pipeline.tenant_id,
+            status=RunStatus.SUCCEEDED,
+            queued_at=datetime.now(timezone.utc) - timedelta(days=days_ago, minutes=i),
+        ))
+    session.add(PipelineRun(
+        id=uuid.uuid4(), pipeline_id=pipeline.id, tenant_id=pipeline.tenant_id,
+        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc),
+    ))
+    session.commit()
+
+
+def test_retention_off_purges_nothing(session, tenant):
+    p = _make_pipeline(session, tenant, ScheduleType.MANUAL, name="keep")
+    _old_runs(session, p, 3)
+    SchedulerService(session=session, run_retention_days=0).purge_history(now=0)
+    assert _run_count(session, p) == 4
+
+
+def test_purge_counts_what_it_deleted(session, tenant):
+    from prometheus_client import REGISTRY
+
+    p = _make_pipeline(session, tenant, ScheduleType.MANUAL, name="purge")
+    _old_runs(session, p, 3)
+    labels = {"table": "pipeline_runs"}
+    before = REGISTRY.get_sample_value("dataroute_history_purged_total", labels) or 0
+    with patch("dataroute.scheduler.service.log"):
+        SchedulerService(session=session, run_retention_days=90).purge_history(now=0)
+    assert _run_count(session, p) == 1
+    assert REGISTRY.get_sample_value("dataroute_history_purged_total", labels) - before == 3
+
+
+def test_purge_rests_an_hour_once_caught_up_and_keeps_going_while_behind(session, tenant, mocker):
+    p = _make_pipeline(session, tenant, ScheduleType.MANUAL, name="pace")
+    _old_runs(session, p, 3)
+    mocker.patch("dataroute.scheduler.service.PURGE_BATCH", 2)
+    purge = mocker.patch(
+        "dataroute.scheduler.service.purge_runs", side_effect=[2, 1, 0],
+    )
+    svc = SchedulerService(session=session, run_retention_days=90)
+    with patch("dataroute.scheduler.service.log"):
+        svc.purge_history(now=0)       # a full batch: go again next tick
+        svc.purge_history(now=10)      # caught up
+        svc.purge_history(now=3000)    # inside the hour: no query
+        svc.purge_history(now=3700)
+    assert purge.call_count == 3
+
+
+def test_a_failing_purge_is_logged_and_does_not_stop_the_tick(session, tenant, mocker):
+    p = _make_pipeline(session, tenant, name="purge-fails")
+    mocker.patch("dataroute.scheduler.service.purge_runs", side_effect=RuntimeError("lock timeout"))
+    log = mocker.patch("dataroute.scheduler.service.log")
+    svc = SchedulerService(session=session, run_retention_days=90)
+
+    svc.run(interval_seconds=0, shutdown=_OneShotFlag())
+
+    log.exception.assert_called_once()
+    assert _run_count(session, p) == 1
+
+
+def test_slas_are_checked_once_a_minute_and_a_failure_is_contained(session, mocker):
+    check = mocker.patch("dataroute.scheduler.service.check_sla", side_effect=[RuntimeError("x"), None])
+    log = mocker.patch("dataroute.scheduler.service.log")
+    svc = SchedulerService(session=session)
+    svc.check_slas(now=0)
+    svc.check_slas(now=30)
+    svc.check_slas(now=61)
+    assert check.call_count == 2
+    log.exception.assert_called_once()
+
+
+def test_the_alert_gauges_count_pending_deliveries_and_age_the_oldest(session, tenant):
+    from dataroute.db.models.alert import AlertDelivery
+
+    for minutes_ago, status in ((30, "pending"), (5, "pending"), (90, "sent")):
+        session.add(AlertDelivery(
+            tenant_id=tenant.id, channel_name="ops", event="run_failed", payload={"text": "t"},
+            status=status, attempts=1, next_attempt_at=datetime.now(timezone.utc),
+            created_at=datetime.now(timezone.utc) - timedelta(minutes=minutes_ago),
+        ))
+    session.commit()
+    SchedulerService(session=session).observe_queue()
+    assert _metric("dataroute_alerts_pending") == 2
+    assert 1795 <= _metric("dataroute_oldest_pending_alert_age_seconds") < 1810

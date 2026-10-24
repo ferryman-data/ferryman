@@ -16,6 +16,7 @@ from dataroute.api.routes.runs import router as runs_router
 from dataroute.api.routes.users import router as users_router
 from dataroute.api.routes.audit import router as audit_router
 from dataroute.api.routes.roles import router as roles_router
+from dataroute.api.routes.alerts import router as alerts_router
 from dataroute.api.throttle import LoginThrottle
 from dataroute.config import Settings
 from dataroute.db.session import build_engine, build_session_factory
@@ -110,6 +111,7 @@ def create_app(
     app.include_router(users_router)
     app.include_router(audit_router)
     app.include_router(roles_router)
+    app.include_router(alerts_router)
 
     ready = database_reachable(engine)
 

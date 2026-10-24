@@ -38,6 +38,14 @@ class Settings(BaseSettings):
     # like any failure); a pipeline can set its own. 24 hours by default, so a run stuck in a
     # connector call can't hold its pipeline forever.
     run_timeout_seconds: int = Field(default=86_400, gt=0)
+    # How many days of run history and audit log the scheduler keeps; 0 keeps everything. A
+    # pipeline's latest run and the run holding its checkpoint are kept whatever their age.
+    # The audit log is kept unless a deployment chooses otherwise.
+    run_retention_days: int = Field(default=90, ge=0)
+    audit_retention_days: int = Field(default=0, ge=0)
+    # Where people open the web app (https://dataroute.example.com), so an alert can link to
+    # its pipeline. Unset, alerts carry no link. Read by the scheduler, which sends them.
+    public_url: str | None = None
     # "json" for a log collector (the images set it); "text" for a terminal.
     log_format: LogFormat = "text"
 

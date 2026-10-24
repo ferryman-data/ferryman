@@ -230,7 +230,38 @@ export interface RunStats {
   records_inserted: number
   records_updated: number
   records_deleted: number
+  // The oldest successful run counted: run retention purges older runs.
+  counted_since: string | null
   changes_counted_since: string | null
+}
+
+export interface AlertChannel {
+  id: string
+  name: string
+  url_host: string
+  format: 'slack' | 'json'
+  enabled: boolean
+  created_at: string
+}
+
+export interface AlertDelivery {
+  id: string
+  channel_id: string | null
+  channel_name: string
+  pipeline_id: string | null
+  pipeline_name: string | null
+  event: string
+  text: string
+  status: 'pending' | 'sent' | 'failed'
+  attempts: number
+  last_error: string | null
+  created_at: string
+  sent_at: string | null
+}
+
+export interface AlertDeliveryPage {
+  items: AlertDelivery[]
+  total: number
 }
 
 export class ApiError extends Error {
@@ -317,6 +348,16 @@ export const api = {
     const qs = q.toString()
     return request<AuditPage>('GET', `/audit${qs ? `?${qs}` : ''}`)
   },
+  listAlertChannels: () => request<AlertChannel[]>('GET', '/alerts/channels'),
+  createAlertChannel: (body: { name: string; url: string; format: string }) =>
+    request<AlertChannel>('POST', '/alerts/channels', body),
+  updateAlertChannel: (id: string, body: { url?: string; enabled?: boolean; format?: string }) =>
+    request<AlertChannel>('PATCH', `/alerts/channels/${id}`, body),
+  deleteAlertChannel: (id: string) => request<void>('DELETE', `/alerts/channels/${id}`),
+  testAlertChannel: (id: string) =>
+    request<{ ok: boolean; error: string | null }>('POST', `/alerts/channels/${id}/test`),
+  listAlertDeliveries: (params: { limit: number; offset: number }) =>
+    request<AlertDeliveryPage>('GET', `/alerts/deliveries?limit=${params.limit}&offset=${params.offset}`),
   listUsers: () => request<User[]>('GET', '/users'),
   createUser: (body: { email: string; password: string; role: string }) =>
     request<User>('POST', '/users', body),

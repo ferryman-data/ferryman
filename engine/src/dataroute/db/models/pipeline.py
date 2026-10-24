@@ -59,6 +59,11 @@ class Pipeline(Base):
     # How long one run may take before it is stopped and failed; NULL = the deployment's
     # DATAROUTE_RUN_TIMEOUT_SECONDS, so changing that setting moves every pipeline left on it.
     run_timeout_seconds: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
+    # When this pipeline's open alerts were raised (dataroute/alerts.py): a run that failed for
+    # good, and its SLA missed. Set once per incident, so a pipeline that keeps failing alerts
+    # once; cleared, with a recovery alert, when it recovers. NULL is "no open alert".
+    alert_failure_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    alert_sla_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     status: Mapped[PipelineStatus] = mapped_column(
         sa.Enum(PipelineStatus, name="pipeline_status", native_enum=False, length=50),
         nullable=False,

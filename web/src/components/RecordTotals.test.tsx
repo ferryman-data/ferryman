@@ -9,6 +9,7 @@ const stats = (over: Partial<RunStats> = {}): RunStats => ({
   records_inserted: 7,
   records_updated: 1193,
   records_deleted: 4,
+  counted_since: null,
   changes_counted_since: '2026-10-01T10:00:00Z',
   ...over,
 })
@@ -31,6 +32,11 @@ describe('RecordTotals', () => {
       ['Deleted', '4'],
     ])
     for (const [, , sub] of changes) expect(sub).toMatch(/^since /)
+  })
+
+  it('says which run the totals start from, since older runs may have been purged', () => {
+    const { container } = render(<RecordTotals stats={stats({ counted_since: '2026-07-26T09:00:00Z' })} />)
+    expect(cells(container)[0][2]).toMatch(/^1 successful run since Jul 26, /)
   })
 
   it('says the change counts are not recorded yet when every run predates them', () => {

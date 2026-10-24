@@ -49,6 +49,12 @@ EXPECTED = {
     ("PATCH", "/roles/{role_id}"): {"roles:update"},
     ("DELETE", "/roles/{role_id}"): {"roles:delete"},
     ("GET", "/audit"): {"audit:view"},
+    ("GET", "/alerts/channels"): {"alerts:view"},
+    ("POST", "/alerts/channels"): {"alerts:create"},
+    ("PATCH", "/alerts/channels/{channel_id}"): {"alerts:update"},
+    ("DELETE", "/alerts/channels/{channel_id}"): {"alerts:delete"},
+    ("POST", "/alerts/channels/{channel_id}/test"): {"alerts:update"},
+    ("GET", "/alerts/deliveries"): {"alerts:view"},
 }
 # Needs a login, nothing more: the shell and the catalog every signed-in user works with.
 AUTHENTICATED_ONLY = {("GET", "/me"), ("GET", "/catalog/connectors"), ("GET", "/catalog/options")}

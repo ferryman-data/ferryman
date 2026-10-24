@@ -7,11 +7,14 @@ from prometheus_client import Counter, Gauge, Histogram
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from dataroute.db.models.alert import AlertDelivery
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
+from dataroute.alerts import check_sla
 from dataroute.ops import Progress
+from dataroute.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_runs
 from dataroute.scheduler.evaluator import upcoming_run
 from dataroute.worker.cleanup import reclaim_run
 from dataroute.worker.signals import ShutdownFlag
@@ -44,6 +47,21 @@ RUNS_ACTIVE = Gauge(
     "Runs in each active status across every tenant, as of this scheduler's last tick.",
     ["status"],
 )
+# Alerts not yet delivered, read from the outbox like the queue gauges: a count that only grows,
+# or an oldest age past an hour, means alerts are not reaching anyone.
+ALERTS_PENDING = Gauge(
+    "dataroute_alerts_pending",
+    "Alert deliveries waiting to be sent or retried, across every tenant.",
+)
+OLDEST_PENDING_ALERT_SECONDS = Gauge(
+    "dataroute_oldest_pending_alert_age_seconds",
+    "How long the oldest alert delivery still pending has waited; 0 when there is none.",
+)
+HISTORY_PURGED = Counter(
+    "dataroute_history_purged",
+    "Rows this scheduler deleted under the retention settings.",
+    ["table"],
+)
 OLDEST_QUEUED_SECONDS = Gauge(
     "dataroute_oldest_queued_run_age_seconds",
     "How long the oldest run a worker could claim now has been queued; 0 when there is none.",
@@ -59,9 +77,19 @@ class SchedulerService:
         self,
         session: Session,
         stale_claim_threshold_seconds: int = 600,
+        run_retention_days: int = 0,
+        audit_retention_days: int = 0,
     ) -> None:
         self._session = session
         self._stale_threshold = stale_claim_threshold_seconds
+        # Alert deliveries are kept as long as the runs they report.
+        self._retention = {
+            "pipeline_runs": run_retention_days,
+            "audit_events": audit_retention_days,
+            "alert_deliveries": run_retention_days,
+        }
+        self._next_purge = {table: 0.0 for table in self._retention}
+        self._next_sla_check = 0.0
 
     def run(
         self,
@@ -86,6 +114,8 @@ class SchedulerService:
             except Exception:
                 log.exception("Could not read the queue for metrics")
                 self._session.rollback()
+            self.check_slas()
+            self.purge_history()
             self._session.expire_all()
             if not (shutdown is not None and shutdown.is_set()):
                 time.sleep(interval_seconds)
@@ -117,7 +147,50 @@ class SchedulerService:
         if oldest is not None and oldest.tzinfo is None:
             oldest = oldest.replace(tzinfo=timezone.utc)
         OLDEST_QUEUED_SECONDS.set(max((now - oldest).total_seconds(), 0) if oldest else 0)
+        pending, oldest_alert = self._session.execute(
+            sa.select(sa.func.count(), sa.func.min(AlertDelivery.created_at)).where(
+                AlertDelivery.status == "pending"
+            )
+        ).one()
+        if oldest_alert is not None and oldest_alert.tzinfo is None:
+            oldest_alert = oldest_alert.replace(tzinfo=timezone.utc)
+        ALERTS_PENDING.set(pending)
+        OLDEST_PENDING_ALERT_SECONDS.set(max((now - oldest_alert).total_seconds(), 0) if oldest_alert else 0)
         self._session.rollback()
+
+    def check_slas(self, now: float | None = None) -> None:
+        # Once a minute: an SLA is minutes or hours, and each SLA pipeline costs a query.
+        now = time.monotonic() if now is None else now
+        if now < self._next_sla_check:
+            return
+        self._next_sla_check = now + 60
+        try:
+            check_sla(self._session)
+        except Exception:
+            log.exception("Could not check SLAs")
+            self._session.rollback()
+
+    def purge_history(self, now: float | None = None) -> None:
+        # One batch per table per tick, so a backlog (retention just switched on) drains in
+        # short deletes without holding up scheduling; an hour's rest once a table is caught up.
+        now = time.monotonic() if now is None else now
+        purges = {
+            "pipeline_runs": purge_runs, "audit_events": purge_audit, "alert_deliveries": purge_deliveries,
+        }
+        for table, days in self._retention.items():
+            if days <= 0 or now < self._next_purge[table]:
+                continue
+            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+            try:
+                deleted = purges[table](self._session, cutoff)
+            except Exception:
+                log.exception("Could not purge old %s", table)
+                self._session.rollback()
+                deleted = 0
+            if deleted:
+                HISTORY_PURGED.labels(table).inc(deleted)
+                log.info("Purged %d %s older than %d days", deleted, table, days)
+            self._next_purge[table] = now if deleted >= PURGE_BATCH else now + 3600
 
     def _enqueue_scheduled_runs(self) -> None:
         pipelines = self._session.scalars(

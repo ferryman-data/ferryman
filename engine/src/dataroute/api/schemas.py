@@ -1,7 +1,7 @@
 from datetime import datetime
 import uuid
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -217,6 +217,8 @@ class RunStatsOut(BaseModel):
     records_inserted: int
     records_updated: int
     records_deleted: int
+    # The oldest successful run counted; run retention purges older ones.
+    counted_since: str | None
     # When the change counts start: older successful runs count towards records_read only.
     changes_counted_since: str | None
 
@@ -348,3 +350,58 @@ class PermissionOut(BaseModel):
     permission: str
     description: str
     implies: list[str]
+
+
+AlertChannelName = Annotated[str, Field(min_length=1, max_length=100)]
+WebhookUrl = Annotated[str, Field(min_length=1, max_length=2048)]
+
+
+class AlertChannelCreate(BaseModel):
+    name: AlertChannelName
+    url: WebhookUrl
+    format: Literal["slack", "json"] = "slack"
+    enabled: bool = True
+
+
+class AlertChannelUpdate(BaseModel):
+    name: AlertChannelName | None = None
+    # Omitted keeps the stored URL, which is never sent back.
+    url: WebhookUrl | None = None
+    format: Literal["slack", "json"] | None = None
+    enabled: bool | None = None
+
+
+class AlertChannelOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    url_host: str
+    format: str
+    enabled: bool
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AlertTestOut(BaseModel):
+    ok: bool
+    error: str | None
+
+
+class AlertDeliveryOut(BaseModel):
+    id: uuid.UUID
+    channel_id: uuid.UUID | None
+    channel_name: str
+    pipeline_id: uuid.UUID | None
+    pipeline_name: str | None
+    event: str
+    text: str
+    status: str
+    attempts: int
+    last_error: str | None
+    created_at: datetime
+    sent_at: datetime | None
+
+
+class AlertDeliveryPage(BaseModel):
+    items: list[AlertDeliveryOut]
+    total: int
