@@ -59,6 +59,14 @@
   --surface-3: #21252d;
   --border: #1d2026;
   --border-strong: #2d323b;
+  /* The outline of a surface that stands on the page or floats over it (card, table, metric
+     strip, dialog, menu, toast): about 1.7:1 on --bg, where --border's 1.21:1 left a card on
+     the near-black page with no visible edge. --border stays for dividers inside them. */
+  --border-container: #353a44;
+  /* A text field's or a Select's outline, which is what shows where the control is: at least
+     3:1 on --bg, --surface and --surface-2 (WCAG 1.4.11). On --border an empty field was 1.1:1,
+     invisible. */
+  --border-control: #626874;
   --hairline: rgba(255, 255, 255, 0.05);
 
   --text: #f3f4f6;
@@ -111,9 +119,11 @@
   --radius-full: 999px;
   /* Elevation: in-page surfaces get a soft --shadow-sm; things that float above the page —
      dialogs, popovers, toasts — use --shadow-overlay. */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  /* Dark surfaces also catch a faint light along their top edge; a shadow alone barely shows on
+     the near-black page. The light theme's white surfaces need neither. */
+  --shadow-sm: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.25);
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-  --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-overlay: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 24px rgba(0, 0, 0, 0.45);
   --dur-fast: 100ms;
   --dur: 160ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
@@ -146,6 +156,8 @@
   --surface-3: #e8e8e3;
   --border: #e3e3dd;
   --border-strong: #c7c7be;
+  --border-container: #c4c4ba;
+  --border-control: #8a8a80;
   --hairline: rgba(15, 18, 12, 0.04);
 
   --text: #14160f;
@@ -402,7 +414,7 @@ textarea {
   line-height: var(--lh-base);
   color: var(--text);
   background: var(--surface-2);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-md);
   padding: 0 var(--space-3);
   transition:
@@ -418,7 +430,7 @@ textarea {
 }
 input:hover,
 select:hover {
-  border-color: var(--border-strong);
+  border-color: var(--muted);
 }
 input::placeholder {
   color: var(--muted);
@@ -527,7 +539,7 @@ input::placeholder {
   width: 336px;
   padding: var(--space-8);
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
 }
@@ -788,7 +800,7 @@ table.grid {
   border-collapse: separate;
   border-spacing: 0;
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-lg);
   overflow: hidden;
   font-size: var(--fs-base);
@@ -945,7 +957,7 @@ table.grid.col-table input[type='checkbox'] {
   text-align: left;
   color: var(--text);
   background: var(--surface-2);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-md);
   padding: 0 var(--space-3);
   transition:
@@ -954,7 +966,7 @@ table.grid.col-table input[type='checkbox'] {
     background var(--t);
 }
 .select-trigger:hover:not(:disabled) {
-  border-color: var(--border-strong);
+  border-color: var(--muted);
 }
 .select-trigger[aria-expanded='true'] {
   border-color: var(--accent-line);
@@ -995,7 +1007,7 @@ table.grid.col-table input[type='checkbox'] {
   max-height: 260px;
   overflow-y: auto;
   background: var(--surface-2);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-overlay);
 }
@@ -1103,7 +1115,7 @@ table.grid td.last-run {
 /* Cards / forms */
 .card {
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-lg);
   padding: var(--space-6);
   margin-bottom: var(--space-6);
@@ -1359,7 +1371,7 @@ table.grid td.last-run {
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   background: var(--surface-2);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-overlay);
   font-size: var(--fs-base);
@@ -1539,7 +1551,7 @@ table.grid td.last-run {
 .metric-strip {
   display: flex;
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
   margin-bottom: var(--space-8);
@@ -1799,7 +1811,7 @@ table.grid td.last-run {
   padding: var(--space-2) var(--space-3);
   background: var(--surface-3);
   color: var(--text);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-md);
   font-size: var(--fs-sm);
   font-weight: var(--fw-regular);
@@ -2397,7 +2409,7 @@ td.empty .empty-t {
   padding: var(--space-2) var(--space-3);
   background: var(--surface-3);
   color: var(--text);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-overlay);
   font-size: var(--fs-sm);
@@ -2587,7 +2599,7 @@ td.empty .empty-t {
     margin-bottom: var(--space-3);
     padding: var(--space-4);
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-container);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-sm);
   }
@@ -2666,7 +2678,7 @@ td.empty .empty-t {
   width: min(460px, 100%);
   padding: var(--space-6);
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-overlay);
   /* The trigger lives inside td.actions-cell, so the dialog inherits the table's

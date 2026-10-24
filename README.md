@@ -267,7 +267,9 @@ The database is the record of every run, its status and its row counts; the UI a
 | `dataroute_http_requests_total{method,route,status}` | counter | API | Requests by route template (`/pipelines/{pipeline_id}`), never the raw path. `route="unmatched"` is a request no route took, including the CSRF check's refusals. |
 | `dataroute_http_request_duration_seconds{method,route}` | histogram | API | Request time by route template. |
 
-Each process also exports the client library's standard `process_*` and `python_*` metrics (memory, CPU, open files, garbage collection).
+Each process also exports the client library's standard metrics: `process_resident_memory_bytes`, `process_cpu_seconds_total`, `process_open_fds` against `process_max_fds`, `process_start_time_seconds`, `python_gc_*` and `python_info`. With one process per container, they are close to each pod's own memory and CPU.
+
+They describe the process, not its container. Memory against the container's limit, CPU throttling, restarts and OOM kills are only visible to the platform: on Kubernetes, the kubelet's cAdvisor metrics and kube-state-metrics, which DataRoute neither ships nor needs. An OOM kill shows up there as a restart, with nothing in DataRoute's own log; the run it was executing is re-queued by the stale-claim sweep and counts as an attempt.
 
 The two queue gauges are read from the database by every scheduler replica, so they agree: aggregate them with `max`, never `sum`. Every other metric is per process; sum across pods.
 
