@@ -1069,6 +1069,8 @@ table.grid.col-table input[type='checkbox'] {
   flex-direction: row;
   align-items: center;
   gap: var(--space-2);
+  /* A two-word label ("Created by") wrapped beside its select. */
+  white-space: nowrap;
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   font-weight: var(--fw-regular);
@@ -1840,7 +1842,8 @@ table.grid td.last-run {
 }
 
 /* Enum (radio-group) fields */
-.form fieldset.enum-field {
+.form fieldset.enum-field,
+.modal fieldset.modal-field {
   border: 0;
   margin: 0;
   padding: 0;
@@ -1848,7 +1851,8 @@ table.grid td.last-run {
   flex-direction: column;
   gap: var(--space-2);
 }
-.form fieldset.enum-field legend {
+.form fieldset.enum-field legend,
+.modal fieldset.modal-field legend {
   padding: 0;
   margin-bottom: var(--space-2);
   font-size: var(--fs-sm);
@@ -2701,6 +2705,10 @@ td.empty .empty-t {
   margin-bottom: var(--space-4);
   font-size: var(--fs-base);
   color: var(--text-2);
+}
+/* A choice inside a dialog, set off from the body above it like a typed confirmation. */
+.modal fieldset.modal-field {
+  margin-top: var(--space-4);
 }
 .modal-typed {
   display: flex;

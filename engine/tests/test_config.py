@@ -92,3 +92,16 @@ def test_settings_reject_a_negative_retention(monkeypatch):
     monkeypatch.setenv("DATAROUTE_AUDIT_RETENTION_DAYS", "-1")
     with pytest.raises(ValueError, match="audit_retention_days"):
         Settings()
+
+
+def test_a_key_gets_600_requests_a_minute_by_default(monkeypatch):
+    monkeypatch.delenv("DATAROUTE_API_KEY_RATE_LIMIT", raising=False)
+    assert Settings().api_key_rate_limit == 600
+
+
+@pytest.mark.parametrize("value", ["-1", "10001"])
+def test_the_key_rate_limit_is_0_to_10000(monkeypatch, value):
+    # The limiter keeps a timestamp per request in the window, per key, so a huge limit is memory.
+    monkeypatch.setenv("DATAROUTE_API_KEY_RATE_LIMIT", value)
+    with pytest.raises(ValueError, match="api_key_rate_limit"):
+        Settings()

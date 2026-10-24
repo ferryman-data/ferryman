@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
 import AdminUsers from './AdminUsers'
 import { api, type Role, type User } from '../api/client'
 import { expectCardLabels } from '../test/cards'
@@ -45,11 +46,14 @@ function renderPage(users: User[] = [me, other], viewer: User = me, roles: Role[
     logout: vi.fn(),
   } as never)
   vi.spyOn(api, 'listRoles').mockResolvedValue(roles)
+  vi.spyOn(api, 'listApiKeys').mockResolvedValue([])
   const list = vi.spyOn(api, 'listUsers').mockResolvedValue(users)
   render(
-    <ToastProvider>
-      <AdminUsers />
-    </ToastProvider>,
+    <MemoryRouter>
+      <ToastProvider>
+        <AdminUsers />
+      </ToastProvider>
+    </MemoryRouter>,
   )
   return list
 }
@@ -327,5 +331,43 @@ describe('AdminUsers permissions', () => {
     await waitFor(() => expect(screen.getByText('member@x.dev')).toBeInTheDocument())
     expect(api.listRoles).not.toHaveBeenCalled()
     expect(screen.getByText('Member', { selector: '.tag' })).toBeInTheDocument()
+  })
+})
+
+describe('AdminUsers and the API keys a user made', () => {
+  // Keys belong to the tenant and outlive their creator, so deleting a departed user or
+  // resetting a compromised one leaves their keys working; the dialogs say which.
+  const theirKey = {
+    id: 'k1',
+    name: 'ci-deploy',
+    prefix: 'drk_abcdefgh',
+    permissions: ['runs:view'],
+    created_by: 'member@x.dev',
+    created_by_id: 'u2',
+    created_at: '2026-10-01T00:00:00Z',
+    expires_at: '2027-01-01T00:00:00Z',
+    last_used_at: null,
+    expired: false,
+  }
+
+  it('names them when deleting the user', async () => {
+    renderPage()
+    vi.spyOn(api, 'listApiKeys').mockResolvedValue([theirKey])
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete member@x.dev' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete user' })
+    expect(await within(dialog).findByText('ci-deploy')).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: 'Review it' })).toHaveAttribute(
+      'href',
+      '/admin/api-keys?created_by=u2',
+    )
+  })
+
+  it('names them when resetting the password', async () => {
+    renderPage()
+    vi.spyOn(api, 'listApiKeys').mockResolvedValue([theirKey])
+    await waitFor(() => expect(screen.getAllByText('Reset password').length).toBeGreaterThan(0))
+    fireEvent.click(screen.getAllByText('Reset password')[1])
+    const dialog = screen.getByRole('dialog', { name: 'Reset password' })
+    expect(await within(dialog).findByText('ci-deploy')).toBeInTheDocument()
   })
 })

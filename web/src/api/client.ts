@@ -268,6 +268,8 @@ export interface ApiKey {
   prefix: string
   permissions: string[]
   created_by: string
+  // Who holds the key's current secret: whoever created it, or rotated it last.
+  created_by_id: string | null
   created_at: string
   expires_at: string
   last_used_at: string | null
@@ -380,6 +382,8 @@ export const api = {
   apiKeyPermissions: () => request<PermissionInfo[]>('GET', '/api-keys/permissions'),
   createApiKey: (body: { name: string; permissions: string[]; expires_in_days: number }) =>
     request<ApiKeyCreated>('POST', '/api-keys', body),
+  rotateApiKey: (id: string, body: { expires_in_days: number }) =>
+    request<ApiKeyCreated>('POST', `/api-keys/${id}/rotate`, body),
   revokeApiKey: (id: string) => request<void>('DELETE', `/api-keys/${id}`),
   listAlertDeliveries: (params: { limit: number; offset: number }) =>
     request<AlertDeliveryPage>('GET', `/alerts/deliveries?limit=${params.limit}&offset=${params.offset}`),

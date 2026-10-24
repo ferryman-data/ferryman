@@ -101,6 +101,7 @@ def _serialize(key: ApiKey, now: datetime) -> dict:
         "prefix": key.prefix,
         "permissions": sorted(key.permissions),
         "created_by": key.created_by_email,
+        "created_by_id": key.created_by_id,
         "created_at": key.created_at,
         "expires_at": key.expires_at,
         "last_used_at": key.last_used_at,
@@ -158,14 +159,43 @@ def create_key(db, actor: Principal, payload) -> dict:
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status_code=409, detail=f"An API key named {name} already exists")
+        raise HTTPException(
+            status_code=409,
+            detail=f"An API key named {name} already exists. Rotate it for a new secret under the same name.",
+        )
+    return {**_serialize(key, now), "token": token}
+
+
+def _key_in_tenant(db, tenant_id, key_id) -> ApiKey:
+    key = db.get(ApiKey, key_id)
+    if key is None or key.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="API key not found")
+    return key
+
+
+def rotate_key(db, actor: Principal, key_id, payload) -> dict:
+    # The same key (name, permissions, id) with a new secret and a new expiry; the old secret
+    # stops working at once. It hands out a secret carrying the key's permissions, so it takes
+    # what creating that key would: api_keys:create and every permission the key holds. Whoever
+    # rotates becomes the key's creator, since they now hold the only copy of its secret.
+    key = _key_in_tenant(db, actor.tenant_id, key_id)
+    _clean_permissions(actor, key.permissions)
+    now = datetime.now(timezone.utc)
+    token = generate()
+    key.prefix = token[:PREFIX_LENGTH]
+    key.secret_hash = hash_token(token)
+    key.created_by_id = actor.id
+    key.created_by_email = actor.name
+    key.created_at = now
+    key.expires_at = now + timedelta(days=payload.expires_in_days)
+    key.last_used_at = None
+    key.expiry_alerted_at = None
+    db.commit()
     return {**_serialize(key, now), "token": token}
 
 
 def revoke_key(db, tenant_id, key_id) -> str:
-    key = db.get(ApiKey, key_id)
-    if key is None or key.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="API key not found")
+    key = _key_in_tenant(db, tenant_id, key_id)
     name = key.name
     db.delete(key)
     db.commit()

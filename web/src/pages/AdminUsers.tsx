@@ -7,6 +7,7 @@ import { useToast } from '../toast/ToastContext'
 import Select from '../components/Select'
 import ConfirmDialog from '../components/ConfirmDialog'
 import DeleteButton from '../components/DeleteButton'
+import KeysMadeBy from '../components/KeysMadeBy'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
@@ -300,6 +301,7 @@ export default function AdminUsers() {
           <p className="muted small">
             {mismatch ? "The passwords don't match." : `At least ${MIN_PASSWORD} characters.`}
           </p>
+          <KeysMadeBy userId={resetting.id} />
         </ConfirmDialog>
       )}
       {pendingDelete && (
@@ -313,7 +315,9 @@ export default function AdminUsers() {
           busy={busy}
           onConfirm={() => remove(pendingDelete)}
           onCancel={() => setPendingDelete(null)}
-        />
+        >
+          <KeysMadeBy userId={pendingDelete.id} />
+        </ConfirmDialog>
       )}
     </div>
   )

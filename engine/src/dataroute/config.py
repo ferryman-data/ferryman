@@ -26,8 +26,9 @@ class Settings(BaseSettings):
     api_session_secret: str | None = None
     api_session_max_age_seconds: int = 12 * 3600
     # Requests one API key may make a minute, per API process; 0 lets a key make any number.
-    # Meant to stop a runaway script, not to contain a leaked key.
-    api_key_rate_limit: int = Field(default=600, ge=0)
+    # Meant to stop a runaway script, not to contain a leaked key. Capped because the limiter
+    # keeps one timestamp per request in the window, per key.
+    api_key_rate_limit: int = Field(default=600, ge=0, le=10_000)
     # Secure cookie flag; set false only for plain-http local development.
     api_session_https_only: bool = True
     # Lets destination connections use DataRoute's own database server (never sources, and

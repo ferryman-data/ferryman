@@ -18,6 +18,7 @@ const key = (over: Partial<ApiKey> = {}): ApiKey => ({
   prefix: 'drk_ab12cd34',
   permissions: ['pipelines:operate', 'pipelines:view', 'runs:view'],
   created_by: 'admin@x.dev',
+  created_by_id: 'u1',
   created_at: '2026-10-24T10:00:00Z',
   expires_at: inDays(90),
   last_used_at: null,
@@ -45,9 +46,9 @@ function stub(keys: ApiKey[] = [key()]) {
   vi.spyOn(api, 'apiKeyPermissions').mockResolvedValue(CATALOG)
 }
 
-const renderPage = () =>
+const renderPage = (url = '/admin/api-keys') =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[url]}>
       <ToastProvider>
         <ApiKeys />
       </ToastProvider>
@@ -187,5 +188,65 @@ describe('API keys', () => {
     expect(screen.queryByRole('button', { name: '+ New key' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Revoke ci-deploy' })).toBeNull()
     expect(permissions).not.toHaveBeenCalled()
+  })
+
+  it('rotates a key: same name, a new secret shown once, a new expiry', async () => {
+    signInAs('ADMIN')
+    stub()
+    const rotate = vi.spyOn(api, 'rotateApiKey').mockResolvedValue({ ...key(), token: 'drk_rotated-secret' })
+    renderPage()
+    fireEvent.click(within(await rowOf('ci-deploy')).getByRole('button', { name: 'Rotate ci-deploy' }))
+    const dialog = screen.getByRole('dialog', { name: 'Rotate API key' })
+    expect(within(dialog).getByText(/current secret stops working at once/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByLabelText('365 days'))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Rotate key' }))
+    await waitFor(() => expect(rotate).toHaveBeenCalledWith('k1', { expires_in_days: 365 }))
+    const shown = await screen.findByRole('dialog', { name: 'Copy your new API key' })
+    expect(within(shown).getByLabelText('New API key')).toHaveValue('drk_rotated-secret')
+  })
+
+  it('keeps the rotate dialog open with the reason when the server refuses', async () => {
+    signInAs('ADMIN')
+    stub()
+    vi.spyOn(api, 'rotateApiKey').mockRejectedValue(
+      new Error("You can't grant what you don't hold: pipelines:delete"),
+    )
+    renderPage()
+    fireEvent.click(within(await rowOf('ci-deploy')).getByRole('button', { name: 'Rotate ci-deploy' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate key' }))
+    expect(await screen.findByText(/pipelines:delete/)).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Rotate API key' })).toBeInTheDocument()
+  })
+
+  it('shows only the keys one person made when the URL names them', async () => {
+    signInAs('ADMIN')
+    stub([
+      key({ id: 'a', name: 'mine', created_by: 'admin@x.dev', created_by_id: 'u1' }),
+      key({ id: 'b', name: 'theirs', created_by: 'leaver@x.dev', created_by_id: 'u2' }),
+    ])
+    renderPage('/admin/api-keys?created_by=u2')
+    await rowOf('theirs')
+    expect(screen.queryByText('mine', { selector: 'td.grow' })).toBeNull()
+    fireEvent.click(screen.getByLabelText('Filter by creator'))
+    fireEvent.click(await screen.findByRole('option', { name: 'Anyone' }))
+    expect(await screen.findByText('mine', { selector: 'td.grow' })).toBeInTheDocument()
+  })
+
+  it('says when the person named has no keys, and offers all of them', async () => {
+    signInAs('ADMIN')
+    stub()
+    renderPage('/admin/api-keys?created_by=nobody')
+    expect(await screen.findByText(/No working or expired keys were made by this person/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+    expect(await rowOf('ci-deploy')).toBeInTheDocument()
+  })
+
+  it('offers rotation only to someone who may create keys', async () => {
+    signInAs(['api_keys:view', 'api_keys:revoke'])
+    stub()
+    renderPage()
+    const row = await rowOf('ci-deploy')
+    expect(within(row).queryByRole('button', { name: 'Rotate ci-deploy' })).toBeNull()
+    expect(within(row).getByRole('button', { name: 'Revoke ci-deploy' })).toBeInTheDocument()
   })
 })

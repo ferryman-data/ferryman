@@ -231,9 +231,78 @@ def test_expiry_defaults_to_ninety_days(client, user):
     assert expires - made == timedelta(days=90)
 
 
-def test_a_name_is_used_once_per_tenant(client, user):
+def test_a_name_is_used_once_per_tenant_and_the_refusal_points_at_rotation(client, user):
     _key(client, user)
-    assert _create(client).status_code == 409
+    r = _create(client)
+    assert r.status_code == 409
+    assert "Rotate it" in r.json()["detail"]
+
+
+def test_rotating_keeps_the_key_and_its_name_and_swaps_the_secret(client, bare_client, user, api_engine):
+    created = _key(client, user)
+    with Session(api_engine) as s:
+        row = s.get(ApiKey, uuid.UUID(created["id"]))
+        row.expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+        row.expiry_alerted_at = datetime.now(timezone.utc) - timedelta(days=15)
+        s.commit()
+    r = client.post(f"/api-keys/{created['id']}/rotate", json={"expires_in_days": 30})
+    assert r.status_code == 200
+    rotated = r.json()
+    assert (rotated["id"], rotated["name"], rotated["permissions"]) == (
+        created["id"], created["name"], created["permissions"],
+    )
+    assert rotated["token"] != created["token"] and rotated["prefix"] == rotated["token"][:12]
+    assert rotated["expired"] is False
+    made = datetime.fromisoformat(rotated["created_at"])
+    assert datetime.fromisoformat(rotated["expires_at"]) - made == timedelta(days=30)
+    assert bare_client.get("/pipelines", headers=_bearer(created["token"])).status_code == 401
+    assert bare_client.get("/pipelines", headers=_bearer(rotated["token"])).status_code == 200
+    with Session(api_engine) as s:
+        assert s.get(ApiKey, uuid.UUID(created["id"])).expiry_alerted_at is None
+        assert s.scalar(sa.select(AuditEvent.target_name).where(AuditEvent.action == "api_key.rotate")) == "ci"
+
+
+def test_whoever_rotates_becomes_the_creator_and_must_hold_what_the_key_holds(client, user, api_engine):
+    created = _key(client, user, permissions=["pipelines:view", "pipelines:delete", "runs:view"])
+    with Session(api_engine) as s:
+        role = Role(
+            id=uuid.uuid4(), tenant_id=user.tenant_id, name="rotator",
+            permissions=["api_keys:view", "api_keys:create", "pipelines:view", "runs:view"],
+        )
+        s.add(role)
+        s.flush()
+        s.add(User(
+            id=uuid.uuid4(), tenant_id=user.tenant_id, email="rot@b.com",
+            password_hash=hash_password("pw"), role=str(role.id),
+        ))
+        s.commit()
+    client.post("/auth/logout")
+    _login(client, SimpleNamespace(email="rot@b.com", password="pw"))
+    r = client.post(f"/api-keys/{created['id']}/rotate", json={})
+    assert r.status_code == 403
+    assert "pipelines:delete" in r.json()["detail"]
+    narrow = _create(client, name="narrow").json()
+    client.post("/auth/logout")
+    _login(client, user)
+    assert client.post(f"/api-keys/{narrow['id']}/rotate", json={}).json()["created_by"] == user.email
+
+
+def test_another_tenant_s_key_cannot_be_rotated(client, user, api_engine):
+    from dataroute.db.models.tenant import Tenant
+
+    created = _key(client, user)
+    with Session(api_engine) as s:
+        other = Tenant(id=uuid.uuid4(), name="other")
+        s.add(other)
+        s.flush()
+        s.get(ApiKey, uuid.UUID(created["id"])).tenant_id = other.id
+        s.commit()
+    assert client.post(f"/api-keys/{created['id']}/rotate", json={}).status_code == 404
+
+
+def test_the_list_says_who_made_each_key_by_id_too(client, user):
+    _key(client, user)
+    assert client.get("/api-keys").json()[0]["created_by_id"] == str(user.id)
 
 
 def test_a_member_cannot_see_or_make_keys(client, member):

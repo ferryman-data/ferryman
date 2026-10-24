@@ -408,11 +408,18 @@ class AlertDeliveryPage(BaseModel):
     total: int
 
 
+# Every key expires: a forgotten one stops working by itself.
+ExpiresInDays = Annotated[int, Field(strict=True, ge=1, le=365)]
+
+
 class ApiKeyCreate(BaseModel):
     name: Annotated[str, Field(min_length=1, max_length=100)]
     permissions: list[str]
-    # Every key expires: a forgotten one stops working by itself.
-    expires_in_days: Annotated[int, Field(strict=True, ge=1, le=365)] = 90
+    expires_in_days: ExpiresInDays = 90
+
+
+class ApiKeyRotate(BaseModel):
+    expires_in_days: ExpiresInDays = 90
 
 
 class ApiKeyOut(BaseModel):
@@ -421,6 +428,7 @@ class ApiKeyOut(BaseModel):
     prefix: str
     permissions: list[str]
     created_by: str
+    created_by_id: uuid.UUID | None
     created_at: datetime
     expires_at: datetime
     last_used_at: datetime | None
