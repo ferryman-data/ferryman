@@ -98,18 +98,48 @@ def test_the_key_alone_decides_even_with_a_session_cookie(bare_client, user, api
     r = bare_client.get("/pipelines", headers=bad)
     assert r.status_code == 401
     assert r.headers["WWW-Authenticate"] == "Bearer"
-    # Any Authorization header skips the CSRF check, so it must never fall back to the cookie:
-    # otherwise a junk header would carry a cross-site request on the admin's session.
+    # A key header skips the CSRF check, so a bad key must never fall back to the cookie:
+    # otherwise a junk key would carry a cross-site request on the admin's session.
     r = bare_client.post(f"/pipelines/{pid}/runs", headers=bad)
     assert r.status_code == 401
     with Session(api_engine) as s:
         assert s.scalars(sa.select(PipelineRun)).all() == []
 
 
-@pytest.mark.parametrize("header", ["Basic dXNlcjpwdw==", "Bearer", "Bearer   ", "drk_abc", ""])
-def test_a_malformed_authorization_header_is_a_401(bare_client, header):
+@pytest.mark.parametrize("header", ["Basic dXNlcjpwdw==", "Bearer", "Bearer   ", "drk_abc", "", "Bearer eyJhbGc.x.y"])
+def test_a_header_that_is_not_a_key_signs_nobody_in(bare_client, header):
     r = bare_client.get("/pipelines", headers={"Authorization": header})
-    assert r.status_code == 401
+    assert (r.status_code, r.json()["detail"]) == (401, "Not authenticated")
+
+
+def _session(bare_client, user):
+    r = bare_client.post(
+        "/auth/login", json={"email": user.email, "password": user.password},
+        headers={"X-Requested-With": "1"},
+    )
+    assert r.status_code == 200
+
+
+@pytest.mark.parametrize("header", ["Basic dXNlcjpwdw==", "Bearer eyJhbGciOiJSUzI1NiJ9.x.y"])
+def test_a_login_proxy_s_authorization_header_leaves_the_session_in_charge(bare_client, user, header):
+    # A Basic-auth proxy (the browser re-sends the header on every request) or an SSO proxy
+    # (its JWT forwarded upstream) put an Authorization header on every request the SPA makes;
+    # read as a key, every one was refused and nobody could use the app.
+    _session(bare_client, user)
+    assert bare_client.get("/pipelines", headers={"Authorization": header}).status_code == 200
+    assert bare_client.get("/me", headers={"Authorization": header}).status_code == 200
+
+
+def test_a_cross_site_post_carrying_basic_credentials_still_needs_the_csrf_header(bare_client, user, api_engine):
+    # Browsers attach cached Basic credentials to cross-site form posts, so a Basic header must
+    # not skip the CSRF check now that it falls back to the session.
+    _session(bare_client, user)
+    pid = _seed_pipeline_only(api_engine, user.tenant_id)
+    r = bare_client.post(f"/pipelines/{pid}/runs", headers={"Authorization": "Basic dXNlcjpwdw=="})
+    assert r.status_code == 403
+    assert "X-Requested-With" in r.json()["detail"]
+    with Session(api_engine) as s:
+        assert s.scalars(sa.select(PipelineRun)).all() == []
 
 
 def test_an_expired_key_is_refused_and_says_so(client, bare_client, user, api_engine):
@@ -272,7 +302,7 @@ def test_no_response_echoes_the_key(client, bare_client, user):
 def test_last_used_is_written_at_most_once_a_minute(client, user, api_engine):
     created = _key(client, user)
     t0 = datetime(2026, 10, 24, 12, 0, tzinfo=timezone.utc)
-    header = f"Bearer {created['token']}"
+    token = created["token"]
 
     def last_used():
         with Session(api_engine) as s:
@@ -282,13 +312,13 @@ def test_last_used_is_written_at_most_once_a_minute(client, user, api_engine):
     with Session(api_engine) as s:
         s.get(ApiKey, uuid.UUID(created["id"])).expires_at = t0 + timedelta(days=1)
         s.commit()
-        api_keys.authenticate(s, header, now=t0)
+        api_keys.authenticate(s, token, now=t0)
     assert last_used() == t0
     with Session(api_engine) as s:
-        api_keys.authenticate(s, header, now=t0 + timedelta(seconds=59))
+        api_keys.authenticate(s, token, now=t0 + timedelta(seconds=59))
     assert last_used() == t0
     with Session(api_engine) as s:
-        api_keys.authenticate(s, header, now=t0 + timedelta(seconds=61))
+        api_keys.authenticate(s, token, now=t0 + timedelta(seconds=61))
     assert last_used() == t0 + timedelta(seconds=61)
 
 

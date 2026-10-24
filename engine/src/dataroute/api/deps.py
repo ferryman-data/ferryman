@@ -43,15 +43,15 @@ def _session_user(request: Request, db: Session) -> User:
 def current_principal(request: Request, db: Session = Depends(get_session)) -> Principal:
     # A request that presents a key is judged by the key alone: the cookie is ignored, so a
     # bad key never falls back to whoever is signed in in that browser.
-    header = request.headers.get("authorization")
-    if header is not None:
-        return api_keys.authenticate(db, header, request.app.state.key_rate_limit)
+    token = api_keys.presented_key(request.headers.get("authorization"))
+    if token is not None:
+        return api_keys.authenticate(db, token, request.app.state.key_rate_limit)
     return principal.of_user(db, _session_user(request, db))
 
 
 def current_user(request: Request, db: Session = Depends(get_session)) -> User:
     # Routes about the signed-in person (/me). An API key has no profile.
-    if request.headers.get("authorization") is not None:
+    if api_keys.presented_key(request.headers.get("authorization")) is not None:
         raise HTTPException(status_code=403, detail="API keys have no profile; this needs a signed-in user")
     return _session_user(request, db)
 

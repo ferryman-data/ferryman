@@ -45,12 +45,23 @@ def _refused(detail: str) -> HTTPException:
     return HTTPException(status_code=401, detail=detail, headers={"WWW-Authenticate": "Bearer"})
 
 
-def authenticate(db, header: str, limit: KeyRateLimit | None = None, now: datetime | None = None) -> Principal:
+def presented_key(header: str | None) -> str | None:
+    # The one test of whether a request presents an API key, for both the auth dependency and
+    # the CSRF check. Only "Bearer drk_…" counts: any other Authorization header (Basic from a
+    # login proxy, which browsers re-send on their own, even cross-site; an SSO proxy's Bearer
+    # JWT) is not ours, so the session decides and the CSRF check applies to it.
+    if header is None:
+        return None
+    scheme, _, token = header.strip().partition(" ")
+    token = token.strip()
+    if scheme.lower() != "bearer" or not token.startswith(TOKEN_PREFIX):
+        return None
+    return token
+
+
+def authenticate(db, token: str, limit: KeyRateLimit | None = None, now: datetime | None = None) -> Principal:
     now = now or datetime.now(timezone.utc)
-    scheme, _, token = header.partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
-        raise _refused("Use Authorization: Bearer <API key>")
-    key = db.scalar(select(ApiKey).where(ApiKey.secret_hash == hash_token(token.strip())))
+    key = db.scalar(select(ApiKey).where(ApiKey.secret_hash == hash_token(token)))
     if key is None:
         API_KEY_AUTH.labels("unknown").inc()
         raise _refused("Invalid API key")

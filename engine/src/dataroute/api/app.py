@@ -8,6 +8,7 @@ from prometheus_client import Counter, Histogram
 from sqlalchemy import Engine
 from starlette.middleware.sessions import SessionMiddleware
 
+from dataroute.api.api_keys import presented_key
 from dataroute.api.routes.auth import router as auth_router
 from dataroute.api.routes.catalog import router as catalog_router
 from dataroute.api.routes.connections import router as connections_router
@@ -77,13 +78,14 @@ def create_app(
 
     @app.middleware("http")
     async def require_csrf_header(request: Request, call_next):
-        # A request carrying an API key is authenticated by that header alone (deps ignore the
-        # cookie then), and a browser can't add it to a cross-site request without the preflight
-        # this API never grants.
+        # A request presenting an API key is authenticated by the key alone (deps ignore the
+        # cookie then), and a browser can't add one to a cross-site request without the preflight
+        # this API never grants. Exactly the key path's own test (api_keys.presented_key): a Basic
+        # header, which browsers do re-send cross-site, must not skip this check.
         if (
             request.method not in _SAFE_METHODS
             and CSRF_HEADER not in request.headers
-            and "authorization" not in request.headers
+            and presented_key(request.headers.get("authorization")) is None
         ):
             return JSONResponse(
                 status_code=403, content={"detail": f"Missing {CSRF_HEADER} header"}
