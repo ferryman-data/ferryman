@@ -1,6 +1,7 @@
 import logging
 import threading
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 import sqlalchemy as sa
@@ -28,8 +29,10 @@ class ClaimHeartbeat:
         run_id: uuid.UUID,
         claim_token: uuid.UUID | None,
         interval_seconds: float,
+        on_beat: Callable[[], None] | None = None,
     ) -> None:
         self._engine = engine
+        self._on_beat = on_beat
         self._run_id = run_id
         self._claim_token = claim_token
         self._interval = interval_seconds
@@ -76,6 +79,9 @@ class ClaimHeartbeat:
                 self.beat()
             except Exception:
                 log.exception("Heartbeat for run %s failed; retrying", self._run_id)
+            # Whether or not the beat reached the database: it says the thread is turning.
+            if self._on_beat is not None:
+                self._on_beat()
             if self.lost:
                 log.warning("Run %s was claimed by another worker", self._run_id)
                 return

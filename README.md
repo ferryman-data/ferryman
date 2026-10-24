@@ -136,10 +136,12 @@ DATAROUTE_SEED_MEMBER_EMAIL=member@example.com DATAROUTE_SEED_MEMBER_PASSWORD=ch
 Run the three engine processes, each in its own terminal with the same environment:
 
 ```bash
-uv run dataroute-api         # listens on :8000
-uv run dataroute-scheduler
-uv run dataroute-worker
+uv run dataroute-api                               # listens on :8000
+uv run dataroute-scheduler                         # probes on :9110
+DATAROUTE_OPS_PORT=9111 uv run dataroute-worker    # probes on :9111
 ```
+
+The scheduler and the worker each serve their health probes on `DATAROUTE_OPS_PORT` (9110 by default), so on one machine give each process its own port, or the second fails to start with "Address already in use".
 
 Run the UI:
 
@@ -181,9 +183,9 @@ git config core.hooksPath .githooks
 |---|---|---|---|
 | Control-plane Postgres | Any Postgres 16 you operate | 1 | Holds all state and the job queue. Back it up. |
 | Migrations | `engine/Dockerfile.api` image, `alembic upgrade head` | Once per release | Run it to completion before starting the new API, scheduler and worker. |
-| API | `engine/Dockerfile.api`, `dataroute-api` | 1 or more | Listens on `0.0.0.0:8000`. `GET /health` is the health check, and the image defines a `HEALTHCHECK` for it. |
-| Scheduler | `engine/Dockerfile.scheduler`, `dataroute-scheduler` | 1 | Running more is safe: the database prevents a duplicate run being queued. |
-| Worker | `engine/Dockerfile.worker`, `dataroute-worker` | 1 or more | Scale out for throughput; workers claim runs through the database. Includes the SQL Server ODBC driver. |
+| API | `engine/Dockerfile.api`, `dataroute-api` | 1 or more | Listens on `0.0.0.0:8000`, which also serves its health probes (see below). |
+| Scheduler | `engine/Dockerfile.scheduler`, `dataroute-scheduler` | 1 | Running more is safe: the database prevents a duplicate run being queued. Health probes on port `9110`. |
+| Worker | `engine/Dockerfile.worker`, `dataroute-worker` | 1 or more | Scale out for throughput; workers claim runs through the database. Includes the SQL Server ODBC driver. Health probes on port `9110`. |
 | Web | `web/Dockerfile`, `--target web` (nginx) | 1 or more | Serves the SPA and forwards `/api/*` to the API. Listens on `8080`. See below. |
 
 The images run as an unprivileged user (uid 10001) and start their process directly, so it receives `SIGTERM` itself.
@@ -206,6 +208,7 @@ All engine settings are environment variables with the `DATAROUTE_` prefix.
 | `DATAROUTE_SCHEDULER_INTERVAL_SECONDS` | `10` | How often the scheduler ticks. |
 | `DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS` | `600` | A run whose worker stops heartbeating for this long is re-queued. |
 | `DATAROUTE_WORKER_HEARTBEAT_SECONDS` | `30` | Must be positive and below the stale threshold, or the process refuses to start. |
+| `DATAROUTE_OPS_PORT` | `9110` | Where the scheduler and the worker serve `/livez` and `/readyz`. Keep it internal; the API serves its probes on its own port instead. |
 
 ### Steps
 
@@ -215,6 +218,26 @@ All engine settings are environment variables with the `DATAROUTE_` prefix.
 4. Create the first users with `python scripts/seed.py` from the API image, passing the four `DATAROUTE_SEED_*` variables shown above. It creates one tenant, an admin and a member, and is safe to run again. Do not set `DATAROUTE_DEMO_DB_URL` outside development.
 5. Start the API, the scheduler and at least one worker.
 6. Build and run the web image, and put TLS in front of it.
+
+### Health probes
+
+Every engine process answers two probes. Both return `200` or `503`, and neither needs a session.
+
+| Process | Port | Liveness | Readiness |
+|---|---|---|---|
+| API | `8000` | `GET /livez`: the server is answering requests. | `GET /readyz`: a `SELECT 1` on the control-plane database succeeds. |
+| Scheduler | `DATAROUTE_OPS_PORT` (`9110`) | `GET /livez`: the scheduler has ticked within `DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS`. | `GET /readyz`: the same database check. |
+| Worker | `DATAROUTE_OPS_PORT` (`9110`) | `GET /livez`: the worker's loop, or the heartbeat of the run it is executing, has moved within `DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS`. | `GET /readyz`: the same database check. |
+
+**Liveness never touches the database.** A database outage makes every process unready but keeps it live, so the orchestrator waits for the database instead of restarting every pod, which would fix nothing. A failed loop iteration or a failed heartbeat still counts as progress.
+
+**Readiness gates rollouts,** not traffic, for the scheduler and the worker: nothing routes requests to them.
+
+**What liveness cannot see.** A run that hangs inside a source or destination call keeps its heartbeat beating, so the worker stays live and the run stays claimed. Liveness catches a wedged process, not a stuck run.
+
+The API's probes are on its public port, and the web image forwards `/api/*`, so `/api/livez` and `/api/readyz` are reachable from outside. They reveal only whether the API can reach its database. The ops port has nothing behind the web image and should not be exposed.
+
+On Kubernetes, point `livenessProbe` and `readinessProbe` at these paths. The liveness window is already ten minutes by default (the stale-claim threshold), so a short probe period with a `failureThreshold` of 3 is enough. Give the readiness probe a `timeoutSeconds` of at least 5: the database check waits up to 3 seconds to connect before answering 503, and Kubernetes' default of 1 second would count a slow answer as a failure before it arrives. The images also define a Docker `HEALTHCHECK` on `/livez`.
 
 ### Serving the web app
 

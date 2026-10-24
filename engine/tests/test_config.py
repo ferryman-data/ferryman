@@ -56,3 +56,15 @@ def test_settings_reject_a_heartbeat_slower_than_the_stale_threshold(monkeypatch
     monkeypatch.setenv("DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS", "600")
     with pytest.raises(ValueError, match="heartbeat"):
         Settings()
+
+
+def test_the_ops_port_defaults_to_9110(monkeypatch):
+    monkeypatch.delenv("DATAROUTE_OPS_PORT", raising=False)
+    assert Settings().ops_port == 9110
+
+
+@pytest.mark.parametrize("port", ["0", "65536"])
+def test_settings_reject_an_ops_port_outside_the_tcp_range(monkeypatch, port):
+    monkeypatch.setenv("DATAROUTE_OPS_PORT", port)
+    with pytest.raises(ValueError, match="ops_port"):
+        Settings()

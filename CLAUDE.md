@@ -74,8 +74,12 @@
   Connector and migration tests run against **real Postgres via testcontainers** (Docker required): they skip when testcontainers is not installed, and **fail loudly when Docker is installed but not answering** (a run once reported 30 tests skipped and exit 0 because the daemon was down), unless `DATAROUTE_ALLOW_SKIP_DOCKER=1` says skipping is intended; a full green run requires Docker.
 - **Containerization:** Docker with uv (`ghcr.io/astral-sh/uv:0.11.29`, pinned), `Dockerfile.worker`, `Dockerfile.scheduler`, `Dockerfile.api`.
   Images run as an unprivileged user (uid 10001) and exec the synced venv's entry points directly (`ENV PATH=/app/.venv/bin:$PATH`, `CMD ["dataroute-worker"]`): `uv run` re-resolved the environment at every start and needs a writable `/app`, and without it Python is PID 1 and receives SIGTERM itself.
-  The API image has a `/health` HEALTHCHECK.
-  Worker and scheduler deliberately have none: they serve no endpoint, and a loop-liveness file would go stale during a long merge; run liveness is `run_claims` (heartbeat + stale sweep).
+  **Health probes** (`dataroute/ops.py`): every process answers `/livez` and `/readyz` (200 or 503).
+  The API serves them on its own port 8000, so they prove the server that handles requests is serving; the worker and scheduler serve them from `OpsServer`, a stdlib HTTP server on its own thread at `Settings.ops_port` (`DATAROUTE_OPS_PORT`, 9110; worker and scheduler on one host need different ports), which nothing routes to.
+  Liveness is `Progress.fresh(stale_claim_threshold_seconds)`: the scheduler beats each tick, the worker each loop iteration and, while its loop is blocked in `execute()`, through `ClaimHeartbeat`'s `on_beat` from the heartbeat thread, so a long merge stays live (the earlier objection to worker liveness, that a loop-liveness file goes stale mid-merge).
+  **Liveness never touches the database**, and a failed iteration or failed heartbeat still beats: an outage must make processes unready, not restart every pod. Readiness is `database_reachable`: a `SELECT 1` through its own `NullPool` engine with a 3s `connect_timeout` (`READY_TIMEOUT_SECONDS`); through the process's pool, a probe against a stopped database hung past curl's 10s timeout and held a pool slot. Probe `timeoutSeconds` must be ≥ 5.
+  Known limit: a run hung inside a connector call keeps its heartbeat beating, so liveness catches a wedged process, not a stuck run; that needs a run timeout.
+  `/health` was replaced by `/livez` (2026-10-24). The images' `HEALTHCHECK`s probe `/livez`; run liveness for the queue is still `run_claims` (heartbeat + stale sweep).
   `scripts/seed.py` has **no default credentials** — it exits unless all four `DATAROUTE_SEED_*` vars are set (it ships in the API image).
   Review L-33.
 

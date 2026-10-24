@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     # never the schema holding DataRoute's tables). Deployment-wide and read from the
     # environment, so the API and the worker agree; off by default.
     allow_control_plane_destination: bool = False
+    # Where the worker and the scheduler answer /livez and /readyz. Internal only: nothing
+    # routes to it, unlike the API's port, which the web image proxies under /api.
+    ops_port: int = Field(default=9110, ge=1, le=65535)
 
     model_config = {"env_prefix": "DATAROUTE_"}
 

@@ -22,13 +22,17 @@ def _is_model(t) -> bool:
     return isinstance(t, type) and issubclass(t, BaseModel)
 
 
+# Plain status answers for the orchestrator, not API resources.
+_PROBES = {"/livez", "/readyz"}
+
+
 def test_every_route_declares_its_response(api_engine):
     # L-32: several routes returned bare dicts with no response_model, so the API's output
     # was whatever the service happened to build. Each route now declares its shape.
     app = create_app(engine=api_engine, session_secret="test-secret")
     missing = [
         (m, r.path)
-        for r in app.routes if isinstance(r, APIRoute) and r.path != "/health"
+        for r in app.routes if isinstance(r, APIRoute) and r.path not in _PROBES
         for m in r.methods
         if not _is_model(r.response_model) and (m, r.path) not in _NO_BODY
     ]

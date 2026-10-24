@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.enums import RunStatus
+from dataroute.ops import Progress
 from dataroute.worker.executor import RunExecutor
 from dataroute.worker.signals import ShutdownFlag
 
@@ -26,15 +27,19 @@ class BatchWorker:
         worker_id: str,
         poll_interval_seconds: int,
         shutdown_flag: ShutdownFlag,
+        progress: Progress | None = None,
     ) -> None:
         self._session = session
         self._executor = executor
         self._worker_id = worker_id
         self._poll_interval = poll_interval_seconds
         self._shutdown = shutdown_flag
+        self._progress = progress
 
     def run(self) -> None:
         while not self._shutdown.is_set():
+            if self._progress is not None:
+                self._progress.beat()
             try:
                 self.run_once()
             except Exception:

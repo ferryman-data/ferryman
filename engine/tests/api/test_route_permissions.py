@@ -52,8 +52,8 @@ EXPECTED = {
 }
 # Needs a login, nothing more: the shell and the catalog every signed-in user works with.
 AUTHENTICATED_ONLY = {("GET", "/me"), ("GET", "/catalog/connectors"), ("GET", "/catalog/options")}
-# Needs nothing: signing in and out, and the health check.
-OPEN = {("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/health")}
+# Needs nothing: signing in and out, and the probes.
+OPEN = {("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/livez"), ("GET", "/readyz")}
 
 
 def _gate(route):

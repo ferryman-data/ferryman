@@ -10,6 +10,7 @@ from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
+from dataroute.ops import Progress
 from dataroute.scheduler.evaluator import upcoming_run
 from dataroute.worker.cleanup import reclaim_run
 from dataroute.worker.signals import ShutdownFlag
@@ -30,8 +31,15 @@ class SchedulerService:
         self._session = session
         self._stale_threshold = stale_claim_threshold_seconds
 
-    def run(self, interval_seconds: int = 10, shutdown: ShutdownFlag | None = None) -> None:
+    def run(
+        self,
+        interval_seconds: int = 10,
+        shutdown: ShutdownFlag | None = None,
+        progress: Progress | None = None,
+    ) -> None:
         while not (shutdown is not None and shutdown.is_set()):
+            if progress is not None:
+                progress.beat()
             # One process schedules every tenant: an error must cost one tick, not the loop.
             try:
                 self.tick()

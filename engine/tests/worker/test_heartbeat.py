@@ -144,3 +144,24 @@ def test_stop_returns_even_if_a_beat_never_finishes(file_engine, monkeypatch, mo
     release.set()
     assert elapsed < 2
     log.warning.assert_called()
+
+
+def test_the_thread_reports_each_beat_even_one_that_failed(file_engine, monkeypatch, mocker):
+    # The liveness probe hears from this thread while the worker's loop is blocked in a run.
+    # A failed beat still counts: a database outage must not restart a worker that is fine.
+    token = uuid.uuid4()
+    run_id = _claimed_run(file_engine, token)
+    reported = []
+    hb = ClaimHeartbeat(
+        file_engine, run_id, token, interval_seconds=0.05, on_beat=lambda: reported.append(1)
+    )
+
+    def failing():
+        raise sa.exc.OperationalError("UPDATE", {}, Exception("connection reset"))
+
+    monkeypatch.setattr(hb, "beat", failing)
+    mocker.patch("dataroute.worker.heartbeat.log")
+    hb.start()
+    time.sleep(0.3)
+    hb.stop()
+    assert len(reported) >= 2

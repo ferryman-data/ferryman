@@ -26,6 +26,7 @@ from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, ReadStrategy, RunStatus, WriteMode
+from dataroute.ops import Progress
 from dataroute.records import Record
 from dataroute.secrets import EnvSecretResolver, SecretResolver, resolve_config
 from dataroute.worker.heartbeat import ClaimHeartbeat, owns_run
@@ -79,6 +80,7 @@ class RunExecutor:
         secret_resolver: SecretResolver | None = None,
         heartbeat_interval_seconds: float | None = None,
         shutdown: ShutdownFlag | None = None,
+        progress: Progress | None = None,
     ) -> None:
         self._session = session
         self._registry = registry
@@ -87,6 +89,7 @@ class RunExecutor:
         self._secret_resolver = secret_resolver or EnvSecretResolver()
         self._heartbeat_interval = heartbeat_interval_seconds
         self._shutdown = shutdown
+        self._progress = progress
 
     def execute(self, run_id: uuid.UUID) -> None:
         run = self._session.get(PipelineRun, run_id)
@@ -115,8 +118,14 @@ class RunExecutor:
         finished = False
         heartbeat = None
         if self._heartbeat_interval:
+            # The worker's loop is blocked in this call for the whole run, so the heartbeat
+            # thread is what tells the liveness probe the worker is still going.
             heartbeat = ClaimHeartbeat(
-                self._session.get_bind(), run_id, token, self._heartbeat_interval
+                self._session.get_bind(),
+                run_id,
+                token,
+                self._heartbeat_interval,
+                on_beat=self._progress.beat if self._progress else None,
             )
             heartbeat.start()
 

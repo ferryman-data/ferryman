@@ -52,6 +52,19 @@ class _OneShotFlag:
         pass
 
 
+def test_each_tick_marks_progress_even_when_it_fails(session):
+    # Liveness hears from this loop. A failed tick (the database is down) still counts:
+    # restarting the scheduler would not bring the database back.
+    from dataroute.ops import Progress
+
+    progress = MagicMock(spec=Progress)
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    with patch.object(svc, "tick", side_effect=RuntimeError("database is down")), \
+            patch("dataroute.scheduler.service.log"):
+        svc.run(interval_seconds=0, shutdown=_OneShotFlag(), progress=progress)
+    progress.beat.assert_called_once()
+
+
 def test_scheduler_run_loop_ticks_once(session, tenant):
     pipeline = _make_pipeline(session, tenant, name="run-loop")
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)

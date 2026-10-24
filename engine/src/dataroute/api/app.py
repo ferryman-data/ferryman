@@ -16,6 +16,7 @@ from dataroute.api.routes.roles import router as roles_router
 from dataroute.api.throttle import LoginThrottle
 from dataroute.config import Settings
 from dataroute.db.session import build_engine, build_session_factory
+from dataroute.ops import database_reachable
 
 # Shipped as the default before the API required a configured secret; it is public.
 _PUBLISHED_SECRETS = frozenset({"dev-insecure-change-me"})
@@ -78,8 +79,17 @@ def create_app(
     app.include_router(audit_router)
     app.include_router(roles_router)
 
-    @app.get("/health")
-    def health() -> dict:
+    ready = database_reachable(engine)
+
+    # On the API's own port, so they prove the server that handles requests is serving.
+    @app.get("/livez")
+    def livez() -> dict:
         return {"status": "ok"}
+
+    @app.get("/readyz")
+    def readyz() -> JSONResponse:
+        if ready():
+            return JSONResponse({"status": "ok"})
+        return JSONResponse({"status": "unavailable"}, status_code=503)
 
     return app

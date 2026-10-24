@@ -194,3 +194,23 @@ def test_an_idle_worker_leaves_its_sleep_promptly_after_a_stop_request(session):
     started = time.monotonic()
     worker.run()
     assert time.monotonic() - started < 2.5
+
+
+def test_each_loop_iteration_marks_progress_even_when_it_fails(session):
+    # Liveness hears from this loop while the worker is idle. A failed iteration (the
+    # database is down) still counts: restarting the worker would not bring it back.
+    from dataroute.ops import Progress
+
+    progress = MagicMock(spec=Progress)
+    worker = BatchWorker(
+        session=session,
+        executor=MagicMock(),
+        worker_id="batch-worker-0",
+        poll_interval_seconds=0,
+        shutdown_flag=_OneShotFlag(),
+        progress=progress,
+    )
+    with patch.object(worker, "run_once", side_effect=RuntimeError("database is down")), \
+            patch("dataroute.worker.service.log"):
+        worker.run()
+    progress.beat.assert_called_once()

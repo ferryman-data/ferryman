@@ -695,6 +695,35 @@ def test_live_run_survives_the_stale_claim_sweep_during_a_long_merge(file_sessio
     assert session.get(RunClaim, run.id) is None
 
 
+
+def test_the_heartbeat_keeps_the_worker_live_through_a_long_merge(file_session):
+    # The worker's loop is blocked in execute() for the whole run, so without these beats a
+    # merge longer than the liveness limit would get a healthy worker restarted mid-merge.
+    import time
+
+    from dataroute.ops import Progress
+
+    session, tenant = file_session
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    progress = MagicMock(spec=Progress)
+
+    def long_merge(**kw):
+        time.sleep(0.5)
+        return WriteResult(1, 0, 0)
+
+    fake_dst = _make_fake_dst()
+    fake_dst.merge_to_final.side_effect = long_merge
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = fake_dst
+
+    RunExecutor(
+        session=session, registry=registry, worker_id="batch-worker-0",
+        heartbeat_interval_seconds=0.1, progress=progress,
+    ).execute(run.id)
+
+    assert progress.beat.call_count >= 3
+
 def test_incremental_first_run_no_cursor_then_writes_checkpoint(session, tenant):
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
     t1 = datetime(2026, 1, 1, tzinfo=timezone.utc)
