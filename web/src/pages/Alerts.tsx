@@ -1,0 +1,432 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { api, type AlertChannel, type AlertDelivery } from '../api/client'
+import { useCan } from '../auth/permissions'
+import ConfirmDialog from '../components/ConfirmDialog'
+import DeleteButton from '../components/DeleteButton'
+import Pagination from '../components/Pagination'
+import { loadFailed } from '../lib/errors'
+import { useErrorSlots } from '../lib/errorSlots'
+import { useLatestRequest } from '../lib/latest'
+import { listStatus } from '../lib/listState'
+import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
+import { shortWhen } from '../lib/runs'
+import { useToast } from '../toast/ToastContext'
+
+const FORMATS = [
+  { value: 'slack', label: 'Slack', hint: 'A text line; Slack and Mattermost incoming webhooks take it.' },
+  { value: 'json', label: 'JSON', hint: 'The whole event, for a receiver of your own.' },
+]
+
+const EVENTS: Record<string, string> = {
+  run_failed: 'Failed',
+  recovered: 'Recovered',
+  sla_missed: 'SLA missed',
+  sla_met: 'SLA met',
+  test: 'Test',
+}
+
+const STATUS: Record<AlertDelivery['status'], [string, string]> = {
+  sent: ['pill ok', 'Sent'],
+  pending: ['pill running', 'Pending'],
+  failed: ['pill fail', 'Not delivered'],
+}
+
+export default function Alerts() {
+  const can = useCan()
+  const toast = useToast()
+  const [channels, setChannels] = useState<AlertChannel[] | null>(null)
+  const [deliveries, setDeliveries] = useState<AlertDelivery[] | null>(null)
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
+  const [error, setErrorFor] = useErrorSlots()
+  const beginRequest = useLatestRequest()
+  const [creating, setCreating] = useState(false)
+  const [name, setName] = useState('')
+  const [url, setUrl] = useState('')
+  const [format, setFormat] = useState('slack')
+  const [busy, setBusy] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState<AlertChannel | null>(null)
+  const [changingUrl, setChangingUrl] = useState<AlertChannel | null>(null)
+  const [newUrl, setNewUrl] = useState('')
+  const [urlError, setUrlError] = useState<string | null>(null)
+
+  const loadChannels = useCallback(() => {
+    api
+      .listAlertChannels()
+      .then((c) => {
+        setChannels(c)
+        setErrorFor('channels', null)
+      })
+      .catch((e) => setErrorFor('channels', loadFailed('alert channels', e)))
+  }, [setErrorFor])
+  useEffect(loadChannels, [loadChannels])
+
+  const loadDeliveries = useCallback(() => {
+    const isCurrent = beginRequest()
+    api
+      .listAlertDeliveries({ limit: pageSize, offset: (page - 1) * pageSize })
+      .then((p) => {
+        if (!isCurrent()) return
+        setDeliveries(p.items)
+        setTotal(p.total)
+        setErrorFor('deliveries', null)
+      })
+      .catch((e) => {
+        if (isCurrent()) setErrorFor('deliveries', loadFailed('sent alerts', e))
+      })
+  }, [page, pageSize, beginRequest, setErrorFor])
+  useEffect(loadDeliveries, [loadDeliveries])
+
+  const act = async (fn: () => Promise<unknown>, done: string) => {
+    setBusy(true)
+    try {
+      await fn()
+      toast.success(done)
+      loadChannels()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Action failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const create = () =>
+    act(async () => {
+      await api.createAlertChannel({ name: name.trim(), url: url.trim(), format })
+      setName('')
+      setUrl('')
+      setFormat('slack')
+      setCreating(false)
+    }, `${name.trim()}: alert channel added`)
+
+  const sendTest = async (c: AlertChannel) => {
+    setBusy(true)
+    try {
+      const r = await api.testAlertChannel(c.id)
+      if (r.ok) toast.success(`${c.name}: test alert sent`)
+      else toast.error(`${c.name}: ${r.error}`)
+      loadDeliveries()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Test failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const saveUrl = async (c: AlertChannel) => {
+    setBusy(true)
+    setUrlError(null)
+    try {
+      await api.updateAlertChannel(c.id, { url: newUrl.trim() })
+      toast.success(`${c.name}: webhook URL changed`)
+      setChangingUrl(null)
+      loadChannels()
+    } catch (e) {
+      setUrlError(e instanceof Error ? e.message : 'Could not change the URL')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const channelStatus = listStatus(channels, error)
+  const deliveryStatus = listStatus(deliveries, error)
+
+  return (
+    <div>
+      <div className="page-head">
+        <div className="titles">
+          <h1>Alerts</h1>
+          <span className="subtitle">
+            Every channel hears when a pipeline fails for good, recovers, or misses its SLA.
+          </span>
+        </div>
+        {!creating && can('alerts:create') && (
+          <button onClick={() => setCreating(true)}>+ New channel</button>
+        )}
+      </div>
+
+      {error && <p className="error">{error}</p>}
+
+      {creating && (
+        <form
+          className="card form"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!busy && name.trim() && url.trim()) void create()
+          }}
+        >
+          <label>
+            Name
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. data-oncall"
+              required
+            />
+          </label>
+          <label>
+            Webhook URL
+            {/* A hook URL is a credential: whoever has it can post to the channel. */}
+            <input
+              type="password"
+              autoComplete="off"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://hooks.slack.com/services/…"
+              required
+            />
+          </label>
+          <span className="muted small">https only. It is stored encrypted and never shown again.</span>
+          <fieldset className="enum-field">
+            <legend>
+              <span className="field-name">Format</span>
+            </legend>
+            <div className="radio-row">
+              {FORMATS.map((f) => (
+                <label key={f.value} className="radio-inline">
+                  <input
+                    type="radio"
+                    name="format"
+                    value={f.value}
+                    checked={format === f.value}
+                    onChange={() => setFormat(f.value)}
+                  />
+                  {f.label}
+                </label>
+              ))}
+            </div>
+            <span className="muted small">{FORMATS.find((f) => f.value === format)?.hint}</span>
+          </fieldset>
+          <div className="actions">
+            <button type="submit" disabled={busy || !name.trim() || !url.trim()}>
+              Add channel
+            </button>
+            <button type="button" className="link" onClick={() => setCreating(false)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="table-scroll">
+        <table className="grid">
+          <thead>
+            <tr>
+              <th className="grow">Channel</th>
+              <th>Posts to</th>
+              <th>Format</th>
+              <th className="actions-cell" />
+            </tr>
+          </thead>
+          <tbody>
+            {(channels ?? []).map((c) => (
+              <tr key={c.id}>
+                <td className="grow" title={c.name}>
+                  {c.name}
+                  {!c.enabled && <span className="muted small"> · off</span>}
+                </td>
+                <td className="mono" data-label="Posts to">
+                  <span className="cap" title={c.url_host}>
+                    {c.url_host}
+                  </span>
+                </td>
+                <td data-label="Format">{FORMATS.find((f) => f.value === c.format)?.label ?? c.format}</td>
+                <td className="actions-cell">
+                  <div className="row-actions">
+                    {can('alerts:update') && (
+                      <>
+                        <button
+                          className="btn-ghost"
+                          disabled={busy || !c.enabled}
+                          aria-label={`Send a test alert to ${c.name}`}
+                          onClick={() => void sendTest(c)}
+                        >
+                          Send test
+                        </button>
+                        <button
+                          className="btn-ghost"
+                          disabled={busy}
+                          aria-label={`${c.enabled ? 'Turn off' : 'Turn on'} ${c.name}`}
+                          onClick={() =>
+                            void act(
+                              () => api.updateAlertChannel(c.id, { enabled: !c.enabled }),
+                              `${c.name}: turned ${c.enabled ? 'off' : 'on'}`,
+                            )
+                          }
+                        >
+                          {c.enabled ? 'Turn off' : 'Turn on'}
+                        </button>
+                        <button
+                          className="btn-ghost"
+                          disabled={busy}
+                          aria-label={`Change the webhook URL of ${c.name}`}
+                          onClick={() => {
+                            setChangingUrl(c)
+                            setNewUrl('')
+                            setUrlError(null)
+                          }}
+                        >
+                          Change URL
+                        </button>
+                      </>
+                    )}
+                    {can('alerts:delete') && (
+                      <DeleteButton
+                        label={`Delete ${c.name}`}
+                        title="Delete channel"
+                        disabled={busy}
+                        onClick={() => setPendingDelete(c)}
+                      />
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+            {channelStatus === 'loading' && (
+              <tr>
+                <td colSpan={4} className="muted">
+                  Loading…
+                </td>
+              </tr>
+            )}
+            {channelStatus === 'empty' && (
+              <tr>
+                <td colSpan={4} className="empty">
+                  <span className="empty-t">No alert channels</span>
+                  <span className="muted small">
+                    Until one is added, failures are only visible here and on each pipeline.
+                  </span>
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="label">Sent alerts</div>
+      <div className="table-scroll">
+        <table className="grid">
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Event</th>
+              <th>Pipeline</th>
+              <th>Channel</th>
+              <th>Status</th>
+              <th className="grow">Message</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(deliveries ?? []).map((d) => {
+              const [pill, label] = STATUS[d.status]
+              return (
+                <tr key={d.id}>
+                  <td className="mono" title={d.created_at}>
+                    {shortWhen(d.created_at)}
+                  </td>
+                  <td data-label="Event">{EVENTS[d.event] ?? d.event}</td>
+                  <td data-label="Pipeline">
+                    {d.pipeline_id && d.pipeline_name ? (
+                      <Link to={`/pipelines/${d.pipeline_id}`}>{d.pipeline_name}</Link>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
+                  <td data-label="Channel">{d.channel_name}</td>
+                  <td data-label="Status">
+                    <span className={pill}>{label}</span>
+                    {d.last_error && (
+                      <span className="muted small">
+                        {' '}
+                        · {d.last_error}
+                        {d.status === 'pending' ? `, attempt ${d.attempts}` : ''}
+                      </span>
+                    )}
+                  </td>
+                  <td className="grow card-full" data-label="Message">
+                    <span className="cap" title={d.text}>
+                      {d.text}
+                    </span>
+                  </td>
+                </tr>
+              )
+            })}
+            {deliveryStatus === 'loading' && (
+              <tr>
+                <td colSpan={6} className="muted">
+                  Loading…
+                </td>
+              </tr>
+            )}
+            {deliveryStatus === 'empty' && (
+              <tr>
+                <td colSpan={6} className="muted">
+                  No alerts yet.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <Pagination
+        page={page}
+        pageSize={pageSize}
+        total={total}
+        onPage={setPage}
+        onPageSize={(n) => {
+          setPageSize(n)
+          setPage(1)
+        }}
+      />
+
+      {changingUrl && (
+        <ConfirmDialog
+          title="Change webhook URL"
+          body={
+            <>
+              Alerts for <strong>{changingUrl.name}</strong> will go to the new URL.
+            </>
+          }
+          confirmLabel="Change URL"
+          danger={false}
+          busy={busy}
+          canConfirm={newUrl.trim() !== ''}
+          error={urlError}
+          onConfirm={() => void saveUrl(changingUrl)}
+          onCancel={() => setChangingUrl(null)}
+        >
+          <label className="modal-typed">
+            <span>New webhook URL</span>
+            <input
+              type="password"
+              autoComplete="off"
+              value={newUrl}
+              onChange={(e) => setNewUrl(e.target.value)}
+            />
+          </label>
+        </ConfirmDialog>
+      )}
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Delete alert channel"
+          body={
+            <>
+              <strong>{pendingDelete.name}</strong> will stop receiving alerts. Alerts already sent stay
+              listed.
+            </>
+          }
+          busy={busy}
+          onConfirm={() => {
+            const c = pendingDelete
+            setPendingDelete(null)
+            void act(() => api.deleteAlertChannel(c.id), `${c.name} deleted`)
+          }}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
+    </div>
+  )
+}

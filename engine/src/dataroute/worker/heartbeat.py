@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
+from dataroute.alerts import record_run_finished
 from dataroute.enums import ACTIVE_RUN_STATUSES, RunStatus
 
 _STOP_TIMEOUT_SECONDS = 10
@@ -120,6 +121,7 @@ class ClaimHeartbeat:
             )
             if result.rowcount == 1:
                 session.execute(sa.delete(RunClaim).where(RunClaim.run_id == self._run_id))
+                record_run_finished(session, self._run_id)
             session.commit()
         return result.rowcount == 1
 

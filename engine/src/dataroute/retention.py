@@ -3,6 +3,7 @@ from datetime import datetime
 import sqlalchemy as sa
 from sqlalchemy.orm import Session, aliased
 
+from dataroute.db.models.alert import AlertDelivery
 from dataroute.db.models.audit import AuditEvent
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.enums import TERMINAL_RUN_STATUSES
@@ -60,6 +61,23 @@ def purge_audit(session: Session, cutoff: datetime, limit: int = PURGE_BATCH) ->
         session.execute(
             sa.delete(AuditEvent)
             .where(AuditEvent.id.in_(ids))
+            .execution_options(synchronize_session=False)
+        )
+    session.commit()
+    return len(ids)
+
+
+def purge_deliveries(session: Session, cutoff: datetime, limit: int = PURGE_BATCH) -> int:
+    # Pending ones are kept however old: the dispatcher still owes them a send.
+    ids = session.scalars(
+        sa.select(AlertDelivery.id)
+        .where(AlertDelivery.created_at < cutoff, AlertDelivery.status != "pending")
+        .limit(limit)
+    ).all()
+    if ids:
+        session.execute(
+            sa.delete(AlertDelivery)
+            .where(AlertDelivery.id.in_(ids))
             .execution_options(synchronize_session=False)
         )
     session.commit()

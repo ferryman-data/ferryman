@@ -833,3 +833,14 @@ def test_a_failing_purge_is_logged_and_does_not_stop_the_tick(session, tenant, m
 
     log.exception.assert_called_once()
     assert _run_count(session, p) == 1
+
+
+def test_slas_are_checked_once_a_minute_and_a_failure_is_contained(session, mocker):
+    check = mocker.patch("dataroute.scheduler.service.check_sla", side_effect=[RuntimeError("x"), None])
+    log = mocker.patch("dataroute.scheduler.service.log")
+    svc = SchedulerService(session=session)
+    svc.check_slas(now=0)
+    svc.check_slas(now=30)
+    svc.check_slas(now=61)
+    assert check.call_count == 2
+    log.exception.assert_called_once()

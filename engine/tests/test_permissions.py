@@ -22,6 +22,7 @@ CATALOG = {
     "users:view", "users:create", "users:update", "users:set_role", "users:delete",
     "roles:view", "roles:create", "roles:update", "roles:delete",
     "audit:view",
+    "alerts:view", "alerts:create", "alerts:update", "alerts:delete",
 }
 
 MEMBER = {
@@ -48,6 +49,7 @@ def test_a_member_cannot_delete_manage_users_or_read_the_audit_log():
     assert not held & {
         "pipelines:delete", "connections:create", "connections:update", "connections:delete",
         "connections:test", "audit:view",
+        "alerts:view", "alerts:create", "alerts:update", "alerts:delete",
         "users:view", "users:create", "users:update", "users:set_role", "users:delete",
         "roles:view", "roles:create", "roles:update", "roles:delete",
     }

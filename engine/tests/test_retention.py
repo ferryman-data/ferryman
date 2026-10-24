@@ -156,3 +156,26 @@ def test_purges_old_audit_events(session, tenant):
 
     assert purge_audit(session, NOW - timedelta(days=365)) == 1
     assert set(session.scalars(sa.select(AuditEvent.id))) == {kept}
+
+
+def test_purges_old_sent_alerts_and_keeps_pending_ones(session, tenant):
+    from dataroute.db.models.alert import AlertDelivery
+    from dataroute.retention import purge_deliveries
+
+    def delivery(days_ago, status):
+        d = AlertDelivery(
+            id=uuid.uuid4(), tenant_id=tenant.id, channel_name="ops", event="run_failed",
+            payload={"text": "t"}, status=status, attempts=1,
+            next_attempt_at=NOW, created_at=NOW - timedelta(days=days_ago),
+        )
+        session.add(d)
+        return d.id
+
+    delivery(200, "sent")
+    delivery(200, "failed")
+    owed = delivery(200, "pending")
+    recent = delivery(10, "sent")
+    session.commit()
+
+    assert purge_deliveries(session, CUTOFF) == 2
+    assert set(session.scalars(sa.select(AlertDelivery.id))) == {owed, recent}

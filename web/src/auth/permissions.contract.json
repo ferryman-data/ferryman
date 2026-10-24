@@ -1,5 +1,9 @@
 {
   "all": [
+    "alerts:create",
+    "alerts:delete",
+    "alerts:update",
+    "alerts:view",
     "audit:view",
     "connections:create",
     "connections:delete",
@@ -25,6 +29,10 @@
   ],
   "roles": {
     "ADMIN": [
+      "alerts:create",
+      "alerts:delete",
+      "alerts:update",
+      "alerts:view",
       "audit:view",
       "connections:create",
       "connections:delete",

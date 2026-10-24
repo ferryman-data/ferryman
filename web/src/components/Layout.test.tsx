@@ -41,6 +41,7 @@ describe('navItemsFor', () => {
       'Runs',
       'Users',
       'Roles',
+      'Alerts',
       'Audit log',
     ])
   })

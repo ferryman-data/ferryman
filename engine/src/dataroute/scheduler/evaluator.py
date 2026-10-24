@@ -4,6 +4,11 @@ from datetime import datetime, timedelta, timezone
 from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus, ScheduleType
 
 
+def sla_seconds(schedule_config: dict | None) -> int:
+    # How stale an SLA_DRIVEN pipeline's data may get; the SLA alert reads the same default.
+    return (schedule_config or {}).get("sla_seconds", 3600)
+
+
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is None:
         return None
@@ -41,7 +46,7 @@ def next_run_time(
         return (last_run_completed_at or last_run_queued_at) + timedelta(seconds=interval)
 
     if schedule_type == ScheduleType.SLA_DRIVEN:
-        sla = (schedule_config or {}).get("sla_seconds", 3600)
+        sla = sla_seconds(schedule_config)
         min_interval = (schedule_config or {}).get("min_interval_seconds", 60)
 
         if last_run_queued_at is None:

@@ -11,8 +11,9 @@ from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
+from dataroute.alerts import check_sla
 from dataroute.ops import Progress
-from dataroute.retention import PURGE_BATCH, purge_audit, purge_runs
+from dataroute.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_runs
 from dataroute.scheduler.evaluator import upcoming_run
 from dataroute.worker.cleanup import reclaim_run
 from dataroute.worker.signals import ShutdownFlag
@@ -70,8 +71,14 @@ class SchedulerService:
     ) -> None:
         self._session = session
         self._stale_threshold = stale_claim_threshold_seconds
-        self._retention = {"pipeline_runs": run_retention_days, "audit_events": audit_retention_days}
+        # Alert deliveries are kept as long as the runs they report.
+        self._retention = {
+            "pipeline_runs": run_retention_days,
+            "audit_events": audit_retention_days,
+            "alert_deliveries": run_retention_days,
+        }
         self._next_purge = {table: 0.0 for table in self._retention}
+        self._next_sla_check = 0.0
 
     def run(
         self,
@@ -96,6 +103,7 @@ class SchedulerService:
             except Exception:
                 log.exception("Could not read the queue for metrics")
                 self._session.rollback()
+            self.check_slas()
             self.purge_history()
             self._session.expire_all()
             if not (shutdown is not None and shutdown.is_set()):
@@ -130,11 +138,25 @@ class SchedulerService:
         OLDEST_QUEUED_SECONDS.set(max((now - oldest).total_seconds(), 0) if oldest else 0)
         self._session.rollback()
 
+    def check_slas(self, now: float | None = None) -> None:
+        # Once a minute: an SLA is minutes or hours, and each SLA pipeline costs a query.
+        now = time.monotonic() if now is None else now
+        if now < self._next_sla_check:
+            return
+        self._next_sla_check = now + 60
+        try:
+            check_sla(self._session)
+        except Exception:
+            log.exception("Could not check SLAs")
+            self._session.rollback()
+
     def purge_history(self, now: float | None = None) -> None:
         # One batch per table per tick, so a backlog (retention just switched on) drains in
         # short deletes without holding up scheduling; an hour's rest once a table is caught up.
         now = time.monotonic() if now is None else now
-        purges = {"pipeline_runs": purge_runs, "audit_events": purge_audit}
+        purges = {
+            "pipeline_runs": purge_runs, "audit_events": purge_audit, "alert_deliveries": purge_deliveries,
+        }
         for table, days in self._retention.items():
             if days <= 0 or now < self._next_purge[table]:
                 continue

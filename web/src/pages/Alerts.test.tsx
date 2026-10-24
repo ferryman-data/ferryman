@@ -1,0 +1,160 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
+import Alerts from './Alerts'
+import { api, type AlertChannel, type AlertDelivery } from '../api/client'
+import { expectCardLabels } from '../test/cards'
+import { signInAs } from '../test/signIn'
+import { ToastProvider } from '../toast/ToastContext'
+
+afterEach(() => vi.restoreAllMocks())
+
+const channel = (over: Partial<AlertChannel> = {}): AlertChannel => ({
+  id: 'c1',
+  name: 'data-oncall',
+  url_host: 'hooks.slack.com',
+  format: 'slack',
+  enabled: true,
+  created_at: '2026-10-24T10:00:00Z',
+  ...over,
+})
+
+const delivery = (over: Partial<AlertDelivery> = {}): AlertDelivery => ({
+  id: 'd1',
+  channel_id: 'c1',
+  channel_name: 'data-oncall',
+  pipeline_id: 'p1',
+  pipeline_name: 'orders',
+  event: 'run_failed',
+  text: 'DataRoute: orders failed after 4 attempts: RuntimeError: boom',
+  status: 'sent',
+  attempts: 1,
+  last_error: null,
+  created_at: '2026-10-24T11:00:00Z',
+  sent_at: '2026-10-24T11:00:01Z',
+  ...over,
+})
+
+function stub(channels: AlertChannel[] = [channel()], deliveries: AlertDelivery[] = [delivery()]) {
+  vi.spyOn(api, 'listAlertChannels').mockResolvedValue(channels)
+  vi.spyOn(api, 'listAlertDeliveries').mockResolvedValue({ items: deliveries, total: deliveries.length })
+}
+
+const renderPage = () =>
+  render(
+    <MemoryRouter>
+      <ToastProvider>
+        <Alerts />
+      </ToastProvider>
+    </MemoryRouter>,
+  )
+
+describe('Alerts', () => {
+  it('lists the channels by name and host, never the URL', async () => {
+    signInAs('ADMIN')
+    stub()
+    renderPage()
+    expect(screen.getByRole('heading', { level: 1, name: 'Alerts' })).toBeInTheDocument()
+    const row = (await screen.findByText('data-oncall', { selector: 'td.grow' })).closest('tr')!
+    expect(within(row).getByText('hooks.slack.com')).toBeInTheDocument()
+    expect(within(row).getByText('Slack')).toBeInTheDocument()
+  })
+
+  it('lists what was sent, with the pipeline linked and why a send failed', async () => {
+    signInAs('ADMIN')
+    stub(
+      [channel()],
+      [
+        delivery(),
+        delivery({
+          id: 'd2',
+          event: 'recovered',
+          status: 'failed',
+          last_error: 'The webhook answered HTTP 404',
+        }),
+      ],
+    )
+    renderPage()
+    const failed = (await screen.findByText('Recovered')).closest('tr')!
+    expect(within(failed).getByText('Not delivered')).toBeInTheDocument()
+    expect(within(failed).getByText(/HTTP 404/)).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: 'orders' })[0]).toHaveAttribute('href', '/pipelines/p1')
+  })
+
+  it('names each cell after its column, for the stacked cards a phone shows', async () => {
+    signInAs('ADMIN')
+    stub()
+    renderPage()
+    await screen.findByText('Failed')
+    for (const table of document.querySelectorAll<HTMLTableElement>('table.grid')) expectCardLabels(table)
+  })
+
+  it('adds a channel with its URL and format', async () => {
+    signInAs('ADMIN')
+    stub([])
+    const create = vi.spyOn(api, 'createAlertChannel').mockResolvedValue(channel())
+    renderPage()
+    await screen.findByText('No alert channels')
+    fireEvent.click(screen.getByRole('button', { name: '+ New channel' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: ' data-oncall ' } })
+    fireEvent.change(screen.getByLabelText('Webhook URL'), { target: { value: 'https://hooks.slack.com/x' } })
+    fireEvent.click(screen.getByRole('radio', { name: 'JSON' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add channel' }))
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith({
+        name: 'data-oncall',
+        url: 'https://hooks.slack.com/x',
+        format: 'json',
+      }),
+    )
+  })
+
+  it('takes the webhook URL in a masked field: it is a credential', async () => {
+    signInAs('ADMIN')
+    stub([])
+    renderPage()
+    await screen.findByText('No alert channels')
+    fireEvent.click(screen.getByRole('button', { name: '+ New channel' }))
+    expect(screen.getByLabelText('Webhook URL')).toHaveAttribute('type', 'password')
+  })
+
+  it('sends a test alert and says when it failed', async () => {
+    signInAs('ADMIN')
+    stub()
+    const test = vi
+      .spyOn(api, 'testAlertChannel')
+      .mockResolvedValue({ ok: false, error: 'The webhook answered HTTP 404' })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Send a test alert to data-oncall' }))
+    await waitFor(() => expect(test).toHaveBeenCalledWith('c1'))
+    expect(await screen.findByText('data-oncall: The webhook answered HTTP 404')).toBeInTheDocument()
+  })
+
+  it('turns a channel off', async () => {
+    signInAs('ADMIN')
+    stub()
+    const update = vi.spyOn(api, 'updateAlertChannel').mockResolvedValue(channel({ enabled: false }))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn off data-oncall' }))
+    await waitFor(() => expect(update).toHaveBeenCalledWith('c1', { enabled: false }))
+  })
+
+  it('offers only what the role allows', async () => {
+    signInAs(['alerts:view'])
+    stub()
+    renderPage()
+    await screen.findByText('data-oncall', { selector: 'td.grow' })
+    expect(screen.queryByRole('button', { name: '+ New channel' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Send a test alert/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull()
+  })
+
+  it('says what an empty channel list means', async () => {
+    signInAs('ADMIN')
+    stub([], [])
+    renderPage()
+    expect(await screen.findByText('No alert channels')).toBeInTheDocument()
+    expect(screen.getByText(/failures are only visible here/)).toBeInTheDocument()
+    expect(screen.getByText('No alerts yet.')).toBeInTheDocument()
+  })
+})

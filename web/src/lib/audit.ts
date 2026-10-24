@@ -18,6 +18,9 @@ const LABELS: Record<string, string> = {
   'user.create': 'Created user',
   'user.update': 'Edited user',
   'user.delete': 'Deleted user',
+  'alert_channel.create': 'Added alert channel',
+  'alert_channel.update': 'Edited alert channel',
+  'alert_channel.delete': 'Deleted alert channel',
 }
 
 // An action nobody wrote wording for shows as it is: an unreadable event beats a hidden one.
@@ -31,6 +34,7 @@ export const AUDIT_AREAS = [
   { value: 'pipeline.', label: 'Pipelines' },
   { value: 'run.', label: 'Runs' },
   { value: 'user.', label: 'Users' },
+  { value: 'alert_channel.', label: 'Alerts' },
 ]
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

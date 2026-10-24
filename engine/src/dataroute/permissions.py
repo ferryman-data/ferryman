@@ -31,6 +31,11 @@ ROLES_CREATE = "roles:create"
 ROLES_UPDATE = "roles:update"
 ROLES_DELETE = "roles:delete"
 AUDIT_VIEW = "audit:view"
+ALERTS_VIEW = "alerts:view"
+ALERTS_CREATE = "alerts:create"
+# Edit a channel (its URL included) and send it a test alert.
+ALERTS_UPDATE = "alerts:update"
+ALERTS_DELETE = "alerts:delete"
 
 ALL_PERMISSIONS = frozenset({
     PIPELINES_VIEW, PIPELINES_CREATE, PIPELINES_UPDATE, PIPELINES_OPERATE, PIPELINES_DELETE,
@@ -40,6 +45,7 @@ ALL_PERMISSIONS = frozenset({
     USERS_VIEW, USERS_CREATE, USERS_UPDATE, USERS_SET_ROLE, USERS_DELETE,
     ROLES_VIEW, ROLES_CREATE, ROLES_UPDATE, ROLES_DELETE,
     AUDIT_VIEW,
+    ALERTS_VIEW, ALERTS_CREATE, ALERTS_UPDATE, ALERTS_DELETE,
 })
 
 # Holding the key requires holding the value: nobody should be able to delete what they cannot
@@ -62,6 +68,9 @@ IMPLIES: dict[str, frozenset[str]] = {
     ROLES_CREATE: frozenset({ROLES_VIEW}),
     ROLES_UPDATE: frozenset({ROLES_VIEW}),
     ROLES_DELETE: frozenset({ROLES_VIEW}),
+    ALERTS_CREATE: frozenset({ALERTS_VIEW}),
+    ALERTS_UPDATE: frozenset({ALERTS_VIEW}),
+    ALERTS_DELETE: frozenset({ALERTS_VIEW}),
 }
 
 DESCRIPTIONS: dict[str, str] = {
@@ -87,6 +96,10 @@ DESCRIPTIONS: dict[str, str] = {
     ROLES_UPDATE: "Change what a role allows",
     ROLES_DELETE: "Delete roles",
     AUDIT_VIEW: "Read the audit log",
+    ALERTS_VIEW: "See alert channels and the alerts sent",
+    ALERTS_CREATE: "Add alert channels",
+    ALERTS_UPDATE: "Edit alert channels and send a test alert",
+    ALERTS_DELETE: "Delete alert channels",
 }
 
 ROLE_PERMISSIONS: dict[UserRole, frozenset[str]] = {

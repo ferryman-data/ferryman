@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
+from dataroute.alerts import record_run_finished
 from dataroute.enums import ACTIVE_RUN_STATUSES, RunStatus
 
 
@@ -37,6 +38,8 @@ def reclaim_run(session: Session, run: PipelineRun) -> None:
         .values(worker_id=None, claim_token=None, **values)
         .execution_options(synchronize_session=False)
     )
+    if reclaimed.rowcount and values["status"] == RunStatus.FAILED:
+        record_run_finished(session, run.id)
     if reclaimed.rowcount:
         session.execute(
             sa.update(Pipeline)

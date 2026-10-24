@@ -118,6 +118,8 @@ services:
     restart: unless-stopped
     environment:
       <<: *engine-env
+      # Alerts link to their pipeline in the web app.
+      DATAROUTE_PUBLIC_URL: http://localhost:5180
     depends_on:
       migrate:
         condition: service_completed_successfully

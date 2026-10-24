@@ -1,5 +1,6 @@
 import logging
 
+from dataroute.alerts import AlertDispatcher, channel_url_resolver
 from dataroute.config import Settings
 from dataroute.db.session import build_engine, build_session_factory
 from dataroute.logs import configure_logging
@@ -24,6 +25,15 @@ def main() -> None:
         ready=database_reachable(engine),
     )
     ops.start()
+    # Alerts are sent from here, one dispatcher per scheduler; replicas share the outbox
+    # through leases. A channel's URL is in the secrets table, so the scheduler needs
+    # DATAROUTE_SECRET_KEY like the API and the worker.
+    dispatcher = AlertDispatcher(
+        Session,
+        lambda session: channel_url_resolver(session, settings.secret_key),
+        settings.public_url,
+    )
+    dispatcher.start()
 
     with Session() as session:
         svc = SchedulerService(
@@ -39,6 +49,7 @@ def main() -> None:
             progress=progress,
         )
 
+    dispatcher.stop()
     ops.stop()
     log.info("Scheduler shut down cleanly.")
 

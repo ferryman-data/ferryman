@@ -55,6 +55,7 @@ describe('AUDIT_AREAS', () => {
       'pipeline.',
       'run.',
       'user.',
+      'alert_channel.',
     ])
   })
 })

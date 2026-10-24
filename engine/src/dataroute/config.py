@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # The audit log is kept unless a deployment chooses otherwise.
     run_retention_days: int = Field(default=90, ge=0)
     audit_retention_days: int = Field(default=0, ge=0)
+    # Where people open the web app (https://dataroute.example.com), so an alert can link to
+    # its pipeline. Unset, alerts carry no link. Read by the scheduler, which sends them.
+    public_url: str | None = None
     # "json" for a log collector (the images set it); "text" for a terminal.
     log_format: LogFormat = "text"
 
