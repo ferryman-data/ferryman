@@ -56,8 +56,24 @@ function stubCatalog() {
   vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
   vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
   vi.spyOn(api, 'listConnections').mockResolvedValue([
-    { id: 's1', name: 'src-db', role: 'source', connector: 'postgres', config: {} },
-    { id: 'd1', name: 'warehouse', role: 'destination', connector: 'postgres', config: {} },
+    {
+      id: 's1',
+      name: 'src-db',
+      role: 'source',
+      connector: 'postgres',
+      config: {},
+      access_roles: null,
+      usable: true,
+    },
+    {
+      id: 'd1',
+      name: 'warehouse',
+      role: 'destination',
+      connector: 'postgres',
+      config: {},
+      access_roles: null,
+      usable: true,
+    },
   ])
   vi.spyOn(api, 'streamSchema').mockResolvedValue({
     columns: { id: 'integer', updated_at: 'timestamp without time zone' },

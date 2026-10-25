@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { api, type ApiKey, type ApiKeyCreated, type PermissionInfo } from '../api/client'
+import { api, type ApiKey, type ApiKeyCreated, type Connection, type PermissionInfo } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { useCan } from '../auth/permissions'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -30,6 +30,9 @@ export default function ApiKeys() {
   const [expiry, setExpiry] = useState<number | typeof CUSTOM>(DEFAULT_EXPIRY_DAYS)
   const [customDays, setCustomDays] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
+  // Restricted connections the maker may use, which a key must list to use; others need no listing.
+  const [restricted, setRestricted] = useState<Connection[]>([])
+  const [connIds, setConnIds] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [created, setCreated] = useState<ApiKeyCreated | null>(null)
   const [pendingRevoke, setPendingRevoke] = useState<ApiKey | null>(null)
@@ -64,6 +67,15 @@ export default function ApiKeys() {
       .catch((e) => setErrorFor('catalog', loadFailed('the permissions a key may hold', e)))
   }, [mayCreate, setErrorFor])
 
+  const mayListConnections = mayCreate && can('connections:view')
+  useEffect(() => {
+    if (!mayListConnections) return
+    api
+      .listConnections()
+      .then((all) => setRestricted(all.filter((c) => c.access_roles !== null && c.usable)))
+      .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
+  }, [mayListConnections, setErrorFor])
+
   const days = expiry === CUSTOM ? Number(customDays) : expiry
   const daysValid = Number.isInteger(days) && days >= 1 && days <= MAX_EXPIRY_DAYS
   const why = !name.trim()
@@ -85,6 +97,7 @@ export default function ApiKeys() {
     setPerms(new Set())
     setExpiry(DEFAULT_EXPIRY_DAYS)
     setCustomDays('')
+    setConnIds(new Set())
     setFormError(null)
   }
 
@@ -96,6 +109,7 @@ export default function ApiKeys() {
         name: name.trim(),
         permissions: [...perms],
         expires_in_days: days,
+        connection_ids: [...connIds],
       })
       reset()
       setCreated(key)
@@ -250,6 +264,32 @@ export default function ApiKeys() {
           <span className="muted small">
             A key can never manage users, roles or other keys. Its permissions can't be changed later.
           </span>
+          {restricted.length > 0 && (
+            <fieldset className="perm-group">
+              <legend>Restricted connections</legend>
+              <span className="muted small">
+                A key has no role, so it uses a restricted connection only if it is ticked here. Other
+                connections need no ticking.
+              </span>
+              {restricted.map((c) => (
+                <label key={c.id} className="perm">
+                  <input
+                    type="checkbox"
+                    checked={connIds.has(c.id)}
+                    onChange={(e) =>
+                      setConnIds((current) => {
+                        const next = new Set(current)
+                        if (e.target.checked) next.add(c.id)
+                        else next.delete(c.id)
+                        return next
+                      })
+                    }
+                  />
+                  <span>{c.name}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
           <div className="actions">
             <button type="submit" disabled={busy || Boolean(why)} aria-describedby="key-why">
               {busy ? 'Creating…' : 'Create key'}

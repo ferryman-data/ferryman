@@ -9,6 +9,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from dataroute.api import roles
+from dataroute.api.connection_access import connection_exists, require_use
 from dataroute.api.principal import API_KEY, Principal
 from dataroute.api.throttle import KeyRateLimit
 from dataroute.db.models.api_key import ApiKey
@@ -91,6 +92,7 @@ def authenticate(db, token: str, limit: KeyRateLimit | None = None, now: datetim
     return Principal(
         kind=API_KEY, id=key.id, tenant_id=key.tenant_id, name=key.name,
         permissions=frozenset(key.permissions) & KEY_GRANTABLE,
+        connection_ids=frozenset(key.connection_ids or ()),
     )
 
 
@@ -100,6 +102,7 @@ def _serialize(key: ApiKey, now: datetime) -> dict:
         "name": key.name,
         "prefix": key.prefix,
         "permissions": sorted(key.permissions),
+        "connection_ids": key.connection_ids or [],
         "created_by": key.created_by_email,
         "created_by_id": key.created_by_id,
         "created_at": key.created_at,
@@ -141,16 +144,26 @@ def _clean_permissions(actor: Principal, permissions) -> list[str]:
     return sorted(held)
 
 
+def _clean_connections(db, actor: Principal, connection_ids) -> list[str]:
+    # Like permissions: a key may list only the connections whoever makes it may use.
+    for conn_id in connection_ids:
+        if not connection_exists(db, actor.tenant_id, conn_id):
+            raise HTTPException(status_code=400, detail=f"Unknown connection: {conn_id}")
+        require_use(db, actor, uuid.UUID(str(conn_id)))
+    return sorted({str(conn_id) for conn_id in connection_ids})
+
+
 def create_key(db, actor: Principal, payload) -> dict:
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Name the key")
     permissions = _clean_permissions(actor, payload.permissions)
+    connection_ids = _clean_connections(db, actor, payload.connection_ids)
     now = datetime.now(timezone.utc)
     token = generate()
     key = ApiKey(
         id=uuid.uuid4(), tenant_id=actor.tenant_id, name=name, prefix=token[:PREFIX_LENGTH],
-        secret_hash=hash_token(token), permissions=permissions,
+        secret_hash=hash_token(token), permissions=permissions, connection_ids=connection_ids,
         created_by_id=actor.id, created_by_email=actor.name, created_at=now,
         expires_at=now + timedelta(days=payload.expires_in_days),
     )
@@ -180,6 +193,10 @@ def rotate_key(db, actor: Principal, key_id, payload) -> dict:
     # rotates becomes the key's creator, since they now hold the only copy of its secret.
     key = _key_in_tenant(db, actor.tenant_id, key_id)
     _clean_permissions(actor, key.permissions)
+    # A connection deleted since is dropped from the list rather than failing the rotation.
+    key.connection_ids = _clean_connections(
+        db, actor, [c for c in key.connection_ids or [] if connection_exists(db, actor.tenant_id, c)]
+    )
     now = datetime.now(timezone.utc)
     token = generate()
     key.prefix = token[:PREFIX_LENGTH]

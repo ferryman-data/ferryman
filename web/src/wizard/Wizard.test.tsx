@@ -70,9 +70,33 @@ const options: CatalogOptions = {
 }
 
 const connections: Connection[] = [
-  { id: 's1', name: 'pg-src', role: 'source', connector: 'postgres', config: {} },
-  { id: 's2', name: 'sql-src', role: 'source', connector: 'azuresql', config: {} },
-  { id: 'd1', name: 'pg-dst', role: 'destination', connector: 'postgres', config: {} },
+  {
+    id: 's1',
+    name: 'pg-src',
+    role: 'source',
+    connector: 'postgres',
+    config: {},
+    access_roles: null,
+    usable: true,
+  },
+  {
+    id: 's2',
+    name: 'sql-src',
+    role: 'source',
+    connector: 'azuresql',
+    config: {},
+    access_roles: null,
+    usable: true,
+  },
+  {
+    id: 'd1',
+    name: 'pg-dst',
+    role: 'destination',
+    connector: 'postgres',
+    config: {},
+    access_roles: null,
+    usable: true,
+  },
 ]
 
 const connectors: ConnectorCatalogEntry[] = [
@@ -1087,7 +1111,15 @@ describe('Wizard destination target', () => {
   it('updates the suggested name when the destination changes before saving', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([
       ...connections,
-      { id: 'd2', name: 'other-dst', role: 'destination', connector: 'postgres', config: {} },
+      {
+        id: 'd2',
+        name: 'other-dst',
+        role: 'destination',
+        connector: 'postgres',
+        config: {},
+        access_roles: null,
+        usable: true,
+      },
     ])
     await toReview()
     expect(nameInput().value).toBe('sales.orders → pg-dst')

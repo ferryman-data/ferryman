@@ -58,11 +58,15 @@ class ConnectionCreate(BaseModel):
     role: str  # "source" | "destination"
     connector: str
     config: dict
+    # Roles, besides Admin, that may use it; None is everyone with connections:use.
+    access_roles: list[str] | None = None
 
 
 class ConnectionUpdate(BaseModel):
     name: str
     config: dict  # role/connector are immutable; secret fields may be kv: refs (kept) or plaintext
+    # Omitted keeps the stored list; an explicit null opens the connection to everyone again.
+    access_roles: list[str] | None = None
 
 
 class ConnectionOut(BaseModel):
@@ -71,6 +75,13 @@ class ConnectionOut(BaseModel):
     role: str
     connector: str
     config: dict  # x-secret values are kv: references, never plaintext
+    access_roles: list[str] | None
+    usable: bool  # whether the caller may use it (connection_access.can_use)
+
+
+class AccessRoleOut(BaseModel):
+    key: str
+    name: str
 
 
 class PipelineValidateRequest(BaseModel):
@@ -443,6 +454,8 @@ class ApiKeyCreate(BaseModel):
     name: Annotated[str, Field(min_length=1, max_length=100)]
     permissions: list[str]
     expires_in_days: ExpiresInDays = 90
+    # The restricted connections the key may use; unrestricted ones need no listing.
+    connection_ids: list[uuid.UUID] = []
 
 
 class ApiKeyRotate(BaseModel):
@@ -454,6 +467,7 @@ class ApiKeyOut(BaseModel):
     name: str
     prefix: str
     permissions: list[str]
+    connection_ids: list[uuid.UUID]
     created_by: str
     created_by_id: uuid.UUID | None
     created_at: datetime

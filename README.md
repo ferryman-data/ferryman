@@ -90,6 +90,8 @@ A connection is one database, as a **source** (read from) or a **destination** (
 
 Leave a connection's schema empty to choose one per pipeline in the wizard, or set it to fix every pipeline on that connection to it. DataRoute refuses to read from its own database, and to connect to link-local addresses (cloud metadata).
 
+**Access** limits who can use a connection's credentials. By default everyone who may use connections can; restrict it and only admins and the roles you tick can test it, browse its schemas and tables, edit or delete it, build a pipeline on it, change a pipeline's behaviour on it, or drop its destination table when deleting a pipeline. Everyone still sees it in the list, marked **Restricted**, and in the wizard it is shown but can't be picked. Existing pipelines on it can still be viewed, run, paused and restarted by whoever may operate pipelines: running a pipeline does only what was configured.
+
 ### Pipelines
 
 **New pipeline** opens a three-step wizard, which keeps your choices if you reload or step away:
@@ -147,6 +149,7 @@ Scripts and CI call the API with an API key. Under **API keys**, choose a name, 
 - **Rotate** gives a key a new secret and a new expiry under the same name and permissions. The old secret stops working at once, so update everything that uses it.
 - **Revoke** deletes the key; it stops working at once.
 - **Expiry:** the page marks a key two weeks before it expires, and the alert channels are told once. A key made to last two weeks or less is meant to be short and never warns.
+- **Restricted connections:** a key can use a restricted connection only if it was made listing it, and only connections its maker can use may be listed. Unrestricted connections need no listing. Rotating a key keeps the list, less any connection deleted since.
 - **Rate limit:** each key may make `DATAROUTE_API_KEY_RATE_LIMIT` requests a minute (600 by default); past that it gets `429` with `Retry-After`.
 - **Audit:** what a key does is in the audit log as "API key <name>".
 
@@ -448,7 +451,7 @@ A worker's lines carry `worker_id`, and while it executes a run, `run_id` and `p
 - **Restart from…** never empties the destination (rows the source deleted stay, except after a `CDC` + `HARD_DELETE` re-snapshot), can't rewind a `CDC` pipeline to an earlier position (only re-snapshot it), and offers only the watermarks of the 20 latest successful runs kept by history retention that measured the current cursor column; there is no typed value.
 - **Alerts** are delivered at least once (a scheduler that dies after a receiver accepted an alert, before recording it, sends it again). A pipeline that fails and also misses its SLA alerts for each. A failed run that still had a retry, followed by a pause, a disable or a cancelled retry, never alerts, since nothing fails again. Nothing alerts while the scheduler itself is down; watch its last tick in Prometheus.
 - **API keys:** the rate limit is per API process and one number for every key; there is no IP allowlist; a tenant with no alert channel sees an expiring key only on the page; and rotation has no overlap, so the old secret stops working the moment the new one is issued.
-- **Access:** `connections:use` (browsing tables and schemas, which `pipelines:create` needs) reaches every connection of the tenant through its stored credentials, for users and keys alike; there is no per-connection access. Emails are unique across tenants, since sign-in is by email alone.
+- **Access:** an unrestricted connection is open to everyone holding `connections:use` (browsing tables and schemas, which `pipelines:create` needs), for users and keys alike. Restricting one gates using its credentials, not seeing it or operating its existing pipelines, and admins can always use it. A key's list of restricted connections is fixed when it is made, like its permissions. Emails are unique across tenants, since sign-in is by email alone.
 - **Throttling is per process.** Each API replica keeps its own sign-in failure and key request counts, a restart clears them, and behind a proxy the client address is the proxy's unless uvicorn is told to trust forwarded headers.
 - **Sign-in is email and password only.** OAuth/SSO is not implemented.
 

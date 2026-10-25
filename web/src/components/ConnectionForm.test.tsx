@@ -352,6 +352,8 @@ describe('ConnectionForm single page', () => {
       name: 'prod-pg',
       role: 'source',
       connector: 'postgres',
+      access_roles: null,
+      usable: true,
       config: { host: 'h', dbname: 'd', user: 'u', password: 'kv:abc123' },
     }
     render(<ConnectionForm catalog={catalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />)
@@ -374,6 +376,8 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     name: 'prod-pg',
     role: 'source',
     connector: 'postgres',
+    access_roles: null,
+    usable: true,
     config: { host: 'h', port: 5432, dbname: 'd', user: 'u', password: 'kv:abc123' },
   }
 
@@ -423,5 +427,64 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     fireEvent.change(host, { target: { value: 'h' } })
     expect(screen.getByLabelText(/Password/)).toHaveAttribute('placeholder')
     expect(screen.getByText('Save changes')).toBeEnabled()
+  })
+})
+
+describe('ConnectionForm access', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const fill = () => {
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'pg' } })
+    fireEvent.change(screen.getByLabelText(/^Host/), { target: { value: 'h' } })
+    fireEvent.change(screen.getByLabelText(/^Database/), { target: { value: 'd' } })
+    fireEvent.change(screen.getByLabelText(/^User/), { target: { value: 'u' } })
+  }
+
+  it('opens a new connection to everyone who can use connections', async () => {
+    vi.spyOn(api, 'accessRoles').mockResolvedValue([{ key: 'MEMBER', name: 'Member' }])
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    pick(catalog, 'postgres')
+    fill()
+    expect(screen.getByRole('radio', { name: /^Everyone who can use connections/ })).toBeChecked()
+    fireEvent.submit(screen.getByRole('button', { name: 'Create connection' }).closest('form')!)
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create.mock.calls[0][0].access_roles).toBeNull()
+  })
+
+  it('restricts a connection to admins and the roles ticked', async () => {
+    vi.spyOn(api, 'accessRoles').mockResolvedValue([
+      { key: 'MEMBER', name: 'Member' },
+      { key: 'r1', name: 'analysts' },
+    ])
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    pick(catalog, 'postgres')
+    fill()
+    fireEvent.click(screen.getByRole('radio', { name: /^Admins and the roles ticked/ }))
+    const roles = await screen.findByRole('group', { name: 'Roles that can use it' })
+    expect(within(roles).getByText('With none ticked, only admins can use it.')).toBeInTheDocument()
+    fireEvent.click(within(roles).getByRole('checkbox', { name: 'analysts' }))
+    fireEvent.submit(screen.getByRole('button', { name: 'Create connection' }).closest('form')!)
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create.mock.calls[0][0].access_roles).toEqual(['r1'])
+  })
+
+  it('shows and keeps a stored restriction when editing', async () => {
+    vi.spyOn(api, 'accessRoles').mockResolvedValue([{ key: 'MEMBER', name: 'Member' }])
+    const existing: Connection = {
+      id: 'c1',
+      name: 'finance',
+      role: 'source',
+      connector: 'postgres',
+      access_roles: ['MEMBER'],
+      usable: true,
+      config: { host: 'h', dbname: 'd', user: 'u', password: 'kv:abc123' },
+    }
+    const update = vi.spyOn(api, 'updateConnection').mockResolvedValue(existing)
+    render(<ConnectionForm catalog={catalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />)
+    expect(screen.getByRole('radio', { name: /^Admins and the roles ticked/ })).toBeChecked()
+    expect(await screen.findByRole('checkbox', { name: 'Member' })).toBeChecked()
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1].access_roles).toEqual(['MEMBER'])
   })
 })

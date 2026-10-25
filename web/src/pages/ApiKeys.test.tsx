@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import ApiKeys from './ApiKeys'
-import { api, type ApiKey, type PermissionInfo } from '../api/client'
+import { api, type ApiKey, type Connection, type PermissionInfo } from '../api/client'
 import { expectCardLabels } from '../test/cards'
 import { signInAs } from '../test/signIn'
 import { ToastProvider } from '../toast/ToastContext'
@@ -23,6 +23,7 @@ const key = (over: Partial<ApiKey> = {}): ApiKey => ({
   expires_at: inDays(90),
   last_used_at: null,
   expired: false,
+  connection_ids: [],
   ...over,
 })
 
@@ -118,6 +119,7 @@ describe('API keys', () => {
         name: 'ci',
         permissions: ['pipelines:operate', 'pipelines:view', 'runs:view'],
         expires_in_days: 180,
+        connection_ids: [],
       }),
     )
     const dialog = await screen.findByRole('dialog', { name: 'Copy your new API key' })
@@ -248,5 +250,39 @@ describe('API keys', () => {
     const row = await rowOf('ci-deploy')
     expect(within(row).queryByRole('button', { name: 'Rotate ci-deploy' })).toBeNull()
     expect(within(row).getByRole('button', { name: 'Revoke ci-deploy' })).toBeInTheDocument()
+  })
+})
+
+describe('API keys and restricted connections', () => {
+  it('lets a key list the restricted connections its maker may use', async () => {
+    signInAs('ADMIN')
+    stub([])
+    const conn = (over: Partial<Connection>): Connection => ({
+      id: 'x',
+      name: 'x',
+      role: 'source',
+      connector: 'postgres',
+      config: {},
+      access_roles: null,
+      usable: true,
+      ...over,
+    })
+    vi.spyOn(api, 'listConnections').mockResolvedValue([
+      conn({ id: 'open', name: 'open-db' }),
+      conn({ id: 'fin', name: 'finance', access_roles: [] }),
+      conn({ id: 'hr', name: 'hr', access_roles: [], usable: false }),
+    ])
+    const create = vi.spyOn(api, 'createApiKey').mockResolvedValue({ ...key({ name: 'ci' }), token: 'drk_x' })
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: '+ New key' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci' } })
+    fireEvent.click(await screen.findByLabelText('See run history'))
+    // Only restricted connections the maker may use are offered.
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'finance' }))
+    expect(screen.queryByRole('checkbox', { name: 'hr' })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: 'open-db' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Create key' }))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].connection_ids).toEqual(['fin'])
   })
 })

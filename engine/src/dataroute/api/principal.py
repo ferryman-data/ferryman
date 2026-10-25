@@ -20,6 +20,8 @@ class Principal:
     name: str  # the user's email, or the key's name
     permissions: frozenset[str]
     user: User | None = None  # only for kind == "user"
+    # A key's restricted connections (connection_access.can_use); a user's come from their role.
+    connection_ids: frozenset[str] = frozenset()
 
     @property
     def label(self) -> str:

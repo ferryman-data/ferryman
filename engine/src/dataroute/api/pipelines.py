@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
+from dataroute.api.connection_access import require_use
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import (
     apply_namespace,
@@ -492,7 +493,8 @@ _BEHAVIOUR_FIELDS = (
 )
 
 
-def update_pipeline(session, tenant_id, pipeline_id, payload) -> dict:
+def update_pipeline(session, actor, pipeline_id, payload) -> dict:
+    tenant_id = actor.tenant_id
     row = session.get(Pipeline, pipeline_id)
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
@@ -519,6 +521,10 @@ def update_pipeline(session, tenant_id, pipeline_id, payload) -> dict:
         or merged["read_config"] != row.read_config
     )
     if changed_behaviour:
+        # A behaviour edit re-reads the source through its connection (the wizard's checks), so
+        # it needs access to both; a rename or a schedule change doesn't.
+        require_use(session, actor, row.source_config_id)
+        require_use(session, actor, row.destination_config_id)
         active = session.scalar(
             select(PipelineRun.id).where(
                 PipelineRun.pipeline_id == pipeline_id,

@@ -23,6 +23,8 @@ const pg: Connection = {
   name: 'localhost',
   role: 'source',
   connector: 'postgres',
+  access_roles: null,
+  usable: true,
   config: { host: 'db', schema: 'src' },
 }
 const azure: Connection = {
@@ -30,6 +32,8 @@ const azure: Connection = {
   name: 'forecast',
   role: 'source',
   connector: 'azuresql',
+  access_roles: null,
+  usable: true,
   config: { server: 'sql.example.net', schema: 'dbo' },
 }
 
@@ -67,7 +71,9 @@ describe('Connections page', () => {
   })
 
   it('falls back to a dash when the config has neither', async () => {
-    vi.spyOn(api, 'listConnections').mockResolvedValue([{ ...pg, config: {} }])
+    vi.spyOn(api, 'listConnections').mockResolvedValue([
+      { ...pg, config: {}, access_roles: null, usable: true },
+    ])
     renderPage()
     await waitFor(() => expect(screen.getAllByText('—').length).toBe(2))
   })
@@ -208,5 +214,25 @@ describe('Connections empty state', () => {
     renderPage()
     await waitFor(() => expect(screen.getByText(/gateway timeout/)).toBeInTheDocument())
     expect(screen.queryByText('No connections yet')).toBeNull()
+  })
+})
+
+describe('Connections page access', () => {
+  it('marks a restricted connection, and offers nothing that would use one the user may not', async () => {
+    const mine = { ...pg, id: 'c3', name: 'shared', access_roles: ['MEMBER'], usable: true }
+    const theirs = { ...pg, id: 'c4', name: 'finance', access_roles: [], usable: false }
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg, mine, theirs])
+    renderPage()
+    const financeRow = (await screen.findByText('finance')).closest('tr')!
+    expect(financeRow).toHaveTextContent('Restricted')
+    expect(screen.queryByRole('button', { name: 'Test finance' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete finance' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'finance' })).toBeNull()
+    // Restricted, but usable: everything is offered.
+    expect(screen.getByRole('link', { name: 'shared' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Test shared' })).toBeInTheDocument()
+    expect(screen.getByText('shared').closest('tr')).toHaveTextContent('Restricted')
+    // Unrestricted: no tag.
+    expect(screen.getByText('localhost').closest('tr')).not.toHaveTextContent('Restricted')
   })
 })

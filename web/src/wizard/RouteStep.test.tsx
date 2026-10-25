@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 import RouteStep from './RouteStep'
 import type { Connection } from '../api/client'
 
-const sourceConns = [{ id: 's1', name: 'pg-src', connector: 'postgres' }] as Connection[]
-const destConns = [{ id: 'd1', name: 'pg-dst', connector: 'postgres' }] as Connection[]
+const sourceConns = [{ id: 's1', name: 'pg-src', connector: 'postgres', usable: true }] as Connection[]
+const destConns = [{ id: 'd1', name: 'pg-dst', connector: 'postgres', usable: true }] as Connection[]
 
 function setup(over: Partial<Parameters<typeof RouteStep>[0]> = {}) {
   const props = {
@@ -161,5 +161,24 @@ describe('RouteStep namespace', () => {
     fireEvent.click(labelled('Table / stream') as HTMLElement)
     const disabled = document.querySelectorAll('[role=option][aria-disabled=true]')
     expect(disabled.length).toBe(0)
+  })
+})
+
+describe('RouteStep connection access', () => {
+  it('lists a connection the user may not use, disabled with the reason', async () => {
+    const onSelectSource = vi.fn()
+    setup({
+      sourceConns: [
+        ...sourceConns,
+        { id: 's2', name: 'finance', connector: 'postgres', usable: false } as Connection,
+      ],
+      onSelectSource,
+    })
+    fireEvent.click(labelled('Source connection') as HTMLElement)
+    const option = await screen.findByRole('option', { name: /finance/ })
+    expect(option).toHaveAttribute('aria-disabled', 'true')
+    expect(option).toHaveTextContent('No access: restricted to other roles')
+    fireEvent.click(option)
+    expect(onSelectSource).not.toHaveBeenCalled()
   })
 })
