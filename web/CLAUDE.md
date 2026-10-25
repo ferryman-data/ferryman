@@ -84,6 +84,8 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - Its draft lives in `sessionStorage` (`wizard/draft.ts`), type-checked on load and cleared on create and Cancel.
 - **Forms:**
   - The primary action is a `type="submit"` button in a real `<form onSubmit noValidate>`; every other button inside is `type="button"`.
+  - **Where a create form goes:** up to about four short fields, a `ConfirmDialog` with `asForm` (users, alert channels); anything larger, its own page at `/…/new` and `/…/:id`, headed by `Breadcrumb` (connections, pipelines, roles, API keys). Never a form revealed inside a list page.
+  - A dialog that takes input keeps it, with the server's reason in `error`, when the request fails.
   - The connection form is rendered from the connector's `config_schema` (`title`, `examples`, `x-secret`, `x-group`, `x-pair`, `display_name`). Its presentation lives in the schema, not in the SPA.
 - **Tooltips:** an ⓘ tip is a `button.tip` beside the `<label>`, with a `role="tooltip"` `.tip-text` referenced by `aria-describedby`. Never put it inside the label, and never use `title`.
 - **Enums in words:**
@@ -103,11 +105,12 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - Icons are inline SVG at `--icon-sm`/`--icon-md`, stroke 1.5. Never a Unicode glyph.
 - **Dialogs:**
   - Use `ConfirmDialog`: it can't be dismissed while `busy`, ignores a drag that ends on the backdrop, and traps Tab.
-  - A dialog that shows a secret once is `dismissible={false}`.
+  - A dialog that shows a secret once is `dismissible={false}` (`components/NewKeyDialog`).
+  - Escape on an open `Select` closes only its list; it never reaches the dialog behind it.
   - `ConfirmDialog` renders itself at `document.body`, so it inherits nothing from where it is opened. Never add a second portal around one, and never style a dialog through an ancestor selector.
 - **Tables (`table.grid`):**
   - Every one sits in a `div.table-scroll` and has one `.grow` column. Never make the table `overflow: hidden`.
-  - Long values go in a `.cap` span with a `title`.
+  - Long values go in a `.cap` span with a `title`. Past a 1440px table each cap widens by `--cap-grow` (`.table-scroll` is a size container), so wide screens share the space instead of giving it all to `.grow`.
   - Row actions go in a sticky `actions-cell`.
   - Low-value columns get a tier: `wide-col` hides below 1600px, `opt-col` up to 1023px.
   - Up to 640px a list table is cards: every cell but the first, the actions and `card-hide` cells carries a `data-label` equal to its header (`test/cards.ts:expectCardLabels`). The primary-key picker (`col-table`) stays a table.
@@ -130,7 +133,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - weights `--fw-regular`, `--fw-medium` (controls, labels), `--fw-semibold` (titles). No 700;
   - control heights `--h-xs/sm/md/lg` 24/28/32/36; rows `--row-h` 32 and `--row-h-actions` 40;
   - radii `--radius-sm/md/lg/full`;
-  - widths `--w-page` 1440, `--w-form` 460, `--w-form-wide` 960;
+  - widths `--w-form` 460 and `--w-form-wide` 960. A page has no width cap;
   - `--gap-actions` 12 between every group of buttons.
 - **Controls:** buttons, inputs and selects take a height token and centre their content with inline-flex, never vertical padding. Icon buttons are outlined.
 - **Surfaces:**

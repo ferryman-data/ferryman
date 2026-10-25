@@ -188,7 +188,9 @@ export default function Select({
         pick(active)
         break
       case 'Escape':
+        // Closes the list only: inside a dialog, Escape reaching the document closed the dialog too.
         e.preventDefault()
+        e.stopPropagation()
         close()
         break
       case 'Tab':

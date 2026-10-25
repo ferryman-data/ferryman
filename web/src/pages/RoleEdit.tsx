@@ -1,0 +1,47 @@
+import { useEffect, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { api, type PermissionInfo, type Role } from '../api/client'
+import Breadcrumb from '../components/Breadcrumb'
+import RoleForm from '../components/RoleForm'
+import { loadFailed } from '../lib/errors'
+
+// Keyed on the id, so moving between roles never shows the previous one's fields.
+export default function RoleEdit() {
+  const { id } = useParams<{ id: string }>()
+  return <RoleEditPage key={id} id={id} />
+}
+
+function RoleEditPage({ id }: { id: string | undefined }) {
+  const navigate = useNavigate()
+  const [catalog, setCatalog] = useState<PermissionInfo[]>([])
+  const [role, setRole] = useState<Role | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    api
+      .rolePermissions()
+      .then(setCatalog)
+      .catch((e) => setError(loadFailed('the permission list', e)))
+    // The built-in roles have no row of their own, so a role is read from the list.
+    api
+      .listRoles()
+      .then((all) => {
+        const found = all.find((r) => r.id === id)
+        if (found) setRole(found)
+        else setError('Role not found. It may have been deleted.')
+      })
+      .catch((e) => setError(loadFailed('this role', e)))
+  }, [id])
+
+  if (error) return <p className="error">{error}</p>
+  if (!role) return <div className="muted">Loading…</div>
+
+  return (
+    <div>
+      <div className="page-head">
+        <Breadcrumb trail={[{ label: 'Roles', to: '/admin/roles' }, { label: role.name }]} />
+      </div>
+      <RoleForm catalog={catalog} existing={role} onDone={() => navigate('/admin/roles')} />
+    </div>
+  )
+}

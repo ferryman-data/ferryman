@@ -122,11 +122,11 @@ export default function Pipelines() {
                 </td>
                 <td className="last-run" data-label="Last run">
                   {p.last_run ? (
-                    <>
+                    <span className="run-when">
                       <span className={statusClass(p.last_run.status)}>{statusLabel(p.last_run.status)}</span>
                       <StageProgress status={p.last_run.status} />{' '}
                       <span className="muted small">{relativeTime(p.last_run.queued_at)}</span>
-                    </>
+                    </span>
                   ) : (
                     <span className="muted">Never</span>
                   )}

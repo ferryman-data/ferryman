@@ -8,7 +8,8 @@ test('a key is shown once, works as a bearer token, and stops working when revok
   const name = uid('e2e-key')
   await signIn(page)
   await page.goto('/admin/api-keys')
-  await page.getByRole('button', { name: '+ New key' }).click()
+  await page.getByRole('link', { name: '+ New key' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: /New API key/ })).toBeVisible()
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill(name)
   // Ticking a permission ticks what it needs: viewing pipelines needs viewing runs.
   await page.getByLabel('See pipelines and their configuration').check()
@@ -19,6 +20,8 @@ test('a key is shown once, works as a bearer token, and stops working when revok
   const token = await shown.getByLabel('New API key').inputValue()
   expect(token).toMatch(/^drk_/)
   await shown.getByRole('button', { name: 'Done' }).click()
+  // Done goes back to the list, where the key is listed by name and prefix only.
+  await expect(page.getByRole('heading', { level: 1, name: 'API keys' })).toBeVisible()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   // Gone from the page once the dialog closes: it was the only copy.
   await expect(page.locator(`input[value="${token}"]`)).toHaveCount(0)

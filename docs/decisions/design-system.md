@@ -74,3 +74,17 @@ When this landed, the only hits outside the token blocks were:
 
 Each now carries a disable comment with its reason. No visual change was needed.
 Inline `style={{…}}` in TSX isn't checked. Three exist (the Select popover's position, two chart legend swatches); all are computed values.
+
+## No page width cap; capped columns widen (2026-10-25)
+
+The 1440px `--w-page` cap left a gap down the right of a 1920px screen, which read as a layout bug. Measured at 1920 and 2560 before removing it:
+
+| Screen | Table, capped | Table, full width | Runs: pipeline column |
+|---|---|---|---|
+| 1920px | 1440px | 1632px | 835px → 1027px |
+| 2560px | 1440px | 2272px | 835px → 1667px |
+
+At 1920 the cap held back only 192px; the pipeline column was already 835px wide under it. The cap and `--w-page` are gone, by the user's decision; on a very wide monitor a run's name and status sit far apart again, and the row hover is what ties them.
+
+Columns are flexible past 1440px through the caps, not the table layout. Each `.cap` widens by `--cap-grow`, a quarter of the table's width beyond 1440px (`.table-scroll` is an inline-size container, so `cqi` is the table's width). The Pipelines route column went from 275px to 370px at 1920 and 541px at 2560, showing table names that were cut off. Letting every cell size itself (`width: auto` past 1440px) was measured and rejected: the browser spreads the spare width by content length, so the `.grow` name column shrank to 223px and truncated names while Started took 446px.
+

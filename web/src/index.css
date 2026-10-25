@@ -43,13 +43,16 @@
   --row-h-actions: 40px;
   --icon-sm: 14px;
   --icon-md: 16px;
-  /* Layout widths. A page never grows past --w-page, so on a wide screen a row's cells stay
-     within one glance; forms are one of two widths, single-column or wide. */
-  --w-page: 1440px;
+  /* Layout widths: a page takes the whole width; forms are one of two widths, single-column or
+     wide. */
   --w-form: 460px;
   --w-form-wide: 960px;
-  /* The longest a capped table value gets before it ellipsizes (.cap). */
+  /* The longest a capped table value gets before it ellipsizes (.cap), and how much more it may
+     take of a table wider than 1440px: a quarter of the extra width each, so on a wide screen the
+     capped columns widen too instead of the .grow column taking all of it. Measured against the
+     table's .table-scroll, a size container. */
   --col-cap: 28ch;
+  --cap-grow: max(0px, (100cqi - 1440px) / 4);
   /* The one gap between buttons in a group (form actions, row actions, pager, dialogs). */
   --gap-actions: var(--space-3);
   /* Surfaces — near-black with a faint cool tint, layered for real depth */
@@ -770,10 +773,6 @@ input::placeholder {
   padding: var(--space-6) var(--space-8) var(--space-12);
   overflow: auto;
 }
-/* Unbounded, a 1920px screen put a run's pipeline and its status 1000px apart. */
-.content > * {
-  max-width: var(--w-page);
-}
 .loading {
   display: flex;
   align-items: center;
@@ -796,11 +795,11 @@ input::placeholder {
 
 /* ---------- Tables ---------- */
 /* Flat: one hairline container, a tinted header band, fixed-height rows. Columns shrink to
-   their content and one .grow column takes the rest, truncating, so on a wide screen the data
-   stays together. Every table has a .grow column: without one the browser spread the spare
+   their content and one .grow column takes the rest, truncating. Every table has a .grow column: without one the browser spread the spare
    width evenly over the columns. Any other value that can be long sits in a .cap, which
    ellipsizes it at --col-cap: uncapped, one 63-character table name made its column 545px
-   wide, squeezed the .grow column to its minimum and pushed the row's actions off-screen. */
+   wide, squeezed the .grow column to its minimum and pushed the row's actions off-screen. Past
+   a 1440px table each cap widens by --cap-grow, so the spare width is shared. */
 table.grid {
   width: 100%;
   border-collapse: separate;
@@ -849,7 +848,7 @@ table.grid td.grow {
 /* A block inside the cell: browsers ignore max-width on a table cell itself. */
 .cap {
   display: block;
-  max-width: var(--col-cap);
+  max-width: calc(var(--col-cap) + var(--cap-grow));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -862,7 +861,7 @@ table.grid td.grow {
   gap: var(--space-2);
 }
 .route-cell .cap {
-  max-width: 13ch;
+  max-width: calc(13ch + var(--cap-grow));
 }
 /* A name that truncates beside a status that must not. */
 .name-cell {
@@ -1101,6 +1100,15 @@ table.grid.col-table input[type='checkbox'] {
 }
 table.grid td.last-run {
   white-space: nowrap;
+}
+/* A run's status, its stage and when it was queued, apart: a text space left them 4px apart. */
+.run-when {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.run-when .stage-progress {
+  margin-left: 0;
 }
 .pager .pager-range {
   font-size: var(--fs-sm);
@@ -1886,12 +1894,8 @@ table.grid td.last-run {
 }
 .roles-editor {
   max-width: var(--w-form-wide);
-  margin-top: var(--space-6);
   padding: var(--space-8);
   gap: var(--space-6);
-}
-.roles-editor h2 {
-  margin: 0;
 }
 .role-fields {
   display: grid;
@@ -2153,6 +2157,7 @@ table.grid tbody tr:hover td.actions-cell {
    clips the corners and carries the shadow: left on the table, overflow: hidden made the
    table its own scroll container, so a sticky column inside it never stuck. */
 .table-scroll {
+  container-type: inline-size;
   overflow-x: auto;
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
@@ -2337,6 +2342,10 @@ td.empty .empty-t {
   align-items: center;
 }
 .detail-card .health {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
   margin: 0;
   padding-top: var(--space-4);
   border-top: 1px solid var(--hairline);

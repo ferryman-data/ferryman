@@ -26,6 +26,7 @@ export default function AdminUsers() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [role, setRole] = useState('MEMBER')
+  const [createError, setCreateError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<User | null>(null)
   const [resetting, setResetting] = useState<User | null>(null)
@@ -87,14 +88,29 @@ export default function AdminUsers() {
     }
   }
 
-  const create = () =>
-    act(async () => {
+  const openCreate = () => {
+    setEmail('')
+    setPassword('')
+    setRole(defaultRole)
+    setCreateError(null)
+    setCreating(true)
+  }
+
+  // A failure (a taken email) stays in the dialog with what was typed.
+  const create = async () => {
+    setBusy(true)
+    setCreateError(null)
+    try {
       await api.createUser({ email, password, role })
-      setEmail('')
-      setPassword('')
-      setRole(defaultRole)
+      toast.success(`${email} created`)
       setCreating(false)
-    }, `${email} created`)
+      load()
+    } catch (e) {
+      setCreateError(e instanceof Error ? e.message : 'Could not create the user')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const openReset = (u: User) => {
     setResetting(u)
@@ -132,58 +148,10 @@ export default function AdminUsers() {
             Who can sign in, and which role each person has. Roles decide what they may do.
           </span>
         </div>
-        {!creating && can('users:create') && (
-          <button
-            onClick={() => {
-              setRole(defaultRole)
-              setCreating(true)
-            }}
-          >
-            + New user
-          </button>
-        )}
+        {can('users:create') && <button onClick={openCreate}>+ New user</button>}
       </div>
 
       {error && <p className="error">{error}</p>}
-
-      {creating && (
-        <form
-          className="card form"
-          noValidate
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (!busy && email.trim() && password.length >= MIN_PASSWORD) void create()
-          }}
-        >
-          <label>
-            Email
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-          </label>
-          <label>
-            Initial password
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              minLength={MIN_PASSWORD}
-              required
-            />
-          </label>
-          <span className="muted small">At least {MIN_PASSWORD} characters.</span>
-          <label>
-            Role
-            <Select ariaLabel="Role" value={role} options={roleOptions} onChange={setRole} />
-          </label>
-          <div className="actions">
-            <button type="submit" disabled={busy || !email.trim() || password.length < MIN_PASSWORD}>
-              Create user
-            </button>
-            <button type="button" className="link" onClick={() => setCreating(false)}>
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
 
       <div className="table-scroll">
         <table className="grid">
@@ -264,6 +232,38 @@ export default function AdminUsers() {
         </table>
       </div>
 
+      {creating && (
+        <ConfirmDialog
+          title="New user"
+          confirmLabel="Create user"
+          danger={false}
+          asForm
+          busy={busy}
+          canConfirm={email.trim() !== '' && password.length >= MIN_PASSWORD}
+          error={createError}
+          onConfirm={() => void create()}
+          onCancel={() => setCreating(false)}
+        >
+          <label className="modal-typed">
+            <span>Email</span>
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          </label>
+          <label className="modal-typed">
+            <span>Initial password</span>
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </label>
+          <p className="muted small">At least {MIN_PASSWORD} characters.</p>
+          <label className="modal-typed">
+            <span>Role</span>
+            <Select ariaLabel="Role" value={role} options={roleOptions} onChange={setRole} />
+          </label>
+        </ConfirmDialog>
+      )}
       {resetting && (
         <ConfirmDialog
           title="Reset password"

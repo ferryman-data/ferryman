@@ -12,6 +12,26 @@ describe('ConfirmDialog', () => {
     expect(onConfirm).toHaveBeenCalledTimes(1)
   })
 
+  it('as a form, confirms on Enter in a field, but only once it may', () => {
+    const onConfirm = vi.fn()
+    const { rerender } = render(
+      <ConfirmDialog title="New thing" asForm canConfirm={false} onConfirm={onConfirm} onCancel={noop}>
+        <input aria-label="Name" />
+      </ConfirmDialog>,
+    )
+    const confirm = screen.getByRole('button', { name: 'Delete' })
+    expect(confirm).toHaveAttribute('type', 'submit')
+    fireEvent.submit(screen.getByLabelText('Name').closest('form')!)
+    expect(onConfirm).not.toHaveBeenCalled()
+    rerender(
+      <ConfirmDialog title="New thing" asForm onConfirm={onConfirm} onCancel={noop}>
+        <input aria-label="Name" />
+      </ConfirmDialog>,
+    )
+    fireEvent.submit(screen.getByLabelText('Name').closest('form')!)
+    expect(onConfirm).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps confirm disabled until the typed value matches', () => {
     const onConfirm = vi.fn()
     render(

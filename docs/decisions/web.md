@@ -292,3 +292,13 @@ Checked by dumping the computed styles of every element in every reachable dialo
 Only the detail page's Cancel button changed. Every `.modal` rule is rooted at the dialog itself, so nothing depended on where it was mounted.
 
 React events still bubble through the component tree from a portal, so behaviour inside table rows is unchanged.
+
+## Create forms: a dialog when small, a page when large (2026-10-25)
+
+Four pages had three ways of creating: Roles opened its editor below the table, kept the header button and closed with "Close"; Users, Alerts and API keys revealed a form above the table, hid the button and cancelled with "Cancel", and only two of the three had a heading. Connections and pipelines already created on their own pages.
+
+- **Users and alert channels** (three short fields each) are `ConfirmDialog`s with `asForm`, which wraps the content in a real form so Enter in a field confirms. A refused create stays in the dialog with what was typed and the server's reason, as the reset-password and change-URL dialogs already did.
+- **Roles and API keys** (20+ permission checkboxes) are pages: `/admin/roles/new`, `/admin/roles/:id` (read-only for a built-in role, the role you hold or one that allows more than yours) and `/admin/api-keys/new`. A modal was rejected for them: the grid scrolled inside the dialog, one Escape threw away the ticking, and a new key's one-time dialog would have stacked on the create dialog. The new key's dialog (`components/NewKeyDialog`, shared with rotation) opens on the new-key page and Done returns to the list, so the secret never travels through router state, which the browser keeps in session history.
+- A role is read from `GET /roles`: the built-ins have no row to fetch alone.
+- Putting the role picker in a dialog exposed a bug: Escape on an open `Select` also reached the dialog's document listener and closed the dialog with what was typed. `Select` now stops the event while its list is open.
+

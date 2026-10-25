@@ -15,6 +15,8 @@ interface Props {
   // False: no Cancel, and Escape and the backdrop do nothing, for a dialog whose content is
   // lost when it closes (a new API key, shown once).
   dismissible?: boolean
+  // True: the content is a form, so Enter in a field confirms, as on the app's other forms.
+  asForm?: boolean
   onConfirm: () => void
   onCancel: () => void
 }
@@ -30,6 +32,7 @@ export default function ConfirmDialog({
   busy = false,
   canConfirm = true,
   dismissible = true,
+  asForm = false,
   onConfirm,
   onCancel,
 }: Props) {
@@ -89,6 +92,37 @@ export default function ConfirmDialog({
   }, [])
 
   const satisfied = requireTyped === undefined || typed === requireTyped
+  const enabled = !busy && satisfied && canConfirm
+
+  const content = (
+    <>
+      {children}
+      {requireTyped !== undefined && (
+        <label className="modal-typed">
+          <span>
+            Type <code>{requireTyped}</code> to confirm
+          </span>
+          <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+        </label>
+      )}
+      {error && <p className="error modal-error">{error}</p>}
+      <div className="modal-actions">
+        {dismissible && (
+          <button type="button" className="btn-ghost" disabled={busy} onClick={onCancel}>
+            Cancel
+          </button>
+        )}
+        <button
+          type={asForm ? 'submit' : 'button'}
+          className={danger ? 'btn-danger' : ''}
+          disabled={!enabled}
+          onClick={asForm ? undefined : onConfirm}
+        >
+          {confirmLabel}
+        </button>
+      </div>
+    </>
+  )
 
   // Rendered at <body>, so a dialog opened from inside a styled container (the page head, a
   // table cell) doesn't take that container's button and text styles.
@@ -118,31 +152,19 @@ export default function ConfirmDialog({
       >
         <h2 className="modal-title">{title}</h2>
         {body && <div className="modal-body">{body}</div>}
-        {children}
-        {requireTyped !== undefined && (
-          <label className="modal-typed">
-            <span>
-              Type <code>{requireTyped}</code> to confirm
-            </span>
-            <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
-          </label>
-        )}
-        {error && <p className="error modal-error">{error}</p>}
-        <div className="modal-actions">
-          {dismissible && (
-            <button type="button" className="btn-ghost" disabled={busy} onClick={onCancel}>
-              Cancel
-            </button>
-          )}
-          <button
-            type="button"
-            className={danger ? 'btn-danger' : ''}
-            disabled={busy || !satisfied || !canConfirm}
-            onClick={onConfirm}
+        {asForm ? (
+          <form
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (enabled) onConfirm()
+            }}
           >
-            {confirmLabel}
-          </button>
-        </div>
+            {content}
+          </form>
+        ) : (
+          content
+        )}
       </div>
     </div>,
     document.body,

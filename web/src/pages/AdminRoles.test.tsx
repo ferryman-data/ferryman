@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import AdminRoles from './AdminRoles'
+import RoleNew from './RoleNew'
+import RoleEdit from './RoleEdit'
 import { api, type PermissionInfo, type Role } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 import { signInAs } from '../test/signIn'
@@ -51,16 +53,27 @@ const stub = (roles: Role[] = [admin, member, role()]) => {
   vi.spyOn(api, 'listRoles').mockResolvedValue(roles)
   vi.spyOn(api, 'rolePermissions').mockResolvedValue(catalog)
 }
-const renderPage = () =>
+// The list and the role pages together, so a test follows the links between them.
+const renderPage = (path = '/admin/roles') =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
       <ToastProvider>
-        <AdminRoles />
+        <Routes>
+          <Route path="/admin/roles" element={<AdminRoles />} />
+          <Route path="/admin/roles/new" element={<RoleNew />} />
+          <Route path="/admin/roles/:id" element={<RoleEdit />} />
+        </Routes>
       </ToastProvider>
     </MemoryRouter>,
   )
 const open = async (name: string) => {
-  fireEvent.click(await screen.findByRole('button', { name: `Open ${name}` }))
+  fireEvent.click(await screen.findByRole('link', { name }))
+  await screen.findByRole('heading', { level: 1, name: new RegExp(name) })
+  await screen.findByText('See pipelines')
+}
+const newRole = async () => {
+  fireEvent.click(await screen.findByRole('link', { name: '+ New role' }))
+  await screen.findByText('See pipelines')
 }
 const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement
 
@@ -120,7 +133,7 @@ describe('Roles page', () => {
     signInAs(ALL, { role: 'ADMIN' })
     stub()
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: '+ New role' }))
+    await newRole()
 
     fireEvent.click(box('Edit pipelines'))
     expect(box('Edit pipelines').checked).toBe(true)
@@ -138,7 +151,7 @@ describe('Roles page', () => {
     stub()
     const create = vi.spyOn(api, 'createRole').mockResolvedValue(role({ id: 'r2', name: 'Editors' }))
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: '+ New role' }))
+    await newRole()
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: '  Editors ' } })
     fireEvent.click(box('Edit pipelines'))
 
@@ -151,13 +164,31 @@ describe('Roles page', () => {
         permissions: ['pipelines:update', 'pipelines:view', 'runs:view'],
       }),
     )
+    // Saved, it goes back to the list.
+    expect(await screen.findByRole('heading', { level: 1, name: 'Roles' })).toBeInTheDocument()
+  })
+
+  it('opens a role from anywhere on its row', async () => {
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    renderPage()
+    const row = (await screen.findByRole('link', { name: 'Operators' })).closest('tr')!
+    fireEvent.click(within(row).getByText('On call'))
+    expect(await screen.findByLabelText('Name')).toHaveValue('Operators')
+  })
+
+  it('says so when the role in the address does not exist', async () => {
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    renderPage('/admin/roles/gone')
+    expect(await screen.findByText(/Role not found/)).toBeInTheDocument()
   })
 
   it('will not save a role without a name', async () => {
     signInAs(ALL, { role: 'ADMIN' })
     stub()
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: '+ New role' }))
+    await newRole()
     expect(screen.getByRole('button', { name: 'Save role' })).toBeDisabled()
   })
 
@@ -166,7 +197,7 @@ describe('Roles page', () => {
     stub()
     vi.spyOn(api, 'createRole').mockRejectedValue(new Error('A role named Editors already exists'))
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: '+ New role' }))
+    await newRole()
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Editors' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save role' }))
     expect(await screen.findByText('A role named Editors already exists')).toBeInTheDocument()
@@ -195,7 +226,7 @@ describe('Roles page', () => {
     signInAs(['roles:view', 'roles:create', 'pipelines:view', 'runs:view'], { role: 'custom' })
     stub()
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: '+ New role' }))
+    await newRole()
     expect(box('See pipelines').disabled).toBe(false)
     expect(box('Delete pipelines').disabled).toBe(true)
     expect(box('Read the audit log').disabled).toBe(true)
@@ -215,7 +246,7 @@ describe('Roles page', () => {
     stub()
     renderPage()
     await screen.findByText('Operators')
-    expect(screen.queryByRole('button', { name: 'New role' })).toBeNull()
+    expect(screen.queryByRole('link', { name: '+ New role' })).toBeNull()
     await open('Operators')
     expect(box('See pipelines').disabled).toBe(true)
     expect(screen.queryByRole('button', { name: 'Save role' })).toBeNull()
@@ -230,6 +261,7 @@ describe('Roles page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete Operators' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Delete role' }))
     await waitFor(() => expect(del).toHaveBeenCalledWith('r1'))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Roles' })).toBeInTheDocument()
   })
 
   it('explains why a role in use cannot be deleted', async () => {
