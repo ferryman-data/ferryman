@@ -97,7 +97,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
 - **Headings:** every page has exactly one `h1`, its title or `Breadcrumb`. Card and dialog titles are `h2`.
 - Detail, edit and new pages head themselves with `components/Breadcrumb`, and related objects link to each other.
 - **Focus:**
-  - The only focus indicator is the global `:focus-visible` outline. No per-component ring, and never `outline: none`.
+  - The only focus indicator is the global `:focus-visible` outline, `--focus-ring` wide at `--focus-offset`. No per-component ring, no accent halo (`box-shadow`) on hover or an open control, and never `outline: none`.
   - The shell starts with a skip link to `main#main`.
 - **Icon buttons:**
   - A repeated icon button names its object in its `aria-label` ("Delete orders"), with `title` as the short tooltip.
