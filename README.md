@@ -150,6 +150,7 @@ Scripts and CI call the API with an API key. Under **API keys**, choose a name, 
 - **Revoke** deletes the key; it stops working at once.
 - **Expiry:** the page marks a key two weeks before it expires, and the alert channels are told once. A key made to last two weeks or less is meant to be short and never warns.
 - **Restricted connections:** a key can use a restricted connection only if it was made listing it, and only connections its maker can use may be listed. Unrestricted connections need no listing. Rotating a key keeps the list, less any connection deleted since.
+- **Allowed addresses:** a key can be limited to addresses and ranges (`203.0.113.0/24`, one per line); from anywhere else it gets `403`. Empty, it works from any address. Unlike its permissions, the list can be changed later, under **Addresses**, by whoever could make the key. The address is the client's as forwarded by the proxies in `DATAROUTE_TRUSTED_PROXIES`.
 - **Rate limit:** each key may make `DATAROUTE_API_KEY_RATE_LIMIT` requests a minute (600 by default); past that it gets `429` with `Retry-After`.
 - **Audit:** what a key does is in the audit log as "API key <name>".
 
@@ -315,6 +316,7 @@ Every engine setting is an environment variable with the `DATAROUTE_` prefix.
 |---|---|---|
 | `DATAROUTE_API_SESSION_HTTPS_ONLY` | `true` | Marks the session cookie `Secure`. Serve the UI over HTTPS and leave it on; set `false` only for plain-http development. |
 | `DATAROUTE_API_SESSION_MAX_AGE_SECONDS` | `43200` | Session lifetime (12 hours). |
+| `DATAROUTE_TRUSTED_PROXIES` | `127.0.0.1` | Comma-separated addresses or ranges of the proxies in front of the API (the web image, a load balancer, an ingress), whose `X-Forwarded-For` it believes. List every hop: the client is the first address, from the right, that isn't one of them, and it is what the sign-in limit and API keys' allowed addresses judge. Left at the default behind a proxy, every client looks like the proxy. Never list a range clients can send from, or they can claim any address. |
 | `DATAROUTE_API_KEY_RATE_LIMIT` | `600` | Requests one API key may make a minute, counted by each API process, so N replicas allow up to N times this. `0` turns the limit off; at most `10000`. |
 
 **Runs**
@@ -353,6 +355,8 @@ Build the production image from `web/` with `docker build --target web -t dataro
 - Every other path serves `index.html`, so a refresh on a page such as `/pipelines/new` works. A missing file under `/assets/` is a 404.
 
 The SPA and the API share one origin through this proxy (no CORS is configured), so the UI must be reached through it. Terminate TLS in front of the image: the session cookie is `Secure` by default. If you use your own proxy instead, give it the same two rules, and never proxy bare paths such as `/pipelines` to the API, which would shadow the SPA's own pages.
+
+The image sends `X-Forwarded-For`, so set `DATAROUTE_TRUSTED_PROXIES` on the API to its address (and to every proxy in front of it); otherwise the API sees every client as the web container. The compose stack gives the web container a fixed address (`10.211.88.10`) for this.
 
 A login proxy in front (HTTP Basic auth, or an SSO proxy that forwards its own `Authorization` header) is fine: the API reads only `Bearer drk_…` as an API key and ignores any other `Authorization` header. Redact `Authorization` in any proxy or APM that logs request headers, since it carries API keys; DataRoute never logs it.
 
@@ -402,7 +406,7 @@ No metric carries a pipeline or tenant label: series would grow with every custo
 | `dataroute_oldest_pending_alert_age_seconds` | gauge | scheduler | How long the oldest pending alert delivery has waited. |
 | `dataroute_http_requests_total{method,route,status}` | counter | API | Requests by route template (`/pipelines/{pipeline_id}`), never the raw path. `route="unmatched"` is a request no route took, including the CSRF check's refusals. |
 | `dataroute_http_request_duration_seconds{method,route}` | histogram | API | Request time by route template. |
-| `dataroute_api_key_auth_total{outcome}` | counter | API | Requests that presented an API key: `ok`, `unknown` (no such key, or revoked), `expired` or `throttled` (over the rate limit). A climbing `expired` is usually a CI job whose key needs rotating. |
+| `dataroute_api_key_auth_total{outcome}` | counter | API | Requests that presented an API key: `ok`, `unknown` (no such key, or revoked), `expired`, `address` (used from an address the key doesn't allow) or `throttled` (over the rate limit). A climbing `expired` is usually a CI job whose key needs rotating. |
 
 Each process also exports the client library's standard metrics: `process_resident_memory_bytes`, `process_cpu_seconds_total`, `process_open_fds` against `process_max_fds`, `process_start_time_seconds`, `python_gc_*` and `python_info`. With one process per container, they are close to each pod's own memory and CPU. They describe the process, not its container: memory against the container's limit, CPU throttling, restarts and OOM kills are visible only to the platform (on Kubernetes, the kubelet's cAdvisor metrics and kube-state-metrics, which DataRoute neither ships nor needs). An OOM kill shows up there as a restart, with nothing in DataRoute's own log; the run it was executing is re-queued and counts as an attempt.
 
@@ -450,9 +454,9 @@ A worker's lines carry `worker_id`, and while it executes a run, `run_id` and `p
 - **DNS rebinding:** a SQL Server / Azure SQL connection is checked but not pinned to the checked address, because Azure SQL's gateway refuses a login made to an IP address; its driver resolves the name again. Neither DataRoute's database nor the cloud metadata service speaks SQL Server's protocol. An alert sent through an egress proxy (`HTTPS_PROXY`) isn't pinned either: the proxy resolves the name.
 - **Restart from…** never empties the destination (rows the source deleted stay, except after a `CDC` + `HARD_DELETE` re-snapshot), can't rewind a `CDC` pipeline to an earlier position (only re-snapshot it), and offers only the watermarks of the 20 latest successful runs kept by history retention that measured the current cursor column; there is no typed value.
 - **Alerts** are delivered at least once (a scheduler that dies after a receiver accepted an alert, before recording it, sends it again). A pipeline that fails and also misses its SLA alerts for each. A failed run that still had a retry, followed by a pause, a disable or a cancelled retry, never alerts, since nothing fails again. Nothing alerts while the scheduler itself is down; watch its last tick in Prometheus.
-- **API keys:** the rate limit is per API process and one number for every key; there is no IP allowlist; a tenant with no alert channel sees an expiring key only on the page; and rotation has no overlap, so the old secret stops working the moment the new one is issued.
+- **API keys:** the rate limit is per API process and one number for every key; a key's allowed addresses are only as good as `DATAROUTE_TRUSTED_PROXIES` (a proxy not listed hides the client, and a client-reachable range listed lets clients claim any address); a tenant with no alert channel sees an expiring key only on the page; and rotation has no overlap, so the old secret stops working the moment the new one is issued.
 - **Access:** an unrestricted connection is open to everyone holding `connections:use` (browsing tables and schemas, which `pipelines:create` needs), for users and keys alike. Restricting one gates using its credentials, not seeing it or operating its existing pipelines, and admins can always use it. A key's list of restricted connections is fixed when it is made, like its permissions. Emails are unique across tenants, since sign-in is by email alone.
-- **Throttling is per process.** Each API replica keeps its own sign-in failure and key request counts, a restart clears them, and behind a proxy the client address is the proxy's unless uvicorn is told to trust forwarded headers.
+- **Throttling is per process.** Each API replica keeps its own sign-in failure and key request counts, a restart clears them, and behind a proxy the client address is the proxy's unless the proxy is in `DATAROUTE_TRUSTED_PROXIES`.
 - **Sign-in is email and password only.** OAuth/SSO is not implemented.
 
 ## Repository layout

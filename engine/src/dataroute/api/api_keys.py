@@ -1,4 +1,5 @@
 import hashlib
+import ipaddress
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -25,7 +26,7 @@ LAST_USED_RESOLUTION = timedelta(minutes=1)
 
 API_KEY_AUTH = Counter(
     "dataroute_api_key_auth",
-    "Requests that presented an API key, by outcome (ok, unknown, expired, throttled).",
+    "Requests that presented an API key, by outcome (ok, unknown, expired, address, throttled).",
     ["outcome"],
 )
 
@@ -60,7 +61,23 @@ def presented_key(header: str | None) -> str | None:
     return token
 
 
-def authenticate(db, token: str, limit: KeyRateLimit | None = None, now: datetime | None = None) -> Principal:
+def _allowed_from(client_host: str | None, allowed_ips) -> bool:
+    if not allowed_ips:
+        return True
+    try:
+        address = ipaddress.ip_address(client_host or "")
+    except ValueError:
+        return False
+    # An IPv4 client reached over an IPv6 socket arrives as ::ffff:a.b.c.d.
+    if address.version == 6 and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return any(address in ipaddress.ip_network(n) for n in allowed_ips)
+
+
+def authenticate(
+    db, token: str, limit: KeyRateLimit | None = None, now: datetime | None = None,
+    client_host: str | None = None,
+) -> Principal:
     now = now or datetime.now(timezone.utc)
     key = db.scalar(select(ApiKey).where(ApiKey.secret_hash == hash_token(token)))
     if key is None:
@@ -69,6 +86,13 @@ def authenticate(db, token: str, limit: KeyRateLimit | None = None, now: datetim
     if _aware(key.expires_at) <= now:
         API_KEY_AUTH.labels("expired").inc()
         raise _refused("This API key has expired")
+    # Before the rate limit, so requests from a refused address don't spend the key's budget.
+    # client_host is what uvicorn derived through DATAROUTE_TRUSTED_PROXIES.
+    if not _allowed_from(client_host, key.allowed_ips):
+        API_KEY_AUTH.labels("address").inc()
+        raise HTTPException(
+            status_code=403, detail=f"This API key can't be used from {client_host or 'an unknown address'}"
+        )
     wait = limit.take(key.id) if limit is not None else None
     if wait is not None:
         API_KEY_AUTH.labels("throttled").inc()
@@ -103,6 +127,7 @@ def _serialize(key: ApiKey, now: datetime) -> dict:
         "prefix": key.prefix,
         "permissions": sorted(key.permissions),
         "connection_ids": key.connection_ids or [],
+        "allowed_ips": key.allowed_ips or [],
         "created_by": key.created_by_email,
         "created_by_id": key.created_by_id,
         "created_at": key.created_at,
@@ -153,17 +178,34 @@ def _clean_connections(db, actor: Principal, connection_ids) -> list[str]:
     return sorted({str(conn_id) for conn_id in connection_ids})
 
 
+def _clean_ips(entries) -> list[str]:
+    out = []
+    for entry in (e.strip() for e in entries):
+        try:
+            network = ipaddress.ip_network(entry, strict=False)
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Not an address or range: {entry or '(empty)'}") from None
+        # A single address is kept as one, not as a /32.
+        single = network.prefixlen == network.max_prefixlen
+        text = str(network.network_address) if single else str(network)
+        if text not in out:
+            out.append(text)
+    return out
+
+
 def create_key(db, actor: Principal, payload) -> dict:
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Name the key")
     permissions = _clean_permissions(actor, payload.permissions)
     connection_ids = _clean_connections(db, actor, payload.connection_ids)
+    allowed_ips = _clean_ips(payload.allowed_ips)
     now = datetime.now(timezone.utc)
     token = generate()
     key = ApiKey(
         id=uuid.uuid4(), tenant_id=actor.tenant_id, name=name, prefix=token[:PREFIX_LENGTH],
         secret_hash=hash_token(token), permissions=permissions, connection_ids=connection_ids,
+        allowed_ips=allowed_ips,
         created_by_id=actor.id, created_by_email=actor.name, created_at=now,
         expires_at=now + timedelta(days=payload.expires_in_days),
     )
@@ -209,6 +251,16 @@ def rotate_key(db, actor: Principal, key_id, payload) -> dict:
     key.expiry_alerted_at = None
     db.commit()
     return {**_serialize(key, now), "token": token}
+
+
+def update_key(db, actor: Principal, key_id, payload) -> dict:
+    # Widening where a key works is acting on it, so it takes what rotating does: nobody
+    # opens up a key that holds more than they do.
+    key = _key_in_tenant(db, actor.tenant_id, key_id)
+    _clean_permissions(actor, key.permissions)
+    key.allowed_ips = _clean_ips(payload.allowed_ips)
+    db.commit()
+    return _serialize(key, datetime.now(timezone.utc))
 
 
 def revoke_key(db, tenant_id, key_id) -> str:

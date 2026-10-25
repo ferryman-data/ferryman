@@ -19,6 +19,7 @@ const key = (over: Partial<ApiKey>): ApiKey => ({
   last_used_at: null,
   expired: false,
   connection_ids: [],
+  allowed_ips: [],
   ...over,
 })
 

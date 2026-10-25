@@ -135,3 +135,21 @@ def test_a_settings_error_names_the_problem_without_echoing_any_value(monkeypatc
     text = "".join(traceback.format_exception(exc.value))
     assert not [value for value in SECRETS.values() if value in text]
     assert "input_value" not in text
+
+
+def test_only_localhost_is_a_trusted_proxy_by_default(monkeypatch):
+    monkeypatch.delenv("DATAROUTE_TRUSTED_PROXIES", raising=False)
+    assert Settings().trusted_proxies == ["127.0.0.1/32"]
+
+
+def test_trusted_proxies_are_a_comma_separated_list_of_addresses_and_ranges(monkeypatch):
+    monkeypatch.setenv("DATAROUTE_TRUSTED_PROXIES", " 10.211.88.10, 172.16.0.0/12 ,,fd00::1")
+    assert Settings().trusted_proxies == ["10.211.88.10/32", "172.16.0.0/12", "fd00::1/128"]
+
+
+@pytest.mark.parametrize("value", ["*", "web", "10.0.0.0/33"])
+def test_a_trusted_proxy_must_be_an_address_or_range(monkeypatch, value):
+    # "*" would believe any client's X-Forwarded-For; whoever means every address writes 0.0.0.0/0.
+    monkeypatch.setenv("DATAROUTE_TRUSTED_PROXIES", value)
+    with pytest.raises(ValidationError, match="not an address or range"):
+        Settings()

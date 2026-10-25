@@ -18,3 +18,14 @@ export function expiryText(key: Pick<ApiKey, 'expires_at' | 'expired'>, now: Dat
   const text = days === 1 ? 'Expires in 1 day' : `Expires in ${days} days`
   return { text, tone: days <= EXPIRY_WARNING_DAYS ? ('soon' as const) : ('ok' as const) }
 }
+
+// One address or range per line (commas and spaces also separate); the server checks each.
+export function parseAddresses(text: string): string[] {
+  return text.split(/[\s,]+/).filter(Boolean)
+}
+
+export function addressesText(ips: string[]): string {
+  if (ips.length === 0) return 'Any'
+  if (ips.length === 1) return ips[0]
+  return `${ips.length} ranges`
+}

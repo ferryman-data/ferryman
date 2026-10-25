@@ -448,6 +448,8 @@ class AlertDeliveryPage(BaseModel):
 
 # Every key expires: a forgotten one stops working by itself.
 ExpiresInDays = Annotated[int, Field(strict=True, ge=1, le=365)]
+# A key's allowed addresses: enough for a CI provider's published ranges, bounded for the check.
+MAX_ALLOWED_IPS = 100
 
 
 class ApiKeyCreate(BaseModel):
@@ -456,10 +458,17 @@ class ApiKeyCreate(BaseModel):
     expires_in_days: ExpiresInDays = 90
     # The restricted connections the key may use; unrestricted ones need no listing.
     connection_ids: list[uuid.UUID] = []
+    # Addresses and ranges ("203.0.113.0/24") the key may be used from; empty means any.
+    allowed_ips: Annotated[list[str], Field(max_length=MAX_ALLOWED_IPS)] = []
 
 
 class ApiKeyRotate(BaseModel):
     expires_in_days: ExpiresInDays = 90
+
+
+class ApiKeyUpdate(BaseModel):
+    # Only where the key may be used from changes after it is made; its permissions never do.
+    allowed_ips: Annotated[list[str], Field(max_length=MAX_ALLOWED_IPS)]
 
 
 class ApiKeyOut(BaseModel):
@@ -468,6 +477,7 @@ class ApiKeyOut(BaseModel):
     prefix: str
     permissions: list[str]
     connection_ids: list[uuid.UUID]
+    allowed_ips: list[str]
     created_by: str
     created_by_id: uuid.UUID | None
     created_at: datetime

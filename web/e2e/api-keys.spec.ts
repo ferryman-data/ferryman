@@ -1,5 +1,5 @@
 import { request } from '@playwright/test'
-import { expect, signIn, test, uid } from './fixtures'
+import { apiAs, expect, signIn, test, uid } from './fixtures'
 
 test('a key is shown once, works as a bearer token, and stops working when revoked', async ({
   page,
@@ -36,4 +36,38 @@ test('a key is shown once, works as a bearer token, and stops working when revok
   await page.getByRole('dialog', { name: 'Revoke API key' }).getByRole('button', { name: 'Revoke' }).click()
   await expect(page.getByRole('button', { name: `Revoke ${name}` })).toHaveCount(0)
   expect((await client.get('pipelines', { headers: auth })).status()).toBe(401)
+})
+
+test('a key limited to other addresses is refused, until the client address is allowed', async ({
+  page,
+  baseURL,
+}) => {
+  const name = uid('e2e-limited')
+  const admin = await apiAs(baseURL!)
+  const created = await admin.post('api-keys', {
+    data: { name, permissions: ['pipelines:view', 'runs:view'], allowed_ips: ['192.0.2.0/24'] },
+  })
+  expect(created.status()).toBe(201)
+  const { token } = (await created.json()) as { token: string }
+
+  const client = await request.newContext({ baseURL: `${baseURL}/api/` })
+  const auth = { Authorization: `Bearer ${token}` }
+  const refused = await client.get('pipelines', { headers: auth })
+  expect(refused.status()).toBe(403)
+  const detail = ((await refused.json()) as { detail: string }).detail
+  const seen = detail.replace("This API key can't be used from ", '')
+  // The address the API judged is this client's, forwarded by the web proxy, not the proxy's
+  // own (10.211.88.10 in the compose stack).
+  expect(seen).toMatch(/^[0-9a-f.:]+$/)
+  expect(seen).not.toBe('10.211.88.10')
+
+  await signIn(page)
+  await page.goto('/admin/api-keys')
+  await page.getByRole('button', { name: `Allowed addresses for ${name}` }).click()
+  const dialog = page.getByRole('dialog', { name: 'Allowed addresses' })
+  await dialog.getByLabel('Addresses and ranges').fill(seen)
+  await dialog.getByRole('button', { name: 'Save addresses' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('row').filter({ hasText: name })).toContainText(seen)
+  expect((await client.get('pipelines', { headers: auth })).status()).toBe(200)
 })
