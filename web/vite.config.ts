@@ -18,6 +18,8 @@ export default defineConfig({
       '/api': {
         target: apiTarget,
         changeOrigin: true,
+        // X-Forwarded-For, as nginx sends in production, so the API sees the browser's address.
+        xfwd: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
       },
     },

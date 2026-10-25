@@ -6,7 +6,13 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import DeleteButton from '../components/DeleteButton'
 import NewKeyDialog from '../components/NewKeyDialog'
 import Select from '../components/Select'
-import { DEFAULT_EXPIRY_DAYS, EXPIRY_PRESETS, expiryText } from '../lib/apiKeys'
+import {
+  DEFAULT_EXPIRY_DAYS,
+  EXPIRY_PRESETS,
+  addressesText,
+  expiryText,
+  parseAddresses,
+} from '../lib/apiKeys'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
@@ -24,6 +30,9 @@ export default function ApiKeys() {
   const [rotating, setRotating] = useState<ApiKey | null>(null)
   const [rotateDays, setRotateDays] = useState(DEFAULT_EXPIRY_DAYS)
   const [rotateError, setRotateError] = useState<string | null>(null)
+  const [limiting, setLimiting] = useState<ApiKey | null>(null)
+  const [addresses, setAddresses] = useState('')
+  const [limitError, setLimitError] = useState<string | null>(null)
   // In the URL so the user pages can link to "the keys this person made".
   const [params, setParams] = useSearchParams()
   const createdBy = params.get('created_by') ?? ''
@@ -51,6 +60,27 @@ export default function ApiKeys() {
       load()
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not revoke the key')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openLimit = (key: ApiKey) => {
+    setLimiting(key)
+    setAddresses(key.allowed_ips.join('\n'))
+    setLimitError(null)
+  }
+
+  const saveLimit = async (key: ApiKey) => {
+    setBusy(true)
+    setLimitError(null)
+    try {
+      await api.updateApiKey(key.id, { allowed_ips: parseAddresses(addresses) })
+      toast.success(`${key.name}: allowed addresses saved`)
+      setLimiting(null)
+      load()
+    } catch (e) {
+      setLimitError(e instanceof Error ? e.message : 'Could not save the addresses')
     } finally {
       setBusy(false)
     }
@@ -121,6 +151,7 @@ export default function ApiKeys() {
               <th className="grow">Name</th>
               <th>Key</th>
               <th className="num">Permissions</th>
+              <th>Addresses</th>
               <th className="opt-col">Created by</th>
               <th>Last used</th>
               <th>Expires</th>
@@ -141,6 +172,9 @@ export default function ApiKeys() {
                   <td className="num" data-label="Permissions" title={k.permissions.join(', ')}>
                     {k.permissions.length}
                   </td>
+                  <td data-label="Addresses" title={k.allowed_ips.join(', ') || 'Any address'}>
+                    <span className="cap mono">{addressesText(k.allowed_ips)}</span>
+                  </td>
                   <td className="opt-col" data-label="Created by">
                     <span className="cap" title={`${k.created_by}, ${shortWhen(k.created_at)}`}>
                       {k.created_by}
@@ -158,6 +192,17 @@ export default function ApiKeys() {
                   </td>
                   <td className="actions-cell">
                     <div className="row-actions">
+                      {mayCreate && (
+                        <button
+                          className="btn-ghost"
+                          disabled={busy}
+                          aria-label={`Allowed addresses for ${k.name}`}
+                          title="Where the key may be used from"
+                          onClick={() => openLimit(k)}
+                        >
+                          Addresses
+                        </button>
+                      )}
                       {mayCreate && (
                         <button
                           className="btn-ghost"
@@ -188,14 +233,14 @@ export default function ApiKeys() {
             })}
             {status === 'loading' && (
               <tr>
-                <td colSpan={7} className="muted">
+                <td colSpan={8} className="muted">
                   Loading…
                 </td>
               </tr>
             )}
             {status === 'empty' && createdBy && (
               <tr>
-                <td colSpan={7} className="muted">
+                <td colSpan={8} className="muted">
                   No working or expired keys were made by this person ·{' '}
                   <button type="button" className="link" onClick={() => setCreatedBy('')}>
                     Show all
@@ -205,7 +250,7 @@ export default function ApiKeys() {
             )}
             {status === 'empty' && !createdBy && (
               <tr>
-                <td colSpan={7} className="empty">
+                <td colSpan={8} className="empty">
                   <span className="empty-t">No API keys</span>
                   <span className="muted small">Create one to call the API from a script or CI job.</span>
                 </td>
@@ -216,6 +261,36 @@ export default function ApiKeys() {
       </div>
 
       {created && <NewKeyDialog created={created} onDone={() => setCreated(null)} />}
+      {limiting && (
+        <ConfirmDialog
+          title="Allowed addresses"
+          body={
+            <>
+              Where <strong>{limiting.name}</strong> may be used from. A request from anywhere else gets 403.
+            </>
+          }
+          confirmLabel="Save addresses"
+          danger={false}
+          asForm
+          busy={busy}
+          error={limitError}
+          onConfirm={() => void saveLimit(limiting)}
+          onCancel={() => setLimiting(null)}
+        >
+          <label className="modal-typed">
+            <span>Addresses and ranges</span>
+            <textarea
+              className="mono"
+              rows={4}
+              value={addresses}
+              onChange={(e) => setAddresses(e.target.value)}
+              placeholder="203.0.113.0/24"
+              spellCheck={false}
+            />
+          </label>
+          <p className="muted small">One per line. Empty, the key works from any address.</p>
+        </ConfirmDialog>
+      )}
       {rotating && (
         <ConfirmDialog
           title="Rotate API key"

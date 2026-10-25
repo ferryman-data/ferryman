@@ -91,6 +91,9 @@ services:
       DATAROUTE_API_SESSION_SECRET: dev-session-secret-change-me
       # The SPA is served over plain http here; Safari drops Secure cookies on http.
       DATAROUTE_API_SESSION_HTTPS_ONLY: "false"
+      # The web container's fixed address (below): the API believes the client address it
+      # forwards, and nobody else's. A request straight to port 8008 keeps its own address.
+      DATAROUTE_TRUSTED_PROXIES: 10.211.88.10
     ports:
       - "8008:8000"
     depends_on:
@@ -131,6 +134,9 @@ services:
       VITE_API_TARGET: http://api:8000
     ports:
       - "5180:5173"
+    networks:
+      default:
+        ipv4_address: 10.211.88.10
     # Live HMR: mount host source, keep the container's (linux) node_modules.
     volumes:
       - ./web:/app
@@ -182,6 +188,13 @@ services:
         condition: service_healthy
       adventureworks-download:
         condition: service_completed_successfully
+
+# A fixed range, so the web container has the fixed address the API trusts as its proxy.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.211.88.0/24
 
 volumes:
   pgdata:

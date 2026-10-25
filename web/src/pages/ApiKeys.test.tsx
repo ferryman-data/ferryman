@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import ApiKeys from './ApiKeys'
 import ApiKeyNew from './ApiKeyNew'
-import { api, type ApiKey, type Connection, type PermissionInfo } from '../api/client'
+import { api, ApiError, type ApiKey, type Connection, type PermissionInfo } from '../api/client'
 import { expectCardLabels } from '../test/cards'
 import { signInAs } from '../test/signIn'
 import { ToastProvider } from '../toast/ToastContext'
@@ -25,6 +25,7 @@ const key = (over: Partial<ApiKey> = {}): ApiKey => ({
   last_used_at: null,
   expired: false,
   connection_ids: [],
+  allowed_ips: [],
   ...over,
 })
 
@@ -129,6 +130,7 @@ describe('API keys', () => {
         permissions: ['pipelines:operate', 'pipelines:view', 'runs:view'],
         expires_in_days: 180,
         connection_ids: [],
+        allowed_ips: [],
       }),
     )
     const dialog = await screen.findByRole('dialog', { name: 'Copy your new API key' })
@@ -306,5 +308,69 @@ describe('API keys and restricted connections', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create key' }))
     await waitFor(() => expect(create).toHaveBeenCalled())
     expect(create.mock.calls[0][0].connection_ids).toEqual(['fin'])
+  })
+})
+
+describe('API keys and allowed addresses', () => {
+  it('sends the addresses typed on the new-key page, one per line', async () => {
+    signInAs('ADMIN')
+    stub([])
+    const create = vi.spyOn(api, 'createApiKey').mockResolvedValue({ ...key({ name: 'ci' }), token: 'drk_x' })
+    renderPage()
+    await newKey()
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci' } })
+    fireEvent.click(await screen.findByLabelText('See run history'))
+    fireEvent.change(screen.getByLabelText('Allowed addresses'), {
+      target: { value: '203.0.113.0/24\n 10.0.0.1 \n' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Create key' }))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].allowed_ips).toEqual(['203.0.113.0/24', '10.0.0.1'])
+  })
+
+  it('lists where each key may be used from', async () => {
+    signInAs('ADMIN')
+    stub([
+      key({ id: 'a', name: 'anywhere' }),
+      key({ id: 'b', name: 'office', allowed_ips: ['203.0.113.0/24'] }),
+      key({ id: 'c', name: 'ci', allowed_ips: ['203.0.113.0/24', '10.0.0.1'] }),
+    ])
+    renderPage()
+    expect(within(await rowOf('anywhere')).getByText('Any')).toBeInTheDocument()
+    expect(within(await rowOf('office')).getByText('203.0.113.0/24')).toBeInTheDocument()
+    const ci = within(await rowOf('ci')).getByText('2 ranges')
+    expect(ci.closest('td')).toHaveAttribute('title', '203.0.113.0/24, 10.0.0.1')
+  })
+
+  it('changes a key s addresses in a dialog, keeping what was typed when refused', async () => {
+    signInAs('ADMIN')
+    stub([key({ allowed_ips: ['203.0.113.0/24'] })])
+    const update = vi
+      .spyOn(api, 'updateApiKey')
+      .mockRejectedValueOnce(new ApiError(400, 'Not an address or range: nope'))
+      .mockResolvedValueOnce(key({ allowed_ips: ['10.0.0.0/8'] }))
+    renderPage()
+    fireEvent.click(
+      within(await rowOf('ci-deploy')).getByRole('button', { name: 'Allowed addresses for ci-deploy' }),
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Allowed addresses' })
+    const field = within(dialog).getByLabelText('Addresses and ranges')
+    expect(field).toHaveValue('203.0.113.0/24')
+    fireEvent.change(field, { target: { value: 'nope' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save addresses' }))
+    expect(await within(dialog).findByText('Not an address or range: nope')).toBeInTheDocument()
+    expect(field).toHaveValue('nope')
+    fireEvent.change(field, { target: { value: '10.0.0.0/8' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save addresses' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(update).toHaveBeenLastCalledWith('k1', { allowed_ips: ['10.0.0.0/8'] })
+  })
+
+  it('offers the addresses only to someone who may create keys', async () => {
+    signInAs(['api_keys:view'])
+    stub()
+    renderPage()
+    await rowOf('ci-deploy')
+    expect(screen.queryByRole('button', { name: 'Allowed addresses for ci-deploy' })).toBeNull()
   })
 })

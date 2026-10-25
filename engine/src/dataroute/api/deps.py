@@ -45,7 +45,10 @@ def current_principal(request: Request, db: Session = Depends(get_session)) -> P
     # bad key never falls back to whoever is signed in in that browser.
     token = api_keys.presented_key(request.headers.get("authorization"))
     if token is not None:
-        return api_keys.authenticate(db, token, request.app.state.key_rate_limit)
+        return api_keys.authenticate(
+            db, token, request.app.state.key_rate_limit,
+            client_host=request.client.host if request.client else None,
+        )
     return principal.of_user(db, _session_user(request, db))
 
 

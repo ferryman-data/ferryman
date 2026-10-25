@@ -297,6 +297,8 @@ export interface ApiKey {
   permissions: string[]
   // The restricted connections the key may use.
   connection_ids: string[]
+  // Where the key may be used from: addresses and ranges. Empty means any address.
+  allowed_ips: string[]
   created_by: string
   // Who holds the key's current secret: whoever created it, or rotated it last.
   created_by_id: string | null
@@ -415,7 +417,10 @@ export const api = {
     permissions: string[]
     expires_in_days: number
     connection_ids: string[]
+    allowed_ips: string[]
   }) => request<ApiKeyCreated>('POST', '/api-keys', body),
+  updateApiKey: (id: string, body: { allowed_ips: string[] }) =>
+    request<ApiKey>('PATCH', `/api-keys/${id}`, body),
   rotateApiKey: (id: string, body: { expires_in_days: number }) =>
     request<ApiKeyCreated>('POST', `/api-keys/${id}/rotate`, body),
   revokeApiKey: (id: string) => request<void>('DELETE', `/api-keys/${id}`),

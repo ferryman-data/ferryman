@@ -13,7 +13,12 @@ def main() -> None:
     OpsServer(settings.ops_port).start()
     # No log_config: uvicorn's own (text, its own handlers) would bypass the format above, and
     # its loggers then propagate to the root handler like everything else.
-    uvicorn.run(create_app(), host="0.0.0.0", port=8000, log_config=None)
+    # The client address (sign-in limit, API keys' allowed addresses) comes from
+    # X-Forwarded-For only through these proxies.
+    uvicorn.run(
+        create_app(), host="0.0.0.0", port=8000, log_config=None,
+        forwarded_allow_ips=settings.trusted_proxies,
+    )
 
 
 if __name__ == "__main__":

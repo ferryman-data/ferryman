@@ -5,7 +5,7 @@ import { useAuth } from '../auth/AuthContext'
 import { useCan } from '../auth/permissions'
 import Breadcrumb from '../components/Breadcrumb'
 import NewKeyDialog from '../components/NewKeyDialog'
-import { DEFAULT_EXPIRY_DAYS, EXPIRY_PRESETS, MAX_EXPIRY_DAYS } from '../lib/apiKeys'
+import { DEFAULT_EXPIRY_DAYS, EXPIRY_PRESETS, MAX_EXPIRY_DAYS, parseAddresses } from '../lib/apiKeys'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { groupPermissions, withImplied, withoutDependents } from '../lib/roles'
@@ -27,6 +27,7 @@ export default function ApiKeyNew() {
   // Restricted connections the maker may use, which a key must list to use; others need no listing.
   const [restricted, setRestricted] = useState<Connection[]>([])
   const [connIds, setConnIds] = useState<Set<string>>(new Set())
+  const [addresses, setAddresses] = useState('')
   const [busy, setBusy] = useState(false)
   const [created, setCreated] = useState<ApiKeyCreated | null>(null)
 
@@ -71,6 +72,7 @@ export default function ApiKeyNew() {
           permissions: [...perms],
           expires_in_days: days,
           connection_ids: [...connIds],
+          allowed_ips: parseAddresses(addresses),
         }),
       )
     } catch (e) {
@@ -195,6 +197,20 @@ export default function ApiKeyNew() {
             ))}
           </fieldset>
         )}
+        <label>
+          Allowed addresses
+          <textarea
+            className="mono"
+            rows={3}
+            value={addresses}
+            onChange={(e) => setAddresses(e.target.value)}
+            placeholder="203.0.113.0/24"
+            spellCheck={false}
+          />
+        </label>
+        <span className="muted small">
+          One address or range per line. Empty, the key works from any address. You can change this later.
+        </span>
         <div className="actions">
           <button type="submit" disabled={busy || Boolean(why)} aria-describedby="key-why">
             {busy ? 'Creating…' : 'Create key'}

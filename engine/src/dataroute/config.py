@@ -1,7 +1,9 @@
+import ipaddress
 import socket
+from typing import Annotated
 
-from pydantic import Field, model_validator
-from pydantic_settings import BaseSettings
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode
 
 from dataroute.logs import LogFormat
 
@@ -29,6 +31,11 @@ class Settings(BaseSettings):
     # Meant to stop a runaway script, not to contain a leaked key. Capped because the limiter
     # keeps one timestamp per request in the window, per key.
     api_key_rate_limit: int = Field(default=600, ge=0, le=10_000)
+    # The proxies in front of the API (addresses or ranges, comma-separated) whose
+    # X-Forwarded-For it believes. Every hop must be listed: the client is the first address,
+    # from the right, that isn't one of them. The sign-in limit and API keys' allowed
+    # addresses use that client. Never list a range a client can send from.
+    trusted_proxies: Annotated[list[str], NoDecode] = ["127.0.0.1"]
     # Secure cookie flag; set false only for plain-http local development.
     api_session_https_only: bool = True
     # Lets destination connections use DataRoute's own database server (never sources, and
@@ -56,6 +63,20 @@ class Settings(BaseSettings):
     # hide_input_in_errors: a validation error becomes the crash log entry, and pydantic's
     # included every input value, DATAROUTE_SECRET_KEY and the session secret among them.
     model_config = {"env_prefix": "DATAROUTE_", "hide_input_in_errors": True}
+
+    @field_validator("trusted_proxies", mode="before")
+    @classmethod
+    def _addresses(cls, value):
+        items = value.split(",") if isinstance(value, str) else value
+        out = []
+        for item in (i.strip() for i in items):
+            if not item:
+                continue
+            try:
+                out.append(str(ipaddress.ip_network(item, strict=False)))
+            except ValueError:
+                raise ValueError(f"trusted_proxies: {item!r} is not an address or range") from None
+        return out
 
     @model_validator(mode="after")
     def _heartbeat_inside_stale_threshold(self) -> "Settings":

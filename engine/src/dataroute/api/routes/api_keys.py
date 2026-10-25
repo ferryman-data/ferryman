@@ -4,7 +4,9 @@ from fastapi import APIRouter, Depends, Response
 
 from dataroute.api import api_keys as svc, audit
 from dataroute.api.deps import get_session, require
-from dataroute.api.schemas import ApiKeyCreate, ApiKeyCreated, ApiKeyOut, ApiKeyRotate, PermissionOut
+from dataroute.api.schemas import (
+    ApiKeyCreate, ApiKeyCreated, ApiKeyOut, ApiKeyRotate, ApiKeyUpdate, PermissionOut,
+)
 
 router = APIRouter()
 
@@ -38,6 +40,15 @@ def rotate_key(
         db, actor, "api_key.rotate", "api_key", key_id, out["name"],
         {"expires_at": out["expires_at"].isoformat()},
     )
+    return out
+
+
+@router.patch("/api-keys/{key_id}", response_model=ApiKeyOut)
+def update_key(
+    key_id: uuid.UUID, body: ApiKeyUpdate, actor=Depends(require("api_keys:create")), db=Depends(get_session)
+):
+    out = svc.update_key(db, actor, key_id, body)
+    audit.record(db, actor, "api_key.update", "api_key", key_id, out["name"], audit.changed_fields(body))
     return out
 
 

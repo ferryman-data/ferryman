@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { expiryText } from './apiKeys'
+import { addressesText, expiryText, parseAddresses } from './apiKeys'
 
 const now = new Date('2026-10-24T12:00:00Z')
 const key = (expires_at: string, expired = false) => ({ expires_at, expired })
@@ -20,5 +20,23 @@ describe('expiryText', () => {
   it('says expired once the time has passed, or when the server says so', () => {
     expect(expiryText(key('2026-10-24T11:59:59Z'), now).tone).toBe('expired')
     expect(expiryText(key('2027-01-22T12:00:00Z', true), now)).toEqual({ text: 'Expired', tone: 'expired' })
+  })
+})
+
+describe('allowed addresses', () => {
+  it('reads one per line, or separated by commas or spaces', () => {
+    expect(parseAddresses(' 203.0.113.9\n198.51.100.0/24, 10.0.0.0/8  2001:db8::/32\n\n')).toEqual([
+      '203.0.113.9',
+      '198.51.100.0/24',
+      '10.0.0.0/8',
+      '2001:db8::/32',
+    ])
+    expect(parseAddresses('   ')).toEqual([])
+  })
+
+  it('says any, the one range, or how many', () => {
+    expect(addressesText([])).toBe('Any')
+    expect(addressesText(['203.0.113.0/24'])).toBe('203.0.113.0/24')
+    expect(addressesText(['203.0.113.0/24', '10.0.0.1'])).toBe('2 ranges')
   })
 })

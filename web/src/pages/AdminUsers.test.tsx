@@ -375,6 +375,7 @@ describe('AdminUsers and the API keys a user made', () => {
     last_used_at: null,
     expired: false,
     connection_ids: [],
+    allowed_ips: [],
   }
 
   it('names them when deleting the user', async () => {
