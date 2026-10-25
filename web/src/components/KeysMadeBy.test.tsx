@@ -18,6 +18,7 @@ const key = (over: Partial<ApiKey>): ApiKey => ({
   expires_at: '2027-01-01T00:00:00Z',
   last_used_at: null,
   expired: false,
+  connection_ids: [],
   ...over,
 })
 

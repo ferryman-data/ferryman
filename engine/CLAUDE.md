@@ -37,7 +37,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Every new model is imported in `db/models/__init__.py`, `alembic/env.py` and `tests/conftest.py`.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0022` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0023` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets it.
@@ -227,7 +227,8 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Built-in roles are closed under `IMPLIES`.
   - Nobody grants what they don't hold or acts on someone more powerful.
   - `pipelines:operate` (run, pause, cancel) stays apart from `pipelines:update` (edits that can destroy data).
-  - `connections:use` is tenant-wide; per-connection access is a known gap.
+  - A connection's `access_roles` (null: everyone with `connections:use`; a list: Admin plus those roles) gate every use of its credentials through `connection_access.require_use`: test, streams, namespaces, schema, connection update and delete, pipeline create and validate, behaviour edits, and delete with `drop_destination_table`. Viewing and operating existing pipelines are not gated.
+  - A key uses a restricted connection only if its `connection_ids` lists it (`can_use`), and lists only connections its maker can use.
   - Regenerate the web contract after a change.
 - **Audit:**
   - The route records the event after the action succeeds (`audit.record`).

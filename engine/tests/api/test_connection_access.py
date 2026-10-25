@@ -1,0 +1,249 @@
+import uuid
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy.orm import Session
+
+from dataroute.api.security import hash_password
+from dataroute.db.models.audit import AuditEvent
+from dataroute.db.models.user import User
+
+CFG = {"host": "h", "dbname": "d", "user": "u", "password": "p"}
+
+
+def _login(client, who):
+    assert client.post("/auth/login", json={"email": who.email, "password": who.password}).status_code == 200
+
+
+def _connection(client, role="source", access_roles=..., name=None):
+    body = {"name": name or f"{role}-{uuid.uuid4().hex[:6]}", "role": role, "connector": "postgres", "config": CFG}
+    if access_roles is not ...:
+        body["access_roles"] = access_roles
+    r = client.post("/connections", json=body)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _pipeline(client, src, dst, name="p1"):
+    r = client.post("/pipelines", json={
+        "name": name, "source_connection_id": src, "destination_connection_id": dst, "stream": "orders",
+        "read_strategy": "FULL_LOAD", "write_mode": "MERGE", "delete_strategy": "IGNORE",
+        "primary_key_columns": ["id"], "schedule_type": "MANUAL",
+    })
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _user_with_role(api_engine, tenant_id, role: str, email: str):
+    with Session(api_engine) as s:
+        s.add(User(id=uuid.uuid4(), tenant_id=tenant_id, email=email, password_hash=hash_password("pw"), role=role))
+        s.commit()
+    return SimpleNamespace(email=email, password="pw")
+
+
+@pytest.fixture
+def admin(new_client, user):
+    c = new_client()
+    _login(c, user)
+    return c
+
+
+@pytest.fixture
+def as_member(new_client, member):
+    c = new_client()
+    _login(c, member)
+    return c
+
+
+# --- what restricting does ---
+
+
+def test_an_unrestricted_connection_is_usable_by_every_member(admin, as_member):
+    conn = _connection(admin)
+    assert conn["access_roles"] is None
+    assert [c["usable"] for c in as_member.get("/connections").json()] == [True]
+    assert _not_refused(as_member.get(f"/connections/{conn['id']}/streams"))
+
+
+def _not_refused(response) -> bool:
+    # The host doesn't resolve, so the call fails, but not for access.
+    return response.status_code != 403
+
+
+ROUTES = [
+    ("GET", "/connections/{id}/streams", None),
+    ("GET", "/connections/{id}/namespaces", None),
+    ("GET", "/connections/{id}/streams/orders/schema", None),
+]
+
+
+@pytest.mark.parametrize("method, path, body", ROUTES)
+def test_a_connection_for_admins_only_refuses_a_member_everywhere_its_credentials_go(admin, as_member, method, path, body):
+    conn = _connection(admin, access_roles=[])
+    r = as_member.request(method, path.format(id=conn["id"]), json=body)
+    assert r.status_code == 403
+    assert "don't have access" in r.json()["detail"]
+
+
+def test_testing_a_connection_is_gated_too(admin, new_client, api_engine, tenant):
+    role = admin.post("/roles", json={"name": "testers", "permissions": ["connections:view", "connections:test"]})
+    assert role.status_code == 201, role.text
+    tester = new_client()
+    _login(tester, _user_with_role(api_engine, tenant.id, role.json()["id"], "tester@b.com"))
+    conn = _connection(admin, access_roles=[])
+    assert tester.post(f"/connections/{conn['id']}/test").status_code == 403
+
+
+def test_a_member_still_sees_a_restricted_connection_marked_unusable(admin, as_member):
+    conn = _connection(admin, access_roles=[])
+    listed = as_member.get("/connections").json()
+    assert [(c["id"], c["usable"]) for c in listed] == [(conn["id"], False)]
+    assert admin.get("/connections").json()[0]["usable"] is True
+
+
+def test_a_member_can_neither_edit_nor_delete_a_connection_they_cannot_use(new_client, admin, api_engine, tenant):
+    # A member with connections:update and :delete (a custom role) but not on the list.
+    role = admin.post("/roles", json={
+        "name": "editors", "permissions": ["connections:view", "connections:use", "connections:update", "connections:delete"],
+    })
+    assert role.status_code == 201, role.text
+    editor = new_client()
+    _login(editor, _user_with_role(api_engine, tenant.id, role.json()["id"], "editor@b.com"))
+    conn = _connection(admin, access_roles=["MEMBER"])
+    assert editor.patch(f"/connections/{conn['id']}", json={"name": "x", "config": CFG}).status_code == 403
+    assert editor.delete(f"/connections/{conn['id']}").status_code == 403
+    # Listed by its role, the same user can.
+    admin.patch(f"/connections/{conn['id']}", json={"name": conn["name"], "config": CFG, "access_roles": [role.json()["id"]]})
+    assert editor.patch(f"/connections/{conn['id']}", json={"name": "renamed", "config": CFG}).status_code == 200
+
+
+def test_listing_the_member_role_lets_members_use_it(admin, as_member):
+    conn = _connection(admin, access_roles=["MEMBER"])
+    assert as_member.get("/connections").json()[0]["usable"] is True
+    assert _not_refused(as_member.get(f"/connections/{conn['id']}/streams"))
+
+
+# --- setting it ---
+
+
+def test_only_known_roles_can_be_listed_and_admin_needs_no_listing(admin):
+    body = {"name": "s", "role": "source", "connector": "postgres", "config": CFG}
+    assert admin.post("/connections", json={**body, "access_roles": ["nope"]}).status_code == 400
+    r = admin.post("/connections", json={**body, "access_roles": ["ADMIN"]})
+    assert (r.status_code, "Admin always has access" in r.json()["detail"]) == (400, True)
+
+
+def test_an_update_keeps_the_list_unless_it_is_sent_and_null_opens_it(admin):
+    conn = _connection(admin, access_roles=[])
+    kept = admin.patch(f"/connections/{conn['id']}", json={"name": "renamed", "config": CFG}).json()
+    assert kept["access_roles"] == []
+    opened = admin.patch(f"/connections/{conn['id']}", json={"name": "renamed", "config": CFG, "access_roles": None}).json()
+    assert opened["access_roles"] is None
+
+
+def test_the_role_options_are_member_and_the_custom_roles(admin):
+    admin.post("/roles", json={"name": "analysts", "permissions": ["connections:view"]})
+    names = [o["name"] for o in admin.get("/connections/access-roles").json()]
+    assert names == ["Member", "analysts"]
+
+
+def test_changing_access_is_audited_by_field_name(admin, api_engine):
+    conn = _connection(admin)
+    admin.patch(f"/connections/{conn['id']}", json={"name": conn["name"], "config": CFG, "access_roles": []})
+    with Session(api_engine) as s:
+        event = s.query(AuditEvent).filter_by(action="connection.update").one()
+    assert "access_roles" in event.detail["fields"]
+
+
+# --- pipelines on a restricted connection ---
+
+
+def test_a_member_cannot_build_a_pipeline_on_a_connection_they_cannot_use(admin, as_member):
+    src = _connection(admin, access_roles=[])
+    dst = _connection(admin, role="destination")
+    body = {
+        "name": "p", "source_connection_id": src["id"], "destination_connection_id": dst["id"], "stream": "orders",
+        "read_strategy": "FULL_LOAD", "write_mode": "MERGE", "delete_strategy": "IGNORE",
+        "primary_key_columns": ["id"], "schedule_type": "MANUAL",
+    }
+    assert as_member.post("/pipelines", json=body).status_code == 403
+    assert as_member.post("/pipelines/validate", json=body).status_code == 403
+
+
+def test_a_member_runs_and_renames_but_cannot_rebehave_a_pipeline_on_a_restricted_connection(admin, as_member):
+    # Operating a pipeline does only what was configured; a behaviour edit re-reads the source.
+    src = _connection(admin, access_roles=[])
+    dst = _connection(admin, role="destination")
+    p = _pipeline(admin, src["id"], dst["id"])
+    assert as_member.post(f"/pipelines/{p['id']}/runs").status_code == 201
+    assert as_member.patch(f"/pipelines/{p['id']}", json={"name": "renamed"}).status_code == 200
+    r = as_member.patch(f"/pipelines/{p['id']}", json={"primary_key_columns": ["id", "region"]})
+    assert r.status_code == 403
+
+
+def test_dropping_the_destination_table_needs_the_destination(new_client, admin, api_engine, tenant):
+    role = admin.post("/roles", json={"name": "cleaners", "permissions": [
+        "pipelines:view", "pipelines:delete", "runs:view", "connections:view",
+    ]}).json()
+    cleaner = new_client()
+    _login(cleaner, _user_with_role(api_engine, tenant.id, role["id"], "cleaner@b.com"))
+    src = _connection(admin)
+    dst = _connection(admin, role="destination", access_roles=[])
+    p = _pipeline(admin, src["id"], dst["id"])
+    r = cleaner.delete(f"/pipelines/{p['id']}?drop_destination_table=true")
+    assert r.status_code == 403
+
+
+def test_an_unknown_connection_in_a_pipeline_is_still_a_400(admin):
+    dst = _connection(admin, role="destination")
+    r = admin.post("/pipelines", json={
+        "name": "p", "source_connection_id": str(uuid.uuid4()), "destination_connection_id": dst["id"],
+        "stream": "orders", "read_strategy": "FULL_LOAD", "write_mode": "MERGE", "delete_strategy": "IGNORE",
+        "primary_key_columns": ["id"], "schedule_type": "MANUAL",
+    })
+    assert r.status_code == 400
+
+
+# --- API keys ---
+
+
+def _key(admin, connection_ids=(), permissions=("connections:view", "connections:test")):
+    r = admin.post("/api-keys", json={"name": f"k-{uuid.uuid4().hex[:6]}", "permissions": list(permissions), "connection_ids": list(connection_ids)})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_a_key_uses_a_restricted_connection_only_if_it_lists_it(admin, new_client):
+    restricted = _connection(admin, access_roles=["MEMBER"])
+    open_ = _connection(admin)
+    unlisted = _key(admin)
+    listed = _key(admin, [restricted["id"]])
+    assert listed["connection_ids"] == [restricted["id"]]
+    c = new_client()
+    for token, want in ((unlisted["token"], 403), (listed["token"], 200)):
+        r = c.post(f"/connections/{restricted['id']}/test", headers={"Authorization": f"Bearer {token}"})
+        assert r.status_code == want
+    r = c.post(f"/connections/{open_['id']}/test", headers={"Authorization": f"Bearer {unlisted['token']}"})
+    assert r.status_code == 200
+
+
+def test_a_key_lists_only_connections_its_maker_can_use(admin, new_client, api_engine, tenant):
+    role = admin.post("/roles", json={"name": "keymakers", "permissions": [
+        "api_keys:view", "api_keys:create", "connections:view", "connections:use",
+    ]})
+    assert role.status_code == 201, role.text
+    maker = new_client()
+    _login(maker, _user_with_role(api_engine, tenant.id, role.json()["id"], "maker@b.com"))
+    secret = _connection(admin, access_roles=[])
+    r = maker.post("/api-keys", json={"name": "k", "permissions": ["connections:view"], "connection_ids": [secret["id"]]})
+    assert r.status_code == 403
+    r = maker.post("/api-keys", json={"name": "k", "permissions": ["connections:view"], "connection_ids": [str(uuid.uuid4())]})
+    assert r.status_code == 400
+
+
+def test_rotating_a_key_drops_a_connection_deleted_since(admin):
+    conn = _connection(admin, access_roles=["MEMBER"])
+    key = _key(admin, [conn["id"]])
+    assert admin.delete(f"/connections/{conn['id']}").status_code == 204
+    rotated = admin.post(f"/api-keys/{key['id']}/rotate", json={})
+    assert (rotated.status_code, rotated.json()["connection_ids"]) == (200, [])

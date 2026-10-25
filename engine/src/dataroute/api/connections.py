@@ -5,6 +5,7 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from dataroute.api.connection_access import check_access_roles
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import (
     apply_namespace,
@@ -113,6 +114,7 @@ def _serialize(row, role: str) -> dict:
         "role": role,
         "connector": row.connector,
         "config": row.config,
+        "access_roles": row.access_roles,
     }
 
 
@@ -127,6 +129,7 @@ def create_connection(session, fernet, tenant_id, payload) -> dict:
     row = model(
         id=uuid.uuid4(), tenant_id=tenant_id, name=payload.name,
         connector=payload.connector, config=stored,
+        access_roles=check_access_roles(session, tenant_id, payload.access_roles),
     )
     session.add(row)
     session.commit()
@@ -176,6 +179,8 @@ def update_connection(session, fernet, tenant_id, conn_id, payload) -> dict:
     replaced = _secret_refs(row.config) - _secret_refs(stored)
     row.name = payload.name
     row.config = stored
+    if "access_roles" in payload.model_fields_set:
+        row.access_roles = check_access_roles(session, tenant_id, payload.access_roles)
     _drop_unreferenced_secrets(session, tenant_id, replaced)
     session.commit()
     session.refresh(row)

@@ -116,12 +116,14 @@ export default function Connections() {
           <tbody>
             {(connections ?? []).map((c) => {
               const isTesting = testing.has(c.id)
+              // A restricted connection the user may not use is listed, but not editable or testable.
+              const editable = canEdit && c.usable
               return (
                 <tr
                   key={c.id}
-                  className={canEdit ? 'clickable' : undefined}
+                  className={editable ? 'clickable' : undefined}
                   onClick={
-                    canEdit
+                    editable
                       ? (e) => {
                           // A click on the name link navigates by itself; the row must not push it again.
                           if (!(e.target as HTMLElement).closest('a')) navigate(`/connections/${c.id}/edit`)
@@ -130,12 +132,17 @@ export default function Connections() {
                   }
                 >
                   <td className="grow">
-                    {canEdit ? (
+                    {editable ? (
                       <Link to={`/connections/${c.id}/edit`} className="link">
                         {c.name}
                       </Link>
                     ) : (
                       c.name
+                    )}
+                    {c.access_roles !== null && (
+                      <span className="tag restricted-tag" title="Only admins and some roles can use it">
+                        Restricted
+                      </span>
                     )}
                   </td>
                   <td data-label="Role">
@@ -156,7 +163,7 @@ export default function Connections() {
                   </td>
                   <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                     <div className="row-actions">
-                      {can('connections:test') && (
+                      {can('connections:test') && c.usable && (
                         <button
                           className={isTesting ? 'btn-icon busy' : 'btn-icon'}
                           disabled={isTesting}
@@ -168,7 +175,7 @@ export default function Connections() {
                           {isTesting ? <SpinnerIcon /> : <TestIcon />}
                         </button>
                       )}
-                      {can('connections:delete') && (
+                      {can('connections:delete') && c.usable && (
                         <DeleteButton
                           label={`Delete ${c.name}`}
                           title="Delete connection"

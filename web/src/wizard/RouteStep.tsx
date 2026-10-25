@@ -28,6 +28,14 @@ interface Props {
   target: React.ComponentProps<typeof TargetFields> | null
 }
 
+// A connection the user may not use stays in the list, disabled with the reason, like a table
+// that already has a pipeline: hiding it would leave them wondering where it went.
+const connectionOption = (c: Connection) => ({
+  value: c.id,
+  label: `${c.name} (${c.connector})`,
+  ...(c.usable ? {} : { disabled: true, note: 'No access: restricted to other roles' }),
+})
+
 export default function RouteStep(p: Props) {
   return (
     <>
@@ -36,10 +44,7 @@ export default function RouteStep(p: Props) {
         <Select
           value={p.sourceConnId}
           placeholder="Select a connection…"
-          options={p.sourceConns.map((c) => ({
-            value: c.id,
-            label: `${c.name} (${c.connector})`,
-          }))}
+          options={p.sourceConns.map(connectionOption)}
           onChange={p.onSelectSource}
         />
       </label>
@@ -86,10 +91,7 @@ export default function RouteStep(p: Props) {
           <Select
             value={p.destConnId}
             placeholder="Select a connection…"
-            options={p.destConns.map((c) => ({
-              value: c.id,
-              label: `${c.name} (${c.connector})`,
-            }))}
+            options={p.destConns.map(connectionOption)}
             onChange={p.onSelectDest}
           />
           {!p.target && (

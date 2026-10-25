@@ -2,9 +2,10 @@ import uuid
 
 from fastapi import APIRouter, Depends, Response
 
-from dataroute.api import audit, connections as svc
+from dataroute.api import audit, connection_access as access, connections as svc
 from dataroute.api.deps import get_fernet, get_session, require
 from dataroute.api.schemas import (
+    AccessRoleOut,
     ConnectionCreate,
     ConnectionOut,
     ConnectionTestOut,
@@ -19,6 +20,10 @@ from dataroute.api.schemas import (
 router = APIRouter()
 
 
+def _out(actor, connection: dict) -> dict:
+    return {**connection, "usable": access.can_use(actor, connection["id"], connection["access_roles"])}
+
+
 @router.post("/connections", response_model=ConnectionOut, status_code=201)
 def create(
     body: ConnectionCreate,
@@ -28,17 +33,23 @@ def create(
 ):
     out = svc.create_connection(db, fernet, actor.tenant_id, body)
     audit.record(db, actor, "connection.create", "connection", out["id"], out["name"])
-    return out
+    return _out(actor, out)
 
 
 @router.get("/connections", response_model=list[ConnectionOut])
 def list_connections(actor=Depends(require("connections:view")), db=Depends(get_session)):
-    return svc.list_connections(db, actor.tenant_id)
+    return [_out(actor, c) for c in svc.list_connections(db, actor.tenant_id)]
+
+
+# Before /connections/{conn_id}, which would read "access-roles" as an id.
+@router.get("/connections/access-roles", response_model=list[AccessRoleOut])
+def access_roles(actor=Depends(require("connections:view")), db=Depends(get_session)):
+    return access.role_options(db, actor.tenant_id)
 
 
 @router.get("/connections/{conn_id}", response_model=ConnectionOut)
 def get_connection(conn_id: uuid.UUID, actor=Depends(require("connections:view")), db=Depends(get_session)):
-    return svc.get_connection(db, actor.tenant_id, conn_id)
+    return _out(actor, svc.get_connection(db, actor.tenant_id, conn_id))
 
 
 @router.patch("/connections/{conn_id}", response_model=ConnectionOut)
@@ -49,15 +60,17 @@ def update_connection(
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
+    access.require_use(db, actor, conn_id)
     out = svc.update_connection(db, fernet, actor.tenant_id, conn_id, body)
     audit.record(
         db, actor, "connection.update", "connection", out["id"], out["name"], audit.changed_fields(body)
     )
-    return out
+    return _out(actor, out)
 
 
 @router.delete("/connections/{conn_id}", status_code=204)
 def delete_connection(conn_id: uuid.UUID, actor=Depends(require("connections:delete")), db=Depends(get_session)):
+    access.require_use(db, actor, conn_id)
     before = svc.get_connection(db, actor.tenant_id, conn_id)
     svc.delete_connection(db, actor.tenant_id, conn_id)
     audit.record(db, actor, "connection.delete", "connection", conn_id, before["name"])
@@ -71,6 +84,7 @@ def test_connection(
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
+    access.require_use(db, actor, conn_id)
     return svc.test_connection(db, fernet, actor.tenant_id, conn_id)
 
 
@@ -82,6 +96,7 @@ def streams(
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
+    access.require_use(db, actor, conn_id)
     return svc.list_streams_for(db, fernet, actor.tenant_id, conn_id, namespace)
 
 
@@ -92,6 +107,7 @@ def namespaces(
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
+    access.require_use(db, actor, conn_id)
     return {"namespaces": svc.list_namespaces_for(db, fernet, actor.tenant_id, conn_id)}
 
 
@@ -112,6 +128,7 @@ def create_namespace(
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
+    access.require_use(db, actor, conn_id)
     namespaces = svc.create_namespace_for(db, fernet, actor.tenant_id, conn_id, payload.name)
     audit.record(db, actor, "connection.create_namespace", "connection", conn_id, None, {"namespace": payload.name})
     return {"namespaces": namespaces}
@@ -126,4 +143,5 @@ def stream_schema(
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
+    access.require_use(db, actor, conn_id)
     return svc.get_stream_schema(db, fernet, actor.tenant_id, conn_id, stream, namespace)

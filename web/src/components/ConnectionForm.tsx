@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { api, type Connection, type ConnectorCatalogEntry, type JsonSchemaProp } from '../api/client'
+import {
+  api,
+  type AccessRole,
+  type Connection,
+  type ConnectorCatalogEntry,
+  type JsonSchemaProp,
+} from '../api/client'
 
 // The schema's title, else the key: "connection_string" -> "Connection string".
 const labelText = (key: string, prop?: JsonSchemaProp) => {
@@ -48,6 +54,23 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [initDone, setInitDone] = useState(false)
+  // Who may use the connection's credentials: everyone with connections:use (null), or admins
+  // and the roles ticked.
+  const [restricted, setRestricted] = useState(existing?.access_roles != null)
+  const [accessRoles, setAccessRoles] = useState<string[]>(existing?.access_roles ?? [])
+  const [roleOptions, setRoleOptions] = useState<AccessRole[] | null>(null)
+  const [roleOptionsError, setRoleOptionsError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let live = true
+    api
+      .accessRoles()
+      .then((options) => live && setRoleOptions(options))
+      .catch((e) => live && setRoleOptionsError(e instanceof Error ? e.message : 'Could not load roles'))
+    return () => {
+      live = false
+    }
+  }, [])
 
   const selected = forRole.find((c) => c.name === connector)
   const props = selected?.config_schema.properties ?? {}
@@ -76,6 +99,8 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     setName(existing.name)
     setConfig(cfg)
     setInitialConfig(cfg)
+    setRestricted(existing.access_roles != null)
+    setAccessRoles(existing.access_roles ?? [])
     setInitDone(true)
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [existing, catalog, initDone])
@@ -133,9 +158,10 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
       if (raw === undefined || raw === '') continue
       built[key] = prop.type === 'integer' || prop.type === 'number' ? Number(raw) : raw
     }
+    const access_roles = restricted ? accessRoles : null
     try {
-      if (editing && existing) await api.updateConnection(existing.id, { name, config: built })
-      else await api.createConnection({ name, role, connector, config: built })
+      if (editing && existing) await api.updateConnection(existing.id, { name, config: built, access_roles })
+      else await api.createConnection({ name, role, connector, config: built, access_roles })
       onCreated()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save connection')
@@ -390,6 +416,63 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           )}
           {credentialEntries.length > 0 && <div className="form-section">Credentials</div>}
           {credentialEntries.map(([k, p]) => renderField(k, p))}
+          <div className="form-section">Access</div>
+          <fieldset className="enum-field access-field">
+            <legend>
+              <span className="field-name">Who can use it</span>
+            </legend>
+            <label className="radio-block">
+              <input
+                type="radio"
+                name="cf-access"
+                checked={!restricted}
+                onChange={() => setRestricted(false)}
+              />
+              <span>
+                Everyone who can use connections
+                <span className="muted small">Test it, list its tables and build pipelines on it.</span>
+              </span>
+            </label>
+            <label className="radio-block">
+              <input
+                type="radio"
+                name="cf-access"
+                checked={restricted}
+                onChange={() => setRestricted(true)}
+              />
+              <span>
+                Admins and the roles ticked
+                <span className="muted small">
+                  Everyone else still sees it and can run the pipelines already on it, but can't use its
+                  credentials.
+                </span>
+              </span>
+            </label>
+            {restricted && (
+              <div className="access-roles" role="group" aria-label="Roles that can use it">
+                {roleOptionsError && <p className="error">{roleOptionsError}</p>}
+                {roleOptions?.map((option) => (
+                  <label key={option.key} className="perm">
+                    <input
+                      type="checkbox"
+                      checked={accessRoles.includes(option.key)}
+                      onChange={(e) =>
+                        setAccessRoles((current) =>
+                          e.target.checked
+                            ? [...current, option.key]
+                            : current.filter((k) => k !== option.key),
+                        )
+                      }
+                    />
+                    {option.name}
+                  </label>
+                ))}
+                {roleOptions && accessRoles.length === 0 && (
+                  <span className="muted small">With none ticked, only admins can use it.</span>
+                )}
+              </div>
+            )}
+          </fieldset>
           <div className="actions">
             <button type="submit" disabled={busy || !canSubmit}>
               {busy ? 'Saving…' : editing ? 'Save changes' : 'Create connection'}

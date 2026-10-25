@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, Response
 from fastapi.responses import JSONResponse
 
-from dataroute.api import audit, pipelines as svc
+from dataroute.api import audit, connection_access as access, pipelines as svc
 from dataroute.api.deps import get_fernet, get_session, require
 from dataroute.api.schemas import (
     PipelineCreate,
@@ -18,6 +18,8 @@ router = APIRouter()
 
 @router.post("/pipelines", response_model=PipelineOut, status_code=201)
 def create(body: PipelineCreate, actor=Depends(require("connections:use", "pipelines:create")), db=Depends(get_session)):
+    access.require_use(db, actor, body.source_connection_id, referenced=True)
+    access.require_use(db, actor, body.destination_connection_id, referenced=True)
     out = svc.create_pipeline(db, actor.tenant_id, body)
     audit.record(db, actor, "pipeline.create", "pipeline", out["id"], out["name"])
     return out
@@ -30,6 +32,8 @@ def validate(
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
+    access.require_use(db, actor, body.source_connection_id, referenced=True)
+    access.require_use(db, actor, body.destination_connection_id, referenced=True)
     return svc.validate_pipeline(db, fernet, actor.tenant_id, body)
 
 
@@ -50,7 +54,7 @@ def update_pipeline(
     actor=Depends(require("pipelines:update")),
     db=Depends(get_session),
 ):
-    out = svc.update_pipeline(db, actor.tenant_id, pipeline_id, body)
+    out = svc.update_pipeline(db, actor, pipeline_id, body)
     audit.record(
         db, actor, "pipeline.update", "pipeline", out["id"], out["name"], audit.changed_fields(body)
     )
@@ -94,6 +98,9 @@ def delete_pipeline(
     fernet=Depends(get_fernet),
 ):
     before = svc.get_pipeline(db, actor.tenant_id, pipeline_id)
+    if drop_destination_table:
+        # Dropping the table is done with the destination's credentials.
+        access.require_use(db, actor, uuid.UUID(before["destination_connection_id"]))
     warnings = svc.delete_pipeline(
         db, fernet, actor.tenant_id, pipeline_id, drop_destination_table
     )

@@ -2080,6 +2080,10 @@ table.grid td.last-run {
   background: var(--surface-2);
   white-space: nowrap;
 }
+/* Beside a connection's name in the list. */
+.restricted-tag {
+  margin-left: var(--space-2);
+}
 .tag.accent {
   color: var(--accent);
   background: var(--accent-soft);
@@ -2739,6 +2743,12 @@ td.empty .empty-t {
 .modal fieldset.restart-choices {
   gap: var(--space-3);
   min-width: 0;
+}
+/* A connection's roles, under the "Admins and the roles ticked" radio they belong to. */
+.form .access-roles {
+  display: flex;
+  flex-direction: column;
+  padding-left: var(--space-6);
 }
 /* A radio with a line under its label saying what it does. */
 .radio-block {

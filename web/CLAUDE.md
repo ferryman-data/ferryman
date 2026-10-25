@@ -51,6 +51,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - Show "Loading…", then the empty state only after an empty response, and neither after an error (`lib/listState.ts:listStatus`).
   - A filtered-to-nothing result offers to clear the filters.
 - Follow a run in flight with `lib/usePolling.ts`. Poll only while something on screen is active; stages and `isActive` are in `lib/runs.ts`.
+- Whether a connection may be used is the server's `usable`. An unusable one stays listed, tagged Restricted, with nothing that would use it; the wizard shows it disabled with "No access".
 - Where a pipeline reads, writes and runs next is the server's answer (`reads_from`, `writes_to`, `next_run`, `retry`). Display it; never re-derive it.
 - **Contracts:**
   - The wizard's option matrix is `wizard/matrix.ts`, tested against `wizard/matrix.contract.json`.

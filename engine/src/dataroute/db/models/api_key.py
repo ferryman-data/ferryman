@@ -23,6 +23,8 @@ class ApiKey(Base):
     # sha256 of the whole key: it is 256 random bits, so a slow hash would add only request time.
     secret_hash: Mapped[str] = mapped_column(sa.String(64), nullable=False, unique=True)
     permissions: Mapped[list] = mapped_column(sa.JSON, nullable=False)
+    # The restricted connections (access_roles set) this key may use; it has no role to match.
+    connection_ids: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     # Copied in with no foreign key, like the audit log's actor: deleting the user who made a
     # key must not touch the key.
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)

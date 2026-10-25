@@ -99,6 +99,15 @@ export interface Connection {
   role: string
   connector: string
   config: Record<string, unknown>
+  // The roles, besides Admin, that may use it; null is everyone who can use connections.
+  access_roles: string[] | null
+  // Whether the signed-in user (or key) may use it: test it, list its tables, build on it.
+  usable: boolean
+}
+
+export interface AccessRole {
+  key: string
+  name: string
 }
 
 export interface TestResult {
@@ -286,6 +295,8 @@ export interface ApiKey {
   // The key's first characters, to recognise it; never enough to use it.
   prefix: string
   permissions: string[]
+  // The restricted connections the key may use.
+  connection_ids: string[]
   created_by: string
   // Who holds the key's current secret: whoever created it, or rotated it last.
   created_by_id: string | null
@@ -399,8 +410,12 @@ export const api = {
     request<{ ok: boolean; error: string | null }>('POST', `/alerts/channels/${id}/test`),
   listApiKeys: () => request<ApiKey[]>('GET', '/api-keys'),
   apiKeyPermissions: () => request<PermissionInfo[]>('GET', '/api-keys/permissions'),
-  createApiKey: (body: { name: string; permissions: string[]; expires_in_days: number }) =>
-    request<ApiKeyCreated>('POST', '/api-keys', body),
+  createApiKey: (body: {
+    name: string
+    permissions: string[]
+    expires_in_days: number
+    connection_ids: string[]
+  }) => request<ApiKeyCreated>('POST', '/api-keys', body),
   rotateApiKey: (id: string, body: { expires_in_days: number }) =>
     request<ApiKeyCreated>('POST', `/api-keys/${id}/rotate`, body),
   revokeApiKey: (id: string) => request<void>('DELETE', `/api-keys/${id}`),
@@ -430,9 +445,13 @@ export const api = {
     role: string
     connector: string
     config: Record<string, unknown>
+    access_roles: string[] | null
   }) => request<Connection>('POST', '/connections', body),
-  updateConnection: (id: string, body: { name: string; config: Record<string, unknown> }) =>
-    request<Connection>('PATCH', `/connections/${id}`, body),
+  updateConnection: (
+    id: string,
+    body: { name: string; config: Record<string, unknown>; access_roles: string[] | null },
+  ) => request<Connection>('PATCH', `/connections/${id}`, body),
+  accessRoles: () => request<AccessRole[]>('GET', '/connections/access-roles'),
   deleteConnection: (id: string) => request<void>('DELETE', `/connections/${id}`),
   testConnection: (id: string) => request<TestResult>('POST', `/connections/${id}/test`),
 

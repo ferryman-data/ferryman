@@ -17,6 +17,10 @@ class SourceConfig(Base):
     name: Mapped[str] = mapped_column(sa.String(255), nullable=False)
     connector: Mapped[str] = mapped_column(sa.String(100), nullable=False)
     config: Mapped[dict] = mapped_column(sa.JSON, nullable=False)
+    # The roles, besides the built-in Admin, that may use this connection's credentials (test,
+    # tables, new pipelines); NULL is everyone holding connections:use, [] is admins only.
+    # none_as_null: a plain sa.JSON stores None as JSON null, which IS NOT NULL.
+    access_roles: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True),
         nullable=False,
