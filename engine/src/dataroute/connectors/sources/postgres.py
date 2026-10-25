@@ -180,6 +180,7 @@ class PostgresSource(BaseSource):
         self._conn = None
         self._schema = "public"
         self._config = None
+        self._address = None
         self._last_lsn = None
         self._full_snapshot = False
 
@@ -187,6 +188,8 @@ class PostgresSource(BaseSource):
         c = self._config
         return dict(
             host=c["host"],
+            # libpq connects to hostaddr and still checks the TLS certificate against host.
+            hostaddr=self._address,
             port=c.get("port", 5432),
             dbname=c["dbname"],
             user=c["user"],
@@ -196,7 +199,7 @@ class PostgresSource(BaseSource):
         )
 
     def connect(self, config: dict) -> None:
-        check_endpoint(config["host"], config.get("port", 5432))
+        self._address = check_endpoint(config["host"], config.get("port", 5432)).address
         self._config = config
         self._schema = config.get("schema", "public")
         self._conn = psycopg2.connect(**self._connect_kwargs())

@@ -372,6 +372,9 @@ class AzureSqlSource(BaseSource):
     def connect(self, config: dict) -> None:
         import pyodbc  # lazy: the native driver lives in the worker image, not every host
 
+        # Not pinned to the checked address, unlike Postgres: Azure SQL's gateway routes a login by
+        # the server's name and refuses one made to an IP address, so the driver resolves the name
+        # again (a known limit; neither the control plane nor the metadata service speaks TDS).
         check_endpoint(config["server"], config.get("port", 1433))
         self._schema = config.get("schema", "dbo")
         self._page_size = config.get("page_size", _DEFAULT_PAGE_SIZE)

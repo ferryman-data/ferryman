@@ -1,5 +1,6 @@
 import ipaddress
 import socket
+from dataclasses import dataclass
 
 from sqlalchemy.engine import make_url
 
@@ -11,40 +12,58 @@ from dataroute.errors import PipelineConfigError
 CONNECT_TIMEOUT_SECONDS = 10
 
 
-def _addresses(host: str, port: int) -> set:
+class UnresolvedHost(ConnectionError):
+    # Not a PipelineConfigError: a name that doesn't resolve now may next time (a DNS blip), so
+    # the run is retried rather than ended for good.
+    pass
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    # The address the check passed, in getaddrinfo's order. Connect to it, never to the name
+    # again: a name that resolved to an allowed address for the check could answer the
+    # driver's own lookup with DataRoute's database or the cloud metadata address.
+    address: str
+    control_plane: bool
+
+
+def _resolve(host: str, port: int) -> list:
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except (socket.gaierror, UnicodeError):
-        return set()
-    addresses = set()
+        return []
+    addresses = []
     for info in infos:
         address = ipaddress.ip_address(info[4][0].split("%")[0])
         if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
             address = address.ipv4_mapped
-        addresses.add((address, int(port)))
+        if (address, int(port)) not in addresses:
+            addresses.append((address, int(port)))
     return addresses
 
 
 def _control_plane(settings: Settings) -> set:
     url = make_url(settings.db_url)
-    return _addresses(url.host, url.port or 5432) if url.host else set()
+    return set(_resolve(url.host, url.port or 5432)) if url.host else set()
 
 
-def check_endpoint(host: str, port: int, *, destination: bool = False) -> bool:
+def check_endpoint(host: str, port: int, *, destination: bool = False) -> Endpoint:
     # Connections are user-supplied, so the API and worker would otherwise connect wherever
     # a member points them. Private networks stay reachable — reaching internal databases is
     # the product's job — but not link-local (cloud metadata) and not DataRoute's own
     # database server, whose tables hold every tenant's secrets and users. Matched by
-    # resolved address, so another spelling of the host doesn't get through. An unresolvable
-    # host is left for the driver to report, but only a single name: libpq reads a comma
-    # list (tried in turn) and a leading-slash Unix-socket directory differently from
-    # getaddrinfo, so those would pass unresolved and still reach the control plane.
+    # resolved address, so another spelling of the host doesn't get through, and the caller
+    # connects to the address returned. Only a single name: libpq reads a comma list (tried in
+    # turn) and a leading-slash Unix-socket directory differently from getaddrinfo.
     if "," in host or host.startswith("/"):
         raise PipelineConfigError(
             f"{host!r} is not a single host name or address; host lists and socket paths "
             f"are not allowed"
         )
-    resolved = _addresses(host, port)
+    resolved = _resolve(host, port)
+    if not resolved:
+        # Left to the driver, a name could fail this lookup and answer the driver's.
+        raise UnresolvedHost(f"could not resolve host name {host!r}")
     for address, _ in resolved:
         if address.is_link_local:
             raise PipelineConfigError(
@@ -52,13 +71,14 @@ def check_endpoint(host: str, port: int, *, destination: bool = False) -> bool:
                 f"connect to link-local addresses"
             )
     settings = Settings()
-    if not resolved & _control_plane(settings):
-        return False
+    address = str(resolved[0][0])
+    if not set(resolved) & _control_plane(settings):
+        return Endpoint(address, control_plane=False)
     # A deployment may opt in to writing results there (DATAROUTE_ALLOW_CONTROL_PLANE_
     # DESTINATION). Never for sources: reading is how secrets and users would leave. The
-    # caller gets True and must keep the destination out of DataRoute's own schema.
+    # caller gets control_plane=True and must keep the destination out of DataRoute's own schema.
     if destination and settings.allow_control_plane_destination:
-        return True
+        return Endpoint(address, control_plane=True)
     raise PipelineConfigError(
         f"{host}:{port} is DataRoute's own control-plane database server, which "
         f"connections may not use"

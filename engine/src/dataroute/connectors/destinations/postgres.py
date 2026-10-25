@@ -345,12 +345,12 @@ class PostgresDestination(BaseDestination):
         self._open(config, namespaces_only=True)
 
     def _open(self, config: dict, namespaces_only: bool) -> None:
-        on_control_plane = check_endpoint(
-            config["host"], config.get("port", 5432), destination=True
-        )
+        endpoint = check_endpoint(config["host"], config.get("port", 5432), destination=True)
         self._schema = None if namespaces_only else config.get("schema", "public")
         self._conn = psycopg2.connect(
             host=config["host"],
+            # libpq connects to hostaddr and still checks the TLS certificate against host.
+            hostaddr=endpoint.address,
             port=config.get("port", 5432),
             dbname=config["dbname"],
             user=config["user"],
@@ -358,7 +358,7 @@ class PostgresDestination(BaseDestination):
             sslmode=config.get("sslmode"),
             connect_timeout=CONNECT_TIMEOUT_SECONDS,
         )
-        if on_control_plane and not namespaces_only:
+        if endpoint.control_plane and not namespaces_only:
             self._refuse_dataroutes_own_schema()
 
     def _refuse_dataroutes_own_schema(self) -> None:

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataroute.connectors.endpoints import check_endpoint
+from dataroute.connectors.endpoints import UnresolvedHost, check_endpoint
 from dataroute.errors import PipelineConfigError
 
 
@@ -50,8 +50,8 @@ def test_the_deployment_can_allow_destinations_on_the_control_plane(monkeypatch)
     # Self-hosted users may want results next to DataRoute's own tables. Opt-in, per
     # deployment (environment), and for destinations only.
     monkeypatch.setenv("DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION", "true")
-    assert check_endpoint("127.0.0.1", 5999, destination=True) is True
-    assert check_endpoint("10.0.0.5", 5999, destination=True) is False
+    assert check_endpoint("127.0.0.1", 5999, destination=True).control_plane is True
+    assert check_endpoint("10.0.0.5", 5999, destination=True).control_plane is False
 
 
 def test_allowing_destinations_never_opens_the_control_plane_to_sources(monkeypatch):
@@ -67,8 +67,46 @@ def test_link_local_stays_refused_for_destinations_when_allowed(monkeypatch):
         check_endpoint("169.254.169.254", 5432, destination=True)
 
 
-def test_an_unresolvable_host_is_left_to_the_driver():
-    check_endpoint("no-such-host.invalid", 5432)
+def test_an_unresolvable_host_is_refused_and_can_be_retried():
+    # Left to the driver, a name could fail this lookup and answer the driver's own with the
+    # control plane. A ConnectionError, not a config error: DNS may answer next time.
+    with pytest.raises(UnresolvedHost):
+        check_endpoint("no-such-host.invalid", 5432)
+    assert not issubclass(UnresolvedHost, PipelineConfigError)
+
+
+def _resolving(monkeypatch, answers):
+    # A name server that answers each lookup of a name with the next address in its list.
+    import dataroute.connectors.endpoints as endpoints
+
+    real = endpoints.socket.getaddrinfo
+
+    def getaddrinfo(host, port, *args, **kwargs):
+        if host in answers:
+            address = answers[host].pop(0)
+            return [(2, 1, 6, "", (address, port))]
+        return real(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(endpoints.socket, "getaddrinfo", getaddrinfo)
+
+
+def test_the_checked_address_is_returned_to_connect_to():
+    endpoint = check_endpoint("10.0.0.5", 5432)
+    assert (endpoint.address, endpoint.control_plane) == ("10.0.0.5", False)
+
+
+def test_postgres_connects_to_the_address_it_checked_not_the_name(monkeypatch):
+    # DNS rebinding: a name answers the check with an allowed address and a second lookup with
+    # DataRoute's own database. libpq gets hostaddr, so it never looks the name up again.
+    import dataroute.connectors.destinations.postgres as dest_mod
+    import dataroute.connectors.sources.postgres as src_mod
+
+    for module, cls in ((src_mod, src_mod.PostgresSource), (dest_mod, dest_mod.PostgresDestination)):
+        _resolving(monkeypatch, {"rebind.test": ["10.0.0.5", "127.0.0.1"]})
+        seen = _capture(monkeypatch, module)
+        with pytest.raises(RuntimeError):
+            cls().connect({"host": "rebind.test", "port": 5999, "dbname": "d", "user": "u"})
+        assert (seen["host"], seen["hostaddr"]) == ("rebind.test", "10.0.0.5")
 
 
 @pytest.mark.parametrize("host", ["decoy.invalid,127.0.0.1", "127.0.0.1,decoy.invalid", "a, b"])
