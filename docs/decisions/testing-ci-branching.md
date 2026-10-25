@@ -127,3 +127,31 @@ The test: a probe `CLAUDE.md`, created through the shell in a new folder under `
 Reading the same folder through `sed`, `grep` or `python3` injects nothing, and that task had been done entirely that way. (`web/CLAUDE.md` itself was also already in that session's context, because the session had written it.)
 
 So the root file now says to open a file with the Read tool before changing anything in `engine/` or `web/`.
+
+## Browser end-to-end specs (2026-10-25)
+
+Until now every UI check beyond vitest was a Playwright script run by hand in one session, and none ran in CI. The dialog-button regression (#77) sat in production until one of those hand-run scripts compared styles before and after.
+
+**What runs.** `web/e2e/` holds 12 Playwright specs, in Chromium:
+- sign-in, the role gate, a refused password and a surviving deep link;
+- source and destination connections created through the form, then Test;
+- the wizard end to end, then Run now, then the run succeeding with extract equal to write;
+- pause and resume, Restart from…, and delete;
+- an API key used as a bearer token, refused on `/users`, then revoked to 401;
+- phone width: the drawer, cards and no page overflow.
+
+**What it runs against.** CI runs them in a fifth job, `e2e`, against `docker-compose.yml` plus `docker-compose.e2e.yml`. The override swaps the Vite dev server for the production nginx image, so the specs exercise what ships, including the `/api` prefix stripping that once broke `/api/docs`. The SQL Server services aren't started.
+
+**Decisions:**
+- **No retries.** A flake is a cause.
+- **One worker.** Every spec shares the stack's one worker, so runs queue in order.
+- **Role and name locators.**
+- **An auto fixture** that fails a spec on a page error or an API 5xx, whatever the spec asserts.
+
+**Checked:**
+- 36 of 36 passing (`--repeat-each=3`) against the dev stack through Vite.
+- 12 of 12 through nginx, using the image's own config template and the built `dist/`. The image itself couldn't be built in the sandbox, whose containers can't reach the npm registry.
+- Removing `ConfirmDialog`'s portal fails the dialog spec, with two button heights in one dialog.
+- `tsc -b` type-checks the specs (`tsconfig.e2e.json`), and vitest excludes them.
+
+**Found while writing them, not fixed here:** the sign-in error is a plain `<p>` with no `role="alert"`, so a screen reader isn't told the sign-in failed. The spec asserts the visible text instead. `p.error` is the app-wide pattern for errors, so this needs its own change.

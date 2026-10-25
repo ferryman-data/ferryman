@@ -126,8 +126,9 @@ DataRoute moves tables between databases on a schedule, through a database-backe
 
 - **Before a commit:**
   - `cd engine && uv run pytest tests/ -q` with Docker running;
-  - in `web/`: `npm run lint` (ESLint and Stylelint), `npm run format:check`, `npm test` and `npm run build`.
-- **CI** (`.github/workflows/ci.yml`) has four jobs: `engine`, `azure-sql`, `images` and `web`. It sets `DATAROUTE_REQUIRE_DOCKER` and `DATAROUTE_REQUIRE_MSSQL`, so a missing dependency fails instead of skipping. Merge only when all four jobs are green.
+  - in `web/`: `npm run lint` (ESLint and Stylelint), `npm run format:check`, `npm test` and `npm run build`;
+  - for a change to a flow `web/e2e/` covers, `npm run e2e` against a running stack.
+- **CI** (`.github/workflows/ci.yml`) has five jobs: `engine`, `azure-sql`, `images`, `web` and `e2e` (Playwright against the compose stack). It sets `DATAROUTE_REQUIRE_DOCKER` and `DATAROUTE_REQUIRE_MSSQL`, so a missing dependency fails instead of skipping. Merge only when all five jobs are green.
 - **Pull requests and merging:**
   - One pull request per change, from a branch named for its commit type (`feat/…`, `fix/…`, `chore/…`, `docs/…`).
   - Merge with a merge commit, never a squash, and delete the branch afterwards.

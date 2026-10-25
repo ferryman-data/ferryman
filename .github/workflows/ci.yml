@@ -86,3 +86,48 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: ./check-image.sh
+
+  # The SPA in a browser against the real stack: the production web image (nginx) in front of the
+  # API, worker and scheduler, on Postgres with the seeded users and demo table (docker-compose.yml
+  # plus docker-compose.e2e.yml). No retries: a spec that needs one has a cause to fix.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE: docker compose -f docker-compose.yml -f docker-compose.e2e.yml
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: $COMPOSE up -d --build db demo-db migrate api worker scheduler web
+      - name: Wait for the stack
+        run: |
+          for i in $(seq 1 90); do
+            healthy=$($COMPOSE ps --format '{{.Health}}' api worker scheduler | grep -c '^healthy$' || true)
+            if [ "$healthy" = 3 ] && curl -sf http://localhost:5180/api/readyz >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          $COMPOSE ps
+          exit 1
+      - run: npm run e2e
+        working-directory: web
+        env:
+          E2E_BASE_URL: http://localhost:5180
+      - name: Stack logs
+        if: failure()
+        run: $COMPOSE logs --no-color > web/compose.log
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-failure
+          path: |
+            web/playwright-report
+            web/test-results
+            web/compose.log
