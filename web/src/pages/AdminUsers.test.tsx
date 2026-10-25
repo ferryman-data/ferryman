@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import AdminUsers from './AdminUsers'
-import { api, type Role, type User } from '../api/client'
+import { api, ApiError, type Role, type User } from '../api/client'
 import { expectCardLabels } from '../test/cards'
 import { ToastProvider } from '../toast/ToastContext'
 import contract from '../auth/permissions.contract.json'
@@ -114,6 +114,32 @@ describe('AdminUsers actions', () => {
     const button = screen.getByRole('button', { name: 'Create user' })
     expect(button).toHaveAttribute('type', 'submit')
     expect(button.closest('form')).not.toBeNull()
+  })
+
+  it('creates in a dialog, which keeps what was typed when the server refuses it', async () => {
+    renderPage([me])
+    vi.spyOn(api, 'createUser').mockRejectedValue(new ApiError(409, 'Email already registered'))
+    await waitFor(() => expect(screen.getByText('+ New user')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('+ New user'))
+    const dialog = screen.getByRole('dialog', { name: 'New user' })
+    fireEvent.change(within(dialog).getByLabelText('Email'), { target: { value: 'taken@x.dev' } })
+    fireEvent.change(within(dialog).getByLabelText('Initial password'), { target: { value: 'password-1' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create user' }))
+    expect(await within(dialog).findByText('Email already registered')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Email')).toHaveValue('taken@x.dev')
+  })
+
+  it('closes only the role list on Escape, not the dialog with what was typed', async () => {
+    renderPage([me])
+    await waitFor(() => expect(screen.getByText('+ New user')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('+ New user'))
+    const dialog = screen.getByRole('dialog', { name: 'New user' })
+    const trigger = within(dialog).getByRole('combobox', { name: 'Role' })
+    fireEvent.click(trigger)
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    fireEvent.keyDown(trigger, { key: 'Escape' })
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'New user' })).toBeInTheDocument()
   })
 
   it('will not submit an incomplete new user', async () => {

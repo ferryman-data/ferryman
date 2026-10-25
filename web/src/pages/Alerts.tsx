@@ -47,6 +47,7 @@ export default function Alerts() {
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [format, setFormat] = useState('slack')
+  const [createError, setCreateError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<AlertChannel | null>(null)
   const [changingUrl, setChangingUrl] = useState<AlertChannel | null>(null)
@@ -93,14 +94,29 @@ export default function Alerts() {
     }
   }
 
-  const create = () =>
-    act(async () => {
+  const openCreate = () => {
+    setName('')
+    setUrl('')
+    setFormat('slack')
+    setCreateError(null)
+    setCreating(true)
+  }
+
+  // A failure stays in the dialog with what was typed, like the other dialogs that take input.
+  const create = async () => {
+    setBusy(true)
+    setCreateError(null)
+    try {
       await api.createAlertChannel({ name: name.trim(), url: url.trim(), format })
-      setName('')
-      setUrl('')
-      setFormat('slack')
+      toast.success(`${name.trim()}: alert channel added`)
       setCreating(false)
-    }, `${name.trim()}: alert channel added`)
+      loadChannels()
+    } catch (e) {
+      setCreateError(e instanceof Error ? e.message : 'Could not add the channel')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const sendTest = async (c: AlertChannel) => {
     setBusy(true)
@@ -144,74 +160,10 @@ export default function Alerts() {
             key is two weeks from expiring.
           </span>
         </div>
-        {!creating && can('alerts:create') && (
-          <button onClick={() => setCreating(true)}>+ New channel</button>
-        )}
+        {can('alerts:create') && <button onClick={openCreate}>+ New channel</button>}
       </div>
 
       {error && <p className="error">{error}</p>}
-
-      {creating && (
-        <form
-          className="card form"
-          noValidate
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (!busy && name.trim() && url.trim()) void create()
-          }}
-        >
-          <label>
-            Name
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. data-oncall"
-              required
-            />
-          </label>
-          <label>
-            Webhook URL
-            {/* A hook URL is a credential: whoever has it can post to the channel. */}
-            <input
-              type="password"
-              autoComplete="off"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://hooks.slack.com/services/…"
-              required
-            />
-          </label>
-          <span className="muted small">https only. It is stored encrypted and never shown again.</span>
-          <fieldset className="enum-field">
-            <legend>
-              <span className="field-name">Format</span>
-            </legend>
-            <div className="radio-row">
-              {FORMATS.map((f) => (
-                <label key={f.value} className="radio-inline">
-                  <input
-                    type="radio"
-                    name="format"
-                    value={f.value}
-                    checked={format === f.value}
-                    onChange={() => setFormat(f.value)}
-                  />
-                  {f.label}
-                </label>
-              ))}
-            </div>
-            <span className="muted small">{FORMATS.find((f) => f.value === format)?.hint}</span>
-          </fieldset>
-          <div className="actions">
-            <button type="submit" disabled={busy || !name.trim() || !url.trim()}>
-              Add channel
-            </button>
-            <button type="button" className="link" onClick={() => setCreating(false)}>
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
 
       <div className="table-scroll">
         <table className="grid">
@@ -384,6 +336,56 @@ export default function Alerts() {
         }}
       />
 
+      {creating && (
+        <ConfirmDialog
+          title="New alert channel"
+          confirmLabel="Add channel"
+          danger={false}
+          asForm
+          busy={busy}
+          canConfirm={name.trim() !== '' && url.trim() !== ''}
+          error={createError}
+          onConfirm={() => void create()}
+          onCancel={() => setCreating(false)}
+        >
+          <label className="modal-typed">
+            <span>Name</span>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. data-oncall" />
+          </label>
+          <label className="modal-typed">
+            <span>Webhook URL</span>
+            {/* A hook URL is a credential: whoever has it can post to the channel. */}
+            <input
+              type="password"
+              autoComplete="off"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://hooks.slack.com/services/…"
+            />
+          </label>
+          <p className="muted small">https only. It is stored encrypted and never shown again.</p>
+          <fieldset className="modal-field">
+            <legend>
+              <span className="field-name">Format</span>
+            </legend>
+            <div className="radio-row">
+              {FORMATS.map((f) => (
+                <label key={f.value} className="radio-inline">
+                  <input
+                    type="radio"
+                    name="format"
+                    value={f.value}
+                    checked={format === f.value}
+                    onChange={() => setFormat(f.value)}
+                  />
+                  {f.label}
+                </label>
+              ))}
+            </div>
+            <span className="muted small">{FORMATS.find((f) => f.value === format)?.hint}</span>
+          </fieldset>
+        </ConfirmDialog>
+      )}
       {changingUrl && (
         <ConfirmDialog
           title="Change webhook URL"

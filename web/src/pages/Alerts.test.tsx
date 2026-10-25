@@ -127,6 +127,23 @@ describe('Alerts', () => {
     )
   })
 
+  it('adds a channel in a dialog, which closes once the channel is added', async () => {
+    signInAs('ADMIN')
+    stub([])
+    vi.spyOn(api, 'createAlertChannel').mockResolvedValue(channel())
+    renderPage()
+    await screen.findByText('No alert channels')
+    fireEvent.click(screen.getByRole('button', { name: '+ New channel' }))
+    const dialog = screen.getByRole('dialog', { name: 'New alert channel' })
+    expect(within(dialog).getByRole('button', { name: 'Add channel' })).toBeDisabled()
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'oncall' } })
+    fireEvent.change(within(dialog).getByLabelText('Webhook URL'), {
+      target: { value: 'https://h.example/x' },
+    })
+    fireEvent.submit(within(dialog).getByLabelText('Name').closest('form')!)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
   it('takes the webhook URL in a masked field: it is a credential', async () => {
     signInAs('ADMIN')
     stub([])

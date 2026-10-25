@@ -14,10 +14,13 @@ import ConnectionEdit from './pages/ConnectionEdit'
 import Runs from './pages/Runs'
 import AdminUsers from './pages/AdminUsers'
 import AdminRoles from './pages/AdminRoles'
+import RoleNew from './pages/RoleNew'
+import RoleEdit from './pages/RoleEdit'
 import RequirePermission from './components/RequirePermission'
 import AuditLog from './pages/AuditLog'
 import Alerts from './pages/Alerts'
 import ApiKeys from './pages/ApiKeys'
+import ApiKeyNew from './pages/ApiKeyNew'
 import NotFound from './pages/NotFound'
 
 // The route table names the permission each page needs, in one place.
@@ -50,9 +53,12 @@ export default function App() {
         <Route path="/runs" element={guard('runs:view', <Runs />)} />
         <Route path="/admin/users" element={guard('users:view', <AdminUsers />)} />
         <Route path="/admin/roles" element={guard('roles:view', <AdminRoles />)} />
+        <Route path="/admin/roles/new" element={guard('roles:create', <RoleNew />)} />
+        <Route path="/admin/roles/:id" element={guard('roles:view', <RoleEdit />)} />
         <Route path="/admin/audit" element={guard('audit:view', <AuditLog />)} />
         <Route path="/admin/alerts" element={guard('alerts:view', <Alerts />)} />
         <Route path="/admin/api-keys" element={guard('api_keys:view', <ApiKeys />)} />
+        <Route path="/admin/api-keys/new" element={guard('api_keys:create', <ApiKeyNew />)} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

@@ -109,6 +109,9 @@ describe('App routing', () => {
   it.each([
     ['/admin/audit', 'audit:view'],
     ['/admin/roles', 'roles:view'],
+    ['/admin/roles/new', 'roles:create'],
+    ['/admin/roles/r1', 'roles:view'],
+    ['/admin/api-keys/new', 'api_keys:create'],
     ['/pipelines/new', 'pipelines:create'],
     ['/connections/new', 'connections:create'],
     ['/connections/c1/edit', 'connections:update'],

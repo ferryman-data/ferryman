@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import ApiKeys from './ApiKeys'
+import ApiKeyNew from './ApiKeyNew'
 import { api, type ApiKey, type Connection, type PermissionInfo } from '../api/client'
 import { expectCardLabels } from '../test/cards'
 import { signInAs } from '../test/signIn'
@@ -47,14 +48,22 @@ function stub(keys: ApiKey[] = [key()]) {
   vi.spyOn(api, 'apiKeyPermissions').mockResolvedValue(CATALOG)
 }
 
+// The list and the new-key page together, so a test follows the link between them.
 const renderPage = (url = '/admin/api-keys') =>
   render(
     <MemoryRouter initialEntries={[url]}>
       <ToastProvider>
-        <ApiKeys />
+        <Routes>
+          <Route path="/admin/api-keys" element={<ApiKeys />} />
+          <Route path="/admin/api-keys/new" element={<ApiKeyNew />} />
+        </Routes>
       </ToastProvider>
     </MemoryRouter>,
   )
+const newKey = async () => {
+  fireEvent.click(await screen.findByRole('link', { name: '+ New key' }))
+  await screen.findByRole('heading', { level: 1, name: /New API key/ })
+}
 
 const rowOf = async (name: string) => (await screen.findByText(name, { selector: 'td.grow' })).closest('tr')!
 
@@ -102,7 +111,7 @@ describe('API keys', () => {
       token: 'drk_the-whole-secret-key',
     })
     renderPage()
-    fireEvent.click(screen.getByRole('button', { name: '+ New key' }))
+    await newKey()
     const create_ = screen.getByRole('button', { name: 'Create key' })
     expect(create_).toBeDisabled()
     expect(screen.getByText('Name the key.')).toBeInTheDocument()
@@ -128,15 +137,28 @@ describe('API keys', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
+    // Done goes back to the list, and the key is gone with the page.
+    expect(await screen.findByRole('heading', { level: 1, name: 'API keys' })).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByDisplayValue('drk_the-whole-secret-key')).toBeNull()
+  })
+
+  it('goes back to the list on Cancel, creating nothing', async () => {
+    signInAs('ADMIN')
+    stub([])
+    const create = vi.spyOn(api, 'createApiKey')
+    renderPage()
+    await newKey()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'API keys' })).toBeInTheDocument()
+    expect(create).not.toHaveBeenCalled()
   })
 
   it('takes a custom expiry of 1 to 365 days', async () => {
     signInAs('ADMIN')
     stub([])
     renderPage()
-    fireEvent.click(screen.getByRole('button', { name: '+ New key' }))
+    await newKey()
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci' } })
     fireEvent.click(await screen.findByLabelText('See run history'))
     fireEvent.click(screen.getByLabelText('Custom'))
@@ -151,7 +173,7 @@ describe('API keys', () => {
     signInAs(['api_keys:view', 'api_keys:create', 'pipelines:view', 'runs:view'])
     stub([])
     renderPage()
-    fireEvent.click(screen.getByRole('button', { name: '+ New key' }))
+    await newKey()
     expect(await screen.findByLabelText('Delete pipelines')).toBeDisabled()
     expect(screen.getByLabelText('See run history')).toBeEnabled()
   })
@@ -161,7 +183,7 @@ describe('API keys', () => {
     stub([])
     vi.spyOn(api, 'createApiKey').mockRejectedValue(new Error('An API key named ci already exists'))
     renderPage()
-    fireEvent.click(screen.getByRole('button', { name: '+ New key' }))
+    await newKey()
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci' } })
     fireEvent.click(await screen.findByLabelText('See run history'))
     fireEvent.click(screen.getByRole('button', { name: 'Create key' }))
@@ -187,7 +209,7 @@ describe('API keys', () => {
     const permissions = vi.spyOn(api, 'apiKeyPermissions')
     renderPage()
     await rowOf('ci-deploy')
-    expect(screen.queryByRole('button', { name: '+ New key' })).toBeNull()
+    expect(screen.queryByRole('link', { name: '+ New key' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Revoke ci-deploy' })).toBeNull()
     expect(permissions).not.toHaveBeenCalled()
   })
@@ -274,7 +296,7 @@ describe('API keys and restricted connections', () => {
     ])
     const create = vi.spyOn(api, 'createApiKey').mockResolvedValue({ ...key({ name: 'ci' }), token: 'drk_x' })
     renderPage()
-    fireEvent.click(screen.getByRole('button', { name: '+ New key' }))
+    await newKey()
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci' } })
     fireEvent.click(await screen.findByLabelText('See run history'))
     // Only restricted connections the maker may use are offered.
