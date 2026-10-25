@@ -44,6 +44,9 @@
           },
           {
             "context": "web"
+          },
+          {
+            "context": "e2e"
           }
         ]
       }

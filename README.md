@@ -246,7 +246,18 @@ The SQL Server connector needs `pyodbc` and a system ODBC driver, which a plain 
 cd engine && uv run pytest tests/ -q     # needs Docker for the connector and migration tests
 cd web && npm test                       # vitest
 cd web && npm run lint && npm run format:check && npm run build
+cd web && E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright, against a running stack
 ```
+
+The end-to-end specs (`web/e2e/`) drive the SPA in Chromium against a running stack:
+- signing in and the role gate;
+- connections created through the form;
+- a pipeline built in the wizard and run;
+- pause, restart and delete;
+- an API key used and revoked;
+- phone width.
+
+CI runs them on the production web image with `docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build db demo-db migrate api worker scheduler web`. They create what they use under unique names and never clean up, so point them at a throwaway stack. Run `npx playwright install chromium` once.
 
 Without testcontainers installed, the connector tests skip. With Docker installed but not running they **fail** (a run that quietly skipped 30 tests and passed is worse than one that says so); set `DATAROUTE_ALLOW_SKIP_DOCKER=1` to skip them on purpose. CI sets `DATAROUTE_REQUIRE_DOCKER` and `DATAROUTE_REQUIRE_MSSQL`, so a skip there is a failure. The SQL Server integration tests also need the ODBC driver; CI runs them inside the worker image (the command is in `engine/CLAUDE.md`).
 

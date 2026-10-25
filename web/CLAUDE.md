@@ -12,7 +12,22 @@ npm run format         # Prettier with web/.prettierrc; run before committing (C
 npm test               # vitest
 npm run build
 ./check-image.sh       # the production nginx image (Dockerfile --target web) against a stub API
+E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) against a running stack
 ```
+
+## End-to-end specs (`e2e/`; why: `docs/decisions/testing-ci-branching.md`)
+
+- **Fixtures:** import `test` and `expect` from `e2e/fixtures.ts`, never from `@playwright/test`. Its auto fixture fails every spec on an uncaught page error or a 5xx from `/api`.
+- **Data:**
+  - A spec creates what it uses under `uid(...)` names, set up through `apiAs`/`createConnection`/`createPipeline` unless the form itself is under test, and relies on nothing but the seeded users and the demo database.
+  - Every destination connection points at the same database, so each pipeline writes its own table: the duplicate-target check only compares pipelines on one connection.
+- **Locators:**
+  - Find elements by role and accessible name, as a user would. Never by CSS class.
+  - A locator that can't find something by role is an accessibility finding: report it.
+- **Timing:** wait for the thing you assert on; before asserting absence, wait for the page that would show it (`No access`, then no `Users` heading).
+- **Sign-in:** signed out, every path shows the sign-in form, and signing in keeps the path; there is no `/login` route.
+- **Retries:** there are none. A spec that passes on a second try has a cause; find it.
+- **CI:** CI runs the specs on the production web image (`docker-compose.e2e.yml`). `@playwright/test` is pinned exactly, because its Chromium build is tied to the version.
 
 - Never run Prettier without `web/.prettierrc`, which means no semicolons, single quotes and 110 columns.
 - `prettier` is pinned exactly.

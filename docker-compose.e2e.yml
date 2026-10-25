@@ -1,0 +1,15 @@
+# For the end-to-end specs (web/e2e): the production web image (nginx, --target web) in front of
+# the real API, worker and scheduler, where the base file runs the Vite dev server.
+#   docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build \
+#     db demo-db migrate api worker scheduler web
+services:
+  web:
+    build:
+      context: ./web
+      target: web
+    environment:
+      API_UPSTREAM: http://api:8000
+    ports: !override
+      - "5180:8080"
+    # The dev server's source mount; nginx serves the image's own build.
+    volumes: !reset []

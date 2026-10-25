@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 
 // Dev proxy: the SPA calls the API on relative paths so the browser sees one origin
@@ -26,5 +26,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
+    // Playwright's specs (npm run e2e), which need a running stack.
+    exclude: [...configDefaults.exclude, 'e2e/**'],
   },
 })

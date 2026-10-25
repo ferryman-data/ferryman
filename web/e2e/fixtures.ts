@@ -1,0 +1,112 @@
+import { test as base, expect, request, type APIRequestContext, type Page } from '@playwright/test'
+
+// The compose stack's seed (engine/scripts/seed.py); override to point at another stack.
+export const ADMIN = {
+  email: process.env.E2E_ADMIN_EMAIL ?? 'admin@dataroute.dev',
+  password: process.env.E2E_ADMIN_PASSWORD ?? 'password123',
+}
+export const MEMBER = {
+  email: process.env.E2E_MEMBER_EMAIL ?? 'member@dataroute.dev',
+  password: process.env.E2E_MEMBER_PASSWORD ?? 'member123',
+}
+// The demo database the seed fills: src.demo_customers, and an empty dst schema to write to.
+export const DEMO_DB = {
+  host: process.env.E2E_DEMO_HOST ?? 'demo-db',
+  port: Number(process.env.E2E_DEMO_PORT ?? 5432),
+  database: 'demo',
+  user: 'postgres',
+  password: process.env.E2E_DEMO_PASSWORD ?? 'demo',
+}
+
+// Every spec names what it creates uniquely, so specs share one stack without seeing each other.
+export const uid = (prefix: string) =>
+  `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+
+// Signed out, every path shows the sign-in form and signing in stays on that path; there is no
+// /login route.
+export async function signIn(page: Page, who = ADMIN) {
+  await page.goto('/')
+  await page.getByLabel('Email').fill(who.email)
+  await page.getByLabel('Password').fill(who.password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
+}
+
+// A signed-in API client for setting up what a spec isn't about. baseURL is the web app's.
+export async function apiAs(baseURL: string, who = ADMIN) {
+  const api = await request.newContext({
+    baseURL: `${baseURL}/api/`,
+    extraHTTPHeaders: { 'X-Requested-With': 'XMLHttpRequest' },
+  })
+  const login = await api.post('auth/login', { data: who })
+  expect(login.status()).toBe(200)
+  return api
+}
+
+export async function createConnection(
+  api: APIRequestContext,
+  role: 'source' | 'destination',
+  schema: string,
+) {
+  const name = uid(`e2e-${role === 'source' ? 'src' : 'dst'}`)
+  const response = await api.post('connections', {
+    data: {
+      name,
+      role,
+      connector: 'postgres',
+      config: {
+        host: DEMO_DB.host,
+        port: DEMO_DB.port,
+        dbname: DEMO_DB.database,
+        user: DEMO_DB.user,
+        password: DEMO_DB.password,
+        schema,
+        sslmode: 'disable',
+      },
+    },
+  })
+  expect(response.status(), await response.text()).toBe(201)
+  return (await response.json()) as { id: string; name: string }
+}
+
+export async function createPipeline(api: APIRequestContext) {
+  const source = await createConnection(api, 'source', 'src')
+  const destination = await createConnection(api, 'destination', 'dst')
+  const name = uid('e2e-pipeline')
+  const response = await api.post('pipelines', {
+    data: {
+      name,
+      source_connection_id: source.id,
+      destination_connection_id: destination.id,
+      stream: 'demo_customers',
+      read_strategy: 'INCREMENTAL',
+      read_config: { cursor_column: 'updated_at' },
+      write_mode: 'MERGE',
+      delete_strategy: 'IGNORE',
+      primary_key_columns: ['id'],
+      target_config: { table: name.replaceAll('-', '_') },
+      schedule_type: 'MANUAL',
+    },
+  })
+  expect(response.status(), await response.text()).toBe(201)
+  return (await response.json()) as { id: string; name: string }
+}
+
+// Every spec fails on an uncaught page error or a 5xx from the API, whatever it asserts itself.
+export const test = base.extend<{ failOnErrors: void }>({
+  failOnErrors: [
+    async ({ page }, use) => {
+      const problems: string[] = []
+      page.on('pageerror', (error) => problems.push(`page error: ${error.message}`))
+      page.on('response', (response) => {
+        if (response.url().includes('/api/') && response.status() >= 500)
+          problems.push(`${response.status()} from ${response.request().method()} ${response.url()}`)
+      })
+      await use()
+      expect(problems).toEqual([])
+    },
+    { auto: true },
+  ],
+})
+
+export { expect }
