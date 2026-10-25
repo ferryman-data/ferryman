@@ -73,6 +73,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - `x-secret` marks secrets, `x-group: credentials` and `x-pair` drive layout, and property order is form order;
   - `tests/connectors/test_validation.py` enforces all of this.
 - `connect()` calls `endpoints.check_endpoint` first. It refuses link-local addresses and the control-plane server; destinations may use the control-plane server only under `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION`, and never its schema. Every connect is bounded by `CONNECT_TIMEOUT_SECONDS`.
+- Connect to the address `check_endpoint` returns (`Endpoint.address`), never to the name again: Postgres passes it as libpq's `hostaddr` beside `host`, and alert sends use `_PinnedHTTPS`. An unresolvable host raises `UnresolvedHost` (retryable, not `CONFIG_ERROR`). SQL Server is the documented exception: Azure SQL refuses logins made to an IP address.
 - `SourceSchema` types are canonical Postgres names (`character varying`, not `varchar`), because they feed the Postgres destination's DDL. A non-Postgres source translates them (`AzureSqlSource._sqlserver_to_pg_type`).
 - `pyodbc` is optional and imported inside `AzureSqlSource.connect()`. `odbc_driver` is an allow-list. Brace-quote every free-text ODBC value (`_braced`).
 - **Streams and namespaces:**

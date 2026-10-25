@@ -13,6 +13,7 @@ from dataroute.alerts import (
     RECOVERED, RUN_FAILED, SLA_MET, SLA_MISSED, SendError, channel_url_resolver, check_sla,
     deliver_due, headline, on_run_finished, record_run_finished, render,
 )
+from dataroute.connectors.endpoints import Endpoint
 from dataroute.db.models.alert import AlertChannel, AlertDelivery
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.pipeline import Pipeline
@@ -466,12 +467,45 @@ def test_a_link_local_host_is_refused():
 
 @pytest.mark.parametrize("code, retry", [(404, False), (410, False), (301, False), (429, True), (500, True), (503, True)])
 def test_http_errors_are_sorted_into_retry_or_give_up(mocker, code, retry):
-    mocker.patch("dataroute.alerts.check_url")
+    mocker.patch("dataroute.alerts._check", return_value=("h", Endpoint("192.0.2.1", False)))
     opener = mocker.patch("urllib.request.build_opener").return_value
     opener.open.side_effect = urllib.error.HTTPError("https://h/x", code, "x", {}, io.BytesIO())
     with pytest.raises(SendError) as exc:
         alerts.post("https://h/x", {"text": "t"})
     assert exc.value.retry is retry
+
+
+def test_a_send_goes_to_the_address_checked(mocker):
+    # The receiver's name is not resolved again: it could answer a second lookup with the
+    # metadata address. The name still drives SNI and the certificate check.
+    mocker.patch("dataroute.alerts._check", return_value=("hooks.example.com", Endpoint("192.0.2.7", False)))
+    mocker.patch.dict("os.environ", {}, clear=True)
+    build = mocker.patch("urllib.request.build_opener")
+    alerts.post("https://hooks.example.com/x", {"text": "t"})
+    (pinned,) = [h for h in build.call_args.args if isinstance(h, alerts._PinnedHTTPS)]
+    assert pinned._address == "192.0.2.7"
+
+    connection = alerts._PinnedHTTPSConnection("hooks.example.com", address="192.0.2.7", timeout=3)
+    create = mocker.patch("dataroute.alerts.socket.create_connection")
+    wrap = mocker.patch.object(connection._context, "wrap_socket")
+    connection.connect()
+    assert create.call_args.args[0] == ("192.0.2.7", 443)
+    assert wrap.call_args.kwargs["server_hostname"] == "hooks.example.com"
+
+
+def test_through_an_egress_proxy_the_send_is_not_pinned(mocker):
+    mocker.patch("dataroute.alerts._check", return_value=("hooks.example.com", Endpoint("192.0.2.7", False)))
+    mocker.patch.dict("os.environ", {"HTTPS_PROXY": "http://proxy.internal:3128"}, clear=True)
+    build = mocker.patch("urllib.request.build_opener")
+    alerts.post("https://hooks.example.com/x", {"text": "t"})
+    assert not [h for h in build.call_args.args if isinstance(h, alerts._PinnedHTTPS)]
+
+
+def test_an_unresolvable_receiver_is_retried_but_its_url_can_be_saved(mocker):
+    with pytest.raises(SendError, match="could not resolve") as exc:
+        alerts.post("https://no-such-host.invalid/x", {})
+    assert exc.value.retry is True
+    assert alerts.check_url("https://no-such-host.invalid/x") == "no-such-host.invalid"
 
 
 def test_redirects_are_not_followed():
@@ -517,7 +551,7 @@ def test_a_url_with_spaces_or_a_bad_port_is_refused_before_it_is_stored():
 def test_an_unreadable_answer_is_retried(mocker):
     import http.client
 
-    mocker.patch("dataroute.alerts.check_url")
+    mocker.patch("dataroute.alerts._check", return_value=("h", Endpoint("192.0.2.1", False)))
     opener = mocker.patch("urllib.request.build_opener").return_value
     opener.open.side_effect = http.client.BadStatusLine("garbage")
     with pytest.raises(SendError) as exc:
@@ -530,7 +564,7 @@ def test_a_429_brings_its_retry_after(mocker):
 
     headers = Message()
     headers["Retry-After"] = "120"
-    mocker.patch("dataroute.alerts.check_url")
+    mocker.patch("dataroute.alerts._check", return_value=("h", Endpoint("192.0.2.1", False)))
     opener = mocker.patch("urllib.request.build_opener").return_value
     opener.open.side_effect = urllib.error.HTTPError("https://h/x", 429, "slow down", headers, io.BytesIO())
     with pytest.raises(SendError) as exc:

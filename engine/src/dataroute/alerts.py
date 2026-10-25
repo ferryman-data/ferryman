@@ -1,7 +1,9 @@
+import functools
 import http.client
 import json
 import logging
 import re
+import socket
 import threading
 import urllib.error
 import urllib.request
@@ -13,7 +15,7 @@ import sqlalchemy as sa
 from prometheus_client import Counter
 from sqlalchemy.orm import Session, aliased
 
-from dataroute.connectors.endpoints import check_endpoint
+from dataroute.connectors.endpoints import Endpoint, UnresolvedHost, check_endpoint
 from dataroute.db.models.alert import AlertChannel, AlertDelivery
 from dataroute.db.models.api_key import ApiKey
 from dataroute.db.models.pipeline import Pipeline
@@ -309,6 +311,17 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
 
 def check_url(url: str) -> str:
     # HTTPS only: the payload names pipelines and carries their error line. Returns the host.
+    # Run when a URL is saved: a name that doesn't resolve yet is stored, since what matters is
+    # where a send connects, and post() checks and pins that every time.
+    try:
+        return _check(url)[0]
+    except SendError as exc:
+        if isinstance(exc.__cause__, UnresolvedHost):
+            return urlsplit(url).hostname
+        raise
+
+
+def _check(url: str) -> tuple[str, Endpoint]:
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
         raise SendError("Webhook URLs must start with https://", retry=False)
@@ -321,10 +334,39 @@ def check_url(url: str) -> str:
     except ValueError as exc:
         raise SendError("The webhook URL has an invalid port", retry=False) from exc
     try:
-        check_endpoint(parts.hostname, port)
+        endpoint = check_endpoint(parts.hostname, port)
     except PipelineConfigError as exc:
         raise SendError(str(exc), retry=False) from exc
-    return parts.hostname
+    except UnresolvedHost as exc:
+        raise SendError(f"Could not reach the webhook: {exc}", retry=True) from exc
+    return parts.hostname, endpoint
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    # Connects to the address the check passed instead of resolving the name again; the name
+    # still goes into SNI and the certificate check, and the URL still sets the Host header.
+    def __init__(self, host, *, address: str, **kwargs):
+        super().__init__(host, **kwargs)
+        self._address = address
+
+    def connect(self):
+        sock = socket.create_connection((self._address, self.port), self.timeout, self.source_address)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+class _PinnedHTTPS(urllib.request.HTTPSHandler):
+    def __init__(self, address: str):
+        super().__init__()
+        self._address = address
+
+    def https_open(self, req):
+        connection = functools.partial(_PinnedHTTPSConnection, address=self._address)
+        return self.do_open(connection, req, context=self._context)
+
+
+def _proxied(host: str) -> bool:
+    # Through an egress proxy the proxy resolves the name, so there is no address to pin.
+    return bool(urllib.request.getproxies().get("https")) and not urllib.request.proxy_bypass(host)
 
 
 def _retry_after(exc: urllib.error.HTTPError) -> int | None:
@@ -338,14 +380,16 @@ def _retry_after(exc: urllib.error.HTTPError) -> int | None:
 
 def post(url: str, body: dict) -> None:
     # Checked before every send, as connections are: the host is resolved and refused if it
-    # is link-local (cloud metadata) or DataRoute's own database server. Redirects are not
-    # followed, so a receiver can't bounce the request somewhere the check didn't see.
-    check_url(url)
+    # is link-local (cloud metadata) or DataRoute's own database server, and the request goes
+    # to the address checked. Redirects are not followed, so a receiver can't bounce the
+    # request somewhere the check didn't see.
+    host, endpoint = _check(url)
     request = urllib.request.Request(
         url, data=json.dumps(body).encode(), method="POST",
         headers={"Content-Type": "application/json", "User-Agent": "DataRoute-alerts"},
     )
-    opener = urllib.request.build_opener(_NoRedirects)
+    handlers = [_NoRedirects] if _proxied(host) else [_NoRedirects, _PinnedHTTPS(endpoint.address)]
+    opener = urllib.request.build_opener(*handlers)
     try:
         with opener.open(request, timeout=SEND_TIMEOUT_SECONDS) as response:
             response.read(1024)

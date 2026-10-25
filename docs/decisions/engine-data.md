@@ -163,3 +163,16 @@ Test logging with a mocked `log`, not `caplog`: alembic's `fileConfig` in the mi
   Send `""` to clear one.
   A secret that **leaves** a connection — its password replaced, or the connection deleted — is deleted from `secrets` in the same transaction (`_drop_unreferenced_secrets`), unless another connection of the tenant still references it (rows from before refs were tied to one connection may share one) (review M-07).
   The `secrets` table + `DbSecretResolver` are the v1 slice of the engine-wide secret store, added for the API (users entering credentials); the worker resolves them too (see **Secret resolution is end-to-end** below).
+
+## Connections go to the address the guard checked (2026-10-25)
+
+**The gap.** `check_endpoint` resolved a host, checked every address against the link-local and control-plane rules, then let the driver resolve the name again. That was the documented "DNS rebinding between this check and the driver's own lookup" gap. A name with a short TTL could answer the check with an allowed address and the driver with DataRoute's own database, from which a Postgres source would read `secrets` and `users`. An unresolvable host also passed the check, so the same trick worked by failing the first lookup and answering the second.
+
+**The fix.** `check_endpoint` now returns `Endpoint(address, control_plane)`, the first allowed address in `getaddrinfo` order, and refuses a host that doesn't resolve with `UnresolvedHost`. That is a `ConnectionError`, so a run hitting a DNS blip is retried, not ended `CONFIG_ERROR`.
+- **Postgres** (source, including its replication connection, and destination) connects with libpq's `hostaddr` set to that address, keeping `host` for the TLS certificate check.
+  - `tests/connectors/test_endpoint_pinning.py` connects to a name only Python's patched `getaddrinfo` knows. libpq can't resolve it, so the connection succeeds only through `hostaddr`; it fails with "could not translate host name" when `hostaddr` is removed.
+- **Alert sends** connect to the address through `_PinnedHTTPSConnection`, with the name kept for SNI, the certificate check and the `Host` header.
+  - **Through an egress proxy** (`HTTPS_PROXY`) they aren't pinned: the proxy resolves the name.
+  - **Saving a URL** still accepts a host that doesn't resolve yet. Only sending needs an address.
+
+**Not pinned: SQL Server.** Microsoft documents that Azure SQL's gateway routes a login by the server's name and that "login attempts that go directly to an IP address … fail by design". `HostnameInCertificate` (ODBC Driver 18) would fix only the certificate check, not the routing. The remaining risk is small: the two things the guard protects are a Postgres server and an HTTP metadata service, and neither answers TDS.
