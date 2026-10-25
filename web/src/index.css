@@ -43,6 +43,9 @@
   --row-h-actions: 40px;
   --icon-sm: 14px;
   --icon-md: 16px;
+  /* The one focus ring: every :focus-visible outline is this wide and this far out. */
+  --focus-ring: 1px;
+  --focus-offset: 2px;
   /* Layout widths: a page takes the whole width; forms are one of two widths, single-column or
      wide. */
   --w-form: 460px;
@@ -293,10 +296,11 @@ button {
 }
 /* One focus indicator for everything focusable. A solid accent outline clears 3:1 against
    every surface in both themes (WCAG 1.4.11); the old accent-soft/accent-line halo measured
-   1.1-2.2:1, and links, which it didn't cover, fell back to the browser's blue ring. */
+   1.1-2.2:1, and links, which it didn't cover, fell back to the browser's blue ring. Nothing
+   else draws an accent ring, so no control's focus looks heavier than another's. */
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: var(--focus-offset);
 }
 /* Programmatic focus from the skip link; the content area itself isn't a control. */
 .content:focus {
@@ -975,7 +979,6 @@ table.grid.col-table input[type='checkbox'] {
 }
 .select-trigger[aria-expanded='true'] {
   border-color: var(--accent-line);
-  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .select-trigger.placeholder .select-value {
   color: var(--muted);
@@ -2054,8 +2057,8 @@ table.grid td.last-run {
   background: var(--accent);
 }
 .switch input:focus-visible + .track {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: var(--focus-offset);
 }
 
 /* ---------- Shared primitives (dense tables / detail) ---------- */
@@ -2195,25 +2198,21 @@ table.grid td.actions-cell .row-actions {
     color var(--t),
     box-shadow var(--t);
 }
-/* Accent ring on hover, deepening when pressed, so the action reads as live. */
+/* An accent border and glyph on hover, the full accent when pressed, so the action reads as
+   live. No halo: a 3px ring on hover read as a second, heavier focus ring. */
 .btn-icon:hover:not(:disabled),
 .page-head .btn-icon:hover:not(:disabled) {
   border-color: var(--accent-line);
   background: var(--surface-3);
   color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .btn-icon:active:not(:disabled),
 .page-head .btn-icon:active:not(:disabled) {
   border-color: var(--accent);
-  box-shadow:
-    0 0 0 3px var(--accent-soft),
-    0 0 10px -1px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 .btn-icon.danger:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
   color: var(--danger);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 15%, transparent);
 }
 /* Busy overrides the disabled dimming: the button stays disabled to block a second
    submit, but a greyed-out spinner reads as broken rather than working. */

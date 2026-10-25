@@ -302,3 +302,7 @@ Four pages had three ways of creating: Roles opened its editor below the table, 
 - A role is read from `GET /roles`: the built-ins have no row to fetch alone.
 - Putting the role picker in a dialog exposed a bug: Escape on an open `Select` also reached the dialog's document listener and closed the dialog with what was typed. `Select` now stops the event while its list is open.
 
+## One thin focus ring (2026-10-25)
+
+The focus ring looked heavier on some controls than others, though every element computed the same 2px outline at 2px offset (measured by tabbing through twelve pages; nothing clipped one). Two other accent rings stacked on it: an open Select added a 3px `--accent-soft` halo, and icon buttons drew a 3px halo on hover and a glow when pressed, which read as a second, thicker focus ring after a click. Both halos are gone (the open Select keeps its `--accent-line` border, the icon button its accent border and glyph), and the ring is now `--focus-ring` 1px at `--focus-offset` 2px, used by `:focus-visible` and the switch. The colour is unchanged and still clears 3:1 (WCAG 1.4.11). At 1px the ring no longer meets WCAG 2.2's Focus Appearance (2.4.13, AAA), which asks for a 2px-thick perimeter; the user chose the thinner ring over that level. Native radios still get a square ring: Chromium ignores `border-radius` on an unstyled radio when it draws the outline.
+
