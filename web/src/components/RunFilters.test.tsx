@@ -17,11 +17,14 @@ async function open(label: string) {
   await waitFor(() => expect(document.querySelectorAll('[role=option]').length).toBeGreaterThan(0))
 }
 
-const optionText = () => [...document.querySelectorAll('[role=option]')].map((o) => o.textContent)
+const optionText = () =>
+  [...document.querySelectorAll('[role=option] .select-label')].map((o) => o.textContent)
 
 // The trigger shows the selected label too, so match inside the listbox only.
 function clickOption(text: string) {
-  const opt = [...document.querySelectorAll<HTMLElement>('[role=option]')].find((o) => o.textContent === text)
+  const opt = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
+    (o) => o.querySelector('.select-label')?.textContent === text,
+  )
   fireEvent.click(opt as HTMLElement)
 }
 

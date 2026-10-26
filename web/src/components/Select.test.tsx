@@ -240,24 +240,32 @@ describe('Select disabled options', () => {
     expect(first.querySelector('.select-note')?.textContent).toBe('Pipeline already configured: p1')
   })
 
-  it('shows the whole label and note as a tooltip, since either can be cut short', () => {
+  it('shows the whole label and note on hover when either is cut short, with no title', () => {
     const { trigger } = setup({
       options: [{ value: 'a', label: 'Alpha', disabled: true, note: 'Pipeline already configured: p1' }],
       value: '',
     })
     open(trigger)
 
-    expect((document.querySelector('[role=option]') as HTMLElement).title).toBe(
+    const option = document.querySelector('[role=option]') as HTMLElement
+    expect(option).not.toHaveAttribute('title')
+    const label = option.querySelector('.select-label') as HTMLElement
+    Object.defineProperty(label, 'scrollWidth', { configurable: true, value: 300 })
+    Object.defineProperty(label, 'clientWidth', { configurable: true, value: 100 })
+    fireEvent.mouseEnter(option)
+    expect(document.body.querySelector('.tip-bubble')).toHaveTextContent(
       'Alpha: Pipeline already configured: p1',
     )
   })
 
-  it('uses a given tooltip over the generated one', () => {
+  it('shows what an option means as a second line', () => {
     const { trigger } = setup({
-      options: [{ value: 'a', label: 'Alpha', title: 'custom', note: 'n' }],
+      options: [{ value: 'FAILED', label: 'Failed', description: 'Failed; will be retried.' }],
       value: '',
     })
     open(trigger)
-    expect((document.querySelector('[role=option]') as HTMLElement).title).toBe('custom')
+    const option = screen.getByRole('option', { name: /Failed/ })
+    expect(option.querySelector('.select-desc')).toHaveTextContent('Failed; will be retried.')
+    expect(option).toHaveClass('described')
   })
 })

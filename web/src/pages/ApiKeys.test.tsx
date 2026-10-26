@@ -66,7 +66,8 @@ const newKey = async () => {
   await screen.findByRole('heading', { level: 1, name: /New API key/ })
 }
 
-const rowOf = async (name: string) => (await screen.findByText(name, { selector: 'td.grow' })).closest('tr')!
+const rowOf = async (name: string) =>
+  (await screen.findByText(name, { selector: 'td.grow button' })).closest('tr')!
 
 describe('API keys', () => {
   it('lists each key by name and prefix, never the key itself', async () => {
@@ -259,10 +260,10 @@ describe('API keys', () => {
     ])
     renderPage('/admin/api-keys?created_by=u2')
     await rowOf('theirs')
-    expect(screen.queryByText('mine', { selector: 'td.grow' })).toBeNull()
+    expect(screen.queryByText('mine', { selector: 'td.grow button' })).toBeNull()
     fireEvent.click(screen.getByLabelText('Filter by creator'))
     fireEvent.click(await screen.findByRole('option', { name: 'Anyone' }))
-    expect(await screen.findByText('mine', { selector: 'td.grow' })).toBeInTheDocument()
+    expect(await screen.findByText('mine', { selector: 'td.grow button' })).toBeInTheDocument()
   })
 
   it('says when the person named has no keys, and offers all of them', async () => {
@@ -345,8 +346,44 @@ describe('API keys and allowed addresses', () => {
     renderPage()
     expect(within(await rowOf('anywhere')).getByText('Any')).toBeInTheDocument()
     expect(within(await rowOf('office')).getByText('203.0.113.0/24')).toBeInTheDocument()
-    const ci = within(await rowOf('ci')).getByText('2 ranges')
-    expect(ci.closest('td')).toHaveAttribute('title', '203.0.113.0/24, 10.0.0.1')
+    expect(within(await rowOf('ci')).getByText('2 ranges')).toBeInTheDocument()
+
+    // The whole list is in the key's details, open to anyone who can see the key.
+    fireEvent.click(screen.getByRole('button', { name: 'ci' }))
+    const details = await screen.findByRole('dialog', { name: 'ci' })
+    expect(within(details).getByText('203.0.113.0/24')).toBeInTheDocument()
+    expect(within(details).getByText('10.0.0.1')).toBeInTheDocument()
+  })
+
+  it('shows a key s details, permissions in words, to someone who may only look', async () => {
+    signInAs(['api_keys:view'])
+    stub([key({ last_used_at: null })])
+    renderPage()
+    const row = await rowOf('ci-deploy')
+    expect(row.querySelectorAll('[title]')).toHaveLength(0)
+
+    fireEvent.click(within(row).getByRole('button', { name: 'ci-deploy' }))
+    const details = await screen.findByRole('dialog', { name: 'ci-deploy' })
+    expect(await within(details).findByText('Pipelines')).toBeInTheDocument()
+    expect(
+      within(details).getByText(
+        'See pipelines and their configuration, Run, pause, resume, disable and enable pipelines, and cancel runs',
+      ),
+    ).toBeInTheDocument()
+    expect(within(details).getByText('See run history')).toBeInTheDocument()
+    expect(within(details).getByText('drk_ab12cd34…')).toBeInTheDocument()
+    expect(within(details).getByText('Never')).toBeInTheDocument()
+    expect(within(details).getByText(/^admin@x\.dev, /)).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/pipelines:operate/)
+
+    // Read-only: one Close, no Cancel or confirm.
+    expect(
+      within(details)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Close'])
+    fireEvent.click(within(details).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('changes a key s addresses in a dialog, keeping what was typed when refused', async () => {

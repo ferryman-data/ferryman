@@ -45,6 +45,30 @@ describe('Audit log', () => {
     expect(within(row).getByText('Deleted pipeline')).toBeInTheDocument()
   })
 
+  it('opens a row to show the exact time, the full target id and the whole detail', async () => {
+    const id = '0b6f3c4e-9a1d-4e7b-8c2f-5d3a1b7e9f40'
+    const runId = '7d1e2f3a-4b5c-4d6e-8f9a-0b1c2d3e4f5a'
+    vi.spyOn(api, 'listAudit').mockResolvedValue({
+      items: [event({ target_name: null, target_id: id, detail: { run_id: runId } })],
+      total: 1,
+    })
+    renderPage()
+    const toggle = await screen.findByRole('button', { expanded: false })
+    const row = toggle.closest('tr')!
+    expect(row.querySelectorAll('[title]')).toHaveLength(0)
+    expect(row).not.toHaveTextContent(id)
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!
+    expect(panel).toHaveTextContent(id)
+    expect(panel).toHaveTextContent(runId)
+    expect(panel).toHaveTextContent(/2026/)
+
+    fireEvent.click(toggle)
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toBeNull()
+  })
+
   it('says when an API key, not a person, did it', async () => {
     vi.spyOn(api, 'listAudit').mockResolvedValue({
       items: [event({ actor_kind: 'api_key', actor_name: 'ci-deploy', action: 'run.trigger' })],

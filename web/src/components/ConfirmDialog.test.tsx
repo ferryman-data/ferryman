@@ -5,6 +5,15 @@ import ConfirmDialog from './ConfirmDialog'
 const noop = () => {}
 
 describe('ConfirmDialog', () => {
+  it('as info, shows one Close, and Escape closes it too', () => {
+    const onCancel = vi.fn()
+    render(<ConfirmDialog title="ci-deploy" info onCancel={onCancel} />)
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Close'])
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onCancel).toHaveBeenCalledTimes(2)
+  })
+
   it('confirms on click', () => {
     const onConfirm = vi.fn()
     render(<ConfirmDialog title="Delete thing" onConfirm={onConfirm} onCancel={noop} />)
