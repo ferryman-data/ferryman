@@ -404,7 +404,16 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 - With **Sign in with: Cloud credential**, the form hides the connector's `cloud_replaces` (Postgres's password; Azure SQL's user and password) and never sends them. With a password, those that aren't secrets are marked required, though the schema doesn't list them.
 - What each cloud needs is the connector's `cloud_needs` from the catalog, shown once a credential is picked; the per-cloud text that was in the SPA, which only fitted Postgres, is gone.
 
-## Toasts above dialogs (2026-10-26)
+## Toasts above dialogs, and e2e locators without CSS (2026-10-26)
 
 - Toasts were at `z-index: 100`, the same as the dialog backdrop, which is portaled after them, so a toast raised while a dialog was open showed under the backdrop, dimmed and unclickable. Deleting a cloud credential a connection uses does that: the dialog stays open and the 409 is a toast. The e2e spec found `elementFromPoint` at the toast's centre outside it before the change. Toasts are now at 300, above the backdrop (100) and the `Select` list and tooltips (200).
 - Found, not changed: dialogs report a refused action two ways. Pipeline delete, restart, run cancel, roles, alerts and the API key limits show it in the dialog's own `error`; connection delete and cloud credential delete raise a toast and leave the dialog open, and the users, alerts and API key list actions raise a toast too (whether each leaves its dialog open wasn't checked). Both are visible now; one way would be better.
+- The e2e specs found elements by CSS class or id in eight places, against the locator rule:
+  - the secret field (`#cc-secret`) is now found by its exact label (a password field has no `textbox` role);
+  - the sidebar by its `complementary` landmark;
+  - the table rows and scroll frame by the `table` role and its parent;
+  - the focus start by the status text;
+  - the disabled Run button is hovered itself, with `force` (it fails Playwright's hover checks, but the real pointer lands on it and its tooltip shows), not its wrapper (`locator('..')`).
+- The tooltip bubble is `aria-hidden` on purpose: its text is already the trigger's description, from a hidden copy, so a screen reader hearing both would hear it twice. With no role to find it by, it has `data-testid="tooltip"`, as the dialog backdrop has `modal-backdrop`.
+- Left as they are: attribute locators that aren't classes, `[data-label=…]` (the card label is what the phone spec tests) and `input[value=…]` (asserting a key is nowhere on the page).
+

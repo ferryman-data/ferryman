@@ -113,7 +113,9 @@ function useBubble(anchor: RefObject<HTMLElement | null>, text: string, side: 'a
   const node =
     open &&
     createPortal(
-      <span ref={bubble} className="tip-bubble" aria-hidden="true">
+      // aria-hidden: its text is the trigger's description already. With no role to find it by, a
+      // test finds it by its test id, as the dialog backdrop is.
+      <span ref={bubble} className="tip-bubble" aria-hidden="true" data-testid="tooltip">
         {text}
       </span>,
       document.body,

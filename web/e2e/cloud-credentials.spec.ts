@@ -12,7 +12,7 @@ test('an admin adds a cloud credential for admins only, renames it and deletes i
   await page
     .getByRole('textbox', { name: 'Application (client) ID' })
     .fill('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')
-  await page.locator('#cc-secret').fill('not-a-real-secret')
+  await page.getByLabel('Client secret', { exact: true }).fill('not-a-real-secret')
   await expect(page.getByRole('radio', { name: /Admins and the roles ticked/ })).toBeChecked()
   await page.getByRole('button', { name: 'Add credential' }).click()
 
@@ -22,7 +22,10 @@ test('an admin adds a cloud credential for admins only, renames it and deletes i
   await expect(page.locator('body')).not.toContainText('not-a-real-secret')
 
   await row.getByRole('link', { name }).click()
-  await expect(page.locator('#cc-secret')).toHaveAttribute('placeholder', '•••••••• unchanged')
+  await expect(page.getByLabel('Client secret', { exact: true })).toHaveAttribute(
+    'placeholder',
+    '•••••••• unchanged',
+  )
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill(`${name}-2`)
   await page.getByRole('button', { name: 'Save changes' }).click()
 
