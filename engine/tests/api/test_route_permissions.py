@@ -14,6 +14,7 @@ EXPECTED = {
     ("POST", "/connections"): {"connections:create"},
     ("GET", "/connections"): {"connections:view"},
     ("GET", "/connections/access-roles"): {"connections:view"},
+    ("GET", "/connections/cloud-credentials"): {"connections:view"},
     ("GET", "/connections/{conn_id}"): {"connections:view"},
     ("PATCH", "/connections/{conn_id}"): {"connections:update"},
     ("DELETE", "/connections/{conn_id}"): {"connections:delete"},

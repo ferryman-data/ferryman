@@ -1125,6 +1125,64 @@ def test_executor_refuses_another_tenants_secret(session, tenant):
     fake_src.connect.assert_not_called()
 
 
+def _with_cloud_credential(session, tenant, sc, fernet):
+    from dataroute.db.models.cloud_credential import CloudCredential
+    from dataroute.db.models.secret import Secret
+
+    secret = Secret(tenant_id=tenant.id, name="cloud:prod", ciphertext=fernet.encrypt(b"cloud-secret"))
+    session.add(secret)
+    session.flush()
+    credential = CloudCredential(
+        tenant_id=tenant.id, name="prod", provider="azure", secret_id=secret.id, access_roles=[],
+        settings={"directory_id": "contoso.onmicrosoft.com", "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"},
+    )
+    session.add(credential)
+    session.flush()
+    sc.config = {"host": "prod.postgres.database.azure.com", "user": "app", "sslmode": "require"}
+    sc.cloud_credential_id = credential.id
+    session.commit()
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_a_run_signs_in_with_a_token_from_the_connection_s_cloud_credential(session, tenant, monkeypatch, refused):
+    from cryptography.fernet import Fernet
+
+    from dataroute import cloud
+    from dataroute.secrets import DbSecretResolver
+
+    fernet = Fernet(Fernet.generate_key())
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    _with_cloud_credential(session, tenant, sc, fernet)
+
+    def token(settings, secret, scope):
+        assert (secret, scope) == ("cloud-secret", cloud.AZURE_POSTGRES_SCOPE)
+        if refused:
+            raise cloud.CloudError("Microsoft Entra refused the sign-in: AADSTS7000215: Invalid client secret provided.")
+        return "fresh-token"
+
+    monkeypatch.setattr(cloud, "azure_token", token)
+    fake_src = _make_fake_source()
+    fake_src.config_schema = _SECRET_SCHEMA
+    fake_src.cloud_database = cloud.POSTGRES
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = _make_fake_dst(WriteResult(1, 0, 100))
+    RunExecutor(
+        session=session, registry=registry, worker_id="batch-worker-0", batch_size=100,
+        secret_resolver=DbSecretResolver(session, fernet),
+    ).execute(run.id)
+
+    session.refresh(run)
+    if refused:
+        # Not a config error: a secret renewed in Azure, or Entra answering again, fixes it.
+        assert run.status == RunStatus.FAILED
+        assert "AADSTS7000215" in run.error_message
+        fake_src.connect.assert_not_called()
+    else:
+        assert run.status == RunStatus.SUCCEEDED
+        assert fake_src.connect.call_args.args[0]["password"] == "fresh-token"
+
+
 def test_executor_fails_on_unknown_connector(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
 

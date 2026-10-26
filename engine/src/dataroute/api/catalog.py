@@ -1,3 +1,4 @@
+from dataroute import cloud
 from dataroute.config import Settings
 from dataroute.enums import DeleteStrategy, ReadStrategy, RunStatus, ScheduleType, WriteMode
 
@@ -68,6 +69,10 @@ def build_options() -> dict:
     }
 
 
+def _cloud_sign_in(connector) -> list[str] | None:
+    return list(cloud.DATABASES[connector.cloud_database]) if connector.cloud_database else None
+
+
 def build_connectors(registry) -> list[dict]:
     out = []
     for name in registry.list_sources():
@@ -85,6 +90,7 @@ def build_connectors(registry) -> list[dict]:
                 else None
             ),
             "cdc_prerequisites": list(src.cdc_prerequisites) if offers_cdc and src.cdc_prerequisites else None,
+            "cloud_sign_in": _cloud_sign_in(src),
         })
     for name in registry.list_destinations():
         dst = registry.get_destination(name)
@@ -107,5 +113,6 @@ def build_connectors(registry) -> list[dict]:
             ),
             "target_schema": dst.target_schema or None,
             "max_name_bytes": dst.max_name_bytes,
+            "cloud_sign_in": _cloud_sign_in(dst),
         })
     return out

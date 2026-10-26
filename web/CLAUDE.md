@@ -88,6 +88,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - A dialog that takes input keeps it, with the server's reason in `error`, when the request fails.
   - A permission you don't hold is a disabled box, explained once in visible text above the grid (`CANT_GRANT_NOTE`, linked by `aria-describedby`), never in a tip per box.
   - The connection form is rendered from the connector's `config_schema` (`title`, `examples`, `x-secret`, `x-group`, `x-pair`, `display_name`). Its presentation lives in the schema, not in the SPA.
+  - A connector with `cloud_sign_in` offers **Sign in with**: a password, or a credential from `/connections/cloud-credentials`. With a credential the `x-secret` fields are hidden and never sent.
 - **No `title` attributes.** A button's short label is a `Tooltip`, a cut value `FullText`; anything a row has no room for (exact times, full ids, lists) goes in a details dialog or an expanded row, and a meaning in visible text.
 - **Tooltips:** a field's help is an ⓘ tip, `components/FieldTip` beside the `<label>`, a `button.tip` with a `role="tooltip"` `.tip-text` the field references by `aria-describedby`. Never put it, or any hint, inside the label: its text becomes part of the field's name.
 - **Enums in words:**
@@ -114,6 +115,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - A dialog that shows a secret once is `dismissible={false}` (`components/NewKeyDialog`).
   - An outcome inside an open dialog (a key copied) is said in the dialog, as a `role="status"` line, never a toast: toasts render under the backdrop.
   - Escape on an open `Select` closes only its list; it never reaches the dialog behind it.
+  - An open `Select` closes on a page scroll only when its trigger moved: a click that scrolls the trigger into view fires its scroll event after the list opens.
   - `ConfirmDialog` renders itself at `document.body`, so it inherits nothing from where it is opened. Never add a second portal around one, and never style a dialog through an ancestor selector.
 - **Tables (`table.grid`):**
   - Every one sits in a `div.table-scroll` and has one `.grow` column. Never make the table `overflow: hidden`.

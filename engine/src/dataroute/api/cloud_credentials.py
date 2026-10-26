@@ -7,8 +7,12 @@ from sqlalchemy.exc import IntegrityError
 
 from dataroute import cloud
 from dataroute.api.connection_access import check_access_roles, role_options
+from dataroute.api.principal import API_KEY, Principal
 from dataroute.db.models.cloud_credential import CloudCredential
+from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.secret import Secret
+from dataroute.db.models.source_config import SourceConfig
+from dataroute.enums import UserRole
 
 
 def _credential(db, tenant_id, credential_id) -> CloudCredential:
@@ -42,6 +46,29 @@ def _commit_unique(db) -> None:
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=409, detail="A cloud credential with that name already exists")
+
+
+def can_attach(actor: Principal, access_roles: list | None) -> bool:
+    # Whether the actor may give a connection this credential, or repoint one that has it. As a
+    # connection's access_roles, except that a key may only use one open to every role: cloud
+    # credentials are never a key's to manage.
+    if access_roles is None:
+        return True
+    if actor.kind == API_KEY:
+        return False
+    role = actor.user.role
+    return role == UserRole.ADMIN.value or role in access_roles
+
+
+def usable_credentials(db, actor: Principal) -> list[CloudCredential]:
+    return [c for c in list_credentials(db, actor.tenant_id) if can_attach(actor, c.access_roles)]
+
+
+def _connections_using(db, credential_id) -> list[str]:
+    names = []
+    for model in (SourceConfig, DestinationConfig):
+        names += db.scalars(select(model.name).where(model.cloud_credential_id == credential_id))
+    return sorted(names)
 
 
 def list_credentials(db, tenant_id) -> list[CloudCredential]:
@@ -100,11 +127,21 @@ def update_credential(db, fernet, tenant_id, credential_id, body) -> CloudCreden
 
 def delete_credential(db, tenant_id, credential_id) -> str:
     row = _credential(db, tenant_id, credential_id)
+    in_use = _connections_using(db, row.id)
+    if in_use:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Used by connections: {', '.join(in_use)}. Give them another sign-in first.",
+        )
     name, secret_id = row.name, row.secret_id
-    db.delete(row)
-    db.flush()
-    db.delete(db.get(Secret, secret_id))
-    db.commit()
+    try:
+        db.delete(row)
+        db.flush()
+        db.delete(db.get(Secret, secret_id))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A connection now uses this credential; it was not deleted.")
     return name
 
 

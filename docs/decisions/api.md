@@ -171,3 +171,24 @@ Notes:
 - The Azure test asks for an Azure Resource Manager token, which any service principal can get, so it proves the secret without a database or a role assignment. Entra's error descriptions carry trace and correlation ids, on new lines or, as a real answer showed, on the same one; only the reason is kept.
 - Checked against the real services with made-up secrets: Entra answered `AADSTS700026` and STS "The security token included in the request is invalid", for a key and for a role assumption, each shown as one readable line.
 - Public clouds only: the sovereign clouds have their own sign-in hosts.
+
+## Postgres connections sign in with a cloud credential (2026-10-26)
+
+The second part: a Postgres source or destination signs in with one of the organisation's cloud credentials in place of a password. Azure SQL is the third.
+
+Decided with the user:
+
+- **An Azure token goes only to Azure's Postgres hosts.** A token for `https://ossrdbms-aad.database.windows.net` signs in to any Azure Database for PostgreSQL server the app has a role on, so a connection pointed at someone else's host would hand them a reusable token. The host must end in `.postgres.database.azure.com`; a custom DNS alias for the server is refused. An RDS token needs no such rule: it is a request signed for one host, port and user.
+- **SSL mode `require` or stricter**, as the token is the password. Certificate checking (`verify-full`) would need the clouds' CA bundles in the images and a setting for the file; left for later.
+
+Notes:
+
+- **Where the reference lives:** a `cloud_credential_id` column on `source_configs` and `destination_configs` with a foreign key (migration 0025), not a field in the connector's config. The database then refuses deleting a credential in use, as it refuses deleting a connection a pipeline uses; the API's 409 names the connections first.
+- **When the token is made:** in `secrets.resolve_connection`, the one step every connect goes through (runs, test, tables, schema, namespaces, pipeline validate and delete), just before connecting, because tokens expire (Entra's within the hour, RDS's in 15 minutes). A session already open stays open after its token expires; the CDC replication connection is opened from the same config moments later, at the start of the extract, well inside a token's life. Nothing is cached.
+- **Which connectors:** a connector declares `cloud_database` (`cloud.DATABASES` names the clouds for each); the catalog sends the clouds as `cloud_sign_in`, which the form reads.
+- **Who may attach one:** giving a connection a credential, or changing any setting of a connection that has one, is refused (403) unless the actor may use the credential (`cloud_credentials.can_attach`): repointing the host sends the token elsewhere, as repointing sends a stored password, which is why a password must be re-entered then. A rename, or a change of the connection's own access roles, sends nothing anywhere new. An API key may use only a credential open to every role.
+- **Password or credential, not both.** With a credential, a stored password the SPA sends back unchanged is dropped and its secret deleted; a typed one is refused.
+- **Failures:** a cloud that refuses the sign-in, or can't be reached, is a FAILED run, retried, not `CONFIG_ERROR`: renewing the secret in the cloud, or the cloud answering again, fixes it without touching the pipeline. A config the credential may not sign in to (weak SSL, a non-Azure host) is `CONFIG_ERROR`, as are a deleted credential and another tenant's.
+- **AWS region:** an RDS token is signed for the database's region, which an RDS endpoint names (`….us-east-2.rds.amazonaws.com`); any other host is taken to be in the credential's region. With a role set, the role is assumed first and the token signed with its session.
+- **Images:** the worker image now has the `aws` extra (botocore), like the API image.
+- **Proof:** tests replace Entra and STS, and check the RDS token's host, port, user, region and session token as botocore signs it. No real database sign-in was possible here; `docs/cloud-sign-in.md` is the user's end-to-end check.

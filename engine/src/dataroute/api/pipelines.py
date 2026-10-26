@@ -35,7 +35,7 @@ from dataroute.enums import (
 )
 from dataroute.errors import PipelineConfigError
 from dataroute.scheduler.evaluator import upcoming_run
-from dataroute.secrets import db_then_env_resolver, resolve_config
+from dataroute.secrets import db_then_env_resolver, resolve_connection
 from dataroute.worker.executor import staging_table_name
 
 
@@ -622,9 +622,9 @@ def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
 
 def _connected_destination(session, fernet, dest_row, namespace=None):
     dest = get_registry().get_destination(dest_row.connector)
-    resolved = resolve_config(
-        dest_row.config, db_then_env_resolver(session, fernet),
-        config_schema=dest.config_schema, tenant_id=dest_row.tenant_id,
+    resolved = resolve_connection(
+        dest_row.config, dest_row.cloud_credential_id, db_then_env_resolver(session, fernet), session,
+        connector=dest, tenant_id=dest_row.tenant_id,
     )
     dest.connect(apply_namespace(dest, resolved, namespace))
     return dest
@@ -632,9 +632,9 @@ def _connected_destination(session, fernet, dest_row, namespace=None):
 
 def _connected_source(session, fernet, src_row, namespace=None):
     src = get_registry().get_source(src_row.connector)
-    resolved = resolve_config(
-        src_row.config, db_then_env_resolver(session, fernet),
-        config_schema=src.config_schema, tenant_id=src_row.tenant_id,
+    resolved = resolve_connection(
+        src_row.config, src_row.cloud_credential_id, db_then_env_resolver(session, fernet), session,
+        connector=src, tenant_id=src_row.tenant_id,
     )
     src.connect(apply_namespace(src, resolved, namespace))
     return src

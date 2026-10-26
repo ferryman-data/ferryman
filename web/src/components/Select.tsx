@@ -50,6 +50,8 @@ export default function Select({
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
   const [rect, setRect] = useState<Rect | null>(null)
+  // Where the trigger was when the list opened, to tell a scroll that moved it from a late one.
+  const openedAt = useRef<{ top: number; left: number } | null>(null)
 
   const selectedIndex = options.findIndex((o) => o.value === value)
   const selected = selectedIndex >= 0 ? options[selectedIndex] : undefined
@@ -90,6 +92,7 @@ export default function Select({
     const el = triggerRef.current
     if (!el) return
     const r = el.getBoundingClientRect()
+    openedAt.current = { top: r.top, left: r.left }
     const below = window.innerHeight - r.bottom
     const flipped = below < Math.min(MAX_LIST_HEIGHT, options.length * 34 + 8) && r.top > below
     // The list is at least as wide as the trigger but grows to fit its content (a
@@ -118,8 +121,14 @@ export default function Select({
     // Capture phase sees scrolls from every element, including the list's own
     // overflow — so ignore those, or scrolling the options (or arrowing past the
     // visible ones, which calls scrollIntoView) would dismiss the list.
+    // A scroll that left the trigger where it was is not one to close for: the scroll event
+    // comes a frame late, so a click that first scrolled the trigger into view (a scroll still
+    // settling, or a test's click) closed the list it had just opened.
     const onScroll = (e: Event) => {
       if (listRef.current?.contains(e.target as Node)) return
+      const r = triggerRef.current?.getBoundingClientRect()
+      const at = openedAt.current
+      if (r && at && Math.abs(r.top - at.top) < 1 && Math.abs(r.left - at.left) < 1) return
       setOpen(false)
     }
     const onResize = () => setOpen(false)

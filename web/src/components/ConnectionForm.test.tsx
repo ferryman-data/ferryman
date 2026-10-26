@@ -353,6 +353,7 @@ describe('ConnectionForm single page', () => {
       role: 'source',
       connector: 'postgres',
       access_roles: null,
+      cloud_credential: null,
       usable: true,
       config: { host: 'h', dbname: 'd', user: 'u', password: 'kv:abc123' },
     }
@@ -377,6 +378,7 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     role: 'source',
     connector: 'postgres',
     access_roles: null,
+    cloud_credential: null,
     usable: true,
     config: { host: 'h', port: 5432, dbname: 'd', user: 'u', password: 'kv:abc123' },
   }
@@ -476,6 +478,7 @@ describe('ConnectionForm access', () => {
       role: 'source',
       connector: 'postgres',
       access_roles: ['MEMBER'],
+      cloud_credential: null,
       usable: true,
       config: { host: 'h', dbname: 'd', user: 'u', password: 'kv:abc123' },
     }
@@ -486,5 +489,106 @@ describe('ConnectionForm access', () => {
     fireEvent.click(screen.getByText('Save changes'))
     await waitFor(() => expect(update).toHaveBeenCalled())
     expect(update.mock.calls[0][1].access_roles).toEqual(['MEMBER'])
+  })
+})
+
+describe('ConnectionForm sign-in', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const cloudCatalog: ConnectorCatalogEntry[] = [{ ...catalog[0], cloud_sign_in: ['azure', 'aws'] }]
+  const usable = [
+    { id: 'c1', name: 'prod-azure', provider: 'azure' as const },
+    { id: 'c2', name: 'prod-aws', provider: 'aws' as const },
+  ]
+  const fillAzure = () => {
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'orders' } })
+    fireEvent.change(screen.getByLabelText(/^Host/), {
+      target: { value: 'prod.postgres.database.azure.com' },
+    })
+    fireEvent.change(screen.getByLabelText(/^Database/), { target: { value: 'app' } })
+    fireEvent.change(screen.getByLabelText(/^User/), { target: { value: 'dataroute-app' } })
+  }
+  const chooseCredential = async (name: string) => {
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Cloud credential' }))
+    fireEvent.click(screen.getByRole('option', { name: new RegExp(name) }))
+  }
+
+  it('signs in with a cloud credential in place of the password', async () => {
+    vi.spyOn(api, 'connectionCloudCredentials').mockResolvedValue(usable)
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    pick(cloudCatalog, 'postgres')
+    fillAzure()
+    expect(screen.getByRole('radio', { name: /^Password/ })).toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: /^Cloud credential/ }))
+    expect(screen.queryByLabelText('Password')).toBeNull()
+    const save = screen.getByRole('button', { name: 'Create connection' })
+    expect(save).toBeDisabled()
+    await chooseCredential('prod-azure')
+    expect(screen.getByText(/host must end in \.postgres\.database\.azure\.com/)).toBeInTheDocument()
+    fireEvent.submit(save.closest('form')!)
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create.mock.calls[0][0].cloud_credential_id).toBe('c1')
+    expect(create.mock.calls[0][0].config).not.toHaveProperty('password')
+  })
+
+  it('keeps a connection s credential, even one the user may not give, and can go back to a password', async () => {
+    vi.spyOn(api, 'connectionCloudCredentials').mockResolvedValue([])
+    const existing: Connection = {
+      id: 'x',
+      name: 'orders',
+      role: 'source',
+      connector: 'postgres',
+      access_roles: null,
+      cloud_credential: { id: 'c9', name: 'finance-azure', provider: 'azure' },
+      usable: true,
+      config: {
+        host: 'prod.postgres.database.azure.com',
+        dbname: 'app',
+        user: 'dataroute-app',
+        sslmode: 'require',
+      },
+    }
+    const update = vi.spyOn(api, 'updateConnection').mockResolvedValue(existing)
+    render(
+      <ConnectionForm catalog={cloudCatalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />,
+    )
+    expect(await screen.findByRole('combobox', { name: 'Cloud credential' })).toHaveTextContent(
+      'finance-azure',
+    )
+    expect(screen.getByRole('radio', { name: /^Cloud credential/ })).toBeChecked()
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+    expect(update.mock.calls[0][1].cloud_credential_id).toBe('c9')
+
+    fireEvent.click(screen.getByRole('radio', { name: /^Password/ }))
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw' } })
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
+    expect(update.mock.calls[1][1].cloud_credential_id).toBeNull()
+    expect(update.mock.calls[1][1].config.password).toBe('pw')
+  })
+
+  it('says so when there is no credential to use', async () => {
+    vi.spyOn(api, 'connectionCloudCredentials').mockResolvedValue([])
+    pick(cloudCatalog, 'postgres')
+    expect(
+      await screen.findByText(
+        'There is no cloud credential you can use. An admin adds them under Organisation.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^Cloud credential/ })).toBeDisabled()
+  })
+
+  it('offers no choice for a connector that signs in only with a password', async () => {
+    const credentials = vi.spyOn(api, 'connectionCloudCredentials')
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    pick(catalog, 'postgres')
+    fillAzure()
+    expect(screen.queryByRole('group', { name: 'Sign in with' })).toBeNull()
+    expect(screen.queryByRole('radio', { name: /^Cloud credential/ })).toBeNull()
+    fireEvent.submit(screen.getByRole('button', { name: 'Create connection' }).closest('form')!)
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create.mock.calls[0][0]).not.toHaveProperty('cloud_credential_id')
+    expect(credentials).not.toHaveBeenCalled()
   })
 })

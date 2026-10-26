@@ -40,14 +40,14 @@ Schedules are `FIXED_INTERVAL` (every N), `SLA_DRIVEN` (keep the data no staler 
 
 | Connector | Read strategies | Notes |
 |---|---|---|
-| PostgreSQL | `FULL_LOAD`, `INCREMENTAL`, `CDC` | CDC uses logical replication through the `wal2json` plugin, with one replication slot per pipeline. See [CDC prerequisites](#postgres-cdc-prerequisites). |
+| PostgreSQL | `FULL_LOAD`, `INCREMENTAL`, `CDC` | CDC uses logical replication through the `wal2json` plugin, with one replication slot per pipeline. See [CDC prerequisites](#postgres-cdc-prerequisites). Signs in with a password or an Azure or AWS [cloud credential](docs/cloud-sign-in.md). |
 | SQL Server / Azure SQL | `FULL_LOAD`, `INCREMENTAL` | Source only; no CDC. SQL authentication over TLS. Needs the Microsoft ODBC Driver 17 or 18 for SQL Server (the API and worker images include 18). A table with a primary key is read in pages (the connection's "Rows per query", 10,000 by default), so a long read holds no locks while rows are written. An `INCREMENTAL` run past its watermark is paged only when an index orders the table by the cursor then the primary key (an index on the cursor alone does, on a table clustered on its primary key); otherwise it is read in one query. |
 
 ### Destinations
 
 | Connector | Write modes | Delete handling | Notes |
 |---|---|---|---|
-| PostgreSQL | `APPEND`, `MERGE`, `REPLACE` | `IGNORE`, `HARD_DELETE`, `SOFT_DELETE` | Creates the table if it is missing, adds columns the source gains and widens compatible column types; never drops columns. Can write into a table that already exists. Names are limited to Postgres's 63 bytes, so a longer source table name needs a destination table name of its own. |
+| PostgreSQL | `APPEND`, `MERGE`, `REPLACE` | `IGNORE`, `HARD_DELETE`, `SOFT_DELETE` | Creates the table if it is missing, adds columns the source gains and widens compatible column types; never drops columns. Can write into a table that already exists. Names are limited to Postgres's 63 bytes, so a longer source table name needs a destination table name of its own. Signs in with a password or an Azure or AWS [cloud credential](docs/cloud-sign-in.md). |
 
 PostgreSQL is the only destination for now.
 
@@ -134,7 +134,7 @@ The scheduler sends alerts in order for each pipeline (a recovery waits behind i
 
 A deployment is one organisation: everyone who signs in works in it, and every connection, pipeline, role, alert channel and API key belongs to it. Its name shows in the sidebar; an admin renames it under **Organisation**. There is nothing to create or switch between: separate companies or teams that must not see each other's work run separate deployments.
 
-**Cloud credentials** are the organisation's sign-ins to Azure and AWS, set up once under **Organisation** for connections to sign in with instead of a database password. Connections can't use them yet: Postgres and Azure SQL sign-in through them comes next.
+**Cloud credentials** are the organisation's sign-ins to Azure and AWS, set up once under **Organisation** for connections to sign in with instead of a database password. A Postgres connection can sign in with one (**Sign in with: Cloud credential**): Azure Database for PostgreSQL through Microsoft Entra, and RDS or Aurora PostgreSQL through IAM database authentication. Azure SQL sign-in comes next. Setting up each cloud, and checking it end to end, is in [docs/cloud-sign-in.md](docs/cloud-sign-in.md).
 
 - **Azure:** a Microsoft Entra service principal, as its directory (tenant) ID or domain, the app registration's client ID, and a client secret.
 - **AWS:** an IAM access key ID and secret access key, a region, and optionally a role to assume.
@@ -142,6 +142,9 @@ A deployment is one organisation: everyone who signs in works in it, and every c
 - **Test sign-in** signs in now and says as whom: the app and directory (from a token for Azure Resource Manager, which any service principal can get), or the AWS ARN (from STS `GetCallerIdentity`, after assuming the role when one is set).
 - A new credential is for admins only. An admin can let other roles give connections the credential, or every role that can create connections. Managing credentials needs the `cloud_credentials` permissions (Admin only by default), which an API key can never hold.
 - Only the public clouds: Azure Government, Azure China and AWS GovCloud sign-in hosts aren't supported.
+- **On a connection:** DataRoute asks the cloud for a token for each connection it opens (a run, a test, a table list) and sends it as the password, so nothing on the connection expires. The connection's SSL mode must be `require` or stricter, and an Azure token goes only to a host ending in `.postgres.database.azure.com`. A connection signs in with a password or a credential, never both; switching to a credential deletes its stored password.
+- Giving a connection a credential, or changing the host, port, user or any other setting of a connection that has one, needs the right to use that credential. Renaming the connection doesn't. A credential a connection uses can't be deleted.
+- A cloud refusing the sign-in fails the run (Failed, retried), as an unreachable database does, rather than a configuration error: a secret renewed in the cloud fixes it.
 
 ### Users, roles and the audit log
 
@@ -255,7 +258,7 @@ The dev server proxies `/api` to `http://localhost:8000` and strips the prefix, 
 
 To build a pipeline you also need databases to read from and write to. `demo-db` is not published to your machine, so point connections at your own Postgres instances, or use the full Docker stack above.
 
-The SQL Server connector needs `pyodbc` and a system ODBC driver, which a plain `uv sync` does not install. Add `--extra azuresql` and the Microsoft driver to use it locally; the Docker images have both. AWS cloud credentials need botocore: add `--extra aws` (the API image has it).
+The SQL Server connector needs `pyodbc` and a system ODBC driver, which a plain `uv sync` does not install. Add `--extra azuresql` and the Microsoft driver to use it locally; the Docker images have both. AWS cloud credentials need botocore: add `--extra aws` (the API and worker images have it).
 
 ### Tests
 
