@@ -90,3 +90,39 @@ test('icon button tooltips show on keyboard focus and explain a disabled button'
   await run.locator('..').hover()
   await expect(tip).toHaveText('Pipeline is disabled')
 })
+
+// A tooltip sits 6px above its button, over about 20px of the button in the row above, and it
+// took that button's clicks. It lets them through, and still stays open with the pointer on it.
+test('a tooltip never takes a click meant for the button under it', async ({ page, baseURL }) => {
+  const api = await apiAs(baseURL!)
+  await createPipeline(api)
+  await createPipeline(api)
+  await signIn(page)
+  await page.goto('/pipelines')
+
+  const runs = page.getByRole('button', { name: /^Run .+ now$/ })
+  await runs.nth(1).hover()
+  const tip = page.locator('.tip-bubble')
+  await expect(tip).toBeVisible()
+  const b = (await tip.boundingBox())!
+  const above = (await runs.nth(0).boundingBox())!
+  // The middle of where the bubble covers the button above.
+  const x = (Math.max(b.x, above.x) + Math.min(b.x + b.width, above.x + above.width)) / 2
+  const y = (Math.max(b.y, above.y) + Math.min(b.y + b.height, above.y + above.height)) / 2
+  expect(y).toBeGreaterThan(above.y)
+  const hit = await page.evaluate(
+    ([px, py]) => document.elementFromPoint(px, py)?.closest('button')?.getAttribute('aria-label') ?? null,
+    [x, y],
+  )
+  expect(hit).toBe(await runs.nth(0).getAttribute('aria-label'))
+
+  // Still hoverable (WCAG 1.4.13): on the bubble's strip between the rows, over no button, it stays.
+  const gapY = b.y + b.height - 2
+  expect(gapY).toBeGreaterThan(above.y + above.height)
+  await page.mouse.move(b.x + b.width / 2, gapY, { steps: 5 })
+  // Past the 100ms grace that would have closed it.
+  await page.waitForTimeout(300)
+  await expect(tip).toBeVisible()
+  await page.mouse.move(0, 0)
+  await expect(tip).toHaveCount(0)
+})

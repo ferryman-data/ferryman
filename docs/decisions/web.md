@@ -375,4 +375,11 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 - A credential is created and edited on its own page under Organisation: its access roles make the form too large for a dialog.
 - The form first put each field's hint inside its `<label>`, which made the hint part of the field's name ("Directory (tenant) ID The Microsoft Entra directory…"). Hints are ⓘ tips, as on the connection form; the tip's markup moved from `ConnectionForm` into `components/FieldTip`, used by both.
 - The test and spinner icons moved from the Connections page into `components/TestIcons`, which both lists use.
-- Found while testing, not fixed here: in a column of row actions, a tooltip opens over the button in the row above (rows are 40px apart; the bubble sits 6px above its 28px button and covers about 20px of the one above), and since the bubble stays open under the pointer (WCAG 1.4.13), a click meant for that button lands on the bubble. It affects every list with row actions.
+- Found while testing, not fixed here: in a column of row actions, a tooltip opens over the button in the row above (rows are 40px apart; the bubble sits 6px above its 28px button and covers about 20px of the one above), and since the bubble stays open under the pointer (WCAG 1.4.13), a click meant for that button lands on the bubble. It affects every list with row actions. Fixed in the next section.
+
+## Tooltips let clicks through (2026-10-26)
+
+- The bubble is `pointer-events: none`, so a click on the part of a button it covers reaches that button. The e2e spec `a tooltip never takes a click meant for the button under it` failed before the change: `elementFromPoint` at the overlap returned the bubble, not the Run button above.
+- It stays hoverable (WCAG 1.4.13) by position instead of by its own mouse events: while a bubble opened by the pointer is open, a document `mousemove` cancels the 100ms close while the pointer is inside the bubble's box, and starts it once the pointer is over neither the bubble nor its anchor. A close already pending is not restarted, so moving on doesn't postpone it.
+- A bubble opened by keyboard focus ignores the pointer; before, any mouse movement off it would have started its close.
+- With the pointer on the bubble over another tip's button, that button's tip opens and this one closes, since one is open at a time. That is the button the pointer is on and the one a click reaches.
