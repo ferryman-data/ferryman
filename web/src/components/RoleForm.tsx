@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { api, type PermissionInfo, type Role } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { useCan } from '../auth/permissions'
 import { useToast } from '../toast/ToastContext'
 import ConfirmDialog from './ConfirmDialog'
 import DeleteButton from './DeleteButton'
-import { canGrant, groupPermissions, withImplied, withoutDependents } from '../lib/roles'
+import { CANT_GRANT_NOTE, canGrant, groupPermissions, withImplied, withoutDependents } from '../lib/roles'
 
 interface Props {
   catalog: PermissionInfo[]
@@ -32,6 +32,8 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
   else if (existing && !canGrant(existing, mine))
     lockedReason = 'This role allows more than yours, so you can only read it.'
   const editable = !existing || (lockedReason === null && can('roles:update'))
+  const noteId = useId()
+  const someUngrantable = editable && catalog.some((c) => !mine.includes(c.permission))
 
   const toggle = (permission: string) =>
     setPerms((p) =>
@@ -113,6 +115,11 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
             />
           </label>
         </div>
+        {someUngrantable && (
+          <span id={noteId} className="muted small">
+            {CANT_GRANT_NOTE}
+          </span>
+        )}
         <div className="perm-groups">
           {groupPermissions(catalog).map((group) => (
             <fieldset key={group.label} className="perm-group">
@@ -124,11 +131,7 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
                     aria-label={item.description}
                     checked={perms.has(item.permission)}
                     disabled={!editable || !mine.includes(item.permission)}
-                    title={
-                      editable && !mine.includes(item.permission)
-                        ? "You don't hold this permission, so you can't grant it"
-                        : undefined
-                    }
+                    aria-describedby={editable && !mine.includes(item.permission) ? noteId : undefined}
                     onChange={() => toggle(item.permission)}
                   />
                   <span>{item.description}</span>

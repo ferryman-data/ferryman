@@ -5,6 +5,7 @@ import { useCan } from '../auth/permissions'
 import ConfirmDialog from '../components/ConfirmDialog'
 import DeleteButton from '../components/DeleteButton'
 import Pagination from '../components/Pagination'
+import { FullText } from '../components/Tooltip'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
@@ -178,14 +179,16 @@ export default function Alerts() {
           <tbody>
             {(channels ?? []).map((c) => (
               <tr key={c.id}>
-                <td className="grow" title={c.name}>
-                  {c.name}
-                  {!c.enabled && <span className="muted small"> · off</span>}
-                </td>
+                <FullText text={c.name}>
+                  <td className="grow">
+                    {c.name}
+                    {!c.enabled && <span className="muted small"> · off</span>}
+                  </td>
+                </FullText>
                 <td className="mono" data-label="Posts to">
-                  <span className="cap" title={c.url_host}>
-                    {c.url_host}
-                  </span>
+                  <FullText text={c.url_host}>
+                    <span className="cap">{c.url_host}</span>
+                  </FullText>
                 </td>
                 <td data-label="Format">{FORMATS.find((f) => f.value === c.format)?.label ?? c.format}</td>
                 <td className="actions-cell">
@@ -301,9 +304,9 @@ export default function Alerts() {
                     )}
                   </td>
                   <td className="grow card-full" data-label="Message">
-                    <span className="cap" title={d.text}>
-                      {d.text}
-                    </span>
+                    <FullText text={d.text}>
+                      <span className="cap">{d.text}</span>
+                    </FullText>
                   </td>
                 </tr>
               )

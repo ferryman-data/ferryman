@@ -6,7 +6,7 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import DeleteButton from '../components/DeleteButton'
 import NewKeyDialog from '../components/NewKeyDialog'
 import Select from '../components/Select'
-import Tooltip from '../components/Tooltip'
+import Tooltip, { FullText } from '../components/Tooltip'
 import {
   DEFAULT_EXPIRY_DAYS,
   EXPIRY_PRESETS,
@@ -166,9 +166,9 @@ export default function ApiKeys() {
               const ends = expiryText(k)
               return (
                 <tr key={k.id}>
-                  <td className="grow" title={k.name}>
-                    {k.name}
-                  </td>
+                  <FullText text={k.name}>
+                    <td className="grow">{k.name}</td>
+                  </FullText>
                   <td className="mono wide-col" data-label="Key">
                     {k.prefix}…
                   </td>

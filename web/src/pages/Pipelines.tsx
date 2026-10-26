@@ -12,6 +12,7 @@ import { useLatestRequest } from '../lib/latest'
 import { usePolling } from '../lib/usePolling'
 import { behaviorTagClass } from '../lib/behaviorTags'
 import StageProgress from '../components/StageProgress'
+import { FullText } from '../components/Tooltip'
 
 export default function Pipelines() {
   const can = useCan()
@@ -100,9 +101,11 @@ export default function Pipelines() {
                   {/* The status shows only when it isn't the normal one: a column of "Active"
                       took 84px the route and the name needed at 1280px. */}
                   <span className="name-cell">
-                    <Link to={`/pipelines/${p.id}`} className="link" title={p.name}>
-                      {p.name}
-                    </Link>
+                    <FullText text={p.name}>
+                      <Link to={`/pipelines/${p.id}`} className="link">
+                        {p.name}
+                      </Link>
+                    </FullText>
                     {p.status !== 'ACTIVE' && (
                       <span className={pipelineStatusClass(p.status)}>{statusLabel(p.status)}</span>
                     )}
@@ -170,19 +173,21 @@ export default function Pipelines() {
 
 function RouteCell({ from, to }: { from: string; to: string }) {
   return (
-    <span className="route-cell mono" title={`${from} → ${to}`}>
-      <span className="cap">{from}</span>
-      <svg className="arrow" width="16" height="12" viewBox="0 0 24 16" aria-label="to" role="img">
-        <path
-          d="M2 8h18M15 3l5 5-5 5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-      <span className="cap">{to}</span>
-    </span>
+    <FullText text={`${from} → ${to}`}>
+      <span className="route-cell mono">
+        <span className="cap">{from}</span>
+        <svg className="arrow" width="16" height="12" viewBox="0 0 24 16" aria-label="to" role="img">
+          <path
+            d="M2 8h18M15 3l5 5-5 5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+        <span className="cap">{to}</span>
+      </span>
+    </FullText>
   )
 }

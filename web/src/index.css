@@ -2283,6 +2283,8 @@ table.grid td.actions-cell .row-actions {
   line-height: var(--lh-sm);
   font-weight: var(--fw-regular);
   white-space: normal;
+  /* A table name or host has no spaces to wrap at. */
+  overflow-wrap: anywhere;
   text-align: left;
 }
 .btn-icon .spinner {

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import Tooltip from './Tooltip'
+import Tooltip, { FullText } from './Tooltip'
 
 const bubble = () => document.body.querySelector('.tip-bubble')
 
@@ -131,5 +131,76 @@ describe('Tooltip', () => {
     const shown = document.body.querySelectorAll('.tip-bubble')
     expect(shown).toHaveLength(1)
     expect(shown[0]).toHaveTextContent('Delete pipeline')
+  })
+})
+
+describe('FullText', () => {
+  afterEach(() => vi.useRealTimers())
+
+  // jsdom lays nothing out, so a cut is stubbed: text-overflow leaves scrollWidth at the full width.
+  const cut = (el: HTMLElement, full: number, shown: number) => {
+    Object.defineProperty(el, 'scrollWidth', { configurable: true, value: full })
+    Object.defineProperty(el, 'clientWidth', { configurable: true, value: shown })
+  }
+
+  it('shows the whole value on hover when it is cut, and hides it after', () => {
+    vi.useFakeTimers()
+    render(
+      <FullText text="a-very-long-host.example.com">
+        <span className="cap">a-very-long-host.example.com</span>
+      </FullText>,
+    )
+    const value = screen.getByText('a-very-long-host.example.com')
+    cut(value, 300, 120)
+    fireEvent.mouseEnter(value)
+    expect(bubble()).toHaveTextContent('a-very-long-host.example.com')
+    fireEvent.mouseLeave(value)
+    act(() => vi.advanceTimersByTime(100))
+    expect(bubble()).toBeNull()
+  })
+
+  it('shows nothing when the value fits', () => {
+    render(
+      <FullText text="db1">
+        <span className="cap">db1</span>
+      </FullText>,
+    )
+    const value = screen.getByText('db1')
+    cut(value, 30, 120)
+    fireEvent.mouseEnter(value)
+    expect(bubble()).toBeNull()
+  })
+
+  it('wraps a table cell without adding an element, and finds a cut inside it', () => {
+    render(
+      <table>
+        <tbody>
+          <tr>
+            <FullText text="orders → order_lines">
+              <td>
+                <span className="cap">orders</span> <span className="cap">order_lines</span>
+              </td>
+            </FullText>
+          </tr>
+        </tbody>
+      </table>,
+    )
+    const cell = screen.getByRole('cell')
+    expect(cell.parentElement?.tagName).toBe('TR')
+    cut(screen.getByText('order_lines'), 200, 80)
+    fireEvent.mouseEnter(cell)
+    expect(bubble()).toHaveTextContent('orders → order_lines')
+  })
+
+  it('adds no tab stop and no description', () => {
+    render(
+      <FullText text="orders">
+        <span className="cap">orders</span>
+      </FullText>,
+    )
+    const value = screen.getByText('orders')
+    expect(value).not.toHaveAttribute('tabindex')
+    expect(value).not.toHaveAttribute('aria-describedby')
+    expect(value).not.toHaveAttribute('title')
   })
 })
