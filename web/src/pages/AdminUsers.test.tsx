@@ -134,7 +134,7 @@ describe('AdminUsers actions', () => {
     fireEvent.change(within(dialog).getByLabelText('Email'), { target: { value: 'taken@x.dev' } })
     fireEvent.change(within(dialog).getByLabelText('Initial password'), { target: { value: 'password-1' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create user' }))
-    expect(await within(dialog).findByText('Email already registered')).toBeInTheDocument()
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Email already registered')
     expect(within(dialog).getByLabelText('Email')).toHaveValue('taken@x.dev')
   })
 
@@ -204,6 +204,20 @@ describe('AdminUsers actions', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(del).toHaveBeenCalledWith('u2'))
+  })
+
+  // A refusal stays in the dialog, as a pipeline delete's: it closed first and toasted.
+  it('keeps the delete dialog open with the reason when the server refuses', async () => {
+    renderPage()
+    vi.spyOn(api, 'deleteUser').mockRejectedValue(new ApiError(403, "You can't delete a more powerful user"))
+    await waitFor(() => expect(screen.getByText('member@x.dev')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Delete member@x.dev' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete user' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      "You can't delete a more powerful user",
+    )
+    expect(screen.getByRole('dialog', { name: 'Delete user' })).toBeInTheDocument()
   })
 
   it('surfaces a load failure', async () => {

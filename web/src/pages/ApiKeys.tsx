@@ -29,6 +29,7 @@ export default function ApiKeys() {
   const [busy, setBusy] = useState(false)
   const [created, setCreated] = useState<ApiKeyCreated | null>(null)
   const [pendingRevoke, setPendingRevoke] = useState<ApiKey | null>(null)
+  const [revokeError, setRevokeError] = useState<string | null>(null)
   const [rotating, setRotating] = useState<ApiKey | null>(null)
   const [rotateDays, setRotateDays] = useState(DEFAULT_EXPIRY_DAYS)
   const [rotateError, setRotateError] = useState<string | null>(null)
@@ -59,13 +60,14 @@ export default function ApiKeys() {
 
   const revoke = async (key: ApiKey) => {
     setBusy(true)
+    setRevokeError(null)
     try {
       await api.revokeApiKey(key.id)
       toast.success(`${key.name} revoked`)
       setPendingRevoke(null)
       load()
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not revoke the key')
+      setRevokeError(e instanceof Error ? e.message : 'Could not revoke the key')
     } finally {
       setBusy(false)
     }
@@ -250,7 +252,10 @@ export default function ApiKeys() {
                           label={`Revoke ${k.name}`}
                           title="Revoke key"
                           disabled={busy}
-                          onClick={() => setPendingRevoke(k)}
+                          onClick={() => {
+                            setRevokeError(null)
+                            setPendingRevoke(k)
+                          }}
                         />
                       )}
                     </div>
@@ -369,6 +374,7 @@ export default function ApiKeys() {
           }
           confirmLabel="Revoke"
           busy={busy}
+          error={revokeError}
           onConfirm={() => void revoke(pendingRevoke)}
           onCancel={() => setPendingRevoke(null)}
         />

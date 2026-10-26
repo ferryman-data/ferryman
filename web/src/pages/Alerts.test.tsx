@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import Alerts from './Alerts'
-import { api, type AlertChannel, type AlertDelivery } from '../api/client'
+import { api, ApiError, type AlertChannel, type AlertDelivery } from '../api/client'
 import { expectCardLabels } from '../test/cards'
 import { signInAs } from '../test/signIn'
 import { ToastProvider } from '../toast/ToastContext'
@@ -172,6 +172,24 @@ describe('Alerts', () => {
     renderPage()
     fireEvent.click(await screen.findByRole('button', { name: 'Turn off data-oncall' }))
     await waitFor(() => expect(update).toHaveBeenCalledWith('c1', { enabled: false }))
+  })
+
+  // It closed before the request and toasted a refusal; it stays open now, as a pipeline delete's.
+  it('deletes a channel from the dialog, which keeps a refusal', async () => {
+    signInAs('ADMIN')
+    stub()
+    const del = vi
+      .spyOn(api, 'deleteAlertChannel')
+      .mockRejectedValueOnce(new ApiError(403, 'Missing permission: alerts:delete'))
+      .mockResolvedValueOnce(undefined)
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete data-oncall' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete alert channel' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Missing permission: alerts:delete')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(del).toHaveBeenCalledTimes(2)
   })
 
   it('offers only what the role allows', async () => {

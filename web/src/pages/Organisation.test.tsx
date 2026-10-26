@@ -156,6 +156,19 @@ describe('Organisation cloud credentials', () => {
     await waitFor(() => expect(del).toHaveBeenCalledWith('c1'))
   })
 
+  it('keeps the delete dialog open with the connections that use the credential', async () => {
+    signInAs('ADMIN', { tenant_name: 'default' })
+    stubCredentials([credential()])
+    vi.spyOn(api, 'deleteCloudCredential').mockRejectedValue(
+      new ApiError(409, 'Used by connections: orders-db. Give them another sign-in first.'),
+    )
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete prod-azure' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete cloud credential' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Used by connections: orders-db/)
+  })
+
   it('shows only the credentials to someone who may see them but not rename', async () => {
     signInAs(['cloud_credentials:view'])
     stubCredentials([credential()])

@@ -51,6 +51,7 @@ export default function Alerts() {
   const [createError, setCreateError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<AlertChannel | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [changingUrl, setChangingUrl] = useState<AlertChannel | null>(null)
   const [newUrl, setNewUrl] = useState('')
   const [urlError, setUrlError] = useState<string | null>(null)
@@ -90,6 +91,22 @@ export default function Alerts() {
       loadChannels()
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Action failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Open until it's done, with a refusal kept in it, as a pipeline delete's.
+  const remove = async (c: AlertChannel) => {
+    setBusy(true)
+    setDeleteError(null)
+    try {
+      await api.deleteAlertChannel(c.id)
+      toast.success(`${c.name} deleted`)
+      setPendingDelete(null)
+      loadChannels()
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : 'Delete failed')
     } finally {
       setBusy(false)
     }
@@ -235,7 +252,10 @@ export default function Alerts() {
                         label={`Delete ${c.name}`}
                         title="Delete channel"
                         disabled={busy}
-                        onClick={() => setPendingDelete(c)}
+                        onClick={() => {
+                          setDeleteError(null)
+                          setPendingDelete(c)
+                        }}
                       />
                     )}
                   </div>
@@ -424,11 +444,8 @@ export default function Alerts() {
             </>
           }
           busy={busy}
-          onConfirm={() => {
-            const c = pendingDelete
-            setPendingDelete(null)
-            void act(() => api.deleteAlertChannel(c.id), `${c.name} deleted`)
-          }}
+          error={deleteError}
+          onConfirm={() => void remove(pendingDelete)}
           onCancel={() => setPendingDelete(null)}
         />
       )}
