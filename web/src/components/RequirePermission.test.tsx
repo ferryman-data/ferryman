@@ -44,4 +44,28 @@ describe('RequirePermission', () => {
     expect(screen.queryByText('secret')).toBeNull()
     expect(screen.getByText('No access')).toBeInTheDocument()
   })
+
+  it('opens for any one of several permissions, and names them all when it refuses', () => {
+    signInAs(['cloud_credentials:view'])
+    const { unmount } = render(
+      <MemoryRouter>
+        <RequirePermission permission={['organisation:update', 'cloud_credentials:view']}>
+          <p>secret page</p>
+        </RequirePermission>
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('secret page')).toBeInTheDocument()
+    unmount()
+    signInAs(['runs:view'])
+    render(
+      <MemoryRouter>
+        <RequirePermission permission={['organisation:update', 'cloud_credentials:view']}>
+          <p>secret page</p>
+        </RequirePermission>
+      </MemoryRouter>,
+    )
+    expect(screen.queryByText('secret page')).toBeNull()
+    expect(screen.getByText('organisation:update')).toBeInTheDocument()
+    expect(screen.getByText('cloud_credentials:view')).toBeInTheDocument()
+  })
 })

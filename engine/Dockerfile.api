@@ -18,7 +18,7 @@ RUN apt-get update \
 COPY --from=ghcr.io/astral-sh/uv:0.11.29 /uv /uvx /usr/local/bin/
 
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --extra api --extra azuresql
+RUN uv sync --frozen --no-dev --extra api --extra azuresql --extra aws
 
 COPY src/ ./src/
 COPY alembic.ini ./

@@ -5,16 +5,18 @@ import { canDo } from '../auth/permissions'
 
 // Cosmetic only. The API is the boundary: a user who reaches this route by typing the URL
 // would get a 403 from every call regardless. This exists so they get an explanation instead
-// of a raw error string from a failed fetch.
+// of a raw error string from a failed fetch. A page with sections for different permissions
+// takes a list, and opens for any of them.
 export default function RequirePermission({
   permission,
   children,
 }: {
-  permission: string
+  permission: string | string[]
   children: ReactNode
 }) {
   const { user } = useAuth()
-  if (canDo(user, permission)) return <>{children}</>
+  const any = typeof permission === 'string' ? [permission] : permission
+  if (any.some((p) => canDo(user, p))) return <>{children}</>
 
   return (
     <div>
@@ -26,8 +28,15 @@ export default function RequirePermission({
       </div>
       <div className="card">
         <p className="muted">
-          This page needs <span className="tag">{permission}</span>. Your account has the{' '}
-          <span className="tag">{user?.role ?? 'MEMBER'}</span> role. Ask an administrator if you need access.
+          This page needs{' '}
+          {any.map((p, i) => (
+            <span key={p}>
+              {i > 0 && ' or '}
+              <span className="tag">{p}</span>
+            </span>
+          ))}
+          . Your account has the <span className="tag">{user?.role ?? 'MEMBER'}</span> role. Ask an
+          administrator if you need access.
         </p>
         <p>
           <Link to="/" className="link">

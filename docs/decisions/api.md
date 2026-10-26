@@ -150,3 +150,24 @@ Three readings were weighed: one organisation per deployment; teams or workspace
 ## The key permission catalog is readable by key viewers (2026-10-26)
 
 `GET /api-keys/permissions` lists what any key may hold, with each permission's description. It asked for `api_keys:create`, because only the new-key form used it. The keys page's details dialog shows a key's permissions in words to anyone with `api_keys:view`, so the route now asks for `api_keys:view`. It lists the grantable catalog, nothing tenant-specific or secret.
+
+## Organisation cloud credentials (2026-10-26)
+
+The first part of letting connections sign in with a cloud identity instead of a database password: the credentials themselves, managed at the organisation level. Postgres sign-in through Azure Entra and AWS RDS IAM, then Azure SQL through an Entra service principal, are the next two changes.
+
+Decided with the user:
+
+- **No organisation id.** The tenant's id is the organisation's id; renaming `tenant_id` across every table would change nothing (see "One organisation per deployment"). `cloud_credentials` is keyed by `tenant_id` like everything else.
+- **What they are for:** database sign-in through today's connectors. Secret stores (Key Vault, Secrets Manager) and cloud storage connectors were left for later.
+- **What is stored:** secrets, not the host's identity: Azure's directory and client ids with a client secret; an AWS access key with a region and optionally a role to assume. A managed identity or instance role was left out: it works only where DataRoute runs in that cloud.
+- **Who may use one:** roles per credential, like a restricted connection, and a new one is for admins only. A credential reaches whatever its cloud identity can: anyone who could attach it to a connection could point that connection at any database the identity may sign in to.
+- **AWS signing** uses botocore (the `aws` extra, in the API image now and the worker's when connections use it) rather than hand-written SigV4.
+- **Proof:** no Azure or AWS account is available to the build, so tests mock the clouds and the user checks real sign-ins before the connector changes merge.
+
+Notes:
+
+- `cloud_credentials:view/create/update/delete`; update also tests, as `alerts:update` sends a test alert. They are never key-grantable: a key that could read or replace a cloud credential would reach past DataRoute into the cloud.
+- The secret is in `secrets`, like a connection's password and an alert channel's URL, and never returned. A connection's secret is kept only while every setting is unchanged, because it goes to whatever host is set. A credential's secret goes only to `login.microsoftonline.com` or to AWS, so only a changed client or access key id, whose secret it is, needs it again; a region or a role does not.
+- The Azure test asks for an Azure Resource Manager token, which any service principal can get, so it proves the secret without a database or a role assignment. Entra's error descriptions carry trace and correlation ids, on new lines or, as a real answer showed, on the same one; only the reason is kept.
+- Checked against the real services with made-up secrets: Entra answered `AADSTS700026` and STS "The security token included in the request is invalid", for a key and for a role assumption, each shown as one readable line.
+- Public clouds only: the sovereign clouds have their own sign-in hosts.

@@ -11,6 +11,7 @@ from dataroute.db.models.secret import Secret
 from dataroute.db.models.audit import AuditEvent
 from dataroute.db.models.alert import AlertChannel, AlertDelivery
 from dataroute.db.models.api_key import ApiKey
+from dataroute.db.models.cloud_credential import CloudCredential
 from dataroute.db.models.role import Role
 from dataroute.db.models.user import User
 
@@ -18,6 +19,7 @@ __all__ = [
     "AlertChannel",
     "AlertDelivery",
     "ApiKey",
+    "CloudCredential",
     "Role",
     "AuditEvent",
     "Tenant",

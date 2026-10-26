@@ -26,6 +26,8 @@ CATALOG = {
     "alerts:view", "alerts:create", "alerts:update", "alerts:delete",
     "api_keys:view", "api_keys:create", "api_keys:revoke",
     "organisation:update",
+    "cloud_credentials:view", "cloud_credentials:create", "cloud_credentials:update",
+    "cloud_credentials:delete",
 }
 
 MEMBER = {
@@ -56,6 +58,8 @@ def test_a_member_cannot_delete_manage_users_or_read_the_audit_log():
         "users:view", "users:create", "users:update", "users:set_role", "users:delete",
         "roles:view", "roles:create", "roles:update", "roles:delete",
         "api_keys:view", "api_keys:create", "api_keys:revoke",
+        "cloud_credentials:view", "cloud_credentials:create", "cloud_credentials:update",
+        "cloud_credentials:delete",
     }
 
 
@@ -152,6 +156,8 @@ def test_a_key_can_never_be_given_who_signs_in_what_a_role_allows_other_keys_or_
         "roles:view", "roles:create", "roles:update", "roles:delete",
         "api_keys:view", "api_keys:create", "api_keys:revoke",
         "organisation:update",
+        "cloud_credentials:view", "cloud_credentials:create", "cloud_credentials:update",
+        "cloud_credentials:delete",
     }
 
 

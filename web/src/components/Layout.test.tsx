@@ -22,6 +22,11 @@ describe('navItemsFor', () => {
     expect(labels(['organisation:update'])).toEqual(['Overview', 'Organisation'])
   })
 
+  it('offers the organisation to whoever may rename it or see its cloud credentials', () => {
+    expect(labels(['cloud_credentials:view'])).toEqual(['Overview', 'Organisation'])
+    expect(labels(['organisation:update'])).toEqual(['Overview', 'Organisation'])
+  })
+
   it('shows only the overview to someone who may view nothing', () => {
     expect(labels([])).toEqual(['Overview'])
   })

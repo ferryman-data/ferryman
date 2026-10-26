@@ -400,6 +400,50 @@ class PermissionOut(BaseModel):
     implies: list[str]
 
 
+CloudCredentialName = Annotated[str, Field(min_length=1, max_length=100)]
+CloudSecret = Annotated[str, Field(min_length=1, max_length=4096)]
+
+
+class CloudCredentialCreate(BaseModel):
+    name: CloudCredentialName
+    provider: Literal["azure", "aws"]
+    # Azure: directory_id, client_id. AWS: access_key_id, region, optionally role_arn.
+    settings: dict
+    # The client secret or secret access key; stored encrypted and never sent back.
+    secret: CloudSecret
+    # Roles, besides Admin, that may give a connection this credential: a new one is admins
+    # only until roles are listed; null is every role that may create connections.
+    access_roles: list[str] | None = Field(default_factory=list)
+
+
+class CloudCredentialUpdate(BaseModel):
+    name: CloudCredentialName | None = None
+    settings: dict | None = None
+    # Omitted keeps the stored secret; a changed client or access key id needs it again.
+    secret: CloudSecret | None = None
+    # Omitted keeps the stored list; an explicit null opens it to every role.
+    access_roles: list[str] | None = None
+
+
+class CloudCredentialOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    provider: str
+    settings: dict
+    access_roles: list[str] | None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class CloudCredentialTestOut(BaseModel):
+    ok: bool
+    # Who the cloud says signed in: the app and directory, or the AWS ARN.
+    identity: str | None
+    error: str | None
+
+
 AlertChannelName = Annotated[str, Field(min_length=1, max_length=100)]
 WebhookUrl = Annotated[str, Field(min_length=1, max_length=2048)]
 

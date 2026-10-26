@@ -32,6 +32,9 @@ const LABELS: Record<string, string> = {
   'api_key.update': 'Changed API key addresses',
   'api_key.revoke': 'Revoked API key',
   'organisation.update': 'Renamed organisation',
+  'cloud_credential.create': 'Added cloud credential',
+  'cloud_credential.update': 'Edited cloud credential',
+  'cloud_credential.delete': 'Deleted cloud credential',
 }
 
 // An action nobody wrote wording for shows as it is: an unreadable event beats a hidden one.
@@ -48,6 +51,7 @@ export const AUDIT_AREAS = [
   { value: 'role.', label: 'Roles' },
   { value: 'alert_channel.', label: 'Alerts' },
   { value: 'api_key.', label: 'API keys' },
+  { value: 'cloud_credential.', label: 'Cloud credentials' },
 ]
 
 // A key acts in its own name, which is not an email; say what it is.

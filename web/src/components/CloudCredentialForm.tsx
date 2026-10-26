@@ -1,0 +1,290 @@
+import { useEffect, useState } from 'react'
+import { api, type AccessRole, type CloudCredential, type CloudProvider } from '../api/client'
+import { useCan } from '../auth/permissions'
+import { PROVIDER_NAMES } from '../lib/cloud'
+import { loadFailed } from '../lib/errors'
+import FieldTip from './FieldTip'
+import { useToast } from '../toast/ToastContext'
+
+interface Field {
+  key: string
+  label: string
+  hint: string
+  placeholder?: string
+  optional?: boolean
+}
+
+// The non-secret fields per cloud, in form order, and the secret's own label.
+const FIELDS: Record<CloudProvider, { fields: Field[]; secret: string; identity: string[] }> = {
+  azure: {
+    fields: [
+      {
+        key: 'directory_id',
+        label: 'Directory (tenant) ID',
+        hint: 'The Microsoft Entra directory the app is registered in; its ID or domain.',
+        placeholder: '00000000-0000-0000-0000-000000000000',
+      },
+      {
+        key: 'client_id',
+        label: 'Application (client) ID',
+        hint: "The app registration's ID, on its Overview page.",
+        placeholder: '00000000-0000-0000-0000-000000000000',
+      },
+    ],
+    secret: 'Client secret',
+    identity: ['directory_id', 'client_id'],
+  },
+  aws: {
+    fields: [
+      {
+        key: 'access_key_id',
+        label: 'Access key ID',
+        hint: "An IAM user's access key.",
+        placeholder: 'AKIAIOSFODNN7EXAMPLE',
+      },
+      { key: 'region', label: 'Region', hint: 'Where its databases are.', placeholder: 'eu-west-1' },
+      {
+        key: 'role_arn',
+        label: 'Role to assume',
+        hint: 'Optional. Sign in as this IAM role, with the key only able to assume it.',
+        placeholder: 'arn:aws:iam::123456789012:role/dataroute',
+        optional: true,
+      },
+    ],
+    secret: 'Secret access key',
+    identity: ['access_key_id'],
+  },
+}
+
+interface Props {
+  existing?: CloudCredential
+  onDone: () => void
+}
+
+export default function CloudCredentialForm({ existing, onDone }: Props) {
+  const can = useCan()
+  const toast = useToast()
+  const editing = existing != null
+  const editable = editing ? can('cloud_credentials:update') : can('cloud_credentials:create')
+  const [provider, setProvider] = useState<CloudProvider>(existing?.provider ?? 'azure')
+  const [name, setName] = useState(existing?.name ?? '')
+  const [settings, setSettings] = useState<Record<string, string>>(existing?.settings ?? {})
+  const [secret, setSecret] = useState('')
+  // A new credential is for admins only until roles are ticked.
+  const [restricted, setRestricted] = useState(existing ? existing.access_roles != null : true)
+  const [accessRoles, setAccessRoles] = useState<string[]>(existing?.access_roles ?? [])
+  const [roleOptions, setRoleOptions] = useState<AccessRole[] | null>(null)
+  const [roleOptionsError, setRoleOptionsError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    api
+      .cloudCredentialAccessRoles()
+      .then(setRoleOptions)
+      .catch((e) => setRoleOptionsError(loadFailed('the roles', e)))
+  }, [])
+
+  const spec = FIELDS[provider]
+  const value = (key: string) => settings[key] ?? ''
+  // The server keeps the stored secret only for the same client or access key id: a secret is
+  // that id's own.
+  const identityChanged =
+    editing && spec.identity.some((k) => value(k).trim() !== (existing.settings[k] ?? ''))
+  const needsSecret = !editing || identityChanged
+  const complete =
+    name.trim() !== '' &&
+    spec.fields.every((f) => f.optional || value(f.key).trim() !== '') &&
+    (!needsSecret || secret !== '')
+
+  const save = async () => {
+    setBusy(true)
+    setError(null)
+    const own = Object.fromEntries(spec.fields.map((f) => [f.key, value(f.key).trim()]))
+    const access_roles = restricted ? accessRoles : null
+    try {
+      if (editing) {
+        await api.updateCloudCredential(existing.id, {
+          name: name.trim(),
+          settings: own,
+          access_roles,
+          ...(secret ? { secret } : {}),
+        })
+        toast.success(`${name.trim()} saved`)
+      } else {
+        await api.createCloudCredential({ name: name.trim(), provider, settings: own, secret, access_roles })
+        toast.success(`${name.trim()} added`)
+      }
+      onDone()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save the credential')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form
+      className="card form form-page"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (editable && complete && !busy) void save()
+      }}
+    >
+      {error && <p className="error">{error}</p>}
+      {!editable && <p className="muted small">You can see this credential but not change it.</p>}
+      {editing ? (
+        <div className="field">
+          <span className="field-name">Cloud</span>
+          <span>{PROVIDER_NAMES[provider]}</span>
+        </div>
+      ) : (
+        <fieldset className="enum-field">
+          <legend>
+            <span className="field-name">Cloud</span>
+          </legend>
+          {(['azure', 'aws'] as const).map((p) => (
+            <label key={p} className="radio-block">
+              <input
+                type="radio"
+                name="cc-provider"
+                checked={provider === p}
+                onChange={() => {
+                  setProvider(p)
+                  setSettings({})
+                }}
+              />
+              <span>
+                {PROVIDER_NAMES[p]}
+                <span className="muted small">
+                  {p === 'azure'
+                    ? 'A Microsoft Entra service principal: an app registration and its client secret.'
+                    : 'An IAM access key, optionally limited to assuming one role.'}
+                </span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <label>
+        Name
+        <input value={name} maxLength={100} disabled={!editable} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <div className="form-section">Sign-in</div>
+      {spec.fields.map((f) => (
+        <div key={f.key} className="field">
+          <span className="field-name">
+            <label htmlFor={`cc-${f.key}`} className="field-label">
+              {f.label}
+            </label>
+            <FieldTip id={`cc-${f.key}-tip`} about={f.label} text={f.hint} />
+          </span>
+          <input
+            id={`cc-${f.key}`}
+            aria-describedby={`cc-${f.key}-tip`}
+            className="mono"
+            value={value(f.key)}
+            placeholder={f.placeholder}
+            disabled={!editable}
+            spellCheck={false}
+            onChange={(e) => setSettings((s) => ({ ...s, [f.key]: e.target.value }))}
+          />
+        </div>
+      ))}
+      <div className="field">
+        <span className="field-name">
+          <label htmlFor="cc-secret" className="field-label">
+            {spec.secret}
+          </label>
+          <FieldTip
+            id="cc-secret-tip"
+            about={spec.secret}
+            text="Stored encrypted. It is never shown again."
+          />
+        </span>
+        <input
+          id="cc-secret"
+          aria-describedby="cc-secret-tip"
+          type="password"
+          value={secret}
+          autoComplete="new-password"
+          placeholder={editing && !identityChanged ? '•••••••• unchanged' : undefined}
+          disabled={!editable}
+          onChange={(e) => setSecret(e.target.value)}
+        />
+        {identityChanged && (
+          <span className="muted small">
+            Re-enter the {spec.secret.toLowerCase()}: it belongs to the ID you changed.
+          </span>
+        )}
+      </div>
+      <div className="form-section">Access</div>
+      <fieldset className="enum-field access-field">
+        <legend>
+          <span className="field-name">Who can give a connection this credential</span>
+        </legend>
+        <label className="radio-block">
+          <input
+            type="radio"
+            name="cc-access"
+            checked={restricted}
+            disabled={!editable}
+            onChange={() => setRestricted(true)}
+          />
+          <span>
+            Admins and the roles ticked
+            <span className="muted small">Everyone else can still use connections that already have it.</span>
+          </span>
+        </label>
+        <label className="radio-block">
+          <input
+            type="radio"
+            name="cc-access"
+            checked={!restricted}
+            disabled={!editable}
+            onChange={() => setRestricted(false)}
+          />
+          <span>
+            Everyone who can create connections
+            <span className="muted small">
+              Anyone who can create a connection can point it at whatever this credential can sign in to.
+            </span>
+          </span>
+        </label>
+        {restricted && (
+          <div className="access-roles" role="group" aria-label="Roles that can use it">
+            {roleOptionsError && <p className="error">{roleOptionsError}</p>}
+            {roleOptions?.map((option) => (
+              <label key={option.key} className="perm">
+                <input
+                  type="checkbox"
+                  checked={accessRoles.includes(option.key)}
+                  disabled={!editable}
+                  onChange={(e) =>
+                    setAccessRoles((current) =>
+                      e.target.checked ? [...current, option.key] : current.filter((k) => k !== option.key),
+                    )
+                  }
+                />
+                {option.name}
+              </label>
+            ))}
+            {roleOptions && accessRoles.length === 0 && (
+              <span className="muted small">With none ticked, only admins can use it.</span>
+            )}
+          </div>
+        )}
+      </fieldset>
+      <div className="actions">
+        {editable && (
+          <button type="submit" disabled={busy || !complete}>
+            {busy ? 'Saving…' : editing ? 'Save changes' : 'Add credential'}
+          </button>
+        )}
+        <button type="button" className="link" onClick={onDone}>
+          {editable ? 'Cancel' : 'Back to organisation'}
+        </button>
+      </div>
+    </form>
+  )
+}

@@ -5,6 +5,7 @@ import { api, type Connection } from '../api/client'
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
 import DeleteButton from '../components/DeleteButton'
+import { SpinnerIcon, TestIcon } from '../components/TestIcons'
 import Tooltip, { FullText } from '../components/Tooltip'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { listStatus } from '../lib/listState'
@@ -15,19 +16,6 @@ const serverOf = (config: Record<string, unknown>) => String(config.host ?? conf
 // The connector supplies a default schema (public / dbo) when unset, but that default
 // isn't stored on the connection — so show what's configured rather than inventing one.
 const schemaOf = (config: Record<string, unknown>) => String(config.schema ?? '—')
-
-const TestIcon = () => (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M3 12h4l3-7 4 14 3-7h4" />
-  </svg>
-)
-
-// Dasharray leaves a gap so the rotation is visible on a plain circle.
-const SpinnerIcon = () => (
-  <svg viewBox="0 0 24 24" className="spinner" aria-hidden="true">
-    <circle cx="12" cy="12" r="8.5" strokeDasharray="40 18" />
-  </svg>
-)
 
 export default function Connections() {
   const can = useCan()

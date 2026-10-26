@@ -65,12 +65,12 @@ const NAV = [
     needs: 'audit:view',
     d: 'M6.5 3.5h8l3 3v14h-11zM9.5 11h5M9.5 14.5h5',
   },
-  // Its only use is renaming, so it is offered to whoever may rename it.
+  // Its name and its cloud credentials: offered to whoever may rename it or see them.
   {
     to: '/admin/organisation',
     label: 'Organisation',
     end: false,
-    needs: 'organisation:update',
+    needs: ['organisation:update', 'cloud_credentials:view'],
     d: 'M4.5 20.5v-14l7.5-3 7.5 3v14M4.5 20.5h15M9 9.5h1.5M13.5 9.5H15M9 13.5h1.5M13.5 13.5H15M10.5 20.5v-3h3v3',
   },
 ]
@@ -78,7 +78,11 @@ const NAV = [
 // Pure so the gating rule is testable without rendering the shell's two contexts. Hiding a
 // link is cosmetic; the API refuses the call regardless.
 export function navItemsFor(permissions: readonly string[] | undefined) {
-  return NAV.filter((n) => n.needs === null || permissions?.includes(n.needs))
+  return NAV.filter(
+    (n) =>
+      n.needs === null ||
+      (typeof n.needs === 'string' ? [n.needs] : n.needs).some((p) => permissions?.includes(p)),
+  )
 }
 
 // The width at which the sidebar becomes a drawer; the same breakpoint as index.css.
