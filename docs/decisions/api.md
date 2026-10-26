@@ -136,3 +136,14 @@ The catalog, `DESCRIPTIONS` (the role editor's text), `IMPLIES` and the two buil
 - **Editable, unlike permissions** (decided 2026-10-25): networks change, and making a new key means replacing its secret everywhere it is used. `PATCH /api-keys/{id}` changes only `allowed_ips`, takes `api_keys:create` and every permission the key holds (as rotation does: nobody opens up a key more powerful than they are), and is audited `api_key.update` with field names only.
 - **What it does not cover:** an allow list is only as good as the proxy list. A proxy left out hides every client behind it, and a range clients can send from, once trusted, lets them claim any address. `e2e/api-keys.spec.ts` checks, through the real web image in CI, that the address the API judges is not the proxy's.
 
+## One organisation per deployment (2026-10-25)
+
+Tenancy was built as an isolation boundary (a `tenant_id` on users, roles, connections, secrets, pipelines, runs, alerts, keys and the audit log, every query scoped by the principal's) but never as a feature: the seed script created `default`, nothing could rename it or make another, and the only trace in the UI was the name in the sidebar. The 2026-06-01 spec's "team/tenant isolation" predates roles; custom roles and restricted connections now do the separating inside one tenant.
+
+Three readings were weighed: one organisation per deployment; teams or workspaces inside one company (memberships, a switcher, roles per workspace); a hosted service for separate companies (a platform operator, provisioning, tenant-scoped sign-in, per-tenant limits, and shared workers reaching customers' databases). The user chose the first: DataRoute is open source and self-hosted, and isolating separate companies is a SaaS product it is not trying to be. Separate companies or teams that must not see each other run separate deployments.
+
+- The isolation plumbing stays: it costs little, is tested, and is what a later workspace model would build on.
+- The product calls the tenant **organisation**: `PATCH /organisation` renames it (`organisation:update`, Admin only by default, never grantable to a key, audited `organisation.update` by field name), and `/admin/organisation` is its page. Nothing creates, switches or deletes one.
+- Emails stay unique across the deployment, since sign-in is by email alone. With one organisation that reveals nothing; the earlier known limit ("a 409 tells an admin the address exists in some tenant") is moot. Hosting several organisations would need tenant-scoped sign-in, designed with whatever creates them.
+- Audit wording added for `organisation.update`, and for `api_key.rotate` and `api_key.update`, which had none and showed as raw action names.
+

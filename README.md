@@ -6,7 +6,7 @@ DataRoute copies tables between databases on a schedule. You describe a **pipeli
 - **Safe to retry.** Delivery is at-least-once, and every write is idempotent on the table's primary key, so a retry never produces duplicate rows.
 - **No broker.** The job queue lives in the control-plane Postgres database. There is no Celery, Redis or message broker to run.
 - **Watched.** Runs update live in the UI, failures and missed SLAs go to Slack or any webhook, and every process exports Prometheus metrics.
-- **Multi-tenant, with access control.** Permissions through built-in and custom roles, an audit log, and API keys for automation. Connection passwords and webhook URLs are stored encrypted (Fernet) and never returned by the API.
+- **One organisation, with access control.** Permissions through built-in and custom roles, an audit log, and API keys for automation. Connection passwords and webhook URLs are stored encrypted (Fernet) and never returned by the API.
 
 **Contents:** [How it works](#how-it-works) · [Connectors](#connectors) · [Using DataRoute](#using-dataroute) · [Running locally](#running-locally) · [Deployment](#deployment) · [Operating notes](#operating-notes) · [Known limits](#known-limits) · [Repository layout](#repository-layout)
 
@@ -117,7 +117,7 @@ A pipeline's page shows where it reads and writes, its settings, row totals, whe
 
 ### Alerts
 
-Under **Alerts** a tenant adds webhook channels. Every enabled channel hears:
+Under **Alerts** an admin adds webhook channels. Every enabled channel hears:
 
 - a pipeline whose run **failed for good**: a configuration error, a failure with no retry left, or any failure on a paused or disabled pipeline;
 - that pipeline **recovering**, at its next successful run;
@@ -130,13 +130,17 @@ Two formats: **Slack** posts `{"text": …}`, which Slack and Mattermost incomin
 
 The scheduler sends alerts in order for each pipeline (a recovery waits behind its failure). It retries a timeout, HTTP 408, 429 or 5xx with backoff for about an hour, and gives up at once on any other answer. A `Retry-After` on a 429 or 503 holds back every alert queued for that channel without spending their attempts. Every attempt is listed on the page.
 
+### Organisation
+
+A deployment is one organisation: everyone who signs in works in it, and every connection, pipeline, role, alert channel and API key belongs to it. Its name shows in the sidebar; an admin renames it under **Organisation**. There is nothing to create or switch between: separate companies or teams that must not see each other's work run separate deployments.
+
 ### Users, roles and the audit log
 
 Two roles are built in: **Admin** may do everything; **Member** may view, create, edit and operate pipelines, view and use connections, and view runs. Admins can define **custom roles** from individual permissions (each shown in plain words in the role editor) and give them to users. Nobody can grant a permission they don't hold, or reset the password of, change the role of or delete a user whose role allows more than theirs.
 
 Resetting a user's password signs them out everywhere. Deleting a user, or resetting a password, leaves the API keys they created working; both dialogs name those keys and link to them.
 
-The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, alert channels and API keys. Updates record which fields changed, never their values. Reads and failed sign-ins are not recorded.
+The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, alert channels, API keys and the organisation's name. Updates record which fields changed, never their values. Reads and failed sign-ins are not recorded.
 
 Sign-in is by email and password. After 5 failed attempts for one email from one address, further attempts are refused for 15 minutes.
 
@@ -144,7 +148,7 @@ Sign-in is by email and password. After 5 failed attempts for one email from one
 
 Scripts and CI call the API with an API key. Under **API keys**, choose a name, the permissions the key gets and when it expires (1 to 365 days, 90 by default). The key is shown once; DataRoute stores only its SHA-256.
 
-- **It belongs to the tenant**, not to the person who made it, so automation keeps working after they leave. The list shows who created each key and can be filtered by creator.
+- **It belongs to the organisation**, not to the person who made it, so automation keeps working after they leave. The list shows who created each key and can be filtered by creator.
 - **Its permissions are its own**, fixed when it is created: never more than its creator holds, and never any to manage users, roles or other keys, so a leaked key can't leave access behind once revoked.
 - **Rotate** gives a key a new secret and a new expiry under the same name and permissions. The old secret stops working at once, so update everything that uses it.
 - **Revoke** deletes the key; it stops working at once.
@@ -383,7 +387,7 @@ On Kubernetes, point `livenessProbe` and `readinessProbe` at these paths. The li
 
 Every engine process serves Prometheus metrics at `GET /metrics` on `DATAROUTE_OPS_PORT` (9110), as text or OpenMetrics, whichever the scraper asks for. Scrape all of them. The API's metrics are deliberately not on port 8000, which the web image exposes.
 
-No metric carries a pipeline or tenant label: series would grow with every customer, and which pipeline is failing is the product's question (the UI and alerts answer it), not the metrics backend's. The database is the record of every run and its row counts; the counters below are the same events added up for operators and lose increments when a process restarts. For per-pipeline charts in Grafana, query `pipeline_runs` through a Postgres data source.
+No metric carries a pipeline or organisation label: series would grow with every customer, and which pipeline is failing is the product's question (the UI and alerts answer it), not the metrics backend's. The database is the record of every run and its row counts; the counters below are the same events added up for operators and lose increments when a process restarts. For per-pipeline charts in Grafana, query `pipeline_runs` through a Postgres data source.
 
 | Metric | Type | From | What it says |
 |---|---|---|---|
@@ -393,7 +397,7 @@ No metric carries a pipeline or tenant label: series would grow with every custo
 | `dataroute_worker_busy` | gauge | worker | 1 while executing a run. Averaged over workers, it is utilisation. |
 | `dataroute_worker_loop_errors_total` | counter | worker | Claiming or bookkeeping that raised, apart from runs' own failures. |
 | `dataroute_heartbeat_failures_total` | counter | worker | Claim heartbeats that could not reach the database. Enough in a row and the sweep re-queues a live run. |
-| `dataroute_runs_active{status}` | gauge | scheduler | Runs in each active status (`QUEUED` … `MERGING`), across every tenant, as of the last tick. |
+| `dataroute_runs_active{status}` | gauge | scheduler | Runs in each active status (`QUEUED` … `MERGING`), across the deployment, as of the last tick. |
 | `dataroute_oldest_queued_run_age_seconds` | gauge | scheduler | How long the oldest run a worker could claim has waited; a retry still in its backoff doesn't count. |
 | `dataroute_runs_enqueued_total{kind}` | counter | scheduler | Runs queued, `scheduled` or `retry`. |
 | `dataroute_stale_claims_reclaimed_total` | counter | scheduler | Runs taken back from a worker that stopped heartbeating. |
@@ -402,7 +406,7 @@ No metric carries a pipeline or tenant label: series would grow with every custo
 | `dataroute_scheduler_last_tick_timestamp_seconds` | gauge | scheduler | When the last tick finished without raising. |
 | `dataroute_history_purged_total{table}` | counter | scheduler | Rows deleted under the retention settings: `pipeline_runs`, `audit_events` or `alert_deliveries`. |
 | `dataroute_alerts_sent_total{outcome}` | counter | scheduler | Alert deliveries attempted: `sent`, `retry` (tried again later) or `failed` (given up). |
-| `dataroute_alerts_pending` | gauge | scheduler | Alert deliveries waiting to be sent or retried, across every tenant, as of the last tick. |
+| `dataroute_alerts_pending` | gauge | scheduler | Alert deliveries waiting to be sent or retried, across the deployment, as of the last tick. |
 | `dataroute_oldest_pending_alert_age_seconds` | gauge | scheduler | How long the oldest pending alert delivery has waited. |
 | `dataroute_http_requests_total{method,route,status}` | counter | API | Requests by route template (`/pipelines/{pipeline_id}`), never the raw path. `route="unmatched"` is a request no route took, including the CSRF check's refusals. |
 | `dataroute_http_request_duration_seconds{method,route}` | histogram | API | Request time by route template. |
@@ -455,7 +459,8 @@ A worker's lines carry `worker_id`, and while it executes a run, `run_id` and `p
 - **Restart from…** never empties the destination (rows the source deleted stay, except after a `CDC` + `HARD_DELETE` re-snapshot), can't rewind a `CDC` pipeline to an earlier position (only re-snapshot it), and offers only the watermarks of the 20 latest successful runs kept by history retention that measured the current cursor column; there is no typed value.
 - **Alerts** are delivered at least once (a scheduler that dies after a receiver accepted an alert, before recording it, sends it again). A pipeline that fails and also misses its SLA alerts for each. A failed run that still had a retry, followed by a pause, a disable or a cancelled retry, never alerts, since nothing fails again. Nothing alerts while the scheduler itself is down; watch its last tick in Prometheus.
 - **API keys:** the rate limit is per API process and one number for every key; a key's allowed addresses are only as good as `DATAROUTE_TRUSTED_PROXIES` (a proxy not listed hides the client, and a client-reachable range listed lets clients claim any address); a tenant with no alert channel sees an expiring key only on the page; and rotation has no overlap, so the old secret stops working the moment the new one is issued.
-- **Access:** an unrestricted connection is open to everyone holding `connections:use` (browsing tables and schemas, which `pipelines:create` needs), for users and keys alike. Restricting one gates using its credentials, not seeing it or operating its existing pipelines, and admins can always use it. A key's list of restricted connections is fixed when it is made, like its permissions. Emails are unique across tenants, since sign-in is by email alone.
+- **Access:** an unrestricted connection is open to everyone holding `connections:use` (browsing tables and schemas, which `pipelines:create` needs), for users and keys alike. Restricting one gates using its credentials, not seeing it or operating its existing pipelines, and admins can always use it. A key's list of restricted connections is fixed when it is made, like its permissions.
+- **One organisation per deployment.** The database keeps a tenant id on every row, but only the seed script creates a tenant and nothing creates a second; sign-in is by email alone, so emails are unique in the deployment. Hosting several organisations in one deployment would need tenant-scoped sign-in and is not supported.
 - **Throttling is per process.** Each API replica keeps its own sign-in failure and key request counts, a restart clears them, and behind a proxy the client address is the proxy's unless the proxy is in `DATAROUTE_TRUSTED_PROXIES`.
 - **Sign-in is email and password only.** OAuth/SSO is not implemented.
 

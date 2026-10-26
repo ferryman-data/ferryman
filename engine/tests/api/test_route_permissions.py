@@ -64,6 +64,7 @@ EXPECTED = {
     ("POST", "/api-keys"): {"api_keys:create"},
     ("POST", "/api-keys/{key_id}/rotate"): {"api_keys:create"},
     ("PATCH", "/api-keys/{key_id}"): {"api_keys:create"},
+    ("PATCH", "/organisation"): {"organisation:update"},
     ("DELETE", "/api-keys/{key_id}"): {"api_keys:revoke"},
 }
 # Needs a login, nothing more: the shell and the catalog every signed-in user works with.

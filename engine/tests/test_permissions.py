@@ -25,6 +25,7 @@ CATALOG = {
     "audit:view",
     "alerts:view", "alerts:create", "alerts:update", "alerts:delete",
     "api_keys:view", "api_keys:create", "api_keys:revoke",
+    "organisation:update",
 }
 
 MEMBER = {
@@ -145,11 +146,12 @@ def test_a_custom_role_is_checked_for_what_it_needs():
     assert any("pipelines:delete" in p and "pipelines:view" in p for p in problems)
 
 
-def test_a_key_can_never_be_given_who_signs_in_what_a_role_allows_or_other_keys():
+def test_a_key_can_never_be_given_who_signs_in_what_a_role_allows_other_keys_or_the_organisation():
     assert ALL_PERMISSIONS - KEY_GRANTABLE == {
         "users:view", "users:create", "users:update", "users:set_role", "users:delete",
         "roles:view", "roles:create", "roles:update", "roles:delete",
         "api_keys:view", "api_keys:create", "api_keys:revoke",
+        "organisation:update",
     }
 
 

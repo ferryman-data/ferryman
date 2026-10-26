@@ -90,6 +90,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
 - **Tooltips:** an ⓘ tip is a `button.tip` beside the `<label>`, with a `role="tooltip"` `.tip-text` referenced by `aria-describedby`. Never put it inside the label, and never use `title`.
 - **Enums in words:**
   - Run statuses and roles are shown in words (`statusLabel`, `ROLES`).
+  - The tenant is "organisation" on screen (`/me`'s `tenant_name`); never show the word "tenant".
   - Read, write and delete strategies keep their enum names, with a tone per value (`lib/behaviorTags.ts`).
 
 ## Structure and accessibility

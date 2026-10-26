@@ -18,6 +18,8 @@ interface AuthState {
   signedOutReason: string | null
   login: (email: string, password: string) => Promise<void>
   logout: () => Promise<void>
+  // Reads /me again, after a change it carries (the organisation's name).
+  reload: () => Promise<void>
 }
 
 const AuthCtx = createContext<AuthState | null>(null)
@@ -68,9 +70,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await api.logout()
     setUser(null)
   }
+  const reload = async () => {
+    setUser(await api.me())
+  }
 
   return (
-    <AuthCtx.Provider value={{ user, loading, signedOutReason, login, logout }}>{children}</AuthCtx.Provider>
+    <AuthCtx.Provider value={{ user, loading, signedOutReason, login, logout, reload }}>
+      {children}
+    </AuthCtx.Provider>
   )
 }
 
