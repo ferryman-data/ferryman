@@ -236,21 +236,8 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
             <span className="muted small">Everyone else can still use connections that already have it.</span>
           </span>
         </label>
-        <label className="radio-block">
-          <input
-            type="radio"
-            name="cc-access"
-            checked={!restricted}
-            disabled={!editable}
-            onChange={() => setRestricted(false)}
-          />
-          <span>
-            Everyone who can create connections
-            <span className="muted small">
-              Anyone who can create a connection can point it at whatever this credential can sign in to.
-            </span>
-          </span>
-        </label>
+        {/* Under the choice they belong to, as on the connection form: after both radios, they read
+            as part of "Everyone who can create connections". */}
         {restricted && (
           <div className="access-roles" role="group" aria-label="Roles that can use it">
             {roleOptionsError && <p className="error">{roleOptionsError}</p>}
@@ -274,6 +261,21 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
             )}
           </div>
         )}
+        <label className="radio-block">
+          <input
+            type="radio"
+            name="cc-access"
+            checked={!restricted}
+            disabled={!editable}
+            onChange={() => setRestricted(false)}
+          />
+          <span>
+            Everyone who can create connections
+            <span className="muted small">
+              Anyone who can create a connection can point it at whatever this credential can sign in to.
+            </span>
+          </span>
+        </label>
       </fieldset>
       <div className="actions">
         {editable && (

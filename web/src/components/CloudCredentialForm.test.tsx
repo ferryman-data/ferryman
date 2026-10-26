@@ -85,6 +85,17 @@ describe('CloudCredentialForm', () => {
     )
   })
 
+  // After both radios, the boxes read as part of "Everyone who can create connections".
+  it('lists the roles under the choice they belong to', async () => {
+    signInAs('ADMIN')
+    renderForm()
+    const restricted = screen.getByRole('radio', { name: /Admins and the roles ticked/ })
+    const everyone = screen.getByRole('radio', { name: /Everyone who can create connections/ })
+    const roles = await screen.findByRole('group', { name: 'Roles that can use it' })
+    expect(restricted.compareDocumentPosition(roles) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(roles.compareDocumentPosition(everyone) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('opens a credential to everyone only when asked', async () => {
     signInAs('ADMIN')
     const create = vi.spyOn(api, 'createCloudCredential').mockResolvedValue(existing())
