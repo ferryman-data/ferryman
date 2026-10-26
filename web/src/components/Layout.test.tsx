@@ -302,3 +302,45 @@ describe('Layout mobile menu focus', () => {
     expect(event.defaultPrevented).toBe(false)
   })
 })
+
+describe('Layout rail', () => {
+  // jsdom has no layout, so the rail's width is stubbed: matchMedia answers the rail's query.
+  function railShell() {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('min-width: 1024px'),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    vi.spyOn(auth, 'useAuth').mockReturnValue({
+      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN', permissions: contract.roles.ADMIN },
+      loading: false,
+      login: vi.fn(),
+      logout: vi.fn(),
+      reload: vi.fn(),
+    } as never)
+    return render(
+      <MemoryRouter>
+        <ToastProvider>
+          <Layout />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+  }
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('keeps each link named, and shows the name beside the icon on hover', () => {
+    railShell()
+    const link = screen.getByRole('link', { name: 'Pipelines' })
+    // The name is the link's own text, so it is not repeated as a description.
+    expect(link).not.toHaveAttribute('aria-describedby')
+    fireEvent.mouseEnter(link.parentElement!)
+    expect(document.body.querySelector('.tip-bubble')).toHaveTextContent('Pipelines')
+  })
+
+  it('turns the account actions into named icon buttons', () => {
+    railShell()
+    expect(screen.getByRole('button', { name: 'Light mode' }).querySelector('svg')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Sign out' }).querySelector('svg')).not.toBeNull()
+  })
+})

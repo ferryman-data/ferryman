@@ -2592,12 +2592,56 @@ td.empty .empty-t {
 }
 
 /* ---------- Responsive ---------- */
-/* Three widths. Below 1600px the least-needed table columns (.wide-col) go; up to 1023px the
-   sidebar is a drawer behind a menu button and the next tier (.opt-col) goes; up to 640px
-   fields stack and the metrics take two columns. The drawer used to start at 640px, so a
-   tablet kept the 224px sidebar and had about 540px left for tables. */
+/* Below 1600px the least-needed table columns (.wide-col) go; from 1024 to 1279px the sidebar is
+   a rail of icons; up to 1023px it is a drawer behind a menu button and the next tier (.opt-col)
+   goes; up to 640px fields stack and the metrics take two columns. The drawer used to start at
+   640px, so a tablet kept the 224px sidebar and had about 540px left for tables. */
 @media (max-width: 1599px) {
   table.grid .wide-col {
+    display: none;
+  }
+}
+/* Keep in step with RAIL_QUERY in components/Layout.tsx. Between the drawer and 1280px the
+   sidebar is a 56px rail of icons: at 224px it left 752px at 1024, and the pipelines table needs
+   863. Names are hidden, not removed, so a link keeps its accessible name. */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .sidebar {
+    width: 56px;
+  }
+  .sidebar .brand-name,
+  .sidebar .nav-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .sidebar .brand {
+    justify-content: center;
+    padding: 0 0 var(--space-4);
+  }
+  .sidebar nav {
+    padding: 0 var(--space-2);
+  }
+  .sidebar nav .has-tip {
+    display: flex;
+  }
+  .sidebar .nav-item {
+    flex: 1;
+    justify-content: center;
+    padding: 0;
+  }
+  .sidebar .nav-item.active::before {
+    left: calc(-1 * var(--space-2));
+  }
+  .sidebar-footer {
+    margin-left: var(--space-2);
+    margin-right: var(--space-2);
+    padding: var(--space-4) 0 0;
+    align-items: center;
+  }
+  .sidebar-footer .who {
     display: none;
   }
 }
