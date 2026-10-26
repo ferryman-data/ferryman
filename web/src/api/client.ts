@@ -393,6 +393,8 @@ export const api = {
   login: (email: string, password: string) => request<User>('POST', '/auth/login', { email, password }),
   logout: () => request<void>('POST', '/auth/logout'),
   me: () => request<User>('GET', '/me'),
+  renameOrganisation: (name: string) =>
+    request<{ id: string; name: string }>('PATCH', '/organisation', { name }),
 
   listAudit: (params?: { action?: string; limit?: number; offset?: number }) => {
     const q = new URLSearchParams()

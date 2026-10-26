@@ -28,7 +28,10 @@ const LABELS: Record<string, string> = {
   'alert_channel.update': 'Edited alert channel',
   'alert_channel.delete': 'Deleted alert channel',
   'api_key.create': 'Created API key',
+  'api_key.rotate': 'Rotated API key',
+  'api_key.update': 'Changed API key addresses',
   'api_key.revoke': 'Revoked API key',
+  'organisation.update': 'Renamed organisation',
 }
 
 // An action nobody wrote wording for shows as it is: an unreadable event beats a hidden one.

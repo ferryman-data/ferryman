@@ -9,6 +9,7 @@ const GROUPS = [
   { resource: 'audit', label: 'Audit log' },
   { resource: 'alerts', label: 'Alerts' },
   { resource: 'api_keys', label: 'API keys' },
+  { resource: 'organisation', label: 'Organisation' },
 ]
 
 export interface PermissionGroup {

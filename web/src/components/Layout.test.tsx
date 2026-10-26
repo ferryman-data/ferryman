@@ -19,6 +19,7 @@ describe('navItemsFor', () => {
     expect(labels(['users:view'])).toEqual(['Overview', 'Users'])
     expect(labels(['roles:view'])).toEqual(['Overview', 'Roles'])
     expect(labels(['audit:view'])).toEqual(['Overview', 'Audit log'])
+    expect(labels(['organisation:update'])).toEqual(['Overview', 'Organisation'])
   })
 
   it('shows only the overview to someone who may view nothing', () => {
@@ -44,6 +45,7 @@ describe('navItemsFor', () => {
       'Alerts',
       'API keys',
       'Audit log',
+      'Organisation',
     ])
   })
 })
@@ -57,6 +59,7 @@ describe('Layout sign out', () => {
       loading: false,
       login: vi.fn(),
       logout: vi.fn().mockRejectedValue(new Error('gateway timeout')),
+      reload: vi.fn(),
     } as never)
     render(
       <MemoryRouter>
@@ -85,6 +88,7 @@ describe('Layout footer', () => {
       loading: false,
       login: vi.fn(),
       logout: vi.fn(),
+      reload: vi.fn(),
     } as never)
     render(
       <MemoryRouter>
@@ -107,6 +111,7 @@ describe('Layout skip link', () => {
       loading: false,
       login: vi.fn(),
       logout: vi.fn(),
+      reload: vi.fn(),
     } as never)
     const { container } = render(
       <MemoryRouter>
@@ -129,6 +134,7 @@ describe('Layout mobile menu', () => {
       loading: false,
       login: vi.fn(),
       logout: vi.fn(),
+      reload: vi.fn(),
     } as never)
     return render(
       <MemoryRouter>
@@ -214,6 +220,7 @@ describe('Layout mobile menu focus', () => {
       loading: false,
       login: vi.fn(),
       logout: vi.fn(),
+      reload: vi.fn(),
     } as never)
     return render(
       <MemoryRouter>

@@ -21,6 +21,7 @@ import AuditLog from './pages/AuditLog'
 import Alerts from './pages/Alerts'
 import ApiKeys from './pages/ApiKeys'
 import ApiKeyNew from './pages/ApiKeyNew'
+import Organisation from './pages/Organisation'
 import NotFound from './pages/NotFound'
 
 // The route table names the permission each page needs, in one place.
@@ -59,6 +60,7 @@ export default function App() {
         <Route path="/admin/alerts" element={guard('alerts:view', <Alerts />)} />
         <Route path="/admin/api-keys" element={guard('api_keys:view', <ApiKeys />)} />
         <Route path="/admin/api-keys/new" element={guard('api_keys:create', <ApiKeyNew />)} />
+        <Route path="/admin/organisation" element={guard('organisation:update', <Organisation />)} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

@@ -47,10 +47,19 @@ class UserOut(BaseModel):
 
 
 class MeOut(UserOut):
-    # The signed-in user's own view: the SPA shows which tenant it is working in.
+    # The signed-in user's own view: the SPA shows the organisation (the tenant) by name.
     tenant_name: str
     # What this user may do; the SPA hides what it can't, the API refuses it regardless.
     permissions: list[str]
+
+
+class OrganisationUpdate(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=255)]
+
+
+class OrganisationOut(BaseModel):
+    id: uuid.UUID
+    name: str
 
 
 class ConnectionCreate(BaseModel):
