@@ -106,6 +106,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
 - **Icon buttons:**
   - A repeated icon button names its object in its `aria-label` ("Delete orders"). Its short label, or the reason it is disabled, is a `components/Tooltip` around it, shown on hover and keyboard focus. Never `title`.
   - Its hover colour is an `act-*` class: run, resume and enable `--ok`; pause `--warn`; disable `--tag-magenta`; restart and test `--info`; edit `--tag-blue`; delete (`.danger`) `--danger`; anything else `--accent`.
+  - The Tooltip bubble never takes pointer events (it covers part of the button above); it stays open on hover by position (`useBubble`).
   - Row deletes use `components/DeleteButton`.
   - Icons are inline SVG at `--icon-sm`/`--icon-md`, stroke 1.5. Never a Unicode glyph.
 - **Dialogs:**

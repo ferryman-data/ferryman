@@ -52,7 +52,16 @@ describe('Tooltip', () => {
     expect(bubble()).toBeNull()
   })
 
-  it('stays open while the pointer is on the bubble', () => {
+  // The bubble takes no pointer events (checked in e2e: jsdom loads no CSS), so it follows the
+  // pointer by position. jsdom lays nothing out, so both boxes are stubbed.
+  const placeBubble = (wrap: HTMLElement) => {
+    wrap.getBoundingClientRect = () =>
+      ({ top: 100, bottom: 128, left: 100, right: 128, width: 28, height: 28 }) as DOMRect
+    bubble()!.getBoundingClientRect = () =>
+      ({ top: 70, bottom: 94, left: 90, right: 150, width: 60, height: 24 }) as DOMRect
+  }
+
+  it('stays open while the pointer is on the bubble, and closes once it leaves', () => {
     vi.useFakeTimers()
     render(
       <Tooltip text="Run now">
@@ -61,10 +70,18 @@ describe('Tooltip', () => {
     )
     const wrap = screen.getByRole('button').parentElement!
     fireEvent.mouseEnter(wrap)
+    placeBubble(wrap)
     fireEvent.mouseLeave(wrap)
-    fireEvent.mouseEnter(bubble()!)
+    fireEvent.mouseMove(document, { clientX: 95, clientY: 80 })
     act(() => vi.advanceTimersByTime(500))
     expect(bubble()).not.toBeNull()
+
+    fireEvent.mouseMove(document, { clientX: 300, clientY: 300 })
+    act(() => vi.advanceTimersByTime(50))
+    // Moving on doesn't postpone the close.
+    fireEvent.mouseMove(document, { clientX: 310, clientY: 300 })
+    act(() => vi.advanceTimersByTime(50))
+    expect(bubble()).toBeNull()
   })
 
   // jsdom never matches :focus-visible, so keyboard focus is stubbed; a real browser is checked in e2e.
@@ -98,6 +115,22 @@ describe('Tooltip', () => {
 
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(bubble()).toBeNull()
+  })
+
+  it('keeps a bubble opened by keyboard focus open wherever the pointer goes', () => {
+    vi.useFakeTimers()
+    keyboardFocus()
+    render(
+      <Tooltip text="Edit pipeline">
+        <button aria-label="Edit pipeline">x</button>
+      </Tooltip>,
+    )
+    const button = screen.getByRole('button')
+    act(() => button.focus())
+    placeBubble(button.parentElement!)
+    fireEvent.mouseMove(document, { clientX: 300, clientY: 300 })
+    act(() => vi.advanceTimersByTime(500))
+    expect(bubble()).not.toBeNull()
   })
 
   it('closes on blur', () => {

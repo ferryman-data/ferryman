@@ -15,23 +15,37 @@ import { createPortal } from 'react-dom'
 let closeShown: (() => void) | undefined
 
 // The bubble both kinds of tip share. It renders at <body>, positioned from its anchor, because a
-// table's scroll frame would clip it.
+// table's scroll frame would clip it. It takes no pointer events: in a column of buttons it covers
+// part of the one above, and that button's clicks must reach it.
 function useBubble(anchor: RefObject<HTMLElement | null>, text: string, side: 'above' | 'right' = 'above') {
   const bubble = useRef<HTMLSpanElement>(null)
   const hideTimer = useRef<number | undefined>(undefined)
+  const byPointer = useRef(false)
   const [open, setOpen] = useState(false)
   const [close] = useState(() => () => setOpen(false))
 
-  const show = () => {
-    window.clearTimeout(hideTimer.current)
+  // Stable, as close is, because the pointer effect below uses them.
+  const [{ cancelHide, hideSoon }] = useState(() => {
+    const cancelHide = () => {
+      window.clearTimeout(hideTimer.current)
+      hideTimer.current = undefined
+    }
+    // A short grace, so the pointer can cross the gap onto the bubble (WCAG 1.4.13).
+    const hideSoon = () => {
+      cancelHide()
+      hideTimer.current = window.setTimeout(() => {
+        hideTimer.current = undefined
+        setOpen(false)
+      }, 100)
+    }
+    return { cancelHide, hideSoon }
+  })
+  const show = (via: 'pointer' | 'focus' = 'pointer') => {
+    cancelHide()
+    byPointer.current = via === 'pointer'
     if (closeShown !== close) closeShown?.()
     closeShown = close
     setOpen(true)
-  }
-  // A short grace, so the pointer can move onto the bubble without it closing (WCAG 1.4.13).
-  const hideSoon = () => {
-    window.clearTimeout(hideTimer.current)
-    hideTimer.current = window.setTimeout(() => setOpen(false), 100)
   }
   useEffect(
     () => () => {
@@ -40,6 +54,24 @@ function useBubble(anchor: RefObject<HTMLElement | null>, text: string, side: 'a
     },
     [close],
   )
+
+  // Hoverable without taking the pointer: a bubble opened by the pointer stays open while the
+  // pointer is over it, and closes after the grace once it is over neither the bubble nor the
+  // anchor. One opened by keyboard focus ignores the pointer.
+  useEffect(() => {
+    if (!open) return
+    const within = (el: HTMLElement | null, e: MouseEvent) => {
+      const r = el?.getBoundingClientRect()
+      return !!r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
+    }
+    const onMove = (e: MouseEvent) => {
+      if (!byPointer.current) return
+      if (within(bubble.current, e)) cancelHide()
+      else if (!within(anchor.current, e) && hideTimer.current === undefined) hideSoon()
+    }
+    document.addEventListener('mousemove', onMove)
+    return () => document.removeEventListener('mousemove', onMove)
+  }, [open, anchor, cancelHide, hideSoon])
 
   useEffect(() => {
     if (!open) return
@@ -81,13 +113,7 @@ function useBubble(anchor: RefObject<HTMLElement | null>, text: string, side: 'a
   const node =
     open &&
     createPortal(
-      <span
-        ref={bubble}
-        className="tip-bubble"
-        aria-hidden="true"
-        onMouseEnter={show}
-        onMouseLeave={hideSoon}
-      >
+      <span ref={bubble} className="tip-bubble" aria-hidden="true">
         {text}
       </span>,
       document.body,
@@ -127,11 +153,11 @@ export default function Tooltip({
     <span
       className="has-tip"
       ref={wrap}
-      onMouseEnter={show}
+      onMouseEnter={() => show()}
       onMouseLeave={hideSoon}
       onFocus={(e) => {
         // A click focuses the button too; only keyboard focus opens it.
-        if (focusVisible(e.target)) show()
+        if (focusVisible(e.target)) show('focus')
       }}
       onBlur={close}
     >

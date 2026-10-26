@@ -2309,6 +2309,7 @@ table.grid td.actions-cell .row-actions {
 .tip-bubble {
   position: fixed;
   z-index: 200;
+  pointer-events: none;
   max-width: 280px;
   padding: var(--space-1) var(--space-2);
   background: var(--surface-3);
