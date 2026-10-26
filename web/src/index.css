@@ -902,7 +902,7 @@ table.grid td.grow {
   color: var(--muted);
   flex-shrink: 0;
 }
-/* Message rows and the expanded run panel span the table and wrap normally. */
+/* Message rows and an opened row's panel span the table and wrap normally. */
 table.grid td[colspan] {
   width: auto;
   height: auto;
@@ -1479,8 +1479,8 @@ table.grid td.last-run {
   }
 }
 
-/* Run detail expansion panel */
-.run-detail {
+/* The panel an opened row shows (a run, an audit event). */
+.row-detail {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -1489,39 +1489,39 @@ table.grid td.last-run {
   background: var(--surface-2);
   border-radius: var(--radius-md);
 }
-.run-detail .phases {
+.row-detail .phases {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3) var(--space-8);
 }
-.run-detail .phases > div {
+.row-detail .phases > div {
   display: flex;
   flex-direction: column;
   gap: 0;
 }
-.run-detail .phases .k {
+.row-detail .phases .k {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--muted);
 }
-.run-detail .phases .v {
+.row-detail .phases .v {
   font-size: var(--fs-base);
   font-variant-numeric: tabular-nums;
 }
-.run-detail .phases .d {
+.row-detail .phases .d {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
-.run-detail .meta {
+.row-detail .meta {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   color: var(--muted);
 }
-.run-detail .sect {
+.row-detail .sect {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
@@ -1530,20 +1530,20 @@ table.grid td.last-run {
 }
 
 /* The verdict leads the panel: what went wrong, then whether it will be retried. */
-.run-detail .triage {
+.row-detail .triage {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
 }
-.run-detail .triage p {
+.row-detail .triage p {
   margin: 0;
 }
-.run-detail .err-headline {
+.row-detail .err-headline {
   color: var(--text);
   font-weight: var(--fw-semibold);
   overflow-wrap: anywhere;
 }
-.run-detail .err-more summary {
+.row-detail .err-more summary {
   cursor: pointer;
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
@@ -2732,6 +2732,15 @@ td.empty .empty-t {
 @media (max-width: 640px) {
   .content {
     padding: var(--space-5) var(--space-4) var(--space-8);
+  }
+  /* A label column of 140px left a dialog's values about 150px at 375, and an email broke
+     mid-word: each row stacks, its label above its value. The details card stacks already. */
+  .kv > div {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .kv dt {
+    color: var(--muted);
   }
   /* Two columns here: each row starts at the card's edge, not only the first cell. */
   .detail-card .metric-strip.totals .cell {

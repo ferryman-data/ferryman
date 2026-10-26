@@ -133,7 +133,7 @@ export default function AuditLog() {
                   {isOpen && (
                     <tr id={`audit-${e.id}`}>
                       <td colSpan={5}>
-                        <div className="run-detail">
+                        <div className="row-detail">
                           <div className="phases">
                             <div>
                               <span className="k">Time</span>

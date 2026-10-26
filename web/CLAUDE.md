@@ -116,7 +116,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - Every one sits in a `div.table-scroll` and has one `.grow` column. Never make the table `overflow: hidden`.
   - Long values go in a `.cap` span (or a `.grow` cell) inside `FullText` (`components/Tooltip`), which shows the whole value on hover only when it is cut. Never `title`, and never a tab stop for it. Past a 1440px table each cap widens by `--cap-grow` (`.table-scroll` is a size container), so wide screens share the space instead of giving it all to `.grow`.
   - Row actions go in a sticky `actions-cell`.
-  - A row that opens to show more (runs, audit events) toggles from a `.row-toggle` button with `aria-expanded`/`aria-controls`, into a `td[colspan]` holding a `.run-detail` panel.
+  - A row that opens to show more (runs, audit events) toggles from a `.row-toggle` button with `aria-expanded`/`aria-controls`, into a `td[colspan]` holding a `.row-detail` panel.
   - Low-value columns get a tier: `wide-col` hides below 1600px, `opt-col` up to 1023px.
   - Up to 640px a list table is cards: every cell but the first, the actions and `card-hide` cells carries a `data-label` equal to its header (`test/cards.ts:expectCardLabels`). The primary-key picker (`col-table`) stays a table.
 - **Drawer:** up to 1023px the sidebar is a drawer. `DRAWER_QUERY` in `Layout.tsx` and the CSS media query must agree.
