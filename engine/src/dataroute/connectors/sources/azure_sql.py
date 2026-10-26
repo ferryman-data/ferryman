@@ -3,6 +3,7 @@ import struct
 from datetime import datetime, timedelta, timezone
 from typing import Iterator
 
+from dataroute import cloud
 from dataroute.connectors.base import BaseSource, SourceSchema
 from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from dataroute.enums import ReadStrategy
@@ -78,7 +79,18 @@ def _braced(value) -> str:
     return "{" + str(value).replace("}", "}}") + "}"
 
 
-def _build_connection_string(config: dict) -> str:
+# msodbcsql.h's SQL_COPT_SS_ACCESS_TOKEN (SQL_COPT_SS_BASE + 56): a Microsoft Entra token to sign
+# in with, set before connecting.
+_SQL_COPT_SS_ACCESS_TOKEN = 1256
+
+
+def _access_token(token: str) -> bytes:
+    # The driver's ACCESSTOKEN: a 4-byte length, then the token as UTF-16-LE, no terminator.
+    data = token.encode("utf-16-le")
+    return struct.pack(f"<I{len(data)}s", len(data), data)
+
+
+def _build_connection_string(config: dict, *, by_token: bool = False) -> str:
     # Checked here as well as in config_schema: /test connects a stored config without
     # re-validating it.
     driver = config.get("odbc_driver", _DEFAULT_DRIVER)
@@ -97,8 +109,11 @@ def _build_connection_string(config: dict) -> str:
         f"DRIVER={{{driver}}}",
         f"SERVER={_braced(server)}",
         f"DATABASE={_braced(config['database'])}",
-        f"UID={_braced(config['user'])}",
-        f"PWD={_braced(config.get('password', ''))}",
+    ]
+    # Signing in with a token, the driver refuses UID and PWD alongside it.
+    if not by_token:
+        parts += [f"UID={_braced(config['user'])}", f"PWD={_braced(config.get('password', ''))}"]
+    parts += [
         f"Encrypt={flags['encrypt']}",
         f"TrustServerCertificate={flags['trust_server_certificate']}",
     ]
@@ -280,6 +295,15 @@ class AzureSqlSource(BaseSource):
     namespace_key = "schema"
     namespace_label = "Schema"
     default_namespace = "dbo"
+    # An Entra token names who signs in, so a credential replaces the user as well as the password.
+    cloud_database = cloud.AZURE_SQL
+    cloud_replaces = ("user", "password")
+    cloud_needs = {
+        cloud.AZURE: (
+            "Encrypt yes, Trust server certificate no, a server ending in .database.windows.net, and "
+            "a database user for the app: CREATE USER [app name] FROM EXTERNAL PROVIDER."
+        ),
+    }
     config_schema = {
         "type": "object",
         "properties": {
@@ -349,7 +373,7 @@ class AzureSqlSource(BaseSource):
                 "type": "string",
                 "title": "User",
                 "x-group": "credentials",
-                "description": "SQL login username.",
+                "description": "SQL login username. Not used with a cloud credential.",
             },
             "password": {
                 "type": "string",
@@ -358,7 +382,8 @@ class AzureSqlSource(BaseSource):
                 "description": "Password for the login. Stored encrypted; never returned.",
             },
         },
-        "required": ["server", "database", "user"],
+        # user is required with a password (secrets.check_sign_in): a cloud credential replaces it.
+        "required": ["server", "database"],
         # A misspelled key was silently ignored, falling back to the default.
         "additionalProperties": False,
     }
@@ -378,8 +403,14 @@ class AzureSqlSource(BaseSource):
         check_endpoint(config["server"], config.get("port", 1433))
         self._schema = config.get("schema", "dbo")
         self._page_size = config.get("page_size", _DEFAULT_PAGE_SIZE)
+        # Off before the process's first connection, which is where it takes effect: unixODBC's
+        # pool doesn't tell access tokens apart, so a pooled connection signed in as one identity
+        # could be handed to a connect with another's token.
+        pyodbc.pooling = False
+        by_token = self.cloud_token is not None
+        token = {"attrs_before": {_SQL_COPT_SS_ACCESS_TOKEN: _access_token(self.cloud_token)}} if by_token else {}
         self._conn = pyodbc.connect(
-            _build_connection_string(config), timeout=CONNECT_TIMEOUT_SECONDS
+            _build_connection_string(config, by_token=by_token), timeout=CONNECT_TIMEOUT_SECONDS, **token
         )
         self._conn.add_output_converter(_SQL_SS_TIMESTAMPOFFSET, _datetimeoffset)
 

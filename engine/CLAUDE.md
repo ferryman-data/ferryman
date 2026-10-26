@@ -242,8 +242,10 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Cloud credentials:**
   - `cloud.py` is the only code that talks to Azure or AWS. It imports botocore lazily, from the `aws` extra.
   - `cloud_credentials:*` is never key-grantable, and a new credential is for admins only (`access_roles` `[]`).
-  - A connection signs in with a password or a cloud credential (`cloud_credential_id`, a foreign key), never both. Every connect resolves through `secrets.resolve_connection`, which makes a fresh token each time; never cache one.
-  - A token goes only over SSL `require` or stricter, and an Azure one only to `*.postgres.database.azure.com` (`cloud.sign_in_problem`, checked on save and on every connect).
+  - A connection signs in with a password or a cloud credential (`cloud_credential_id`, a foreign key), never both; with one, the connector's `cloud_replaces` are left out, and without, those that aren't secrets are required (`secrets.check_sign_in`).
+  - Every connect resolves through `secrets.resolve_connection`, which makes a fresh token each time and sets it on the connector (`cloud_token`), never in a config. Never cache one.
+  - A token goes only over an encrypted connection (Postgres SSL `require` or stricter; Azure SQL `Encrypt=yes`, `TrustServerCertificate=no`), and an Azure one only to Azure's own hosts for that service (`cloud.sign_in_problem`, checked on save and on every connect).
+  - Azure SQL takes the token through `SQL_COPT_SS_ACCESS_TOKEN`, with no `UID` or `PWD`, and ODBC pooling off: unixODBC's pool doesn't tell tokens apart.
   - Giving a connection a credential, or changing any setting of one that has it, needs `cloud_credentials.can_attach`; a rename doesn't. A credential in use can't be deleted (409).
   - A cloud's refusal is FAILED and retried, not `CONFIG_ERROR`.
 - **Client address:** `request.client.host` is the client only through uvicorn's proxy headers with `forwarded_allow_ips=Settings.trusted_proxies` (`api/__main__.py`). Never read `X-Forwarded-For` yourself, and never trust `*`.

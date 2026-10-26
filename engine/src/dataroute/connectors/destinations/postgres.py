@@ -278,6 +278,13 @@ class PostgresDestination(BaseDestination):
         "additionalProperties": False,
     }
     cloud_database = cloud.POSTGRES
+    cloud_needs = {
+        cloud.AZURE: (
+            "SSL mode require or stricter, a host ending in .postgres.database.azure.com, and User "
+            "the name the app was given in the database."
+        ),
+        cloud.AWS: "SSL mode require or stricter, and User a database user granted the rds_iam role.",
+    }
     config_schema = {
         "type": "object",
         "properties": {
@@ -356,7 +363,8 @@ class PostgresDestination(BaseDestination):
             port=config.get("port", 5432),
             dbname=config["dbname"],
             user=config["user"],
-            password=config.get("password"),
+            # As PostgresSource: a cloud credential's token is the password.
+            password=self.cloud_token or config.get("password"),
             sslmode=config.get("sslmode"),
             connect_timeout=CONNECT_TIMEOUT_SECONDS,
         )

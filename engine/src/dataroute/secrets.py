@@ -156,13 +156,33 @@ def resolve_config(
     return out
 
 
+def check_sign_in(connector, config: dict, by_cloud: bool) -> None:
+    # A connection signs in with a password or a cloud credential. With a credential, the
+    # settings its sign-in replaces (cloud_replaces) are left out; without one, those that aren't
+    # secrets are required (Azure SQL's user), which its config_schema can't say on its own.
+    replaced = connector.cloud_replaces if connector.cloud_database else ()
+    if by_cloud:
+        given = [key for key in replaced if config.get(key)]
+        if given:
+            raise PipelineConfigError(
+                "A connection signs in with a password or a cloud credential, not both: with a "
+                f"credential, leave out {', '.join(given)}"
+            )
+        return
+    secrets = secret_fields(connector.config_schema)
+    missing = [key for key in replaced if key not in secrets and not config.get(key)]
+    if missing:
+        raise PipelineConfigError(f"{', '.join(missing)} is required to sign in with a password")
+
+
 def resolve_connection(
     config: dict, cloud_credential_id, resolver: SecretResolver, session, *, connector, tenant_id: uuid.UUID
 ) -> dict:
-    # A connection's config as its connector connects with it: its own secrets resolved, and,
-    # when it signs in with a cloud credential, a token from that cloud as its password. The one
-    # place either happens, for runs and for the API's connects alike.
+    # A connection's config as its connector connects with it, its own secrets resolved; when it
+    # signs in with a cloud credential, a token from that cloud is set on the connector instead
+    # (connector.cloud_token). The one place either happens, for runs and for the API's connects.
     out = resolve_config(config, resolver, config_schema=connector.config_schema, tenant_id=tenant_id)
+    check_sign_in(connector, out, by_cloud=cloud_credential_id is not None)
     if cloud_credential_id is None:
         return out
     credential = session.get(CloudCredential, cloud_credential_id)
@@ -172,7 +192,7 @@ def resolve_connection(
     if problem:
         raise PipelineConfigError(problem)
     secret = resolver.resolve(credential.secret_id.hex, tenant_id)
-    out["password"] = cloud.database_password(
+    connector.cloud_token = cloud.database_token(
         connector.cloud_database, credential.provider, credential.settings, secret, out
     )
     return out

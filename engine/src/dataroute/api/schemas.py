@@ -321,6 +321,10 @@ class CatalogConnectorOut(BaseModel):
     max_name_bytes: int | None = None
     # The clouds whose credentials it can sign in with, in place of a password.
     cloud_sign_in: list[str] | None = None
+    # The settings a cloud sign-in takes the place of (password; Azure SQL's user too).
+    cloud_replaces: list[str] | None = None
+    # Per cloud, what the database and the connection need for its sign-in.
+    cloud_needs: dict[str, str] | None = None
 
 
 class ConnectionTestOut(BaseModel):

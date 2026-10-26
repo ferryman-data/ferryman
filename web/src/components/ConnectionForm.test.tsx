@@ -495,7 +495,14 @@ describe('ConnectionForm access', () => {
 describe('ConnectionForm sign-in', () => {
   afterEach(() => vi.restoreAllMocks())
 
-  const cloudCatalog: ConnectorCatalogEntry[] = [{ ...catalog[0], cloud_sign_in: ['azure', 'aws'] }]
+  const cloudCatalog: ConnectorCatalogEntry[] = [
+    {
+      ...catalog[0],
+      cloud_sign_in: ['azure', 'aws'],
+      cloud_replaces: ['password'],
+      cloud_needs: { azure: 'A host ending in .postgres.database.azure.com.', aws: 'The rds_iam role.' },
+    },
+  ]
   const usable = [
     { id: 'c1', name: 'prod-azure', provider: 'azure' as const },
     { id: 'c2', name: 'prod-aws', provider: 'aws' as const },
@@ -524,7 +531,8 @@ describe('ConnectionForm sign-in', () => {
     const save = screen.getByRole('button', { name: 'Create connection' })
     expect(save).toBeDisabled()
     await chooseCredential('prod-azure')
-    expect(screen.getByText(/host must end in \.postgres\.database\.azure\.com/)).toBeInTheDocument()
+    // What this connector needs for that cloud, as the server says it.
+    expect(screen.getByText('A host ending in .postgres.database.azure.com.')).toBeInTheDocument()
     fireEvent.submit(save.closest('form')!)
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
     expect(create.mock.calls[0][0].cloud_credential_id).toBe('c1')
@@ -590,5 +598,53 @@ describe('ConnectionForm sign-in', () => {
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
     expect(create.mock.calls[0][0]).not.toHaveProperty('cloud_credential_id')
     expect(credentials).not.toHaveBeenCalled()
+  })
+
+  const sqlCatalog: ConnectorCatalogEntry[] = [
+    {
+      name: 'azuresql',
+      display_name: 'SQL Server / Azure SQL',
+      role: 'source',
+      config_schema: {
+        type: 'object',
+        properties: {
+          server: { type: 'string', title: 'Server' },
+          database: { type: 'string', title: 'Database' },
+          user: { type: 'string', title: 'User', 'x-group': 'credentials' },
+          password: { type: 'string', title: 'Password', 'x-secret': true },
+        },
+        required: ['server', 'database'],
+      },
+      supported_strategies: ['FULL_LOAD'],
+      cloud_sign_in: ['azure'],
+      cloud_replaces: ['user', 'password'],
+      cloud_needs: { azure: 'CREATE USER [app name] FROM EXTERNAL PROVIDER.' },
+    },
+  ]
+
+  it('needs a user for an Azure SQL password, and none with a credential', async () => {
+    vi.spyOn(api, 'connectionCloudCredentials').mockResolvedValue(usable)
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    pick(sqlCatalog, 'azuresql')
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'orders' } })
+    fireEvent.change(screen.getByLabelText(/^Server/), { target: { value: 'prod.database.windows.net' } })
+    fireEvent.change(screen.getByLabelText(/^Database/), { target: { value: 'app' } })
+    const save = screen.getByRole('button', { name: 'Create connection' })
+    // With a password, User is required though the schema can't say so.
+    expect(screen.getByText('User').closest('label')).toHaveTextContent('User *')
+    expect(save).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('radio', { name: /^Cloud credential/ }))
+    expect(screen.queryByLabelText(/^User/)).toBeNull()
+    expect(screen.queryByLabelText('Password')).toBeNull()
+    // Only the Azure credential: Azure SQL takes no AWS one.
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Cloud credential' }))
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['prod-azureMicrosoft Azure'])
+    fireEvent.click(screen.getByRole('option', { name: /prod-azure/ }))
+    expect(screen.getByText('CREATE USER [app name] FROM EXTERNAL PROVIDER.')).toBeInTheDocument()
+    fireEvent.submit(save.closest('form')!)
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create.mock.calls[0][0].config).toEqual({ server: 'prod.database.windows.net', database: 'app' })
+    expect(create.mock.calls[0][0].cloud_credential_id).toBe('c1')
   })
 })

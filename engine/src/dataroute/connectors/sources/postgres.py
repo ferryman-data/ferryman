@@ -123,6 +123,13 @@ class PostgresSource(BaseSource):
         "A source user with the REPLICATION attribute.",
     ]
     cloud_database = cloud.POSTGRES
+    cloud_needs = {
+        cloud.AZURE: (
+            "SSL mode require or stricter, a host ending in .postgres.database.azure.com, and User "
+            "the name the app was given in the database."
+        ),
+        cloud.AWS: "SSL mode require or stricter, and User a database user granted the rds_iam role.",
+    }
     config_schema = {
         "type": "object",
         "properties": {
@@ -195,7 +202,8 @@ class PostgresSource(BaseSource):
             port=c.get("port", 5432),
             dbname=c["dbname"],
             user=c["user"],
-            password=c.get("password"),
+            # A cloud credential's token is the password (Entra and RDS IAM alike).
+            password=self.cloud_token or c.get("password"),
             sslmode=c.get("sslmode"),
             connect_timeout=CONNECT_TIMEOUT_SECONDS,
         )

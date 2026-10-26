@@ -1,14 +1,16 @@
-# Signing in to Postgres with a cloud credential
+# Signing in to a database with a cloud credential
 
-A Postgres connection can sign in with one of the organisation's cloud credentials instead of a
-password: for each connection it opens, DataRoute asks the cloud for a token and sends it as the
-password. Set the credential up once under **Organisation**, then pick **Sign in with: Cloud
-credential** on the connection.
+A Postgres or Azure SQL connection can sign in with one of the organisation's cloud credentials
+instead of a password: for each connection it opens, DataRoute asks the cloud for a token and
+signs in with it. Set the credential up once under **Organisation**, then pick **Sign in with:
+Cloud credential** on the connection.
 
-Both clouds need:
+Every cloud sign-in needs:
 
-- **SSL mode** `require`, `verify-ca` or `verify-full`: the token is the password.
-- **User**: the database role the cloud identity signs in as (below).
+- **An encrypted connection.** Postgres: SSL mode `require`, `verify-ca` or `verify-full`. Azure
+  SQL: Encrypt `yes` and Trust server certificate `no`.
+- **A database user for the cloud identity** (below). Postgres names it in **User**; Azure SQL
+  takes it from the token, so its User field goes away.
 - The API and the workers can reach the cloud's sign-in host: `login.microsoftonline.com` for
   Azure; for AWS, STS only when the credential assumes a role (an RDS token is signed without
   calling AWS).
@@ -62,6 +64,24 @@ Both clouds need:
    the database, SSL mode `require`, **User** `dataroute`, **Sign in with: Cloud credential** and
    the credential.
 
+## Azure SQL Database or Managed Instance
+
+1. **App registration and cloud credential**, as steps 1 and 2 for Azure Postgres above.
+2. **Entra admin on the server.** On the logical server's (or managed instance's) **Microsoft Entra
+   ID** page, set yourself or a group you're in as the Microsoft Entra admin.
+3. **A user for the app.** Connect to the database the connection reads, as that admin (Azure Data
+   Studio or SSMS with Microsoft Entra sign-in), and run:
+
+   ```sql
+   CREATE USER [<app display name>] FROM EXTERNAL PROVIDER;
+   ALTER ROLE db_datareader ADD MEMBER [<app display name>];
+   ```
+
+4. **Connection.** Server `<server>.database.windows.net` (it must end in `.database.windows.net`;
+   a managed instance's host does), the database, Encrypt `yes`, Trust server certificate `no`,
+   **Sign in with: Cloud credential** and the credential. There is no User: the token says who
+   signs in.
+
 ## Checking it end to end
 
 DataRoute's tests replace both clouds with stand-ins, so before relying on this, check it against
@@ -70,12 +90,14 @@ your own accounts:
 1. **Test sign-in** on the credential answers as above.
 2. **Test** on the connection says connected. That is a real token sent to the real server.
 3. A pipeline from (or to) the connection runs to **Succeeded**.
-4. **Wrong user:** change User to a name with no role. Test fails with the server's refusal
-   (for RDS, `PAM authentication failed for user …`).
-5. **Unencrypted:** set SSL mode to `prefer` and save. Saving is refused: "A cloud sign-in sends a
-   token as the password, so the connection must be encrypted…".
+4. **Wrong user:** change User to a name with no role (Postgres), or drop the app's user from the
+   database (Azure SQL). Test fails with the server's refusal (for RDS, `PAM authentication failed
+   for user …`).
+5. **Unencrypted:** set SSL mode to `prefer` (Postgres), or Trust server certificate to `yes`
+   (Azure SQL), and save. Saving is refused, saying the connection must be encrypted.
 6. **Azure host:** set an Azure connection's host to anything outside
-   `.postgres.database.azure.com`. Saving is refused.
+   `.postgres.database.azure.com` (Postgres) or `.database.windows.net` (Azure SQL). Saving is
+   refused.
 7. **In use:** delete the credential while the connection uses it. It is refused with the
    connection's name.
 8. **Revoked secret:** delete the client secret in Entra (or deactivate the access key). The next

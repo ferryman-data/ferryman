@@ -22,7 +22,7 @@ from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.secret import Secret
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.errors import PipelineConfigError
-from dataroute.secrets import db_then_env_resolver, resolve_connection, secret_fields
+from dataroute.secrets import check_sign_in, db_then_env_resolver, resolve_connection, secret_fields
 
 _MODELS = {"source": SourceConfig, "destination": DestinationConfig}
 
@@ -136,16 +136,16 @@ def _cloud_sign_in(session, actor: Principal, connector, config: dict, credentia
     # cloud the connector can sign in to, and allowed to send its token where the config points.
     # Giving it to a connection, or repointing a connection that has it, sends a token wherever
     # the config says, so it takes the right to use the credential (changed), as a password's
-    # re-entry does.
+    # re-entry does. Without one, what a password sign-in needs (check_sign_in).
+    try:
+        check_sign_in(connector, config, by_cloud=credential_id is not None)
+    except PipelineConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if credential_id is None:
         return None
     credential = session.get(CloudCredential, credential_id)
     if credential is None or credential.tenant_id != actor.tenant_id:
         raise HTTPException(status_code=400, detail="Unknown cloud credential")
-    if any(config.get(name) for name in secret_fields(connector.config_schema)):
-        raise HTTPException(
-            status_code=400, detail="A connection signs in with a password or a cloud credential, not both"
-        )
     problem = cloud.sign_in_problem(connector.cloud_database, credential.provider, config)
     if problem:
         raise HTTPException(status_code=400, detail=problem)

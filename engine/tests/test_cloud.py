@@ -184,7 +184,7 @@ def test_where_a_token_may_go(provider, config, problem):
 
 def test_azure_postgres_gets_a_token_for_the_postgres_audience(monkeypatch):
     opener = _opener(monkeypatch, {"access_token": "pg-token"})
-    assert cloud.database_password(cloud.POSTGRES, "azure", AZURE, "s3cret", AZURE_PG) == "pg-token"
+    assert cloud.database_token(cloud.POSTGRES, "azure", AZURE, "s3cret", AZURE_PG) == "pg-token"
     body = urllib.parse.parse_qs(opener.requests[0][0].data.decode())
     assert body["scope"] == ["https://ossrdbms-aad.database.windows.net/.default"]
 
@@ -192,11 +192,11 @@ def test_azure_postgres_gets_a_token_for_the_postgres_audience(monkeypatch):
 def test_a_refused_config_gets_no_token(monkeypatch):
     _opener(monkeypatch, AssertionError("no request expected"))
     with pytest.raises(ValueError, match="must end in"):
-        cloud.database_password(cloud.POSTGRES, "azure", AZURE, "s3cret", {**AZURE_PG, "host": "db.example.com"})
+        cloud.database_token(cloud.POSTGRES, "azure", AZURE, "s3cret", {**AZURE_PG, "host": "db.example.com"})
 
 
 def test_an_rds_token_is_signed_for_the_database_s_host_port_user_and_region():
-    token = cloud.database_password(cloud.POSTGRES, "aws", AWS, "secret", RDS)
+    token = cloud.database_token(cloud.POSTGRES, "aws", AWS, "secret", RDS)
     host, query = token.split("/?", 1)
     assert host == "prod.abc123.us-east-2.rds.amazonaws.com:5432"
     params = urllib.parse.parse_qs(query)
@@ -238,3 +238,30 @@ def test_an_rds_token_with_a_role_is_signed_by_the_role_s_session(monkeypatch):
     assert made == [("sts", AWS["access_key_id"]), ("rds", "ASIATEMPORARYKEY0001")]
     params = urllib.parse.parse_qs(token.split("/?", 1)[1])
     assert params["X-Amz-Security-Token"] == ["session-token"]
+
+
+AZURE_SQL = {"server": "prod.database.windows.net", "database": "app"}
+
+
+@pytest.mark.parametrize("config,problem", [
+    (AZURE_SQL, None),
+    ({**AZURE_SQL, "server": "mi-prod.abc123.database.windows.net"}, None),
+    ({**AZURE_SQL, "server": "prod.database.windows.net.evil.example"}, "must end in .database.windows.net"),
+    ({**AZURE_SQL, "encrypt": "no"}, "set Encrypt to yes"),
+    ({**AZURE_SQL, "trust_server_certificate": "yes"}, "Trust server certificate to no"),
+])
+def test_where_an_azure_sql_token_may_go(config, problem):
+    found = cloud.sign_in_problem(cloud.AZURE_SQL, "azure", config)
+    assert (found is None) if problem is None else (problem in found)
+
+
+def test_azure_sql_takes_no_aws_credential():
+    assert "can't sign in with an AWS credential" in cloud.sign_in_problem(cloud.AZURE_SQL, "aws", AZURE_SQL)
+
+
+def test_azure_sql_gets_a_token_for_the_sql_audience(monkeypatch):
+    opener = _opener(monkeypatch, {"access_token": "sql-token"})
+    assert cloud.database_token(cloud.AZURE_SQL, "azure", AZURE, "s3cret", AZURE_SQL) == "sql-token"
+    body = urllib.parse.parse_qs(opener.requests[0][0].data.decode())
+    assert body["scope"] == ["https://database.windows.net/.default"]
+
