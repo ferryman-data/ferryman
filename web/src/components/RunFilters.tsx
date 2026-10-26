@@ -38,7 +38,11 @@ export default function RunFilters({ statuses, status, onStatus, pipelines, pipe
           placeholder="All statuses"
           options={[
             { value: '', label: 'All statuses' },
-            ...statuses.map((s) => ({ value: s.value, label: statusLabel(s.value), title: s.description })),
+            ...statuses.map((s) => ({
+              value: s.value,
+              label: statusLabel(s.value),
+              description: s.description,
+            })),
           ]}
           onChange={onStatus}
         />

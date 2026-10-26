@@ -299,7 +299,10 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           {nextRun && (
             <div>
               <dt>Next run</dt>
-              <dd title={shortWhen(nextRun.at)}>{nextRunText(nextRun, now)}</dd>
+              <dd>
+                {nextRunText(nextRun, now)}
+                <span className="muted">{shortWhen(nextRun.at)}</span>
+              </dd>
             </div>
           )}
         </dl>

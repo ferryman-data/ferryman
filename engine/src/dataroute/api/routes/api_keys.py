@@ -17,7 +17,7 @@ def list_keys(actor=Depends(require("api_keys:view")), db=Depends(get_session)):
 
 
 @router.get("/api-keys/permissions", response_model=list[PermissionOut])
-def grantable_permissions(actor=Depends(require("api_keys:create"))):
+def grantable_permissions(actor=Depends(require("api_keys:view"))):
     return svc.grantable_permissions()
 
 

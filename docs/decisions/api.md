@@ -147,3 +147,6 @@ Three readings were weighed: one organisation per deployment; teams or workspace
 - Emails stay unique across the deployment, since sign-in is by email alone. With one organisation that reveals nothing; the earlier known limit ("a 409 tells an admin the address exists in some tenant") is moot. Hosting several organisations would need tenant-scoped sign-in, designed with whatever creates them.
 - Audit wording added for `organisation.update`, and for `api_key.rotate` and `api_key.update`, which had none and showed as raw action names.
 
+## The key permission catalog is readable by key viewers (2026-10-26)
+
+`GET /api-keys/permissions` lists what any key may hold, with each permission's description. It asked for `api_keys:create`, because only the new-key form used it. The keys page's details dialog shows a key's permissions in words to anyone with `api_keys:view`, so the route now asks for `api_keys:view`. It lists the grantable catalog, nothing tenant-specific or secret.

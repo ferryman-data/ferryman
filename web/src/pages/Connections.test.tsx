@@ -234,5 +234,15 @@ describe('Connections page access', () => {
     expect(screen.getByText('shared').closest('tr')).toHaveTextContent('Restricted')
     // Unrestricted: no tag.
     expect(screen.getByText('localhost').closest('tr')).not.toHaveTextContent('Restricted')
+    // What the tag means is said once, visibly, not in a title only a mouse could reach.
+    expect(screen.getByText(/^Restricted: only admins and the roles chosen for it/)).toBeVisible()
+    expect(financeRow.querySelectorAll('[title]')).toHaveLength(0)
+  })
+
+  it('says nothing about restriction when no connection is restricted', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    renderPage()
+    await screen.findByText('localhost')
+    expect(screen.queryByText(/^Restricted:/)).toBeNull()
   })
 })

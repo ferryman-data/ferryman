@@ -137,8 +137,8 @@ function isCut(el: HTMLElement) {
 
 // The whole of a table value cut short by an ellipsis, on hover, and only when it is cut. It adds
 // no tab stop and no description: the cut is visual, so a screen reader already reads all of it.
-// The child is the element that holds the value (a td, a .cap span, a link); it gets no wrapper,
-// which a table cell can't take.
+// The child is the element that holds the value (a td, a .cap span, a link, a Select option); it
+// gets no wrapper, which a table cell can't take, and keeps its own mouse handlers.
 export function FullText({
   text,
   children,
@@ -153,9 +153,13 @@ export function FullText({
       {cloneElement(children, {
         ref: anchor,
         onMouseEnter: () => {
+          children.props.onMouseEnter?.()
           if (anchor.current && isCut(anchor.current)) show()
         },
-        onMouseLeave: hideSoon,
+        onMouseLeave: () => {
+          children.props.onMouseLeave?.()
+          hideSoon()
+        },
       })}
       {node}
     </>

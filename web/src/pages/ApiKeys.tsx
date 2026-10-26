@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { api, type ApiKey, type ApiKeyCreated } from '../api/client'
+import { api, type ApiKey, type ApiKeyCreated, type PermissionInfo } from '../api/client'
 import { useCan } from '../auth/permissions'
 import ConfirmDialog from '../components/ConfirmDialog'
 import DeleteButton from '../components/DeleteButton'
@@ -17,6 +17,7 @@ import {
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
+import { groupPermissions } from '../lib/roles'
 import { relativeTime, shortWhen } from '../lib/runs'
 import { useToast } from '../toast/ToastContext'
 
@@ -34,6 +35,10 @@ export default function ApiKeys() {
   const [limiting, setLimiting] = useState<ApiKey | null>(null)
   const [addresses, setAddresses] = useState('')
   const [limitError, setLimitError] = useState<string | null>(null)
+  // A key's details, everything the row has no room for; the permission words load on first open.
+  const [viewing, setViewing] = useState<ApiKey | null>(null)
+  const [catalog, setCatalog] = useState<PermissionInfo[] | null>(null)
+  const [catalogError, setCatalogError] = useState<string | null>(null)
   // In the URL so the user pages can link to "the keys this person made".
   const [params, setParams] = useSearchParams()
   const createdBy = params.get('created_by') ?? ''
@@ -85,6 +90,16 @@ export default function ApiKeys() {
     } finally {
       setBusy(false)
     }
+  }
+
+  const openDetails = (key: ApiKey) => {
+    setViewing(key)
+    if (catalog) return
+    setCatalogError(null)
+    api
+      .apiKeyPermissions()
+      .then(setCatalog)
+      .catch((e) => setCatalogError(loadFailed('the permission names', e)))
   }
 
   const rotate = async (key: ApiKey) => {
@@ -167,26 +182,33 @@ export default function ApiKeys() {
               return (
                 <tr key={k.id}>
                   <FullText text={k.name}>
-                    <td className="grow">{k.name}</td>
+                    <td className="grow">
+                      <button
+                        type="button"
+                        className="link"
+                        aria-haspopup="dialog"
+                        onClick={() => openDetails(k)}
+                      >
+                        {k.name}
+                      </button>
+                    </td>
                   </FullText>
                   <td className="mono wide-col" data-label="Key">
                     {k.prefix}…
                   </td>
-                  <td className="num" data-label="Permissions" title={k.permissions.join(', ')}>
+                  <td className="num" data-label="Permissions">
                     {k.permissions.length}
                   </td>
-                  <td data-label="Addresses" title={k.allowed_ips.join(', ') || 'Any address'}>
+                  <td data-label="Addresses">
                     <span className="cap mono">{addressesText(k.allowed_ips)}</span>
                   </td>
                   <td className="wide-col" data-label="Created by">
-                    <span className="cap" title={`${k.created_by}, ${shortWhen(k.created_at)}`}>
-                      {k.created_by}
-                    </span>
+                    <FullText text={k.created_by}>
+                      <span className="cap">{k.created_by}</span>
+                    </FullText>
                   </td>
-                  <td data-label="Last used" title={k.last_used_at ?? undefined}>
-                    {k.last_used_at ? relativeTime(k.last_used_at) : 'Never'}
-                  </td>
-                  <td data-label="Expires" title={shortWhen(k.expires_at)}>
+                  <td data-label="Last used">{k.last_used_at ? relativeTime(k.last_used_at) : 'Never'}</td>
+                  <td data-label="Expires">
                     {ends.tone === 'ok' ? (
                       ends.text
                     ) : (
@@ -265,6 +287,11 @@ export default function ApiKeys() {
         </table>
       </div>
 
+      {viewing && (
+        <ConfirmDialog title={viewing.name} info onCancel={() => setViewing(null)}>
+          <KeyDetails apiKey={viewing} catalog={catalog} catalogError={catalogError} />
+        </ConfirmDialog>
+      )}
       {created && <NewKeyDialog created={created} onDone={() => setCreated(null)} />}
       {limiting && (
         <ConfirmDialog
@@ -347,5 +374,70 @@ export default function ApiKeys() {
         />
       )}
     </div>
+  )
+}
+
+function KeyDetails({
+  apiKey: k,
+  catalog,
+  catalogError,
+}: {
+  apiKey: ApiKey
+  catalog: PermissionInfo[] | null
+  catalogError: string | null
+}) {
+  const held = catalog?.filter((c) => k.permissions.includes(c.permission)) ?? []
+  return (
+    <>
+      <dl className="kv">
+        <div>
+          <dt>Key</dt>
+          <dd className="mono">{k.prefix}…</dd>
+        </div>
+        <div>
+          <dt>Addresses</dt>
+          <dd className="mono">
+            {k.allowed_ips.length === 0
+              ? 'Any address'
+              : k.allowed_ips.map((ip) => (
+                  <span key={ip} className="kv-line">
+                    {ip}
+                  </span>
+                ))}
+          </dd>
+        </div>
+        <div>
+          <dt>Created by</dt>
+          <dd>
+            {k.created_by}, {shortWhen(k.created_at)}
+          </dd>
+        </div>
+        <div>
+          <dt>Last used</dt>
+          <dd>{k.last_used_at ? shortWhen(k.last_used_at) : 'Never'}</dd>
+        </div>
+        <div>
+          <dt>Expires</dt>
+          <dd>
+            {shortWhen(k.expires_at)} ({expiryText(k).text.toLowerCase()})
+          </dd>
+        </div>
+      </dl>
+      <h3 className="kv-heading">Permissions</h3>
+      {catalogError ? (
+        <p className="error">{catalogError}</p>
+      ) : !catalog ? (
+        <p className="muted">Loading…</p>
+      ) : (
+        <dl className="kv">
+          {groupPermissions(held).map((g) => (
+            <div key={g.label}>
+              <dt>{g.label}</dt>
+              <dd>{g.items.map((i) => i.description).join(', ')}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </>
   )
 }

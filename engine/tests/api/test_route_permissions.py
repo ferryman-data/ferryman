@@ -60,7 +60,7 @@ EXPECTED = {
     ("PUT", "/pipelines/{pipeline_id}/restart"): {"pipelines:update"},
     ("DELETE", "/pipelines/{pipeline_id}/restart"): {"pipelines:update"},
     ("GET", "/api-keys"): {"api_keys:view"},
-    ("GET", "/api-keys/permissions"): {"api_keys:create"},
+    ("GET", "/api-keys/permissions"): {"api_keys:view"},
     ("POST", "/api-keys"): {"api_keys:create"},
     ("POST", "/api-keys/{key_id}/rotate"): {"api_keys:create"},
     ("PATCH", "/api-keys/{key_id}"): {"api_keys:create"},

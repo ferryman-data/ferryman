@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { FullText } from './Tooltip'
 
 export interface SelectOption {
   value: string
   label: string
-  title?: string
+  // What the option means, as a second line under the label (a run status).
+  description?: string
   // A disabled option stays listed but can't be picked; `note` says why, beside the label.
   disabled?: boolean
   note?: string
@@ -240,26 +242,35 @@ export default function Select({
             }}
           >
             {options.map((o, i) => (
-              <li
-                key={o.value}
-                id={`${listId}-opt-${i}`}
-                role="option"
-                aria-selected={o.value === value}
-                aria-disabled={o.disabled || undefined}
-                title={o.title ?? (o.note ? `${o.label}: ${o.note}` : undefined)}
-                className={
-                  'select-option' +
-                  (i === active ? ' active' : '') +
-                  (o.value === value ? ' selected' : '') +
-                  (o.disabled ? ' disabled' : '')
-                }
-                onPointerDown={(e) => e.preventDefault()} // keep focus on the trigger
-                onClick={() => pick(i)}
-                onMouseEnter={() => !o.disabled && setActive(i)}
-              >
-                <span className="select-label">{o.label}</span>
-                {o.note && <span className="select-note">{o.note}</span>}
-              </li>
+              // A long table name is cut; hovering it shows the whole label and note.
+              <FullText key={o.value} text={o.note ? `${o.label}: ${o.note}` : o.label}>
+                <li
+                  id={`${listId}-opt-${i}`}
+                  role="option"
+                  aria-selected={o.value === value}
+                  aria-disabled={o.disabled || undefined}
+                  className={
+                    'select-option' +
+                    (i === active ? ' active' : '') +
+                    (o.value === value ? ' selected' : '') +
+                    (o.disabled ? ' disabled' : '') +
+                    (o.description ? ' described' : '')
+                  }
+                  onPointerDown={(e) => e.preventDefault()} // keep focus on the trigger
+                  onClick={() => pick(i)}
+                  onMouseEnter={() => !o.disabled && setActive(i)}
+                >
+                  {o.description ? (
+                    <span className="select-text">
+                      <span className="select-label">{o.label}</span>
+                      <span className="select-desc">{o.description}</span>
+                    </span>
+                  ) : (
+                    <span className="select-label">{o.label}</span>
+                  )}
+                  {o.note && <span className="select-note">{o.note}</span>}
+                </li>
+              </FullText>
             ))}
           </ul>,
           document.body,

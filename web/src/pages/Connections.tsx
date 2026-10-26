@@ -140,11 +140,7 @@ export default function Connections() {
                     ) : (
                       c.name
                     )}
-                    {c.access_roles !== null && (
-                      <span className="tag restricted-tag" title="Only admins and some roles can use it">
-                        Restricted
-                      </span>
-                    )}
+                    {c.access_roles !== null && <span className="tag restricted-tag">Restricted</span>}
                   </td>
                   <td data-label="Role">
                     <span className={c.role === 'source' ? 'tag accent' : 'tag'}>{c.role}</span>
@@ -207,6 +203,12 @@ export default function Connections() {
           </tbody>
         </table>
       </div>
+      {/* Said once under the table: a tag can't take focus, so a tip on it reached only the mouse. */}
+      {(connections ?? []).some((c) => c.access_roles !== null) && (
+        <p className="muted small">
+          Restricted: only admins and the roles chosen for it can use the connection.
+        </p>
+      )}
 
       {pendingDelete && (
         <ConfirmDialog

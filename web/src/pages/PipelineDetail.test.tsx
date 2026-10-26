@@ -487,7 +487,10 @@ describe('PipelineDetail next run', () => {
     renderPage()
 
     expect(await screen.findByText('Next run')).toBeInTheDocument()
-    expect(screen.getByText('in 12m')).toBeInTheDocument()
+    const next = screen.getByText('in 12m').closest('dd')!
+    // The exact time shows beside the countdown, not in a title.
+    expect(next).not.toHaveAttribute('title')
+    expect(next.querySelector('.muted')?.textContent).toMatch(/\d:\d\d/)
   })
 
   it('leaves the row out when nothing is planned', async () => {

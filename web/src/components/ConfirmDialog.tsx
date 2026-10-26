@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
-interface Props {
+interface BaseProps {
   title: string
   body?: ReactNode
   children?: ReactNode
@@ -17,9 +17,12 @@ interface Props {
   dismissible?: boolean
   // True: the content is a form, so Enter in a field confirms, as on the app's other forms.
   asForm?: boolean
-  onConfirm: () => void
   onCancel: () => void
 }
+
+// An info dialog only shows something (a key's details): one Close button, which Escape and the
+// backdrop also mean, and nothing to confirm.
+type Props = BaseProps & ({ info: true; onConfirm?: never } | { info?: false; onConfirm: () => void })
 
 export default function ConfirmDialog({
   title,
@@ -33,6 +36,7 @@ export default function ConfirmDialog({
   canConfirm = true,
   dismissible = true,
   asForm = false,
+  info = false,
   onConfirm,
   onCancel,
 }: Props) {
@@ -107,19 +111,27 @@ export default function ConfirmDialog({
       )}
       {error && <p className="error modal-error">{error}</p>}
       <div className="modal-actions">
-        {dismissible && (
-          <button type="button" className="btn-ghost" disabled={busy} onClick={onCancel}>
-            Cancel
+        {info ? (
+          <button type="button" onClick={onCancel}>
+            Close
           </button>
+        ) : (
+          <>
+            {dismissible && (
+              <button type="button" className="btn-ghost" disabled={busy} onClick={onCancel}>
+                Cancel
+              </button>
+            )}
+            <button
+              type={asForm ? 'submit' : 'button'}
+              className={danger ? 'btn-danger' : ''}
+              disabled={!enabled}
+              onClick={asForm ? undefined : onConfirm}
+            >
+              {confirmLabel}
+            </button>
+          </>
         )}
-        <button
-          type={asForm ? 'submit' : 'button'}
-          className={danger ? 'btn-danger' : ''}
-          disabled={!enabled}
-          onClick={asForm ? undefined : onConfirm}
-        >
-          {confirmLabel}
-        </button>
       </div>
     </>
   )
@@ -157,7 +169,7 @@ export default function ConfirmDialog({
             noValidate
             onSubmit={(e) => {
               e.preventDefault()
-              if (enabled) onConfirm()
+              if (enabled) onConfirm?.()
             }}
           >
             {content}

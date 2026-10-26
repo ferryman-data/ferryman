@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { api, type AuditEvent } from '../api/client'
 import Pagination from '../components/Pagination'
 import Select from '../components/Select'
@@ -16,6 +16,9 @@ export default function AuditLog() {
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
   const [area, setArea] = useState('')
   const [error, setError] = useState<string | null>(null)
+  // The one event opened to show what its row shortens: the exact time, the full target id, and
+  // the whole detail.
+  const [open, setOpen] = useState<string | null>(null)
   const beginRequest = useLatestRequest()
 
   useEffect(() => {
@@ -95,26 +98,65 @@ export default function AuditLog() {
             )}
             {(events ?? []).map((e) => {
               const detail = detailText(e)
+              const isOpen = open === e.id
+              const toggle = () => setOpen(isOpen ? null : e.id)
               return (
-                <tr key={e.id}>
-                  <td className="mono" title={e.created_at}>
-                    {shortWhen(e.created_at)}
-                  </td>
-                  <td data-label="Who">{actorText(e)}</td>
-                  <td data-label="Action">{actionLabel(e.action)}</td>
-                  <td className="grow" data-label="Target" title={e.target_id ?? undefined}>
-                    {targetText(e)}
-                  </td>
-                  {/* A sign-in or a create has no details: its phone card showed the label over nothing. */}
-                  <td
-                    className={detail ? 'muted card-full' : 'muted card-hide'}
-                    data-label={detail ? 'Details' : undefined}
-                  >
-                    <span className="cap" title={e.detail ? JSON.stringify(e.detail) : undefined}>
-                      {detail}
-                    </span>
-                  </td>
-                </tr>
+                <Fragment key={e.id}>
+                  <tr className="clickable" onClick={toggle}>
+                    <td className="mono">
+                      <button
+                        type="button"
+                        className="row-toggle"
+                        aria-expanded={isOpen}
+                        aria-controls={`audit-${e.id}`}
+                        onClick={(ev) => {
+                          ev.stopPropagation()
+                          toggle()
+                        }}
+                      >
+                        {shortWhen(e.created_at)}
+                      </button>
+                    </td>
+                    <td data-label="Who">{actorText(e)}</td>
+                    <td data-label="Action">{actionLabel(e.action)}</td>
+                    <td className="grow" data-label="Target">
+                      {targetText(e)}
+                    </td>
+                    {/* A sign-in or a create has no details: its phone card showed the label over nothing. */}
+                    <td
+                      className={detail ? 'muted card-full' : 'muted card-hide'}
+                      data-label={detail ? 'Details' : undefined}
+                    >
+                      <span className="cap">{detail}</span>
+                    </td>
+                  </tr>
+                  {isOpen && (
+                    <tr id={`audit-${e.id}`}>
+                      <td colSpan={5}>
+                        <div className="run-detail">
+                          <div className="phases">
+                            <div>
+                              <span className="k">Time</span>
+                              <span className="v">{exactWhen(e.created_at)}</span>
+                            </div>
+                            {e.target_id && (
+                              <div>
+                                <span className="k">Target id</span>
+                                <span className="v mono">{e.target_id}</span>
+                              </div>
+                            )}
+                          </div>
+                          {e.detail && (
+                            <div>
+                              <div className="sect">Details</div>
+                              <pre className="err-detail">{JSON.stringify(e.detail, null, 2)}</pre>
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               )
             })}
           </tbody>
@@ -132,4 +174,9 @@ export default function AuditLog() {
       />
     </div>
   )
+}
+
+// To the second, with the time zone: the row's minute is enough to scan, not to match a log line.
+function exactWhen(iso: string): string {
+  return new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'long' })
 }

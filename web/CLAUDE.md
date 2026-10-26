@@ -88,6 +88,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - A dialog that takes input keeps it, with the server's reason in `error`, when the request fails.
   - A permission you don't hold is a disabled box, explained once in visible text above the grid (`CANT_GRANT_NOTE`, linked by `aria-describedby`), never in a tip per box.
   - The connection form is rendered from the connector's `config_schema` (`title`, `examples`, `x-secret`, `x-group`, `x-pair`, `display_name`). Its presentation lives in the schema, not in the SPA.
+- **No `title` attributes.** A button's short label is a `Tooltip`, a cut value `FullText`; anything a row has no room for (exact times, full ids, lists) goes in a details dialog or an expanded row, and a meaning in visible text.
 - **Tooltips:** a field's help is an ⓘ tip, a `button.tip` beside the `<label>`, with a `role="tooltip"` `.tip-text` referenced by `aria-describedby`. Never put it inside the label, and never use `title`.
 - **Enums in words:**
   - Run statuses and roles are shown in words (`statusLabel`, `ROLES`).
@@ -107,7 +108,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - Row deletes use `components/DeleteButton`.
   - Icons are inline SVG at `--icon-sm`/`--icon-md`, stroke 1.5. Never a Unicode glyph.
 - **Dialogs:**
-  - Use `ConfirmDialog`: it can't be dismissed while `busy`, ignores a drag that ends on the backdrop, and traps Tab.
+  - Use `ConfirmDialog`: it can't be dismissed while `busy`, ignores a drag that ends on the backdrop, and traps Tab. A dialog that only shows something (a key's details) takes `info`: one Close button.
   - A dialog that shows a secret once is `dismissible={false}` (`components/NewKeyDialog`).
   - Escape on an open `Select` closes only its list; it never reaches the dialog behind it.
   - `ConfirmDialog` renders itself at `document.body`, so it inherits nothing from where it is opened. Never add a second portal around one, and never style a dialog through an ancestor selector.
@@ -115,6 +116,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - Every one sits in a `div.table-scroll` and has one `.grow` column. Never make the table `overflow: hidden`.
   - Long values go in a `.cap` span (or a `.grow` cell) inside `FullText` (`components/Tooltip`), which shows the whole value on hover only when it is cut. Never `title`, and never a tab stop for it. Past a 1440px table each cap widens by `--cap-grow` (`.table-scroll` is a size container), so wide screens share the space instead of giving it all to `.grow`.
   - Row actions go in a sticky `actions-cell`.
+  - A row that opens to show more (runs, audit events) toggles from a `.row-toggle` button with `aria-expanded`/`aria-controls`, into a `td[colspan]` holding a `.run-detail` panel.
   - Low-value columns get a tier: `wide-col` hides below 1600px, `opt-col` up to 1023px.
   - Up to 640px a list table is cards: every cell but the first, the actions and `card-hide` cells carries a `data-label` equal to its header (`test/cards.ts:expectCardLabels`). The primary-key picker (`col-table`) stays a table.
 - **Drawer:** up to 1023px the sidebar is a drawer. `DRAWER_QUERY` in `Layout.tsx` and the CSS media query must agree.

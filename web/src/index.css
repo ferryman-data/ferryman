@@ -399,6 +399,13 @@ button:disabled {
   transform: none;
   box-shadow: none;
 }
+/* A name that opens its details (an API key) cuts like the cell's text would. */
+table.grid td > button.link {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .link {
   background: none;
   border: 0;
@@ -1057,6 +1064,25 @@ table.grid.col-table input[type='checkbox'] {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* An option with a description grows to two lines; the description stays plain under a
+   selected (accent, semibold) label. */
+.select-option.described {
+  height: auto;
+  min-height: var(--h-sm);
+  padding: var(--space-1) var(--space-2);
+}
+.select-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.select-desc {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--fw-regular);
+  color: var(--muted);
+  white-space: normal;
 }
 .select-note {
   flex-shrink: 0;
@@ -1807,6 +1833,17 @@ table.grid td.last-run {
 .kv dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+/* One value per line in a list value (a key's addresses). */
+.kv-line {
+  display: block;
+}
+/* A second list under its own heading in a dialog (a key's permissions). */
+.kv-heading {
+  margin: var(--space-4) 0 0;
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  font-weight: var(--fw-semibold);
 }
 /* Field tooltip */
 .field-name {

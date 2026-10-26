@@ -281,9 +281,7 @@ export default function Alerts() {
               const [pill, label] = STATUS[d.status]
               return (
                 <tr key={d.id}>
-                  <td className="mono" title={d.created_at}>
-                    {shortWhen(d.created_at)}
-                  </td>
+                  <td className="mono">{shortWhen(d.created_at)}</td>
                   <td data-label="Event">{EVENTS[d.event] ?? d.event}</td>
                   <td data-label="Pipeline">
                     {d.pipeline_id && d.pipeline_name ? (
