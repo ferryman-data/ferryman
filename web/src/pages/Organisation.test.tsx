@@ -1,13 +1,34 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import Organisation from './Organisation'
-import { api, ApiError } from '../api/client'
+import { api, ApiError, type CloudCredential } from '../api/client'
 import * as auth from '../auth/AuthContext'
 import { signInAs } from '../test/signIn'
 import { ToastProvider } from '../toast/ToastContext'
 
 afterEach(() => vi.restoreAllMocks())
+
+const credential = (over: Partial<CloudCredential> = {}): CloudCredential => ({
+  id: 'c1',
+  name: 'prod-azure',
+  provider: 'azure',
+  settings: { directory_id: 'contoso.onmicrosoft.com', client_id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' },
+  access_roles: [],
+  created_at: '2026-10-26T10:00:00Z',
+  updated_at: '2026-10-26T10:00:00Z',
+  ...over,
+})
+
+const stubCredentials = (list: CloudCredential[] = []) => {
+  vi.spyOn(api, 'listCloudCredentials').mockResolvedValue(list)
+  vi.spyOn(api, 'cloudCredentialAccessRoles').mockResolvedValue([
+    { key: 'MEMBER', name: 'Member' },
+    { key: 'r1', name: 'Operators' },
+  ])
+}
+
+beforeEach(() => stubCredentials())
 
 const renderPage = () =>
   render(
@@ -53,5 +74,105 @@ describe('Organisation page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save name' }))
     expect(await screen.findByText('Missing permission')).toBeInTheDocument()
     expect(screen.getByLabelText('Name')).toHaveValue('Acme')
+  })
+})
+
+describe('Organisation cloud credentials', () => {
+  it('lists each credential: its cloud, what it signs in as, and who may use it', async () => {
+    signInAs('ADMIN', { tenant_name: 'default' })
+    stubCredentials([
+      credential(),
+      credential({
+        id: 'c2',
+        name: 'prod-aws',
+        provider: 'aws',
+        settings: { access_key_id: 'AKIAIOSFODNN7EXAMPLE', region: 'eu-west-1' },
+        access_roles: ['r1'],
+      }),
+      credential({ id: 'c3', name: 'open', access_roles: null }),
+    ])
+    renderPage()
+    const azure = (await screen.findByRole('link', { name: 'prod-azure' })).closest('tr')!
+    expect(within(azure).getByText('Microsoft Azure')).toBeInTheDocument()
+    expect(within(azure).getByText('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')).toBeInTheDocument()
+    expect(within(azure).getByText('Admins only')).toBeInTheDocument()
+    const aws = screen.getByRole('link', { name: 'prod-aws' }).closest('tr')!
+    expect(within(aws).getByText('AKIAIOSFODNN7EXAMPLE')).toBeInTheDocument()
+    expect(within(aws).getByText('Admins, Operators')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('link', { name: 'open' }).closest('tr')!).getByText(
+        'Everyone who can create connections',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '+ New cloud credential' })).toHaveAttribute(
+      'href',
+      '/admin/organisation/cloud-credentials/new',
+    )
+  })
+
+  it('says what a credential is for when there are none', async () => {
+    signInAs('ADMIN', { tenant_name: 'default' })
+    renderPage()
+    expect(await screen.findByText('No cloud credentials')).toBeInTheDocument()
+  })
+
+  it('tests a sign-in and says as whom', async () => {
+    signInAs('ADMIN', { tenant_name: 'default' })
+    stubCredentials([credential()])
+    const test = vi
+      .spyOn(api, 'testCloudCredential')
+      .mockResolvedValue({ ok: true, identity: 'App aaaa in directory contoso', error: null })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Test prod-azure' }))
+    expect(
+      await screen.findByText('prod-azure: signed in as App aaaa in directory contoso'),
+    ).toBeInTheDocument()
+    expect(test).toHaveBeenCalledWith('c1')
+  })
+
+  it('reports a refused sign-in with the cloud s reason', async () => {
+    signInAs('ADMIN', { tenant_name: 'default' })
+    stubCredentials([credential()])
+    vi.spyOn(api, 'testCloudCredential').mockResolvedValue({
+      ok: false,
+      identity: null,
+      error: 'Microsoft Entra refused the sign-in: AADSTS7000215: Invalid client secret provided.',
+    })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Test prod-azure' }))
+    expect(await screen.findByText(/AADSTS7000215/)).toBeInTheDocument()
+  })
+
+  it('deletes only after naming it in the confirmation', async () => {
+    signInAs('ADMIN', { tenant_name: 'default' })
+    stubCredentials([credential()])
+    const del = vi.spyOn(api, 'deleteCloudCredential').mockResolvedValue(undefined)
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete prod-azure' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete cloud credential' })
+    expect(dialog).toHaveTextContent('prod-azure')
+    expect(del).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(del).toHaveBeenCalledWith('c1'))
+  })
+
+  it('shows only the credentials to someone who may see them but not rename', async () => {
+    signInAs(['cloud_credentials:view'])
+    stubCredentials([credential()])
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'prod-azure' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save name' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Test prod-azure' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete prod-azure' })).toBeNull()
+    expect(screen.queryByRole('link', { name: '+ New cloud credential' })).toBeNull()
+  })
+
+  it('shows only the name to someone who may rename but not see credentials', () => {
+    signInAs(['organisation:update'], { tenant_name: 'default' })
+    const list = vi.spyOn(api, 'listCloudCredentials')
+    renderPage()
+    expect(screen.getByRole('button', { name: 'Save name' })).toBeInTheDocument()
+    expect(screen.queryByText('Cloud credentials')).toBeNull()
+    expect(list).not.toHaveBeenCalled()
   })
 })

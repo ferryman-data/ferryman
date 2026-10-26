@@ -17,6 +17,7 @@ import dataroute.db.models.secret  # noqa: F401
 import dataroute.db.models.audit  # noqa: F401
 import dataroute.db.models.alert  # noqa: F401
 import dataroute.db.models.api_key  # noqa: F401
+import dataroute.db.models.cloud_credential  # noqa: F401
 import dataroute.db.models.role  # noqa: F401
 import dataroute.db.models.user  # noqa: F401
 

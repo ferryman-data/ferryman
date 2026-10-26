@@ -265,6 +265,29 @@ export interface RunStats {
   changes_counted_since: string | null
 }
 
+export type CloudProvider = 'azure' | 'aws'
+
+// An organisation's sign-in to a cloud, which connections can use. Its secret (Azure's client
+// secret, AWS's secret access key) is write-only: it is never sent back.
+export interface CloudCredential {
+  id: string
+  name: string
+  provider: CloudProvider
+  // Azure: directory_id, client_id. AWS: access_key_id, region, and role_arn when one is set.
+  settings: Record<string, string>
+  // The roles, besides Admin, that may give a connection this credential; null is every role.
+  access_roles: string[] | null
+  created_at: string
+  updated_at: string
+}
+
+export interface CloudCredentialTest {
+  ok: boolean
+  // Who the cloud says signed in.
+  identity: string | null
+  error: string | null
+}
+
 export interface AlertChannel {
   id: string
   name: string
@@ -404,6 +427,27 @@ export const api = {
     const qs = q.toString()
     return request<AuditPage>('GET', `/audit${qs ? `?${qs}` : ''}`)
   },
+  listCloudCredentials: () => request<CloudCredential[]>('GET', '/cloud-credentials'),
+  getCloudCredential: (id: string) => request<CloudCredential>('GET', `/cloud-credentials/${id}`),
+  cloudCredentialAccessRoles: () => request<AccessRole[]>('GET', '/cloud-credentials/access-roles'),
+  createCloudCredential: (body: {
+    name: string
+    provider: CloudProvider
+    settings: Record<string, string>
+    secret: string
+    access_roles: string[] | null
+  }) => request<CloudCredential>('POST', '/cloud-credentials', body),
+  updateCloudCredential: (
+    id: string,
+    body: {
+      name?: string
+      settings?: Record<string, string>
+      secret?: string
+      access_roles?: string[] | null
+    },
+  ) => request<CloudCredential>('PATCH', `/cloud-credentials/${id}`, body),
+  deleteCloudCredential: (id: string) => request<void>('DELETE', `/cloud-credentials/${id}`),
+  testCloudCredential: (id: string) => request<CloudCredentialTest>('POST', `/cloud-credentials/${id}/test`),
   listAlertChannels: () => request<AlertChannel[]>('GET', '/alerts/channels'),
   createAlertChannel: (body: { name: string; url: string; format: string }) =>
     request<AlertChannel>('POST', '/alerts/channels', body),

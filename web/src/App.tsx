@@ -22,10 +22,12 @@ import Alerts from './pages/Alerts'
 import ApiKeys from './pages/ApiKeys'
 import ApiKeyNew from './pages/ApiKeyNew'
 import Organisation from './pages/Organisation'
+import CloudCredentialNew from './pages/CloudCredentialNew'
+import CloudCredentialEdit from './pages/CloudCredentialEdit'
 import NotFound from './pages/NotFound'
 
 // The route table names the permission each page needs, in one place.
-const guard = (permission: string, page: ReactNode) => (
+const guard = (permission: string | string[], page: ReactNode) => (
   <RequirePermission permission={permission}>{page}</RequirePermission>
 )
 
@@ -60,7 +62,18 @@ export default function App() {
         <Route path="/admin/alerts" element={guard('alerts:view', <Alerts />)} />
         <Route path="/admin/api-keys" element={guard('api_keys:view', <ApiKeys />)} />
         <Route path="/admin/api-keys/new" element={guard('api_keys:create', <ApiKeyNew />)} />
-        <Route path="/admin/organisation" element={guard('organisation:update', <Organisation />)} />
+        <Route
+          path="/admin/organisation"
+          element={guard(['organisation:update', 'cloud_credentials:view'], <Organisation />)}
+        />
+        <Route
+          path="/admin/organisation/cloud-credentials/new"
+          element={guard('cloud_credentials:create', <CloudCredentialNew />)}
+        />
+        <Route
+          path="/admin/organisation/cloud-credentials/:id"
+          element={guard('cloud_credentials:view', <CloudCredentialEdit />)}
+        />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

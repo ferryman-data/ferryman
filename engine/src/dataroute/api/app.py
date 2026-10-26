@@ -18,6 +18,7 @@ from dataroute.api.routes.users import router as users_router
 from dataroute.api.routes.audit import router as audit_router
 from dataroute.api.routes.roles import router as roles_router
 from dataroute.api.routes.alerts import router as alerts_router
+from dataroute.api.routes.cloud_credentials import router as cloud_credentials_router
 from dataroute.api.routes.api_keys import router as api_keys_router
 from dataroute.api.routes.restarts import router as restarts_router
 from dataroute.api.routes.organisation import router as organisation_router
@@ -145,6 +146,7 @@ def create_app(
     app.include_router(api_keys_router)
     app.include_router(restarts_router)
     app.include_router(organisation_router)
+    app.include_router(cloud_credentials_router)
 
     ready = database_reachable(engine)
 

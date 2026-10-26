@@ -89,7 +89,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - A permission you don't hold is a disabled box, explained once in visible text above the grid (`CANT_GRANT_NOTE`, linked by `aria-describedby`), never in a tip per box.
   - The connection form is rendered from the connector's `config_schema` (`title`, `examples`, `x-secret`, `x-group`, `x-pair`, `display_name`). Its presentation lives in the schema, not in the SPA.
 - **No `title` attributes.** A button's short label is a `Tooltip`, a cut value `FullText`; anything a row has no room for (exact times, full ids, lists) goes in a details dialog or an expanded row, and a meaning in visible text.
-- **Tooltips:** a field's help is an ⓘ tip, a `button.tip` beside the `<label>`, with a `role="tooltip"` `.tip-text` referenced by `aria-describedby`. Never put it inside the label, and never use `title`.
+- **Tooltips:** a field's help is an ⓘ tip, `components/FieldTip` beside the `<label>`, a `button.tip` with a `role="tooltip"` `.tip-text` the field references by `aria-describedby`. Never put it, or any hint, inside the label: its text becomes part of the field's name.
 - **Enums in words:**
   - Run statuses and roles are shown in words (`statusLabel`, `ROLES`).
   - The tenant is "organisation" on screen (`/me`'s `tenant_name`); never show the word "tenant".
@@ -99,6 +99,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
 
 - **Headings:** every page has exactly one `h1`, its title or `Breadcrumb`. Card and dialog titles are `h2`.
 - Detail, edit and new pages head themselves with `components/Breadcrumb`, and related objects link to each other.
+- A page whose sections need different permissions (Organisation) takes the list in its route guard and nav `needs`, and opens for any of them; each section shows only to whoever holds its own.
 - **Focus:**
   - The only focus indicator is the global `:focus-visible` outline, `--focus-ring` wide at `--focus-offset`. No per-component ring, no accent halo (`box-shadow`) on hover or an open control, and never `outline: none`.
   - The shell starts with a skip link to `main#main`.

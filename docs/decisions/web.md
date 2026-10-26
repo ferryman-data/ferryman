@@ -368,3 +368,11 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 
 - The panel an opened row shows was `.run-detail`; the audit log's rows use it too, so it is `.row-detail`. Earlier records and the run-detail spec keep the old name.
 - A plain `.kv` list (the API key dialog, the wizard's summary) set its label in a 140px column, which left a value about 150px at 375 and broke an email mid-word. Up to 640px each row stacks, its label muted above its value. The details card on a pipeline's page already stacked and is unchanged; an earlier note said it shared the problem, which was wrong.
+
+## Cloud credentials on the Organisation page (2026-10-26)
+
+- The page opens for `organisation:update` or `cloud_credentials:view` (`RequirePermission` and the nav's `needs` take a list), and shows the name and the credentials each only to whoever may use them.
+- A credential is created and edited on its own page under Organisation: its access roles make the form too large for a dialog.
+- The form first put each field's hint inside its `<label>`, which made the hint part of the field's name ("Directory (tenant) ID The Microsoft Entra directory…"). Hints are ⓘ tips, as on the connection form; the tip's markup moved from `ConnectionForm` into `components/FieldTip`, used by both.
+- The test and spinner icons moved from the Connections page into `components/TestIcons`, which both lists use.
+- Found while testing, not fixed here: in a column of row actions, a tooltip opens over the button in the row above (rows are 40px apart; the bubble sits 6px above its 28px button and covers about 20px of the one above), and since the bubble stays open under the pointer (WCAG 1.4.13), a click meant for that button lands on the bubble. It affects every list with row actions.

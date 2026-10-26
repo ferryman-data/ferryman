@@ -6,6 +6,7 @@ import {
   type ConnectorCatalogEntry,
   type JsonSchemaProp,
 } from '../api/client'
+import FieldTip from './FieldTip'
 
 // The schema's title, else the key: "connection_string" -> "Connection string".
 const labelText = (key: string, prop?: JsonSchemaProp) => {
@@ -170,31 +171,12 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     }
   }
 
-  // The tip sits beside the label, not inside it: inside, its text became part of the
-  // field's name. It is a button so keyboard and touch can open it (CSS shows the tooltip on
-  // hover and focus), and the field points at the same text with aria-describedby.
   const fieldId = (key: string) => `cf-${key}`
   const tipId = (key: string) => `cf-${key}-tip`
   const describedBy = (key: string, prop: JsonSchemaProp) => (prop.description ? tipId(key) : undefined)
   const fieldTip = (key: string, prop: JsonSchemaProp) =>
     prop.description ? (
-      <span className="tip-wrap">
-        <button
-          type="button"
-          className="tip"
-          aria-label={`About ${labelText(key, prop)}`}
-          aria-describedby={tipId(key)}
-        >
-          {/* An SVG, not the ⓘ character: no UI font carries that glyph, so the OS drew it. */}
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <circle cx="8" cy="8" r="6.25" />
-            <path d="M8 7.25v3.5M8 5.25v.01" />
-          </svg>
-        </button>
-        <span role="tooltip" id={tipId(key)} className="tip-text">
-          {prop.description}
-        </span>
-      </span>
+      <FieldTip id={tipId(key)} about={labelText(key, prop)} text={prop.description} />
     ) : null
   const requiredMark = (key: string) => (required.includes(key) ? <span aria-hidden="true"> *</span> : null)
 

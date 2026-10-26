@@ -37,7 +37,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Every new model is imported in `db/models/__init__.py`, `alembic/env.py` and `tests/conftest.py`.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0024` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0025` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets it.
@@ -94,6 +94,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - `DATAROUTE_SECRET_KEY` is a key list: build the cipher only through `secrets.build_fernet`/`secret_keys` (the first key encrypts, any decrypts), never `Fernet(settings.secret_key)`. Build it once at startup so a malformed key stops the process.
   - `Settings` keeps `hide_input_in_errors`: without it a bad setting logged every `DATAROUTE_*` value, secrets included. Its `ValidationError.errors()` still holds the input, so never log that.
   - `dataroute-rotate-secrets` rewrites a row only with a guarded update on the ciphertext it read, so a secret re-entered mid-run keeps its new value.
+  - A cloud credential's secret lives in `secrets` and is never returned. It goes only to the fixed Microsoft Entra host or to AWS, never to a host anyone sets, so only a changed client or access key id needs it again (`cloud.identity_changed`), not every setting as on a connection.
 - **CDC slot cleanup** passes every tenant's CDC pipelines, never a tenant-scoped list: slots live per source database, and tenants share databases.
 
 ## Writes (why: `docs/decisions/engine-data.md`)
@@ -238,6 +239,9 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Only `Authorization: Bearer drk_…` counts as a key (`api_keys.presented_key`), and the same function decides the CSRF exemption. Never widen it.
   - A key is judged alone, without the cookie. Grants come from `KEY_GRANTABLE`.
   - A key's `allowed_ips` is checked in `authenticate` after expiry and before the rate limit, against `request.client.host`. Only `PATCH /api-keys/{id}` changes it after creation, and it takes what rotating does.
+- **Cloud credentials:**
+  - `cloud.py` is the only code that talks to Azure or AWS. It imports botocore lazily, from the `aws` extra.
+  - `cloud_credentials:*` is never key-grantable, and a new credential is for admins only (`access_roles` `[]`).
 - **Client address:** `request.client.host` is the client only through uvicorn's proxy headers with `forwarded_allow_ips=Settings.trusted_proxies` (`api/__main__.py`). Never read `X-Forwarded-For` yourself, and never trust `*`.
 - **Sessions:**
   - The signed cookie has no default secret.

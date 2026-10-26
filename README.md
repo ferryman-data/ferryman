@@ -134,6 +134,15 @@ The scheduler sends alerts in order for each pipeline (a recovery waits behind i
 
 A deployment is one organisation: everyone who signs in works in it, and every connection, pipeline, role, alert channel and API key belongs to it. Its name shows in the sidebar; an admin renames it under **Organisation**. There is nothing to create or switch between: separate companies or teams that must not see each other's work run separate deployments.
 
+**Cloud credentials** are the organisation's sign-ins to Azure and AWS, set up once under **Organisation** for connections to sign in with instead of a database password. Connections can't use them yet: Postgres and Azure SQL sign-in through them comes next.
+
+- **Azure:** a Microsoft Entra service principal, as its directory (tenant) ID or domain, the app registration's client ID, and a client secret.
+- **AWS:** an IAM access key ID and secret access key, a region, and optionally a role to assume.
+- The secret is stored encrypted like a connection's password and never shown again. Changing the client or access key ID needs the secret again.
+- **Test sign-in** signs in now and says as whom: the app and directory (from a token for Azure Resource Manager, which any service principal can get), or the AWS ARN (from STS `GetCallerIdentity`, after assuming the role when one is set).
+- A new credential is for admins only. An admin can let other roles give connections the credential, or every role that can create connections. Managing credentials needs the `cloud_credentials` permissions (Admin only by default), which an API key can never hold.
+- Only the public clouds: Azure Government, Azure China and AWS GovCloud sign-in hosts aren't supported.
+
 ### Users, roles and the audit log
 
 Two roles are built in: **Admin** may do everything; **Member** may view, create, edit and operate pipelines, view and use connections, and view runs. Admins can define **custom roles** from individual permissions (each shown in plain words in the role editor) and give them to users. Nobody can grant a permission they don't hold, or reset the password of, change the role of or delete a user whose role allows more than theirs.
@@ -246,7 +255,7 @@ The dev server proxies `/api` to `http://localhost:8000` and strips the prefix, 
 
 To build a pipeline you also need databases to read from and write to. `demo-db` is not published to your machine, so point connections at your own Postgres instances, or use the full Docker stack above.
 
-The SQL Server connector needs `pyodbc` and a system ODBC driver, which a plain `uv sync` does not install. Add `--extra azuresql` and the Microsoft driver to use it locally; the Docker images have both.
+The SQL Server connector needs `pyodbc` and a system ODBC driver, which a plain `uv sync` does not install. Add `--extra azuresql` and the Microsoft driver to use it locally; the Docker images have both. AWS cloud credentials need botocore: add `--extra aws` (the API image has it).
 
 ### Tests
 

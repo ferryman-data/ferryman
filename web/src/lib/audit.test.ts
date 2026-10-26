@@ -59,6 +59,7 @@ describe('AUDIT_AREAS', () => {
       'role.',
       'alert_channel.',
       'api_key.',
+      'cloud_credential.',
     ])
   })
 })
