@@ -1313,8 +1313,34 @@ table.grid td.last-run {
   align-self: flex-end;
   height: var(--h-md);
 }
-/* The approved stacked layout: one column, 460px (spec 2026-07-18). */
+/* A settings form on its own page (connection, cloud credential) fills the page width and lays its
+   fields in columns of at least 320px, at most three: on a 2560px screen, more put a connection's
+   host and database six fields apart, and at 260px a 36-character directory or client id was cut
+   off. Narrower than two columns it is the one stacked column a phone shows. A section heading, a choice laid out across the form (an enum's radios, the
+   sign-in and access choices) and the actions each take a whole row, so a section starts on its own. */
 .form-page {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(max(min(100%, 320px), calc((100% - 2 * var(--space-6)) / 3)), 1fr)
+  );
+  column-gap: var(--space-6);
+  align-items: start;
+  max-width: none;
+}
+.form-page > :is(p, .picker-summary, .form-section, fieldset.enum-field, .actions) {
+  grid-column: 1 / -1;
+}
+/* In a column, a pair (Host and Port) shares it: without this its inputs' own minimum width ran
+   the second one into the next column. */
+.form-page .field-pair > * {
+  min-width: 0;
+}
+.form-page .field-pair input {
+  width: 100%;
+}
+/* A row of radios keeps the stacked form's width, so its options stay a group across a wide form. */
+.form-page .radio-row {
   max-width: var(--w-form);
 }
 

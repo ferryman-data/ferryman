@@ -424,3 +424,13 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 - `ConfirmDialog`'s `error` is now `role="alert"`. It was a plain paragraph, so a screen reader heard nothing when a refusal appeared; the toast it replaces was an alert, so without this the move would have taken the announcement away. Every dialog's error gets it, the create and edit ones included.
 - No toast is raised while a dialog is open any more, so the e2e check that one shows above the backdrop now checks the refusal inside the dialog instead. The toasts' `z-index` stays above every layer.
 
+## Settings forms fill the page (2026-10-26)
+
+- Asked for by the user: the connection form was a fixed 460px column on any screen. The connection and cloud credential forms (`.form-page`, the user chose both, so the two settings forms stay alike) now fill the page width and lay their fields in a grid of columns at least 320px wide and at most three, which shrinks to the one stacked column a phone shows.
+- Measured: three 511px columns at 1920px, two 459px columns at 1280px and two of 423px at 1024px, one column at 700px and below; no page overflow at any of them.
+- At most three, the user's choice: unlimited columns put a connection's host and database six fields apart on a 2560px screen.
+- At least 320px: at 260px a 36-character directory or client id was cut off in the cloud credential form, and the Host and Port pair ran Port into the next column (a pair now shrinks inside its column, `min-width: 0`).
+- A section heading, a choice laid out across the form (an enum's radios, Sign in with, the access choice), a note and the actions each take a whole row, so a section starts on its own. A row of radios keeps the stacked width (`--w-form`): across a wide form SSL mode's six options sat 300px apart.
+- `--w-form` stays for the other single-column forms (dialogs, the organisation name); `docs/decisions/design-system.md`'s "a form is 460px" no longer covers these two.
+- Found, not changed: the cloud credential form lists its role boxes under "Everyone who can create connections", though they belong to "Admins and the roles ticked" above it; the connection form puts that choice second, so its boxes follow it.
+

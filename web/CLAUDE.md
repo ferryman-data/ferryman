@@ -147,7 +147,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - weights `--fw-regular`, `--fw-medium` (controls, labels), `--fw-semibold` (titles). No 700;
   - control heights `--h-xs/sm/md/lg` 24/28/32/36; rows `--row-h` 32 and `--row-h-actions` 40;
   - radii `--radius-sm/md/lg/full`;
-  - widths `--w-form` 460 and `--w-form-wide` 960. A page has no width cap;
+  - widths `--w-form` 460 and `--w-form-wide` 960. A page has no width cap. A settings form on its own page (`.form-page`: connection, cloud credential) fills the page in columns of at least 320px, at most three, and is one column on a phone; a radio row in it keeps `--w-form`;
   - `--gap-actions` 12 between every group of buttons.
 - **Controls:** buttons, inputs and selects take a height token and centre their content with inline-flex, never vertical padding. Icon buttons are outlined.
 - **Surfaces:**
