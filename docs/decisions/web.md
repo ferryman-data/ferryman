@@ -363,3 +363,8 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 - `RAIL_QUERY` in `Layout.tsx` decides the tooltips; its media query in `index.css` decides the layout. They must agree, as `DRAWER_QUERY` does.
 - At 1279px the frame is 1159px; at 1280, with the full sidebar, 992, which every table also fits.
 - This adds one breakpoint, 1279/1280, beside the existing 640, 1023 and 1600. It belongs to the shell, not to one screen.
+
+## `.row-detail` and stacked lists on a phone (2026-10-26)
+
+- The panel an opened row shows was `.run-detail`; the audit log's rows use it too, so it is `.row-detail`. Earlier records and the run-detail spec keep the old name.
+- A plain `.kv` list (the API key dialog, the wizard's summary) set its label in a 140px column, which left a value about 150px at 375 and broke an email mid-word. Up to 640px each row stacks, its label muted above its value. The details card on a pipeline's page already stacked and is unchanged; an earlier note said it shared the problem, which was wrong.

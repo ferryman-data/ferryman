@@ -198,7 +198,7 @@ function RunRows({
       {isOpen && (
         <tr id={`run-${r.id}`}>
           <td colSpan={cols}>
-            <div className="run-detail">
+            <div className="row-detail">
               {(headline || verdict) && (
                 <div className="triage">
                   {headline && <p className="err-headline">{headline}</p>}
