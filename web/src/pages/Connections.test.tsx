@@ -130,7 +130,7 @@ describe('Connections page', () => {
     await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
 
     fireEvent.click(screen.getByLabelText('Delete localhost'))
-    expect(screen.getByText('Delete connection')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Delete connection' })).toBeInTheDocument()
     expect(del).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
@@ -153,7 +153,7 @@ describe('Connections page', () => {
     await waitFor(() => expect(confirm).toBeDisabled())
     fireEvent.click(confirm)
     finish()
-    await waitFor(() => expect(screen.queryByText('Delete connection')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete connection' })).toBeNull())
     expect(del).toHaveBeenCalledTimes(1)
   })
 

@@ -199,7 +199,7 @@ describe('AdminUsers actions', () => {
     await waitFor(() => expect(screen.getByText('member@x.dev')).toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete member@x.dev' }))
-    expect(screen.getByText('Delete user')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Delete user' })).toBeInTheDocument()
     expect(del).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))

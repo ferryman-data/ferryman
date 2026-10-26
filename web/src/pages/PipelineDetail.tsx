@@ -16,6 +16,7 @@ import PipelineActions from '../components/PipelineActions'
 import { RestartButton, RestartNotice } from '../components/RestartPipeline'
 import Pagination from '../components/Pagination'
 import RouteLabel from '../components/RouteLabel'
+import Tooltip from '../components/Tooltip'
 import RunFilters from '../components/RunFilters'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { isActive, pipelineStatusClass, relativeTime, shortWhen, statusClass, statusLabel } from '../lib/runs'
@@ -207,17 +208,18 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
         </div>
         <div className="row-actions">
           {can('pipelines:update') && (
-            <Link
-              to={`/pipelines/${pipeline.id}/edit`}
-              className="btn-icon"
-              aria-label="Edit pipeline"
-              title="Edit pipeline"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z" />
-                <path d="M14.5 5.5 18.5 9.5" />
-              </svg>
-            </Link>
+            <Tooltip text="Edit pipeline">
+              <Link
+                to={`/pipelines/${pipeline.id}/edit`}
+                className="btn-icon act-edit"
+                aria-label="Edit pipeline"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z" />
+                  <path d="M14.5 5.5 18.5 9.5" />
+                </svg>
+              </Link>
+            </Tooltip>
           )}
           {can('pipelines:update') && canRestart(pipeline.read_strategy) && (
             <RestartButton pipeline={pipeline} onChanged={refresh} />

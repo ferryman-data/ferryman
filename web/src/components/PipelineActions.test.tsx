@@ -121,7 +121,7 @@ describe('PipelineActions — disable', () => {
     expect(screen.getByRole('button', { name: /run demo now/i }).hasAttribute('disabled')).toBe(true)
     expect(screen.getByRole('button', { name: /pause schedule/i }).hasAttribute('disabled')).toBe(true)
     expect(screen.getByRole('button', { name: 'Enable Demo' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /run demo now/i }).getAttribute('title')).toMatch(/disabled/i)
+    expect(screen.getByRole('button', { name: /run demo now/i })).toHaveAccessibleDescription(/disabled/i)
   })
 
   it('enables a disabled pipeline', async () => {

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { api, type Pipeline } from '../api/client'
 import { useToast } from '../toast/ToastContext'
 import DeleteButton from './DeleteButton'
+import Tooltip from './Tooltip'
 import ConfirmDialog from './ConfirmDialog'
 import { useCan } from '../auth/permissions'
 import { writesToText } from '../lib/target'
@@ -106,46 +107,49 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
       <div className="row-actions">
         {canOperate && (
           <>
-            <button
-              type="button"
-              className="btn-icon"
-              disabled={busy || disabled}
-              aria-label={`Run ${pipeline.name} now`}
-              title={blocked ?? 'Run now'}
-              onClick={() => void act(() => api.triggerRun(pipeline.id), 'run queued')}
-            >
-              <RunIcon />
-            </button>
-            <button
-              type="button"
-              className="btn-icon"
-              disabled={busy || disabled}
-              aria-label={`${toggleLabel} for ${pipeline.name}`}
-              title={blocked ?? toggleLabel}
-              onClick={() =>
-                void act(
-                  () => (paused ? api.resumePipeline(pipeline.id) : api.pausePipeline(pipeline.id)),
-                  paused ? 'schedule resumed' : 'schedule paused',
-                )
-              }
-            >
-              {paused ? <ResumeIcon /> : <PauseIcon />}
-            </button>
-            <button
-              type="button"
-              className="btn-icon"
-              disabled={busy}
-              aria-label={`${disabled ? 'Enable' : 'Disable'} ${pipeline.name}`}
-              title={disabled ? 'Enable pipeline' : 'Disable pipeline'}
-              onClick={() =>
-                void act(
-                  () => (disabled ? api.enablePipeline(pipeline.id) : api.disablePipeline(pipeline.id)),
-                  disabled ? 'pipeline enabled' : 'pipeline disabled',
-                )
-              }
-            >
-              {disabled ? <EnableIcon /> : <DisableIcon />}
-            </button>
+            <Tooltip text={blocked ?? 'Run now'}>
+              <button
+                type="button"
+                className="btn-icon act-run"
+                disabled={busy || disabled}
+                aria-label={`Run ${pipeline.name} now`}
+                onClick={() => void act(() => api.triggerRun(pipeline.id), 'run queued')}
+              >
+                <RunIcon />
+              </button>
+            </Tooltip>
+            <Tooltip text={blocked ?? toggleLabel}>
+              <button
+                type="button"
+                className={paused ? 'btn-icon act-resume' : 'btn-icon act-pause'}
+                disabled={busy || disabled}
+                aria-label={`${toggleLabel} for ${pipeline.name}`}
+                onClick={() =>
+                  void act(
+                    () => (paused ? api.resumePipeline(pipeline.id) : api.pausePipeline(pipeline.id)),
+                    paused ? 'schedule resumed' : 'schedule paused',
+                  )
+                }
+              >
+                {paused ? <ResumeIcon /> : <PauseIcon />}
+              </button>
+            </Tooltip>
+            <Tooltip text={disabled ? 'Enable pipeline' : 'Disable pipeline'}>
+              <button
+                type="button"
+                className={disabled ? 'btn-icon act-enable' : 'btn-icon act-disable'}
+                disabled={busy}
+                aria-label={`${disabled ? 'Enable' : 'Disable'} ${pipeline.name}`}
+                onClick={() =>
+                  void act(
+                    () => (disabled ? api.enablePipeline(pipeline.id) : api.disablePipeline(pipeline.id)),
+                    disabled ? 'pipeline enabled' : 'pipeline disabled',
+                  )
+                }
+              >
+                {disabled ? <EnableIcon /> : <DisableIcon />}
+              </button>
+            </Tooltip>
           </>
         )}
         {canDelete && (

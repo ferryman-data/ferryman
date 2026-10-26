@@ -2212,28 +2212,78 @@ table.grid td.actions-cell .row-actions {
     color var(--t),
     box-shadow var(--t);
 }
-/* An accent border and glyph on hover, the full accent when pressed, so the action reads as
-   live. No halo: a 3px ring on hover read as a second, heavier focus ring. */
+/* On hover an icon button takes the colour of what it does: run, resume and enable the state
+   they lead to (--ok), pause the paused amber, disable a hard-stop magenta kept apart from
+   delete's red, restart and test cyan, edit blue. Anything unmarked stays the accent. The glyph
+   takes the colour, the border a mix of it; the full colour when pressed. No halo: a 3px ring
+   on hover read as a second, heavier focus ring. */
+.btn-icon {
+  --act: var(--accent);
+}
+.btn-icon.act-run,
+.btn-icon.act-resume,
+.btn-icon.act-enable {
+  --act: var(--ok);
+}
+.btn-icon.act-pause {
+  --act: var(--warn);
+}
+.btn-icon.act-disable {
+  --act: var(--tag-magenta);
+}
+.btn-icon.act-restart,
+.btn-icon.act-test {
+  --act: var(--info);
+}
+.btn-icon.act-edit {
+  --act: var(--tag-blue);
+}
+.btn-icon.danger {
+  --act: var(--danger);
+}
 .btn-icon:hover:not(:disabled),
 .page-head .btn-icon:hover:not(:disabled) {
-  border-color: var(--accent-line);
+  border-color: color-mix(in srgb, var(--act) 55%, var(--border));
   background: var(--surface-3);
-  color: var(--accent);
+  color: var(--act);
 }
 .btn-icon:active:not(:disabled),
 .page-head .btn-icon:active:not(:disabled) {
-  border-color: var(--accent);
-}
-.btn-icon.danger:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
-  color: var(--danger);
+  border-color: var(--act);
 }
 /* Busy overrides the disabled dimming: the button stays disabled to block a second
    submit, but a greyed-out spinner reads as broken rather than working. */
 .btn-icon.busy:disabled {
   opacity: 1;
-  color: var(--accent);
-  border-color: var(--accent-line);
+  color: var(--act);
+  border-color: color-mix(in srgb, var(--act) 55%, var(--border));
+}
+/* A button's tooltip (components/Tooltip). A disabled button gets no mouse events, so its
+   wrapper takes them, and shows the reason it is disabled. */
+.has-tip {
+  display: inline-flex;
+}
+.has-tip > :disabled {
+  pointer-events: none;
+}
+.has-tip:has(> :disabled) {
+  cursor: not-allowed;
+}
+.tip-bubble {
+  position: fixed;
+  z-index: 200;
+  max-width: 280px;
+  padding: var(--space-1) var(--space-2);
+  background: var(--surface-3);
+  color: var(--text);
+  border: 1px solid var(--border-container);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-overlay);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--fw-regular);
+  white-space: normal;
+  text-align: left;
 }
 .btn-icon .spinner {
   transform-origin: 50% 50%;

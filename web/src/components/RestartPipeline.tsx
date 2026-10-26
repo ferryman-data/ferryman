@@ -6,6 +6,7 @@ import { shortWhen } from '../lib/runs'
 import { useToast } from '../toast/ToastContext'
 import ConfirmDialog from './ConfirmDialog'
 import Select from './Select'
+import Tooltip from './Tooltip'
 
 interface Props {
   pipeline: Pipeline
@@ -96,15 +97,16 @@ export function RestartButton({ pipeline, onChanged }: Props) {
 
   return (
     <>
-      <button
-        type="button"
-        className="btn-icon"
-        aria-label={`Restart ${pipeline.name} from…`}
-        title="Restart from…"
-        onClick={show}
-      >
-        <RestartIcon />
-      </button>
+      <Tooltip text="Restart from…">
+        <button
+          type="button"
+          className="btn-icon act-restart"
+          aria-label={`Restart ${pipeline.name} from…`}
+          onClick={show}
+        >
+          <RestartIcon />
+        </button>
+      </Tooltip>
       {open && (
         <ConfirmDialog
           title={`Restart ${pipeline.name}`}
