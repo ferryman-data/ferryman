@@ -19,6 +19,12 @@ test('a key is shown once, works as a bearer token, and stops working when revok
   const shown = page.getByRole('dialog', { name: 'Copy your new API key' })
   const token = await shown.getByLabel('New API key').inputValue()
   expect(token).toMatch(/^drk_/)
+  // Copy says so in the dialog: a toast showed only under the backdrop.
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await shown.getByRole('button', { name: 'Copy' }).click()
+  await expect(shown.getByRole('status')).toHaveText('Key copied to the clipboard.')
+  await expect(shown.getByRole('button', { name: 'Copied' })).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(token)
   await shown.getByRole('button', { name: 'Done' }).click()
   // Done goes back to the list, where the key is listed by name and prefix only.
   await expect(page.getByRole('heading', { level: 1, name: 'API keys' })).toBeVisible()

@@ -112,6 +112,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
 - **Dialogs:**
   - Use `ConfirmDialog`: it can't be dismissed while `busy`, ignores a drag that ends on the backdrop, and traps Tab. A dialog that only shows something (a key's details) takes `info`: one Close button.
   - A dialog that shows a secret once is `dismissible={false}` (`components/NewKeyDialog`).
+  - An outcome inside an open dialog (a key copied) is said in the dialog, as a `role="status"` line, never a toast: toasts render under the backdrop.
   - Escape on an open `Select` closes only its list; it never reaches the dialog behind it.
   - `ConfirmDialog` renders itself at `document.body`, so it inherits nothing from where it is opened. Never add a second portal around one, and never style a dialog through an ancestor selector.
 - **Tables (`table.grid`):**

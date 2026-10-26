@@ -1,17 +1,19 @@
+import { useState } from 'react'
 import type { ApiKeyCreated } from '../api/client'
-import { useToast } from '../toast/ToastContext'
 import ConfirmDialog from './ConfirmDialog'
 
 // A new or rotated key, shown once: no Cancel, and Escape and the backdrop do nothing, since
 // closing it loses the key. It is never put in a draft, the URL or storage.
 export default function NewKeyDialog({ created, onDone }: { created: ApiKeyCreated; onDone: () => void }) {
-  const toast = useToast()
+  // Said here, beside the button: a toast renders under the dialog's backdrop, and a screen reader
+  // hears nothing outside a modal dialog.
+  const [copied, setCopied] = useState<'yes' | 'failed' | null>(null)
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(created.token)
-      toast.success('Key copied')
+      setCopied('yes')
     } catch {
-      toast.error('Could not copy; select the key and copy it')
+      setCopied('failed')
     }
   }
   return (
@@ -37,10 +39,17 @@ export default function NewKeyDialog({ created, onDone }: { created: ApiKeyCreat
           value={created.token}
           onFocus={(e) => e.target.select()}
         />
-        <button type="button" className="btn-ghost" onClick={() => void copy()}>
-          Copy
+        <button type="button" className="btn-ghost copy-btn" onClick={() => void copy()}>
+          {copied === 'yes' ? 'Copied' : 'Copy'}
         </button>
       </div>
+      <p
+        role="status"
+        className={copied === 'failed' ? 'copy-status error small' : 'copy-status muted small'}
+      >
+        {copied === 'yes' && 'Key copied to the clipboard.'}
+        {copied === 'failed' && 'Could not copy. Select the key and copy it.'}
+      </p>
       <span className="muted small">
         Send it as <code>Authorization: Bearer &lt;key&gt;</code>.
       </span>

@@ -2964,6 +2964,15 @@ td.empty .empty-t {
   flex: 1;
   min-width: 0;
 }
+/* Wide enough for "Copied", so the key's field doesn't narrow when it says so. */
+.token-row .copy-btn {
+  min-width: 72px;
+}
+/* Its line is kept while empty, so the dialog doesn't grow when it fills. */
+.copy-status {
+  min-height: var(--lh-sm);
+  margin: 0 0 var(--space-2);
+}
 .modal code {
   background: var(--code-bg);
   border-radius: var(--radius-sm);
