@@ -12,7 +12,7 @@ test('an admin adds a cloud credential for admins only, renames it and deletes i
   await page
     .getByRole('textbox', { name: 'Application (client) ID' })
     .fill('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')
-  await page.locator('#cc-secret').fill('not-a-real-secret')
+  await page.getByLabel('Client secret', { exact: true }).fill('not-a-real-secret')
   await expect(page.getByRole('radio', { name: /Admins and the roles ticked/ })).toBeChecked()
   await page.getByRole('button', { name: 'Add credential' }).click()
 
@@ -22,7 +22,10 @@ test('an admin adds a cloud credential for admins only, renames it and deletes i
   await expect(page.locator('body')).not.toContainText('not-a-real-secret')
 
   await row.getByRole('link', { name }).click()
-  await expect(page.locator('#cc-secret')).toHaveAttribute('placeholder', '•••••••• unchanged')
+  await expect(page.getByLabel('Client secret', { exact: true })).toHaveAttribute(
+    'placeholder',
+    '•••••••• unchanged',
+  )
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill(`${name}-2`)
   await page.getByRole('button', { name: 'Save changes' }).click()
 
@@ -81,4 +84,19 @@ test('a connection signs in with a cloud credential, which then cannot be delete
   const refused = await api.delete(`cloud-credentials/${credentialId}`)
   expect(refused.status()).toBe(409)
   expect((await refused.json()).detail).toContain(name)
+
+  // Refused from the page too: the dialog stays open and the reason is a toast, which must show
+  // above the dialog's backdrop. It rendered under it, dimmed and unclickable.
+  await page.goto('/admin/organisation')
+  await page.getByRole('button', { name: `Delete ${credential}` }).click()
+  const dialog = page.getByRole('dialog', { name: 'Delete cloud credential' })
+  await dialog.getByRole('button', { name: 'Delete' }).click()
+  const alert = page.getByRole('alert').filter({ hasText: name })
+  await expect(alert).toBeVisible()
+  await expect(dialog).toBeVisible()
+  const onTop = await alert.evaluate((el) => {
+    const r = el.getBoundingClientRect()
+    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+  })
+  expect(onTop).toBe(true)
 })

@@ -10,17 +10,17 @@ test('at 1024 the sidebar is a rail of named icons and the lists fit', async ({ 
 
   const link = page.getByRole('navigation').getByRole('link', { name: 'Connections' })
   await expect(link).toBeVisible()
-  const sidebar = await page.locator('aside.sidebar').boundingBox()
+  const sidebar = await page.getByRole('complementary').boundingBox()
   expect(sidebar!.width).toBeLessThanOrEqual(64)
   await link.hover()
-  await expect(page.locator('.tip-bubble')).toHaveText('Connections')
+  await expect(page.getByTestId('tooltip')).toHaveText('Connections')
 
   for (const path of ['/pipelines', '/admin/api-keys', '/admin/audit']) {
     await page.goto(path)
-    await expect(page.locator('table.grid tbody tr').first()).toBeVisible()
-    const over = await page
-      .locator('.table-scroll')
-      .evaluate((frame) => frame.scrollWidth - frame.clientWidth)
+    const table = page.getByRole('table')
+    await expect(table.getByRole('row').nth(1)).toBeVisible()
+    // The scroll frame is the table's parent.
+    const over = await table.evaluate((t) => t.parentElement!.scrollWidth - t.parentElement!.clientWidth)
     expect(over, path).toBeLessThanOrEqual(0)
   }
 })

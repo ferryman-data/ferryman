@@ -71,10 +71,10 @@ test('icon button tooltips show on keyboard focus and explain a disabled button'
   await signIn(page)
   await page.goto(`/pipelines/${id}`)
 
-  const tip = page.locator('.tip-bubble')
+  const tip = page.getByTestId('tooltip')
   const run = page.getByRole('button', { name: `Run ${name} now` })
   // Tab from the status under the title, through Edit and Restart, to Run.
-  await page.locator('.page-head .subtitle').click()
+  await page.getByText('Active', { exact: true }).click()
   for (let i = 0; i < 6 && !(await run.evaluate((el) => el === document.activeElement)); i++) {
     await page.keyboard.press('Tab')
   }
@@ -87,7 +87,8 @@ test('icon button tooltips show on keyboard focus and explain a disabled button'
   await page.reload()
   await expect(run).toBeDisabled()
   await expect(run).toHaveAccessibleDescription('Pipeline is disabled')
-  await run.locator('..').hover()
+  // A disabled button fails Playwright's hover checks; the real pointer still lands on it.
+  await run.hover({ force: true })
   await expect(tip).toHaveText('Pipeline is disabled')
 })
 
@@ -102,7 +103,7 @@ test('a tooltip never takes a click meant for the button under it', async ({ pag
 
   const runs = page.getByRole('button', { name: /^Run .+ now$/ })
   await runs.nth(1).hover()
-  const tip = page.locator('.tip-bubble')
+  const tip = page.getByTestId('tooltip')
   await expect(tip).toBeVisible()
   const b = (await tip.boundingBox())!
   const above = (await runs.nth(0).boundingBox())!

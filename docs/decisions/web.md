@@ -389,7 +389,7 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 - Reported by the user: Copy in the new-key dialog (create and rotate) gave no sign the key was copied. The key was on the clipboard, and a "Key copied" toast was shown, but under the dialog's backdrop: both sit at `z-index: 100`, and the backdrop is portaled after the toast stack, so `elementFromPoint` at the toast's centre returned `.modal-backdrop`.
 - The dialog now says it beside the button: Copy reads "Copied", and a `role="status"` line below says "Key copied to the clipboard." (or how to copy by hand when the clipboard refuses). A screen reader hears it there; a toast outside an `aria-modal` dialog is outside what it reads.
 - The status line keeps its height while empty and the button is wide enough for "Copied", so nothing moves when it fills.
-- Not changed: any other toast raised while a dialog is open is hidden the same way. Dialogs show a failure in their own `error`, so none is known, but the stacking is still wrong.
+- Not changed here: any other toast raised while a dialog is open was hidden the same way. Fixed in "Toasts above dialogs" below.
 
 ## Sign in with a cloud credential on the connection form (2026-10-26)
 
@@ -403,4 +403,17 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 
 - With **Sign in with: Cloud credential**, the form hides the connector's `cloud_replaces` (Postgres's password; Azure SQL's user and password) and never sends them. With a password, those that aren't secrets are marked required, though the schema doesn't list them.
 - What each cloud needs is the connector's `cloud_needs` from the catalog, shown once a credential is picked; the per-cloud text that was in the SPA, which only fitted Postgres, is gone.
+
+## Toasts above dialogs, and e2e locators without CSS (2026-10-26)
+
+- Toasts were at `z-index: 100`, the same as the dialog backdrop, which is portaled after them, so a toast raised while a dialog was open showed under the backdrop, dimmed and unclickable. Deleting a cloud credential a connection uses does that: the dialog stays open and the 409 is a toast. The e2e spec found `elementFromPoint` at the toast's centre outside it before the change. Toasts are now at 300, above the backdrop (100) and the `Select` list and tooltips (200).
+- Found, not changed: dialogs report a refused action two ways. Pipeline delete, restart, run cancel, roles, alerts and the API key limits show it in the dialog's own `error`; connection delete and cloud credential delete raise a toast and leave the dialog open, and the users, alerts and API key list actions raise a toast too (whether each leaves its dialog open wasn't checked). Both are visible now; one way would be better.
+- The e2e specs found elements by CSS class or id in eight places, against the locator rule:
+  - the secret field (`#cc-secret`) is now found by its exact label (a password field has no `textbox` role);
+  - the sidebar by its `complementary` landmark;
+  - the table rows and scroll frame by the `table` role and its parent;
+  - the focus start by the status text;
+  - the disabled Run button is hovered itself, with `force` (it fails Playwright's hover checks, but the real pointer lands on it and its tooltip shows), not its wrapper (`locator('..')`).
+- The tooltip bubble is `aria-hidden` on purpose: its text is already the trigger's description, from a hidden copy, so a screen reader hearing both would hear it twice. With no role to find it by, it has `data-testid="tooltip"`, as the dialog backdrop has `modal-backdrop`.
+- Left as they are: attribute locators that aren't classes, `[data-label=…]` (the card label is what the phone spec tests) and `input[value=…]` (asserting a key is nowhere on the page).
 
