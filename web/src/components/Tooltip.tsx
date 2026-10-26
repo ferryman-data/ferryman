@@ -1,23 +1,22 @@
-import { cloneElement, useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import {
+  cloneElement,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type Ref,
+  type RefObject,
+} from 'react'
 import { createPortal } from 'react-dom'
 
 // One bubble at a time: a tooltip opened by keyboard focus closes when the pointer opens another.
 let closeShown: (() => void) | undefined
 
-// The short visible label of an icon button (and the reason a button is disabled), on hover and
-// on keyboard focus; `title` showed only on a slow mouse hover. The text is also the trigger's
-// description, from a hidden copy, so a screen reader hears it whether or not the bubble shows.
-// The bubble renders at <body>, positioned from the trigger, because a table's scroll frame
-// would clip it.
-export default function Tooltip({
-  text,
-  children,
-}: {
-  text: string
-  children: ReactElement<{ 'aria-describedby'?: string }>
-}) {
-  const id = useId()
-  const wrap = useRef<HTMLSpanElement>(null)
+// The bubble both kinds of tip share. It renders at <body>, positioned from its anchor, because a
+// table's scroll frame would clip it.
+function useBubble(anchor: RefObject<HTMLElement | null>, text: string) {
   const bubble = useRef<HTMLSpanElement>(null)
   const hideTimer = useRef<number | undefined>(undefined)
   const [open, setOpen] = useState(false)
@@ -57,10 +56,10 @@ export default function Tooltip({
     }
   }, [open])
 
-  // Above the trigger, centred; below it when there is no room above; kept on screen.
+  // Above the anchor, centred; below it when there is no room above; kept on screen.
   useLayoutEffect(() => {
-    if (!open || !wrap.current || !bubble.current) return
-    const r = wrap.current.getBoundingClientRect()
+    if (!open || !anchor.current || !bubble.current) return
+    const r = anchor.current.getBoundingClientRect()
     const b = bubble.current.getBoundingClientRect()
     const gap = 6
     const above = r.top - b.height - gap
@@ -68,7 +67,38 @@ export default function Tooltip({
     const left = Math.min(Math.max(8, r.left + r.width / 2 - b.width / 2), window.innerWidth - 8 - b.width)
     bubble.current.style.top = `${top}px`
     bubble.current.style.left = `${left}px`
-  }, [open])
+  }, [open, anchor])
+
+  const node =
+    open &&
+    createPortal(
+      <span
+        ref={bubble}
+        className="tip-bubble"
+        aria-hidden="true"
+        onMouseEnter={show}
+        onMouseLeave={hideSoon}
+      >
+        {text}
+      </span>,
+      document.body,
+    )
+  return { show, hideSoon, close, node }
+}
+
+// The short visible label of an icon button (and the reason a button is disabled), on hover and
+// on keyboard focus; `title` showed only on a slow mouse hover. The text is also the trigger's
+// description, from a hidden copy, so a screen reader hears it whether or not the bubble shows.
+export default function Tooltip({
+  text,
+  children,
+}: {
+  text: string
+  children: ReactElement<{ 'aria-describedby'?: string }>
+}) {
+  const id = useId()
+  const wrap = useRef<HTMLSpanElement>(null)
+  const { show, hideSoon, close, node } = useBubble(wrap, text)
 
   const focusVisible = (el: EventTarget) => {
     try {
@@ -88,25 +118,46 @@ export default function Tooltip({
         // A click focuses the button too; only keyboard focus opens it.
         if (focusVisible(e.target)) show()
       }}
-      onBlur={() => setOpen(false)}
+      onBlur={close}
     >
       {cloneElement(children, { 'aria-describedby': id })}
       <span id={id} hidden>
         {text}
       </span>
-      {open &&
-        createPortal(
-          <span
-            ref={bubble}
-            className="tip-bubble"
-            aria-hidden="true"
-            onMouseEnter={show}
-            onMouseLeave={hideSoon}
-          >
-            {text}
-          </span>,
-          document.body,
-        )}
+      {node}
     </span>
+  )
+}
+
+// Whether the element, or anything in it, is ellipsized: text-overflow leaves scrollWidth at the
+// full text's width.
+function isCut(el: HTMLElement) {
+  return [el, ...el.querySelectorAll<HTMLElement>('*')].some((n) => n.scrollWidth > n.clientWidth)
+}
+
+// The whole of a table value cut short by an ellipsis, on hover, and only when it is cut. It adds
+// no tab stop and no description: the cut is visual, so a screen reader already reads all of it.
+// The child is the element that holds the value (a td, a .cap span, a link); it gets no wrapper,
+// which a table cell can't take.
+export function FullText({
+  text,
+  children,
+}: {
+  text: string
+  children: ReactElement<{ ref?: Ref<HTMLElement>; onMouseEnter?: () => void; onMouseLeave?: () => void }>
+}) {
+  const anchor = useRef<HTMLElement>(null)
+  const { show, hideSoon, node } = useBubble(anchor, text)
+  return (
+    <>
+      {cloneElement(children, {
+        ref: anchor,
+        onMouseEnter: () => {
+          if (anchor.current && isCut(anchor.current)) show()
+        },
+        onMouseLeave: hideSoon,
+      })}
+      {node}
+    </>
   )
 }

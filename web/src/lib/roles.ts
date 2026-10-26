@@ -76,5 +76,9 @@ export function withoutDependents(
 }
 
 // Nobody hands out more than they hold (the server enforces it; this only decides what to offer).
+// Said once above the grid, not per box: a disabled checkbox can't take focus, so a tip on each
+// reached only the mouse.
+export const CANT_GRANT_NOTE = "Greyed-out permissions are ones you don't hold, so you can't grant them."
+
 export const canGrant = (role: Pick<Role, 'permissions'>, mine: readonly string[]) =>
   role.permissions.every((p) => mine.includes(p))

@@ -15,6 +15,7 @@ import {
 import ConfirmDialog from './ConfirmDialog'
 import { listStatus } from '../lib/listState'
 import StageProgress from './StageProgress'
+import { FullText } from './Tooltip'
 
 interface Props {
   // null until the first response; the page shows a load error itself.
@@ -146,16 +147,13 @@ function RunRows({
     <>
       <tr className="clickable" onClick={onToggle}>
         {pipelineName && (
-          <td className="pipeline-cell grow">
-            <Link
-              to={`/pipelines/${r.pipeline_id}`}
-              className="link"
-              title={pipelineName(r.pipeline_id)}
-              onClick={(e) => e.stopPropagation()}
-            >
-              {pipelineName(r.pipeline_id)}
-            </Link>
-          </td>
+          <FullText text={pipelineName(r.pipeline_id)}>
+            <td className="pipeline-cell grow">
+              <Link to={`/pipelines/${r.pipeline_id}`} className="link" onClick={(e) => e.stopPropagation()}>
+                {pipelineName(r.pipeline_id)}
+              </Link>
+            </td>
+          </FullText>
         )}
         <td className={pipelineName ? undefined : 'grow'} data-label={pipelineName ? 'Status' : undefined}>
           <button

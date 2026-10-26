@@ -178,6 +178,13 @@ describe('API keys', () => {
     await newKey()
     expect(await screen.findByLabelText('Delete pipelines')).toBeDisabled()
     expect(screen.getByLabelText('See run history')).toBeEnabled()
+    expect(
+      screen.getByText("Greyed-out permissions are ones you don't hold, so you can't grant them."),
+    ).toBeVisible()
+    expect(screen.getByLabelText('Delete pipelines')).toHaveAccessibleDescription(
+      "Greyed-out permissions are ones you don't hold, so you can't grant them.",
+    )
+    expect(screen.getByLabelText('See run history')).not.toHaveAccessibleDescription()
   })
 
   it('reports a refused create in the form', async () => {

@@ -230,6 +230,23 @@ describe('Roles page', () => {
     expect(box('See pipelines').disabled).toBe(false)
     expect(box('Delete pipelines').disabled).toBe(true)
     expect(box('Read the audit log').disabled).toBe(true)
+    // Said once, for every way of reaching it, not in a title on each box.
+    expect(
+      screen.getByText("Greyed-out permissions are ones you don't hold, so you can't grant them."),
+    ).toBeVisible()
+    expect(box('Delete pipelines')).toHaveAccessibleDescription(
+      "Greyed-out permissions are ones you don't hold, so you can't grant them.",
+    )
+    expect(box('See pipelines')).not.toHaveAccessibleDescription()
+    expect(box('Delete pipelines')).not.toHaveAttribute('title')
+  })
+
+  it('says nothing about ungrantable permissions to someone who holds them all', async () => {
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    renderPage()
+    await newRole()
+    expect(screen.queryByText(/Greyed-out permissions/)).toBeNull()
   })
 
   it('does not let you edit the role you hold', async () => {

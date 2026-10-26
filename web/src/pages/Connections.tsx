@@ -5,7 +5,7 @@ import { api, type Connection } from '../api/client'
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
 import DeleteButton from '../components/DeleteButton'
-import Tooltip from '../components/Tooltip'
+import Tooltip, { FullText } from '../components/Tooltip'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { listStatus } from '../lib/listState'
 
@@ -153,14 +153,14 @@ export default function Connections() {
                     <span className="tag">{c.connector}</span>
                   </td>
                   <td className="mono" data-label="Server">
-                    <span className="cap" title={serverOf(c.config)}>
-                      {serverOf(c.config)}
-                    </span>
+                    <FullText text={serverOf(c.config)}>
+                      <span className="cap">{serverOf(c.config)}</span>
+                    </FullText>
                   </td>
                   <td className="mono" data-label="Schema">
-                    <span className="cap" title={schemaOf(c.config)}>
-                      {schemaOf(c.config)}
-                    </span>
+                    <FullText text={schemaOf(c.config)}>
+                      <span className="cap">{schemaOf(c.config)}</span>
+                    </FullText>
                   </td>
                   <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                     <div className="row-actions">

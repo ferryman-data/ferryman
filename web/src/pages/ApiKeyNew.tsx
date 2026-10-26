@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, type ApiKeyCreated, type Connection, type PermissionInfo } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
@@ -8,7 +8,7 @@ import NewKeyDialog from '../components/NewKeyDialog'
 import { DEFAULT_EXPIRY_DAYS, EXPIRY_PRESETS, MAX_EXPIRY_DAYS, parseAddresses } from '../lib/apiKeys'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
-import { groupPermissions, withImplied, withoutDependents } from '../lib/roles'
+import { CANT_GRANT_NOTE, groupPermissions, withImplied, withoutDependents } from '../lib/roles'
 
 const CUSTOM = 'custom'
 
@@ -17,6 +17,7 @@ export default function ApiKeyNew() {
   const navigate = useNavigate()
   const { user: me } = useAuth()
   const mine = me?.permissions ?? []
+  const noteId = useId()
   const [catalog, setCatalog] = useState<PermissionInfo[]>([])
   const [error, setErrorFor] = useErrorSlots()
   const [name, setName] = useState('')
@@ -144,6 +145,11 @@ export default function ApiKeyNew() {
             At most a year. Alert channels hear two weeks before a key expires; then it stops working.
           </span>
         </fieldset>
+        {catalog.some((c) => !mine.includes(c.permission)) && (
+          <span id={noteId} className="muted small">
+            {CANT_GRANT_NOTE}
+          </span>
+        )}
         <div className="perm-groups">
           {groupPermissions(catalog).map((group) => (
             <fieldset key={group.label} className="perm-group">
@@ -155,11 +161,7 @@ export default function ApiKeyNew() {
                     aria-label={item.description}
                     checked={perms.has(item.permission)}
                     disabled={!mine.includes(item.permission)}
-                    title={
-                      mine.includes(item.permission)
-                        ? undefined
-                        : "You don't hold this permission, so you can't grant it"
-                    }
+                    aria-describedby={mine.includes(item.permission) ? undefined : noteId}
                     onChange={() => toggle(item.permission)}
                   />
                   <span>{item.description}</span>

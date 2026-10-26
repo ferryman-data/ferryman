@@ -8,6 +8,7 @@ import Select from '../components/Select'
 import ConfirmDialog from '../components/ConfirmDialog'
 import DeleteButton from '../components/DeleteButton'
 import KeysMadeBy from '../components/KeysMadeBy'
+import { FullText } from '../components/Tooltip'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
@@ -172,10 +173,12 @@ export default function AdminUsers() {
                 : [...roleOptions, { value: u.role, label: roleText, disabled: true, note: undefined }]
               return (
                 <tr key={u.id}>
-                  <td className="grow" title={u.email}>
-                    {u.email}
-                    {isSelf && <span className="muted small"> · you</span>}
-                  </td>
+                  <FullText text={u.email}>
+                    <td className="grow">
+                      {u.email}
+                      {isSelf && <span className="muted small"> · you</span>}
+                    </td>
+                  </FullText>
                   <td data-label="Role">
                     {isSelf || beyond || !can('users:set_role') || roles.length === 0 ? (
                       // The server refuses these; don't offer the control.

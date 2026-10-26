@@ -114,7 +114,8 @@ describe('Pipelines page', () => {
 
   it('shows where a pipeline reads and writes in one capped route cell', async () => {
     // A 63-character stream name in a column of its own grew it to 545px and pushed the
-    // row's actions off-screen; each end is now capped, with the whole route as the tooltip.
+    // row's actions off-screen; each end is now capped, with the whole route shown on hover
+    // when an end is cut.
     vi.spyOn(api, 'listPipelines').mockResolvedValue([
       pipeline({
         reads_from: { namespace: 'src', table: 'orders' },
@@ -123,9 +124,15 @@ describe('Pipelines page', () => {
     ])
     renderPage()
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
-    const route = screen.getByTitle('src.orders → dst.orders_copy')
+    const route = document.querySelector<HTMLElement>('.route-cell')!
     expect(route.querySelectorAll('.cap')).toHaveLength(2)
     expect(route).toHaveTextContent('src.ordersdst.orders_copy')
+    expect(route).not.toHaveAttribute('title')
+    const end = route.querySelectorAll<HTMLElement>('.cap')[1]
+    Object.defineProperty(end, 'scrollWidth', { configurable: true, value: 200 })
+    Object.defineProperty(end, 'clientWidth', { configurable: true, value: 80 })
+    fireEvent.mouseEnter(route)
+    expect(document.body.querySelector('.tip-bubble')).toHaveTextContent('src.orders → dst.orders_copy')
   })
 
   it('filters the list by name', async () => {
