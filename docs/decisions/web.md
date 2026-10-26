@@ -351,3 +351,15 @@ After the cut-off values, fifteen `title`s still held something the page showed 
 - **Pipeline's next run:** the exact time sits beside the countdown.
 - **The Restricted tag:** its meaning is one line under the table, shown only when a connection is restricted: a tag can't take focus.
 - **Alert delivery time:** its title only repeated the visible time to the second. Dropped.
+
+## A sidebar rail from 1024 to 1279px (2026-10-26)
+
+At 1024px the 224px sidebar left tables a 752px frame. Pipelines needed 863, API keys 815 and the audit log 791, so they scrolled inside the frame and the sticky actions covered Last run: a pipeline's status read "Succe" and its time didn't show. The viewport rule allows a table to scroll inside one region, so this was not a breach, but it hid the column people read most.
+
+Three ways were weighed. The drawer up to 1279px was nearly free, but put navigation behind a button on small laptops and iPad landscape. A fade at the frame's edge only signalled the scroll. The user chose a rail: from 1024 to 1279px the sidebar is 56px of icons, which gives the frame 168px back (920 at 1024; every table fits, measured at 1024, 1150 and 1279).
+
+- Each link keeps its name as visually hidden text, and its `Tooltip` shows the name to the right (`side="right"`, so it doesn't cover the icon above). `names` drops the tooltip's description, which would repeat the link's name to a screen reader.
+- The brand is its accent square; Light mode and Sign out are icon buttons with tooltips. The organisation name and email are hidden in the rail; they show at 1280 and in the drawer.
+- `RAIL_QUERY` in `Layout.tsx` decides the tooltips; its media query in `index.css` decides the layout. They must agree, as `DRAWER_QUERY` does.
+- At 1279px the frame is 1159px; at 1280, with the full sidebar, 992, which every table also fits.
+- This adds one breakpoint, 1279/1280, beside the existing 640, 1023 and 1600. It belongs to the shell, not to one screen.

@@ -120,6 +120,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - Low-value columns get a tier: `wide-col` hides below 1600px, `opt-col` up to 1023px.
   - Up to 640px a list table is cards: every cell but the first, the actions and `card-hide` cells carries a `data-label` equal to its header (`test/cards.ts:expectCardLabels`). The primary-key picker (`col-table`) stays a table.
 - **Drawer:** up to 1023px the sidebar is a drawer. `DRAWER_QUERY` in `Layout.tsx` and the CSS media query must agree.
+- **Rail:** from 1024 to 1279px the sidebar is a 56px rail of icons, each link named by a `Tooltip` beside it (`side="right"`, `names`); its labels are visually hidden, never removed. `RAIL_QUERY` and its media query must agree.
 - **Charts:** use Recharts, lazy-loaded, with `--chart-1…7`. Every chart has a text legend and a "View as table". Never colour alone.
 - Mockups render in the app's real fonts: start with the Google Fonts `<link>` from `index.html`, use token values, and check with CDP `CSS.getPlatformFontsForNode`.
 

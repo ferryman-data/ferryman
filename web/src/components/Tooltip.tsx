@@ -16,7 +16,7 @@ let closeShown: (() => void) | undefined
 
 // The bubble both kinds of tip share. It renders at <body>, positioned from its anchor, because a
 // table's scroll frame would clip it.
-function useBubble(anchor: RefObject<HTMLElement | null>, text: string) {
+function useBubble(anchor: RefObject<HTMLElement | null>, text: string, side: 'above' | 'right' = 'above') {
   const bubble = useRef<HTMLSpanElement>(null)
   const hideTimer = useRef<number | undefined>(undefined)
   const [open, setOpen] = useState(false)
@@ -56,18 +56,27 @@ function useBubble(anchor: RefObject<HTMLElement | null>, text: string) {
     }
   }, [open])
 
-  // Above the anchor, centred; below it when there is no room above; kept on screen.
+  // Above the anchor, centred; below it when there is no room above; kept on screen. Beside it,
+  // on the right, for an anchor in a column of them (the sidebar rail), where above would cover
+  // the one before.
   useLayoutEffect(() => {
     if (!open || !anchor.current || !bubble.current) return
     const r = anchor.current.getBoundingClientRect()
     const b = bubble.current.getBoundingClientRect()
     const gap = 6
-    const above = r.top - b.height - gap
-    const top = above >= 8 ? above : r.bottom + gap
-    const left = Math.min(Math.max(8, r.left + r.width / 2 - b.width / 2), window.innerWidth - 8 - b.width)
+    let top: number
+    let left: number
+    if (side === 'right') {
+      top = Math.min(Math.max(8, r.top + r.height / 2 - b.height / 2), window.innerHeight - 8 - b.height)
+      left = r.right + gap
+    } else {
+      const above = r.top - b.height - gap
+      top = above >= 8 ? above : r.bottom + gap
+      left = Math.min(Math.max(8, r.left + r.width / 2 - b.width / 2), window.innerWidth - 8 - b.width)
+    }
     bubble.current.style.top = `${top}px`
     bubble.current.style.left = `${left}px`
-  }, [open, anchor])
+  }, [open, anchor, side])
 
   const node =
     open &&
@@ -88,17 +97,23 @@ function useBubble(anchor: RefObject<HTMLElement | null>, text: string) {
 
 // The short visible label of an icon button (and the reason a button is disabled), on hover and
 // on keyboard focus; `title` showed only on a slow mouse hover. The text is also the trigger's
-// description, from a hidden copy, so a screen reader hears it whether or not the bubble shows.
+// description, from a hidden copy, so a screen reader hears it whether or not the bubble shows;
+// `names` drops that when the text is already the trigger's name (a rail link), so it isn't heard
+// twice.
 export default function Tooltip({
   text,
+  side,
+  names = false,
   children,
 }: {
   text: string
+  side?: 'above' | 'right'
+  names?: boolean
   children: ReactElement<{ 'aria-describedby'?: string }>
 }) {
   const id = useId()
   const wrap = useRef<HTMLSpanElement>(null)
-  const { show, hideSoon, close, node } = useBubble(wrap, text)
+  const { show, hideSoon, close, node } = useBubble(wrap, text, side)
 
   const focusVisible = (el: EventTarget) => {
     try {
@@ -120,10 +135,12 @@ export default function Tooltip({
       }}
       onBlur={close}
     >
-      {cloneElement(children, { 'aria-describedby': id })}
-      <span id={id} hidden>
-        {text}
-      </span>
+      {names ? children : cloneElement(children, { 'aria-describedby': id })}
+      {!names && (
+        <span id={id} hidden>
+          {text}
+        </span>
+      )}
       {node}
     </span>
   )

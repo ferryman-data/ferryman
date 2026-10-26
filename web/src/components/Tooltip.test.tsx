@@ -114,6 +114,28 @@ describe('Tooltip', () => {
     expect(bubble()).toBeNull()
   })
 
+  it('adds no description when the text is already the trigger s name', () => {
+    render(
+      <Tooltip text="Pipelines" names>
+        <a href="/pipelines">Pipelines</a>
+      </Tooltip>,
+    )
+    expect(screen.getByRole('link', { name: 'Pipelines' })).not.toHaveAccessibleDescription()
+  })
+
+  it('sits beside the trigger on the right when asked, for a column of them', () => {
+    render(
+      <Tooltip text="Pipelines" side="right" names>
+        <a href="/pipelines">P</a>
+      </Tooltip>,
+    )
+    const wrap = screen.getByRole('link').parentElement!
+    wrap.getBoundingClientRect = () =>
+      ({ top: 100, bottom: 132, left: 8, right: 48, width: 40, height: 32 }) as DOMRect
+    fireEvent.mouseEnter(wrap)
+    expect(bubble()).toHaveStyle({ left: '54px' })
+  })
+
   it('shows one bubble at a time', () => {
     keyboardFocus()
     render(

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useTheme } from '../theme'
 import { useToast } from '../toast/ToastContext'
+import Tooltip from './Tooltip'
 
 // Each section is offered to someone who may view it. There is no separate "navigate"
 // permission: a section you can open but not read would be an empty page.
@@ -82,6 +83,26 @@ export function navItemsFor(permissions: readonly string[] | undefined) {
 
 // The width at which the sidebar becomes a drawer; the same breakpoint as index.css.
 const DRAWER_QUERY = '(max-width: 1023px)'
+// Between the drawer and 1280px the sidebar is a rail of icons, so a table keeps the width it has
+// at 1280; the same breakpoint as index.css.
+const RAIL_QUERY = '(min-width: 1024px) and (max-width: 1279px)'
+
+function useMatches(query: string) {
+  return useSyncExternalStore(
+    (onChange) => {
+      if (typeof window.matchMedia !== 'function') return () => {}
+      const list = window.matchMedia(query)
+      list.addEventListener('change', onChange)
+      return () => list.removeEventListener('change', onChange)
+    },
+    () => typeof window.matchMedia === 'function' && window.matchMedia(query).matches,
+  )
+}
+
+const SIGN_OUT_ICON = 'M10 4.5H5.5v15H10M14 8l4 4-4 4M18 12H9'
+const LIGHT_ICON =
+  'M12 2.5V4M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.1 1.1M17.6 17.6l1.1 1.1M5.3 18.7l1.1-1.1M17.6 6.4l1.1-1.1M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0'
+const DARK_ICON = 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z'
 
 export default function Layout() {
   const { user, logout } = useAuth()
@@ -92,6 +113,9 @@ export default function Layout() {
   const toggleRef = useRef<HTMLButtonElement>(null)
   const firstLink = useRef<HTMLAnchorElement>(null)
   const sidebarRef = useRef<HTMLElement>(null)
+  // In the rail a link is only its icon: its name shows beside it, on hover and keyboard focus.
+  const rail = useMatches(RAIL_QUERY)
+  const themeLabel = theme === 'dark' ? 'Light mode' : 'Dark mode'
 
   useEffect(() => {
     if (open) firstLink.current?.focus()
@@ -168,35 +192,72 @@ export default function Layout() {
       </header>
       {open && <div className="sidebar-backdrop" onClick={() => setOpen(false)} />}
       <aside ref={sidebarRef} id="sidebar" className={open ? 'sidebar open' : 'sidebar'}>
-        <div className="brand">DataRoute</div>
+        <div className="brand">
+          <span className="brand-name">DataRoute</span>
+        </div>
         <nav>
-          {navItemsFor(user?.permissions).map((n, i) => (
-            <NavLink
-              key={n.to}
-              ref={i === 0 ? firstLink : undefined}
-              to={n.to}
-              end={n.end}
-              onClick={() => setOpen(false)}
-              className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}
-            >
-              <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d={n.d} />
-              </svg>
-              <span>{n.label}</span>
-            </NavLink>
-          ))}
+          {navItemsFor(user?.permissions).map((n, i) => {
+            const link = (
+              <NavLink
+                key={n.to}
+                ref={i === 0 ? firstLink : undefined}
+                to={n.to}
+                end={n.end}
+                onClick={() => setOpen(false)}
+                className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}
+              >
+                <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d={n.d} />
+                </svg>
+                <span className="nav-label">{n.label}</span>
+              </NavLink>
+            )
+            return rail ? (
+              <Tooltip key={n.to} text={n.label} side="right" names>
+                {link}
+              </Tooltip>
+            ) : (
+              link
+            )
+          })}
         </nav>
         <div className="sidebar-footer">
           <div className="who">
             {user?.tenant_name && <span className="tenant">{user.tenant_name}</span>}
             <span className="email">{user?.email}</span>
           </div>
-          <button className="link" onClick={toggle}>
-            {theme === 'dark' ? 'Light mode' : 'Dark mode'}
-          </button>
-          <button className="link" onClick={() => void signOut()}>
-            Sign out
-          </button>
+          {rail ? (
+            <>
+              <Tooltip text={themeLabel} side="right" names>
+                <button type="button" className="btn-icon" aria-label={themeLabel} onClick={toggle}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d={theme === 'dark' ? LIGHT_ICON : DARK_ICON} />
+                  </svg>
+                </button>
+              </Tooltip>
+              <Tooltip text="Sign out" side="right" names>
+                <button
+                  type="button"
+                  className="btn-icon"
+                  aria-label="Sign out"
+                  onClick={() => void signOut()}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d={SIGN_OUT_ICON} />
+                  </svg>
+                </button>
+              </Tooltip>
+            </>
+          ) : (
+            <>
+              <button className="link" onClick={toggle}>
+                {themeLabel}
+              </button>
+              <button className="link" onClick={() => void signOut()}>
+                Sign out
+              </button>
+            </>
+          )}
         </div>
       </aside>
       <main className="content" id="main" tabIndex={-1} inert={open}>
