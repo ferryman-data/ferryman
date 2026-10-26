@@ -63,6 +63,7 @@ function stubCatalog() {
       connector: 'postgres',
       config: {},
       access_roles: null,
+      cloud_credential: null,
       usable: true,
     },
     {
@@ -72,6 +73,7 @@ function stubCatalog() {
       connector: 'postgres',
       config: {},
       access_roles: null,
+      cloud_credential: null,
       usable: true,
     },
   ])

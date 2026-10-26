@@ -91,6 +91,8 @@ export interface ConnectorCatalogEntry {
   max_name_bytes?: number | null
   supported_write_modes?: string[]
   supported_delete_strategies?: string[]
+  // The clouds whose credentials it can sign in with instead of a password.
+  cloud_sign_in?: CloudProvider[]
 }
 
 export interface Connection {
@@ -101,8 +103,17 @@ export interface Connection {
   config: Record<string, unknown>
   // The roles, besides Admin, that may use it; null is everyone who can use connections.
   access_roles: string[] | null
+  // The cloud credential it signs in with instead of a password; null when it uses a password.
+  cloud_credential: ConnectionCredential | null
   // Whether the signed-in user (or key) may use it: test it, list its tables, build on it.
   usable: boolean
+}
+
+// A cloud credential as a connection names it.
+export interface ConnectionCredential {
+  id: string
+  name: string
+  provider: CloudProvider
 }
 
 export interface AccessRole {
@@ -491,18 +502,28 @@ export const api = {
 
   listConnections: () => request<Connection[]>('GET', '/connections'),
   getConnection: (id: string) => request<Connection>('GET', `/connections/${id}`),
+  // cloud_credential_id: a credential to sign in with; null goes back to a password. Omitted on
+  // an update keeps what the connection has.
   createConnection: (body: {
     name: string
     role: string
     connector: string
     config: Record<string, unknown>
     access_roles: string[] | null
+    cloud_credential_id?: string | null
   }) => request<Connection>('POST', '/connections', body),
   updateConnection: (
     id: string,
-    body: { name: string; config: Record<string, unknown>; access_roles: string[] | null },
+    body: {
+      name: string
+      config: Record<string, unknown>
+      access_roles: string[] | null
+      cloud_credential_id?: string | null
+    },
   ) => request<Connection>('PATCH', `/connections/${id}`, body),
   accessRoles: () => request<AccessRole[]>('GET', '/connections/access-roles'),
+  // The cloud credentials the signed-in user may give a connection.
+  connectionCloudCredentials: () => request<ConnectionCredential[]>('GET', '/connections/cloud-credentials'),
   deleteConnection: (id: string) => request<void>('DELETE', `/connections/${id}`),
   testConnection: (id: string) => request<TestResult>('POST', `/connections/${id}/test`),
 

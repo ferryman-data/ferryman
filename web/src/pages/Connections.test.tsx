@@ -24,6 +24,7 @@ const pg: Connection = {
   role: 'source',
   connector: 'postgres',
   access_roles: null,
+  cloud_credential: null,
   usable: true,
   config: { host: 'db', schema: 'src' },
 }
@@ -33,6 +34,7 @@ const azure: Connection = {
   role: 'source',
   connector: 'azuresql',
   access_roles: null,
+  cloud_credential: null,
   usable: true,
   config: { server: 'sql.example.net', schema: 'dbo' },
 }

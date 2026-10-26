@@ -1,4 +1,4 @@
-import { expect, signIn, test, uid } from './fixtures'
+import { apiAs, expect, signIn, test, uid } from './fixtures'
 
 // The test button is left out: it signs in to Microsoft or AWS, which CI must not depend on.
 test('an admin adds a cloud credential for admins only, renames it and deletes it', async ({ page }) => {
@@ -33,4 +33,52 @@ test('an admin adds a cloud credential for admins only, renames it and deletes i
     .getByRole('button', { name: 'Delete' })
     .click()
   await expect(renamed).toHaveCount(0)
+})
+
+// A connection that signs in with the credential, through the form. It isn't tested: that would
+// ask Microsoft for a token. The API's answers (the credential kept, the delete refused) are real.
+test('a connection signs in with a cloud credential, which then cannot be deleted', async ({
+  page,
+  baseURL,
+}) => {
+  const api = await apiAs(baseURL!)
+  const credential = uid('e2e-cloud')
+  const created = await api.post('cloud-credentials', {
+    data: {
+      name: credential,
+      provider: 'azure',
+      settings: {
+        directory_id: 'contoso.onmicrosoft.com',
+        client_id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+      },
+      secret: 'not-a-real-secret',
+    },
+  })
+  expect(created.status()).toBe(201)
+  const credentialId = (await created.json()).id
+
+  const name = uid('e2e-azure-pg')
+  await signIn(page)
+  await page.goto('/connections/new')
+  await page.getByRole('radio', { name: /^Source/ }).check()
+  await page.getByRole('button', { name: /PostgreSQL/ }).click()
+  await page.getByRole('textbox', { name: 'Name' }).fill(name)
+  await page.getByRole('textbox', { name: 'Host' }).fill('prod.postgres.database.azure.com')
+  await page.getByRole('textbox', { name: 'Database' }).fill('app')
+  await page.getByRole('radio', { name: 'require', exact: true }).check()
+  await page.getByRole('textbox', { name: 'User' }).fill('dataroute-app')
+  await page.getByRole('radio', { name: /^Cloud credential/ }).check()
+  await expect(page.getByRole('textbox', { name: 'Password' })).toHaveCount(0)
+  await page.getByRole('combobox', { name: 'Cloud credential' }).click()
+  await page.getByRole('option', { name: new RegExp(credential) }).click()
+  await page.getByRole('button', { name: 'Create connection' }).click()
+
+  await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible()
+  await page.getByRole('link', { name, exact: true }).click()
+  await expect(page.getByRole('radio', { name: /^Cloud credential/ })).toBeChecked()
+  await expect(page.getByRole('combobox', { name: 'Cloud credential' })).toContainText(credential)
+
+  const refused = await api.delete(`cloud-credentials/${credentialId}`)
+  expect(refused.status()).toBe(409)
+  expect((await refused.json()).detail).toContain(name)
 })

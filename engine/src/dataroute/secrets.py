@@ -5,6 +5,8 @@ from typing import Protocol
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
+from dataroute import cloud
+from dataroute.db.models.cloud_credential import CloudCredential
 from dataroute.db.models.secret import Secret
 from dataroute.errors import PipelineConfigError
 
@@ -151,4 +153,26 @@ def resolve_config(
         value = out.get(name)
         if isinstance(value, str) and value.startswith(_KV_PREFIX):
             out[name] = resolver.resolve(value[len(_KV_PREFIX):], tenant_id)
+    return out
+
+
+def resolve_connection(
+    config: dict, cloud_credential_id, resolver: SecretResolver, session, *, connector, tenant_id: uuid.UUID
+) -> dict:
+    # A connection's config as its connector connects with it: its own secrets resolved, and,
+    # when it signs in with a cloud credential, a token from that cloud as its password. The one
+    # place either happens, for runs and for the API's connects alike.
+    out = resolve_config(config, resolver, config_schema=connector.config_schema, tenant_id=tenant_id)
+    if cloud_credential_id is None:
+        return out
+    credential = session.get(CloudCredential, cloud_credential_id)
+    if credential is None or credential.tenant_id != tenant_id:
+        raise PipelineConfigError("The connection's cloud credential no longer exists")
+    problem = cloud.sign_in_problem(connector.cloud_database, credential.provider, out)
+    if problem:
+        raise PipelineConfigError(problem)
+    secret = resolver.resolve(credential.secret_id.hex, tenant_id)
+    out["password"] = cloud.database_password(
+        connector.cloud_database, credential.provider, credential.settings, secret, out
+    )
     return out

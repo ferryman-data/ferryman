@@ -77,6 +77,7 @@ const connections: Connection[] = [
     connector: 'postgres',
     config: {},
     access_roles: null,
+    cloud_credential: null,
     usable: true,
   },
   {
@@ -86,6 +87,7 @@ const connections: Connection[] = [
     connector: 'azuresql',
     config: {},
     access_roles: null,
+    cloud_credential: null,
     usable: true,
   },
   {
@@ -95,6 +97,7 @@ const connections: Connection[] = [
     connector: 'postgres',
     config: {},
     access_roles: null,
+    cloud_credential: null,
     usable: true,
   },
 ]
@@ -1118,6 +1121,7 @@ describe('Wizard destination target', () => {
         connector: 'postgres',
         config: {},
         access_roles: null,
+        cloud_credential: null,
         usable: true,
       },
     ])

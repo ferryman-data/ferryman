@@ -69,6 +69,8 @@ class ConnectionCreate(BaseModel):
     config: dict
     # Roles, besides Admin, that may use it; None is everyone with connections:use.
     access_roles: list[str] | None = None
+    # A cloud credential to sign in with instead of a password.
+    cloud_credential_id: uuid.UUID | None = None
 
 
 class ConnectionUpdate(BaseModel):
@@ -76,6 +78,15 @@ class ConnectionUpdate(BaseModel):
     config: dict  # role/connector are immutable; secret fields may be kv: refs (kept) or plaintext
     # Omitted keeps the stored list; an explicit null opens the connection to everyone again.
     access_roles: list[str] | None = None
+    # Omitted keeps the stored credential; an explicit null signs in with a password again.
+    cloud_credential_id: uuid.UUID | None = None
+
+
+class ConnectionCredentialOut(BaseModel):
+    # A cloud credential as a connection shows it: which one, never its settings.
+    id: str
+    name: str
+    provider: str
 
 
 class ConnectionOut(BaseModel):
@@ -85,6 +96,7 @@ class ConnectionOut(BaseModel):
     connector: str
     config: dict  # x-secret values are kv: references, never plaintext
     access_roles: list[str] | None
+    cloud_credential: ConnectionCredentialOut | None
     usable: bool  # whether the caller may use it (connection_access.can_use)
 
 
@@ -307,6 +319,8 @@ class CatalogConnectorOut(BaseModel):
     supported_delete_strategies: list[str] | None = None
     target_schema: dict | None = None
     max_name_bytes: int | None = None
+    # The clouds whose credentials it can sign in with, in place of a password.
+    cloud_sign_in: list[str] | None = None
 
 
 class ConnectionTestOut(BaseModel):

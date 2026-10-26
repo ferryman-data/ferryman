@@ -383,3 +383,19 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 - It stays hoverable (WCAG 1.4.13) by position instead of by its own mouse events: while a bubble opened by the pointer is open, a document `mousemove` cancels the 100ms close while the pointer is inside the bubble's box, and starts it once the pointer is over neither the bubble nor its anchor. A close already pending is not restarted, so moving on doesn't postpone it.
 - A bubble opened by keyboard focus ignores the pointer; before, any mouse movement off it would have started its close.
 - With the pointer on the bubble over another tip's button, that button's tip opens and this one closes, since one is open at a time. That is the button the pointer is on and the one a click reaches.
+
+## Copying a new API key says so in the dialog (2026-10-26)
+
+- Reported by the user: Copy in the new-key dialog (create and rotate) gave no sign the key was copied. The key was on the clipboard, and a "Key copied" toast was shown, but under the dialog's backdrop: both sit at `z-index: 100`, and the backdrop is portaled after the toast stack, so `elementFromPoint` at the toast's centre returned `.modal-backdrop`.
+- The dialog now says it beside the button: Copy reads "Copied", and a `role="status"` line below says "Key copied to the clipboard." (or how to copy by hand when the clipboard refuses). A screen reader hears it there; a toast outside an `aria-modal` dialog is outside what it reads.
+- The status line keeps its height while empty and the button is wide enough for "Copied", so nothing moves when it fills.
+- Not changed: any other toast raised while a dialog is open is hidden the same way. Dialogs show a failure in their own `error`, so none is known, but the stacking is still wrong.
+
+## Sign in with a cloud credential on the connection form (2026-10-26)
+
+- A connector whose catalog entry lists `cloud_sign_in` gets a **Sign in with** choice under Credentials: a password, or a cloud credential picked from `GET /connections/cloud-credentials` (only those the user may give a connection, of the clouds the connector takes). With a credential, the password field is hidden and nothing secret is sent.
+- Editing a connection keeps its credential selected even when the user may not give it to a connection: keeping it is allowed while no setting changes, and the server answers 403 if one does.
+- The cloud's requirement (Azure's host suffix and role name, RDS's `rds_iam` user) shows as visible text once a credential is picked; SSL's shows on the choice itself.
+- With no credential the user may use, the choice is disabled and says so.
+- Found while testing: a `Select` near the bottom of a long form opened and closed at once. A click on a trigger out of view scrolls it in first; that scroll's event arrives a frame later, after the list opened, and the list closed on any scroll. It now closes on a scroll only when the trigger moved. This affected every `Select` a click had to scroll to, not only this one.
+

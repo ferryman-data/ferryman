@@ -11,6 +11,7 @@ from typing import Iterator
 import psycopg2
 from psycopg2 import errors, sql
 
+from dataroute import cloud
 from dataroute.connectors.base import BaseDestination, JsonText, SourceSchema, WriteResult
 from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from dataroute.connectors.pg_schemas import MAX_IDENTIFIER_BYTES, create_schema, list_schemas
@@ -276,6 +277,7 @@ class PostgresDestination(BaseDestination):
         },
         "additionalProperties": False,
     }
+    cloud_database = cloud.POSTGRES
     config_schema = {
         "type": "object",
         "properties": {

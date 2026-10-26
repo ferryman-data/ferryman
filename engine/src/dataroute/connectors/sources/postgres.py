@@ -15,6 +15,7 @@ from psycopg2.extras import (
     register_default_jsonb,
 )
 
+from dataroute import cloud
 from dataroute.connectors.base import BaseSource, JsonText, ServerText, SourceSchema
 from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from dataroute.connectors.pg_schemas import list_schemas
@@ -121,6 +122,7 @@ class PostgresSource(BaseSource):
         "From Postgres 16.15, wal2json listed in output_plugin_libraries.",
         "A source user with the REPLICATION attribute.",
     ]
+    cloud_database = cloud.POSTGRES
     config_schema = {
         "type": "object",
         "properties": {

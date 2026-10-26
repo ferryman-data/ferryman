@@ -296,6 +296,7 @@ describe('API keys and restricted connections', () => {
       connector: 'postgres',
       config: {},
       access_roles: null,
+      cloud_credential: null,
       usable: true,
       ...over,
     })

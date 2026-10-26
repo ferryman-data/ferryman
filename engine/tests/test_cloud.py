@@ -160,3 +160,81 @@ def test_the_secret_belongs_to_its_client_or_key(provider, before, after, change
 
 def test_settings_are_trimmed_and_a_govcloud_region_is_a_region():
     assert cloud.check_settings("aws", {**AWS, "region": " us-gov-west-1 "})["region"] == "us-gov-west-1"
+
+
+# --- signing in to a database ---
+
+AZURE_PG = {"host": "prod.postgres.database.azure.com", "port": 5432, "user": "dataroute-app", "sslmode": "require"}
+RDS = {"host": "prod.abc123.us-east-2.rds.amazonaws.com", "port": 5432, "user": "dataroute", "sslmode": "verify-full"}
+
+
+@pytest.mark.parametrize("provider,config,problem", [
+    ("azure", AZURE_PG, None),
+    ("azure", {**AZURE_PG, "host": "PROD.privatelink.postgres.database.azure.com"}, None),
+    ("azure", {**AZURE_PG, "host": "postgres.database.azure.com.evil.example"}, "must end in .postgres.database.azure.com"),
+    ("azure", {**AZURE_PG, "host": "10.0.0.4"}, "must end in .postgres.database.azure.com"),
+    ("aws", {**RDS, "host": "db.internal"}, None),
+    ("aws", {**RDS, "sslmode": "prefer"}, "set SSL mode to require"),
+    ("aws", {k: v for k, v in RDS.items() if k != "sslmode"}, "set SSL mode to require"),
+])
+def test_where_a_token_may_go(provider, config, problem):
+    found = cloud.sign_in_problem(cloud.POSTGRES, provider, config)
+    assert (found is None) if problem is None else (problem in found)
+
+
+def test_azure_postgres_gets_a_token_for_the_postgres_audience(monkeypatch):
+    opener = _opener(monkeypatch, {"access_token": "pg-token"})
+    assert cloud.database_password(cloud.POSTGRES, "azure", AZURE, "s3cret", AZURE_PG) == "pg-token"
+    body = urllib.parse.parse_qs(opener.requests[0][0].data.decode())
+    assert body["scope"] == ["https://ossrdbms-aad.database.windows.net/.default"]
+
+
+def test_a_refused_config_gets_no_token(monkeypatch):
+    _opener(monkeypatch, AssertionError("no request expected"))
+    with pytest.raises(ValueError, match="must end in"):
+        cloud.database_password(cloud.POSTGRES, "azure", AZURE, "s3cret", {**AZURE_PG, "host": "db.example.com"})
+
+
+def test_an_rds_token_is_signed_for_the_database_s_host_port_user_and_region():
+    token = cloud.database_password(cloud.POSTGRES, "aws", AWS, "secret", RDS)
+    host, query = token.split("/?", 1)
+    assert host == "prod.abc123.us-east-2.rds.amazonaws.com:5432"
+    params = urllib.parse.parse_qs(query)
+    assert params["Action"] == ["connect"]
+    assert params["DBUser"] == ["dataroute"]
+    # The endpoint's region, not the credential's eu-west-1.
+    assert "/us-east-2/rds-db/aws4_request" in params["X-Amz-Credential"][0]
+    assert params["X-Amz-Credential"][0].startswith(AWS["access_key_id"])
+
+
+def test_an_rds_token_for_another_host_is_signed_in_the_credential_s_region():
+    token = cloud.rds_token(AWS, "secret", "db.internal", 6432, "dataroute")
+    assert token.startswith("db.internal:6432/?")
+    assert "/eu-west-1/rds-db/aws4_request" in urllib.parse.unquote(token)
+
+
+def test_an_rds_token_with_a_role_is_signed_by_the_role_s_session(monkeypatch):
+    role = "arn:aws:iam::123456789012:role/dataroute"
+    assumed = {
+        "Credentials": {
+            "AccessKeyId": "ASIATEMPORARYKEY0001", "SecretAccessKey": "tmp",
+            "SessionToken": "session-token", "Expiration": "2026-10-26T12:00:00Z",
+        },
+    }
+    real = cloud._aws_client
+    made = []
+
+    def client(service, settings, key_id, secret, session_token=None):
+        c = real(service, settings, key_id, secret, session_token)
+        made.append((service, key_id))
+        if service == "sts":
+            stubber = Stubber(c)
+            stubber.add_response("assume_role", assumed, {"RoleArn": role, "RoleSessionName": "dataroute"})
+            stubber.activate()
+        return c
+
+    monkeypatch.setattr(cloud, "_aws_client", client)
+    token = cloud.rds_token({**AWS, "role_arn": role}, "secret", RDS["host"], 5432, "dataroute")
+    assert made == [("sts", AWS["access_key_id"]), ("rds", "ASIATEMPORARYKEY0001")]
+    params = urllib.parse.parse_qs(token.split("/?", 1)[1])
+    assert params["X-Amz-Security-Token"] == ["session-token"]

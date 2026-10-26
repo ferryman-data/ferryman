@@ -37,7 +37,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Every new model is imported in `db/models/__init__.py`, `alembic/env.py` and `tests/conftest.py`.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0025` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0026` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets it.
@@ -242,6 +242,10 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Cloud credentials:**
   - `cloud.py` is the only code that talks to Azure or AWS. It imports botocore lazily, from the `aws` extra.
   - `cloud_credentials:*` is never key-grantable, and a new credential is for admins only (`access_roles` `[]`).
+  - A connection signs in with a password or a cloud credential (`cloud_credential_id`, a foreign key), never both. Every connect resolves through `secrets.resolve_connection`, which makes a fresh token each time; never cache one.
+  - A token goes only over SSL `require` or stricter, and an Azure one only to `*.postgres.database.azure.com` (`cloud.sign_in_problem`, checked on save and on every connect).
+  - Giving a connection a credential, or changing any setting of one that has it, needs `cloud_credentials.can_attach`; a rename doesn't. A credential in use can't be deleted (409).
+  - A cloud's refusal is FAILED and retried, not `CONFIG_ERROR`.
 - **Client address:** `request.client.host` is the client only through uvicorn's proxy headers with `forwarded_allow_ips=Settings.trusted_proxies` (`api/__main__.py`). Never read `X-Forwarded-For` yourself, and never trust `*`.
 - **Sessions:**
   - The signed cookie has no default secret.

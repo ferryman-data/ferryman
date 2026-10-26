@@ -60,6 +60,9 @@ class BaseSource(ABC):
     namespace_key: str | None = None
     namespace_label: str = ""
     default_namespace: str | None = None
+    # The database a cloud credential signs in to through this connector (cloud.DATABASES), whose
+    # token is sent as `password`; None when it can only sign in with its own password.
+    cloud_database: str | None = None
 
     @abstractmethod
     def connect(self, config: dict) -> None: ...
@@ -132,6 +135,8 @@ class BaseDestination(ABC):
     namespace_label: str = ""
     default_namespace: str | None = None
     namespace_creatable: bool = False
+    # As on BaseSource.
+    cloud_database: str | None = None
     # JSON Schema of the settings a pipeline gives this destination (where it writes): a
     # `namespace` and a `table` today. A property's `x-default-from` ("source.namespace",
     # "source.stream") says what the wizard prefills it with.

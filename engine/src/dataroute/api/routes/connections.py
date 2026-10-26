@@ -2,11 +2,12 @@ import uuid
 
 from fastapi import APIRouter, Depends, Response
 
-from dataroute.api import audit, connection_access as access, connections as svc
+from dataroute.api import audit, cloud_credentials, connection_access as access, connections as svc
 from dataroute.api.deps import get_fernet, get_session, require
 from dataroute.api.schemas import (
     AccessRoleOut,
     ConnectionCreate,
+    ConnectionCredentialOut,
     ConnectionOut,
     ConnectionTestOut,
     ConnectionUpdate,
@@ -31,7 +32,7 @@ def create(
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
-    out = svc.create_connection(db, fernet, actor.tenant_id, body)
+    out = svc.create_connection(db, fernet, actor, body)
     audit.record(db, actor, "connection.create", "connection", out["id"], out["name"])
     return _out(actor, out)
 
@@ -45,6 +46,16 @@ def list_connections(actor=Depends(require("connections:view")), db=Depends(get_
 @router.get("/connections/access-roles", response_model=list[AccessRoleOut])
 def access_roles(actor=Depends(require("connections:view")), db=Depends(get_session)):
     return access.role_options(db, actor.tenant_id)
+
+
+# The cloud credentials the caller may give a connection, for its sign-in choice. Before
+# /connections/{conn_id} too.
+@router.get("/connections/cloud-credentials", response_model=list[ConnectionCredentialOut])
+def usable_cloud_credentials(actor=Depends(require("connections:view")), db=Depends(get_session)):
+    return [
+        {"id": str(c.id), "name": c.name, "provider": c.provider}
+        for c in cloud_credentials.usable_credentials(db, actor)
+    ]
 
 
 @router.get("/connections/{conn_id}", response_model=ConnectionOut)
@@ -61,7 +72,7 @@ def update_connection(
     fernet=Depends(get_fernet),
 ):
     access.require_use(db, actor, conn_id)
-    out = svc.update_connection(db, fernet, actor.tenant_id, conn_id, body)
+    out = svc.update_connection(db, fernet, actor, conn_id, body)
     audit.record(
         db, actor, "connection.update", "connection", out["id"], out["name"], audit.changed_fields(body)
     )

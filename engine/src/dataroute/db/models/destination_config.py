@@ -21,6 +21,11 @@ class DestinationConfig(Base):
     # tables, new pipelines); NULL is everyone holding connections:use, [] is admins only.
     # none_as_null: a plain sa.JSON stores None as JSON null, which IS NOT NULL.
     access_roles: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
+    # The organisation's cloud credential this connection signs in with, in place of a password:
+    # the token the cloud gives for it is sent as the password (secrets.resolve_connection).
+    cloud_credential_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("cloud_credentials.id"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True),
         nullable=False,

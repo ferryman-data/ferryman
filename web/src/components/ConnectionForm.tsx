@@ -3,10 +3,13 @@ import {
   api,
   type AccessRole,
   type Connection,
+  type ConnectionCredential,
   type ConnectorCatalogEntry,
   type JsonSchemaProp,
 } from '../api/client'
+import { PROVIDER_NAMES } from '../lib/cloud'
 import FieldTip from './FieldTip'
+import Select from './Select'
 
 // The schema's title, else the key: "connection_string" -> "Connection string".
 const labelText = (key: string, prop?: JsonSchemaProp) => {
@@ -35,6 +38,14 @@ interface Props {
 }
 
 type Role = 'source' | 'destination'
+type SignIn = 'password' | 'cloud'
+
+// What the database must allow for a cloud sign-in, shown once a credential of that cloud is picked.
+const CLOUD_NEEDS: Record<ConnectionCredential['provider'], string> = {
+  azure:
+    'The host must end in .postgres.database.azure.com, and User is the name the app was given in the database.',
+  aws: 'User must be a database user granted the rds_iam role.',
+}
 
 function inputType(prop: JsonSchemaProp): string {
   if (prop['x-secret']) return 'password'
@@ -61,6 +72,12 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const [accessRoles, setAccessRoles] = useState<string[]>(existing?.access_roles ?? [])
   const [roleOptions, setRoleOptions] = useState<AccessRole[] | null>(null)
   const [roleOptionsError, setRoleOptionsError] = useState<string | null>(null)
+  // A password, or one of the organisation's cloud credentials, for a connector that can take
+  // one. Only a choice the user made is state; otherwise it is what the connection has.
+  const [signInEdit, setSignInEdit] = useState<SignIn | null>(null)
+  const [credentialEdit, setCredentialEdit] = useState<string | null>(null)
+  const [credentials, setCredentials] = useState<ConnectionCredential[] | null>(null)
+  const [credentialsError, setCredentialsError] = useState<string | null>(null)
 
   useEffect(() => {
     let live = true
@@ -76,6 +93,37 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const selected = forRole.find((c) => c.name === connector)
   const props = selected?.config_schema.properties ?? {}
   const required = selected?.config_schema.required ?? []
+  const clouds = selected?.cloud_sign_in ?? []
+  const offersCloud = clouds.length > 0
+  const signIn: SignIn = offersCloud
+    ? (signInEdit ?? (existing?.cloud_credential ? 'cloud' : 'password'))
+    : 'password'
+  const byCloud = signIn === 'cloud'
+  const credentialId = credentialEdit ?? existing?.cloud_credential?.id ?? ''
+
+  useEffect(() => {
+    if (!offersCloud) return
+    let live = true
+    api
+      .connectionCloudCredentials()
+      .then((list) => live && setCredentials(list))
+      .catch(
+        (e) =>
+          live && setCredentialsError(e instanceof Error ? e.message : 'Could not load cloud credentials'),
+      )
+    return () => {
+      live = false
+    }
+  }, [offersCloud])
+  // The ones of a cloud this connector signs in to, and the connection's own even when the user
+  // may not give it: keeping it is allowed while nothing that would repoint it changes.
+  const credentialOptions = [
+    ...(credentials ?? []).filter((c) => clouds.includes(c.provider)),
+    ...(existing?.cloud_credential && !credentials?.some((c) => c.id === existing.cloud_credential!.id)
+      ? [existing.cloud_credential]
+      : []),
+  ]
+  const chosenCredential = credentialOptions.find((c) => c.id === credentialId)
 
   // Edit mode: once the catalog entry is available, lock role/connector and prefill name + config.
   // Secret fields are never surfaced (they come back as kv: refs) — they stay blank and are kept
@@ -135,13 +183,18 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const keptSecret = (k: string) => storedSecret(k) && !settingsChanged
   const mustReenter = (k: string) => Boolean(props[k]?.['x-secret']) && storedSecret(k) && settingsChanged
   const missingRequired = Object.keys(props).filter((k) => {
+    if (byCloud && props[k]?.['x-secret']) return false // the credential's token is the password
     if ((config[k] ?? '').trim()) return false
     if (mustReenter(k)) return true
     if (!required.includes(k)) return false
     if (props[k]?.['x-secret'] && keptSecret(k)) return false // existing secret kept
     return true
   })
-  const canSubmit = Boolean(connector) && Boolean(name.trim()) && missingRequired.length === 0
+  const canSubmit =
+    Boolean(connector) &&
+    Boolean(name.trim()) &&
+    missingRequired.length === 0 &&
+    (!byCloud || Boolean(credentialId))
 
   const save = async () => {
     setError(null)
@@ -152,6 +205,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     for (const [key, prop] of Object.entries(props)) {
       const raw = config[key]
       if (prop['x-secret']) {
+        if (byCloud) continue
         if (raw && raw.trim()) built[key] = raw
         else if (keptSecret(key)) built[key] = existing!.config[key]
         continue
@@ -160,9 +214,11 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
       built[key] = prop.type === 'integer' || prop.type === 'number' ? Number(raw) : raw
     }
     const access_roles = restricted ? accessRoles : null
+    const signInWith = offersCloud ? { cloud_credential_id: byCloud ? credentialId : null } : {}
     try {
-      if (editing && existing) await api.updateConnection(existing.id, { name, config: built, access_roles })
-      else await api.createConnection({ name, role, connector, config: built, access_roles })
+      if (editing && existing)
+        await api.updateConnection(existing.id, { name, config: built, access_roles, ...signInWith })
+      else await api.createConnection({ name, role, connector, config: built, access_roles, ...signInWith })
       onCreated()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save connection')
@@ -397,7 +453,73 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
             ),
           )}
           {credentialEntries.length > 0 && <div className="form-section">Credentials</div>}
-          {credentialEntries.map(([k, p]) => renderField(k, p))}
+          {offersCloud && (
+            <fieldset className="enum-field sign-in-field">
+              <legend>
+                <span className="field-name">Sign in with</span>
+              </legend>
+              <label className="radio-block">
+                <input
+                  type="radio"
+                  name="cf-sign-in"
+                  checked={!byCloud}
+                  onChange={() => setSignInEdit('password')}
+                />
+                <span>
+                  Password
+                  <span className="muted small">The user's own password, stored encrypted.</span>
+                </span>
+              </label>
+              <label className="radio-block">
+                <input
+                  type="radio"
+                  name="cf-sign-in"
+                  checked={byCloud}
+                  disabled={!byCloud && credentials !== null && credentialOptions.length === 0}
+                  onChange={() => setSignInEdit('cloud')}
+                />
+                <span>
+                  Cloud credential
+                  <span className="muted small">
+                    A token from {clouds.map((c) => PROVIDER_NAMES[c]).join(' or ')}, made for each
+                    connection. SSL mode must be require, verify-ca or verify-full.
+                  </span>
+                </span>
+              </label>
+              {credentials !== null && credentialOptions.length === 0 && (
+                <p className="muted small">
+                  There is no cloud credential you can use. An admin adds them under Organisation.
+                </p>
+              )}
+              {credentialsError && <p className="error">{credentialsError}</p>}
+            </fieldset>
+          )}
+          {credentialEntries
+            .filter(([, p]) => !(byCloud && p['x-secret']))
+            .map(([k, p]) => renderField(k, p))}
+          {byCloud && (
+            <div className="field">
+              <span className="field-name">
+                <label htmlFor="cf-cloud-credential" className="field-label">
+                  Cloud credential<span aria-hidden="true"> *</span>
+                </label>
+              </span>
+              <Select
+                id="cf-cloud-credential"
+                value={credentialId}
+                placeholder="Choose a credential"
+                options={credentialOptions.map((c) => ({
+                  value: c.id,
+                  label: c.name,
+                  description: PROVIDER_NAMES[c.provider],
+                }))}
+                onChange={setCredentialEdit}
+              />
+              {chosenCredential && (
+                <span className="muted small">{CLOUD_NEEDS[chosenCredential.provider]}</span>
+              )}
+            </div>
+          )}
           <div className="form-section">Access</div>
           <fieldset className="enum-field access-field">
             <legend>

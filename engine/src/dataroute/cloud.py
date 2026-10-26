@@ -15,12 +15,24 @@ AZURE_AUTHORITY = "https://login.microsoftonline.com"
 # Any service principal can get a token for Azure Resource Manager, so a test asks for one:
 # it proves the secret without a database or any role assignment.
 AZURE_TEST_SCOPE = "https://management.azure.com/.default"
+# Microsoft Entra's audience for Azure Database for PostgreSQL. A token for it signs in to any
+# such server the principal has a role on, so it is only ever sent to Azure's own Postgres hosts.
+AZURE_POSTGRES_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
+
+# The databases a connector can sign in to with a cloud credential (its `cloud_database`), and
+# the clouds that can sign in to each.
+POSTGRES = "postgres"
+DATABASES = {POSTGRES: (AZURE, AWS)}
+# The token is the password, so it never goes over a connection that might not be encrypted.
+SSL_MODES = ("require", "verify-ca", "verify-full")
 
 _GUID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
 _DOMAIN = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,63}$")
 _ACCESS_KEY_ID = re.compile(r"^[A-Z0-9]{16,128}$")
 _REGION = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d{1,2}$")
 _TRACE = re.compile(r"\s+Trace ID:")
+_AZURE_POSTGRES_HOST = re.compile(r"^[A-Za-z0-9.-]+\.postgres\.database\.azure\.com$", re.IGNORECASE)
+_RDS_REGION = re.compile(r"\.([a-z]{2}(-[a-z]+)+-\d{1,2})\.rds\.amazonaws\.com$", re.IGNORECASE)
 _ROLE_ARN = re.compile(r"^arn:aws[a-z-]*:iam::\d{12}:role/[\w+=,.@/-]{1,512}$")
 
 # Which non-secret settings each provider takes, and which of them the secret belongs to: a
@@ -30,6 +42,9 @@ _FIELDS = {
     AWS: {"access_key_id": True, "region": True, "role_arn": False},
 }
 _IDENTITY = {AZURE: ("directory_id", "client_id"), AWS: ("access_key_id",)}
+
+
+_NAMES = {AZURE: "Azure", AWS: "AWS"}
 
 
 class CloudError(Exception):
@@ -79,6 +94,49 @@ def _problem(provider: str, s: dict) -> str | None:
 
 def identity_changed(provider: str, before: dict, after: dict) -> bool:
     return any(before.get(name) != after.get(name) for name in _IDENTITY[provider])
+
+
+def sign_in_problem(database: str | None, provider: str, config: dict) -> str | None:
+    # Why a connection with this config can't sign in with a credential of this cloud, or None.
+    if provider not in DATABASES.get(database, ()):
+        return f"This connector can't sign in with an {_NAMES[provider]} credential"
+    if config.get("sslmode") not in SSL_MODES:
+        return (
+            "A cloud sign-in sends a token as the password, so the connection must be encrypted: "
+            "set SSL mode to require, verify-ca or verify-full"
+        )
+    if provider == AZURE and not _AZURE_POSTGRES_HOST.match(str(config.get("host", ""))):
+        return (
+            "An Azure credential signs in only to Azure Database for PostgreSQL: the host must end "
+            "in .postgres.database.azure.com"
+        )
+    return None
+
+
+def database_password(database: str, provider: str, settings: dict, secret: str, config: dict) -> str:
+    # The password a connection with this config signs in with: a token from the cloud, made
+    # now, because it expires (Entra's within the hour, RDS's in 15 minutes). A session already
+    # open stays open after it does.
+    problem = sign_in_problem(database, provider, config)
+    if problem:
+        raise ValueError(problem)
+    if provider == AZURE:
+        return azure_token(settings, secret, AZURE_POSTGRES_SCOPE)
+    return rds_token(settings, secret, config["host"], config.get("port", 5432), config["user"])
+
+
+def rds_token(settings: dict, secret: str, host: str, port: int, user: str) -> str:
+    # An RDS IAM token is a request signed for one host, port and user, made without calling AWS
+    # (except to assume the role first). It must be signed for the region the database is in,
+    # which an RDS endpoint names; any other host is taken to be in the credential's region.
+    key_id, key_secret, token = aws_session(settings, secret)
+    found = _RDS_REGION.search(host)
+    region = found.group(1).lower() if found else settings["region"]
+    rds = _aws_client("rds", {**settings, "region": region}, key_id, key_secret, token)
+    return _aws_call(
+        "the database token",
+        lambda: rds.generate_db_auth_token(DBHostname=host, Port=port, DBUsername=user, Region=region),
+    )
 
 
 def sign_in_as(provider: str, settings: dict, secret: str) -> str:

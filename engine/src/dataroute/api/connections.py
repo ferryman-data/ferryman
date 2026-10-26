@@ -5,7 +5,10 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from dataroute import cloud
+from dataroute.api.cloud_credentials import can_attach
 from dataroute.api.connection_access import check_access_roles
+from dataroute.api.principal import Principal
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import (
     apply_namespace,
@@ -13,12 +16,13 @@ from dataroute.connectors.validation import (
     effective_target,
     validate_connector_config,
 )
+from dataroute.db.models.cloud_credential import CloudCredential
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.secret import Secret
 from dataroute.db.models.source_config import SourceConfig
 from dataroute.errors import PipelineConfigError
-from dataroute.secrets import db_then_env_resolver, resolve_config, secret_fields
+from dataroute.secrets import db_then_env_resolver, resolve_connection, secret_fields
 
 _MODELS = {"source": SourceConfig, "destination": DestinationConfig}
 
@@ -107,7 +111,7 @@ def _drop_unreferenced_secrets(session, tenant_id, candidates: set[uuid.UUID]) -
         )
 
 
-def _serialize(row, role: str) -> dict:
+def _serialize(row, role: str, credential: CloudCredential | None = None) -> dict:
     return {
         "id": str(row.id),
         "name": row.name,
@@ -115,33 +119,75 @@ def _serialize(row, role: str) -> dict:
         "connector": row.connector,
         "config": row.config,
         "access_roles": row.access_roles,
+        "cloud_credential": (
+            {"id": str(credential.id), "name": credential.name, "provider": credential.provider}
+            if credential is not None else None
+        ),
     }
 
 
-def create_connection(session, fernet, tenant_id, payload) -> dict:
+def _with_credential(session, row, role: str) -> dict:
+    credential = session.get(CloudCredential, row.cloud_credential_id) if row.cloud_credential_id else None
+    return _serialize(row, role, credential)
+
+
+def _cloud_sign_in(session, actor: Principal, connector, config: dict, credential_id, *, changed: bool):
+    # The credential a connection is to sign in with, checked: one of this organisation's, of a
+    # cloud the connector can sign in to, and allowed to send its token where the config points.
+    # Giving it to a connection, or repointing a connection that has it, sends a token wherever
+    # the config says, so it takes the right to use the credential (changed), as a password's
+    # re-entry does.
+    if credential_id is None:
+        return None
+    credential = session.get(CloudCredential, credential_id)
+    if credential is None or credential.tenant_id != actor.tenant_id:
+        raise HTTPException(status_code=400, detail="Unknown cloud credential")
+    if any(config.get(name) for name in secret_fields(connector.config_schema)):
+        raise HTTPException(
+            status_code=400, detail="A connection signs in with a password or a cloud credential, not both"
+        )
+    problem = cloud.sign_in_problem(connector.cloud_database, credential.provider, config)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    if changed and not can_attach(actor, credential.access_roles):
+        raise HTTPException(
+            status_code=403, detail=f"You don't have access to the cloud credential '{credential.name}'"
+        )
+    return credential
+
+
+def create_connection(session, fernet, actor: Principal, payload) -> dict:
+    tenant_id = actor.tenant_id
     connector = _connector_for(payload.role, payload.connector)
     try:
         validate_connector_config(connector, payload.config)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    credential = _cloud_sign_in(
+        session, actor, connector, payload.config, payload.cloud_credential_id, changed=True
+    )
     stored = _store_secrets(payload.config, connector.config_schema, tenant_id, fernet, session)
     model = _MODELS[payload.role]
     row = model(
         id=uuid.uuid4(), tenant_id=tenant_id, name=payload.name,
         connector=payload.connector, config=stored,
         access_roles=check_access_roles(session, tenant_id, payload.access_roles),
+        cloud_credential_id=credential.id if credential else None,
     )
     session.add(row)
     session.commit()
     session.refresh(row)
-    return _serialize(row, payload.role)
+    return _serialize(row, payload.role, credential)
 
 
 def list_connections(session, tenant_id) -> list[dict]:
+    credentials = {
+        c.id: c for c in session.scalars(select(CloudCredential).where(CloudCredential.tenant_id == tenant_id))
+    }
     out = []
     for role, model in _MODELS.items():
         for row in session.scalars(select(model).where(model.tenant_id == tenant_id)):
-            out.append(_serialize(row, role))
+            out.append(_serialize(row, role, credentials.get(row.cloud_credential_id)))
     return out
 
 
@@ -155,36 +201,49 @@ def _find_row(session, tenant_id, conn_id):
 
 def get_connection(session, tenant_id, conn_id) -> dict:
     row, role = _find_row(session, tenant_id, conn_id)
-    return _serialize(row, role)
+    return _with_credential(session, row, role)
 
 
-def update_connection(session, fernet, tenant_id, conn_id, payload) -> dict:
+def update_connection(session, fernet, actor: Principal, conn_id, payload) -> dict:
     # Role and connector are immutable; only name + config change. Secret fields kept as their
     # existing kv: ref pass straight through _store_secrets; a new plaintext value is re-encrypted.
+    tenant_id = actor.tenant_id
     row, role = _find_row(session, tenant_id, conn_id)
     connector = _connector_for(role, row.connector)
-    # An omitted secret field means "keep the stored one" (it was deleted). It is merged as
-    # the stored ref, so _store_secrets still demands re-entry if any setting changed.
-    config = {
-        **{k: v for k, v in row.config.items() if k in secret_fields(connector.config_schema)},
-        **payload.config,
-    }
+    secrets = secret_fields(connector.config_schema)
+    # Omitted keeps the credential; an explicit null goes back to a password.
+    credential_id = (
+        payload.cloud_credential_id if "cloud_credential_id" in payload.model_fields_set
+        else row.cloud_credential_id
+    )
+    if credential_id is None:
+        # An omitted secret field means "keep the stored one" (it was deleted). It is merged as
+        # the stored ref, so _store_secrets still demands re-entry if any setting changed.
+        config = {**{k: v for k, v in row.config.items() if k in secrets}, **payload.config}
+    else:
+        # A stored password sent back unchanged is dropped: the credential replaces it.
+        config = {k: v for k, v in payload.config.items() if not (k in secrets and v == row.config.get(k))}
     try:
         validate_connector_config(connector, config)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    changed = credential_id != row.cloud_credential_id or (
+        _settings(config, connector.config_schema) != _settings(row.config, connector.config_schema)
+    )
+    credential = _cloud_sign_in(session, actor, connector, config, credential_id, changed=changed)
     stored = _store_secrets(
         config, connector.config_schema, tenant_id, fernet, session, existing=row.config
     )
     replaced = _secret_refs(row.config) - _secret_refs(stored)
     row.name = payload.name
     row.config = stored
+    row.cloud_credential_id = credential.id if credential else None
     if "access_roles" in payload.model_fields_set:
         row.access_roles = check_access_roles(session, tenant_id, payload.access_roles)
     _drop_unreferenced_secrets(session, tenant_id, replaced)
     session.commit()
     session.refresh(row)
-    return _serialize(row, role)
+    return _serialize(row, role, credential)
 
 
 def _pipelines_using(session, role: str, conn_id) -> list[str]:
@@ -224,15 +283,20 @@ def test_connection(session, fernet, tenant_id, conn_id) -> dict:
         else registry.get_destination(info["connector"])
     )
     try:
-        resolved = resolve_config(
-            info["config"], db_then_env_resolver(session, fernet),
-            config_schema=connector.config_schema, tenant_id=tenant_id,
+        resolved = resolve_connection(
+            info["config"], _credential_id(info), db_then_env_resolver(session, fernet), session,
+            connector=connector, tenant_id=tenant_id,
         )
         connector.connect(resolved)
         connector.close()
         return {"ok": True, "error": None}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
+
+
+def _credential_id(info: dict):
+    credential = info["cloud_credential"]
+    return uuid.UUID(credential["id"]) if credential else None
 
 
 def _connect(session, fernet, tenant_id, info, namespace=None, namespaces_only=False):
@@ -242,9 +306,9 @@ def _connect(session, fernet, tenant_id, info, namespace=None, namespaces_only=F
         if info["role"] == "source"
         else registry.get_destination(info["connector"])
     )
-    resolved = resolve_config(
-        info["config"], db_then_env_resolver(session, fernet),
-        config_schema=connector.config_schema, tenant_id=tenant_id,
+    resolved = resolve_connection(
+        info["config"], _credential_id(info), db_then_env_resolver(session, fernet), session,
+        connector=connector, tenant_id=tenant_id,
     )
     try:
         resolved = apply_namespace(connector, resolved, namespace)

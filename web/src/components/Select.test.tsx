@@ -134,14 +134,36 @@ describe('Select scrolling', () => {
     expect(screen.queryByRole('listbox')).toBeTruthy()
   })
 
+  // jsdom lays nothing out, so the trigger's place is stubbed.
+  const at = (el: HTMLElement, top: number) => {
+    el.getBoundingClientRect = () =>
+      ({ top, left: 40, bottom: top + 32, right: 240, width: 200, height: 32 }) as DOMRect
+  }
+
   it('still closes when the page behind it scrolls', () => {
     render(<Select value="v0" options={many} onChange={vi.fn()} ariaLabel="Many" />)
-    fireEvent.click(screen.getByRole('combobox', { name: 'Many' }))
+    const trigger = screen.getByRole('combobox', { name: 'Many' })
+    at(trigger, 300)
+    fireEvent.click(trigger)
     expect(screen.getByRole('listbox')).toBeTruthy()
 
+    at(trigger, 260)
     fireEvent.scroll(document)
 
     expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  // A click on a trigger out of view scrolls it in first, and that scroll's event arrives a frame
+  // later, after the list opened: it closed the list at once.
+  it('stays open for a scroll that left the trigger where it was', () => {
+    render(<Select value="v0" options={many} onChange={vi.fn()} ariaLabel="Many" />)
+    const trigger = screen.getByRole('combobox', { name: 'Many' })
+    at(trigger, 300)
+    fireEvent.click(trigger)
+
+    fireEvent.scroll(document)
+
+    expect(screen.queryByRole('listbox')).toBeTruthy()
   })
 
   it('keeps the list open while arrowing to the end of a long list', () => {

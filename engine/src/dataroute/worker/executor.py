@@ -33,7 +33,7 @@ from dataroute.enums import (
 from dataroute.logs import bind_log_context, log_context
 from dataroute.ops import Progress
 from dataroute.records import Record
-from dataroute.secrets import EnvSecretResolver, SecretResolver, resolve_config
+from dataroute.secrets import EnvSecretResolver, SecretResolver, resolve_connection
 from dataroute.worker.heartbeat import ClaimHeartbeat, owns_run
 from dataroute.worker.signals import ShutdownFlag
 
@@ -215,13 +215,13 @@ class RunExecutor:
             state, cursor_column, prior_cursor_value = self._build_extract_state(pipeline, run_id)
             staging_table = staging_table_name(pipeline.id)
 
-            resolved_source = resolve_config(
-                source_cfg.config, self._secret_resolver,
-                config_schema=source.config_schema, tenant_id=source_cfg.tenant_id,
+            resolved_source = resolve_connection(
+                source_cfg.config, source_cfg.cloud_credential_id, self._secret_resolver, self._session,
+                connector=source, tenant_id=source_cfg.tenant_id,
             )
-            resolved_dest = resolve_config(
-                dest_cfg.config, self._secret_resolver,
-                config_schema=destination.config_schema, tenant_id=dest_cfg.tenant_id,
+            resolved_dest = resolve_connection(
+                dest_cfg.config, dest_cfg.cloud_credential_id, self._secret_resolver, self._session,
+                connector=destination, tenant_id=dest_cfg.tenant_id,
             )
             resolved_source = apply_namespace(
                 source, resolved_source, (pipeline.read_config or {}).get("namespace")
