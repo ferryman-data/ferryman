@@ -407,7 +407,7 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 ## Toasts above dialogs, and e2e locators without CSS (2026-10-26)
 
 - Toasts were at `z-index: 100`, the same as the dialog backdrop, which is portaled after them, so a toast raised while a dialog was open showed under the backdrop, dimmed and unclickable. Deleting a cloud credential a connection uses does that: the dialog stays open and the 409 is a toast. The e2e spec found `elementFromPoint` at the toast's centre outside it before the change. Toasts are now at 300, above the backdrop (100) and the `Select` list and tooltips (200).
-- Found, not changed: dialogs report a refused action two ways. Pipeline delete, restart, run cancel, roles, alerts and the API key limits show it in the dialog's own `error`; connection delete and cloud credential delete raise a toast and leave the dialog open, and the users, alerts and API key list actions raise a toast too (whether each leaves its dialog open wasn't checked). Both are visible now; one way would be better.
+- Found, not changed: dialogs report a refused action two ways. Pipeline delete, restart, run cancel, roles, alerts and the API key limits show it in the dialog's own `error`; connection delete and cloud credential delete raise a toast and leave the dialog open, and the users, alerts and API key list actions raise a toast too (whether each leaves its dialog open wasn't checked). Both are visible now; one way would be better. Done in "Refusals stay in the dialog" below.
 - The e2e specs found elements by CSS class or id in eight places, against the locator rule:
   - the secret field (`#cc-secret`) is now found by its exact label (a password field has no `textbox` role);
   - the sidebar by its `complementary` landmark;
@@ -416,4 +416,22 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
   - the disabled Run button is hovered itself, with `force` (it fails Playwright's hover checks, but the real pointer lands on it and its tooltip shows), not its wrapper (`locator('..')`).
 - The tooltip bubble is `aria-hidden` on purpose: its text is already the trigger's description, from a hidden copy, so a screen reader hearing both would hear it twice. With no role to find it by, it has `data-testid="tooltip"`, as the dialog backdrop has `modal-backdrop`.
 - Left as they are: attribute locators that aren't classes, `[data-label=…]` (the card label is what the phone spec tests) and `input[value=…]` (asserting a key is nowhere on the page).
+
+## Refusals stay in the dialog (2026-10-26)
+
+- A dialog's refused action is now reported one way: the dialog stays open, busy while the request runs, and shows the server's reason in its `error`, as pipeline delete, restart and run cancel already did.
+- Moved to it: connection delete and cloud credential delete (they stayed open and raised a toast, which was hidden under the backdrop until toasts went above it), API key revoke (stayed open, toast), and user and alert channel delete (they closed before the request, so a refusal arrived as a toast after the dialog had gone). Their successes are still toasts, raised once the dialog has closed.
+- `ConfirmDialog`'s `error` is now `role="alert"`. It was a plain paragraph, so a screen reader heard nothing when a refusal appeared; the toast it replaces was an alert, so without this the move would have taken the announcement away. Every dialog's error gets it, the create and edit ones included.
+- No toast is raised while a dialog is open any more, so the e2e check that one shows above the backdrop now checks the refusal inside the dialog instead. The toasts' `z-index` stays above every layer.
+
+## Settings forms fill the page (2026-10-26)
+
+- Asked for by the user: the connection form was a fixed 460px column on any screen. The connection and cloud credential forms (`.form-page`, the user chose both, so the two settings forms stay alike) now fill the page width and lay their fields in a grid of columns at least 320px wide and at most three, which shrinks to the one stacked column a phone shows.
+- Measured: three 511px columns at 1920px, two 459px columns at 1280px and two of 423px at 1024px, one column at 700px and below; no page overflow at any of them.
+- At most three, the user's choice: unlimited columns put a connection's host and database six fields apart on a 2560px screen.
+- At least 320px: at 260px a 36-character directory or client id was cut off in the cloud credential form, and the Host and Port pair ran Port into the next column (a pair now shrinks inside its column, `min-width: 0`).
+- A section heading, a choice laid out across the form (an enum's radios, Sign in with, the access choice), a note and the actions each take a whole row, so a section starts on its own. A row of radios keeps the stacked width (`--w-form`): across a wide form SSL mode's six options sat 300px apart.
+- The role boxes under "Admins and the roles ticked" (`.access-roles`, both forms) were one per row at every width, so a deployment with many roles made the form very tall. Asked for by the user, they flow into as many columns of at least 220px as fit: with 23 roles, six columns and 160px at 1920px, three and 304px at 1280px, one column on a phone. A note or error under them takes a whole row.
+- `--w-form` stays for the other single-column forms (dialogs, the organisation name); `docs/decisions/design-system.md`'s "a form is 460px" no longer covers these two.
+- The cloud credential form listed its role boxes after both radios, so they read as part of "Everyone who can create connections", though they belong to "Admins and the roles ticked" above it (its first choice; the connection form puts that choice second, so its boxes followed it already). They are now right under it.
 

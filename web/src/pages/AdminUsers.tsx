@@ -30,6 +30,7 @@ export default function AdminUsers() {
   const [createError, setCreateError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<User | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [resetting, setResetting] = useState<User | null>(null)
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -135,9 +136,21 @@ export default function AdminUsers() {
   }
   const mismatch = confirmPassword !== '' && confirmPassword !== newPassword
 
-  const remove = (u: User) => {
-    setPendingDelete(null)
-    void act(() => api.deleteUser(u.id), `${u.email} deleted`)
+  // Open until it's done, and a refusal (someone more powerful) stays in it, as a pipeline
+  // delete's does.
+  const remove = async (u: User) => {
+    setBusy(true)
+    setDeleteError(null)
+    try {
+      await api.deleteUser(u.id)
+      toast.success(`${u.email} deleted`)
+      setPendingDelete(null)
+      load()
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : 'Delete failed')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -209,7 +222,10 @@ export default function AdminUsers() {
                           label={`Delete ${u.email}`}
                           title="Delete user"
                           disabled={busy}
-                          onClick={() => setPendingDelete(u)}
+                          onClick={() => {
+                            setDeleteError(null)
+                            setPendingDelete(u)
+                          }}
                         />
                       )}
                       {/* Keeps Reset password in line with the rows that can be deleted. */}
@@ -320,7 +336,8 @@ export default function AdminUsers() {
             </>
           }
           busy={busy}
-          onConfirm={() => remove(pendingDelete)}
+          error={deleteError}
+          onConfirm={() => void remove(pendingDelete)}
           onCancel={() => setPendingDelete(null)}
         >
           <KeysMadeBy userId={pendingDelete.id} />

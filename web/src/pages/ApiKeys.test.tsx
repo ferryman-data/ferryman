@@ -213,6 +213,17 @@ describe('API keys', () => {
     await waitFor(() => expect(revoke).toHaveBeenCalledWith('k1'))
   })
 
+  it('keeps the revoke dialog open with the reason when the server refuses', async () => {
+    signInAs('ADMIN')
+    stub()
+    vi.spyOn(api, 'revokeApiKey').mockRejectedValue(new ApiError(403, 'Missing permission: api_keys:revoke'))
+    renderPage()
+    fireEvent.click(within(await rowOf('ci-deploy')).getByRole('button', { name: 'Revoke ci-deploy' }))
+    const dialog = screen.getByRole('dialog', { name: 'Revoke API key' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Missing permission: api_keys:revoke')
+  })
+
   it('hides create and revoke from someone who may only look', async () => {
     signInAs(['api_keys:view'])
     stub()
@@ -403,7 +414,7 @@ describe('API keys and allowed addresses', () => {
     expect(field).toHaveValue('203.0.113.0/24')
     fireEvent.change(field, { target: { value: 'nope' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save addresses' }))
-    expect(await within(dialog).findByText('Not an address or range: nope')).toBeInTheDocument()
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Not an address or range: nope')
     expect(field).toHaveValue('nope')
     fireEvent.change(field, { target: { value: '10.0.0.0/8' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save addresses' }))

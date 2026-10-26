@@ -95,6 +95,7 @@ function CloudCredentials() {
   // Only in-flight ids: the outcome is reported as a toast, as a connection test's is.
   const [testing, setTesting] = useState<Set<string>>(new Set())
   const [pendingDelete, setPendingDelete] = useState<CloudCredential | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
 
   const load = useCallback(() => {
@@ -136,12 +137,14 @@ function CloudCredentials() {
   const remove = async (c: CloudCredential) => {
     setDeleting(true)
     try {
+      setDeleteError(null)
       await api.deleteCloudCredential(c.id)
       toast.success(`${c.name}: deleted`)
       setPendingDelete(null)
       load()
     } catch (e) {
-      toast.error(`${c.name}: ${e instanceof Error ? e.message : 'Delete failed'}`)
+      // Kept in the dialog: a credential a connection uses is refused (409), naming them.
+      setDeleteError(e instanceof Error ? e.message : 'Delete failed')
     } finally {
       setDeleting(false)
     }
@@ -205,7 +208,10 @@ function CloudCredentials() {
                         <DeleteButton
                           label={`Delete ${c.name}`}
                           title="Delete cloud credential"
-                          onClick={() => setPendingDelete(c)}
+                          onClick={() => {
+                            setDeleteError(null)
+                            setPendingDelete(c)
+                          }}
                         />
                       )}
                     </div>
@@ -243,6 +249,7 @@ function CloudCredentials() {
             </>
           }
           busy={deleting}
+          error={deleteError}
           onConfirm={() => void remove(pendingDelete)}
           onCancel={() => setPendingDelete(null)}
         />

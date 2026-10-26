@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
 import { MemoryRouter } from 'react-router-dom'
@@ -177,8 +177,10 @@ describe('Connections page', () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
     fireEvent.click(screen.getByLabelText('Delete localhost'))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
-    expect(await screen.findByText(/Used by pipelines: orders/)).toBeInTheDocument()
+    const dialog = screen.getByRole('dialog', { name: 'Delete connection' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    // In the dialog, as an alert: it was a toast, under the dialog's backdrop.
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Used by pipelines: orders/)
   })
 
   it("lets the name link navigate by itself instead of also pushing the row's own navigation", async () => {

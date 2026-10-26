@@ -109,7 +109,12 @@ export default function ConfirmDialog({
           <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
         </label>
       )}
-      {error && <p className="error modal-error">{error}</p>}
+      {/* An alert, so a screen reader hears a refusal as it would a toast's. */}
+      {error && (
+        <p className="error modal-error" role="alert">
+          {error}
+        </p>
+      )}
       <div className="modal-actions">
         {info ? (
           <button type="button" onClick={onCancel}>

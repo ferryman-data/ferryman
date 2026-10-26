@@ -26,6 +26,7 @@ export default function Connections() {
   const [testing, setTesting] = useState<Set<string>>(new Set())
   const [error, setError] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Connection | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
   const toast = useToast()
 
@@ -64,12 +65,14 @@ export default function Connections() {
   const remove = async (c: Connection) => {
     setDeleting(true)
     try {
+      setDeleteError(null)
       await api.deleteConnection(c.id)
       toast.success(`${c.name}: deleted`)
       setPendingDelete(null)
       load()
     } catch (e) {
-      toast.error(`${c.name}: ${e instanceof Error ? e.message : 'Delete failed'}`)
+      // Kept in the dialog, as a pipeline delete's: a connection in use is refused (409).
+      setDeleteError(e instanceof Error ? e.message : 'Delete failed')
     } finally {
       setDeleting(false)
     }
@@ -165,7 +168,10 @@ export default function Connections() {
                         <DeleteButton
                           label={`Delete ${c.name}`}
                           title="Delete connection"
-                          onClick={() => setPendingDelete(c)}
+                          onClick={() => {
+                            setDeleteError(null)
+                            setPendingDelete(c)
+                          }}
                         />
                       )}
                     </div>
@@ -208,6 +214,7 @@ export default function Connections() {
             </>
           }
           busy={deleting}
+          error={deleteError}
           onConfirm={() => void remove(pendingDelete)}
           onCancel={() => setPendingDelete(null)}
         />

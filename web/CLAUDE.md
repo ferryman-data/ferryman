@@ -114,6 +114,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
 - **Dialogs:**
   - Use `ConfirmDialog`: it can't be dismissed while `busy`, ignores a drag that ends on the backdrop, and traps Tab. A dialog that only shows something (a key's details) takes `info`: one Close button.
   - A dialog that shows a secret once is `dismissible={false}` (`components/NewKeyDialog`).
+  - A dialog stays open until its request succeeds; a refusal shows in its own `error` (`role="alert"`), never a toast.
   - An outcome of a control inside an open dialog (a key copied) is said beside it, as a `role="status"` line.
   - Toasts sit above every layer, the dialog backdrop, `Select` lists and tooltips included (`z-index` 300).
   - Escape on an open `Select` closes only its list; it never reaches the dialog behind it.
@@ -146,7 +147,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - weights `--fw-regular`, `--fw-medium` (controls, labels), `--fw-semibold` (titles). No 700;
   - control heights `--h-xs/sm/md/lg` 24/28/32/36; rows `--row-h` 32 and `--row-h-actions` 40;
   - radii `--radius-sm/md/lg/full`;
-  - widths `--w-form` 460 and `--w-form-wide` 960. A page has no width cap;
+  - widths `--w-form` 460 and `--w-form-wide` 960. A page has no width cap. A settings form on its own page (`.form-page`: connection, cloud credential) fills the page in columns of at least 320px, at most three, and is one column on a phone; a radio row in it keeps `--w-form`, and the role boxes (`.access-roles`) flow into as many columns of at least 220px as fit;
   - `--gap-actions` 12 between every group of buttons.
 - **Controls:** buttons, inputs and selects take a height token and centre their content with inline-flex, never vertical padding. Icon buttons are outlined.
 - **Surfaces:**

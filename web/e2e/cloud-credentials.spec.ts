@@ -85,18 +85,10 @@ test('a connection signs in with a cloud credential, which then cannot be delete
   expect(refused.status()).toBe(409)
   expect((await refused.json()).detail).toContain(name)
 
-  // Refused from the page too: the dialog stays open and the reason is a toast, which must show
-  // above the dialog's backdrop. It rendered under it, dimmed and unclickable.
+  // Refused from the page too: the dialog stays open with the reason in it, announced as an alert.
   await page.goto('/admin/organisation')
   await page.getByRole('button', { name: `Delete ${credential}` }).click()
   const dialog = page.getByRole('dialog', { name: 'Delete cloud credential' })
   await dialog.getByRole('button', { name: 'Delete' }).click()
-  const alert = page.getByRole('alert').filter({ hasText: name })
-  await expect(alert).toBeVisible()
-  await expect(dialog).toBeVisible()
-  const onTop = await alert.evaluate((el) => {
-    const r = el.getBoundingClientRect()
-    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
-  })
-  expect(onTop).toBe(true)
+  await expect(dialog.getByRole('alert')).toContainText(name)
 })
