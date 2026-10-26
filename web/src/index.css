@@ -437,12 +437,21 @@ select {
 textarea {
   padding: var(--space-2) var(--space-3);
 }
-input:hover,
-select:hover {
+input:hover:not(:disabled),
+select:hover:not(:disabled) {
   border-color: var(--muted);
 }
 input::placeholder {
   color: var(--muted);
+}
+/* A field that can't be changed (a read-only role) must not look like one that can: no fill,
+   the quieter divider border, secondary text. An inactive control is exempt from 3:1. */
+input:not([type='checkbox']):not([type='radio']):disabled,
+textarea:disabled {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-2);
+  cursor: not-allowed;
 }
 
 /* ---------- Login ---------- */
@@ -1148,11 +1157,11 @@ table.grid td.last-run {
 }
 /* .opt and .chip lay their own contents out in a row; without excluding them here
    this rule's higher specificity forces them into a column, stacking each radio
-   above its label. */
+   above its label. A label that lays itself out (.radio-block too) must be listed. */
 .form
   label:not(.option-card):not(.toggle-field):not(.opt):not(.chip):not(.field-label):not(.radio-inline):not(
     .perm
-  ),
+  ):not(.radio-block),
 .form .field {
   display: flex;
   flex-direction: column;
@@ -2174,6 +2183,11 @@ table.grid td.actions-cell .row-actions {
   justify-content: flex-end;
 }
 
+/* The room a row's icon button would take, in a row that has none. */
+.action-slot {
+  flex: none;
+  width: var(--h-sm);
+}
 /* Square icon button. `.page-head button` is the primary-CTA rule and outranks a
    bare class, so header instances need the matching specificity. */
 .btn-icon,

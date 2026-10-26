@@ -140,7 +140,8 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
 - **Surfaces:**
   - in-page surfaces take `--shadow-sm` and overlays `--shadow-overlay`, both outlined in `--border-container`;
   - `--border` is for dividers and nested panels;
-  - inputs and Select triggers are outlined in `--border-control`.
+  - inputs and Select triggers are outlined in `--border-control`; a disabled text field drops its fill and takes `--border`, so it never looks editable.
+- **Form labels:** `.form label` stacks a label above its control. A label that lays out its own contents (`.radio-block`, `.perm`, `.opt` …) must be in that rule's `:not()` list, or its radio lands above its text.
 - **Colour roles:**
   - Lime (`--accent`) is signal only: focus, active nav, selection, brand, the PK tag, switches.
   - Primary buttons are neutral (`--primary-bg`/`--primary-fg`).

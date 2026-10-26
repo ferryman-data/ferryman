@@ -255,6 +255,24 @@ describe('PipelineDetail', () => {
     expect(health.closest('.health')?.textContent).toMatch(/Last run.*Failed.*2m ago/)
   })
 
+  it('says nothing about failures with only one run, and counts one successful run in the singular', async () => {
+    const pr = stub({
+      pipeline: {
+        ...pipeline,
+        last_run: { id: 'r1', status: 'SUCCEEDED', queued_at: new Date().toISOString(), completed_at: null },
+      },
+      chartRuns: [run],
+    })
+    pr.mockImplementation(async (_id, p) =>
+      isChartRequest(p) ? { items: [run], total: 1 } : { items: [run], total: 1 },
+    )
+    renderPage()
+    expect(await screen.findByText('Last successful run')).toBeInTheDocument()
+    const health = document.querySelector('.health')!
+    expect(health.textContent).toMatch(/Last run.*Succeeded/)
+    expect(health.textContent).not.toMatch(/of the last/)
+  })
+
   it('resolves the source and destination connection names', async () => {
     stub()
     renderPage()

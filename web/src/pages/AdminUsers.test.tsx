@@ -68,6 +68,15 @@ describe('AdminUsers self-protection', () => {
     expect(screen.getByText('· you')).toBeInTheDocument()
   })
 
+  it('keeps your own row s actions in line with the rows that can be deleted', async () => {
+    renderPage()
+    const mine = (await screen.findByText('admin@x.dev')).closest('tr')!
+    const theirs = screen.getByText('member@x.dev').closest('tr')!
+    expect(mine.querySelector('.row-actions')!.children).toHaveLength(2)
+    expect(mine.querySelector('.action-slot')).toHaveAttribute('aria-hidden', 'true')
+    expect(theirs.querySelector('.action-slot')).toBeNull()
+  })
+
   it('scrolls the table inside its own wrapper', async () => {
     // UX-17: without a wrapper a wide table scrolled the whole content pane sideways at 375px.
     renderPage()
