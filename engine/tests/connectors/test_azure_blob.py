@@ -1,0 +1,509 @@
+import email.message
+import io
+import json
+import urllib.error
+import urllib.parse
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from email.utils import format_datetime
+
+import psycopg2
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from dataroute.connectors.base import JsonText
+from dataroute.connectors.destinations.postgres import PostgresDestination
+from dataroute.connectors.endpoints import Endpoint, PinnedHTTPS
+from dataroute.connectors.registry import ConnectorRegistry
+from dataroute.connectors.sources import azure_blob
+from dataroute.connectors.sources.azure_blob import AzureBlobSource
+from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.pipeline import Pipeline
+from dataroute.db.models.pipeline_run import PipelineRun
+from dataroute.db.models.run_claim import RunClaim
+from dataroute.db.models.source_config import SourceConfig
+from dataroute.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
+from dataroute.errors import PipelineConfigError
+from dataroute.worker.executor import RunExecutor
+
+NOW = datetime(2026, 10, 26, 12, 0, 0, tzinfo=timezone.utc)
+HOST = "acct.blob.core.windows.net"
+SAS = "sv=2023-11-03&ss=b&srt=co&sp=rl&se=2027-01-01&sig=abc%3D"
+
+
+class _Response(io.BytesIO):
+    def __init__(self, body: bytes, headers: dict | None = None):
+        super().__init__(body)
+        self.headers = email.message.Message()
+        for k, v in (headers or {}).items():
+            self.headers[k] = v
+
+
+class FakeStorage:
+    # The Blob service as far as the connector uses it: list containers, list blobs (paged),
+    # and get a blob (ranges, If-Match). Every request is kept for assertions.
+    def __init__(self):
+        self.containers: dict[str, dict[str, tuple[bytes, datetime, str]]] = {"data": {}}
+        self.requests: list[tuple[str, dict]] = []
+        self.page_size = 5000
+        self.now = NOW
+        self.refuse: dict[str, tuple[int, str]] = {}
+        self.on_get = None
+
+    def put(self, name: str, body: bytes, modified: datetime, container: str = "data") -> None:
+        self.containers.setdefault(container, {})[name] = (body, modified, f"0x{uuid.uuid4().hex[:12].upper()}")
+
+    def open(self, request, timeout=None):
+        headers = {k.lower(): v for k, v in request.header_items()}
+        self.requests.append((request.full_url, headers))
+        url = urllib.parse.urlsplit(request.full_url)
+        assert url.hostname == HOST
+        query = dict(urllib.parse.parse_qsl(url.query))
+        path = urllib.parse.unquote(url.path.lstrip("/"))
+        for kind, (status, code) in self.refuse.items():
+            if kind in ("all", "containers" if not path else "blobs" if "/" not in path else "get"):
+                self._fail(request.full_url, status, code)
+        date_header = {"Date": format_datetime(self.now, usegmt=True)}
+        if not path:
+            names = "".join(f"<Container><Name>{n}</Name></Container>" for n in sorted(self.containers))
+            return _Response(f"<EnumerationResults><Containers>{names}</Containers></EnumerationResults>".encode(), date_header)
+        container, _, blob = path.partition("/")
+        if container not in self.containers:
+            self._fail(request.full_url, 404, "ContainerNotFound")
+        blobs = self.containers[container]
+        if not blob:
+            names = sorted(n for n in blobs if n.startswith(query.get("prefix", "")))
+            start = int(query.get("marker", 0))
+            size = min(self.page_size, int(query.get("maxresults", 5000)))
+            page = names[start:start + size]
+            items = "".join(
+                f"<Blob><Name>{n}</Name><Properties><Last-Modified>{format_datetime(blobs[n][1], usegmt=True)}"
+                f"</Last-Modified><Etag>{blobs[n][2]}</Etag><Content-Length>{len(blobs[n][0])}</Content-Length>"
+                f"</Properties></Blob>"
+                for n in page
+            )
+            marker = f"<NextMarker>{start + size}</NextMarker>" if start + size < len(names) else "<NextMarker/>"
+            return _Response(f"<EnumerationResults><Blobs>{items}</Blobs>{marker}</EnumerationResults>".encode(), date_header)
+        if self.on_get:
+            self.on_get(blob)
+        body, _, etag = blobs[blob]
+        if headers.get("if-match") not in (None, f'"{etag}"'):
+            self._fail(request.full_url, 412, "ConditionNotMet")
+        if "x-ms-range" in headers:
+            first, last = headers["x-ms-range"].removeprefix("bytes=").split("-")
+            body = body[int(first):int(last) + 1]
+        return _Response(body, date_header)
+
+    @staticmethod
+    def _fail(url, status, code):
+        body = f"<Error><Code>{code}</Code><Message>No.\nRequestId:1\nTime:x</Message></Error>".encode()
+        raise urllib.error.HTTPError(url, status, code, {}, io.BytesIO(body))
+
+
+@pytest.fixture
+def storage(mocker):
+    fake = FakeStorage()
+    built = []
+
+    def build_opener(*handlers):
+        built.extend(handlers)
+        return fake
+
+    mocker.patch.object(azure_blob.urllib.request, "build_opener", side_effect=build_opener)
+    mocker.patch.object(azure_blob, "check_endpoint", return_value=Endpoint("192.0.2.10", False))
+    mocker.patch.object(azure_blob, "proxied", return_value=False)
+    fake.handlers = built
+    return fake
+
+
+def _source(config=None, token=None) -> AzureBlobSource:
+    source = AzureBlobSource()
+    source.cloud_token = token
+    source.connect({"account": "acct", "container": "data", "sas_token": SAS, **(config or {})})
+    return source
+
+
+def _rows(source, stream="sales", state=None):
+    return [r.data for r in source.extract(stream, state)]
+
+
+def _parquet(table: pa.Table, **kwargs) -> bytes:
+    out = io.BytesIO()
+    pq.write_table(table, out, **kwargs)
+    return out.getvalue()
+
+
+# --- connecting -------------------------------------------------------------------------------
+
+
+def test_connect_signs_in_with_the_sas_to_the_checked_address(storage):
+    _source()
+    url, headers = storage.requests[-1]
+    assert urllib.parse.urlsplit(url).query.endswith(SAS)
+    assert "authorization" not in headers
+    assert headers["x-ms-version"] == azure_blob._API_VERSION
+    azure_blob.check_endpoint.assert_called_once_with(HOST, 443)
+    (pinned,) = [h for h in storage.handlers if isinstance(h, PinnedHTTPS)]
+    assert pinned._address == "192.0.2.10"
+
+
+def test_connect_with_a_token_sends_it_as_a_bearer_and_no_sas(storage):
+    _source({"sas_token": None}, token="tok")
+    url, headers = storage.requests[-1]
+    assert headers["authorization"] == "Bearer tok"
+    assert "sig=" not in url
+
+
+def test_a_whole_sas_url_is_taken_for_its_query_string(storage):
+    _source({"sas_token": f"https://acct.blob.core.windows.net/data?{SAS}"})
+    assert urllib.parse.urlsplit(storage.requests[-1][0]).query.endswith(SAS)
+
+
+@pytest.mark.parametrize("config, match", [
+    ({"sas_token": "not-a-sas"}, "query string"),
+    ({"account": "evil.com/x"}, "storage account"),
+    ({"csv_delimiter": "colon"}, "csv_delimiter"),
+])
+def test_connect_refuses_a_bad_config_before_any_request(storage, config, match):
+    with pytest.raises(PipelineConfigError, match=match):
+        _source(config)
+    assert storage.requests == []
+
+
+def test_a_missing_container_is_a_config_error(storage):
+    with pytest.raises(PipelineConfigError, match="no container 'gone'"):
+        _source({"container": "gone"})
+
+
+def test_a_refusal_is_retried_not_a_config_error(storage):
+    storage.refuse["all"] = (403, "AuthenticationFailed")
+    with pytest.raises(ConnectionError, match="AuthenticationFailed: No.$") as exc:
+        _source()
+    assert not isinstance(exc.value, PipelineConfigError)
+
+
+def test_containers_are_listed_and_a_one_container_sas_says_to_name_it(storage):
+    storage.containers["raw"] = {}
+    assert _source().list_namespaces() == ["data", "raw"]
+    storage.refuse["containers"] = (403, "AuthorizationPermissionMismatch")
+    with pytest.raises(ConnectionError, match="set Container on the connection"):
+        _source().list_namespaces()
+
+
+def test_without_a_container_a_read_asks_for_one(storage):
+    source = _source({"container": None})
+    with pytest.raises(PipelineConfigError, match="Choose a container"):
+        source.discover("sales")
+
+
+# --- folders and files ---------------------------------------------------------------------
+
+
+def test_folders_are_every_folder_holding_data_files(storage):
+    for name in ["sales/2026/a.csv", "sales/b.CSV", "logs/x.jsonl", "notes/readme.txt", "sales/_temporary/c.csv",
+                 "top.csv"]:
+        storage.put(name, b"a\n1\n", NOW)
+    assert _source().list_streams() == ["logs", "sales", "sales/2026"]
+
+
+def test_the_folders_files_are_read_recursively_oldest_first_skipping_markers(storage):
+    storage.put("sales/2026/new.csv", b"id\n3\n", NOW - timedelta(hours=1))
+    storage.put("sales/old.csv", b"id\n1\n2\n", NOW - timedelta(days=2))
+    storage.put("sales/_SUCCESS", b"", NOW)
+    storage.put("sales/.part.csv", b"id\n9\n", NOW)
+    storage.put("salesforce/x.csv", b"id\n8\n", NOW)
+    rows = _rows(_source())
+    assert [(r["id"], r["_file"], r["_file_row"]) for r in rows] == [
+        ("1", "sales/old.csv", 1), ("2", "sales/old.csv", 2), ("3", "sales/2026/new.csv", 1),
+    ]
+    assert rows[0]["_file_modified_at"] == NOW - timedelta(days=2)
+
+
+def test_listing_follows_every_page(storage):
+    storage.page_size = 2
+    for i in range(5):
+        storage.put(f"sales/{i}.csv", b"id\n1\n", NOW - timedelta(hours=i + 1))
+    assert len(_rows(_source())) == 5
+
+
+@pytest.mark.parametrize("names, match", [
+    (["sales/a.csv", "sales/b.parquet"], "more than one format"),
+    (["sales/_delta_log/0.json", "sales/part-0.parquet"], "Delta table"),
+])
+def test_a_folder_that_isnt_one_format_of_files_is_refused(storage, names, match):
+    for name in names:
+        storage.put(name, b"x", NOW)
+    with pytest.raises(PipelineConfigError, match=match):
+        _source().discover("sales")
+
+
+def test_files_at_the_top_of_the_container_are_not_a_stream(storage):
+    with pytest.raises(PipelineConfigError, match="Choose a folder"):
+        _source().discover("/")
+
+
+def test_an_empty_folder_has_no_columns(storage):
+    assert _source().discover("sales").columns == {}
+
+
+# --- CSV ----------------------------------------------------------------------------------------
+
+
+def test_csv_columns_are_text_with_the_file_columns_and_only_modified_time_as_cursor(storage):
+    storage.put("sales/a.csv", "﻿id,name\n1,Zoë\n".encode(), NOW - timedelta(hours=1))
+    schema = _source().discover("sales")
+    assert schema.columns == {
+        "id": "text", "name": "text",
+        "_file": "text", "_file_row": "bigint", "_file_modified_at": "timestamp with time zone",
+    }
+    assert schema.not_null == {"_file", "_file_row", "_file_modified_at"}
+    assert schema.cursor_columns == ["_file_modified_at"]
+    assert schema.primary_key == []
+
+
+def test_csv_values_quoting_empty_fields_and_the_delimiter(storage):
+    storage.put("sales/a.csv", b'id;note\n1;"a;b ""c"""\n2;\n\n', NOW - timedelta(hours=1))
+    rows = _rows(_source({"csv_delimiter": "semicolon"}))
+    assert [(r["id"], r["note"]) for r in rows] == [("1", 'a;b "c"'), ("2", None)]
+
+
+@pytest.mark.parametrize("body, match", [
+    (b"id,name\n1\n", "line 2: 1 fields where the first row names 2"),
+    (b"id,id\n1,2\n", "name every column once"),
+    (b"id\n\xff\n", "UTF-8"),
+])
+def test_an_unreadable_csv_is_a_config_error_naming_the_file(storage, body, match):
+    storage.put("sales/a.csv", body, NOW - timedelta(hours=1))
+    source = _source()
+    with pytest.raises(PipelineConfigError, match=match):
+        source.discover("sales")
+        _rows(source)
+
+
+def test_a_data_column_with_a_file_column_name_is_refused(storage):
+    storage.put("sales/a.csv", b"id,_file\n1,x\n", NOW)
+    with pytest.raises(PipelineConfigError, match="column named _file"):
+        _source().discover("sales")
+
+
+def test_columns_come_from_the_newest_files_and_an_older_ones_extra_column_is_refused(storage, mocker):
+    mocker.patch.object(azure_blob, "_SAMPLE_FILES", 1)
+    storage.put("sales/old.csv", b"id,gone\n1,x\n", NOW - timedelta(days=1))
+    storage.put("sales/new.csv", b"id\n2\n", NOW - timedelta(hours=1))
+    source = _source()
+    assert "gone" not in source.discover("sales").columns
+    with pytest.raises(PipelineConfigError, match=r"sales/old.csv has a column .* \(gone\)"):
+        _rows(source)
+
+
+def test_a_column_missing_from_a_file_is_null(storage):
+    storage.put("sales/old.csv", b"id\n1\n", NOW - timedelta(days=1))
+    storage.put("sales/new.csv", b"id,extra\n2,x\n", NOW - timedelta(hours=1))
+    assert [(r["id"], r["extra"]) for r in _rows(_source())] == [("1", None), ("2", "x")]
+
+
+# --- JSON Lines ---------------------------------------------------------------------------------
+
+
+def test_json_lines_types_come_from_the_values(storage):
+    lines = [
+        {"id": 1, "price": 0.1, "ok": True, "name": "a", "tags": {"x": 1.10}, "mixed": 1, "empty": None},
+        {"id": 2, "price": 2, "ok": False, "name": "b", "tags": [1], "mixed": "two", "empty": None},
+    ]
+    body = "\n".join(json.dumps(line) for line in lines).replace("1.1}", "1.10}").encode()
+    storage.put("events/a.jsonl", body + b"\n\n", NOW - timedelta(hours=1))
+    source = _source()
+    schema = source.discover("events")
+    assert {k: v for k, v in schema.columns.items() if not k.startswith("_")} == {
+        "id": "bigint", "price": "numeric", "ok": "boolean", "name": "text", "tags": "jsonb",
+        "mixed": "text", "empty": "text",
+    }
+    first, second = _rows(source, "events")
+    assert first["price"] == Decimal("0.1") and second["price"] == 2
+    assert isinstance(first["tags"], JsonText) and first["tags"] == '{"x":1.10}'
+    assert (first["mixed"], second["mixed"]) == ("1", "two")
+    assert first["ok"] is True and first["empty"] is None
+
+
+@pytest.mark.parametrize("line, match", [
+    (b"[1, 2]", "line 1 is not a JSON object"),
+    (b'{"a": NaN}', "line 1 isn't JSON"),
+    (b"{nope", "line 1 isn't JSON"),
+])
+def test_a_line_that_isnt_a_json_object_is_a_config_error(storage, line, match):
+    storage.put("events/a.ndjson", line, NOW - timedelta(hours=1))
+    with pytest.raises(PipelineConfigError, match=match):
+        _source().discover("events")
+
+
+def test_a_value_that_doesnt_fit_its_column_names_the_file_and_row(storage, mocker):
+    mocker.patch.object(azure_blob, "_SAMPLE_FILES", 1)
+    storage.put("events/old.jsonl", b'{"id": 1}\n{"id": "x"}\n', NOW - timedelta(days=1))
+    storage.put("events/new.jsonl", b'{"id": 2}\n', NOW - timedelta(hours=1))
+    source = _source()
+    with pytest.raises(PipelineConfigError, match=r"events/old.jsonl, row 2: id holds 'x'.*bigint"):
+        _rows(source, "events")
+
+
+# --- Parquet ------------------------------------------------------------------------------------
+
+
+def test_parquet_types_and_values_read_in_ranges(storage):
+    table = pa.table({
+        "id": pa.array([1, 2], pa.int32()),
+        "amount": pa.array([Decimal("1.50"), None], pa.decimal128(10, 2)),
+        "at": pa.array([1_700_000_000_123_456_789, 0], pa.timestamp("ns", tz="UTC")),
+        "day": pa.array([date(2026, 1, 2), None], pa.date32()),
+        "tags": pa.array([["a"], []], pa.list_(pa.string())),
+        "label": pa.array(["x", "y"]).dictionary_encode(),
+        "big": pa.array([2**64 - 1, 0], pa.uint64()),
+    })
+    storage.put("facts/part-0.parquet", _parquet(table, row_group_size=1), NOW - timedelta(hours=1))
+    source = _source()
+    schema = source.discover("facts")
+    assert {k: v for k, v in schema.columns.items() if not k.startswith("_")} == {
+        "id": "integer", "amount": "numeric(10,2)", "at": "timestamp with time zone", "day": "date",
+        "tags": "jsonb", "label": "text", "big": "numeric(20,0)",
+    }
+    first, second = _rows(source, "facts")
+    assert first["id"] == 1 and first["amount"] == Decimal("1.50") and second["amount"] is None
+    assert first["at"] == datetime(2023, 11, 14, 22, 13, 20, 123456, tzinfo=timezone.utc)
+    assert first["day"] == date(2026, 1, 2) and first["tags"] == '["a"]' and first["label"] == "x"
+    assert first["big"] == 2**64 - 1
+    gets = [h for url, h in storage.requests if "facts/part-0" in url]
+    assert gets and all("x-ms-range" in h and h["if-match"].startswith('"') for h in gets)
+
+
+def test_a_file_that_isnt_parquet_is_a_config_error(storage):
+    storage.put("facts/part-0.parquet", b"not parquet at all", NOW - timedelta(hours=1))
+    with pytest.raises(PipelineConfigError, match="isn't readable as Parquet"):
+        _source().discover("facts")
+
+
+def test_a_file_changed_mid_read_is_retried(storage):
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    source = _source()
+    source.discover("sales")
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))  # new etag after the listing
+    original = storage.containers["data"]["sales/a.csv"]
+
+    def overwrite(blob):
+        storage.containers["data"]["sales/a.csv"] = (original[0], original[1], "0xCHANGED")
+
+    storage.on_get = overwrite
+    with pytest.raises(ConnectionError, match="changed while it was read") as exc:
+        _rows(source)
+    assert not isinstance(exc.value, PipelineConfigError)
+
+
+def test_cancel_stops_a_read_between_chunks(storage):
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    source = _source()
+    source.discover("sales")
+    source.cancel()
+    with pytest.raises(RuntimeError, match="cancelled"):
+        _rows(source)
+
+
+# --- INCREMENTAL --------------------------------------------------------------------------------
+
+
+def _incremental(value=None, inclusive=True, column="_file_modified_at"):
+    return {"cursor_column": column, "cursor_value": value, "inclusive": inclusive}
+
+
+def test_incremental_reads_files_changed_since_the_watermark(storage):
+    t1, t2 = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
+    storage.put("sales/a.csv", b"id\n1\n", t1)
+    storage.put("sales/b.csv", b"id\n2\n", t2)
+    source = _source()
+    assert [r["id"] for r in _rows(source, state=_incremental(t1.isoformat()))] == ["1", "2"]
+    assert [r["id"] for r in _rows(source, state=_incremental(t1.isoformat(), inclusive=False))] == ["2"]
+
+
+def test_incremental_leaves_files_changed_just_before_the_listing_for_next_time(storage):
+    # A listing isn't a snapshot: a blob committed while it ran can carry an older time than
+    # one it returned, so the newest files wait until they have settled.
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(minutes=5))
+    storage.put("sales/b.csv", b"id\n2\n", NOW - timedelta(seconds=30))
+    source = _source()
+    assert [r["id"] for r in _rows(source, state=_incremental())] == ["1"]
+    assert [r["id"] for r in _rows(source)] == ["1", "2"]  # a full load reads everything
+
+
+def test_incremental_by_any_other_column_is_refused(storage):
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    with pytest.raises(PipelineConfigError, match="only by _file_modified_at"):
+        _rows(_source(), state=_incremental(column="id"))
+
+
+# --- through the worker, into Postgres ----------------------------------------------------------
+
+
+def test_files_land_in_postgres_and_the_next_run_reads_only_changed_files(storage, pg_config, session, tenant):
+    storage.put("orders/2026-10-01.jsonl", b'{"id": 1, "total": 9.99, "meta": {"n": 0.10}}\n'
+                b'{"id": 2, "total": 5, "meta": null}\n', NOW - timedelta(days=2))
+    dst = psycopg2.connect(**pg_config)
+    dst.autocommit = True
+    with dst.cursor() as cur:
+        cur.execute("CREATE SCHEMA dst")
+    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
+                      config={"account": "acct", "container": "data", "sas_token": SAS})
+    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+                           config={**pg_config, "schema": "dst"})
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="blob-e2e",
+        source_config_id=sc.id, destination_config_id=dc.id,
+        stream="orders", target_config={"table": "orders"}, read_strategy=ReadStrategy.INCREMENTAL,
+        primary_key_columns=["id"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
+        read_config={"cursor_column": "_file_modified_at"},
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+    registry = ConnectorRegistry()
+    registry.register_source(AzureBlobSource)
+    registry.register_destination(PostgresDestination)
+    executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
+
+    def _run():
+        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
+                          claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+        session.add(run)
+        session.commit()
+        session.add(RunClaim(run_id=run.id, worker_id="w0"))
+        session.commit()
+        executor.execute(run.id)
+        session.refresh(run)
+        return run
+
+    run1 = _run()
+    assert run1.status == RunStatus.SUCCEEDED, run1.error_message
+    assert run1.records_extracted == 2
+    assert run1.checkpoint_data["cursor_value"] == (NOW - timedelta(days=2)).isoformat()
+
+    # A changed file and a new one: only they are read, and the change wins.
+    storage.put("orders/2026-10-02.jsonl", b'{"id": 2, "total": 6.5}\n{"id": 3, "total": 1}\n', NOW - timedelta(days=1))
+    run2 = _run()
+    assert run2.status == RunStatus.SUCCEEDED, run2.error_message
+    # Inclusive under MERGE: the first file is re-read with the new one.
+    assert run2.records_extracted == 4
+    run3 = _run()
+    assert run3.records_extracted == 2
+
+    with dst.cursor() as cur:
+        cur.execute("SELECT id, total, meta::text, _file FROM dst.orders ORDER BY id")
+        rows = cur.fetchall()
+        cur.execute("SELECT data_type FROM information_schema.columns WHERE table_name = 'orders' AND column_name = 'total'")
+        (total_type,) = cur.fetchone()
+    dst.close()
+    assert rows == [
+        (1, Decimal("9.99"), '{"n": 0.10}', "orders/2026-10-01.jsonl"),
+        (2, Decimal("6.5"), None, "orders/2026-10-02.jsonl"),
+        (3, Decimal("1"), None, "orders/2026-10-02.jsonl"),
+    ]
+    assert total_type == "numeric"

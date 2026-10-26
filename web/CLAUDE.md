@@ -78,6 +78,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - A disabled wizard button says why: `Wizard.tsx:blocker` is both the gate and the text.
 - **Key and cursor:**
   - The source's own primary key is preselected and locked (`sourceKey`).
+  - The cursor picker offers only the schema's `cursor_columns` when it lists them, and with one, that is the cursor, derived in render (`cursor`).
   - The edit form locks the key only when the saved key equals the source's (`keyLocked`).
   - It deselects a saved key or cursor column the table no longer has, and blocks Save with a notice.
 - **Wizard persistence:**
@@ -89,7 +90,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - A dialog that takes input keeps it, with the server's reason in `error`, when the request fails.
   - A permission you don't hold is a disabled box, explained once in visible text above the grid (`CANT_GRANT_NOTE`, linked by `aria-describedby`), never in a tip per box.
   - The connection form is rendered from the connector's `config_schema` (`title`, `examples`, `x-secret`, `x-group`, `x-pair`, `display_name`). Its presentation lives in the schema, not in the SPA.
-  - A connector with `cloud_sign_in` offers **Sign in with**: a password, or a credential from `/connections/cloud-credentials`. With a credential its `cloud_replaces` are hidden and never sent; without, those that aren't secrets are required. What each cloud needs is the catalog's `cloud_needs`.
+  - A connector with `cloud_sign_in` offers **Sign in with**: its own secret (named by the title of the secret in `cloud_replaces`: Password, SAS token), or a credential from `/connections/cloud-credentials`. With a credential its `cloud_replaces` are hidden and never sent; without, those that aren't secrets are required. What each cloud needs is the catalog's `cloud_needs`.
 - **No `title` attributes.** A button's short label is a `Tooltip`, a cut value `FullText`; anything a row has no room for (exact times, full ids, lists) goes in a details dialog or an expanded row, and a meaning in visible text.
 - **Tooltips:** a field's help is an ⓘ tip, `components/FieldTip` beside the `<label>`, a `button.tip` with a `role="tooltip"` `.tip-text` the field references by `aria-describedby`. Never put it, or any hint, inside the label: its text becomes part of the field's name.
 - **Enums in words:**

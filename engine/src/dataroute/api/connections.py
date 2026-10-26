@@ -459,4 +459,5 @@ def get_stream_schema(session, fernet, tenant_id, conn_id, stream, namespace=Non
         "columns": schema.columns,
         "not_null": sorted(schema.not_null),
         "primary_key": schema.primary_key,
+        "cursor_columns": schema.cursor_columns,
     }

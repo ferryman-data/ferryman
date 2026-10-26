@@ -145,7 +145,7 @@ def create_namespace(
     return {"namespaces": namespaces}
 
 
-@router.get("/connections/{conn_id}/streams/{stream}/schema", response_model=StreamSchemaOut)
+@router.get("/connections/{conn_id}/streams/{stream:path}/schema", response_model=StreamSchemaOut)
 def stream_schema(
     conn_id: uuid.UUID,
     stream: str,

@@ -1,0 +1,664 @@
+import csv
+import io
+import json
+import math
+import posixpath
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
+from email.utils import parsedate_to_datetime
+from typing import Iterator
+
+from dataroute import cloud
+from dataroute.connectors.base import BaseSource, JsonText, SourceSchema
+from dataroute.connectors.endpoints import (
+    CONNECT_TIMEOUT_SECONDS, NoRedirects, PinnedHTTPS, check_endpoint, proxied,
+)
+from dataroute.enums import ReadStrategy
+from dataroute.errors import PipelineConfigError
+from dataroute.records import Record
+
+# Added to every row: which file it came from, its row in that file, and when the file last
+# changed, which is what an INCREMENTAL read follows.
+FILE_COLUMN = "_file"
+ROW_COLUMN = "_file_row"
+MODIFIED_COLUMN = "_file_modified_at"
+_PROVENANCE = {FILE_COLUMN: "text", ROW_COLUMN: "bigint", MODIFIED_COLUMN: "timestamp with time zone"}
+
+_FORMATS = {".csv": "csv", ".parquet": "parquet", ".jsonl": "jsonl", ".ndjson": "jsonl"}
+_API_VERSION = "2023-11-03"
+_DELIMITERS = {"comma": ",", "semicolon": ";", "tab": "\t", "pipe": "|"}
+# Columns and types come from the newest files of a folder, not all of them: reading every file
+# to plan a run would read the folder twice.
+_SAMPLE_FILES = 20
+_SAMPLE_LINES = 1000
+# How many blobs the folder picker looks through.
+_LIST_LIMIT = 50_000
+_CHUNK_BYTES = 1 << 20
+_PARQUET_BATCH_ROWS = 10_000
+# A file that changed this close to the listing is left for the next INCREMENTAL run: a listing
+# is not a snapshot, and a blob committed while it ran can carry an older time than one it
+# returned, so following the newest time seen would skip it for good.
+_SETTLE = timedelta(seconds=60)
+_INT_RANGES = {"smallint": 1 << 15, "integer": 1 << 31, "bigint": 1 << 63}
+
+
+class _Cancelled(Exception):
+    pass
+
+
+class _Refused(ConnectionError):
+    # Storage's refusal, retried like any connect failure: a SAS can expire, a role be granted.
+    def __init__(self, message: str, status: int):
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class _Blob:
+    name: str
+    modified: datetime
+    size: int
+    etag: str
+
+
+def _error_reason(exc: urllib.error.HTTPError) -> str:
+    # Storage answers with <Error><Code/><Message/></Error>; its message ends with request ids
+    # and a time on new lines.
+    try:
+        root = ET.fromstring(exc.read(8192) or b"<Error/>")
+        code, message = root.findtext("Code"), root.findtext("Message")
+    except (ET.ParseError, OSError):
+        code = message = None
+    if message:
+        return f"{code}: {message.splitlines()[0]}" if code else message.splitlines()[0]
+    return code or f"HTTP {exc.code}"
+
+
+class _BlobService:
+    # The Blob service's REST API over HTTPS, to the address check_endpoint passed. Signed in
+    # with a bearer token, a SAS query string, or nothing (a container open to anonymous reads).
+    def __init__(self, account: str, address: str, *, sas: str | None, token: str | None):
+        self._host = f"{account}.blob.core.windows.net"
+        self._sas = sas
+        self._token = token
+        handlers = [NoRedirects] if proxied(self._host) else [NoRedirects, PinnedHTTPS(address)]
+        self._opener = urllib.request.build_opener(*handlers)
+
+    def request(self, path: str, query: dict, headers: dict | None = None):
+        qs = urllib.parse.urlencode(query)
+        if self._sas:
+            qs = f"{qs}&{self._sas}" if qs else self._sas
+        url = f"https://{self._host}/{urllib.parse.quote(path)}" + (f"?{qs}" if qs else "")
+        all_headers = {"x-ms-version": _API_VERSION, **(headers or {})}
+        if self._token:
+            all_headers["Authorization"] = f"Bearer {self._token}"
+        try:
+            return self._opener.open(urllib.request.Request(url, headers=all_headers), timeout=CONNECT_TIMEOUT_SECONDS)
+        except urllib.error.HTTPError as exc:
+            reason = _error_reason(exc)
+            if exc.code == 404 and reason.startswith("ContainerNotFound"):
+                raise PipelineConfigError(f"Azure Storage has no container {path.split('/')[0]!r}") from exc
+            if exc.code == 412:
+                raise ConnectionError("A file changed while it was read; the next try reads it again") from exc
+            raise _Refused(f"Azure Storage refused the request: {reason}", exc.code) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise ConnectionError(f"Could not reach Azure Storage: {getattr(exc, 'reason', exc)}") from exc
+
+    def _pages(self, path: str, query: dict, item: str) -> Iterator[tuple[ET.Element, str | None]]:
+        marker = None
+        while True:
+            with self.request(path, {**query, **({"marker": marker} if marker else {})}) as response:
+                date_header = response.headers.get("Date")
+                root = ET.fromstring(response.read())
+            for element in root.iter(item):
+                yield element, date_header
+            marker = root.findtext("NextMarker")
+            if not marker:
+                return
+
+    def containers(self) -> list[str]:
+        return [e.findtext("Name") for e, _ in self._pages("", {"comp": "list"}, "Container")]
+
+    def probe(self, container: str | None) -> None:
+        query = {"restype": "container", "comp": "list", "maxresults": "1"} if container else {"comp": "list", "maxresults": "1"}
+        with self.request(container or "", query) as response:
+            response.read()
+
+    def blobs(self, container: str, prefix: str) -> tuple[list[_Blob], datetime | None]:
+        # Every blob under the prefix, and the server's time when the listing began.
+        out, started = [], None
+        for element, date_header in self._pages(
+            container, {"restype": "container", "comp": "list", "prefix": prefix, "maxresults": "5000"}, "Blob"
+        ):
+            if started is None and date_header:
+                started = parsedate_to_datetime(date_header)
+            props = element.find("Properties")
+            out.append(_Blob(
+                name=element.findtext("Name"),
+                modified=parsedate_to_datetime(props.findtext("Last-Modified")),
+                size=int(props.findtext("Content-Length") or 0),
+                etag=props.findtext("Etag") or "",
+            ))
+            if len(out) >= _LIST_LIMIT and not prefix:
+                break
+        return out, started
+
+    def get(self, container: str, blob: _Blob, start: int | None = None, end: int | None = None):
+        # If-Match: a file overwritten between the listing and the read fails, rather than
+        # mixing two versions of it into one run.
+        headers = {"If-Match": blob.etag if blob.etag.startswith('"') else f'"{blob.etag}"'} if blob.etag else {}
+        if start is not None:
+            headers["x-ms-range"] = f"bytes={start}-{end}"
+        return self.request(f"{container}/{blob.name}", {}, headers)
+
+
+class _Body(io.RawIOBase):
+    # A blob's bytes as a stream, stopping when the run is cancelled.
+    def __init__(self, response, cancelled):
+        self._response = response
+        self._cancelled = cancelled
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        if self._cancelled():
+            raise _Cancelled()
+        return self._response.readinto(buffer)
+
+    def close(self) -> None:
+        self._response.close()
+        super().close()
+
+
+class _RangeFile(io.RawIOBase):
+    # A blob as a seekable file of ranged reads, for Parquet, whose footer is read first.
+    def __init__(self, service: _BlobService, container: str, blob: _Blob, cancelled):
+        self._service, self._container, self._blob = service, container, blob
+        self._cancelled = cancelled
+        self._pos = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self._pos
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        base = {io.SEEK_SET: 0, io.SEEK_CUR: self._pos, io.SEEK_END: self._blob.size}[whence]
+        self._pos = max(0, base + offset)
+        return self._pos
+
+    def readinto(self, buffer) -> int:
+        if self._cancelled():
+            raise _Cancelled()
+        want = min(len(buffer), self._blob.size - self._pos)
+        if want <= 0:
+            return 0
+        with self._service.get(self._container, self._blob, self._pos, self._pos + want - 1) as response:
+            data = response.read()
+        buffer[: len(data)] = data
+        self._pos += len(data)
+        return len(data)
+
+
+def _json_text(value) -> str:
+    # JSON as written by hand: json.dumps can't keep a Decimal a number, and parsing JSON Lines
+    # with Decimals is what keeps 0.1 from becoming 0.1000000000000000055. U+0000 is dropped,
+    # since Postgres's jsonb refuses it.
+    if isinstance(value, dict):
+        return "{" + ",".join(f"{_json_text(str(k))}:{_json_text(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(_json_text(v) for v in value) + "]"
+    if value is None or isinstance(value, bool):
+        return json.dumps(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, Decimal):
+        return str(value) if value.is_finite() else json.dumps(str(value))
+    if isinstance(value, float):
+        return json.dumps(value) if math.isfinite(value) else json.dumps(str(value))
+    if isinstance(value, (datetime, date, time)):
+        return json.dumps(value.isoformat())
+    if isinstance(value, bytes):
+        return json.dumps("\\x" + value.hex())
+    return json.dumps(str(value).replace("\x00", ""))
+
+
+def _base(pg_type: str) -> str:
+    return pg_type.split("(")[0]
+
+
+_INTEGERS = ("smallint", "integer", "bigint")
+_FLOATS = ("real", "double precision")
+
+
+def _wider(a: str | None, b: str | None) -> str | None:
+    # The type that holds both, when files disagree; text when nothing narrower does.
+    if a is None or a == b:
+        return b
+    if b is None:
+        return a
+    ba, bb = _base(a), _base(b)
+    if ba in _INTEGERS and bb in _INTEGERS:
+        return max(ba, bb, key=_INTEGERS.index)
+    numbers = (*_INTEGERS, "numeric")
+    if ba in numbers and bb in numbers:
+        return "numeric"
+    if ba in (*numbers, *_FLOATS) and bb in (*numbers, *_FLOATS):
+        return "double precision"
+    return "text"
+
+
+def _json_type(value) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "bigint" if -(1 << 63) <= value < (1 << 63) else "numeric"
+    if isinstance(value, Decimal):
+        return "numeric"
+    if isinstance(value, str):
+        return "text"
+    return "jsonb"
+
+
+def _fit(value, pg_type: str):
+    # The value as the column's type takes it; ValueError when it doesn't fit, which a file
+    # outside the sampled ones can do.
+    if value is None:
+        return None
+    base = _base(pg_type)
+    if base == "text":
+        if isinstance(value, str):
+            return value
+        if isinstance(value, (datetime, date, time)):
+            return value.isoformat()
+        if isinstance(value, bytes):
+            return "\\x" + value.hex()
+        return _json_text(value)
+    if base == "jsonb":
+        return JsonText(_json_text(value))
+    if isinstance(value, bool):
+        if base == "boolean":
+            return value
+        raise ValueError
+    if base in _INT_RANGES:
+        if isinstance(value, int) and -_INT_RANGES[base] <= value < _INT_RANGES[base]:
+            return value
+        raise ValueError
+    if base == "numeric" and isinstance(value, (int, Decimal)):
+        return value
+    if base in _FLOATS and isinstance(value, (int, float, Decimal)):
+        return value
+    if base == "timestamp with time zone" and isinstance(value, datetime) and value.tzinfo is not None:
+        return value
+    if base == "timestamp without time zone" and isinstance(value, datetime) and value.tzinfo is None:
+        return value
+    if base == "date" and isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if base == "time without time zone" and isinstance(value, time):
+        return value
+    if base == "bytea" and isinstance(value, bytes):
+        return value
+    raise ValueError
+
+
+def _no_constants(name: str):
+    raise ValueError(f"{name} is not JSON")
+
+
+def _arrow_type(t) -> str:
+    import pyarrow as pa
+
+    if pa.types.is_dictionary(t):
+        return _arrow_type(t.value_type)
+    if pa.types.is_boolean(t):
+        return "boolean"
+    for check, name in (
+        (pa.types.is_int8, "smallint"), (pa.types.is_int16, "smallint"), (pa.types.is_uint8, "smallint"),
+        (pa.types.is_int32, "integer"), (pa.types.is_uint16, "integer"),
+        (pa.types.is_int64, "bigint"), (pa.types.is_uint32, "bigint"),
+        (pa.types.is_float16, "real"), (pa.types.is_float32, "real"), (pa.types.is_float64, "double precision"),
+        (pa.types.is_date, "date"), (pa.types.is_time, "time without time zone"),
+    ):
+        if check(t):
+            return name
+    if pa.types.is_uint64(t):
+        return "numeric(20,0)"
+    if pa.types.is_decimal(t):
+        return f"numeric({t.precision},{t.scale})"
+    if pa.types.is_timestamp(t):
+        return "timestamp with time zone" if t.tz else "timestamp without time zone"
+    if pa.types.is_binary(t) or pa.types.is_large_binary(t) or pa.types.is_fixed_size_binary(t):
+        return "bytea"
+    if pa.types.is_nested(t):
+        return "jsonb"
+    return "text"
+
+
+def _microseconds(batch):
+    # Python's datetime and time stop at microseconds; nanosecond values are cut to them.
+    import pyarrow as pa
+
+    columns = []
+    for column in batch.columns:
+        t = column.type
+        if pa.types.is_timestamp(t) and t.unit == "ns":
+            column = column.cast(pa.timestamp("us", t.tz), safe=False)
+        elif pa.types.is_time64(t) and t.unit == "ns":
+            column = column.cast(pa.time64("us"), safe=False)
+        columns.append(column)
+    return pa.RecordBatch.from_arrays(columns, names=batch.schema.names)
+
+
+class AzureBlobSource(BaseSource):
+    name = "azureblob"
+    display_name = "Azure Blob Storage"
+    version = "1.0.0"
+    supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
+    namespace_key = "container"
+    namespace_label = "Container"
+    cloud_database = cloud.AZURE_BLOB
+    cloud_replaces = ("sas_token",)
+    cloud_needs = {
+        cloud.AZURE: "The app needs the Storage Blob Data Reader role on the storage account or the container.",
+    }
+    config_schema = {
+        "type": "object",
+        "properties": {
+            "account": {
+                "type": "string",
+                "title": "Storage account",
+                "pattern": cloud.STORAGE_ACCOUNT.pattern,
+                "examples": ["contosodata"],
+                "description": "The storage account's name: files are read from <name>.blob.core.windows.net.",
+            },
+            "container": {
+                "type": "string",
+                "title": "Container",
+                "minLength": 3,
+                "maxLength": 63,
+                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+                "examples": ["landing"],
+                "description": "The container to read folders from. Leave blank to choose one per pipeline.",
+            },
+            "csv_delimiter": {
+                "type": "string",
+                "title": "CSV delimiter",
+                "enum": list(_DELIMITERS),
+                "default": "comma",
+                "description": "What separates the fields of a CSV file. Its first row names the columns.",
+            },
+            "sas_token": {
+                "type": "string",
+                "title": "SAS token",
+                "x-secret": True,
+                "description": (
+                    "A shared access signature with Read and List permissions, from sv= to sig=; for a "
+                    "SAS on one container, set Container too. Leave blank for a container open to "
+                    "anonymous reads. Stored encrypted; never returned."
+                ),
+            },
+        },
+        "required": ["account"],
+        "additionalProperties": False,
+    }
+
+    def __init__(self) -> None:
+        self._service: _BlobService | None = None
+        self._container: str | None = None
+        self._delimiter = ","
+        self._schemas: dict[str, SourceSchema] = {}
+        self._cancelled = False
+
+    def connect(self, config: dict) -> None:
+        # Checked here as well as in config_schema: /test connects a stored config without
+        # re-validating it, and the name becomes the host every request goes to.
+        account = str(config.get("account", ""))
+        if not cloud.STORAGE_ACCOUNT.match(account):
+            raise PipelineConfigError("account must be a storage account's name: 3 to 24 lowercase letters and digits")
+        delimiter = config.get("csv_delimiter", "comma")
+        if delimiter not in _DELIMITERS:
+            raise PipelineConfigError(f"csv_delimiter must be one of {list(_DELIMITERS)}, not {delimiter!r}")
+        self._delimiter = _DELIMITERS[delimiter]
+        sas = config.get("sas_token") or None
+        if sas:
+            # Pasted as a whole SAS URL, only its query string is the token.
+            sas = sas.strip().rpartition("?")[2]
+            if "sig=" not in sas:
+                raise PipelineConfigError("The SAS token must be a shared access signature's query string, from sv= to sig=")
+        endpoint = check_endpoint(f"{account}.blob.core.windows.net", 443)
+        self._container = config.get("container") or None
+        self._service = _BlobService(account, endpoint.address, sas=sas, token=self.cloud_token)
+        # Signs in now, so a wrong token, SAS or container fails the connection's Test.
+        self._service.probe(self._container)
+
+    def list_namespaces(self) -> list[str]:
+        try:
+            return sorted(self._service.containers())
+        except _Refused as exc:
+            # A SAS or role for one container can't list the account's containers, and the
+            # wizard only picks from a list.
+            if exc.status == 403:
+                raise _Refused(f"{exc}. This sign-in can't list the account's containers: set Container on the connection", 403) from exc
+            raise
+
+    def list_streams(self) -> list[str]:
+        blobs, _ = self._service.blobs(self._require_container(), "")
+        folders = set()
+        for blob in blobs:
+            if _format_of(blob.name) is None or _hidden(blob.name):
+                continue
+            parts = blob.name.split("/")[:-1]
+            folders.update("/".join(parts[: i + 1]) for i in range(len(parts)))
+        return sorted(folders)
+
+    def discover(self, stream: str) -> SourceSchema:
+        container = self._require_container()
+        files, _ = self._files(container, stream)
+        columns: dict[str, str | None] = {}
+        if files:
+            fmt = _format_of(files[0].name)
+            # Oldest first, so a column keeps its place as the folder gains newer ones.
+            for blob in files[-_SAMPLE_FILES:]:
+                for name, pg_type in self._sample(container, blob, fmt):
+                    if name in _PROVENANCE:
+                        raise PipelineConfigError(
+                            f"{blob.name} has a column named {name}, which DataRoute adds to every row from a file"
+                        )
+                    columns[name] = _wider(columns.get(name), pg_type)
+        data = {name: t or "text" for name, t in columns.items()}
+        schema = SourceSchema(
+            stream=stream,
+            columns={**data, **_PROVENANCE} if data else {},
+            not_null=set(_PROVENANCE) if data else set(),
+            cursor_columns=[MODIFIED_COLUMN],
+        )
+        self._schemas[stream] = schema
+        return schema
+
+    def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
+        container = self._require_container()
+        schema = self._schemas.get(stream) or self.discover(stream)
+        files, started = self._files(container, stream)
+        if state is not None:
+            if state.get("cursor_column") != MODIFIED_COLUMN:
+                raise PipelineConfigError(
+                    f"A folder of files is read incrementally only by {MODIFIED_COLUMN}, "
+                    f"not {state.get('cursor_column')!r}"
+                )
+            if started is not None:
+                files = [f for f in files if f.modified < started - _SETTLE]
+            if state.get("cursor_value") is not None:
+                watermark = datetime.fromisoformat(state["cursor_value"])
+                inclusive = bool(state.get("inclusive"))
+                files = [f for f in files if (f.modified >= watermark if inclusive else f.modified > watermark)]
+        data_columns = {c: t for c, t in schema.columns.items() if c not in _PROVENANCE}
+        fmt = _format_of(files[0].name) if files else None
+        for blob in files:
+            for row_number, row in enumerate(self._rows(container, blob, fmt), 1):
+                unknown = [c for c in row if c not in data_columns]
+                if unknown:
+                    raise PipelineConfigError(
+                        f"{blob.name} has a column the folder's newest files don't ({unknown[0]}): "
+                        f"columns come from the newest {_SAMPLE_FILES} files"
+                    )
+                values = {}
+                for column, pg_type in data_columns.items():
+                    try:
+                        values[column] = _fit(row.get(column), pg_type)
+                    except ValueError:
+                        raise PipelineConfigError(
+                            f"{blob.name}, row {row_number}: {column} holds {str(row[column])[:40]!r}, which "
+                            f"doesn't fit its type {pg_type}, worked out from the folder's newest files"
+                        ) from None
+                values[FILE_COLUMN] = blob.name
+                values[ROW_COLUMN] = row_number
+                values[MODIFIED_COLUMN] = blob.modified
+                yield Record(stream=stream, data=values, extracted_at=datetime.now(timezone.utc))
+
+    def _require_container(self) -> str:
+        if not self._container:
+            raise PipelineConfigError("Choose a container: the connection doesn't name one")
+        return self._container
+
+    def _files(self, container: str, stream: str) -> tuple[list[_Blob], datetime | None]:
+        # The files a folder holds, oldest first: when two rows share a key, the newer file's wins.
+        folder = stream.strip("/")
+        if not folder:
+            raise PipelineConfigError("Choose a folder: files at the top of a container aren't read")
+        prefix = folder + "/"
+        blobs, started = self._service.blobs(container, prefix)
+        files, formats = [], set()
+        for blob in blobs:
+            inside = blob.name[len(prefix):]
+            if inside.startswith("_delta_log/"):
+                raise PipelineConfigError(
+                    f"{folder} is a Delta table: read as Parquet files it would include rows the table has deleted"
+                )
+            fmt = _format_of(blob.name)
+            if fmt is None or _hidden(inside):
+                continue
+            files.append(blob)
+            formats.add(fmt)
+        if len(formats) > 1:
+            raise PipelineConfigError(f"{folder} holds files of more than one format ({', '.join(sorted(formats))})")
+        files.sort(key=lambda b: (b.modified, b.name))
+        return files, started
+
+    def _sample(self, container: str, blob: _Blob, fmt: str) -> list[tuple[str, str | None]]:
+        if fmt == "parquet":
+            import pyarrow.parquet as pq
+
+            (schema,) = self._parquet(container, blob, lambda f: [pq.read_schema(f)])
+            return [(field.name, _arrow_type(field.type)) for field in schema]
+        if fmt == "csv":
+            header = next(self._rows(container, blob, fmt, header_only=True), [])
+            return [(name, "text") for name in header]
+        types: dict[str, str | None] = {}
+        for i, row in enumerate(self._rows(container, blob, fmt)):
+            if i >= _SAMPLE_LINES:
+                break
+            for name, value in row.items():
+                types[name] = _wider(types.get(name), _json_type(value))
+        return list(types.items())
+
+    def _rows(self, container: str, blob: _Blob, fmt: str, header_only: bool = False) -> Iterator[dict]:
+        if fmt == "parquet":
+            yield from self._parquet(container, blob, self._parquet_rows)
+            return
+        body = _Body(self._service.get(container, blob), lambda: self._cancelled)
+        try:
+            if fmt == "csv":
+                yield from self._csv_rows(blob, body, header_only)
+            else:
+                yield from self._jsonl_rows(blob, body)
+        except _Cancelled:
+            raise RuntimeError("The read was cancelled") from None
+        finally:
+            body.close()
+
+    def _csv_rows(self, blob: _Blob, body, header_only: bool):
+        text = io.TextIOWrapper(io.BufferedReader(body, _CHUNK_BYTES), encoding="utf-8-sig", newline="")
+        reader = csv.reader(text, delimiter=self._delimiter)
+        try:
+            header = next(reader, None)
+            if header is None:
+                return
+            if any(not name for name in header) or len(set(header)) != len(header):
+                raise PipelineConfigError(f"{blob.name}: the first row must name every column once")
+            if header_only:
+                yield header
+                return
+            for fields in reader:
+                if not fields:
+                    continue
+                if len(fields) != len(header):
+                    raise PipelineConfigError(
+                        f"{blob.name}, line {reader.line_num}: {len(fields)} fields where the first row names {len(header)}"
+                    )
+                # CSV can't tell an empty value from none; an empty field is NULL, as Spark reads it.
+                yield {name: value if value != "" else None for name, value in zip(header, fields)}
+        except (csv.Error, UnicodeDecodeError) as exc:
+            raise PipelineConfigError(f"{blob.name} isn't readable as UTF-8 CSV: {exc}") from exc
+
+    def _jsonl_rows(self, blob: _Blob, body):
+        for number, line in enumerate(io.BufferedReader(body, _CHUNK_BYTES), 1):
+            try:
+                text = line.decode("utf-8-sig" if number == 1 else "utf-8").strip()
+                if not text:
+                    continue
+                row = json.loads(text, parse_float=Decimal, parse_constant=_no_constants)
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise PipelineConfigError(f"{blob.name}, line {number} isn't JSON: {exc}") from exc
+            if not isinstance(row, dict):
+                raise PipelineConfigError(f"{blob.name}, line {number} is not a JSON object")
+            yield row
+
+    def _parquet(self, container: str, blob: _Blob, read) -> Iterator:
+        # What read(file) yields, the file open throughout: a batch of rows at a time, so a
+        # large file is never held whole.
+        try:
+            import pyarrow as pa
+        except ImportError as exc:
+            raise PipelineConfigError("Parquet support isn't installed: the engine needs its azureblob extra (pyarrow)") from exc
+        with io.BufferedReader(_RangeFile(self._service, container, blob, lambda: self._cancelled), _CHUNK_BYTES) as f:
+            try:
+                yield from read(f)
+            except _Cancelled:
+                raise RuntimeError("The read was cancelled") from None
+            except pa.ArrowInvalid as exc:
+                raise PipelineConfigError(f"{blob.name} isn't readable as Parquet: {exc}") from exc
+
+    @staticmethod
+    def _parquet_rows(f) -> Iterator[dict]:
+        import pyarrow.parquet as pq
+
+        for batch in pq.ParquetFile(f).iter_batches(batch_size=_PARQUET_BATCH_ROWS):
+            yield from _microseconds(batch).to_pylist()
+
+    def cancel(self) -> None:
+        # Seen between chunks of a read, each bounded by the request timeout.
+        self._cancelled = True
+
+    def close(self) -> None:
+        self._service = None
+
+
+def _format_of(name: str) -> str | None:
+    return _FORMATS.get(posixpath.splitext(name)[1].lower())
+
+
+def _hidden(path: str) -> bool:
+    # Spark's and Hadoop's markers and temporary files (_SUCCESS, _temporary/, .part.crc).
+    return any(part.startswith(("_", ".")) for part in path.split("/"))

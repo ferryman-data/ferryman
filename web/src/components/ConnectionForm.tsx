@@ -95,6 +95,9 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   // aren't secrets (Azure SQL's user) required without, which the schema can't say on its own.
   const replaced = offersCloud ? (selected?.cloud_replaces ?? []) : []
   const hidden = (k: string) => byCloud && replaced.includes(k)
+  // The other way to sign in, named by its secret: a password, or Blob Storage's SAS token.
+  const ownSecret = replaced.find((k) => props[k]?.['x-secret'])
+  const ownSignIn = ownSecret ? labelText(ownSecret, props[ownSecret]) : 'Password'
   const required = [
     ...(selected?.config_schema.required ?? []),
     ...(byCloud ? [] : replaced.filter((k) => props[k] && !props[k]['x-secret'])),
@@ -466,8 +469,8 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                   onChange={() => setSignInEdit('password')}
                 />
                 <span>
-                  Password
-                  <span className="muted small">The user's own password, stored encrypted.</span>
+                  {ownSignIn}
+                  <span className="muted small">Entered here and stored encrypted.</span>
                 </span>
               </label>
               <label className="radio-block">

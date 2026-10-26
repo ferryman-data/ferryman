@@ -13,6 +13,8 @@ interface Props {
   writeMode: string
   deleteStrategy: string
   cursorColumn: string
+  // What the cursor can be: the source's choices, else every column.
+  cursorColumns: string[]
   columns: Record<string, string>
   primaryKey: string[]
   // The key is the source's own, so it is shown and not editable.
@@ -110,7 +112,7 @@ export default function BehaviorStep(p: Props) {
             <Select
               value={p.cursorColumn}
               placeholder="Select a column…"
-              options={Object.keys(p.columns).map((c) => ({ value: c, label: c }))}
+              options={p.cursorColumns.map((c) => ({ value: c, label: c }))}
               onChange={p.onCursor}
             />
           </label>

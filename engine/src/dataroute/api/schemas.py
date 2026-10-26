@@ -365,6 +365,7 @@ class StreamSchemaOut(BaseModel):
     columns: dict[str, str]
     not_null: list[str]
     primary_key: list[str] = []
+    cursor_columns: list[str] | None = None
 
 
 class ValidationOut(BaseModel):

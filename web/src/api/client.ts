@@ -160,6 +160,8 @@ export interface StreamSchema {
   not_null: string[]
   // The source's own PRIMARY KEY, in key order; absent or empty when it has none.
   primary_key?: string[]
+  // The only columns an INCREMENTAL read can follow; absent or null: any column.
+  cursor_columns?: string[] | null
 }
 
 export interface RunPage {

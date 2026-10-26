@@ -1,5 +1,8 @@
+import functools
+import http.client
 import ipaddress
 import socket
+import urllib.request
 from dataclasses import dataclass
 
 from sqlalchemy.engine import make_url
@@ -88,3 +91,36 @@ def check_endpoint(host: str, port: int, *, destination: bool = False) -> Endpoi
             if destination else ""
         )
     )
+
+
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    # A redirect would send the request somewhere check_endpoint never saw.
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class PinnedHTTPSConnection(http.client.HTTPSConnection):
+    # Connects to the address the check passed instead of resolving the name again; the name
+    # still goes into SNI and the certificate check, and the URL still sets the Host header.
+    def __init__(self, host, *, address: str, **kwargs):
+        super().__init__(host, **kwargs)
+        self._address = address
+
+    def connect(self):
+        sock = socket.create_connection((self._address, self.port), self.timeout, self.source_address)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+class PinnedHTTPS(urllib.request.HTTPSHandler):
+    def __init__(self, address: str):
+        super().__init__()
+        self._address = address
+
+    def https_open(self, req):
+        connection = functools.partial(PinnedHTTPSConnection, address=self._address)
+        return self.do_open(connection, req, context=self._context)
+
+
+def proxied(host: str) -> bool:
+    # Through an egress proxy the proxy resolves the name, so there is no address to pin.
+    return bool(urllib.request.getproxies().get("https")) and not urllib.request.proxy_bypass(host)

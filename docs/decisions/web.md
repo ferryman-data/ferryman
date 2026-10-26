@@ -435,3 +435,9 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 - `--w-form` stays for the other single-column forms (dialogs, the organisation name); `docs/decisions/design-system.md`'s "a form is 460px" no longer covers these two.
 - The cloud credential form listed its role boxes after both radios, so they read as part of "Everyone who can create connections", though they belong to "Admins and the roles ticked" above it (its first choice; the connection form puts that choice second, so its boxes followed it already). They are now right under it.
 
+
+## A source that can follow only some columns, and a sign-in that isn't a password (2026-10-26)
+
+- Azure Blob Storage reads a folder of files, which can be read incrementally only by when each file changed (`_file_modified_at`; `docs/decisions/engine-data.md`). The schema answer's `cursor_columns` lists the columns a source can follow (null: any). The wizard and the edit form offer only those in the cursor picker, and with just one, it is the cursor without being picked: a picker with one choice that must still be clicked is busywork. It is derived in render (`cursor`), as the defaults are; `cursorColumn` stays what the user picked.
+- The edit form clears a saved cursor the source can't follow, as it clears one the table no longer has, with a notice saying which columns it can follow.
+- **Sign in with**'s first choice was always "Password". Blob Storage's other sign-in is a SAS token, so the choice is named by the title of the secret the credential replaces (`cloud_replaces`): Password for Postgres and Azure SQL, SAS token for Blob Storage. Its hint is now the same for both ("Entered here and stored encrypted."), since "the user's own password" isn't true of a SAS.

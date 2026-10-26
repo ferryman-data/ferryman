@@ -165,6 +165,24 @@ describe('PipelineEditForm', () => {
     expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('moves a cursor the source cannot follow to the one it can', async () => {
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({
+      columns: { id: 'text', updated_at: 'text', _file_modified_at: 'timestamp with time zone' },
+      cursor_columns: ['_file_modified_at'],
+    } as never)
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+    renderForm(pipeline())
+    await waitFor(() =>
+      expect(screen.getByText(/only by _file_modified_at, so cursor column updated_at/)).toBeTruthy(),
+    )
+    const save = screen.getByText('Save changes') as HTMLButtonElement
+    await waitFor(() => expect(save.disabled).toBe(false))
+    fireEvent.click(save)
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1].read_config).toEqual({ cursor_column: '_file_modified_at' })
+  })
+
   it('still lets unrelated edits save when the source schema cannot be read', async () => {
     // Blocking on an unloaded schema would stop renaming a pipeline whose source is down.
     stubCatalog()

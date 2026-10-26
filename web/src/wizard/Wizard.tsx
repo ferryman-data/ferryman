@@ -65,6 +65,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [pkEdit, setPkEdit] = useState<string[]>(draft.primaryKey ?? [])
   const [sourceKey, setSourceKey] = useState<string[]>([])
   const primaryKey = sourceKey.length > 0 ? sourceKey : pkEdit
+  // The only columns the source can follow (a folder of files, by when each changed); null: any.
+  // With just one, it is the cursor.
+  const [cursorColumns, setCursorColumns] = useState<string[] | null>(null)
+  const cursorChoices = cursorColumns ?? Object.keys(columns)
+  const cursor = cursorColumn || (cursorColumns?.length === 1 ? cursorColumns[0] : '')
   const [scheduleType, setScheduleType] = useState(draft.scheduleType ?? 'FIXED_INTERVAL')
   const [intervalSeconds, setIntervalSeconds] = useState(draft.intervalSeconds ?? 900)
   const [slaSeconds, setSlaSeconds] = useState(draft.slaSeconds ?? 3600)
@@ -212,7 +217,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const reachable =
     !sourceConnId || (needsNamespace && !namespace) || !stream || !destConnId || targetProblem()
       ? 0
-      : primaryKey.length === 0 || (readStrategy === 'INCREMENTAL' && !cursorColumn)
+      : primaryKey.length === 0 || (readStrategy === 'INCREMENTAL' && !cursor)
         ? 1
         : 2
   const step = Math.min(requested, reachable)
@@ -294,7 +299,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
 
   const readConfig = () => {
     const config: Record<string, string> = {}
-    if (readStrategy === 'INCREMENTAL') config.cursor_column = cursorColumn
+    if (readStrategy === 'INCREMENTAL') config.cursor_column = cursor
     if (chosenNamespace) config.namespace = chosenNamespace
     return Object.keys(config).length > 0 ? config : null
   }
@@ -349,6 +354,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setTaken({})
     setPkEdit([])
     setSourceKey([])
+    setCursorColumns(null)
     setCursorColumn('')
     const conn = connections.find((c) => c.id === id)
     const connector = connectors.find((c) => c.role === 'source' && c.name === conn?.connector)
@@ -428,6 +434,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setTaken({})
     setPkEdit([])
     setSourceKey([])
+    setCursorColumns(null)
     setCursorColumn('')
     beginSchemaRequest()
     await loadStreams(sourceConnId, n)
@@ -438,6 +445,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setColumns({})
     setPkEdit([])
     setSourceKey([])
+    setCursorColumns(null)
     setCursorColumn('')
     await loadColumns(sourceConnId, s, chosenNamespace || undefined)
   }
@@ -469,10 +477,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const isCurrent = beginSchemaRequest()
     if (!id || !s) return
     try {
-      const { columns, primary_key } = await api.streamSchema(id, s, ns)
+      const { columns, primary_key, cursor_columns } = await api.streamSchema(id, s, ns)
       if (isCurrent()) {
         setColumns(columns)
         setSourceKey(primary_key ?? [])
+        setCursorColumns(cursor_columns ?? null)
       }
     } catch (e) {
       if (isCurrent()) setError(String(e))
@@ -552,7 +561,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (step === 1) {
       const read = readReason(readStrategy)
       if (read) return `Pick another read strategy: ${read}.`
-      if (readStrategy === 'INCREMENTAL' && !Object.hasOwn(columns, cursorColumn))
+      if (
+        readStrategy === 'INCREMENTAL' &&
+        !(Object.hasOwn(columns, cursor) && cursorChoices.includes(cursor))
+      )
         return 'Pick a cursor column for INCREMENTAL.'
       const write = writeReason(writeMode)
       if (write) return `Pick another write mode: ${write}.`
@@ -668,7 +680,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           readStrategy={readStrategy}
           writeMode={writeMode}
           deleteStrategy={deleteStrategy}
-          cursorColumn={cursorColumn}
+          cursorColumn={cursor}
+          cursorColumns={cursorChoices}
           columns={columns}
           primaryKey={primaryKey}
           primaryKeyLocked={sourceKey.length > 0}

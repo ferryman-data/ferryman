@@ -1,14 +1,14 @@
 # Signing in to a database with a cloud credential
 
-A Postgres or Azure SQL connection can sign in with one of the organisation's cloud credentials
-instead of a password: for each connection it opens, DataRoute asks the cloud for a token and
+A Postgres, Azure SQL or Azure Blob Storage connection can sign in with one of the organisation's
+cloud credentials instead of a password (or SAS token): for each connection it opens, DataRoute asks the cloud for a token and
 signs in with it. Set the credential up once under **Organisation**, then pick **Sign in with:
 Cloud credential** on the connection.
 
 Every cloud sign-in needs:
 
 - **An encrypted connection.** Postgres: SSL mode `require`, `verify-ca` or `verify-full`. Azure
-  SQL: Encrypt `yes` and Trust server certificate `no`.
+  SQL: Encrypt `yes` and Trust server certificate `no`. Blob Storage is always HTTPS.
 - **A database user for the cloud identity** (below). Postgres names it in **User**; Azure SQL
   takes it from the token, so its User field goes away.
 - The API and the workers can reach the cloud's sign-in host: `login.microsoftonline.com` for
@@ -82,6 +82,20 @@ Every cloud sign-in needs:
    **Sign in with: Cloud credential** and the credential. There is no User: the token says who
    signs in.
 
+## Azure Blob Storage
+
+1. **App registration and cloud credential**, as steps 1 and 2 for Azure Postgres above.
+2. **A data role for the app.** On the storage account (or one container), under **Access control
+   (IAM) → Add role assignment**, give the app **Storage Blob Data Reader**. A role on the account
+   lets the wizard list its containers; a role on one container needs Container set on the
+   connection. Azure can take a few minutes to apply a new role.
+3. **Connection.** Storage account the account's name (`contosodata` for
+   `contosodata.blob.core.windows.net`), Container optional, **Sign in with: Cloud credential** and
+   the credential. The token goes only to that account's blob host.
+
+Without a credential, a connection signs in with a SAS token (Read and List, on the account or one
+container), or with neither for a container whose public access level is Container.
+
 ## Checking it end to end
 
 DataRoute's tests replace both clouds with stand-ins, so before relying on this, check it against
@@ -90,9 +104,10 @@ your own accounts:
 1. **Test sign-in** on the credential answers as above.
 2. **Test** on the connection says connected. That is a real token sent to the real server.
 3. A pipeline from (or to) the connection runs to **Succeeded**.
-4. **Wrong user:** change User to a name with no role (Postgres), or drop the app's user from the
-   database (Azure SQL). Test fails with the server's refusal (for RDS, `PAM authentication failed
-   for user …`).
+4. **Wrong user:** change User to a name with no role (Postgres), drop the app's user from the
+   database (Azure SQL), or remove the app's role assignment (Blob Storage). Test fails with the
+   server's refusal (for RDS, `PAM authentication failed for user …`; for Blob Storage,
+   `AuthorizationPermissionMismatch`).
 5. **Unencrypted:** set SSL mode to `prefer` (Postgres), or Trust server certificate to `yes`
    (Azure SQL), and save. Saving is refused, saying the connection must be encrypted.
 6. **Azure host:** set an Azure connection's host to anything outside

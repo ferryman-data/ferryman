@@ -25,6 +25,7 @@ function setup(over: Partial<Parameters<typeof BehaviorStep>[0]> = {}) {
     writeMode: 'MERGE',
     deleteStrategy: 'IGNORE',
     cursorColumn: '',
+    cursorColumns: ['id', 'updated_at'],
     columns: { id: 'integer', updated_at: 'timestamp' },
     primaryKey: [] as string[],
     readReason: () => null,
@@ -91,6 +92,17 @@ describe('BehaviorStep interaction', () => {
   it('shows the cursor picker for INCREMENTAL', () => {
     setup({ readStrategy: 'INCREMENTAL' })
     expect(screen.getByText('Cursor column')).toBeInTheDocument()
+  })
+
+  // A folder of files is read again by when each file changed, so that is the only cursor.
+  it('offers only the cursor columns it is given', () => {
+    setup({
+      readStrategy: 'INCREMENTAL',
+      columns: { id: 'text', _file_modified_at: 'timestamp with time zone' },
+      cursorColumns: ['_file_modified_at'],
+    })
+    fireEvent.click(screen.getByRole('combobox'))
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['_file_modified_at'])
   })
 
   // UX-18: Next stayed dim with nothing marking the primary key (or the cursor) as required.

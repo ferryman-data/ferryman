@@ -456,6 +456,32 @@ describe('Wizard going Back to change the route', () => {
   })
 })
 
+describe('Wizard cursor column', () => {
+  // A folder of files is read again by when each file changed: that is its only cursor, so it
+  // is the cursor without being picked.
+  it('takes the only cursor column a source can follow', async () => {
+    vi.mocked(api.streamSchema).mockResolvedValue({
+      stream: 'orders',
+      columns: { id: 'text', _file_modified_at: 'timestamp with time zone' },
+      not_null: [],
+      cursor_columns: ['_file_modified_at'],
+    })
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await toBehaviorStep('sql-src')
+    await waitFor(() => expect(offered('read')).toContain('INCREMENTAL'))
+    pick('read', 'INCREMENTAL')
+    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
+    expect(await screen.findByRole('combobox', { name: /Cursor column/ })).toHaveTextContent(
+      '_file_modified_at',
+    )
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    fireEvent.click(await screen.findByText('Create pipeline'))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].read_config).toEqual({ cursor_column: '_file_modified_at' })
+  })
+})
+
 describe('Wizard request races', () => {
   it('ignores a slow table list for a source the user has already switched away from', async () => {
     // M-22: the first source's streams arrived after the second's and replaced them, so
