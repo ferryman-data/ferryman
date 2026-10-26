@@ -15,15 +15,18 @@ AZURE_AUTHORITY = "https://login.microsoftonline.com"
 # Any service principal can get a token for Azure Resource Manager, so a test asks for one:
 # it proves the secret without a database or any role assignment.
 AZURE_TEST_SCOPE = "https://management.azure.com/.default"
-# Microsoft Entra's audience for Azure Database for PostgreSQL. A token for it signs in to any
-# such server the principal has a role on, so it is only ever sent to Azure's own Postgres hosts.
+# Microsoft Entra's audiences for Azure Database for PostgreSQL and for Azure SQL. A token for
+# either signs in to any such server the principal has a role on, so it is only ever sent to
+# Azure's own hosts for that service.
 AZURE_POSTGRES_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
+AZURE_SQL_SCOPE = "https://database.windows.net/.default"
 
 # The databases a connector can sign in to with a cloud credential (its `cloud_database`), and
 # the clouds that can sign in to each.
 POSTGRES = "postgres"
-DATABASES = {POSTGRES: (AZURE, AWS)}
-# The token is the password, so it never goes over a connection that might not be encrypted.
+AZURE_SQL = "azuresql"
+DATABASES = {POSTGRES: (AZURE, AWS), AZURE_SQL: (AZURE,)}
+# A token signs in on its own, so it never goes over a connection that might not be encrypted.
 SSL_MODES = ("require", "verify-ca", "verify-full")
 
 _GUID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
@@ -31,7 +34,14 @@ _DOMAIN = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,63}$")
 _ACCESS_KEY_ID = re.compile(r"^[A-Z0-9]{16,128}$")
 _REGION = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d{1,2}$")
 _TRACE = re.compile(r"\s+Trace ID:")
-_AZURE_POSTGRES_HOST = re.compile(r"^[A-Za-z0-9.-]+\.postgres\.database\.azure\.com$", re.IGNORECASE)
+# Per database: the config key naming the server, Azure's own host suffix for it, and its name.
+_AZURE_HOSTS = {
+    POSTGRES: ("host", re.compile(r"^[A-Za-z0-9.-]+\.postgres\.database\.azure\.com$", re.IGNORECASE),
+               ".postgres.database.azure.com", "Azure Database for PostgreSQL"),
+    AZURE_SQL: ("server", re.compile(r"^[A-Za-z0-9.-]+\.database\.windows\.net$", re.IGNORECASE),
+                ".database.windows.net", "Azure SQL"),
+}
+_AZURE_SCOPES = {POSTGRES: AZURE_POSTGRES_SCOPE, AZURE_SQL: AZURE_SQL_SCOPE}
 _RDS_REGION = re.compile(r"\.([a-z]{2}(-[a-z]+)+-\d{1,2})\.rds\.amazonaws\.com$", re.IGNORECASE)
 _ROLE_ARN = re.compile(r"^arn:aws[a-z-]*:iam::\d{12}:role/[\w+=,.@/-]{1,512}$")
 
@@ -100,28 +110,35 @@ def sign_in_problem(database: str | None, provider: str, config: dict) -> str | 
     # Why a connection with this config can't sign in with a credential of this cloud, or None.
     if provider not in DATABASES.get(database, ()):
         return f"This connector can't sign in with an {_NAMES[provider]} credential"
-    if config.get("sslmode") not in SSL_MODES:
+    if database == POSTGRES and config.get("sslmode") not in SSL_MODES:
         return (
             "A cloud sign-in sends a token as the password, so the connection must be encrypted: "
             "set SSL mode to require, verify-ca or verify-full"
         )
-    if provider == AZURE and not _AZURE_POSTGRES_HOST.match(str(config.get("host", ""))):
+    # Azure SQL's certificates are publicly trusted, so checking them costs nothing here.
+    if database == AZURE_SQL and (
+        config.get("encrypt", "yes") != "yes" or config.get("trust_server_certificate", "no") != "no"
+    ):
         return (
-            "An Azure credential signs in only to Azure Database for PostgreSQL: the host must end "
-            "in .postgres.database.azure.com"
+            "A cloud sign-in sends a token, so the connection must be encrypted to a checked "
+            "server: set Encrypt to yes and Trust server certificate to no"
         )
+    if provider == AZURE:
+        key, host, suffix, service = _AZURE_HOSTS[database]
+        if not host.match(str(config.get(key, ""))):
+            return f"An Azure credential signs in only to {service}: the {key} must end in {suffix}"
     return None
 
 
-def database_password(database: str, provider: str, settings: dict, secret: str, config: dict) -> str:
-    # The password a connection with this config signs in with: a token from the cloud, made
-    # now, because it expires (Entra's within the hour, RDS's in 15 minutes). A session already
-    # open stays open after it does.
+def database_token(database: str, provider: str, settings: dict, secret: str, config: dict) -> str:
+    # The token a connection with this config signs in with, made now because it expires
+    # (Entra's within the hour, RDS's in 15 minutes). A session already open stays open after
+    # it does.
     problem = sign_in_problem(database, provider, config)
     if problem:
         raise ValueError(problem)
     if provider == AZURE:
-        return azure_token(settings, secret, AZURE_POSTGRES_SCOPE)
+        return azure_token(settings, secret, _AZURE_SCOPES[database])
     return rds_token(settings, secret, config["host"], config.get("port", 5432), config["user"])
 
 

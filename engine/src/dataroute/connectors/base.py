@@ -60,9 +60,16 @@ class BaseSource(ABC):
     namespace_key: str | None = None
     namespace_label: str = ""
     default_namespace: str | None = None
-    # The database a cloud credential signs in to through this connector (cloud.DATABASES), whose
-    # token is sent as `password`; None when it can only sign in with its own password.
+    # The database a cloud credential signs in to through this connector (cloud.DATABASES); None
+    # when it can only sign in with its own password. The settings a credential's sign-in takes
+    # the place of: left out with a credential, and those that aren't secrets required without.
     cloud_database: str | None = None
+    cloud_replaces: tuple[str, ...] = ("password",)
+    # What the database and the connection need for each cloud's sign-in, shown on the form.
+    cloud_needs: dict[str, str] = {}
+    # The token to sign in with instead, set by secrets.resolve_connection on this instance just
+    # before connect(), so it never sits in a config. None signs in with the config's password.
+    cloud_token: str | None = None
 
     @abstractmethod
     def connect(self, config: dict) -> None: ...
@@ -137,6 +144,9 @@ class BaseDestination(ABC):
     namespace_creatable: bool = False
     # As on BaseSource.
     cloud_database: str | None = None
+    cloud_replaces: tuple[str, ...] = ("password",)
+    cloud_needs: dict[str, str] = {}
+    cloud_token: str | None = None
     # JSON Schema of the settings a pipeline gives this destination (where it writes): a
     # `namespace` and a `table` today. A property's `x-default-from` ("source.namespace",
     # "source.stream") says what the wizard prefills it with.

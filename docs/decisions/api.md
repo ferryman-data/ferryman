@@ -192,3 +192,20 @@ Notes:
 - **AWS region:** an RDS token is signed for the database's region, which an RDS endpoint names (`….us-east-2.rds.amazonaws.com`); any other host is taken to be in the credential's region. With a role set, the role is assumed first and the token signed with its session.
 - **Images:** the worker image now has the `aws` extra (botocore), like the API image.
 - **Proof:** tests replace Entra and STS, and check the RDS token's host, port, user, region and session token as botocore signs it. No real database sign-in was possible here; `docs/cloud-sign-in.md` is the user's end-to-end check.
+
+## Azure SQL signs in with a cloud credential (2026-10-26)
+
+The third part: an Azure SQL source signs in with an Azure cloud credential.
+
+Decided with the user:
+
+- **DataRoute gets the token**, for `https://database.windows.net/.default`, and hands the driver only that, through `SQL_COPT_SS_ACCESS_TOKEN` (1256: a 4-byte length, then the token as UTF-16-LE, per Microsoft's ODBC docs and sample). The driver's own `Authentication=ActiveDirectoryServicePrincipal` was rejected: it takes the client secret, and the server tells the driver where to sign in, which Microsoft's docs don't say the driver checks. With a token, the secret goes only to `login.microsoftonline.com`, as for Postgres.
+- **No User with a credential.** The token names who signs in, so Azure SQL's `user` is hidden and left out; it is still required with a password. The connector declares what a credential replaces (`cloud_replaces`: `user` and `password` here, `password` for Postgres); `secrets.check_sign_in` enforces both directions on save and on every connect, since the schema's `required` can't depend on the sign-in.
+
+Notes:
+
+- **The same rules as Postgres, where the driver allows more.** The server must end in `.database.windows.net` (an Azure SQL token works on any Azure SQL server the app has a user on; a managed instance's host qualifies). Encryption is `Encrypt=yes` with `TrustServerCertificate=no`: Azure SQL's certificates chain to public roots, so checking them needs no CA bundle of ours, unlike Postgres's `verify-full`.
+- **ODBC pooling off.** Microsoft's docs warn that unixODBC's pool doesn't tell access tokens apart, so a pooled connection signed in as one identity could be handed to a connect with another's token. `pyodbc.pooling = False` is set before every connect, which takes effect at the process's first; every run opens its own connection anyway.
+- **The token never sits in a config.** `resolve_connection` sets it on the connector instance (`connector.cloud_token`) just before `connect()`; the registry makes a fresh instance per use. Postgres moved to the same hand-off, so there is one way: its token was in `password` in the resolved config, which is also what the executor validates and what a driver error could quote back.
+- **What the form shows** for each cloud (the host suffix, the database user to create, the encryption setting) is the connector's `cloud_needs`, sent in the catalog, so it lives with the connector rather than in the SPA.
+- **Proof:** unit tests check the connection string has no `UID`/`PWD` with a token, the token's packing, that pooling is off at connect, and the API's rules. In CI's `azure-sql` job, which runs the real driver, a made-up token is sent to SQL Server 2022: it has no Entra to check it, so the sign-in must fail at the server (`[SQL Server]` in the message), not in the driver. No real Azure SQL sign-in was possible here; `docs/cloud-sign-in.md` has the user's check.

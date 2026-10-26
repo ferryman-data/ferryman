@@ -399,3 +399,8 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 - With no credential the user may use, the choice is disabled and says so.
 - Found while testing: a `Select` near the bottom of a long form opened and closed at once. A click on a trigger out of view scrolls it in first; that scroll's event arrives a frame later, after the list opened, and the list closed on any scroll. It now closes on a scroll only when the trigger moved. This affected every `Select` a click had to scroll to, not only this one.
 
+## The form hides what a credential replaces (2026-10-26)
+
+- With **Sign in with: Cloud credential**, the form hides the connector's `cloud_replaces` (Postgres's password; Azure SQL's user and password) and never sends them. With a password, those that aren't secrets are marked required, though the schema doesn't list them.
+- What each cloud needs is the connector's `cloud_needs` from the catalog, shown once a credential is picked; the per-cloud text that was in the SPA, which only fitted Postgres, is gone.
+

@@ -93,6 +93,10 @@ export interface ConnectorCatalogEntry {
   supported_delete_strategies?: string[]
   // The clouds whose credentials it can sign in with instead of a password.
   cloud_sign_in?: CloudProvider[]
+  // What a cloud sign-in takes the place of (password; Azure SQL's user too), and per cloud what
+  // the database and the connection need for it.
+  cloud_replaces?: string[]
+  cloud_needs?: Partial<Record<CloudProvider, string>>
 }
 
 export interface Connection {

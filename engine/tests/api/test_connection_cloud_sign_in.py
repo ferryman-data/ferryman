@@ -122,14 +122,14 @@ def test_an_azure_token_goes_only_to_azure_postgres_hosts(admin):
 
 
 def test_only_a_connector_that_can_sign_in_to_the_cloud_takes_a_credential(admin):
-    cred = _credential(admin)
+    cred = _credential(admin, "aws")
     r = admin.post("/connections", json={
         "name": "sql", "role": "source", "connector": "azuresql",
-        "config": {"server": "x.database.windows.net", "database": "d", "user": "u"},
+        "config": {"server": "x.database.windows.net", "database": "d"},
         "cloud_credential_id": cred["id"],
     })
     assert r.status_code == 400
-    assert "can't sign in with an Azure credential" in r.json()["detail"]
+    assert "can't sign in with an AWS credential" in r.json()["detail"]
 
 
 def test_an_unknown_or_another_organisations_credential_is_refused(admin, api_engine, fernet_key):
@@ -262,13 +262,18 @@ def test_test_connects_with_a_token_from_the_cloud_as_the_password(admin, monkey
     monkeypatch.setattr(
         cloud, "azure_token", lambda settings, secret, scope: asked.append((settings, secret, scope)) or "the-token",
     )
-    monkeypatch.setattr(PostgresSource, "connect", lambda self, config: connected.append(config))
+    monkeypatch.setattr(
+        PostgresSource, "connect", lambda self, config: connected.append((config, self.cloud_token)),
+    )
     monkeypatch.setattr(PostgresSource, "close", lambda self: None)
     r = admin.post(f"/connections/{conn['id']}/test")
     assert r.json() == {"ok": True, "error": None}
     assert asked == [(AZURE, "cloud-secret", cloud.AZURE_POSTGRES_SCOPE)]
-    assert connected[0]["password"] == "the-token"
-    assert connected[0]["user"] == "dataroute-app"
+    config, token = connected[0]
+    # On the connector, never in the config.
+    assert token == "the-token"
+    assert "password" not in config
+    assert config["user"] == "dataroute-app"
 
 
 def test_a_cloud_refusal_is_the_test_s_answer(admin, monkeypatch):
@@ -281,3 +286,50 @@ def test_a_cloud_refusal_is_the_test_s_answer(admin, monkeypatch):
     monkeypatch.setattr(cloud, "azure_token", refuse)
     r = admin.post(f"/connections/{conn['id']}/test").json()
     assert r == {"ok": False, "error": "Microsoft Entra refused the sign-in: AADSTS7000215: Invalid client secret provided."}
+
+
+# --- Azure SQL ---
+
+SQL_CFG = {"server": "prod.database.windows.net", "database": "app"}
+
+
+def _sql(client, credential_id, config=SQL_CFG):
+    return client.post("/connections", json={
+        "name": f"sql-{uuid.uuid4().hex[:6]}", "role": "source", "connector": "azuresql",
+        "config": config, "cloud_credential_id": credential_id,
+    })
+
+
+def test_an_azure_sql_connection_signs_in_with_an_azure_credential_and_no_user(admin):
+    cred = _credential(admin)
+    r = _sql(admin, cred["id"])
+    assert r.status_code == 201, r.text
+    assert r.json()["cloud_credential"]["provider"] == "azure"
+    assert "user" not in r.json()["config"]
+
+
+def test_with_a_credential_azure_sql_takes_no_user(admin):
+    cred = _credential(admin)
+    r = _sql(admin, cred["id"], {**SQL_CFG, "user": "sa"})
+    assert r.status_code == 400
+    assert r.json()["detail"].endswith("leave out user")
+
+
+def test_with_a_password_azure_sql_still_needs_a_user(admin):
+    r = _sql(admin, None, {**SQL_CFG, "password": "p"})
+    assert r.status_code == 400
+    assert r.json()["detail"] == "user is required to sign in with a password"
+    assert _sql(admin, None, {**SQL_CFG, "user": "sa", "password": "p"}).status_code == 201
+
+
+@pytest.mark.parametrize("config, problem", [
+    ({**SQL_CFG, "server": "sql.example.com"}, "the server must end in .database.windows.net"),
+    ({**SQL_CFG, "encrypt": "no"}, "set Encrypt to yes and Trust server certificate to no"),
+    ({**SQL_CFG, "trust_server_certificate": "yes"}, "set Encrypt to yes and Trust server certificate to no"),
+])
+def test_an_azure_sql_token_goes_only_encrypted_to_a_checked_azure_server(admin, config, problem):
+    cred = _credential(admin)
+    r = _sql(admin, cred["id"], config)
+    assert r.status_code == 400
+    assert problem in r.json()["detail"]
+

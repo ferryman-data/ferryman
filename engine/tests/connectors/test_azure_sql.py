@@ -180,6 +180,56 @@ def test_connection_string_values_cannot_inject_keywords(password):
     assert dict(pairs)["TrustServerCertificate"] == "no"
 
 
+def test_signing_in_with_a_token_leaves_uid_and_pwd_out():
+    # The driver refuses UID or PWD beside an access token.
+    cs = _build_connection_string({"server": "prod.database.windows.net", "database": "app"}, by_token=True)
+    assert "UID=" not in cs and "PWD=" not in cs
+    assert "Encrypt=yes;" in cs and "TrustServerCertificate=no;" in cs
+
+
+def test_the_access_token_is_its_length_then_utf16le():
+    from dataroute.connectors.sources.azure_sql import _access_token
+
+    packed = _access_token("eyJ0")
+    assert packed == (8).to_bytes(4, "little") + "eyJ0".encode("utf-16-le")
+
+
+class _FakePyodbc:
+    pooling = True
+
+    def __init__(self):
+        self.calls = []
+
+    def connect(self, connection_string, **kwargs):
+        self.calls.append((connection_string, kwargs, self.pooling))
+        conn = type("Conn", (), {"add_output_converter": lambda *a: None})()
+        return conn
+
+
+@pytest.mark.parametrize("token", [None, "the-token"])
+def test_connect_hands_the_token_to_the_driver_with_pooling_off(monkeypatch, token):
+    import sys
+
+    from dataroute.connectors.sources import azure_sql
+
+    fake = _FakePyodbc()
+    monkeypatch.setitem(sys.modules, "pyodbc", fake)
+    monkeypatch.setattr(azure_sql, "check_endpoint", lambda host, port: None)
+    src = AzureSqlSource()
+    src.cloud_token = token
+    config = {"server": "prod.database.windows.net", "database": "app"}
+    src.connect(config if token else {**config, "user": "sa", "password": "p"})
+    connection_string, kwargs, pooling = fake.calls[0]
+    # Off before the connect: unixODBC's pool doesn't tell tokens apart.
+    assert pooling is False
+    if token:
+        assert kwargs["attrs_before"] == {1256: azure_sql._access_token("the-token")}
+        assert "UID=" not in connection_string
+    else:
+        assert "attrs_before" not in kwargs
+        assert "UID={sa};PWD={p};" in connection_string
+
+
 def test_connection_string_defaults():
     cs = _build_connection_string({"server": "h", "database": "db", "user": "u", "password": "p"})
     assert "SERVER={h,1433}" in cs  # default port
@@ -361,6 +411,20 @@ def _mssql_query(config, query, *params):
         return [tuple(row) for row in conn.cursor().execute(query, *params).fetchall()]
     finally:
         conn.close()
+
+
+def test_the_driver_takes_the_token_to_the_server(mssql_config):
+    # SQL Server outside Azure has no Entra to check a token against, so the sign-in fails, but
+    # at the server ("[SQL Server]" in the message): a token the driver couldn't read, or UID and
+    # PWD beside it, would fail in the driver before reaching it.
+    import pyodbc
+
+    src = AzureSqlSource()
+    src.cloud_token = "eyJ0eXAiOiJKV1QifQ.not-a-real-token.signature"
+    config = {k: v for k, v in mssql_config.items() if k not in ("user", "password")}
+    with pytest.raises(pyodbc.Error) as exc:
+        src.connect(config)
+    assert "[SQL Server]" in str(exc.value), str(exc.value)
 
 
 def test_discover_maps_sqlserver_types(mssql_config):

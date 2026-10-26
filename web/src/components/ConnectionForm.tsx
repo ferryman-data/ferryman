@@ -40,13 +40,6 @@ interface Props {
 type Role = 'source' | 'destination'
 type SignIn = 'password' | 'cloud'
 
-// What the database must allow for a cloud sign-in, shown once a credential of that cloud is picked.
-const CLOUD_NEEDS: Record<ConnectionCredential['provider'], string> = {
-  azure:
-    'The host must end in .postgres.database.azure.com, and User is the name the app was given in the database.',
-  aws: 'User must be a database user granted the rds_iam role.',
-}
-
 function inputType(prop: JsonSchemaProp): string {
   if (prop['x-secret']) return 'password'
   if (prop.type === 'integer' || prop.type === 'number') return 'number'
@@ -92,13 +85,20 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
 
   const selected = forRole.find((c) => c.name === connector)
   const props = selected?.config_schema.properties ?? {}
-  const required = selected?.config_schema.required ?? []
   const clouds = selected?.cloud_sign_in ?? []
   const offersCloud = clouds.length > 0
   const signIn: SignIn = offersCloud
     ? (signInEdit ?? (existing?.cloud_credential ? 'cloud' : 'password'))
     : 'password'
   const byCloud = signIn === 'cloud'
+  // What a credential's sign-in takes the place of: hidden and never sent with one, and those that
+  // aren't secrets (Azure SQL's user) required without, which the schema can't say on its own.
+  const replaced = offersCloud ? (selected?.cloud_replaces ?? []) : []
+  const hidden = (k: string) => byCloud && replaced.includes(k)
+  const required = [
+    ...(selected?.config_schema.required ?? []),
+    ...(byCloud ? [] : replaced.filter((k) => props[k] && !props[k]['x-secret'])),
+  ]
   const credentialId = credentialEdit ?? existing?.cloud_credential?.id ?? ''
 
   useEffect(() => {
@@ -183,7 +183,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const keptSecret = (k: string) => storedSecret(k) && !settingsChanged
   const mustReenter = (k: string) => Boolean(props[k]?.['x-secret']) && storedSecret(k) && settingsChanged
   const missingRequired = Object.keys(props).filter((k) => {
-    if (byCloud && props[k]?.['x-secret']) return false // the credential's token is the password
+    if (hidden(k)) return false // the credential signs in instead
     if ((config[k] ?? '').trim()) return false
     if (mustReenter(k)) return true
     if (!required.includes(k)) return false
@@ -204,8 +204,8 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     const built: Record<string, unknown> = {}
     for (const [key, prop] of Object.entries(props)) {
       const raw = config[key]
+      if (hidden(key)) continue
       if (prop['x-secret']) {
-        if (byCloud) continue
         if (raw && raw.trim()) built[key] = raw
         else if (keptSecret(key)) built[key] = existing!.config[key]
         continue
@@ -482,7 +482,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                   Cloud credential
                   <span className="muted small">
                     A token from {clouds.map((c) => PROVIDER_NAMES[c]).join(' or ')}, made for each
-                    connection. SSL mode must be require, verify-ca or verify-full.
+                    connection.
                   </span>
                 </span>
               </label>
@@ -494,9 +494,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
               {credentialsError && <p className="error">{credentialsError}</p>}
             </fieldset>
           )}
-          {credentialEntries
-            .filter(([, p]) => !(byCloud && p['x-secret']))
-            .map(([k, p]) => renderField(k, p))}
+          {credentialEntries.filter(([k]) => !hidden(k)).map(([k, p]) => renderField(k, p))}
           {byCloud && (
             <div className="field">
               <span className="field-name">
@@ -515,8 +513,8 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                 }))}
                 onChange={setCredentialEdit}
               />
-              {chosenCredential && (
-                <span className="muted small">{CLOUD_NEEDS[chosenCredential.provider]}</span>
+              {chosenCredential && selected?.cloud_needs?.[chosenCredential.provider] && (
+                <span className="muted small">{selected.cloud_needs[chosenCredential.provider]}</span>
               )}
             </div>
           )}

@@ -1164,6 +1164,8 @@ def test_a_run_signs_in_with_a_token_from_the_connection_s_cloud_credential(sess
     fake_src = _make_fake_source()
     fake_src.config_schema = _SECRET_SCHEMA
     fake_src.cloud_database = cloud.POSTGRES
+    fake_src.cloud_replaces = ("password",)
+    fake_src.cloud_token = None
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = _make_fake_dst(WriteResult(1, 0, 100))
@@ -1180,7 +1182,8 @@ def test_a_run_signs_in_with_a_token_from_the_connection_s_cloud_credential(sess
         fake_src.connect.assert_not_called()
     else:
         assert run.status == RunStatus.SUCCEEDED
-        assert fake_src.connect.call_args.args[0]["password"] == "fresh-token"
+        assert fake_src.cloud_token == "fresh-token"
+        assert "password" not in fake_src.connect.call_args.args[0]
 
 
 def test_executor_fails_on_unknown_connector(session, tenant):

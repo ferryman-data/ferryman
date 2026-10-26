@@ -91,6 +91,8 @@ def build_connectors(registry) -> list[dict]:
             ),
             "cdc_prerequisites": list(src.cdc_prerequisites) if offers_cdc and src.cdc_prerequisites else None,
             "cloud_sign_in": _cloud_sign_in(src),
+            "cloud_replaces": list(src.cloud_replaces) if src.cloud_database else None,
+            "cloud_needs": dict(src.cloud_needs) if src.cloud_database else None,
         })
     for name in registry.list_destinations():
         dst = registry.get_destination(name)
@@ -114,5 +116,7 @@ def build_connectors(registry) -> list[dict]:
             "target_schema": dst.target_schema or None,
             "max_name_bytes": dst.max_name_bytes,
             "cloud_sign_in": _cloud_sign_in(dst),
+            "cloud_replaces": list(dst.cloud_replaces) if dst.cloud_database else None,
+            "cloud_needs": dict(dst.cloud_needs) if dst.cloud_database else None,
         })
     return out

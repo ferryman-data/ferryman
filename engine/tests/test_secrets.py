@@ -206,7 +206,10 @@ def test_build_secret_resolver(session):
 
 # --- resolve_connection (a connection's own secrets, or a cloud sign-in) ---
 
-_PG = SimpleNamespace(config_schema=_SCHEMA, cloud_database=cloud.POSTGRES)
+def _pg(cloud_database=cloud.POSTGRES):
+    return SimpleNamespace(
+        config_schema=_SCHEMA, cloud_database=cloud_database, cloud_replaces=("password",), cloud_token=None,
+    )
 _AZURE_CFG = {"host": "prod.postgres.database.azure.com", "user": "app", "sslmode": "require"}
 
 
@@ -228,12 +231,12 @@ def test_a_connection_without_a_credential_resolves_as_before(session, tenant):
     secret = _store(session, tenant.id, f, "pw")
     out = resolve_connection(
         {"host": "h", "password": f"kv:{secret.id.hex}"}, None, DbSecretResolver(session, f), session,
-        connector=_PG, tenant_id=tenant.id,
+        connector=_pg(), tenant_id=tenant.id,
     )
     assert out == {"host": "h", "password": "pw"}
 
 
-def test_a_credential_s_token_is_the_password(session, tenant, monkeypatch):
+def test_a_credential_s_token_goes_to_the_connector(session, tenant, monkeypatch):
     f = Fernet(Fernet.generate_key())
     credential = _cloud_credential(session, tenant.id, f)
     asked = []
@@ -242,25 +245,27 @@ def test_a_credential_s_token_is_the_password(session, tenant, monkeypatch):
         asked.append((database, provider, settings, secret, config["host"]))
         return "the-token"
 
-    monkeypatch.setattr(cloud, "database_password", token)
+    monkeypatch.setattr(cloud, "database_token", token)
+    connector = _pg()
     out = resolve_connection(_AZURE_CFG, credential.id, DbSecretResolver(session, f), session,
-                             connector=_PG, tenant_id=tenant.id)
-    assert out == {**_AZURE_CFG, "password": "the-token"}
+                             connector=connector, tenant_id=tenant.id)
+    # The token goes to the connector, never into a config.
+    assert out == _AZURE_CFG
+    assert connector.cloud_token == "the-token"
     assert asked == [("postgres", "azure", credential.settings, "cloud-secret", _AZURE_CFG["host"])]
-    assert "password" not in _AZURE_CFG
 
 
 def test_a_config_the_credential_may_not_sign_in_to_is_a_config_error(session, tenant, monkeypatch):
     f = Fernet(Fernet.generate_key())
     credential = _cloud_credential(session, tenant.id, f)
-    monkeypatch.setattr(cloud, "database_password", lambda *a: pytest.fail("no token for a refused config"))
+    monkeypatch.setattr(cloud, "database_token", lambda *a: pytest.fail("no token for a refused config"))
     for config in ({**_AZURE_CFG, "sslmode": "prefer"}, {**_AZURE_CFG, "host": "db.example.com"}):
         with pytest.raises(PipelineConfigError):
             resolve_connection(config, credential.id, DbSecretResolver(session, f), session,
-                               connector=_PG, tenant_id=tenant.id)
+                               connector=_pg(), tenant_id=tenant.id)
     with pytest.raises(PipelineConfigError, match="can't sign in"):
         resolve_connection(_AZURE_CFG, credential.id, DbSecretResolver(session, f), session,
-                           connector=SimpleNamespace(config_schema=_SCHEMA, cloud_database=None),
+                           connector=_pg(cloud_database=None),
                            tenant_id=tenant.id)
 
 
@@ -269,4 +274,13 @@ def test_another_tenants_credential_reads_as_missing(session, tenant):
     theirs = _cloud_credential(session, _other_tenant(session).id, f)
     with pytest.raises(PipelineConfigError, match="no longer exists"):
         resolve_connection(_AZURE_CFG, theirs.id, DbSecretResolver(session, f), session,
-                           connector=_PG, tenant_id=tenant.id)
+                           connector=_pg(), tenant_id=tenant.id)
+
+
+def test_a_password_and_a_credential_are_refused_together_on_connect(session, tenant):
+    f = Fernet(Fernet.generate_key())
+    credential = _cloud_credential(session, tenant.id, f)
+    with pytest.raises(PipelineConfigError, match="not both"):
+        resolve_connection({**_AZURE_CFG, "password": "p"}, credential.id, DbSecretResolver(session, f), session,
+                           connector=_pg(), tenant_id=tenant.id)
+

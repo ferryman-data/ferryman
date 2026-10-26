@@ -44,6 +44,19 @@ def test_catalog_publishes_what_a_source_calls_its_namespace(client, user):
     }
 
 
+def test_catalog_publishes_which_clouds_sign_in_and_what_they_replace(client, user):
+    _login(client, user)
+    by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
+    for role in ("source", "destination"):
+        assert by[("postgres", role)]["cloud_sign_in"] == ["azure", "aws"]
+        assert by[("postgres", role)]["cloud_replaces"] == ["password"]
+    # An Entra token names who signs in, so Azure SQL's user goes too.
+    assert by[("azuresql", "source")]["cloud_sign_in"] == ["azure"]
+    assert by[("azuresql", "source")]["cloud_replaces"] == ["user", "password"]
+    assert "rds_iam" in by[("postgres", "source")]["cloud_needs"]["aws"]
+    assert "FROM EXTERNAL PROVIDER" in by[("azuresql", "source")]["cloud_needs"]["azure"]
+
+
 def test_catalog_publishes_a_destinations_namespace_and_target_settings(client, user):
     _login(client, user)
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
