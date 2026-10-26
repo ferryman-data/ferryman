@@ -431,6 +431,7 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 - At most three, the user's choice: unlimited columns put a connection's host and database six fields apart on a 2560px screen.
 - At least 320px: at 260px a 36-character directory or client id was cut off in the cloud credential form, and the Host and Port pair ran Port into the next column (a pair now shrinks inside its column, `min-width: 0`).
 - A section heading, a choice laid out across the form (an enum's radios, Sign in with, the access choice), a note and the actions each take a whole row, so a section starts on its own. A row of radios keeps the stacked width (`--w-form`): across a wide form SSL mode's six options sat 300px apart.
+- The role boxes under "Admins and the roles ticked" (`.access-roles`, both forms) were one per row at every width, so a deployment with many roles made the form very tall. Asked for by the user, they flow into as many columns of at least 220px as fit: with 23 roles, six columns and 160px at 1920px, three and 304px at 1280px, one column on a phone. A note or error under them takes a whole row.
 - `--w-form` stays for the other single-column forms (dialogs, the organisation name); `docs/decisions/design-system.md`'s "a form is 460px" no longer covers these two.
 - Found, not changed: the cloud credential form lists its role boxes under "Everyone who can create connections", though they belong to "Admins and the roles ticked" above it; the connection form puts that choice second, so its boxes follow it.
 
