@@ -209,6 +209,10 @@ export default function AdminUsers() {
                           onClick={() => setPendingDelete(u)}
                         />
                       )}
+                      {/* Keeps Reset password in line with the rows that can be deleted. */}
+                      {(isSelf || beyond) && can('users:delete') && (
+                        <span className="action-slot" aria-hidden="true" />
+                      )}
                     </div>
                   </td>
                 </tr>

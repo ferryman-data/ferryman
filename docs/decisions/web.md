@@ -306,3 +306,17 @@ Four pages had three ways of creating: Roles opened its editor below the table, 
 
 The focus ring looked heavier on some controls than others, though every element computed the same 2px outline at 2px offset (measured by tabbing through twelve pages; nothing clipped one). Two other accent rings stacked on it: an open Select added a 3px `--accent-soft` halo, and icon buttons drew a 3px halo on hover and a glow when pressed, which read as a second, thicker focus ring after a click. Both halos are gone (the open Select keeps its `--accent-line` border, the icon button its accent border and glyph), and the ring is now `--focus-ring` 1px at `--focus-offset` 2px, used by `:focus-visible` and the switch. The colour is unchanged and still clears 3:1 (WCAG 1.4.11). At 1px the ring no longer meets WCAG 2.2's Focus Appearance (2.4.13, AAA), which asks for a 2px-thick perimeter; the user chose the thinner ring over that level. Native radios still get a square ring: Chromium ignores `border-radius` on an unstyled radio when it draws the outline.
 
+## UX audit fixes (2026-10-26)
+
+An audit of every page at 375, 1280 and 1920 (dark) and 1280 (light), against the installed UX skills and this repo's own rules, found these, fixed together:
+
+- **API keys at 1280:** the table needed 1098px of 992, so it panned inside its frame and the sticky actions covered Expires. Key prefix and Created by are now `wide-col` (hidden below 1600; phone cards keep them): the name identifies the key and Created by is also the filter. It fits at 1280 and above; at 1024 it still pans, like Pipelines.
+- **Access radios** stacked above their labels: `.form label:not(...)` did not exclude `.radio-block`. The same bug the rule's comment already recorded for `.opt` and `.chip`.
+- **Plurals:** "Last 1 successful runs" and "0 of the last 1 runs failed". With one run the failure tally is dropped: it only repeated the last run's status beside it.
+- **Disabled text fields** looked editable (a read-only role): no rule styled them. They now drop the fill and take `--border`; an inactive control is exempt from 1.4.11's 3:1.
+- **The pipelines name filter** had only an accessible name; it now has a visible "Name" label like the other filters.
+- **Users:** your own row has no delete, so its Reset password sat out of line; an `.action-slot` holds the delete's room.
+- **"Addresses"** (a noun) became "Edit addresses".
+
+Recorded but not changed, as they conflict with this repo's own decisions: 14px body text, 28–36px controls (44px targets), disabled submits with a stated reason, no page cap, drafts saved only by the wizard. Icon-button tooltips on keyboard focus are a separate change.
+

@@ -61,14 +61,17 @@ export default function Pipelines() {
       </div>
       {error && <p className="error">{error}</p>}
       <div className="table-filters">
-        <input
-          type="search"
-          className="name-filter"
-          placeholder="Filter by name"
-          aria-label="Filter pipelines by name"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
+        {/* A visible name, like the other filters; the accessible name contains it. */}
+        <label className="pager-filter">
+          <span>Name</span>
+          <input
+            type="search"
+            className="name-filter"
+            aria-label="Filter pipelines by name"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        </label>
       </div>
       <div className="table-scroll">
         <table className="grid">

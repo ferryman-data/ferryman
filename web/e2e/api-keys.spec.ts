@@ -63,7 +63,7 @@ test('a key limited to other addresses is refused, until the client address is a
 
   await signIn(page)
   await page.goto('/admin/api-keys')
-  await page.getByRole('button', { name: `Allowed addresses for ${name}` }).click()
+  await page.getByRole('button', { name: `Edit addresses for ${name}` }).click()
   const dialog = page.getByRole('dialog', { name: 'Allowed addresses' })
   await dialog.getByLabel('Addresses and ranges').fill(seen)
   await dialog.getByRole('button', { name: 'Save addresses' }).click()

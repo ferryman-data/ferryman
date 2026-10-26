@@ -191,6 +191,8 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
     pipeline.read_strategy === 'INCREMENTAL' && typeof pipeline.read_config?.cursor_column === 'string'
       ? pipeline.read_config.cursor_column
       : null
+  // With one run, "0 of the last run failed" only repeats the last run's status beside it.
+  const showTally = recent !== null && (recent.length > 1 || (!pipeline.last_run && recent.length > 0))
 
   return (
     <div>
@@ -312,7 +314,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             <RecordTotals stats={stats} />
           </div>
         )}
-        {(pipeline.last_run || (recent && recent.length > 0)) && (
+        {(pipeline.last_run || showTally) && (
           <p className="health">
             {pipeline.last_run && (
               <>
@@ -323,10 +325,11 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
                 <span className="muted">{relativeTime(pipeline.last_run.queued_at)}</span>
               </>
             )}
-            {pipeline.last_run && recent && recent.length > 0 && <span className="muted"> · </span>}
-            {recent && recent.length > 0 && (
+            {pipeline.last_run && showTally && <span className="muted"> · </span>}
+            {showTally && recent && (
               <span className="muted">
-                {recent.filter((r) => FAILURES.has(r.status)).length} of the last {recent.length} runs failed
+                {recent.filter((r) => FAILURES.has(r.status)).length} of the last{' '}
+                {recent.length === 1 ? 'run' : `${recent.length} runs`} failed
               </span>
             )}
           </p>
@@ -335,7 +338,9 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
 
       {chartRuns && chartRuns.length > 0 && (
         <>
-          <div className="label">Last {chartRuns.length} successful runs</div>
+          <div className="label">
+            {chartRuns.length === 1 ? 'Last successful run' : `Last ${chartRuns.length} successful runs`}
+          </div>
           <Suspense fallback={<p className="muted">Loading charts…</p>}>
             <RunCharts runs={chartRuns} />
           </Suspense>

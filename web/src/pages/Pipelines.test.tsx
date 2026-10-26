@@ -135,6 +135,8 @@ describe('Pipelines page', () => {
     ])
     renderPage()
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    // A visible label, like the other filters, not only an accessible name.
+    expect(screen.getByLabelText('Filter pipelines by name').closest('label')).toHaveTextContent('Name')
     fireEvent.change(screen.getByLabelText('Filter pipelines by name'), { target: { value: 'ORDERS' } })
     expect(screen.queryByText('Demo')).toBeNull()
     expect(screen.getByText('Orders nightly')).toBeInTheDocument()

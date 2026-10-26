@@ -351,7 +351,7 @@ describe('API keys and allowed addresses', () => {
       .mockResolvedValueOnce(key({ allowed_ips: ['10.0.0.0/8'] }))
     renderPage()
     fireEvent.click(
-      within(await rowOf('ci-deploy')).getByRole('button', { name: 'Allowed addresses for ci-deploy' }),
+      within(await rowOf('ci-deploy')).getByRole('button', { name: 'Edit addresses for ci-deploy' }),
     )
     const dialog = screen.getByRole('dialog', { name: 'Allowed addresses' })
     const field = within(dialog).getByLabelText('Addresses and ranges')
@@ -371,6 +371,6 @@ describe('API keys and allowed addresses', () => {
     stub()
     renderPage()
     await rowOf('ci-deploy')
-    expect(screen.queryByRole('button', { name: 'Allowed addresses for ci-deploy' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Edit addresses for ci-deploy' })).toBeNull()
   })
 })

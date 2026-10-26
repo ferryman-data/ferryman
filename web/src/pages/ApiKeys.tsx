@@ -149,10 +149,12 @@ export default function ApiKeys() {
           <thead>
             <tr>
               <th className="grow">Name</th>
-              <th>Key</th>
+              {/* Below 1600px these two give way, so a 1280px screen fits the expiry and the actions
+                  without scrolling; the name identifies the key, and Created by is also the filter. */}
+              <th className="wide-col">Key</th>
               <th className="num">Permissions</th>
               <th>Addresses</th>
-              <th className="opt-col">Created by</th>
+              <th className="wide-col">Created by</th>
               <th>Last used</th>
               <th>Expires</th>
               <th className="actions-cell" />
@@ -166,7 +168,7 @@ export default function ApiKeys() {
                   <td className="grow" title={k.name}>
                     {k.name}
                   </td>
-                  <td className="mono" data-label="Key">
+                  <td className="mono wide-col" data-label="Key">
                     {k.prefix}…
                   </td>
                   <td className="num" data-label="Permissions" title={k.permissions.join(', ')}>
@@ -175,7 +177,7 @@ export default function ApiKeys() {
                   <td data-label="Addresses" title={k.allowed_ips.join(', ') || 'Any address'}>
                     <span className="cap mono">{addressesText(k.allowed_ips)}</span>
                   </td>
-                  <td className="opt-col" data-label="Created by">
+                  <td className="wide-col" data-label="Created by">
                     <span className="cap" title={`${k.created_by}, ${shortWhen(k.created_at)}`}>
                       {k.created_by}
                     </span>
@@ -196,11 +198,11 @@ export default function ApiKeys() {
                         <button
                           className="btn-ghost"
                           disabled={busy}
-                          aria-label={`Allowed addresses for ${k.name}`}
+                          aria-label={`Edit addresses for ${k.name}`}
                           title="Where the key may be used from"
                           onClick={() => openLimit(k)}
                         >
-                          Addresses
+                          Edit addresses
                         </button>
                       )}
                       {mayCreate && (
