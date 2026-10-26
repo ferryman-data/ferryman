@@ -6,6 +6,7 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import DeleteButton from '../components/DeleteButton'
 import NewKeyDialog from '../components/NewKeyDialog'
 import Select from '../components/Select'
+import Tooltip from '../components/Tooltip'
 import {
   DEFAULT_EXPIRY_DAYS,
   EXPIRY_PRESETS,
@@ -195,30 +196,32 @@ export default function ApiKeys() {
                   <td className="actions-cell">
                     <div className="row-actions">
                       {mayCreate && (
-                        <button
-                          className="btn-ghost"
-                          disabled={busy}
-                          aria-label={`Edit addresses for ${k.name}`}
-                          title="Where the key may be used from"
-                          onClick={() => openLimit(k)}
-                        >
-                          Edit addresses
-                        </button>
+                        <Tooltip text="Where the key may be used from">
+                          <button
+                            className="btn-ghost"
+                            disabled={busy}
+                            aria-label={`Edit addresses for ${k.name}`}
+                            onClick={() => openLimit(k)}
+                          >
+                            Edit addresses
+                          </button>
+                        </Tooltip>
                       )}
                       {mayCreate && (
-                        <button
-                          className="btn-ghost"
-                          disabled={busy}
-                          aria-label={`Rotate ${k.name}`}
-                          title="New secret, new expiry, same key"
-                          onClick={() => {
-                            setRotating(k)
-                            setRotateDays(DEFAULT_EXPIRY_DAYS)
-                            setRotateError(null)
-                          }}
-                        >
-                          Rotate
-                        </button>
+                        <Tooltip text="New secret, new expiry, same key">
+                          <button
+                            className="btn-ghost"
+                            disabled={busy}
+                            aria-label={`Rotate ${k.name}`}
+                            onClick={() => {
+                              setRotating(k)
+                              setRotateDays(DEFAULT_EXPIRY_DAYS)
+                              setRotateError(null)
+                            }}
+                          >
+                            Rotate
+                          </button>
+                        </Tooltip>
                       )}
                       {can('api_keys:revoke') && (
                         <DeleteButton

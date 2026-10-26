@@ -59,3 +59,34 @@ test('the delete dialog looks the same from the list and from the page, and dele
   await expect(page.getByRole('searchbox', { name: 'Filter pipelines by name' })).toBeVisible()
   await expect(page.getByRole('link', { name, exact: true })).toHaveCount(0)
 })
+
+// An icon button's tooltip shows on keyboard focus as well as on hover, and a disabled button
+// still tells a mouse user why. The jsdom tests stub :focus-visible; this is the real browser.
+test('icon button tooltips show on keyboard focus and explain a disabled button', async ({
+  page,
+  baseURL,
+}) => {
+  const api = await apiAs(baseURL!)
+  const { id, name } = await createPipeline(api)
+  await signIn(page)
+  await page.goto(`/pipelines/${id}`)
+
+  const tip = page.locator('.tip-bubble')
+  const run = page.getByRole('button', { name: `Run ${name} now` })
+  // Tab from the status under the title, through Edit and Restart, to Run.
+  await page.locator('.page-head .subtitle').click()
+  for (let i = 0; i < 6 && !(await run.evaluate((el) => el === document.activeElement)); i++) {
+    await page.keyboard.press('Tab')
+  }
+  await expect(run).toBeFocused()
+  await expect(tip).toHaveText('Run now')
+  await page.keyboard.press('Escape')
+  await expect(tip).toHaveCount(0)
+
+  expect((await api.post(`pipelines/${id}/disable`)).status()).toBe(200)
+  await page.reload()
+  await expect(run).toBeDisabled()
+  await expect(run).toHaveAccessibleDescription('Pipeline is disabled')
+  await run.locator('..').hover()
+  await expect(tip).toHaveText('Pipeline is disabled')
+})

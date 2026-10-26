@@ -87,7 +87,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - **Where a create form goes:** up to about four short fields, a `ConfirmDialog` with `asForm` (users, alert channels); anything larger, its own page at `/…/new` and `/…/:id`, headed by `Breadcrumb` (connections, pipelines, roles, API keys). Never a form revealed inside a list page.
   - A dialog that takes input keeps it, with the server's reason in `error`, when the request fails.
   - The connection form is rendered from the connector's `config_schema` (`title`, `examples`, `x-secret`, `x-group`, `x-pair`, `display_name`). Its presentation lives in the schema, not in the SPA.
-- **Tooltips:** an ⓘ tip is a `button.tip` beside the `<label>`, with a `role="tooltip"` `.tip-text` referenced by `aria-describedby`. Never put it inside the label, and never use `title`.
+- **Tooltips:** a field's help is an ⓘ tip, a `button.tip` beside the `<label>`, with a `role="tooltip"` `.tip-text` referenced by `aria-describedby`. Never put it inside the label, and never use `title`.
 - **Enums in words:**
   - Run statuses and roles are shown in words (`statusLabel`, `ROLES`).
   - The tenant is "organisation" on screen (`/me`'s `tenant_name`); never show the word "tenant".
@@ -101,7 +101,8 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - The only focus indicator is the global `:focus-visible` outline, `--focus-ring` wide at `--focus-offset`. No per-component ring, no accent halo (`box-shadow`) on hover or an open control, and never `outline: none`.
   - The shell starts with a skip link to `main#main`.
 - **Icon buttons:**
-  - A repeated icon button names its object in its `aria-label` ("Delete orders"), with `title` as the short tooltip.
+  - A repeated icon button names its object in its `aria-label` ("Delete orders"). Its short label, or the reason it is disabled, is a `components/Tooltip` around it, shown on hover and keyboard focus. Never `title`.
+  - Its hover colour is an `act-*` class: run, resume and enable `--ok`; pause `--warn`; disable `--tag-magenta`; restart and test `--info`; edit `--tag-blue`; delete (`.danger`) `--danger`; anything else `--accent`.
   - Row deletes use `components/DeleteButton`.
   - Icons are inline SVG at `--icon-sm`/`--icon-md`, stroke 1.5. Never a Unicode glyph.
 - **Dialogs:**
@@ -143,7 +144,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - inputs and Select triggers are outlined in `--border-control`; a disabled text field drops its fill and takes `--border`, so it never looks editable.
 - **Form labels:** `.form label` stacks a label above its control. A label that lays out its own contents (`.radio-block`, `.perm`, `.opt` …) must be in that rule's `:not()` list, or its radio lands above its text.
 - **Colour roles:**
-  - Lime (`--accent`) is signal only: focus, active nav, selection, brand, the PK tag, switches.
+  - Lime (`--accent`) is signal only: focus, active nav, selection, brand, the PK tag, switches, and the hover of an icon button with no `act-*` class.
   - Primary buttons are neutral (`--primary-bg`/`--primary-fg`).
 - **Contrast:**
   - Text tokens keep at least 4.5:1 on `--bg`, `--surface` and `--surface-2` in both themes, and controls at least 3:1. Measure a new or changed token against all three.

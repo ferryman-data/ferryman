@@ -5,6 +5,7 @@ import { api, type Connection } from '../api/client'
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
 import DeleteButton from '../components/DeleteButton'
+import Tooltip from '../components/Tooltip'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { listStatus } from '../lib/listState'
 
@@ -164,16 +165,17 @@ export default function Connections() {
                   <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                     <div className="row-actions">
                       {can('connections:test') && c.usable && (
-                        <button
-                          className={isTesting ? 'btn-icon busy' : 'btn-icon'}
-                          disabled={isTesting}
-                          aria-busy={isTesting}
-                          aria-label={`Test ${c.name}`}
-                          title={isTesting ? 'Testing…' : 'Test connection'}
-                          onClick={() => void runTest(c.id, c.name)}
-                        >
-                          {isTesting ? <SpinnerIcon /> : <TestIcon />}
-                        </button>
+                        <Tooltip text={isTesting ? 'Testing…' : 'Test connection'}>
+                          <button
+                            className={isTesting ? 'btn-icon act-test busy' : 'btn-icon act-test'}
+                            disabled={isTesting}
+                            aria-busy={isTesting}
+                            aria-label={`Test ${c.name}`}
+                            onClick={() => void runTest(c.id, c.name)}
+                          >
+                            {isTesting ? <SpinnerIcon /> : <TestIcon />}
+                          </button>
+                        </Tooltip>
                       )}
                       {can('connections:delete') && c.usable && (
                         <DeleteButton

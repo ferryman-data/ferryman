@@ -271,7 +271,8 @@ describe('Roles page', () => {
     await open('Operators')
     const button = screen.getByRole('button', { name: 'Delete Operators' })
     expect(button).toBeDisabled()
-    expect(screen.getByText(/3 users have this role/)).toBeInTheDocument()
+    expect(button).toHaveAccessibleDescription('3 users have this role')
+    expect(screen.getByText('3 users have this role. Give them another role first.')).toBeInTheDocument()
   })
 
   it('hides Delete from someone without roles:delete', async () => {

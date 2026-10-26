@@ -318,5 +318,17 @@ An audit of every page at 375, 1280 and 1920 (dark) and 1280 (light), against th
 - **Users:** your own row has no delete, so its Reset password sat out of line; an `.action-slot` holds the delete's room.
 - **"Addresses"** (a noun) became "Edit addresses".
 
-Recorded but not changed, as they conflict with this repo's own decisions: 14px body text, 28–36px controls (44px targets), disabled submits with a stated reason, no page cap, drafts saved only by the wizard. Icon-button tooltips on keyboard focus are a separate change.
+Recorded but not changed, as they conflict with this repo's own decisions: 14px body text, 28–36px controls (44px targets), disabled submits with a stated reason, no page cap, drafts saved only by the wizard. Icon-button tooltips on keyboard focus are a separate change (next section).
 
+## Icon-button tooltips and hover colours (2026-10-26)
+
+Icon buttons named what they do only in `title`, which shows on a slow mouse hover and never on keyboard focus or touch, and a disabled Run or Pause said why only there. `components/Tooltip` replaces it:
+
+- It shows on hover and on keyboard focus (`:focus-visible`, so a click does not leave one open), stays while the pointer is on it, and closes on Escape, blur or scroll (WCAG 1.4.13).
+- Only one is open at a time: with Run focused by keyboard, hovering Delete showed both.
+- The bubble renders at `<body>` with `position: fixed`, above the trigger, below it when there is no room, and clamped to the viewport; the table's scroll frame clipped anything positioned inside it.
+- The text is also the trigger's `aria-describedby`, from a hidden copy, so a screen reader hears a disabled button's reason. The bubble is `aria-hidden` so it is not read twice. A disabled button gets no pointer events, so the wrapper (`.has-tip`) takes the hover.
+- The ⓘ field tip stays a separate, CSS-only pattern: it is its own trigger, sits beside a label in a form card that never clips it, and holds help text rather than a button's name.
+- Still on `title`: the disabled permission checkboxes (`RoleForm`, `ApiKeyNew`) and `.cap` cells. Not changed here.
+
+Every icon button also hovered lime except Delete, so the colour said nothing about the action. Three schemes were mocked in both themes: A, status colours by meaning (run, resume, enable `--ok`; pause `--warn`; disable `--tag-magenta`; restart, test `--info`; edit `--tag-blue`; delete `--danger`); B, a tag ink per button; C, neutral, with only Delete coloured. The user chose A. The colour is one `--act` property per `act-*` class, driving the hover border (55% mixed into `--border`), the glyph and the pressed border; a button with no class keeps `--accent`. The colours only reinforce the icon and the tooltip; none is the sole cue.
