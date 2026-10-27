@@ -11,7 +11,6 @@ from dataroute.records import Record
 
 class ConcreteSource(BaseSource):
     name = "test_source"
-    version = "1.0.0"
     supported_strategies = [ReadStrategy.FULL_LOAD]
     config_schema = {"type": "object", "properties": {"host": {"type": "string"}}}
 
@@ -34,7 +33,6 @@ class ConcreteSource(BaseSource):
 
 class ConcreteDestination(BaseDestination):
     name = "test_dest"
-    version = "1.0.0"
     supported_write_modes = [WriteMode.MERGE]
     supported_delete_strategies = [DeleteStrategy.IGNORE]
     config_schema = {"type": "object", "properties": {"host": {"type": "string"}}}

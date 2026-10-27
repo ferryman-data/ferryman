@@ -8,6 +8,7 @@ from prometheus_client import Counter, Histogram
 from sqlalchemy import Engine
 from starlette.middleware.sessions import SessionMiddleware
 
+from dataroute import VERSION
 from dataroute.api.api_keys import presented_key
 from dataroute.api.routes.auth import router as auth_router
 from dataroute.api.routes.catalog import router as catalog_router
@@ -67,7 +68,7 @@ def create_app(
     # reached the SPA there, and /api/docs was a blank page. Relative, the same pages work at
     # /docs on the API's own port and at /api/docs behind the proxy.
     app = FastAPI(
-        title="DataRoute API", version="0.1.0", docs_url=None, redoc_url=None, servers=[{"url": "."}]
+        title="DataRoute API", version=VERSION, docs_url=None, redoc_url=None, servers=[{"url": "."}]
     )
     app.add_route(
         "/docs",

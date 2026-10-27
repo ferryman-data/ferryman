@@ -290,7 +290,6 @@ def _cursor_page_filter(order, inclusive: bool, watermark):
 class AzureSqlSource(BaseSource):
     name = "azuresql"
     display_name = "SQL Server / Azure SQL"
-    version = "1.0.0"
     supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
     namespace_key = "schema"
     namespace_label = "Schema"

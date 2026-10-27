@@ -132,4 +132,10 @@ DataRoute moves tables between databases on a schedule, through a database-backe
 - **Pull requests and merging:**
   - One pull request per change, from a branch named for its commit type (`feat/…`, `fix/…`, `chore/…`, `docs/…`).
   - Merge with a merge commit, never a squash, and delete the branch afterwards.
+- **Releases** (`.github/workflows/release.yml`, release-please):
+  - One version for the whole product, SemVer, tagged `vX.Y.Z`; pre-1.0, a breaking change bumps the minor.
+  - The version lives in `engine/pyproject.toml` (and its copy in `uv.lock`), bumped only by the release PR; the API reads it as `dataroute.VERSION`. Never write it anywhere else.
+  - Commit types decide the next version and the changelog: `feat` minor, `fix`/`perf` patch, `design` listed; `docs`, `test`, `refactor`, `ci`, `chore` and `style` hidden.
+  - A change an operator must act on when upgrading (a migration, a new or changed `DATAROUTE_*` setting, a pipeline that behaves differently) says so in a `BREAKING CHANGE:` footer.
+  - Merging the release PR (branch `release-please--branches--master`, the one branch not named for a commit type) tags the release and publishes `ghcr.io/nathan-sauer/dataroute-{api,worker,scheduler,web}`.
 - **Pre-push hook:** every clone runs `git config core.hooksPath .githooks`, whose `pre-push` hook refuses pushes to `master`. GitHub's protection needs a paid plan; the ready ruleset is `.github/rulesets/master.json`.

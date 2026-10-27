@@ -300,7 +300,7 @@ git config core.hooksPath .githooks
 
 ## Deployment
 
-**This repository does not ship a production deployment.** `docker-compose.yml` is a development stack with public credentials. What it gives you are four images (three engine images and the web image) and the rules below.
+**This repository does not ship a production deployment.** `docker-compose.yml` is a development stack with public credentials. What it gives you are four images (three engine images and the web image), published for each release, and the rules below.
 
 ### What to run
 
@@ -323,7 +323,16 @@ The images run as an unprivileged user (uid 10001) and start their process direc
 3. Run `alembic upgrade head` from the API image.
 4. Create the first users with `python scripts/seed.py` from the API image, passing the four `DATAROUTE_SEED_*` variables shown in [Running locally](#apps-on-your-machine-database-in-docker). It creates one tenant, an admin and a member, and is safe to run again. Do not set `DATAROUTE_DEMO_DB_URL` outside development.
 5. Start the API, the scheduler and at least one worker.
-6. Build and run the web image, and put TLS in front of it.
+6. Run the web image, and put TLS in front of it.
+
+### Releases and versions
+
+DataRoute has one version for everything: the engine, the API, the web app and the images. It follows [semantic versioning](https://semver.org), tagged `vX.Y.Z`. Before 1.0, a minor release (0.**2**.0) may need you to act when upgrading.
+
+- **Images:** each release publishes `ghcr.io/nathan-sauer/dataroute-api`, `-worker`, `-scheduler` and `-web`. Each is tagged `X.Y.Z` and `X.Y` (which follows the latest patch). Run the same version of all four; the API reports its version in `/api/openapi.json` (`info.version`).
+- **Release notes** are the [GitHub Releases](https://github.com/nathan-sauer/DataRoute/releases) and `CHANGELOG.md`, written from the commits since the last release. Read **⚠ BREAKING CHANGES** before upgrading: it lists the migrations, new or changed `DATAROUTE_*` settings and pipeline behaviour changes that need you to act.
+- **Upgrading:** run `alembic upgrade head` from the new API image first (see [What to run](#what-to-run)), then replace the API, scheduler, workers and web.
+- **Cutting a release** (maintainers): every merge to `master` updates one open release pull request with the next version and its notes. Merge it when you want to release; that tags the release and publishes the images. Commits must follow [conventional commits](https://www.conventionalcommits.org): `feat` and `fix` decide the next version.
 
 ### Configuration
 

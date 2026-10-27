@@ -1,6 +1,7 @@
 import pytest
 from sqlalchemy import create_engine
 
+from dataroute import VERSION
 from dataroute.api.app import create_app
 
 
@@ -45,3 +46,8 @@ def test_the_spec_sends_try_it_out_requests_beside_itself(client):
     spec = client.get("/openapi.json").json()
     assert spec["servers"] == [{"url": "."}]
     assert "/docs" not in spec["paths"] and "/redoc" not in spec["paths"]
+
+
+def test_the_spec_carries_the_product_version(client):
+    assert client.get("/openapi.json").json()["info"]["version"] == VERSION
+
