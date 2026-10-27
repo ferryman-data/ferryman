@@ -952,8 +952,16 @@ table.grid td .select-trigger {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
 }
-.table-scroll:has(> table.grid.col-table) {
-  max-width: var(--w-form);
+/* The key's heading, note and table read as one field: as separate children of a form, its gap
+   set the heading 30px above its note. */
+.key-field > .label:first-child {
+  margin-top: 0;
+}
+/* The type column takes the spare width, so it lands after the names instead of between the
+   boxes and the names; unlike .grow it doesn't cut a type short, since this table scrolls. */
+table.grid.col-table th:last-child,
+table.grid.col-table td:last-child {
+  width: auto;
 }
 table.grid.col-table td {
   height: var(--h-md);
@@ -1799,21 +1807,6 @@ table.grid td.last-run {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   margin-top: var(--space-1);
-}
-.behavior-cols {
-  display: flex;
-  gap: var(--space-6);
-  align-items: flex-start;
-  /* A form's children are flex items that can't shrink below their content by default, so at
-     375px the primary-key table pushed this past the card instead of scrolling in its box. */
-  min-width: 0;
-}
-.behavior-cols > div {
-  flex: 1;
-  min-width: 0;
-}
-.behavior-cols .label:first-child {
-  margin-top: 0;
 }
 .chip-presets {
   display: flex;
@@ -2678,14 +2671,6 @@ td.empty .empty-t {
 @media (max-width: 1024px) {
   .content {
     padding: var(--space-6) var(--space-6) var(--space-10);
-  }
-}
-@media (max-width: 820px) {
-  /* Stacked, the sections take the card's width; left at flex-start they took their content's,
-     and the primary-key table ran 80px past the card at 375px. */
-  .behavior-cols {
-    flex-direction: column;
-    align-items: stretch;
   }
 }
 

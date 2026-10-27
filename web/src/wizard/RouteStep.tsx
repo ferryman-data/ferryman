@@ -1,5 +1,4 @@
 import type { Connection } from '../api/client'
-import ColumnTable from '../components/ColumnTable'
 import Select from '../components/Select'
 import TargetFields from './TargetFields'
 
@@ -18,7 +17,6 @@ interface Props {
   streams: string[]
   // Tables that already have a pipeline in this namespace, by name, with that pipeline's name.
   taken: Record<string, { id: string; name: string }>
-  columns: Record<string, string>
   onSelectSource: (id: string) => void
   onSelectNamespace: (n: string) => void
   onSelectStream: (s: string) => void
@@ -84,7 +82,6 @@ export default function RouteStep(p: Props) {
           />
         </label>
       )}
-      <ColumnTable columns={p.columns} />
       {p.stream && (
         <label>
           Destination connection

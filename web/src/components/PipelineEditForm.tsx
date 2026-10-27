@@ -8,6 +8,7 @@ import {
 } from '../api/client'
 import { deleteStrategyInvalidReason, writeModeInvalidReason } from '../wizard/matrix'
 import BehaviorStep from '../wizard/BehaviorStep'
+import KeyStep from '../wizard/KeyStep'
 import RouteLabel from './RouteLabel'
 import { writesToText } from '../lib/target'
 import ScheduleFields, { RunTimeoutField } from './ScheduleFields'
@@ -240,9 +241,6 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             deleteStrategy={deleteStrategy}
             cursorColumn={cursor}
             cursorColumns={cursorChoices}
-            columns={columns}
-            primaryKey={primaryKey}
-            primaryKeyLocked={keyLocked}
             readReason={readReason}
             writeReason={writeReason}
             deleteReason={deleteReason}
@@ -250,8 +248,13 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             onWrite={setWriteMode}
             onDelete={setDeleteStrategy}
             onCursor={setCursorColumn}
-            onTogglePk={togglePk}
             cdcPrerequisites={sourceConnector?.cdc_prerequisites}
+          />
+          <KeyStep
+            columns={columns}
+            primaryKey={primaryKey}
+            primaryKeyLocked={keyLocked}
+            onTogglePk={togglePk}
           />
           {schemaNotices.map((n) => (
             <p key={n} className="error small" role="status">

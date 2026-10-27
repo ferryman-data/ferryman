@@ -14,13 +14,14 @@ import { routeEndText } from '../lib/target'
 import { suggestName } from '../lib/schedule'
 import RouteStep from './RouteStep'
 import BehaviorStep from './BehaviorStep'
+import KeyStep from './KeyStep'
 import ScheduleStep from './ScheduleStep'
 import { buildScheduleConfig } from '../lib/schedule'
 import { useLatestRequest } from '../lib/latest'
 import { loadFailed } from '../lib/errors'
 import { clearDraft, loadDraft, saveDraft } from './draft'
 
-const STEPS = ['Route', 'Behavior', 'Schedule & review']
+const STEPS = ['Route', 'Columns & key', 'Behavior', 'Schedule & review']
 
 type WrittenTarget = {
   namespace: string | null
@@ -217,9 +218,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const reachable =
     !sourceConnId || (needsNamespace && !namespace) || !stream || !destConnId || targetProblem()
       ? 0
-      : primaryKey.length === 0 || (readStrategy === 'INCREMENTAL' && !cursor)
+      : primaryKey.length === 0
         ? 1
-        : 2
+        : readStrategy === 'INCREMENTAL' && !cursor
+          ? 2
+          : 3
   const step = Math.min(requested, reachable)
   const goTo = (n: number, replace = false) => setParams({ step: String(n + 1) }, { replace })
   useEffect(() => {
@@ -305,7 +308,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
 
   const next = () => {
-    if (step === 1) {
+    if (step === 2) {
       // Entering Schedule & review: clear the previous validation; the effect below runs it again.
       setValidation(null)
       setValidationWarning(null)
@@ -314,7 +317,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
 
   useEffect(() => {
-    if (step !== 2) return
+    if (step !== 3) return
     // Latest wins: after Back, a change and Next, a slower answer for the old configuration
     // must not replace the new one's.
     const isCurrent = beginValidationRequest()
@@ -559,6 +562,12 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       return null
     }
     if (step === 1) {
+      if (primaryKey.length === 0) return 'Pick at least one primary-key column.'
+      if (!primaryKey.every((c) => Object.hasOwn(columns, c)))
+        return 'Pick primary-key columns from this table.'
+      return null
+    }
+    if (step === 2) {
       const read = readReason(readStrategy)
       if (read) return `Pick another read strategy: ${read}.`
       if (
@@ -570,9 +579,6 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       if (write) return `Pick another write mode: ${write}.`
       const del = deleteReason(deleteStrategy)
       if (del) return `Pick another delete handling: ${del}.`
-      if (primaryKey.length === 0) return 'Pick at least one primary-key column.'
-      if (!primaryKey.every((c) => Object.hasOwn(columns, c)))
-        return 'Pick primary-key columns from this table.'
       return null
     }
     return name.trim() ? null : 'Give the pipeline a name.'
@@ -645,7 +651,6 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           stream={stream}
           streams={streams}
           taken={taken}
-          columns={columns}
           onSelectSource={(id) => void selectSource(id)}
           onSelectNamespace={(n) => void selectNamespace(n)}
           onSelectStream={(s) => void selectStream(s)}
@@ -674,7 +679,15 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           }
         />
       )}
-      {step === 1 && options && (
+      {step === 1 && (
+        <KeyStep
+          columns={columns}
+          primaryKey={primaryKey}
+          primaryKeyLocked={sourceKey.length > 0}
+          onTogglePk={togglePk}
+        />
+      )}
+      {step === 2 && options && (
         <BehaviorStep
           options={options}
           readStrategy={readStrategy}
@@ -682,9 +695,6 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           deleteStrategy={deleteStrategy}
           cursorColumn={cursor}
           cursorColumns={cursorChoices}
-          columns={columns}
-          primaryKey={primaryKey}
-          primaryKeyLocked={sourceKey.length > 0}
           readReason={readReason}
           writeReason={writeReason}
           deleteReason={deleteReason}
@@ -692,11 +702,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onWrite={setWriteMode}
           onDelete={setDeleteStrategy}
           onCursor={setCursorColumn}
-          onTogglePk={togglePk}
           cdcPrerequisites={sourceConnector?.cdc_prerequisites}
         />
       )}
-      {step === 2 && options && (
+      {step === 3 && options && (
         <ScheduleStep
           options={options}
           scheduleType={scheduleType}

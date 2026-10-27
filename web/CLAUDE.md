@@ -66,6 +66,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
 
 ## Wizard and forms
 
+- **Steps:** Route → Columns & key → Behavior → Schedule & review. The table's columns are shown once, on the key step (`KeyStep`), with the whole card's width; the edit form puts `KeyStep` under the behavior options.
 - **Behavior step** (read strategy → write mode → delete):
   - It narrows downward only, and invalid options are hidden, not disabled.
   - Write mode is not narrowed by the delete strategy; the delete strategy auto-corrects instead.
