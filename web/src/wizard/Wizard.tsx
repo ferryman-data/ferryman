@@ -280,7 +280,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // Stable without a memo: the catalog entry's own array, or the one empty array.
   const supportedRead = sourceConnector?.supported_strategies ?? NO_STRATEGIES
 
-  // No cursor columns at all: the table can't be followed (a Delta table with deletion vectors).
+  // No cursor columns at all: the table can't be followed (a Delta table with no column
+  // that orders).
   const noIncremental = cursorColumns?.length === 0
   const readReason = (rs: string) => {
     if (!supportedRead.includes(rs)) return `source doesn't support ${rs}`

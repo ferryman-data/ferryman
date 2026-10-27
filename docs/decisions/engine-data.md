@@ -248,3 +248,27 @@ Test logging with a mocked `log`, not `caplog`: alembic's `fileConfig` in the mi
 - **Folders:** a folder with a `_delta_log/` is a Delta table and lists as one stream, without its partition folders. A folder inside a table is refused, found with one single-blob listing per folder above it, because its Parquet files hold rows the table has deleted. `file_format` gained `delta`, prefilled for a table; another format on a table, or `delta` on a plain folder, is refused.
 - **Tests:** the unit tests read local tables through a patched `_delta_location`, with FakeStorage listing their files. The deletion-vector table is delta-rs's fixture (`tests/connectors/data/`), because deltalake can't write deletion vectors. One end-to-end test runs delta-rs against Azurite (`mcr.microsoft.com/azure-storage/azurite:3.35.0`) with a container SAS, through the worker into Postgres. It uses `azure-storage-blob`, a dev dependency, to create the container and the SAS, with API version 2023-11-03, since the SDK's newest is refused by that Azurite.
 
+## Delta INCREMENTAL follows a column (2026-10-27)
+
+- **Replaced:** `INCREMENTAL` by table version, from "Delta tables in Blob Storage" above. That read the files a table added since the watermark's version, through `to_pyarrow_dataset`. It had three costs:
+  - tables with deletion vectors or column mapping couldn't be read incrementally, and Databricks turns deletion vectors on for new tables;
+  - an `OPTIMIZE` or auto-compaction re-adds every file, so many runs re-read the table whole;
+  - every run loaded two snapshots of the log.
+- **Tried and dropped before merging:** a reader of our own for the added files, applying deletion vectors, column mapping and partition values. It matched `scan()` on four of delta-rs's test tables, but it reimplemented part of the Delta read protocol, and every reader feature it didn't know was a way to read wrong rows. The user chose the column filter instead.
+- **What `INCREMENTAL` is now:** the same model as Postgres and Azure SQL. The pipeline picks one of the table's own columns, and a run reads `scan(predicate="<c> >= <w> OR <c> IS NULL")` (`>` under `APPEND`).
+  - delta-rs does all the reading, so every table `scan()` reads can be read incrementally, deletion vectors and column mapping included, and compaction re-reads nothing.
+  - It needs a column the table's writers keep current, like `updated_at`.
+  - Deletes reach the destination only under `FULL_LOAD` with `HARD_DELETE` or `SOFT_DELETE`.
+- **Cursor columns:** integer, decimal, float, text (`string`, `large_string`, `string_view`), date and timestamp (`_orderable`). These are the types whose values order and that `_cursor_predicate` writes as literals. `_delta_version` is never one: every row of a run carries the same version.
+- **The predicate, each form checked against delta-rs 1.6.6 (DataFusion):**
+  - the name is double-quoted with `"` doubled, checked on a column named `we"ird col`;
+  - the watermark is parsed and written again as a literal of the column's type, never pasted in;
+  - literals: `TIMESTAMP '<isoformat>'` (an offset is honoured: `+02:00` selected the same rows as the UTC time), `DATE '…'`, `CAST('…' AS DECIMAL(p,s))`, plain integers, `repr` of a float (it round-trips), and text quoted with `'` doubled (`'b''x'` matched `b'x`);
+  - a watermark that doesn't parse as the column's type is `CONFIG_ERROR`.
+- **Files are skipped (measured):** on a table of five files with one timestamp each, the oldest file was overwritten with junk. A run filtered past it succeeded, with and without the `OR … IS NULL`, while an unfiltered read failed opening it. So delta-rs prunes by the files' min/max and null-count statistics. A run reads the files that may hold its range, not the table.
+- **`_delta_version` stays** as the version each row was read at. It is the watermark the change data feed follow-up starts from.
+- **Change data feed: a follow-up, the user's process.** A full load records the version it read, from the same `DeltaTable` it scanned so that no commit falls between the two. Later runs read `load_cdf(starting_version=<that version> + 1)`. That fits the `CDC` read strategy: a snapshot, then changes from a saved position, deletes applied. To settle before it is built:
+  - in deltalake 1.6.6 `load_cdf` aborted the process on `cdf-table-dv-multi-row-group`, a Rust panic in the Parquet row selection that no `except` catches; whether a range after the deletion-vector commits avoids it is untested;
+  - it refuses column-mapped tables;
+  - `VACUUM` removes change data past retention, so a run whose version is gone needs a new full load, as CDC re-snapshots.
+

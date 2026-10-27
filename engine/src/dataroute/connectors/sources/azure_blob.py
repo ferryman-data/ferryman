@@ -32,8 +32,8 @@ FILE_COLUMN = "_file"
 ROW_COLUMN = "_file_row"
 MODIFIED_COLUMN = "_file_modified_at"
 _PROVENANCE = {FILE_COLUMN: "text", ROW_COLUMN: "bigint", MODIFIED_COLUMN: "timestamp with time zone"}
-# A Delta table's rows carry the table version they were read at instead: an INCREMENTAL read
-# follows the table's versions, not its files, whose times say nothing about which rows are live.
+# A Delta table's rows carry the table version they were read from instead: its files' names and
+# times say nothing about which of their rows are live.
 VERSION_COLUMN = "_delta_version"
 _DELTA_LOG = "_delta_log/"
 # The account-key settings delta-rs takes from the environment, which it signs with ahead of a
@@ -808,13 +808,13 @@ class AzureBlobSource(BaseSource):
             options["skip_signature"] = "true"
         return f"az://{container}/{folder}", options
 
-    def _delta_table(self, container: str, folder: str, version: int | None = None):
+    def _delta_table(self, container: str, folder: str):
         try:
             from deltalake import DeltaTable
         except ImportError as exc:
             raise PipelineConfigError("Delta support isn't installed: the engine needs its azureblob extra (deltalake)") from exc
         uri, options = self._delta_location(container, folder)
-        return DeltaTable(uri, version=version, storage_options=options)
+        return DeltaTable(uri, storage_options=options)
 
     def _discover_delta(self, container: str, stream: str) -> SourceSchema:
         import pyarrow as pa
@@ -823,7 +823,6 @@ class AzureBlobSource(BaseSource):
         with _delta_errors(folder):
             table = self._delta_table(container, folder)
             fields = pa.schema(table.schema().to_arrow())
-            incremental = _dataset(table) is not None
         if VERSION_COLUMN in fields.names:
             raise PipelineConfigError(
                 f"{folder} has a column named {VERSION_COLUMN}, which DataRoute adds to every row from a Delta table"
@@ -833,22 +832,18 @@ class AzureBlobSource(BaseSource):
             stream=stream,
             columns={**columns, VERSION_COLUMN: "bigint"},
             not_null={VERSION_COLUMN},
-            # Empty when the table's features keep an INCREMENTAL read from picking out new files.
-            cursor_columns=[VERSION_COLUMN] if incremental else [],
+            # Its own columns that order, never the version, which is the same on every row a run reads.
+            cursor_columns=[field.name for field in fields if _orderable(field.type)],
             read_options={"file_format": "delta"},
         )
 
     def _extract_delta(self, container: str, stream: str, schema: SourceSchema, state: dict | None) -> Iterator[Record]:
         folder = stream.strip("/")
-        if state is not None and state.get("cursor_column") != VERSION_COLUMN:
-            raise PipelineConfigError(
-                f"A Delta table is read incrementally only by {VERSION_COLUMN}, not {state.get('cursor_column')!r}"
-            )
         data_columns = {c: t for c, t in schema.columns.items() if c != VERSION_COLUMN}
         with _delta_errors(folder):
             table = self._delta_table(container, folder)
             version = table.version()
-            for batch in self._delta_batches(container, folder, table, state):
+            for batch in _delta_batches(folder, table, state):
                 if self._cancelled:
                     raise _Cancelled()
                 for row in _microseconds(batch).to_pylist():
@@ -869,38 +864,6 @@ class AzureBlobSource(BaseSource):
                             ) from None
                     values[VERSION_COLUMN] = version
                     yield Record(stream=stream, data=values, extracted_at=datetime.now(timezone.utc))
-
-    def _delta_batches(self, container: str, folder: str, table, state: dict | None):
-        # The rows to read: the whole snapshot, or for an INCREMENTAL run with a watermark, the
-        # rows of the files added since that version. Strictly after: the run that set it read
-        # that version whole. An UPDATE, DELETE, MERGE or OPTIMIZE rewrites files, so their
-        # unchanged rows come again, which the write dedups on the key.
-        import pyarrow as pa
-        import pyarrow.dataset as ds
-        from deltalake.exceptions import DeltaError
-
-        watermark = state.get("cursor_value") if state else None
-        if watermark is None:
-            return pa.RecordBatchReader.from_stream(table.scan())
-        watermark = int(watermark)
-        if watermark == table.version():
-            return iter(())
-        dataset = _dataset(table)
-        if dataset is None:
-            features = ", ".join(sorted(table.protocol().reader_features or [])) or "its protocol"
-            raise PipelineConfigError(
-                f"{folder} uses {features}, which an INCREMENTAL read can't follow: read it with FULL_LOAD"
-            )
-        try:
-            seen = self._delta_table(container, folder, version=watermark)
-        except DeltaError:
-            # That version's log is gone (past the table's log retention), or the table was
-            # replaced by one with fewer versions: read it whole.
-            return pa.RecordBatchReader.from_stream(table.scan())
-        added = {urllib.parse.unquote(p) for p in _add_paths(table) - _add_paths(seen)}
-        fragments = [f for f in dataset.get_fragments() if f.path in added]
-        subset = ds.FileSystemDataset(fragments, dataset.schema, dataset.format, dataset.filesystem)
-        return subset.to_batches(batch_size=_PARQUET_BATCH_ROWS)
 
     def cancel(self) -> None:
         # Seen between chunks of a read, each bounded by the request timeout.
@@ -941,22 +904,56 @@ def _folders(parts: list[str]) -> set[str]:
     return {"/".join(parts[: i + 1]) for i in range(len(parts))}
 
 
-def _dataset(table):
-    # The table's live files as a pyarrow dataset, whose files can be read one by one; None for
-    # a table whose reader features (deletion vectors, column mapping) only delta-rs's own
-    # scan reads correctly.
-    from deltalake.exceptions import DeltaProtocolError
-
-    try:
-        return table.to_pyarrow_dataset()
-    except DeltaProtocolError:
-        return None
-
-
-def _add_paths(table) -> set[str]:
+def _orderable(t) -> bool:
+    # A type an INCREMENTAL read can follow: one whose values order, and that _cursor_predicate
+    # writes as a literal.
     import pyarrow as pa
 
-    return set(pa.table(table.get_add_actions(flatten=True)).column("path").to_pylist())
+    return (
+        pa.types.is_integer(t) or pa.types.is_floating(t) or pa.types.is_decimal(t) or pa.types.is_date(t)
+        or pa.types.is_timestamp(t) or pa.types.is_string(t) or pa.types.is_large_string(t)
+        or pa.types.is_string_view(t)
+    )
+
+
+def _delta_batches(folder: str, table, state: dict | None):
+    # The table's current rows, or for an INCREMENTAL run with a watermark, those its cursor
+    # selects. delta-rs skips the files whose statistics rule them out.
+    import pyarrow as pa
+
+    predicate = None
+    if state is not None and state.get("cursor_value") is not None:
+        predicate = _cursor_predicate(folder, pa.schema(table.schema().to_arrow()), state)
+    return pa.RecordBatchReader.from_stream(table.scan(predicate=predicate))
+
+
+def _cursor_predicate(folder: str, fields, state: dict) -> str:
+    # The engine's INCREMENTAL rule, c >= w OR c IS NULL (> under APPEND), in delta-rs's SQL. The
+    # name is quoted and the watermark written again from its parsed value as a literal of the
+    # column's type, so neither reaches the SQL as given.
+    import pyarrow as pa
+
+    column, value = state["cursor_column"], state["cursor_value"]
+    if column not in fields.names or not _orderable(fields.field(column).type):
+        raise PipelineConfigError(f"{folder} has no column {column!r} to read incrementally by")
+    t = fields.field(column).type
+    try:
+        if pa.types.is_timestamp(t):
+            literal = f"TIMESTAMP '{datetime.fromisoformat(str(value)).isoformat()}'"
+        elif pa.types.is_date(t):
+            literal = f"DATE '{date.fromisoformat(str(value)).isoformat()}'"
+        elif pa.types.is_decimal(t):
+            literal = f"CAST('{Decimal(str(value))}' AS DECIMAL({t.precision},{t.scale}))"
+        elif pa.types.is_integer(t):
+            literal = str(int(value))
+        elif pa.types.is_floating(t):
+            literal = repr(float(value))
+        else:
+            literal = "'" + str(value).replace("'", "''") + "'"
+    except (ValueError, TypeError, ArithmeticError):
+        raise PipelineConfigError(f"The watermark {value!r} isn't a value of {folder}'s {column}") from None
+    name = '"' + column.replace('"', '""') + '"'
+    return f"{name} {'>=' if state.get('inclusive', True) else '>'} {literal} OR {name} IS NULL"
 
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
