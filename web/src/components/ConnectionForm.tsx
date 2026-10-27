@@ -160,7 +160,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const defaultsFor = (entry: ConnectorCatalogEntry | undefined): Record<string, string> => {
     const out: Record<string, string> = {}
     for (const [key, prop] of Object.entries(entry?.config_schema.properties ?? {})) {
-      if (prop.default !== undefined) out[key] = prop.default
+      if (prop.default !== undefined) out[key] = String(prop.default)
     }
     return out
   }

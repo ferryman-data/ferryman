@@ -1,3 +1,4 @@
+import json
 import uuid
 
 from fastapi import HTTPException
@@ -12,6 +13,7 @@ from dataroute.api.principal import Principal
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import (
     apply_namespace,
+    apply_read_options,
     effective_namespace,
     effective_target,
     validate_connector_config,
@@ -299,13 +301,18 @@ def _credential_id(info: dict):
     return uuid.UUID(credential["id"]) if credential else None
 
 
-def _connect(session, fernet, tenant_id, info, namespace=None, namespaces_only=False):
+def _connect(session, fernet, tenant_id, info, namespace=None, namespaces_only=False, read_options=None):
     registry = get_registry()
     connector = (
         registry.get_source(info["connector"])
         if info["role"] == "source"
         else registry.get_destination(info["connector"])
     )
+    if read_options is not None:
+        try:
+            apply_read_options(connector, {"options": read_options})
+        except PipelineConfigError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
     resolved = resolve_connection(
         info["config"], _credential_id(info), db_then_env_resolver(session, fernet), session,
         connector=connector, tenant_id=tenant_id,
@@ -321,10 +328,10 @@ def _connect(session, fernet, tenant_id, info, namespace=None, namespaces_only=F
     return connector
 
 
-def _connected_source(session, fernet, tenant_id, info, namespace=None):
+def _connected_source(session, fernet, tenant_id, info, namespace=None, read_options=None):
     if info["role"] != "source":
         raise HTTPException(status_code=400, detail="Only source connections support this")
-    return _connect(session, fernet, tenant_id, info, namespace)
+    return _connect(session, fernet, tenant_id, info, namespace, read_options=read_options)
 
 
 def _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace) -> dict:
@@ -438,11 +445,18 @@ def list_streams_for(session, fernet, tenant_id, conn_id, namespace=None) -> dic
                 pass
 
 
-def get_stream_schema(session, fernet, tenant_id, conn_id, stream, namespace=None) -> dict:
+def get_stream_schema(session, fernet, tenant_id, conn_id, stream, namespace=None, options=None) -> dict:
+    # options: the read settings a pipeline would give the source, as JSON text from the query.
     info = get_connection(session, tenant_id, conn_id)
+    read_options = None
+    if options is not None:
+        try:
+            read_options = json.loads(options)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="options must be a JSON object")
     src = None
     try:
-        src = _connected_source(session, fernet, tenant_id, info, namespace)
+        src = _connected_source(session, fernet, tenant_id, info, namespace, read_options)
         schema = src.discover(stream)
     except HTTPException:
         raise
@@ -460,4 +474,5 @@ def get_stream_schema(session, fernet, tenant_id, conn_id, stream, namespace=Non
         "not_null": sorted(schema.not_null),
         "primary_key": schema.primary_key,
         "cursor_columns": schema.cursor_columns,
+        "read_options": schema.read_options,
     }

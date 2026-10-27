@@ -1656,3 +1656,69 @@ def test_a_time_limit_edit_is_allowed_during_an_active_run(client, user, api_eng
     _mark_running(api_engine, p["id"], user.tenant_id)
     res = client.patch(f"/pipelines/{p['id']}", json={"run_timeout_seconds": 600})
     assert res.status_code == 200
+
+
+def _blob_connections(client):
+    s = client.post(
+        "/connections",
+        json={"name": "files", "role": "source", "connector": "azureblob",
+              "config": {"account": "acct", "container": "data"}},
+    ).json()
+    _, d = _connections(client)
+    return s["id"], d
+
+
+_CSV = {"file_format": "csv", "csv_delimiter": "semicolon", "csv_header": True, "csv_quote": "double",
+        "csv_encoding": "utf-8"}
+
+
+def test_a_pipeline_keeps_the_read_options_its_source_takes(client, user):
+    _login(client, user)
+    s, d = _blob_connections(client)
+    body = _payload(s, d, read_config={"cursor_column": "_file_modified_at", "options": _CSV})
+    res = client.post("/pipelines", json=body)
+    assert res.status_code == 201, res.text
+    assert res.json()["read_config"]["options"] == _CSV
+
+
+@pytest.mark.parametrize("options, match", [
+    ({"file_format": "xml"}, "file_format"),
+    ({"file_format": "csv", "csv_delimiter": "custom"}, "csv_custom_delimiter"),
+])
+def test_read_options_the_source_refuses_are_refused_on_create_and_in_pre_flight(client, user, options, match):
+    _login(client, user)
+    s, d = _blob_connections(client)
+    body = _payload(s, d, read_config={"cursor_column": "_file_modified_at", "options": options})
+    res = client.post("/pipelines", json=body)
+    assert res.status_code == 400
+    assert match in res.json()["detail"]
+    check = client.post("/pipelines/validate", json=body).json()
+    assert check["valid"] is False and match in check["errors"][0]
+
+
+def test_a_source_that_takes_no_read_options_refuses_them(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    res = client.post("/pipelines", json=_payload(s, d, read_config={"cursor_column": "updated_at", "options": {}}))
+    assert res.status_code == 400
+    assert "takes no read options" in res.json()["detail"]
+
+
+def test_read_options_are_fixed_once_the_pipeline_exists(client, user):
+    # They decide the columns, as the stream does: changed, the destination would keep the old
+    # columns beside the new ones.
+    _login(client, user)
+    s, d = _blob_connections(client)
+    p = client.post(
+        "/pipelines", json=_payload(s, d, read_config={"cursor_column": "_file_modified_at", "options": _CSV})
+    ).json()
+    changed = client.patch(
+        f"/pipelines/{p['id']}",
+        json={"read_config": {"cursor_column": "_file_modified_at", "options": {**_CSV, "csv_delimiter": "tab"}}},
+    )
+    assert changed.status_code == 400
+    assert "file settings" in changed.json()["detail"]
+    # The edit form sends read_config without them: they are kept.
+    kept = client.patch(f"/pipelines/{p['id']}", json={"read_config": {"cursor_column": "_file_modified_at"}})
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["read_config"]["options"] == _CSV

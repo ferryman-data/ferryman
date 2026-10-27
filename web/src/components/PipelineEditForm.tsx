@@ -5,10 +5,12 @@ import {
   type Connection,
   type ConnectorCatalogEntry,
   type Pipeline,
+  type ReadOptions,
 } from '../api/client'
 import { deleteStrategyInvalidReason, writeModeInvalidReason } from '../wizard/matrix'
 import BehaviorStep from '../wizard/BehaviorStep'
 import KeyStep from '../wizard/KeyStep'
+import { describeReadOptions } from '../wizard/readOptions'
 import RouteLabel from './RouteLabel'
 import { writesToText } from '../lib/target'
 import ScheduleFields, { RunTimeoutField } from './ScheduleFields'
@@ -72,6 +74,9 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
       .catch((e) => setError(loadFailed('connections', e)))
   }, [])
 
+  // How the source reads the stream (a folder's file settings): fixed once the pipeline exists, like
+  // its route, and the columns are read with them.
+  const savedReadOptions = (pipeline.read_config as { options?: ReadOptions } | null)?.options
   // The route is locked, so the schema is fetched once for the PK picker and cursor list.
   useEffect(() => {
     void api
@@ -79,6 +84,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         pipeline.source_connection_id,
         pipeline.stream,
         (pipeline.read_config as { namespace?: string } | null)?.namespace,
+        savedReadOptions,
       )
       .then((s) => {
         setColumns(s.columns)
@@ -219,6 +225,11 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             place: pipeline.writes_to ? writesToText(pipeline.writes_to) : null,
           }}
         />
+        {savedReadOptions && sourceConnector?.read_schema && (
+          <span className="muted small">
+            {describeReadOptions(sourceConnector.read_schema, savedReadOptions)}
+          </span>
+        )}
       </div>
 
       {error && <p className="error">{error}</p>}

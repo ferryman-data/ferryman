@@ -154,3 +154,61 @@ def test_0008_keeps_one_active_run_per_pipeline(pg_config, monkeypatch):
     assert status[str(ids["a_done"])] == "SUCCEEDED"
     assert status[str(ids["b_running"])] == "RUNNING"
     assert status[str(ids["b_queued"])] == "CANCELLED"
+
+
+def test_0026_moves_a_blob_connections_delimiter_to_its_pipelines(pg_config, monkeypatch):
+    # The delimiter is a pipeline's setting now; a connection still holding it would fail its
+    # settings check (no csv_delimiter there any more) and its pipelines would read commas.
+    import json
+
+    cfg = _alembic(pg_config, monkeypatch)
+    command.upgrade(cfg, "0025")
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM tenants WHERE name = 'default'")
+        (tenant,) = cur.fetchone()
+        sources = {}
+        for name, connector, config in (
+            ("blob", "azureblob", {"account": "acct", "csv_delimiter": "semicolon", "sas_token": "kv:x"}),
+            ("plain", "azureblob", {"account": "acct"}),
+            ("pg", "postgres", {"host": "h", "csv_delimiter": "kept"}),
+        ):
+            cur.execute("INSERT INTO source_configs (id, tenant_id, name, connector, config) "
+                        "VALUES (gen_random_uuid(), %s, %s, %s, %s) RETURNING id",
+                        (tenant, name, connector, json.dumps(config)))
+            sources[name] = cur.fetchone()[0]
+        cur.execute("INSERT INTO destination_configs (id, tenant_id, name, connector, config) "
+                    "VALUES (gen_random_uuid(), %s, 'd', 'postgres', '{}') RETURNING id", (tenant,))
+        (dc,) = cur.fetchone()
+        pipelines = {}
+        for name, source, read_config in (
+            ("on-blob", "blob", {"cursor_column": "_file_modified_at"}),
+            ("on-blob-bare", "blob", None),
+            ("on-plain", "plain", None),
+        ):
+            cur.execute(
+                "INSERT INTO pipelines (id, tenant_id, name, source_config_id, destination_config_id, "
+                "stream, read_strategy, primary_key_columns, read_config, write_mode, delete_strategy, "
+                "schedule_type, status) VALUES (gen_random_uuid(), %s, %s, %s, %s, 'sales', "
+                "'FULL_LOAD', '[\"id\"]', %s, 'MERGE', 'IGNORE', 'MANUAL', 'ACTIVE') RETURNING id",
+                (tenant, name, sources[source], dc, json.dumps(read_config) if read_config else None),
+            )
+            pipelines[name] = cur.fetchone()[0]
+
+    command.upgrade(cfg, "head")
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT name, config FROM source_configs")
+        configs = dict(cur.fetchall())
+        cur.execute("SELECT name, read_config FROM pipelines")
+        read_configs = dict(cur.fetchall())
+    conn.close()
+    assert configs["blob"] == {"account": "acct", "sas_token": "kv:x"}
+    assert configs["plain"] == {"account": "acct"}
+    assert configs["pg"] == {"host": "h", "csv_delimiter": "kept"}
+    assert read_configs["on-blob"] == {
+        "cursor_column": "_file_modified_at", "options": {"csv_delimiter": "semicolon"},
+    }
+    assert read_configs["on-blob-bare"] == {"options": {"csv_delimiter": "semicolon"}}
+    assert read_configs["on-plain"] is None

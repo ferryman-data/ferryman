@@ -5,6 +5,7 @@ import { useEffect } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import Wizard from './Wizard'
 import { DRAFT_KEY } from './draft'
+import { BLOB_READ_SCHEMA } from '../test/readSchema'
 import { ToastProvider } from '../toast/ToastContext'
 import { api, type CatalogOptions, type Connection, type ConnectorCatalogEntry } from '../api/client'
 
@@ -504,6 +505,105 @@ describe('Wizard cursor column', () => {
   })
 })
 
+describe('Wizard file settings', () => {
+  // How a folder's files are read is the pipeline's choice, on the route step: the columns on
+  // the next step depend on it.
+  const blob: Connection = {
+    id: 's3',
+    name: 'blob-src',
+    role: 'source',
+    connector: 'azureblob',
+    config: { container: 'data' },
+    access_roles: null,
+    cloud_credential: null,
+    usable: true,
+  }
+  const lastOptions = () => vi.mocked(api.streamSchema).mock.calls.at(-1)?.[3]
+
+  beforeEach(() => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([...connections, blob])
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([
+      ...connectors,
+      {
+        name: 'azureblob',
+        display_name: 'Azure Blob Storage',
+        role: 'source',
+        config_schema: {},
+        supported_strategies: ['FULL_LOAD', 'INCREMENTAL'],
+        namespace: { key: 'container', label: 'Container', default: null },
+        read_schema: BLOB_READ_SCHEMA,
+      },
+    ])
+    // The server reads with what it is sent, and works out the format when sent nothing.
+    vi.spyOn(api, 'streamSchema').mockImplementation(async (_id, stream, _ns, options) => ({
+      stream,
+      columns: { id: 'text' },
+      not_null: [],
+      cursor_columns: ['_file_modified_at'],
+      read_options: options ?? { file_format: 'csv', csv_delimiter: 'comma', csv_header: true },
+    }))
+  })
+
+  it('offers the settings the folder was read with and reads the columns again when they change', async () => {
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'blob-src (azureblob)')
+    await choose('Table / stream', 'orders')
+    expect(await screen.findByRole('radio', { name: 'CSV' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Comma (,)' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'First row names the columns' })).toBeChecked()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Another character' }))
+    expect(await screen.findByText('Enter a custom delimiter.')).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Custom delimiter' }), { target: { value: '~' } })
+    await waitFor(() =>
+      expect(lastOptions()).toEqual({
+        file_format: 'csv',
+        csv_delimiter: 'custom',
+        csv_custom_delimiter: '~',
+        csv_header: true,
+      }),
+    )
+
+    // Parquet has no CSV settings, and none are sent for it.
+    fireEvent.click(screen.getByRole('radio', { name: 'Parquet' }))
+    await waitFor(() => expect(lastOptions()).toEqual({ file_format: 'parquet' }))
+    expect(screen.queryByRole('radio', { name: 'Comma (,)' })).toBeNull()
+
+    await choose('Destination connection', 'pg-dst (postgres)')
+    fireEvent.click(nextButton())
+    await screen.findByText('Columns & key')
+    await pickKeyAndGoOn()
+    await screen.findByText('Behavior')
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.click(nextButton())
+    fireEvent.click(await screen.findByText('Create pipeline'))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].read_config).toEqual({ options: { file_format: 'parquet' } })
+  })
+
+  it('keeps the key from forming on columns read with other settings', async () => {
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'blob-src (azureblob)')
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'pg-dst (postgres)')
+    fireEvent.click(nextButton())
+    await screen.findByText('Columns & key')
+    await waitFor(() => expect(keyBox()).toBeTruthy())
+    fireEvent.click(keyBox())
+    fireEvent.click(screen.getByText('Back'))
+    await screen.findByText('Route')
+    fireEvent.click(screen.getByRole('radio', { name: 'Semicolon (;)' }))
+    await waitFor(() => expect(lastOptions()).toMatchObject({ csv_delimiter: 'semicolon' }))
+    fireEvent.click(nextButton())
+    await screen.findByText('Columns & key')
+    await waitFor(() => expect(keyBox()).toBeTruthy())
+    expect(keyBox().checked).toBe(false)
+  })
+})
+
 describe('Wizard request races', () => {
   it('ignores a slow table list for a source the user has already switched away from', async () => {
     // M-22: the first source's streams arrived after the second's and replaced them, so
@@ -761,7 +861,7 @@ describe('Wizard source namespace', () => {
 
     await waitFor(() => expect(api.listStreams).toHaveBeenCalledWith('s1', 'sales'))
     await choose('Table / stream', 'orders')
-    await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', 'sales'))
+    await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', 'sales', undefined))
   })
 
   it('locks the schema a connection is set up with and lists its tables at once', async () => {
@@ -807,7 +907,7 @@ describe('Wizard source namespace', () => {
     await sourceChosen()
     await choose('Schema', 'sales')
     await choose('Table / stream', 'orders')
-    await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', 'sales'))
+    await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', 'sales', undefined))
 
     vi.mocked(api.listStreams).mockResolvedValue({ streams: ['old_orders'] })
     await choose('Schema', 'archive')
@@ -931,7 +1031,7 @@ describe('Wizard source namespace', () => {
     renderWizard()
 
     await waitFor(() => expect(api.listStreams).toHaveBeenCalledWith('s1', 'sales'))
-    await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', 'sales'))
+    await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', 'sales', undefined))
     expect(trigger('Schema')?.textContent).toContain('sales')
   })
 

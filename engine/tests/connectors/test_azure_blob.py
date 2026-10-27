@@ -19,6 +19,7 @@ from dataroute.connectors.endpoints import Endpoint, PinnedHTTPS
 from dataroute.connectors.registry import ConnectorRegistry
 from dataroute.connectors.sources import azure_blob
 from dataroute.connectors.sources.azure_blob import AzureBlobSource
+from dataroute.connectors.validation import apply_read_options
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
@@ -118,9 +119,10 @@ def storage(mocker):
     return fake
 
 
-def _source(config=None, token=None) -> AzureBlobSource:
+def _source(config=None, token=None, options=None) -> AzureBlobSource:
     source = AzureBlobSource()
     source.cloud_token = token
+    apply_read_options(source, {"options": options} if options is not None else None)
     source.connect({"account": "acct", "container": "data", "sas_token": SAS, **(config or {})})
     return source
 
@@ -164,7 +166,6 @@ def test_a_whole_sas_url_is_taken_for_its_query_string(storage):
 @pytest.mark.parametrize("config, match", [
     ({"sas_token": "not-a-sas"}, "query string"),
     ({"account": "evil.com/x"}, "storage account"),
-    ({"csv_delimiter": "colon"}, "csv_delimiter"),
 ])
 def test_connect_refuses_a_bad_config_before_any_request(storage, config, match):
     with pytest.raises(PipelineConfigError, match=match):
@@ -228,15 +229,24 @@ def test_listing_follows_every_page(storage):
     assert len(_rows(_source())) == 5
 
 
-@pytest.mark.parametrize("names, match", [
-    (["sales/a.csv", "sales/b.parquet"], "more than one format"),
-    (["sales/_delta_log/0.json", "sales/part-0.parquet"], "Delta table"),
-])
-def test_a_folder_that_isnt_one_format_of_files_is_refused(storage, names, match):
-    for name in names:
+def test_a_delta_tables_folder_is_refused(storage):
+    for name in ["sales/_delta_log/0.json", "sales/part-0.parquet"]:
         storage.put(name, b"x", NOW)
-    with pytest.raises(PipelineConfigError, match=match):
+    with pytest.raises(PipelineConfigError, match="Delta table"):
         _source().discover("sales")
+
+
+def test_a_mixed_folder_is_read_one_format_at_a_time(storage):
+    # The pipeline's format picks the files; without one, the format most of them have.
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=3))
+    storage.put("sales/b.csv", b"id\n2\n", NOW - timedelta(hours=2))
+    storage.put("sales/c.jsonl", b'{"id": 3}\n', NOW - timedelta(hours=1))
+    detected = _source()
+    assert detected.discover("sales").read_options["file_format"] == "csv"
+    assert [r["id"] for r in _rows(detected)] == ["1", "2"]
+    chosen = _source(options={"file_format": "jsonl"})
+    assert chosen.discover("sales").read_options == {"file_format": "jsonl"}
+    assert [r["id"] for r in _rows(chosen)] == [3]
 
 
 def test_files_at_the_top_of_the_container_are_not_a_stream(storage):
@@ -261,18 +271,64 @@ def test_csv_columns_are_text_with_the_file_columns_and_only_modified_time_as_cu
     assert schema.not_null == {"_file", "_file_row", "_file_modified_at"}
     assert schema.cursor_columns == ["_file_modified_at"]
     assert schema.primary_key == []
+    # What it was read with, so the wizard can show it and a pipeline can keep it.
+    assert schema.read_options == {
+        "file_format": "csv", "csv_delimiter": "comma", "csv_header": True, "csv_quote": "double",
+        "csv_encoding": "utf-8",
+    }
 
 
 def test_csv_values_quoting_empty_fields_and_the_delimiter(storage):
     storage.put("sales/a.csv", b'id;note\n1;"a;b ""c"""\n2;\n\n', NOW - timedelta(hours=1))
-    rows = _rows(_source({"csv_delimiter": "semicolon"}))
+    rows = _rows(_source(options={"file_format": "csv", "csv_delimiter": "semicolon"}))
     assert [(r["id"], r["note"]) for r in rows] == [("1", 'a;b "c"'), ("2", None)]
 
 
+@pytest.mark.parametrize("options, body, expected", [
+    ({"csv_delimiter": "custom", "csv_custom_delimiter": "~"}, b"id~note\n1~a,b\n", [{"id": "1", "note": "a,b"}]),
+    ({"csv_delimiter": "tab"}, b"id\tnote\n1\ta b\n", [{"id": "1", "note": "a b"}]),
+    ({"csv_quote": "single"}, b"id,note\n1,'a,b'\n", [{"id": "1", "note": "a,b"}]),
+    ({"csv_quote": "none"}, b'id,note\n1,"a"\n', [{"id": "1", "note": '"a"'}]),
+    ({"csv_header": False}, b"1,a\n2,b\n", [{"column_1": "1", "column_2": "a"}, {"column_1": "2", "column_2": "b"}]),
+    ({"csv_encoding": "latin-1"}, "id,name\n1,Zoë\n".encode("latin-1"), [{"id": "1", "name": "Zoë"}]),
+    ({"csv_encoding": "windows-1252"}, "id,name\n1,€5\n".encode("cp1252"), [{"id": "1", "name": "€5"}]),
+    ({"csv_encoding": "utf-16"}, "id,name\n1,Zoë\n".encode("utf-16"), [{"id": "1", "name": "Zoë"}]),
+])
+def test_csv_settings_come_from_the_pipeline(storage, options, body, expected):
+    storage.put("sales/a.csv", body, NOW - timedelta(hours=1))
+    rows = _rows(_source(options={"file_format": "csv", **options}))
+    assert [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows] == expected
+
+
+def test_a_field_opening_with_the_quote_character_fails_rather_than_merging_rows(storage):
+    # Lenient, this read as one row ['1', "90s,2\n3,00s", '4']: three fields, as the header has,
+    # so nothing noticed two rows had become one.
+    storage.put("sales/a.csv", b"id,era,n\n1,'90s,2\n3,'00s,4\n", NOW - timedelta(hours=1))
+    with pytest.raises(PipelineConfigError, match="sales/a.csv, line 3 .*',' expected after"):
+        _rows(_source(options={"file_format": "csv", "csv_quote": "single"}))
+
+
+def test_strict_parsing_still_reads_well_formed_quoting(storage):
+    body = b'id,note\n1,"a, ""b""\nc"\n2,5" pipe\n3,plain\n'
+    storage.put("sales/a.csv", body, NOW - timedelta(hours=1))
+    rows = _rows(_source(options={"file_format": "csv"}))
+    assert [r["note"] for r in rows] == ['a, "b"\nc', '5" pipe', "plain"]
+
+
+@pytest.mark.parametrize("custom", ["||", "\n", '"'])
+def test_a_custom_delimiter_is_one_character_other_than_a_line_break_or_the_quote(storage, custom):
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    with pytest.raises(PipelineConfigError, match="delimiter"):
+        source = _source(options={"file_format": "csv", "csv_delimiter": "custom", "csv_custom_delimiter": custom})
+        source.discover("sales")
+
+
 @pytest.mark.parametrize("body, match", [
-    (b"id,name\n1\n", "line 2: 1 fields where the first row names 2"),
+    (b"id,name\n1\n", "line 2: 1 fields where the first row has 2"),
     (b"id,id\n1,2\n", "name every column once"),
-    (b"id\n\xff\n", "UTF-8"),
+    (b"id\n\xff\n", "utf-8 CSV"),
+    (b'id,note,n\n1,"oops,2\n3,ok,4\n', "line 3 isn't readable as utf-8 CSV: unexpected end of data"),
+    (b'id,n\n1,"a"b\n', "line 2 isn't readable as utf-8 CSV: ',' expected after"),
 ])
 def test_an_unreadable_csv_is_a_config_error_naming_the_file(storage, body, match):
     storage.put("sales/a.csv", body, NOW - timedelta(hours=1))
@@ -419,8 +475,11 @@ def test_incremental_reads_files_changed_since_the_watermark(storage):
     storage.put("sales/a.csv", b"id\n1\n", t1)
     storage.put("sales/b.csv", b"id\n2\n", t2)
     source = _source()
-    assert [r["id"] for r in _rows(source, state=_incremental(t1.isoformat()))] == ["1", "2"]
+    # Strictly after under every write mode: the file at the watermark was read by the run that
+    # set it, and an inclusive boundary re-read the newest file on every run.
+    assert [r["id"] for r in _rows(source, state=_incremental(t1.isoformat()))] == ["2"]
     assert [r["id"] for r in _rows(source, state=_incremental(t1.isoformat(), inclusive=False))] == ["2"]
+    assert _rows(source, state=_incremental(t2.isoformat())) == []
 
 
 def test_incremental_leaves_files_changed_just_before_the_listing_for_next_time(storage):
@@ -443,6 +502,9 @@ def test_incremental_by_any_other_column_is_refused(storage):
 
 
 def test_files_land_in_postgres_and_the_next_run_reads_only_changed_files(storage, pg_config, session, tenant):
+    # More CSV files than JSON Lines: only the pipeline's format, JSON Lines, is read.
+    for name in ("orders/a.csv", "orders/b.csv", "orders/c.csv"):
+        storage.put(name, b"other\nx\n", NOW - timedelta(days=3))
     storage.put("orders/2026-10-01.jsonl", b'{"id": 1, "total": 9.99, "meta": {"n": 0.10}}\n'
                 b'{"id": 2, "total": 5, "meta": null}\n', NOW - timedelta(days=2))
     dst = psycopg2.connect(**pg_config)
@@ -460,7 +522,7 @@ def test_files_land_in_postgres_and_the_next_run_reads_only_changed_files(storag
         source_config_id=sc.id, destination_config_id=dc.id,
         stream="orders", target_config={"table": "orders"}, read_strategy=ReadStrategy.INCREMENTAL,
         primary_key_columns=["id"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
-        read_config={"cursor_column": "_file_modified_at"},
+        read_config={"cursor_column": "_file_modified_at", "options": {"file_format": "jsonl"}},
         schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
@@ -486,14 +548,16 @@ def test_files_land_in_postgres_and_the_next_run_reads_only_changed_files(storag
     assert run1.records_extracted == 2
     assert run1.checkpoint_data["cursor_value"] == (NOW - timedelta(days=2)).isoformat()
 
-    # A changed file and a new one: only they are read, and the change wins.
+    # A new file: only it is read, and its row for an existing key wins.
     storage.put("orders/2026-10-02.jsonl", b'{"id": 2, "total": 6.5}\n{"id": 3, "total": 1}\n', NOW - timedelta(days=1))
     run2 = _run()
     assert run2.status == RunStatus.SUCCEEDED, run2.error_message
-    # Inclusive under MERGE: the first file is re-read with the new one.
-    assert run2.records_extracted == 4
+    assert run2.records_extracted == 2
+    # Nothing changed since: nothing is read, even under MERGE, and the watermark stays.
     run3 = _run()
-    assert run3.records_extracted == 2
+    assert run3.status == RunStatus.SUCCEEDED, run3.error_message
+    assert run3.records_extracted == 0
+    assert run3.checkpoint_data["cursor_value"] == (NOW - timedelta(days=1)).isoformat()
 
     with dst.cursor() as cur:
         cur.execute("SELECT id, total, meta::text, _file FROM dst.orders ORDER BY id")
@@ -507,3 +571,10 @@ def test_files_land_in_postgres_and_the_next_run_reads_only_changed_files(storag
         (3, Decimal("1"), None, "orders/2026-10-02.jsonl"),
     ]
     assert total_type == "numeric"
+
+
+def test_every_read_setting_choice_has_a_title_on_the_form():
+    for name, prop in AzureBlobSource.read_schema["properties"].items():
+        assert prop.get("title"), name
+        if "enum" in prop:
+            assert set(prop["x-enum-titles"]) == set(prop["enum"]), name

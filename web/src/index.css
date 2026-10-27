@@ -1347,9 +1347,16 @@ table.grid td.last-run {
 .form-page .field-pair input {
   width: 100%;
 }
-/* A row of radios keeps the stacked form's width, so its options stay a group across a wide form. */
-.form-page .radio-row {
+/* A row of radios keeps the stacked form's width, so its options stay a group across a wide form
+   (the wizard's card is 960px: a read setting's three choices sat 300px apart). */
+.form-page .radio-row,
+.wizard .radio-row {
   max-width: var(--w-form);
+}
+/* A field for a character or two (a custom delimiter) is as wide as what it holds. */
+.form .field input.short {
+  align-self: flex-start;
+  width: 72px;
 }
 
 /* Status: colored dot + plain text */

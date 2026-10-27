@@ -1,0 +1,34 @@
+import type { ReadSchema } from '../api/client'
+
+// The shape of Blob Storage's read_schema.
+export const BLOB_READ_SCHEMA: ReadSchema = {
+  properties: {
+    file_format: {
+      type: 'string',
+      title: 'File format',
+      enum: ['csv', 'parquet', 'jsonl'],
+      'x-enum-titles': { csv: 'CSV', parquet: 'Parquet', jsonl: 'JSON Lines' },
+    },
+    csv_delimiter: {
+      type: 'string',
+      title: 'Delimiter',
+      enum: ['comma', 'semicolon', 'custom'],
+      default: 'comma',
+      'x-when': { file_format: 'csv' },
+      'x-enum-titles': { comma: 'Comma (,)', semicolon: 'Semicolon (;)', custom: 'Another character' },
+    },
+    csv_custom_delimiter: {
+      type: 'string',
+      title: 'Custom delimiter',
+      minLength: 1,
+      maxLength: 1,
+      'x-when': { csv_delimiter: 'custom' },
+    },
+    csv_header: {
+      type: 'boolean',
+      title: 'First row names the columns',
+      default: true,
+      'x-when': { file_format: 'csv' },
+    },
+  },
+}

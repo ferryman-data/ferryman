@@ -521,6 +521,22 @@ def test_a_stream_name_with_a_slash_reaches_its_schema(client, user, live_pg):
     assert r.json()["cursor_columns"] is None
 
 
+def test_a_streams_schema_takes_the_read_options_a_pipeline_would_give(client, user, live_pg):
+    # A folder's columns depend on its file settings, so the wizard asks with them; a source
+    # that takes none refuses them, and text that isn't a JSON object is refused before connecting.
+    _live_exec(live_pg, "CREATE TABLE plain (id int PRIMARY KEY)")
+    _login(client, user)
+    src = _live_conn(client, live_pg)
+
+    took_none = client.get(f"/connections/{src}/streams/plain/schema", params={"options": '{"file_format": "csv"}'})
+    not_json = client.get(f"/connections/{src}/streams/plain/schema", params={"options": "{nope"})
+    without = client.get(f"/connections/{src}/streams/plain/schema")
+
+    assert took_none.status_code == 400 and "takes no read options" in took_none.json()["detail"]
+    assert not_json.status_code == 400 and "JSON object" in not_json.json()["detail"]
+    assert without.json()["read_options"] is None
+
+
 def test_streams_report_which_ones_already_have_a_pipeline(client, user, live_pg):
     _live_exec(
         live_pg, "CREATE SCHEMA sales", "CREATE SCHEMA archive",

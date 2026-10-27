@@ -15,6 +15,7 @@ from dataroute.connectors.base import ServerText
 from dataroute.connectors.registry import ConnectorRegistry
 from dataroute.connectors.validation import (
     apply_namespace,
+    apply_read_options,
     validate_capabilities,
     validate_connector_config,
     validate_source_stream,
@@ -208,6 +209,7 @@ class RunExecutor:
             connectors.extend([source, destination])
             validate_capabilities(pipeline, source, destination)
             validate_target_config(destination, pipeline.target_config)
+            apply_read_options(source, pipeline.read_config)
             target = pipeline.target_config or {}
             target_table = target.get("table") or pipeline.stream
             # Resolve all config-level state before touching external systems, so a

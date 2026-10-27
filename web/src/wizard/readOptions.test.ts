@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest'
+import { BLOB_READ_SCHEMA } from '../test/readSchema'
+import { describeReadOptions, readOptionFields, readOptionProblem, shownReadOptions } from './readOptions'
+
+describe('read options', () => {
+  it('shows CSV settings, with their defaults, only for CSV', () => {
+    expect(shownReadOptions(BLOB_READ_SCHEMA, { file_format: 'csv' })).toEqual({
+      file_format: 'csv',
+      csv_delimiter: 'comma',
+      csv_header: true,
+    })
+    // A setting left over from CSV is not sent for Parquet.
+    expect(
+      shownReadOptions(BLOB_READ_SCHEMA, { file_format: 'parquet', csv_delimiter: 'semicolon' }),
+    ).toEqual({
+      file_format: 'parquet',
+    })
+  })
+
+  it('shows the custom delimiter only while the delimiter is custom, and asks for it', () => {
+    const shown = shownReadOptions(BLOB_READ_SCHEMA, { file_format: 'csv', csv_delimiter: 'custom' })
+    expect(readOptionFields(BLOB_READ_SCHEMA, shown).map(([k]) => k)).toContain('csv_custom_delimiter')
+    expect(readOptionProblem(BLOB_READ_SCHEMA, shown)).toBe('Enter a custom delimiter.')
+    expect(readOptionProblem(BLOB_READ_SCHEMA, { ...shown, csv_custom_delimiter: '~' })).toBeNull()
+  })
+
+  it('asks for a format when the folder gave none', () => {
+    expect(readOptionProblem(BLOB_READ_SCHEMA, shownReadOptions(BLOB_READ_SCHEMA, {}))).toBe(
+      'Pick a file format.',
+    )
+  })
+
+  it('says a saved pipeline’s settings in words', () => {
+    expect(
+      describeReadOptions(BLOB_READ_SCHEMA, {
+        file_format: 'csv',
+        csv_delimiter: 'semicolon',
+        csv_header: false,
+      }),
+    ).toBe('File format: CSV · Delimiter: Semicolon (;) · First row names the columns: no')
+  })
+})

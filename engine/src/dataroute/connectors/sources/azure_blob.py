@@ -1,5 +1,6 @@
 import csv
 import io
+import itertools
 import json
 import math
 import posixpath
@@ -32,6 +33,12 @@ _PROVENANCE = {FILE_COLUMN: "text", ROW_COLUMN: "bigint", MODIFIED_COLUMN: "time
 _FORMATS = {".csv": "csv", ".parquet": "parquet", ".jsonl": "jsonl", ".ndjson": "jsonl"}
 _API_VERSION = "2023-11-03"
 _DELIMITERS = {"comma": ",", "semicolon": ";", "tab": "\t", "pipe": "|"}
+_QUOTES = {"double": '"', "single": "'", "none": None}
+# utf-8-sig reads UTF-8 and drops a byte-order mark; utf-16 needs one to know its byte order.
+_ENCODINGS = {"utf-8": "utf-8-sig", "utf-16": "utf-16", "latin-1": "latin-1", "windows-1252": "cp1252"}
+_CSV_DEFAULTS = {"csv_delimiter": "comma", "csv_header": True, "csv_quote": "double", "csv_encoding": "utf-8"}
+# Chosen when a pipeline names no format and a folder holds as many files of two.
+_FORMAT_ORDER = ("csv", "parquet", "jsonl")
 # Columns and types come from the newest files of a folder, not all of them: reading every file
 # to plan a run would read the folder twice.
 _SAMPLE_FILES = 20
@@ -392,13 +399,6 @@ class AzureBlobSource(BaseSource):
                 "examples": ["landing"],
                 "description": "The container to read folders from. Leave blank to choose one per pipeline.",
             },
-            "csv_delimiter": {
-                "type": "string",
-                "title": "CSV delimiter",
-                "enum": list(_DELIMITERS),
-                "default": "comma",
-                "description": "What separates the fields of a CSV file. Its first row names the columns.",
-            },
             "sas_token": {
                 "type": "string",
                 "title": "SAS token",
@@ -413,11 +413,76 @@ class AzureBlobSource(BaseSource):
         "required": ["account"],
         "additionalProperties": False,
     }
+    # How a folder's files are read: a pipeline's settings, not the connection's, since one
+    # account holds folders of different formats. x-when shows a field only while another has
+    # that value; x-enum-titles names each choice on the form.
+    read_schema = {
+        "type": "object",
+        "properties": {
+            "file_format": {
+                "type": "string",
+                "title": "File format",
+                "enum": list(_FORMAT_ORDER),
+                "x-enum-titles": {"csv": "CSV", "parquet": "Parquet", "jsonl": "JSON Lines"},
+                "description": "Only the folder's files of this format are read: .csv; .parquet; .jsonl or .ndjson.",
+            },
+            "csv_delimiter": {
+                "type": "string",
+                "title": "Delimiter",
+                "enum": [*_DELIMITERS, "custom"],
+                "x-enum-titles": {
+                    "comma": "Comma (,)", "semicolon": "Semicolon (;)", "tab": "Tab", "pipe": "Pipe (|)",
+                    "custom": "Another character",
+                },
+                "default": "comma",
+                "x-when": {"file_format": "csv"},
+                "description": "What separates the fields.",
+            },
+            "csv_custom_delimiter": {
+                "type": "string",
+                "title": "Custom delimiter",
+                "minLength": 1,
+                "maxLength": 1,
+                "examples": ["~"],
+                "x-when": {"csv_delimiter": "custom"},
+                "description": "One character.",
+            },
+            "csv_header": {
+                "type": "boolean",
+                "title": "First row names the columns",
+                "default": True,
+                "x-when": {"file_format": "csv"},
+                "description": "Without a header row the columns are column_1, column_2 and so on.",
+            },
+            "csv_quote": {
+                "type": "string",
+                "title": "Quote character",
+                "enum": list(_QUOTES),
+                "x-enum-titles": {"double": 'Double quote (")', "single": "Single quote (')", "none": "None"},
+                "default": "double",
+                "x-when": {"file_format": "csv"},
+                "description": "What encloses a field holding the delimiter or a line break.",
+            },
+            "csv_encoding": {
+                "type": "string",
+                "title": "Encoding",
+                "enum": list(_ENCODINGS),
+                "x-enum-titles": {
+                    "utf-8": "UTF-8", "utf-16": "UTF-16", "latin-1": "Latin-1", "windows-1252": "Windows-1252",
+                },
+                "default": "utf-8",
+                "x-when": {"file_format": "csv"},
+                "description": "How the files' text is encoded.",
+            },
+        },
+        "additionalProperties": False,
+        "if": {"properties": {"csv_delimiter": {"const": "custom"}}, "required": ["csv_delimiter"]},
+        "then": {"required": ["csv_custom_delimiter"]},
+    }
 
     def __init__(self) -> None:
         self._service: _BlobService | None = None
         self._container: str | None = None
-        self._delimiter = ","
         self._schemas: dict[str, SourceSchema] = {}
         self._cancelled = False
 
@@ -427,10 +492,6 @@ class AzureBlobSource(BaseSource):
         account = str(config.get("account", ""))
         if not cloud.STORAGE_ACCOUNT.match(account):
             raise PipelineConfigError("account must be a storage account's name: 3 to 24 lowercase letters and digits")
-        delimiter = config.get("csv_delimiter", "comma")
-        if delimiter not in _DELIMITERS:
-            raise PipelineConfigError(f"csv_delimiter must be one of {list(_DELIMITERS)}, not {delimiter!r}")
-        self._delimiter = _DELIMITERS[delimiter]
         sas = config.get("sas_token") or None
         if sas:
             # Pasted as a whole SAS URL, only its query string is the token.
@@ -465,13 +526,13 @@ class AzureBlobSource(BaseSource):
 
     def discover(self, stream: str) -> SourceSchema:
         container = self._require_container()
-        files, _ = self._files(container, stream)
+        files, _, fmt = self._files(container, stream)
+        options = self._settings(fmt)
         columns: dict[str, str | None] = {}
         if files:
-            fmt = _format_of(files[0].name)
             # Oldest first, so a column keeps its place as the folder gains newer ones.
             for blob in files[-_SAMPLE_FILES:]:
-                for name, pg_type in self._sample(container, blob, fmt):
+                for name, pg_type in self._sample(container, blob, fmt, options):
                     if name in _PROVENANCE:
                         raise PipelineConfigError(
                             f"{blob.name} has a column named {name}, which DataRoute adds to every row from a file"
@@ -483,6 +544,7 @@ class AzureBlobSource(BaseSource):
             columns={**data, **_PROVENANCE} if data else {},
             not_null=set(_PROVENANCE) if data else set(),
             cursor_columns=[MODIFIED_COLUMN],
+            read_options=options,
         )
         self._schemas[stream] = schema
         return schema
@@ -490,7 +552,8 @@ class AzureBlobSource(BaseSource):
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
         container = self._require_container()
         schema = self._schemas.get(stream) or self.discover(stream)
-        files, started = self._files(container, stream)
+        files, started, fmt = self._files(container, stream)
+        options = self._settings(fmt)
         if state is not None:
             if state.get("cursor_column") != MODIFIED_COLUMN:
                 raise PipelineConfigError(
@@ -499,14 +562,15 @@ class AzureBlobSource(BaseSource):
                 )
             if started is not None:
                 files = [f for f in files if f.modified < started - _SETTLE]
+            # Strictly after, whatever the write mode: the watermark is older than the settle
+            # cut-off of the run that set it, so every file at exactly that time was listed and
+            # read then. The engine's inclusive boundary re-read the newest file on every run.
             if state.get("cursor_value") is not None:
                 watermark = datetime.fromisoformat(state["cursor_value"])
-                inclusive = bool(state.get("inclusive"))
-                files = [f for f in files if (f.modified >= watermark if inclusive else f.modified > watermark)]
+                files = [f for f in files if f.modified > watermark]
         data_columns = {c: t for c, t in schema.columns.items() if c not in _PROVENANCE}
-        fmt = _format_of(files[0].name) if files else None
         for blob in files:
-            for row_number, row in enumerate(self._rows(container, blob, fmt), 1):
+            for row_number, row in enumerate(self._rows(container, blob, fmt, options), 1):
                 unknown = [c for c in row if c not in data_columns]
                 if unknown:
                     raise PipelineConfigError(
@@ -532,14 +596,17 @@ class AzureBlobSource(BaseSource):
             raise PipelineConfigError("Choose a container: the connection doesn't name one")
         return self._container
 
-    def _files(self, container: str, stream: str) -> tuple[list[_Blob], datetime | None]:
-        # The files a folder holds, oldest first: when two rows share a key, the newer file's wins.
+    def _files(self, container: str, stream: str) -> tuple[list[_Blob], datetime | None, str | None]:
+        # The folder's files of the pipeline's format, oldest first (when two rows share a key,
+        # the newer file's wins), and that format. With none set, the format most of its files
+        # have: what the wizard offers first, and how a pipeline made before formats were a
+        # pipeline setting reads.
         folder = stream.strip("/")
         if not folder:
             raise PipelineConfigError("Choose a folder: files at the top of a container aren't read")
         prefix = folder + "/"
         blobs, started = self._service.blobs(container, prefix)
-        files, formats = [], set()
+        found: dict[str, list[_Blob]] = {}
         for blob in blobs:
             inside = blob.name[len(prefix):]
             if inside.startswith("_delta_log/"):
@@ -549,38 +616,46 @@ class AzureBlobSource(BaseSource):
             fmt = _format_of(blob.name)
             if fmt is None or _hidden(inside):
                 continue
-            files.append(blob)
-            formats.add(fmt)
-        if len(formats) > 1:
-            raise PipelineConfigError(f"{folder} holds files of more than one format ({', '.join(sorted(formats))})")
-        files.sort(key=lambda b: (b.modified, b.name))
-        return files, started
+            found.setdefault(fmt, []).append(blob)
+        fmt = self.read_options.get("file_format") or next(
+            iter(sorted(found, key=lambda f: (-len(found[f]), _FORMAT_ORDER.index(f)))), None
+        )
+        files = sorted(found.get(fmt, []), key=lambda b: (b.modified, b.name))
+        return files, started, fmt
 
-    def _sample(self, container: str, blob: _Blob, fmt: str) -> list[tuple[str, str | None]]:
+    def _settings(self, fmt: str | None) -> dict:
+        # The pipeline's settings as this read uses them: the format, and for CSV every option
+        # with its default filled in, so a pipeline made from them reads exactly this way.
+        if fmt != "csv":
+            return {"file_format": fmt} if fmt else {}
+        given = {k: v for k, v in self.read_options.items() if k.startswith("csv_")}
+        return {"file_format": fmt, **_CSV_DEFAULTS, **given}
+
+    def _sample(self, container: str, blob: _Blob, fmt: str, options: dict) -> list[tuple[str, str | None]]:
         if fmt == "parquet":
             import pyarrow.parquet as pq
 
             (schema,) = self._parquet(container, blob, lambda f: [pq.read_schema(f)])
             return [(field.name, _arrow_type(field.type)) for field in schema]
         if fmt == "csv":
-            header = next(self._rows(container, blob, fmt, header_only=True), [])
+            header = next(self._rows(container, blob, fmt, options, header_only=True), [])
             return [(name, "text") for name in header]
         types: dict[str, str | None] = {}
-        for i, row in enumerate(self._rows(container, blob, fmt)):
+        for i, row in enumerate(self._rows(container, blob, fmt, options)):
             if i >= _SAMPLE_LINES:
                 break
             for name, value in row.items():
                 types[name] = _wider(types.get(name), _json_type(value))
         return list(types.items())
 
-    def _rows(self, container: str, blob: _Blob, fmt: str, header_only: bool = False) -> Iterator[dict]:
+    def _rows(self, container: str, blob: _Blob, fmt: str, options: dict, header_only: bool = False) -> Iterator[dict]:
         if fmt == "parquet":
             yield from self._parquet(container, blob, self._parquet_rows)
             return
         body = _Body(self._service.get(container, blob), lambda: self._cancelled)
         try:
             if fmt == "csv":
-                yield from self._csv_rows(blob, body, header_only)
+                yield from self._csv_rows(blob, body, options, header_only)
             else:
                 yield from self._jsonl_rows(blob, body)
         except _Cancelled:
@@ -588,29 +663,36 @@ class AzureBlobSource(BaseSource):
         finally:
             body.close()
 
-    def _csv_rows(self, blob: _Blob, body, header_only: bool):
-        text = io.TextIOWrapper(io.BufferedReader(body, _CHUNK_BYTES), encoding="utf-8-sig", newline="")
-        reader = csv.reader(text, delimiter=self._delimiter)
+    def _csv_rows(self, blob: _Blob, body, options: dict, header_only: bool):
+        encoding = options["csv_encoding"]
+        text = io.TextIOWrapper(io.BufferedReader(body, _CHUNK_BYTES), encoding=_ENCODINGS[encoding], newline="")
+        reader = csv.reader(text, **_dialect(options))
         try:
-            header = next(reader, None)
-            if header is None:
+            first = next(reader, None)
+            if first is None:
                 return
-            if any(not name for name in header) or len(set(header)) != len(header):
-                raise PipelineConfigError(f"{blob.name}: the first row must name every column once")
+            if options["csv_header"]:
+                header = first
+                if any(not name for name in header) or len(set(header)) != len(header):
+                    raise PipelineConfigError(f"{blob.name}: the first row must name every column once")
+                rows = reader
+            else:
+                header = [f"column_{i}" for i in range(1, len(first) + 1)]
+                rows = itertools.chain([first], reader)
             if header_only:
                 yield header
                 return
-            for fields in reader:
+            for fields in rows:
                 if not fields:
                     continue
                 if len(fields) != len(header):
                     raise PipelineConfigError(
-                        f"{blob.name}, line {reader.line_num}: {len(fields)} fields where the first row names {len(header)}"
+                        f"{blob.name}, line {reader.line_num}: {len(fields)} fields where the first row has {len(header)}"
                     )
                 # CSV can't tell an empty value from none; an empty field is NULL, as Spark reads it.
                 yield {name: value if value != "" else None for name, value in zip(header, fields)}
-        except (csv.Error, UnicodeDecodeError) as exc:
-            raise PipelineConfigError(f"{blob.name} isn't readable as UTF-8 CSV: {exc}") from exc
+        except (csv.Error, UnicodeError) as exc:
+            raise PipelineConfigError(f"{blob.name}, line {reader.line_num} isn't readable as {encoding} CSV: {exc}") from exc
 
     def _jsonl_rows(self, blob: _Blob, body):
         for number, line in enumerate(io.BufferedReader(body, _CHUNK_BYTES), 1):
@@ -653,6 +735,23 @@ class AzureBlobSource(BaseSource):
 
     def close(self) -> None:
         self._service = None
+
+
+def _dialect(options: dict) -> dict:
+    quote = _QUOTES[options["csv_quote"]]
+    choice = options["csv_delimiter"]
+    delimiter = options.get("csv_custom_delimiter", "") if choice == "custom" else _DELIMITERS[choice]
+    # Checked here as well as in read_schema, whose if/then can't say what a delimiter may be.
+    if len(delimiter) != 1 or delimiter in "\r\n" or delimiter == quote:
+        raise PipelineConfigError(
+            f"The delimiter must be one character, not a line break or the quote character, not {delimiter!r}"
+        )
+    # Strict: a field that opens with the quote character but isn't quoted (an apostrophe in
+    # '90s under single quotes) is refused. Left lenient, the reader ran on to the next quote,
+    # across delimiters and lines, and could merge two rows into one with the right field count.
+    if quote is None:
+        return {"delimiter": delimiter, "quoting": csv.QUOTE_NONE, "strict": True}
+    return {"delimiter": delimiter, "quotechar": quote, "strict": True}
 
 
 def _format_of(name: str) -> str | None:

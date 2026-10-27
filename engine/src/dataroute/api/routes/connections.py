@@ -150,9 +150,10 @@ def stream_schema(
     conn_id: uuid.UUID,
     stream: str,
     namespace: str | None = None,
+    options: str | None = None,
     actor=Depends(require("connections:use")),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
     access.require_use(db, actor, conn_id)
-    return svc.get_stream_schema(db, fernet, actor.tenant_id, conn_id, stream, namespace)
+    return svc.get_stream_schema(db, fernet, actor.tenant_id, conn_id, stream, namespace, options)

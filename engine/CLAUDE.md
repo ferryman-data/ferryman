@@ -37,7 +37,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Every new model is imported in `db/models/__init__.py`, `alembic/env.py` and `tests/conftest.py`.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0026` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0027` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets it.
@@ -72,14 +72,20 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - every property has a `title`, and free-text ones have `examples`;
   - `x-secret` marks secrets, `x-group: credentials` and `x-pair` drive layout, and property order is form order;
   - `tests/connectors/test_validation.py` enforces all of this.
+- **`read_schema`:** how a source reads a stream, when that is the pipeline's choice (a folder's file format), is its `read_schema`, never its `config_schema`:
+  - stored as `read_config.options`, checked and set on the instance (`read_options`) by `validation.apply_read_options` before `connect()`, by the executor, the schema endpoint, create and pre-flight;
+  - fixed once the pipeline exists, like its namespace (`api/pipelines.py:_kept_namespace`);
+  - `x-when` shows a field only while another has that value, `x-enum-titles` names each choice;
+  - `discover` returns the settings it read with, defaults filled in (`SourceSchema.read_options`).
 - `connect()` calls `endpoints.check_endpoint` first. It refuses link-local addresses and the control-plane server; destinations may use the control-plane server only under `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION`, and never its schema. Every connect is bounded by `CONNECT_TIMEOUT_SECONDS`.
 - Connect to the address `check_endpoint` returns (`Endpoint.address`), never to the name again: Postgres passes it as libpq's `hostaddr` beside `host`, and HTTPS (alert sends, Blob Storage) goes through `endpoints.PinnedHTTPS` with `NoRedirects`. An unresolvable host raises `UnresolvedHost` (retryable, not `CONFIG_ERROR`). SQL Server is the documented exception: Azure SQL refuses logins made to an IP address.
 - `SourceSchema` types are canonical Postgres names (`character varying`, not `varchar`), because they feed the Postgres destination's DDL. A non-Postgres source translates them (`AzureSqlSource._sqlserver_to_pg_type`).
 - `pyodbc` is optional and imported inside `AzureSqlSource.connect()`. `odbc_driver` is an allow-list. Brace-quote every free-text ODBC value (`_braced`).
 - **Azure Blob Storage** (`AzureBlobSource`):
-  - A stream is a folder of one format (CSV, Parquet, JSON Lines, by extension), subfolders included; a Delta table's folder is refused.
+  - A stream is a folder, subfolders included. The pipeline's `file_format` picks its files by extension, else the format most of them have; a Delta table's folder is refused. CSV's delimiter, header row, quote and encoding are read options too, never connection settings. CSV is parsed with `strict=True` (`_dialect`): malformed quoting is `CONFIG_ERROR`, never rows read past it.
   - Every row gets `_file`, `_file_row` and `_file_modified_at`. Columns come from the newest `_SAMPLE_FILES`; a file that doesn't fit them is `CONFIG_ERROR` naming it.
   - `INCREMENTAL` follows only `_file_modified_at` (`SourceSchema.cursor_columns`), skips files changed within `_SETTLE` of the listing, and reads with `If-Match`.
+  - Its boundary is strictly after the watermark under every write mode, the one exception to the `>=` rule below: the settle window already guarantees the files at the watermark were read.
   - pyarrow is the optional `azureblob` extra, imported only for Parquet.
 - **Streams and namespaces:**
   - A stream is a bare table name in the connection's namespace. A dot is part of the name; there is no `schema.table`.
@@ -144,7 +150,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - TRUNCATE is a keyless record.
   - Unchanged TOASTed columns are filled at parse time.
 - **INCREMENTAL:**
-  - The boundary is `>=` for MERGE/REPLACE and `>` for APPEND, reading `(c <op> :w OR c IS NULL)`.
+  - The boundary is `>=` for MERGE/REPLACE and `>` for APPEND, reading `(c <op> :w OR c IS NULL)`. Blob Storage is always `>` (above).
   - The watermark is serialized and checked before the merge, and saved only on success.
   - A `ServerText` value never becomes a watermark.
 - **Restart** (`Pipeline.restart_from`, `restart_id`) replaces the checkpoint until a run succeeds:

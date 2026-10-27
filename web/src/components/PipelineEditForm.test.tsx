@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import PipelineEditForm from './PipelineEditForm'
 import { api, type CatalogOptions, type Pipeline } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
+import { BLOB_READ_SCHEMA } from '../test/readSchema'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -94,14 +95,14 @@ describe('PipelineEditForm', () => {
     stubCatalog()
     renderForm(pipeline({ read_config: { cursor_column: 'updated_at', namespace: 'sales' } }))
 
-    await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', 'sales'))
+    await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', 'sales', undefined))
   })
 
   it('asks for no namespace when the pipeline has none', async () => {
     stubCatalog()
     renderForm(pipeline())
 
-    await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', undefined))
+    await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', undefined, undefined))
   })
 
   it('shows the locked route as read-only context', async () => {
@@ -181,6 +182,34 @@ describe('PipelineEditForm', () => {
     fireEvent.click(save)
     await waitFor(() => expect(update).toHaveBeenCalled())
     expect(update.mock.calls[0][1].read_config).toEqual({ cursor_column: '_file_modified_at' })
+  })
+
+  // A folder's file settings are fixed once the pipeline exists: shown, read with, never sent.
+  it('shows the saved file settings and reads the columns with them', async () => {
+    stubCatalog()
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([
+      {
+        name: 'postgres',
+        display_name: 'PostgreSQL',
+        role: 'source',
+        config_schema: {},
+        read_schema: BLOB_READ_SCHEMA,
+      },
+    ])
+    const options = { file_format: 'csv', csv_delimiter: 'semicolon', csv_header: false }
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+    renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: { options } }))
+    expect(
+      await screen.findByText(
+        'File format: CSV · Delimiter: Semicolon (;) · First row names the columns: no',
+      ),
+    ).toBeInTheDocument()
+    expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', undefined, options)
+    const save = screen.getByText('Save changes') as HTMLButtonElement
+    await waitFor(() => expect(save.disabled).toBe(false))
+    fireEvent.click(save)
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1].read_config).toBeNull()
   })
 
   it('still lets unrelated edits save when the source schema cannot be read', async () => {

@@ -13,6 +13,7 @@ from dataroute.api.connection_access import require_use
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import (
     apply_namespace,
+    apply_read_options,
     check_name_lengths,
     effective_source,
     effective_target,
@@ -119,6 +120,13 @@ def _check_namespace(src, src_row, read_config: dict | None) -> None:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+def _check_read_options(src, read_config: dict | None) -> None:
+    try:
+        apply_read_options(src, read_config)
+    except PipelineConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 def _check_target(dst, dst_row, target_config: dict | None) -> None:
     try:
         validate_target_config(dst, target_config)
@@ -175,18 +183,24 @@ def _assert_target_free(session, dst, dst_row, target_config, stream) -> None:
         )
 
 
+_FIXED_READ = {"namespace": "namespace", "options": "file settings"}
+
+
 def _kept_namespace(current: dict | None, new: dict | None) -> dict | None:
     # The namespace is part of where the pipeline reads, like its stream, which is also not
-    # editable. The edit form sends read_config without it, and replacing the config wholesale
-    # would drop it and point the pipeline at the connection's default.
-    old = (current or {}).get("namespace")
-    if new is not None and "namespace" in new and new["namespace"] != old:
-        raise HTTPException(
-            status_code=400, detail="The namespace of an existing pipeline cannot be changed"
-        )
-    if old is None:
-        return new
-    return {**(new or {}), "namespace": old}
+    # editable; so are the source's read options (a folder's file format), which decide its
+    # columns. The edit form sends read_config without them, and replacing the config wholesale
+    # would drop them and point the pipeline at the connection's default.
+    kept = dict(new) if new is not None else None
+    for key, what in _FIXED_READ.items():
+        old = (current or {}).get(key)
+        if new is not None and key in new and new[key] != old:
+            raise HTTPException(
+                status_code=400, detail=f"The {what} of an existing pipeline cannot be changed"
+            )
+        if old is not None:
+            kept = {**(kept or {}), key: old}
+    return kept
 
 
 def _check_schedule_config(schedule_type: ScheduleType, config: dict | None) -> None:
@@ -339,6 +353,7 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
             _config_row(session, SourceConfig, tenant_id, payload.source_connection_id, "source"),
             payload.read_config,
         )
+        _check_read_options(src, payload.read_config)
     except HTTPException as exc:
         return {"valid": False, "errors": [exc.detail]}
     dst_row = _config_row(
@@ -391,7 +406,7 @@ def _source_stream_problem(session, fernet, tenant_id, payload, spec) -> str | N
     src = None
     try:
         src = _connected_source(
-            session, fernet, row, (payload.read_config or {}).get("namespace")
+            session, fernet, row, (payload.read_config or {}).get("namespace"), payload.read_config
         )
         validate_source_stream(pipeline, src, src.discover(payload.stream))
     except PipelineConfigError as exc:
@@ -432,6 +447,7 @@ def create_pipeline(session, tenant_id, payload) -> dict:
         _config_row(session, SourceConfig, tenant_id, payload.source_connection_id, "source"),
         payload.read_config,
     )
+    _check_read_options(src, payload.read_config)
     _check_schedule_config(schedule_type, payload.schedule_config)
     dst_row = _config_row(
         session, DestinationConfig, tenant_id, payload.destination_connection_id, "destination"
@@ -630,8 +646,9 @@ def _connected_destination(session, fernet, dest_row, namespace=None):
     return dest
 
 
-def _connected_source(session, fernet, src_row, namespace=None):
+def _connected_source(session, fernet, src_row, namespace=None, read_config=None):
     src = get_registry().get_source(src_row.connector)
+    apply_read_options(src, read_config)
     resolved = resolve_connection(
         src_row.config, src_row.cloud_credential_id, db_then_env_resolver(session, fernet), session,
         connector=src, tenant_id=src_row.tenant_id,
