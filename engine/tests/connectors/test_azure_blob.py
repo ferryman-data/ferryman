@@ -7,11 +7,14 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from email.utils import format_datetime
+from pathlib import Path
+from types import SimpleNamespace
 
 import psycopg2
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from deltalake import DeltaTable, write_deltalake
 
 from dataroute.connectors.base import JsonText
 from dataroute.connectors.destinations.postgres import PostgresDestination
@@ -19,7 +22,7 @@ from dataroute.connectors.endpoints import Endpoint, PinnedHTTPS
 from dataroute.connectors.registry import ConnectorRegistry
 from dataroute.connectors.sources import azure_blob
 from dataroute.connectors.sources.azure_blob import AzureBlobSource
-from dataroute.connectors.validation import apply_read_options
+from dataroute.connectors.validation import apply_read_options, validate_source_stream
 from dataroute.db.models.destination_config import DestinationConfig
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
@@ -227,13 +230,6 @@ def test_listing_follows_every_page(storage):
     for i in range(5):
         storage.put(f"sales/{i}.csv", b"id\n1\n", NOW - timedelta(hours=i + 1))
     assert len(_rows(_source())) == 5
-
-
-def test_a_delta_tables_folder_is_refused(storage):
-    for name in ["sales/_delta_log/0.json", "sales/part-0.parquet"]:
-        storage.put(name, b"x", NOW)
-    with pytest.raises(PipelineConfigError, match="Delta table"):
-        _source().discover("sales")
 
 
 def test_a_mixed_folder_is_read_one_format_at_a_time(storage):
@@ -498,6 +494,173 @@ def test_incremental_by_any_other_column_is_refused(storage):
         _rows(_source(), state=_incremental(column="id"))
 
 
+# --- Delta tables ------------------------------------------------------------------------------
+
+
+DV_TABLE = Path(__file__).parent / "data" / "table-with-dv-small"
+
+
+@pytest.fixture
+def delta(storage, tmp_path, mocker):
+    # Delta tables on the local disk, read through delta-rs as from Storage: _delta_location
+    # points the folder at its directory. FakeStorage lists the tables' files as they are on
+    # disk at each request, as Storage would.
+    tables = {}
+    listed = storage.open
+
+    def table(folder, path=None):
+        path = Path(path or tmp_path / folder.replace("/", "_"))
+        tables[folder] = str(path)
+        return path
+
+    def open_synced(request, timeout=None):
+        for folder, path in tables.items():
+            for file in Path(path).rglob("*"):
+                if file.is_file() and f"{folder}/{file.relative_to(path).as_posix()}" not in storage.containers["data"]:
+                    storage.put(f"{folder}/{file.relative_to(path).as_posix()}", b"x", NOW)
+        return listed(request, timeout)
+
+    storage.open = open_synced
+    mocker.patch.object(AzureBlobSource, "_delta_location", lambda self, container, folder: (tables[folder], {}))
+    return table
+
+
+def _orders(path, ids, mode="append", regions=None):
+    write_deltalake(
+        str(path), pa.table({"id": ids, "region": regions or ["eu"] * len(ids)}), mode=mode,
+        partition_by=["region"] if mode == "overwrite" else None,
+    )
+
+
+def test_a_delta_table_is_its_folder_and_its_partition_folders_are_not_streams(delta, storage):
+    _orders(delta("lake/orders"), [1, 2], mode="overwrite", regions=["eu", "us"])
+    storage.put("lake/empty/_delta_log/00000000000000000000.json", b"{}", NOW)
+    storage.put("logs/x.csv", b"a\n1\n", NOW)
+    assert _source().list_streams() == ["lake", "lake/empty", "lake/orders", "logs"]
+
+
+def test_a_delta_table_reads_its_live_rows_each_with_the_tables_version(delta):
+    path = delta("sales")
+    _orders(path, [1, 2], mode="overwrite", regions=["eu", "us"])
+    _orders(path, [3])
+    DeltaTable(str(path)).delete("id = 1")  # rewrites the file: its old copy stays in the folder
+    source = _source()
+    schema = source.discover("sales")
+    assert schema.columns == {"id": "bigint", "region": "text", "_delta_version": "bigint"}
+    assert schema.cursor_columns == ["_delta_version"]
+    assert schema.read_options == {"file_format": "delta"}
+    rows = _rows(source)
+    assert sorted((r["id"], r["region"], r["_delta_version"]) for r in rows) == [(2, "us", 2), (3, "eu", 2)]
+
+
+def test_a_folder_inside_a_delta_table_is_refused(delta):
+    _orders(delta("sales"), [1], mode="overwrite")
+    with pytest.raises(PipelineConfigError, match="inside the Delta table sales: choose the table's own folder"):
+        _source().discover("sales/region=eu")
+
+
+def test_a_delta_table_is_read_only_as_delta_and_only_a_delta_table_so(delta, storage):
+    _orders(delta("sales"), [1], mode="overwrite")
+    with pytest.raises(PipelineConfigError, match="sales is a Delta table: read as parquet files"):
+        _source(options={"file_format": "parquet"}).discover("sales")
+    storage.put("logs/a.parquet", b"x", NOW)
+    with pytest.raises(PipelineConfigError, match="logs isn't a Delta table"):
+        _source(options={"file_format": "delta"}).discover("logs")
+
+
+def test_a_delta_column_named_like_the_version_column_is_refused(delta):
+    write_deltalake(str(delta("sales")), pa.table({"_delta_version": [1]}))
+    with pytest.raises(PipelineConfigError, match="column named _delta_version"):
+        _source().discover("sales")
+
+
+def _version(value=None, column="_delta_version"):
+    return {"cursor_column": column, "cursor_value": value, "inclusive": True}
+
+
+def test_incremental_reads_the_files_added_after_the_watermarks_version(delta):
+    path = delta("sales")
+    _orders(path, [1, 2], mode="overwrite", regions=["e u", "us"])  # a partition value needing escapes
+    _orders(path, [3], regions=["e u"])
+    source = _source()
+    assert sorted(r["id"] for r in _rows(source, state=_version())) == [1, 2, 3]
+    assert [(r["id"], r["region"], r["_delta_version"]) for r in _rows(source, state=_version(0))] == [(3, "e u", 1)]
+    assert _rows(source, state=_version(1)) == []
+    with pytest.raises(PipelineConfigError, match="only by _delta_version"):
+        _rows(source, state=_version(column="id"))
+
+
+def test_incremental_reads_the_table_whole_once_the_watermarks_log_is_gone(delta):
+    path = delta("sales")
+    for i in range(4):
+        _orders(path, [i], mode="overwrite" if i == 0 else "append")
+    DeltaTable(str(path)).create_checkpoint()
+    for log in sorted((path / "_delta_log").glob("*.json"))[:3]:
+        log.unlink()  # past the log's retention
+    assert sorted(r["id"] for r in _rows(_source(), state=_version(1))) == [0, 1, 2, 3]
+
+
+def test_deletion_vectors_are_read_by_a_full_load_and_refused_for_incremental(delta):
+    delta("dv", DV_TABLE)
+    source = _source()
+    schema = source.discover("dv")
+    assert schema.cursor_columns == []
+    # Its one file holds 0 to 9; the vector deletes 0 and 9.
+    assert sorted(r["value"] for r in _rows(source, "dv")) == [1, 2, 3, 4, 5, 6, 7, 8]
+    pipeline = SimpleNamespace(
+        stream="dv", read_strategy=ReadStrategy.INCREMENTAL, read_config={"cursor_column": "_delta_version"},
+        primary_key_columns=["value"],
+    )
+    with pytest.raises(PipelineConfigError, match="'dv' can't be read incrementally: read it with FULL_LOAD"):
+        validate_source_stream(pipeline, source, schema)
+    with pytest.raises(PipelineConfigError, match="dv uses deletionVectors, which an INCREMENTAL read can't follow"):
+        _rows(source, "dv", state=_version(0))
+
+
+def test_delta_signs_in_with_the_connections_credential_and_only_to_its_account(storage, monkeypatch):
+    def options(source):
+        return AzureBlobSource._delta_location(source, "data", "sales")
+
+    uri, sas = options(_source())
+    assert uri == "az://data/sales"
+    assert sas == {
+        "account_name": "acct", "azure_storage_endpoint": "https://acct.blob.core.windows.net",
+        "use_emulator": "false", "connect_timeout": "10s", "sas_token": SAS,
+    }
+    assert options(_source(config={"sas_token": ""}, token="tok"))[1]["bearer_token"] == "tok"
+    # Without a credential delta-rs would ask the cloud metadata address for one.
+    assert options(_source(config={"sas_token": ""}))[1]["skip_signature"] == "true"
+    monkeypatch.setenv("AZURE_STORAGE_ACCOUNT_KEY", "a2V5")
+    with pytest.raises(PipelineConfigError, match="account key in its environment"):
+        options(_source())
+
+
+def test_delta_errors_say_storages_reason_and_only_the_tables_own_are_config_errors(delta):
+    from deltalake.exceptions import DeltaError
+
+    refused = OSError(
+        "Kernel error -> The operation lacked the necessary privileges\n  \x1b[31m↳\x1b[0m Error performing GET "
+        "https://acct.blob.core.windows.net/data/sales?sv=1&sig=secret in 5ms\n  \x1b[31m↳\x1b[0m 403 Forbidden\n"
+        "  \x1b[31m↳\x1b[0m <?xml version=\"1.0\"?>\n<Error>\n  <Code>AuthorizationFailure</Code>\n"
+        "  <Message>Server failed to authenticate the request.\nRequestId:1</Message>\n</Error>"
+    )
+    unreachable = OSError(
+        "Kernel error -> Generic MicrosoftAzure error\n  \x1b[31m↳\x1b[0m Error performing GET "
+        "https://acct.blob.core.windows.net/data/x?sig=secret in 10s\n  \x1b[31m↳\x1b[0m tcp connect error"
+    )
+    assert azure_blob._delta_reason(refused) == "AuthorizationFailure: Server failed to authenticate the request."
+    assert azure_blob._delta_reason(unreachable) == (
+        "Generic MicrosoftAzure error: Error performing GET https://acct.blob.core.windows.net/data/x in 10s: "
+        "tcp connect error"
+    )
+    with pytest.raises(ConnectionError, match="Could not read the Delta table sales from Azure Storage: Auth"):
+        with azure_blob._delta_errors("sales"):
+            raise refused
+    with pytest.raises(PipelineConfigError, match="sales isn't readable as a Delta table: no log"):
+        with azure_blob._delta_errors("sales"):
+            raise DeltaError("no log")
+
+
 # --- through the worker, into Postgres ----------------------------------------------------------
 
 
@@ -571,6 +734,88 @@ def test_files_land_in_postgres_and_the_next_run_reads_only_changed_files(storag
         (3, Decimal("1"), None, "orders/2026-10-02.jsonl"),
     ]
     assert total_type == "numeric"
+
+
+def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_only_new_files(
+    storage, azurite, pg_config, session, tenant, mocker
+):
+    # delta-rs against the emulator, signed in with the connection's SAS; the listing that
+    # finds the table still goes to FakeStorage, which holds its _delta_log.
+    from azure.storage.blob import BlobServiceClient, ContainerSasPermissions, generate_container_sas
+
+    account, key = azurite.account_name, azurite.account_key
+    endpoint = f"http://{azurite.get_container_host_ip()}:{azurite.get_exposed_port(10000)}/{account}"
+    container = f"c{uuid.uuid4().hex[:12]}"
+    # The API version the pinned emulator knows; the SDK's newest is refused.
+    BlobServiceClient.from_connection_string(azurite.get_connection_string(), api_version="2023-11-03").create_container(container)
+    sas = generate_container_sas(account, container, account_key=key, expiry=NOW + timedelta(days=3650),
+                                 permission=ContainerSasPermissions(read=True, list=True))
+    on_storage = {"account_name": account, "azure_storage_endpoint": endpoint, "allow_http": "true"}
+    uri = f"az://{container}/orders"
+    write_deltalake(uri, pa.table({"id": [1, 2], "total": [9.5, 5.0]}), storage_options={**on_storage, "account_key": key})
+    storage.put("orders/_delta_log/00000000000000000000.json", b"{}", NOW)
+    location = AzureBlobSource._delta_location
+
+    def emulated(self, folder_container, folder):
+        found, options = location(self, folder_container, folder)
+        assert (found, options["sas_token"]) == ("az://data/orders", sas)
+        return uri, {**options, **on_storage}
+
+    mocker.patch.object(AzureBlobSource, "_delta_location", emulated)
+    dst = psycopg2.connect(**pg_config)
+    dst.autocommit = True
+    with dst.cursor() as cur:
+        cur.execute("CREATE SCHEMA dst")
+    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
+                      config={"account": "acct", "container": "data", "sas_token": sas})
+    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+                           config={**pg_config, "schema": "dst"})
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="delta-e2e",
+        source_config_id=sc.id, destination_config_id=dc.id,
+        stream="orders", target_config={"table": "orders"}, read_strategy=ReadStrategy.INCREMENTAL,
+        primary_key_columns=["id"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
+        read_config={"cursor_column": "_delta_version", "options": {"file_format": "delta"}},
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+    registry = ConnectorRegistry()
+    registry.register_source(AzureBlobSource)
+    registry.register_destination(PostgresDestination)
+    executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
+
+    def _run():
+        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
+                          claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+        session.add(run)
+        session.commit()
+        session.add(RunClaim(run_id=run.id, worker_id="w0"))
+        session.commit()
+        executor.execute(run.id)
+        session.refresh(run)
+        return run
+
+    run1 = _run()
+    assert run1.status == RunStatus.SUCCEEDED, run1.error_message
+    assert (run1.records_extracted, run1.checkpoint_data["cursor_value"]) == (2, 0)
+    # A new version adds a file: only its rows are read, and its row for an existing key wins.
+    write_deltalake(uri, pa.table({"id": [2, 3], "total": [6.5, 1.0]}), mode="append",
+                    storage_options={**on_storage, "account_key": key})
+    run2 = _run()
+    assert run2.status == RunStatus.SUCCEEDED, run2.error_message
+    assert (run2.records_extracted, run2.checkpoint_data["cursor_value"]) == (2, 1)
+    run3 = _run()
+    assert run3.status == RunStatus.SUCCEEDED, run3.error_message
+    assert (run3.records_extracted, run3.checkpoint_data["cursor_value"]) == (0, 1)
+
+    with dst.cursor() as cur:
+        cur.execute("SELECT id, total, _delta_version FROM dst.orders ORDER BY id")
+        rows = cur.fetchall()
+    dst.close()
+    assert rows == [(1, 9.5, 0), (2, 6.5, 1), (3, 1.0, 1)]
 
 
 def test_every_read_setting_choice_has_a_title_on_the_form():

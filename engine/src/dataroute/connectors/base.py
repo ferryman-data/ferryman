@@ -29,7 +29,8 @@ class SourceSchema:
     # The source's own PRIMARY KEY, in key order; empty when it has none or can't say (a view).
     primary_key: list[str] = field(default_factory=list)
     # The only columns an INCREMENTAL read can follow, when the source can follow just some (a
-    # folder of files, by when each file changed); None means any column.
+    # folder of files, by when each file changed); None means any column, and empty none: the
+    # stream can't be read incrementally (a Delta table with deletion vectors).
     cursor_columns: list[str] | None = None
     # The read settings this schema was read with (base.read_schema), defaults and anything the
     # source worked out filled in; None for a source that takes none.

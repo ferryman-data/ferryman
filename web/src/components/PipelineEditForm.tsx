@@ -107,9 +107,11 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         if (pipeline.read_strategy === 'INCREMENTAL' && savedCursor && !followable(savedCursor)) {
           setCursorColumn((c) => (followable(c) ? c : ''))
           notices.push(
-            Object.hasOwn(s.columns, savedCursor)
-              ? `${pipeline.stream} can be read incrementally only by ${s.cursor_columns?.join(', ')}, so cursor column ${savedCursor} was cleared.`
-              : `Cursor column ${savedCursor} no longer exists in ${pipeline.stream} and was cleared. Pick another.`,
+            !Object.hasOwn(s.columns, savedCursor)
+              ? `Cursor column ${savedCursor} no longer exists in ${pipeline.stream} and was cleared. Pick another.`
+              : s.cursor_columns?.length === 0
+                ? `${pipeline.stream} can no longer be read incrementally, so cursor column ${savedCursor} was cleared. Pick another read strategy.`
+                : `${pipeline.stream} can be read incrementally only by ${s.cursor_columns?.join(', ')}, so cursor column ${savedCursor} was cleared.`,
           )
         }
         setSchemaNotices(notices)
@@ -125,8 +127,12 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const destConnector = connectors.find((c) => c.role === 'destination' && c.name === destConn?.connector)
   const supportedRead = useMemo(() => sourceConnector?.supported_strategies ?? [], [sourceConnector])
 
-  const readReason = (rs: string) =>
-    supportedRead.length && !supportedRead.includes(rs) ? `source doesn't support ${rs}` : null
+  // No cursor columns at all: the table can't be followed (a Delta table with deletion vectors).
+  const noIncremental = cursorColumns?.length === 0
+  const readReason = (rs: string) => {
+    if (supportedRead.length && !supportedRead.includes(rs)) return `source doesn't support ${rs}`
+    return rs === 'INCREMENTAL' && noIncremental ? "this table can't be read incrementally" : null
+  }
   const writeReason = (m: string) => {
     if (destConnector && !destConnector.supported_write_modes?.includes(m))
       return `destination doesn't support ${m}`

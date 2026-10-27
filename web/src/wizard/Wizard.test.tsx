@@ -503,6 +503,20 @@ describe('Wizard cursor column', () => {
     await waitFor(() => expect(create).toHaveBeenCalled())
     expect(create.mock.calls[0][0].read_config).toEqual({ cursor_column: '_file_modified_at' })
   })
+
+  // A table with no cursor columns can't be followed (a Delta table with deletion vectors).
+  it('does not offer INCREMENTAL for a table that has no cursor column', async () => {
+    vi.mocked(api.streamSchema).mockResolvedValue({
+      stream: 'orders',
+      columns: { id: 'text', _delta_version: 'bigint' },
+      not_null: [],
+      cursor_columns: [],
+    })
+    await toBehaviorStep('sql-src')
+    await waitFor(() => expect(offered('read')).toContain('FULL_LOAD'))
+    expect(offered('read')).not.toContain('INCREMENTAL')
+    expect(selected('read')).toBe('FULL_LOAD')
+  })
 })
 
 describe('Wizard file settings', () => {

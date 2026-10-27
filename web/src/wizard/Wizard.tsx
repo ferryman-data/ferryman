@@ -280,7 +280,12 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // Stable without a memo: the catalog entry's own array, or the one empty array.
   const supportedRead = sourceConnector?.supported_strategies ?? NO_STRATEGIES
 
-  const readReason = (rs: string) => (supportedRead.includes(rs) ? null : `source doesn't support ${rs}`)
+  // No cursor columns at all: the table can't be followed (a Delta table with deletion vectors).
+  const noIncremental = cursorColumns?.length === 0
+  const readReason = (rs: string) => {
+    if (!supportedRead.includes(rs)) return `source doesn't support ${rs}`
+    return rs === 'INCREMENTAL' && noIncremental ? "this table can't be read incrementally" : null
+  }
   const writeReason = (m: string) => {
     if (destConnector && !destConnector.supported_write_modes?.includes(m))
       return `destination doesn't support ${m}`
@@ -316,13 +321,15 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
 
   // selectSource moves the read strategy when the catalog is already loaded; a draft restored
   // before it arrives has no such moment, and would stay on a strategy the source rejects.
+  // The table's schema, which says whether it can be read incrementally, arrives the same way.
   useEffect(() => {
-    if (supportedRead.length > 0 && !supportedRead.includes(readStrategy)) {
+    const offered = supportedRead.filter((rs) => rs !== 'INCREMENTAL' || !noIncremental)
+    if (offered.length > 0 && !offered.includes(readStrategy)) {
       // Deliberate, like the effect above: it depends on data that arrives asynchronously.
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setReadStrategy(supportedRead[0])
+      setReadStrategy(offered[0])
     }
-  }, [supportedRead, readStrategy])
+  }, [supportedRead, readStrategy, noIncremental])
 
   const readConfig = () => {
     const config: Record<string, unknown> = {}

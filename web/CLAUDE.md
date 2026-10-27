@@ -80,6 +80,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
 - **Key and cursor:**
   - The source's own primary key is preselected and locked (`sourceKey`).
   - The cursor picker offers only the schema's `cursor_columns` when it lists them, and with one, that is the cursor, derived in render (`cursor`).
+  - An empty `cursor_columns` means the table can't be read incrementally: `INCREMENTAL` isn't offered (`noIncremental` in `readReason`), and the edit form clears a saved cursor with a notice.
   - The edit form locks the key only when the saved key equals the source's (`keyLocked`).
   - It deselects a saved key or cursor column the table no longer has, and blocks Save with a notice.
 - **Wizard persistence:**

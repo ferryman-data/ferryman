@@ -461,3 +461,8 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 - The edit form shows the saved settings in words under the route ("File format: CSV · Delimiter: Semicolon (;) · …") and reads the columns with them. It never sends them: the server keeps them, and refuses a change.
 - Lint: the React Compiler's `preserve-manual-memoization` refused `supportedRead`'s `useMemo` once the connector's `read_schema` was passed to helpers in render (it can't see they only read it). The memo only kept the empty fallback stable, so it is now a module-level `NO_STRATEGIES` array and no memo.
 
+## A table that can't be read incrementally (2026-10-27)
+
+- A Delta table with deletion vectors or column mapping can be read only whole (the engine side is in `docs/decisions/engine-data.md`, "Delta tables in Blob Storage"). Its schema says so with `cursor_columns: []`, beside `null` for any column and a list for those columns only. This needed no new field.
+- The wizard and the edit form treat that as one more reason in `readReason`, so `INCREMENTAL` is hidden like any other invalid option. The wizard's read-strategy correction also moves off it, since the schema arrives after the strategy may have been chosen. The edit form clears a saved cursor and says the table "can no longer be read incrementally", which blocks Save until another read strategy is picked. Before, an empty list would have read "can be read incrementally only by , …".
+
