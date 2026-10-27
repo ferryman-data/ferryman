@@ -1,5 +1,6 @@
 import type { Connection, ReadOptions, ReadSchema } from '../api/client'
 import Select from '../components/Select'
+import { listStatus } from '../lib/listState'
 import ReadOptionFields from './ReadOptionFields'
 import TargetFields from './TargetFields'
 
@@ -15,7 +16,9 @@ interface Props {
   namespaceLocked: boolean
   namespaces: string[] | null
   stream: string
-  streams: string[]
+  // null until the list for the chosen source (and namespace) has loaded.
+  streams: string[] | null
+  streamsError: string | null
   // Tables that already have a pipeline in this namespace, by name, with that pipeline's name.
   taken: Record<string, { id: string; name: string }>
   onSelectSource: (id: string) => void
@@ -41,6 +44,11 @@ const connectionOption = (c: Connection) => ({
 })
 
 export default function RouteStep(p: Props) {
+  // Tables are listed once there is a source and, for one with a level above its tables, a
+  // choice of it. An empty answer says so: without it the step looked frozen.
+  const listed = Boolean(p.sourceConnId) && (!p.namespaceLabel || Boolean(p.namespace))
+  const streamsStatus = listed ? listStatus(p.streams, p.streamsError) : null
+  const where = p.namespaceLabel?.toLowerCase() ?? 'connection'
   return (
     <>
       <label>
@@ -67,7 +75,14 @@ export default function RouteStep(p: Props) {
           />
         </label>
       )}
-      {p.streams.length > 0 && (
+      {streamsStatus === 'loading' && <p className="muted">Loading tables…</p>}
+      {streamsStatus === 'empty' && (
+        <p className="muted">
+          Nothing to read in this {where}.
+          {p.namespaceLabel && !p.namespaceLocked && ` Choose another ${where}.`}
+        </p>
+      )}
+      {p.streams && p.streams.length > 0 && (
         <label>
           Table / stream
           <Select

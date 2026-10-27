@@ -170,11 +170,19 @@ Until now every UI check beyond vitest was a Playwright script run by hand in on
   - `extra-files` points it at pyproject's `$.project.version`; checked with its own TOML updater.
   - `bump-minor-pre-major`: a breaking change stays 0.x.
   - `bootstrap-sha` is master at the time (`4510ece`), so the first release lists what came after. A changelog of 336 earlier commits would be noise; that history is the log and these records.
-  - The manifest starts at 0.0.0, and the first `feat` makes the first release 0.1.0.
+  - The manifest starts at 0.0.0, and `initial-version` makes the first release 0.1.0 (below).
   - `design:` commits, the repository's own type, get a Design section; docs, tests, refactors, CI, chores and style are hidden.
   - `CHANGELOG.md` is release-please's to create: it inserts each release right under its first heading, so a hand-written intro ended up after the first release (measured with its updater). The intro is the README's "Releases and versions".
 - **`uv.lock` isn't release-please's to bump.** Its TOML updater can't select the project's entry: the filter `$.package[?(@.name==...)]` matched nothing, in three spellings. So the workflow's `lock` job runs `uv lock` on the release PR's branch after each update, and `tests/test_version.py` fails the PR if the two disagree.
 - **Images** are built in the same workflow as the release, because a release made with `GITHUB_TOKEN` starts no other workflow. Each is tagged `X.Y.Z` and `X.Y` by `docker/metadata-action`, and from the release's tag, not master's head.
 - **Tokens.** A PR or push made with `GITHUB_TOKEN` runs no CI, and CI must be green on all five jobs before a merge. So the workflow uses `secrets.RELEASE_PLEASE_TOKEN` when set: a fine-grained token with contents and pull-requests write on this repository. Without it, release-please still works, but the release PR shows no checks, and the repository must allow GitHub Actions to create pull requests (Settings → Actions → General).
 - **Not checked here:** the workflow has never run. Running actionlint in a container was refused in this sandbox, and release-please's dry run needs a GitHub token. The YAML parses; the config, and the outputs the jobs read (`release_created`, `version`, `tag_name`, `prs_created`, `pr.headBranchName`), were checked against the action's and the library's source.
+
+## The first release run (2026-10-27)
+
+The merge of the release setup (#113) ran the workflow for the first time. It couldn't open its pull request (the repository didn't yet allow GitHub Actions to create one), but the commit it pushed to its branch showed three mistakes in the setup above:
+
+- **It proposed 1.0.0.** With no release tagged, release-please doesn't read the manifest's 0.0.0 as a release ("Expected 1 releases, only found 0"); it starts at the strategy's `initialReleaseVersion()`, which is 1.0.0 unless the package sets `initial-version` (`strategies/base.js`, 17.11.2). The config now sets 0.1.0, and `tests/test_version.py` checks that the first release stays below 1.0.
+- **It listed the change twice.** Merge commits carry the pull request's title in their body ("Merge pull request #113 from …", then "feat: versioned releases …"). release-please splits a commit's body at every paragraph that starts with a conventional-commit type (`splitMessages` in `commit.js`), so the merge counted as a second `feat` beside the branch's own commit. Squash merging would avoid it but drops the branch's commits, which the merge-commit rule keeps. So a pull request's title is a plain sentence; the type belongs to its commits and its branch name. #113's merge is already in the history, so the first release's notes list it twice unless the line is removed from the release pull request before it is merged.
+- **Its branch is `release-please--branches--master--components--dataroute`,** not `release-please--branches--master`: release-please adds the component, from `package-name`, whatever `include-component-in-tag` says. The release tag is still `vX.Y.Z`.
 

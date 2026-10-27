@@ -52,7 +52,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [namespace, setNamespace] = useState(draft.namespace ?? '')
   const [namespaces, setNamespaces] = useState<string[] | null>(null)
   const [stream, setStream] = useState(draft.stream ?? '')
-  const [streams, setStreams] = useState<string[]>([])
+  const [streams, setStreams] = useState<string[] | null>(null)
   const [taken, setTaken] = useState<Record<string, { id: string; name: string }>>({})
   const [columns, setColumns] = useState<Record<string, string>>({})
   // How the source reads the stream (a folder's file format and CSV settings), for a source
@@ -386,7 +386,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setNamespaces(null)
     setStream('')
     setColumns({})
-    setStreams([])
+    setStreams(null)
     setTaken({})
     setPkEdit([])
     setSourceKey([])
@@ -467,7 +467,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     resetTargetEdits()
     setStream('')
     setColumns({})
-    setStreams([])
+    setStreams(null)
     setTaken({})
     setPkEdit([])
     setSourceKey([])
@@ -723,6 +723,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           namespaces={namespaces}
           stream={stream}
           streams={streams}
+          streamsError={error}
           taken={taken}
           onSelectSource={(id) => void selectSource(id)}
           onSelectNamespace={(n) => void selectNamespace(n)}

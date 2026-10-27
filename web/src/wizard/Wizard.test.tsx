@@ -278,6 +278,13 @@ describe('Wizard behavior step — only available options are offered', () => {
 })
 
 describe('Wizard gating', () => {
+  it('says when the source has nothing to read, rather than appearing frozen', async () => {
+    vi.spyOn(api, 'listStreams').mockResolvedValue({ streams: [], pipelines: {} })
+    renderWizard()
+    await choose('Source connection', 'pg-src (postgres)')
+    expect(await screen.findByText('Nothing to read in this connection.')).toBeInTheDocument()
+  })
+
   it('blocks Next on the route step until source, stream and destination are set', async () => {
     renderWizard()
     await screen.findByText('Route')

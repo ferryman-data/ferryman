@@ -16,7 +16,8 @@ function setup(over: Partial<Parameters<typeof RouteStep>[0]> = {}) {
     namespaceLocked: false,
     namespaces: null as string[] | null,
     stream: '',
-    streams: [] as string[],
+    streams: null as string[] | null,
+    streamsError: null as string | null,
     taken: {} as Record<string, { id: string; name: string }>,
     onSelectSource: vi.fn(),
     onSelectNamespace: vi.fn(),
@@ -56,6 +57,54 @@ describe('RouteStep progressive disclosure', () => {
     setup({ sourceConnId: 's1', streams: ['orders', 'customers'] })
     expect(labelled('Table / stream')).toBeTruthy()
     expect(labelled('Destination connection')).toBeFalsy()
+  })
+
+  it('says it is loading the tables until they arrive', () => {
+    setup({ sourceConnId: 's1' })
+    expect(screen.getByText('Loading tables…')).toBeInTheDocument()
+    expect(labelled('Table / stream')).toBeFalsy()
+  })
+
+  it('says when there is nothing to read, rather than showing nothing', () => {
+    setup({ sourceConnId: 's1', streams: [] })
+    expect(screen.getByText('Nothing to read in this connection.')).toBeInTheDocument()
+    expect(screen.queryByText('Loading tables…')).not.toBeInTheDocument()
+    expect(labelled('Table / stream')).toBeFalsy()
+  })
+
+  it('offers another namespace when the chosen one is empty', () => {
+    setup({
+      sourceConnId: 's1',
+      namespaceLabel: 'Container',
+      namespaces: ['wism'],
+      namespace: 'wism',
+      streams: [],
+    })
+    expect(
+      screen.getByText('Nothing to read in this container. Choose another container.'),
+    ).toBeInTheDocument()
+  })
+
+  it('offers no other namespace when the connection sets it', () => {
+    setup({
+      sourceConnId: 's1',
+      namespaceLabel: 'Container',
+      namespace: 'wism',
+      namespaceLocked: true,
+      streams: [],
+    })
+    expect(screen.getByText('Nothing to read in this container.')).toBeInTheDocument()
+  })
+
+  it('lists no tables before a namespace is chosen, and shows no loading for them', () => {
+    setup({ sourceConnId: 's1', namespaceLabel: 'Container', namespaces: ['wism'] })
+    expect(screen.queryByText('Loading tables…')).not.toBeInTheDocument()
+  })
+
+  it('leaves a failed listing to the page error', () => {
+    setup({ sourceConnId: 's1', streamsError: 'Azure Storage refused the request' })
+    expect(screen.queryByText('Loading tables…')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Nothing to read/)).not.toBeInTheDocument()
   })
 
   it('reveals the destination only once a table is picked', () => {

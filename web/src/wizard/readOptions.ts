@@ -1,23 +1,27 @@
 import type { JsonSchemaProp, ReadOptions, ReadSchema } from '../api/client'
 
+// Whether a field with x-when is shown: while each named setting has that value, or one of
+// those values.
+const shownFor = (prop: JsonSchemaProp, values: ReadOptions) =>
+  Object.entries(prop['x-when'] ?? {}).every(([other, value]) =>
+    Array.isArray(value) ? value.some((v) => values[other] === v) : values[other] === value,
+  )
+
 // The settings shown, in schema order, with their values: what the user changed over what the
-// server read the columns with, else the field's default. A field with x-when is shown only
-// while each named setting has that value, so a CSV option is never sent for Parquet.
+// server read the columns with, else the field's default. A field hidden by x-when is never sent
+// (a CSV option for Parquet), nor is a blank text one, which is the same as leaving it unset.
 export function shownReadOptions(schema: ReadSchema, values: ReadOptions): ReadOptions {
   const out: ReadOptions = {}
   for (const [key, prop] of Object.entries(schema.properties ?? {})) {
-    const when = prop['x-when'] ?? {}
-    if (!Object.entries(when).every(([other, value]) => out[other] === value)) continue
+    if (!shownFor(prop, out)) continue
     const value = values[key] ?? prop.default
-    if (value !== undefined) out[key] = value
+    if (value !== undefined && value !== '') out[key] = value
   }
   return out
 }
 
 export function readOptionFields(schema: ReadSchema, shown: ReadOptions): [string, JsonSchemaProp][] {
-  return Object.entries(schema.properties ?? {}).filter(([, prop]) =>
-    Object.entries(prop['x-when'] ?? {}).every(([other, value]) => shown[other] === value),
-  )
+  return Object.entries(schema.properties ?? {}).filter(([, prop]) => shownFor(prop, shown))
 }
 
 // What a shown setting still needs, as the wizard's blocker says it; null when they are complete.

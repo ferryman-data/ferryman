@@ -24,6 +24,35 @@ describe('read options', () => {
     expect(readOptionProblem(BLOB_READ_SCHEMA, { ...shown, csv_custom_delimiter: '~' })).toBeNull()
   })
 
+  it('offers the file name filter for every file format but a Delta table, and sends it only when set', () => {
+    const fields = (options: Record<string, string>) =>
+      readOptionFields(BLOB_READ_SCHEMA, shownReadOptions(BLOB_READ_SCHEMA, options)).map(([k]) => k)
+    expect(fields({ file_format: 'parquet' })).toEqual(['file_format', 'file_name_contains'])
+    expect(fields({ file_format: 'delta' })).toEqual(['file_format'])
+    expect(shownReadOptions(BLOB_READ_SCHEMA, { file_format: 'parquet', file_name_contains: '' })).toEqual({
+      file_format: 'parquet',
+    })
+    expect(
+      shownReadOptions(BLOB_READ_SCHEMA, { file_format: 'delta', file_name_contains: '_Added_' }),
+    ).toEqual({ file_format: 'delta' })
+    expect(
+      describeReadOptions(BLOB_READ_SCHEMA, { file_format: 'json', file_name_contains: '_Added_' }),
+    ).toBe('File format: JSON · File names containing: _Added_')
+  })
+
+  it('offers JSON read whole for JSON and JSON Lines, one column per field by default', () => {
+    expect(shownReadOptions(BLOB_READ_SCHEMA, { file_format: 'jsonl' })).toEqual({
+      file_format: 'jsonl',
+      json_columns: 'fields',
+    })
+    expect(shownReadOptions(BLOB_READ_SCHEMA, { file_format: 'parquet', json_columns: 'payload' })).toEqual({
+      file_format: 'parquet',
+    })
+    expect(describeReadOptions(BLOB_READ_SCHEMA, { file_format: 'json', json_columns: 'payload' })).toBe(
+      'File format: JSON · Columns: The whole object, as payload',
+    )
+  })
+
   it('asks for a format when the folder gave none', () => {
     expect(readOptionProblem(BLOB_READ_SCHEMA, shownReadOptions(BLOB_READ_SCHEMA, {}))).toBe(
       'Pick a file format.',

@@ -35,7 +35,11 @@ _PROVENANCE = {FILE_COLUMN: "text", ROW_COLUMN: "bigint", MODIFIED_COLUMN: "time
 # A Delta table's rows carry the table version they were read from instead: its files' names and
 # times say nothing about which of their rows are live.
 VERSION_COLUMN = "_delta_version"
+# A JSON row read whole, under the json_columns setting "payload".
+PAYLOAD_COLUMN = "payload"
 _DELTA_LOG = "_delta_log/"
+# The stream that is the whole container, every folder included.
+WHOLE_CONTAINER = "*"
 # The account-key settings delta-rs takes from the environment, which it signs with ahead of a
 # SAS: a worker carrying one would read every SAS connection's account with the deployment's key.
 _ACCOUNT_KEY_ENV = ("azure_storage_account_key", "azure_storage_access_key", "azure_storage_master_key")
@@ -46,7 +50,7 @@ _CHANGES = {"delete": Operation.DELETE, "update_postimage": Operation.UPDATE, "i
 # A change file VACUUM has removed, which no retry brings back.
 _GONE = re.compile(r"Object at location \S+ not found")
 
-_FORMATS = {".csv": "csv", ".parquet": "parquet", ".jsonl": "jsonl", ".ndjson": "jsonl"}
+_FORMATS = {".csv": "csv", ".parquet": "parquet", ".jsonl": "jsonl", ".ndjson": "jsonl", ".json": "json"}
 _API_VERSION = "2023-11-03"
 _DELIMITERS = {"comma": ",", "semicolon": ";", "tab": "\t", "pipe": "|"}
 _QUOTES = {"double": '"', "single": "'", "none": None}
@@ -54,7 +58,7 @@ _QUOTES = {"double": '"', "single": "'", "none": None}
 _ENCODINGS = {"utf-8": "utf-8-sig", "utf-16": "utf-16", "latin-1": "latin-1", "windows-1252": "cp1252"}
 _CSV_DEFAULTS = {"csv_delimiter": "comma", "csv_header": True, "csv_quote": "double", "csv_encoding": "utf-8"}
 # Chosen when a pipeline names no format and a folder holds as many files of two.
-_FORMAT_ORDER = ("csv", "parquet", "jsonl")
+_FORMAT_ORDER = ("csv", "parquet", "jsonl", "json")
 # Columns and types come from the newest files of a folder, not all of them: reading every file
 # to plan a run would read the folder twice.
 _SAMPLE_FILES = 20
@@ -63,6 +67,8 @@ _SAMPLE_LINES = 1000
 _LIST_LIMIT = 50_000
 _CHUNK_BYTES = 1 << 20
 _PARQUET_BATCH_ROWS = 10_000
+# A .json file is one object, parsed whole: a larger one is refused rather than held in memory.
+_JSON_FILE_BYTES = 64 << 20
 # A file that changed this close to the listing is left for the next INCREMENTAL run: a listing
 # is not a snapshot, and a blob committed while it ran can carry an older time than one it
 # returned, so following the newest time seen would skip it for good.
@@ -152,8 +158,9 @@ class _BlobService:
         with self.request(container or "", query) as response:
             response.read()
 
-    def blobs(self, container: str, prefix: str) -> tuple[list[_Blob], datetime | None]:
-        # Every blob under the prefix, and the server's time when the listing began.
+    def blobs(self, container: str, prefix: str, limit: int | None = None) -> tuple[list[_Blob], datetime | None]:
+        # Every blob under the prefix, or the first `limit` of them, and the server's time when the
+        # listing began.
         out, started = [], None
         for element, date_header in self._pages(
             container, {"restype": "container", "comp": "list", "prefix": prefix, "maxresults": "5000"}, "Blob"
@@ -167,7 +174,7 @@ class _BlobService:
                 size=int(props.findtext("Content-Length") or 0),
                 etag=props.findtext("Etag") or "",
             ))
-            if len(out) >= _LIST_LIMIT and not prefix:
+            if limit is not None and len(out) >= limit:
                 break
         return out, started
 
@@ -450,10 +457,35 @@ class AzureBlobSource(BaseSource):
                 "type": "string",
                 "title": "File format",
                 "enum": [*_FORMAT_ORDER, "delta"],
-                "x-enum-titles": {"csv": "CSV", "parquet": "Parquet", "jsonl": "JSON Lines", "delta": "Delta table"},
+                "x-enum-titles": {
+                    "csv": "CSV", "parquet": "Parquet", "jsonl": "JSON Lines", "json": "JSON", "delta": "Delta table",
+                },
                 "description": (
-                    "Only the folder's files of this format are read: .csv; .parquet; .jsonl or .ndjson. "
-                    "A Delta table is a folder with a _delta_log, read as the table's current rows."
+                    "Only the folder's files of this format are read: .csv; .parquet; .jsonl or .ndjson, an "
+                    "object per line; .json, one object per file. A Delta table is a folder with a _delta_log, "
+                    "read as the table's current rows."
+                ),
+            },
+            "file_name_contains": {
+                "type": "string",
+                "title": "File names containing",
+                "examples": ["_OrderPlaced_"],
+                "x-when": {"file_format": list(_FORMAT_ORDER)},
+                "description": (
+                    "Only files whose names hold this text are read, matching case, as when a folder mixes "
+                    "kinds of file. The name is the file's own, without its folders. Leave blank for every file."
+                ),
+            },
+            "json_columns": {
+                "type": "string",
+                "title": "Columns",
+                "enum": ["fields", "payload"],
+                "x-enum-titles": {"fields": "One per field", "payload": f"The whole object, as {PAYLOAD_COLUMN}"},
+                "default": "fields",
+                "x-when": {"file_format": ["jsonl", "json"]},
+                "description": (
+                    f"A column for each of the objects' fields, typed from their values; or each object whole "
+                    f"in one jsonb column, {PAYLOAD_COLUMN}, whatever fields it has."
                 ),
             },
             "csv_delimiter": {
@@ -550,23 +582,19 @@ class AzureBlobSource(BaseSource):
             raise
 
     def list_streams(self) -> list[str]:
-        blobs, _ = self._service.blobs(self._require_container(), "")
-        folders, tables = set(), set()
+        blobs, _ = self._service.blobs(self._require_container(), "", limit=_LIST_LIMIT)
+        # A Delta table is its folder; its partition folders hold Parquet files, which read on
+        # their own would include rows the table has deleted. A folder above one reads around it.
+        tables = _tables(blob.name for blob in blobs)
+        folders, files = set(), False
         for blob in blobs:
-            # A Delta table is its folder; its partition folders hold Parquet files, which
-            # read on their own would include rows the table has deleted.
-            table, marker, _ = ("/" + blob.name).partition("/" + _DELTA_LOG)
-            if marker:
-                tables.add(table.lstrip("/"))
+            if _format_of(blob.name) is None or _hidden(blob.name) or _in_table(blob.name, tables):
                 continue
-            if _format_of(blob.name) is None or _hidden(blob.name):
-                continue
+            files = True
             folders.update(_folders(blob.name.split("/")[:-1]))
-        for table in tables:
-            folders.update(_folders(table.split("/")) if table else ())
-        return sorted(
-            f for f in folders if not any(t == "" or f.startswith(t + "/") for t in tables)
-        )
+        folders.update(t for t in tables if t)
+        streams = sorted(f for f in folders if not any(t == "" or f.startswith(t + "/") for t in tables))
+        return [WHOLE_CONTAINER, *streams] if files else streams
 
     def discover(self, stream: str) -> SourceSchema:
         container = self._require_container()
@@ -577,7 +605,9 @@ class AzureBlobSource(BaseSource):
             return schema
         options = self._settings(fmt)
         columns: dict[str, str | None] = {}
-        if files:
+        if files and options.get("json_columns") == "payload":
+            columns[PAYLOAD_COLUMN] = "jsonb"
+        elif files:
             # Oldest first, so a column keeps its place as the folder gains newer ones.
             for blob in files[-_SAMPLE_FILES:]:
                 for name, pg_type in self._sample(container, blob, fmt, options):
@@ -622,8 +652,12 @@ class AzureBlobSource(BaseSource):
                 watermark = datetime.fromisoformat(state["cursor_value"])
                 files = [f for f in files if f.modified > watermark]
         data_columns = {c: t for c, t in schema.columns.items() if c not in _PROVENANCE}
+        payload = options.get("json_columns") == "payload"
         for blob in files:
             for row_number, row in enumerate(self._rows(container, blob, fmt, options), 1):
+                if payload:
+                    yield self._record(stream, blob, row_number, {PAYLOAD_COLUMN: JsonText(_json_text(row))})
+                    continue
                 unknown = [c for c in row if c not in data_columns]
                 if unknown:
                     raise PipelineConfigError(
@@ -639,10 +673,14 @@ class AzureBlobSource(BaseSource):
                             f"{blob.name}, row {row_number}: {column} holds {str(row[column])[:40]!r}, which "
                             f"doesn't fit its type {pg_type}, worked out from the folder's newest files"
                         ) from None
-                values[FILE_COLUMN] = blob.name
-                values[ROW_COLUMN] = row_number
-                values[MODIFIED_COLUMN] = blob.modified
-                yield Record(stream=stream, data=values, extracted_at=datetime.now(timezone.utc))
+                yield self._record(stream, blob, row_number, values)
+
+    @staticmethod
+    def _record(stream: str, blob: _Blob, row_number: int, values: dict) -> Record:
+        values[FILE_COLUMN] = blob.name
+        values[ROW_COLUMN] = row_number
+        values[MODIFIED_COLUMN] = blob.modified
+        return Record(stream=stream, data=values, extracted_at=datetime.now(timezone.utc))
 
     def _require_container(self) -> str:
         if not self._container:
@@ -654,26 +692,37 @@ class AzureBlobSource(BaseSource):
         # the newer file's wins), and that format. With none set, the format most of its files
         # have: what the wizard offers first, and how a pipeline made before formats were a
         # pipeline setting reads.
-        folder = stream.strip("/")
-        if not folder:
-            raise PipelineConfigError("Choose a folder: files at the top of a container aren't read")
-        prefix = folder + "/"
+        whole = stream == WHOLE_CONTAINER
+        folder = "" if whole else stream.strip("/")
+        if not folder and not whole:
+            raise PipelineConfigError(f"Choose a folder, or {WHOLE_CONTAINER} for the whole container")
+        prefix = folder + "/" if folder else ""
         chosen = self.read_options.get("file_format")
-        if self._is_delta(container, folder):
+        contains = self.read_options.get("file_name_contains") or None
+        if whole and self._service.has_blobs(container, _DELTA_LOG):
+            raise PipelineConfigError("The container is itself a Delta table: a Delta table is read from a folder")
+        if not whole and self._is_delta(container, folder):
             if chosen not in (None, "delta"):
                 raise PipelineConfigError(
                     f"{folder} is a Delta table: read as {chosen} files it would include rows the table "
                     f"has deleted. Choose Delta table as its file format"
                 )
+            if contains:
+                raise PipelineConfigError(f"{folder} is a Delta table, read whole: leave File names containing blank")
             return [], None, "delta"
         if chosen == "delta":
-            raise PipelineConfigError(f"{folder} isn't a Delta table: it has no {_DELTA_LOG.rstrip('/')} folder")
+            where = "The container" if whole else folder
+            raise PipelineConfigError(f"{where} isn't a Delta table: it has no {_DELTA_LOG.rstrip('/')} folder")
         blobs, started = self._service.blobs(container, prefix)
+        # The files of a Delta table below are the table's, and include rows it has deleted.
+        tables = _tables(blob.name[len(prefix):] for blob in blobs)
         found: dict[str, list[_Blob]] = {}
         for blob in blobs:
             inside = blob.name[len(prefix):]
             fmt = _format_of(blob.name)
-            if fmt is None or _hidden(inside):
+            if fmt is None or _hidden(inside) or _in_table(inside, tables):
+                continue
+            if contains and contains not in posixpath.basename(blob.name):
                 continue
             found.setdefault(fmt, []).append(blob)
         fmt = chosen or next(
@@ -683,12 +732,20 @@ class AzureBlobSource(BaseSource):
         return files, started, fmt
 
     def _settings(self, fmt: str | None) -> dict:
-        # The pipeline's settings as this read uses them: the format, and for CSV every option
-        # with its default filled in, so a pipeline made from them reads exactly this way.
-        if fmt != "csv":
-            return {"file_format": fmt} if fmt else {}
-        given = {k: v for k, v in self.read_options.items() if k.startswith("csv_")}
-        return {"file_format": fmt, **_CSV_DEFAULTS, **given}
+        # The pipeline's settings as this read uses them: the format, the file name filter when
+        # set, and every option of the format with its default filled in, so a pipeline made from
+        # them reads exactly this way.
+        if not fmt:
+            return {}
+        out = {"file_format": fmt}
+        if self.read_options.get("file_name_contains"):
+            out["file_name_contains"] = self.read_options["file_name_contains"]
+        if fmt == "csv":
+            given = {k: v for k, v in self.read_options.items() if k.startswith("csv_")}
+            out.update(_CSV_DEFAULTS, **given)
+        elif fmt in ("jsonl", "json"):
+            out["json_columns"] = self.read_options.get("json_columns", "fields")
+        return out
 
     def _sample(self, container: str, blob: _Blob, fmt: str, options: dict) -> list[tuple[str, str | None]]:
         if fmt == "parquet":
@@ -711,10 +768,17 @@ class AzureBlobSource(BaseSource):
         if fmt == "parquet":
             yield from self._parquet(container, blob, self._parquet_rows)
             return
+        if fmt == "json" and blob.size > _JSON_FILE_BYTES:
+            raise PipelineConfigError(
+                f"{blob.name} is {blob.size >> 20} MiB; a .json file is read as one object, up to "
+                f"{_JSON_FILE_BYTES >> 20} MiB"
+            )
         body = _Body(self._service.get(container, blob), lambda: self._cancelled)
         try:
             if fmt == "csv":
                 yield from self._csv_rows(blob, body, options, header_only)
+            elif fmt == "json":
+                yield self._json_object(blob, body)
             else:
                 yield from self._jsonl_rows(blob, body)
         except _Cancelled:
@@ -765,6 +829,20 @@ class AzureBlobSource(BaseSource):
             if not isinstance(row, dict):
                 raise PipelineConfigError(f"{blob.name}, line {number} is not a JSON object")
             yield row
+
+    def _json_object(self, blob: _Blob, body) -> dict:
+        # A .json file is one row. JSON Lines named .json fails here: the first line's object is
+        # followed by more.
+        try:
+            text = io.BufferedReader(body, _CHUNK_BYTES).read().decode("utf-8-sig")
+            row = json.loads(text, parse_float=Decimal, parse_constant=_no_constants)
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise PipelineConfigError(
+                f"{blob.name} isn't one JSON object: {exc}. A file of an object per line is JSON Lines, named .jsonl"
+            ) from exc
+        if not isinstance(row, dict):
+            raise PipelineConfigError(f"{blob.name} isn't one JSON object: a .json file is read as one row")
+        return row
 
     def _parquet(self, container: str, blob: _Blob, read) -> Iterator:
         # What read(file) yields, the file open throughout: a batch of rows at a time, so a
@@ -951,6 +1029,20 @@ def _format_of(name: str) -> str | None:
 def _hidden(path: str) -> bool:
     # Spark's and Hadoop's markers and temporary files (_SUCCESS, _temporary/, .part.crc).
     return any(part.startswith(("_", ".")) for part in path.split("/"))
+
+
+def _tables(names) -> set[str]:
+    # The Delta tables among these paths: each folder holding a _delta_log, "" for the top.
+    tables = set()
+    for name in names:
+        table, marker, _ = ("/" + name).partition("/" + _DELTA_LOG)
+        if marker:
+            tables.add(table.lstrip("/"))
+    return tables
+
+
+def _in_table(path: str, tables: set[str]) -> bool:
+    return any(t == "" or path.startswith(t + "/") for t in tables)
 
 
 def _folders(parts: list[str]) -> set[str]:
