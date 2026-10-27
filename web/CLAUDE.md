@@ -91,6 +91,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - A dialog that takes input keeps it, with the server's reason in `error`, when the request fails.
   - A permission you don't hold is a disabled box, explained once in visible text above the grid (`CANT_GRANT_NOTE`, linked by `aria-describedby`), never in a tip per box.
   - The connection form is rendered from the connector's `config_schema` (`title`, `examples`, `x-secret`, `x-group`, `x-pair`, `display_name`). Its presentation lives in the schema, not in the SPA.
+  - A source with a `read_schema` (a folder's file settings) shows it on the Route step under the table (`ReadOptionFields`, rendered like the connection form, with `x-when` and `x-enum-titles`). Only what the user changed is state (`readOptionsEdit`); the rest is the schema answer's `read_options`. A change resets the key and cursor and reads the columns again. The edit form shows the saved settings, fixed.
   - A connector with `cloud_sign_in` offers **Sign in with**: its own secret (named by the title of the secret in `cloud_replaces`: Password, SAS token), or a credential from `/connections/cloud-credentials`. With a credential its `cloud_replaces` are hidden and never sent; without, those that aren't secrets are required. What each cloud needs is the catalog's `cloud_needs`.
 - **No `title` attributes.** A button's short label is a `Tooltip`, a cut value `FullText`; anything a row has no room for (exact times, full ids, lists) goes in a details dialog or an expanded row, and a meaning in visible text.
 - **Tooltips:** a field's help is an ⓘ tip, `components/FieldTip` beside the `<label>`, a `button.tip` with a `role="tooltip"` `.tip-text` the field references by `aria-describedby`. Never put it, or any hint, inside the label: its text becomes part of the field's name.
@@ -149,7 +150,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - weights `--fw-regular`, `--fw-medium` (controls, labels), `--fw-semibold` (titles). No 700;
   - control heights `--h-xs/sm/md/lg` 24/28/32/36; rows `--row-h` 32 and `--row-h-actions` 40;
   - radii `--radius-sm/md/lg/full`;
-  - widths `--w-form` 460 and `--w-form-wide` 960. A page has no width cap. A settings form on its own page (`.form-page`: connection, cloud credential) fills the page in columns of at least 320px, at most three, and is one column on a phone; a radio row in it keeps `--w-form`, and the role boxes (`.access-roles`) flow into as many columns of at least 220px as fit;
+  - widths `--w-form` 460 and `--w-form-wide` 960. A page has no width cap. A settings form on its own page (`.form-page`: connection, cloud credential) fills the page in columns of at least 320px, at most three, and is one column on a phone; a radio row in it, or in the wizard's card, keeps `--w-form`, a field for a character or two (`input.short`) is as wide as what it holds, and the role boxes (`.access-roles`) flow into as many columns of at least 220px as fit;
   - `--gap-actions` 12 between every group of buttons.
 - **Controls:** buttons, inputs and selects take a height token and centre their content with inline-flex, never vertical padding. Icon buttons are outlined.
 - **Surfaces:**

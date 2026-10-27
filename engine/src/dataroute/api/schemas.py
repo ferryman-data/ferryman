@@ -318,6 +318,8 @@ class CatalogConnectorOut(BaseModel):
     supported_write_modes: list[str] | None = None
     supported_delete_strategies: list[str] | None = None
     target_schema: dict | None = None
+    # JSON Schema of the settings a pipeline gives a source on how to read (read_config.options).
+    read_schema: dict | None = None
     max_name_bytes: int | None = None
     # The clouds whose credentials it can sign in with, in place of a password.
     cloud_sign_in: list[str] | None = None
@@ -366,6 +368,7 @@ class StreamSchemaOut(BaseModel):
     not_null: list[str]
     primary_key: list[str] = []
     cursor_columns: list[str] | None = None
+    read_options: dict | None = None
 
 
 class ValidationOut(BaseModel):

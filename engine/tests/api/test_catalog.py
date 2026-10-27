@@ -228,3 +228,15 @@ def test_options_give_the_deployments_default_run_time_limit(client, user, monke
     assert client.get("/catalog/options").json()["run_timeout_default_seconds"] == 86_400
     monkeypatch.setenv("DATAROUTE_RUN_TIMEOUT_SECONDS", "3600")
     assert client.get("/catalog/options").json()["run_timeout_default_seconds"] == 3600
+
+
+def test_catalog_publishes_what_a_pipeline_sets_on_how_a_source_reads(client, user):
+    # A folder's file format and CSV settings are a pipeline's, not the connection's.
+    _login(client, user)
+    by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
+    blob = by[("azureblob", "source")]
+    assert {"file_format", "csv_delimiter", "csv_header", "csv_quote", "csv_encoding"} <= set(
+        blob["read_schema"]["properties"]
+    )
+    assert "csv_delimiter" not in blob["config_schema"]["properties"]
+    assert "read_schema" not in by[("postgres", "source")]

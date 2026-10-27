@@ -31,6 +31,9 @@ class SourceSchema:
     # The only columns an INCREMENTAL read can follow, when the source can follow just some (a
     # folder of files, by when each file changed); None means any column.
     cursor_columns: list[str] | None = None
+    # The read settings this schema was read with (base.read_schema), defaults and anything the
+    # source worked out filled in; None for a source that takes none.
+    read_options: dict | None = None
 
 
 @dataclass
@@ -73,6 +76,13 @@ class BaseSource(ABC):
     # The token to sign in with instead, set by secrets.resolve_connection on this instance just
     # before connect(), so it never sits in a config. None signs in with the config's password.
     cloud_token: str | None = None
+    # JSON Schema of the settings a pipeline gives this source on how to read its stream (a
+    # folder's file format), stored as read_config.options and fixed once the pipeline exists.
+    # Empty: the source takes none.
+    read_schema: dict = {}
+    # Those settings, checked, set by validation.apply_read_options on this instance before
+    # connect(), as cloud_token is. Empty when the pipeline gives none.
+    read_options: dict = {}
 
     @abstractmethod
     def connect(self, config: dict) -> None: ...

@@ -40,6 +40,24 @@ def apply_namespace(source, config: dict, namespace: str | None) -> dict:
     return config
 
 
+def apply_read_options(source, read_config: dict | None) -> None:
+    # The pipeline's settings on how to read its stream (read_config.options), checked against
+    # what the source declares it takes and set on the source for connect() and the reads.
+    options = (read_config or {}).get("options")
+    source.read_options = {}
+    if options is None:
+        return
+    schema = getattr(source, "read_schema", None)
+    if not isinstance(schema, dict) or not schema:
+        raise PipelineConfigError(f"{source.name} takes no read options")
+    try:
+        jsonschema.validate(instance=options, schema=schema)
+    except jsonschema.ValidationError as exc:
+        where = ".".join(str(p) for p in exc.absolute_path) or "<root>"
+        raise PipelineConfigError(f"{source.name} read options invalid: {exc.message} (at {where})") from exc
+    source.read_options = dict(options)
+
+
 def validate_target_config(destination, target_config: dict | None) -> None:
     # Where a pipeline writes, checked against what the destination declares it takes.
     if not target_config:

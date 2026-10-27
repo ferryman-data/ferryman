@@ -57,9 +57,23 @@ export interface JsonSchemaProp {
   'x-default-from'?: 'source.namespace' | 'source.stream'
   description?: string
   enum?: string[]
-  default?: string
+  default?: string | boolean
   examples?: (string | number)[]
+  minLength?: number
+  maxLength?: number
+  // A source's read settings: each choice's name on the form, and the values of other settings
+  // this one is shown for.
+  'x-enum-titles'?: Record<string, string>
+  'x-when'?: Record<string, string>
 }
+
+// What a source says a pipeline may set about how it reads its stream (a folder's file format),
+// stored as read_config.options.
+export interface ReadSchema {
+  properties?: Record<string, JsonSchemaProp>
+}
+
+export type ReadOptions = Record<string, string | boolean>
 
 // What a destination says a pipeline may set about where it writes.
 export interface TargetSchema {
@@ -87,6 +101,7 @@ export interface ConnectorCatalogEntry {
   namespace?: { key: string; label: string; default: string | null; creatable?: boolean }
   // Destinations: what a pipeline can set about where it writes (namespace, table).
   target_schema?: TargetSchema
+  read_schema?: ReadSchema | null
   // The longest a destination's schema or table name may be, in UTF-8 bytes; absent for none.
   max_name_bytes?: number | null
   supported_write_modes?: string[]
@@ -162,6 +177,9 @@ export interface StreamSchema {
   primary_key?: string[]
   // The only columns an INCREMENTAL read can follow; absent or null: any column.
   cursor_columns?: string[] | null
+  // The read settings the columns were read with, defaults and what the source worked out
+  // filled in; absent or null for a source that takes none.
+  read_options?: ReadOptions | null
 }
 
 export interface RunPage {
@@ -429,6 +447,14 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 const namespaceQuery = (namespace?: string) =>
   namespace ? `?namespace=${encodeURIComponent(namespace)}` : ''
 
+const schemaQuery = (namespace?: string, options?: ReadOptions) => {
+  const params = new URLSearchParams()
+  if (namespace) params.set('namespace', namespace)
+  if (options) params.set('options', JSON.stringify(options))
+  const query = params.toString()
+  return query ? `?${query}` : ''
+}
+
 export const api = {
   login: (email: string, password: string) => request<User>('POST', '/auth/login', { email, password }),
   logout: () => request<void>('POST', '/auth/logout'),
@@ -550,10 +576,10 @@ export const api = {
       'GET',
       `/connections/${connId}/streams${namespaceQuery(namespace)}`,
     ),
-  streamSchema: (connId: string, stream: string, namespace?: string) =>
+  streamSchema: (connId: string, stream: string, namespace?: string, options?: ReadOptions) =>
     request<StreamSchema>(
       'GET',
-      `/connections/${connId}/streams/${encodeURIComponent(stream)}/schema${namespaceQuery(namespace)}`,
+      `/connections/${connId}/streams/${encodeURIComponent(stream)}/schema${schemaQuery(namespace, options)}`,
     ),
 
   listPipelines: () => request<Pipeline[]>('GET', '/pipelines'),

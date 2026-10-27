@@ -361,7 +361,7 @@ def test_config_schema_rejects_typos_and_bad_values(connector, config):
     (PostgresSource(), {**_PG_OK, "port": 5432, "sslmode": "verify-full", "schema": "s", "password": "p"}),
     (PostgresDestination(), {**_PG_OK, "sslmode": "disable"}),
     (AzureSqlSource(), {**_AZ_OK, "port": 1433, "encrypt": "yes", "trust_server_certificate": "no"}),
-    (AzureBlobSource(), {**_BLOB_OK, "container": "landing-zone", "csv_delimiter": "tab", "sas_token": "sv=1&sig=x"}),
+    (AzureBlobSource(), {**_BLOB_OK, "container": "landing-zone", "sas_token": "sv=1&sig=x"}),
 ])
 def test_config_schema_accepts_valid_configs(connector, config):
     validate_connector_config(connector, config)
@@ -635,3 +635,32 @@ def test_a_destination_without_a_namespace_only_checks_the_table():
 
 def test_the_postgres_destination_declares_what_postgres_allows():
     assert PostgresDestination.max_name_bytes == 63
+
+
+# --- apply_read_options: a pipeline's settings on how a source reads its stream ---
+
+from dataroute.connectors.validation import apply_read_options  # noqa: E402
+
+
+def test_read_options_are_checked_against_the_sources_read_schema():
+    source = AzureBlobSource()
+    apply_read_options(source, {"options": {"file_format": "csv", "csv_delimiter": "tab"}})
+    assert source.read_options == {"file_format": "csv", "csv_delimiter": "tab"}
+    apply_read_options(source, {"cursor_column": "x"})
+    assert source.read_options == {}
+
+
+@pytest.mark.parametrize("options, match", [
+    ({"file_format": "xml"}, "file_format"),
+    ({"file_format": "csv", "csv_delimiter": "custom"}, "csv_custom_delimiter"),
+    ({"file_format": "csv", "csv_delimiter": "custom", "csv_custom_delimiter": "||"}, "csv_custom_delimiter"),
+    ({"file_format": "csv", "delimiter": ","}, "delimiter"),
+])
+def test_read_options_the_schema_refuses_are_a_config_error(options, match):
+    with pytest.raises(PipelineConfigError, match=match):
+        apply_read_options(AzureBlobSource(), {"options": options})
+
+
+def test_a_source_without_read_settings_takes_no_options():
+    with pytest.raises(PipelineConfigError, match="takes no read options"):
+        apply_read_options(PostgresSource(), {"options": {"file_format": "csv"}})

@@ -451,3 +451,13 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 - The edit form shows everything on one page, so `KeyStep` sits under the behavior options there, at the card's width, rather than beside them.
 - The column table's last column (Type) now takes the spare width. Spread evenly, the spare width put a wide gap between the boxes and the names. It isn't a `.grow` column, which cuts its value short: this table scrolls when it must, rather than hide a type. The `col-table` never had a `.grow` column.
 - A wizard draft saved in a browser tab before this change and reopened at `?step=3` now opens on Behavior rather than Schedule & review; drafts live only in `sessionStorage`.
+
+## A folder's file settings on the wizard's Route step (2026-10-27)
+
+- The user's call: a folder's file format and CSV settings are the pipeline's, not the connection's (the engine side is in `docs/decisions/engine-data.md`). They sit on the Route step under the table, because the next step's columns are read with them.
+- `ReadOptionFields` renders the source's `read_schema` as the connection form renders `config_schema`: a choice as a row of radios, yes or no as a switch, text as an input, each with its tip. `x-when` hides the CSV settings for Parquet and JSON Lines, and the custom delimiter until "Another character" is picked. Hidden settings are never sent.
+- The first answer comes from the server: asked with no settings, the schema endpoint reads the folder with the format most of its files have and returns the settings it used (`read_options`), which the form shows as chosen. Only what the user changes is state (`readOptionsEdit`), kept in the draft. A change resets the key and cursor, as a new table does, and reads the columns again, latest-wins. An unfinished setting (no custom delimiter yet) holds Next with its reason and asks for no columns.
+- In the wizard's 960px card a three-choice radio row spread its options 300px apart, as SSL mode's did on the connection form, so radio rows there keep `--w-form` too. The one-character custom delimiter was a 900px field; `input.short` makes it 72px.
+- The edit form shows the saved settings in words under the route ("File format: CSV · Delimiter: Semicolon (;) · …") and reads the columns with them. It never sends them: the server keeps them, and refuses a change.
+- Lint: the React Compiler's `preserve-manual-memoization` refused `supportedRead`'s `useMemo` once the connector's `read_schema` was passed to helpers in render (it can't see they only read it). The memo only kept the empty fallback stable, so it is now a module-level `NO_STRATEGIES` array and no memo.
+

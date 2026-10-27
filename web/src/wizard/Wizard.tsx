@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
@@ -7,6 +7,7 @@ import {
   type Connection,
   type ConnectorCatalogEntry,
   type ValidateResult,
+  type ReadOptions,
 } from '../api/client'
 import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
 import { byteLength } from '../lib/bytes'
@@ -15,11 +16,15 @@ import { suggestName } from '../lib/schedule'
 import RouteStep from './RouteStep'
 import BehaviorStep from './BehaviorStep'
 import KeyStep from './KeyStep'
+import { readOptionProblem, shownReadOptions } from './readOptions'
 import ScheduleStep from './ScheduleStep'
 import { buildScheduleConfig } from '../lib/schedule'
 import { useLatestRequest } from '../lib/latest'
 import { loadFailed } from '../lib/errors'
 import { clearDraft, loadDraft, saveDraft } from './draft'
+
+// No source picked yet: one array, so the effect that reads it doesn't run on every render.
+const NO_STRATEGIES: string[] = []
 
 const STEPS = ['Route', 'Columns & key', 'Behavior', 'Schedule & review']
 
@@ -50,6 +55,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [streams, setStreams] = useState<string[]>([])
   const [taken, setTaken] = useState<Record<string, { id: string; name: string }>>({})
   const [columns, setColumns] = useState<Record<string, string>>({})
+  // How the source reads the stream (a folder's file format and CSV settings), for a source
+  // that takes such settings: what the user changed is state; the rest is the server's answer,
+  // the settings the shown columns were read with.
+  const [readOptionsEdit, setReadOptionsEdit] = useState<ReadOptions>(draft.readOptions ?? {})
+  const [readOptionsRead, setReadOptionsRead] = useState<ReadOptions | null>(null)
   const [readStrategy, setReadStrategy] = useState(draft.readStrategy ?? 'FULL_LOAD')
   const [cursorColumn, setCursorColumn] = useState(draft.cursorColumn ?? '')
   const [destConnId, setDestConnId] = useState(draft.destConnId ?? '')
@@ -85,6 +95,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       sourceConnId,
       namespace,
       stream,
+      readOptions: readOptionsEdit,
       destConnId,
       destNamespace: destNsEdit,
       destTable: destTableEdit,
@@ -105,6 +116,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     sourceConnId,
     namespace,
     stream,
+    readOptionsEdit,
     destConnId,
     destNsEdit,
     destTableEdit,
@@ -134,6 +146,12 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const needsNamespace = Boolean(namespaceInfo) && !configuredNamespace
   // What the pipeline carries: only a choice the connection did not already make for it.
   const chosenNamespace = needsNamespace ? namespace : ''
+  const readSchema = sourceConnector?.read_schema ?? null
+  const readOptions =
+    readSchema && stream
+      ? shownReadOptions(readSchema, { ...(readOptionsRead ?? {}), ...readOptionsEdit })
+      : null
+  const readProblem = readSchema && readOptions ? readOptionProblem(readSchema, readOptions) : null
 
   const destConn = connections.find((c) => c.id === destConnId)
   const destConnector = connectors.find((c) => c.role === 'destination' && c.name === destConn?.connector)
@@ -216,7 +234,12 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     STEPS.length - 1,
   )
   const reachable =
-    !sourceConnId || (needsNamespace && !namespace) || !stream || !destConnId || targetProblem()
+    !sourceConnId ||
+    (needsNamespace && !namespace) ||
+    !stream ||
+    readProblem ||
+    !destConnId ||
+    targetProblem()
       ? 0
       : primaryKey.length === 0
         ? 1
@@ -254,7 +277,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
 
   const sourceConns = connections.filter((c) => c.role === 'source')
   const destConns = connections.filter((c) => c.role === 'destination')
-  const supportedRead = useMemo(() => sourceConnector?.supported_strategies ?? [], [sourceConnector])
+  // Stable without a memo: the catalog entry's own array, or the one empty array.
+  const supportedRead = sourceConnector?.supported_strategies ?? NO_STRATEGIES
 
   const readReason = (rs: string) => (supportedRead.includes(rs) ? null : `source doesn't support ${rs}`)
   const writeReason = (m: string) => {
@@ -301,9 +325,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }, [supportedRead, readStrategy])
 
   const readConfig = () => {
-    const config: Record<string, string> = {}
+    const config: Record<string, unknown> = {}
     if (readStrategy === 'INCREMENTAL') config.cursor_column = cursor
     if (chosenNamespace) config.namespace = chosenNamespace
+    if (readOptions && Object.keys(readOptions).length > 0) config.options = readOptions
     return Object.keys(config).length > 0 ? config : null
   }
 
@@ -359,6 +384,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setSourceKey([])
     setCursorColumns(null)
     setCursorColumn('')
+    resetReadOptions()
     const conn = connections.find((c) => c.id === id)
     const connector = connectors.find((c) => c.role === 'source' && c.name === conn?.connector)
     const supported = connector?.supported_strategies ?? []
@@ -439,6 +465,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setSourceKey([])
     setCursorColumns(null)
     setCursorColumn('')
+    resetReadOptions()
     beginSchemaRequest()
     await loadStreams(sourceConnId, n)
   }
@@ -450,7 +477,31 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setSourceKey([])
     setCursorColumns(null)
     setCursorColumn('')
+    resetReadOptions()
     await loadColumns(sourceConnId, s, chosenNamespace || undefined)
+  }
+  // Another folder holds other files: its settings start from what the server finds there.
+  const resetReadOptions = () => {
+    setReadOptionsEdit({})
+    setReadOptionsRead(null)
+  }
+  // The settings decide the columns, so the key and cursor picked under the old ones go, as
+  // they do when the table changes.
+  const changeReadOption = async (key: string, value: string | boolean) => {
+    if (!readSchema) return
+    const edits = { ...readOptionsEdit, [key]: value }
+    setReadOptionsEdit(edits)
+    setColumns({})
+    setPkEdit([])
+    setSourceKey([])
+    setCursorColumns(null)
+    setCursorColumn('')
+    const shown = shownReadOptions(readSchema, { ...(readOptionsRead ?? {}), ...edits })
+    if (readOptionProblem(readSchema, shown)) {
+      beginSchemaRequest()
+      return
+    }
+    await loadColumns(sourceConnId, stream, chosenNamespace || undefined, shown)
   }
   async function loadNamespaces(id: string) {
     const isCurrent = beginNamespacesRequest()
@@ -476,15 +527,21 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       if (isCurrent()) setError(String(e))
     }
   }
-  async function loadColumns(id: string, s: string, ns?: string) {
+  async function loadColumns(id: string, s: string, ns?: string, settings?: ReadOptions) {
     const isCurrent = beginSchemaRequest()
     if (!id || !s) return
     try {
-      const { columns, primary_key, cursor_columns } = await api.streamSchema(id, s, ns)
+      const { columns, primary_key, cursor_columns, read_options } = await api.streamSchema(
+        id,
+        s,
+        ns,
+        settings,
+      )
       if (isCurrent()) {
         setColumns(columns)
         setSourceKey(primary_key ?? [])
         setCursorColumns(cursor_columns ?? null)
+        setReadOptionsRead(read_options ?? null)
       }
     } catch (e) {
       if (isCurrent()) setError(String(e))
@@ -534,13 +591,20 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const id = draft.sourceConnId
     const conn = connections.find((c) => c.id === id)
     if (!id || !conn) return
-    const info = connectors.find((c) => c.role === 'source' && c.name === conn.connector)?.namespace
+    const connector = connectors.find((c) => c.role === 'source' && c.name === conn.connector)
+    const info = connector?.namespace
     const open = Boolean(info) && !configuredValue(conn, info?.key ?? '')
     const ns = open ? draft.namespace || undefined : undefined
     if (open) void loadNamespaces(id)
     if (open && !ns) return
     void loadStreams(id, ns)
-    if (draft.stream) void loadColumns(id, draft.stream, ns)
+    // Read with the settings the user had changed; the server fills in the rest.
+    const edits = draft.readOptions ?? {}
+    const settings =
+      connector?.read_schema && Object.keys(edits).length > 0
+        ? shownReadOptions(connector.read_schema, edits)
+        : undefined
+    if (draft.stream) void loadColumns(id, draft.stream, ns, settings)
     // Once, from the draft as it was loaded.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connectionsLoaded, connectorsLoaded])
@@ -556,6 +620,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       if (needsNamespace && !namespace)
         return `Pick a ${(namespaceInfo?.label ?? 'namespace').toLowerCase()}.`
       if (!stream) return 'Pick a table.'
+      if (readProblem) return readProblem
       if (!destConnId) return 'Pick a destination connection.'
       const target = targetProblem()
       if (target) return target
@@ -654,6 +719,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onSelectSource={(id) => void selectSource(id)}
           onSelectNamespace={(n) => void selectNamespace(n)}
           onSelectStream={(s) => void selectStream(s)}
+          readSchema={readSchema}
+          readOptions={readOptions}
+          onReadOption={(key, value) => void changeReadOption(key, value)}
           onSelectDest={selectDest}
           target={
             hasTarget

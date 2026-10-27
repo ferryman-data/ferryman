@@ -6,6 +6,8 @@ export type WizardDraft = {
   // What the user typed for where to write; empty means the wizard's default.
   destNamespace: string
   destTable: string
+  // The read settings the user changed (a folder's file format); the rest come from the server.
+  readOptions: Record<string, string | boolean>
   readStrategy: string
   cursorColumn: string
   writeMode: string
@@ -23,29 +25,38 @@ export type WizardDraft = {
 
 export const DRAFT_KEY = 'dr-pipeline-draft'
 
-const KINDS: Record<keyof WizardDraft, 'string' | 'number' | 'number?' | 'boolean' | 'strings'> = {
-  sourceConnId: 'string',
-  namespace: 'string',
-  stream: 'string',
-  destConnId: 'string',
-  destNamespace: 'string',
-  destTable: 'string',
-  readStrategy: 'string',
-  cursorColumn: 'string',
-  writeMode: 'string',
-  deleteStrategy: 'string',
-  primaryKey: 'strings',
-  scheduleType: 'string',
-  intervalSeconds: 'number',
-  slaSeconds: 'number',
-  minIntervalSeconds: 'number',
-  runTimeoutSeconds: 'number?',
-  name: 'string',
-  nameTouched: 'boolean',
-}
+const KINDS: Record<keyof WizardDraft, 'string' | 'number' | 'number?' | 'boolean' | 'strings' | 'options'> =
+  {
+    sourceConnId: 'string',
+    namespace: 'string',
+    stream: 'string',
+    destConnId: 'string',
+    destNamespace: 'string',
+    destTable: 'string',
+    readOptions: 'options',
+    readStrategy: 'string',
+    cursorColumn: 'string',
+    writeMode: 'string',
+    deleteStrategy: 'string',
+    primaryKey: 'strings',
+    scheduleType: 'string',
+    intervalSeconds: 'number',
+    slaSeconds: 'number',
+    minIntervalSeconds: 'number',
+    runTimeoutSeconds: 'number?',
+    name: 'string',
+    nameTouched: 'boolean',
+  }
 
 function fits(kind: (typeof KINDS)[keyof WizardDraft], v: unknown): boolean {
   if (kind === 'strings') return Array.isArray(v) && v.every((x) => typeof x === 'string')
+  if (kind === 'options')
+    return (
+      typeof v === 'object' &&
+      v !== null &&
+      !Array.isArray(v) &&
+      Object.values(v).every((x) => typeof x === 'string' || typeof x === 'boolean')
+    )
   if (kind === 'number?') return v === null || typeof v === 'number'
   return typeof v === kind
 }

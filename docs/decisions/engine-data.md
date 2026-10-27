@@ -207,3 +207,24 @@ Test logging with a mocked `log`, not `caplog`: alembic's `fileConfig` in the mi
 - For files the guard isn't needed. A run reads only files modified before its listing's start less `_SETTLE`, so the watermark it saves is older than that cut-off, and every file with exactly that `Last-Modified` was listed and read by that run. A file landing later is committed later, and Azure stamps `Last-Modified` at commit, so it carries a later time. `AzureBlobSource.extract` therefore reads `modified > watermark` whatever `inclusive` says.
 - The assumption: Azure's front ends (the listing's `Date`) and storage nodes (`Last-Modified`) agree within 60 seconds. Microsoft keeps them synchronised, but we found no documented bound.
 - Considered and left for later, at the user's request: tracking files by name and ETag. By name alone it would skip a file rewritten under the same name, for good. Every name ever read would grow without bound. The set of files at the watermark plus a look-back window would remove the clock assumption and could shorten `_SETTLE`, at the cost of a source-specific checkpoint that restart-from-run would have to understand.
+
+## A folder's file settings are the pipeline's (2026-10-27)
+
+- Reported by the user: the Blob Storage connection asked for the CSV delimiter. A connection is where and how to sign in; how a folder's files are read describes the folder, and one storage account holds folders of different formats and delimiters. A semicolon folder beside a comma folder needed two connections to one account.
+- There was no pattern for a pipeline's settings about how a source reads, so one was added beside the destination's `target_schema`:
+  - a source declares `read_schema`;
+  - a pipeline stores its choices as `read_config.options`;
+  - `validation.apply_read_options` checks them against the schema and sets them on the connector instance (`read_options`), as `resolve_connection` sets `cloud_token`.
+  - Keeping them out of the connection's config means `validate_connector_config` and `additionalProperties: false` stay as they are.
+- They are fixed once the pipeline exists, as the user chose, like its namespace (`_kept_namespace` keeps both): they decide the columns, and the destination never drops a column, so a changed delimiter would leave the old columns beside the new.
+- The schema endpoint takes them as `options` (JSON text) and returns `read_options`, the settings it read with, defaults filled in. With none, `discover` uses the format most of the folder's files have, which the wizard shows first. A pipeline from before keeps reading that way.
+- **The format is the pipeline's choice now** (the user's): only files with its extensions are read. A mixed folder, refused before, is read one format per pipeline.
+- **CSV settings**, chosen by the user:
+  - delimiter, as comma, semicolon, tab, pipe, or one other character;
+  - header row, without which the columns are `column_1`…;
+  - quote character, double, single or none;
+  - encoding. UTF-8 (BOM dropped), UTF-16, Latin-1 and Windows-1252 were our choice.
+- **A custom delimiter is one character,** the user's choice. Python's `csv` and pyarrow's CSV reader take only one, and a multi-character one (`||`) would need a parser of our own, slower in Python. A line break or the quote character as the delimiter is refused by `_dialect`, which `read_schema`'s if/then can't express.
+- **Migration `0026`:** it copies a Blob connection's `csv_delimiter` into each of its pipelines' `read_config.options` and removes it from the connection, whose settings would otherwise fail validation. It sets no `file_format`, so those pipelines keep the format their folders hold. Its downgrade leaves the options, which the earlier code ignores.
+- **Schema hints:** `x-when` (show a field only while another has a value) and `x-enum-titles` (each choice's name) let the SPA render the settings from the schema, as the connection form renders `config_schema`.
+

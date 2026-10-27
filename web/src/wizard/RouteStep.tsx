@@ -1,5 +1,6 @@
-import type { Connection } from '../api/client'
+import type { Connection, ReadOptions, ReadSchema } from '../api/client'
 import Select from '../components/Select'
+import ReadOptionFields from './ReadOptionFields'
 import TargetFields from './TargetFields'
 
 interface Props {
@@ -20,6 +21,11 @@ interface Props {
   onSelectSource: (id: string) => void
   onSelectNamespace: (n: string) => void
   onSelectStream: (s: string) => void
+  // How the source reads the chosen stream (a folder's file format), for a source that takes
+  // such settings: the settings shown and their values; null otherwise.
+  readSchema?: ReadSchema | null
+  readOptions?: ReadOptions | null
+  onReadOption?: (key: string, value: string | boolean) => void
   onSelectDest: (id: string) => void
   // Where the pipeline writes, from what the destination declares; null for a destination that
   // declares nothing, which writes the source table's name in its own namespace.
@@ -81,6 +87,9 @@ export default function RouteStep(p: Props) {
             onChange={p.onSelectStream}
           />
         </label>
+      )}
+      {p.stream && p.readSchema && p.readOptions && p.onReadOption && (
+        <ReadOptionFields schema={p.readSchema} values={p.readOptions} onChange={p.onReadOption} />
       )}
       {p.stream && (
         <label>
