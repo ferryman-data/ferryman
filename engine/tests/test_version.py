@@ -18,6 +18,14 @@ def test_the_version_is_the_one_release_please_last_set():
     assert _pyproject_version() == manifest["."]
 
 
+def test_the_first_release_is_pre_1_0():
+    # With no release tagged yet, release-please ignores the manifest's 0.0.0 and starts at its
+    # initial-version, 1.0.0 unless set (measured on the first release run).
+    config = json.loads((ROOT / "release-please-config.json").read_text())
+    initial = config["packages"]["."]["initial-version"]
+    assert initial.startswith("0.")
+
+
 def test_the_lockfile_and_the_installed_package_carry_the_same_version():
     # The release workflow runs `uv lock` on the release PR, which release-please can't do; a
     # stale lock leaves every contributor's next `uv sync` with an unrelated diff.
