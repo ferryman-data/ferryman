@@ -20,6 +20,14 @@ export const BLOB_READ_SCHEMA: ReadSchema = {
       title: 'File names containing',
       'x-when': { file_format: ['csv', 'parquet', 'jsonl', 'json'] },
     },
+    json_columns: {
+      type: 'string',
+      title: 'Columns',
+      enum: ['fields', 'payload'],
+      default: 'fields',
+      'x-when': { file_format: ['jsonl', 'json'] },
+      'x-enum-titles': { fields: 'One per field', payload: 'The whole object, as payload' },
+    },
     csv_delimiter: {
       type: 'string',
       title: 'Delimiter',

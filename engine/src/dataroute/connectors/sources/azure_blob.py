@@ -35,6 +35,8 @@ _PROVENANCE = {FILE_COLUMN: "text", ROW_COLUMN: "bigint", MODIFIED_COLUMN: "time
 # A Delta table's rows carry the table version they were read from instead: its files' names and
 # times say nothing about which of their rows are live.
 VERSION_COLUMN = "_delta_version"
+# A JSON row read whole, under the json_columns setting "payload".
+PAYLOAD_COLUMN = "payload"
 _DELTA_LOG = "_delta_log/"
 # The stream that is the whole container, every folder included.
 WHOLE_CONTAINER = "*"
@@ -474,6 +476,18 @@ class AzureBlobSource(BaseSource):
                     "kinds of file. The name is the file's own, without its folders. Leave blank for every file."
                 ),
             },
+            "json_columns": {
+                "type": "string",
+                "title": "Columns",
+                "enum": ["fields", "payload"],
+                "x-enum-titles": {"fields": "One per field", "payload": f"The whole object, as {PAYLOAD_COLUMN}"},
+                "default": "fields",
+                "x-when": {"file_format": ["jsonl", "json"]},
+                "description": (
+                    f"A column for each of the objects' fields, typed from their values; or each object whole "
+                    f"in one jsonb column, {PAYLOAD_COLUMN}, whatever fields it has."
+                ),
+            },
             "csv_delimiter": {
                 "type": "string",
                 "title": "Delimiter",
@@ -591,7 +605,9 @@ class AzureBlobSource(BaseSource):
             return schema
         options = self._settings(fmt)
         columns: dict[str, str | None] = {}
-        if files:
+        if files and options.get("json_columns") == "payload":
+            columns[PAYLOAD_COLUMN] = "jsonb"
+        elif files:
             # Oldest first, so a column keeps its place as the folder gains newer ones.
             for blob in files[-_SAMPLE_FILES:]:
                 for name, pg_type in self._sample(container, blob, fmt, options):
@@ -636,8 +652,12 @@ class AzureBlobSource(BaseSource):
                 watermark = datetime.fromisoformat(state["cursor_value"])
                 files = [f for f in files if f.modified > watermark]
         data_columns = {c: t for c, t in schema.columns.items() if c not in _PROVENANCE}
+        payload = options.get("json_columns") == "payload"
         for blob in files:
             for row_number, row in enumerate(self._rows(container, blob, fmt, options), 1):
+                if payload:
+                    yield self._record(stream, blob, row_number, {PAYLOAD_COLUMN: JsonText(_json_text(row))})
+                    continue
                 unknown = [c for c in row if c not in data_columns]
                 if unknown:
                     raise PipelineConfigError(
@@ -653,10 +673,14 @@ class AzureBlobSource(BaseSource):
                             f"{blob.name}, row {row_number}: {column} holds {str(row[column])[:40]!r}, which "
                             f"doesn't fit its type {pg_type}, worked out from the folder's newest files"
                         ) from None
-                values[FILE_COLUMN] = blob.name
-                values[ROW_COLUMN] = row_number
-                values[MODIFIED_COLUMN] = blob.modified
-                yield Record(stream=stream, data=values, extracted_at=datetime.now(timezone.utc))
+                yield self._record(stream, blob, row_number, values)
+
+    @staticmethod
+    def _record(stream: str, blob: _Blob, row_number: int, values: dict) -> Record:
+        values[FILE_COLUMN] = blob.name
+        values[ROW_COLUMN] = row_number
+        values[MODIFIED_COLUMN] = blob.modified
+        return Record(stream=stream, data=values, extracted_at=datetime.now(timezone.utc))
 
     def _require_container(self) -> str:
         if not self._container:
@@ -708,12 +732,20 @@ class AzureBlobSource(BaseSource):
         return files, started, fmt
 
     def _settings(self, fmt: str | None) -> dict:
-        # The pipeline's settings as this read uses them: the format, and for CSV every option
-        # with its default filled in, so a pipeline made from them reads exactly this way.
-        if fmt != "csv":
-            return {"file_format": fmt} if fmt else {}
-        given = {k: v for k, v in self.read_options.items() if k.startswith("csv_")}
-        return {"file_format": fmt, **_CSV_DEFAULTS, **given}
+        # The pipeline's settings as this read uses them: the format, the file name filter when
+        # set, and every option of the format with its default filled in, so a pipeline made from
+        # them reads exactly this way.
+        if not fmt:
+            return {}
+        out = {"file_format": fmt}
+        if self.read_options.get("file_name_contains"):
+            out["file_name_contains"] = self.read_options["file_name_contains"]
+        if fmt == "csv":
+            given = {k: v for k, v in self.read_options.items() if k.startswith("csv_")}
+            out.update(_CSV_DEFAULTS, **given)
+        elif fmt in ("jsonl", "json"):
+            out["json_columns"] = self.read_options.get("json_columns", "fields")
+        return out
 
     def _sample(self, container: str, blob: _Blob, fmt: str, options: dict) -> list[tuple[str, str | None]]:
         if fmt == "parquet":

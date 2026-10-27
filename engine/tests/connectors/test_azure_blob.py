@@ -246,7 +246,7 @@ def test_a_mixed_folder_is_read_one_format_at_a_time(storage):
     assert detected.discover("sales").read_options["file_format"] == "csv"
     assert [r["id"] for r in _rows(detected)] == ["1", "2"]
     chosen = _source(options={"file_format": "jsonl"})
-    assert chosen.discover("sales").read_options == {"file_format": "jsonl"}
+    assert chosen.discover("sales").read_options == {"file_format": "jsonl", "json_columns": "fields"}
     assert [r["id"] for r in _rows(chosen)] == [3]
 
 
@@ -279,7 +279,7 @@ def test_file_names_containing_picks_a_folders_files_by_name(storage):
     storage.put("2026/UserAdded/d.json", b'{"other": 1}', NOW - timedelta(hours=1))
     source = _source(options={"file_name_contains": "_UserAdded_"})
     schema = source.discover("*")
-    assert schema.read_options == {"file_format": "json"}
+    assert schema.read_options == {"file_format": "json", "file_name_contains": "_UserAdded_", "json_columns": "fields"}
     assert {k for k in schema.columns if not k.startswith("_")} == {"user"}
     assert [(r["user"], r["_file"]) for r in _rows(source, "*")] == [
         (1, "2026/05/04/a_UserAdded_1.json"), (2, "2026/05/05/c_UserAdded_2.json"),
@@ -465,7 +465,7 @@ def test_a_json_file_is_one_row_typed_like_json_lines(storage):
     storage.put("events/b.json", b'{"id": 2, "price": 3, "ok": true}', NOW - timedelta(hours=1))
     source = _source()
     schema = source.discover("events")
-    assert schema.read_options == {"file_format": "json"}
+    assert schema.read_options == {"file_format": "json", "json_columns": "fields"}
     assert {k: v for k, v in schema.columns.items() if not k.startswith("_")} == {
         "id": "bigint", "price": "numeric", "tags": "jsonb", "ok": "boolean",
     }
@@ -473,6 +473,33 @@ def test_a_json_file_is_one_row_typed_like_json_lines(storage):
     assert (first["id"], first["price"], first["_file_row"]) == (1, Decimal("0.10"), 1)
     assert first["tags"] == '{"x":[1]}' and first["ok"] is None
     assert (second["id"], second["ok"]) == (2, True)
+
+
+def test_json_read_whole_is_one_payload_column_whatever_fields_each_object_has(storage):
+    # Events of different kinds in one pipeline: nothing to type, nothing to clash.
+    storage.put("2026/05/a_UserAdded.json", b'{"user": 1, "price": 0.10}', NOW - timedelta(hours=2))
+    storage.put("2026/05/b_SkillAdded.json", b'{"skill": {"name": "x"}, "_file": "theirs"}', NOW - timedelta(hours=1))
+    storage.put("2026/05/c.jsonl", b'{"line": 1}\n{"line": 2}\n', NOW - timedelta(hours=1))
+    source = _source(options={"file_format": "json", "json_columns": "payload"})
+    schema = source.discover("*")
+    assert schema.columns == {
+        "payload": "jsonb", "_file": "text", "_file_row": "bigint", "_file_modified_at": "timestamp with time zone",
+    }
+    assert schema.read_options == {"file_format": "json", "json_columns": "payload"}
+    rows = _rows(source, "*")
+    assert [(r["payload"], r["_file"], r["_file_row"]) for r in rows] == [
+        ('{"user":1,"price":0.10}', "2026/05/a_UserAdded.json", 1),
+        ('{"skill":{"name":"x"},"_file":"theirs"}', "2026/05/b_SkillAdded.json", 1),
+    ]
+    assert all(isinstance(r["payload"], JsonText) for r in rows)
+    lines = _source(options={"file_format": "jsonl", "json_columns": "payload"})
+    assert [(r["payload"], r["_file_row"]) for r in _rows(lines, "*")] == [('{"line":1}', 1), ('{"line":2}', 2)]
+
+
+def test_a_folder_of_json_read_whole_is_never_sampled(storage):
+    storage.put("events/a.json", b'{"id": 1}', NOW - timedelta(hours=1))
+    _source(options={"file_format": "json", "json_columns": "payload"}).discover("events")
+    assert not any("events/a.json" in url for url, _ in storage.requests)
 
 
 @pytest.mark.parametrize("body, match", [
@@ -959,6 +986,54 @@ def test_files_land_in_postgres_and_the_next_run_reads_only_changed_files(storag
         (3, Decimal("1"), None, "orders/2026-10-02.jsonl"),
     ]
     assert total_type == "numeric"
+
+
+def test_a_container_of_json_events_lands_whole_as_payload_keyed_by_file(storage, pg_config, session, tenant):
+    storage.put("2026/05/04/a_UserAdded_1.json", b'{"user": 1, "score": 0.10}', NOW - timedelta(days=2))
+    storage.put("2026/05/05/b_SkillAdded_1.json", b'{"skill": ["x"]}', NOW - timedelta(days=1))
+    dst = psycopg2.connect(**pg_config)
+    dst.autocommit = True
+    with dst.cursor() as cur:
+        cur.execute("CREATE SCHEMA dst")
+    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
+                      config={"account": "acct", "container": "data", "sas_token": SAS})
+    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+                           config={**pg_config, "schema": "dst"})
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="events", source_config_id=sc.id, destination_config_id=dc.id,
+        stream="*", target_config={"table": "events"}, read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["_file"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
+        read_config={"options": {"file_format": "json", "json_columns": "payload"}},
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+    registry = ConnectorRegistry()
+    registry.register_source(AzureBlobSource)
+    registry.register_destination(PostgresDestination)
+    run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
+                      claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+    session.add(run)
+    session.commit()
+    session.add(RunClaim(run_id=run.id, worker_id="w0"))
+    session.commit()
+    RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100).execute(run.id)
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+
+    with dst.cursor() as cur:
+        cur.execute("SELECT _file, payload::text, payload->>'user', _extracted_at IS NOT NULL FROM dst.events ORDER BY _file")
+        rows = cur.fetchall()
+        cur.execute("SELECT data_type FROM information_schema.columns WHERE table_name = 'events' AND column_name = 'payload'")
+        (payload_type,) = cur.fetchone()
+    dst.close()
+    assert rows == [
+        ("2026/05/04/a_UserAdded_1.json", '{"user": 1, "score": 0.10}', "1", True),
+        ("2026/05/05/b_SkillAdded_1.json", '{"skill": ["x"]}', None, True),
+    ]
+    assert payload_type == "jsonb"
 
 
 @pytest.fixture
