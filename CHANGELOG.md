@@ -11,7 +11,6 @@
 
 * read JSON files, filter files by name and read a whole container ([05ea9f2](https://github.com/nathan-sauer/DataRoute/commit/05ea9f28ed4115219498455e582f317db8450393))
 * read JSON objects whole into a payload column ([5b1c596](https://github.com/nathan-sauer/DataRoute/commit/5b1c596443f5ce32d50a7890268aac968ebccfc2))
-* versioned releases with release-please and published images ([5158c6b](https://github.com/nathan-sauer/DataRoute/commit/5158c6b114e9857db8f694aaf9991e12be8325e4))
 * versioned releases with release-please and published images ([540a009](https://github.com/nathan-sauer/DataRoute/commit/540a009f8e35c3a3fcc045c4564ff2c1d10f8698))
 
 
