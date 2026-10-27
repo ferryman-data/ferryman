@@ -73,9 +73,14 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - `x-secret` marks secrets, `x-group: credentials` and `x-pair` drive layout, and property order is form order;
   - `tests/connectors/test_validation.py` enforces all of this.
 - `connect()` calls `endpoints.check_endpoint` first. It refuses link-local addresses and the control-plane server; destinations may use the control-plane server only under `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION`, and never its schema. Every connect is bounded by `CONNECT_TIMEOUT_SECONDS`.
-- Connect to the address `check_endpoint` returns (`Endpoint.address`), never to the name again: Postgres passes it as libpq's `hostaddr` beside `host`, and alert sends use `_PinnedHTTPS`. An unresolvable host raises `UnresolvedHost` (retryable, not `CONFIG_ERROR`). SQL Server is the documented exception: Azure SQL refuses logins made to an IP address.
+- Connect to the address `check_endpoint` returns (`Endpoint.address`), never to the name again: Postgres passes it as libpq's `hostaddr` beside `host`, and HTTPS (alert sends, Blob Storage) goes through `endpoints.PinnedHTTPS` with `NoRedirects`. An unresolvable host raises `UnresolvedHost` (retryable, not `CONFIG_ERROR`). SQL Server is the documented exception: Azure SQL refuses logins made to an IP address.
 - `SourceSchema` types are canonical Postgres names (`character varying`, not `varchar`), because they feed the Postgres destination's DDL. A non-Postgres source translates them (`AzureSqlSource._sqlserver_to_pg_type`).
 - `pyodbc` is optional and imported inside `AzureSqlSource.connect()`. `odbc_driver` is an allow-list. Brace-quote every free-text ODBC value (`_braced`).
+- **Azure Blob Storage** (`AzureBlobSource`):
+  - A stream is a folder of one format (CSV, Parquet, JSON Lines, by extension), subfolders included; a Delta table's folder is refused.
+  - Every row gets `_file`, `_file_row` and `_file_modified_at`. Columns come from the newest `_SAMPLE_FILES`; a file that doesn't fit them is `CONFIG_ERROR` naming it.
+  - `INCREMENTAL` follows only `_file_modified_at` (`SourceSchema.cursor_columns`), skips files changed within `_SETTLE` of the listing, and reads with `If-Match`.
+  - pyarrow is the optional `azureblob` extra, imported only for Parquet.
 - **Streams and namespaces:**
   - A stream is a bare table name in the connection's namespace. A dot is part of the name; there is no `schema.table`.
   - Never name "schema" outside a connector: namespaces go through `namespace_key`/`namespace_label`/`default_namespace`.
@@ -240,11 +245,11 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - A key is judged alone, without the cookie. Grants come from `KEY_GRANTABLE`.
   - A key's `allowed_ips` is checked in `authenticate` after expiry and before the rate limit, against `request.client.host`. Only `PATCH /api-keys/{id}` changes it after creation, and it takes what rotating does.
 - **Cloud credentials:**
-  - `cloud.py` is the only code that talks to Azure or AWS. It imports botocore lazily, from the `aws` extra.
+  - `cloud.py` is the only code that signs in to Azure or AWS. It imports botocore lazily, from the `aws` extra. Connectors use the token it makes; only the Blob Storage source talks to a cloud service itself.
   - `cloud_credentials:*` is never key-grantable, and a new credential is for admins only (`access_roles` `[]`).
   - A connection signs in with a password or a cloud credential (`cloud_credential_id`, a foreign key), never both; with one, the connector's `cloud_replaces` are left out, and without, those that aren't secrets are required (`secrets.check_sign_in`).
   - Every connect resolves through `secrets.resolve_connection`, which makes a fresh token each time and sets it on the connector (`cloud_token`), never in a config. Never cache one.
-  - A token goes only over an encrypted connection (Postgres SSL `require` or stricter; Azure SQL `Encrypt=yes`, `TrustServerCertificate=no`), and an Azure one only to Azure's own hosts for that service (`cloud.sign_in_problem`, checked on save and on every connect).
+  - A token goes only over an encrypted connection (Postgres SSL `require` or stricter; Azure SQL `Encrypt=yes`, `TrustServerCertificate=no`; Blob Storage always HTTPS), and an Azure one only to Azure's own hosts for that service (`cloud.sign_in_problem`, checked on save and on every connect; Blob Storage's host is built from a checked account name).
   - Azure SQL takes the token through `SQL_COPT_SS_ACCESS_TOKEN`, with no `UID` or `PWD`, and ODBC pooling off: unixODBC's pool doesn't tell tokens apart.
   - Giving a connection a credential, or changing any setting of one that has it, needs `cloud_credentials.can_attach`; a rename doesn't. A credential in use can't be deleted (409).
   - A cloud's refusal is FAILED and retried, not `CONFIG_ERROR`.

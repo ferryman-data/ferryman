@@ -265,3 +265,28 @@ def test_azure_sql_gets_a_token_for_the_sql_audience(monkeypatch):
     body = urllib.parse.parse_qs(opener.requests[0][0].data.decode())
     assert body["scope"] == ["https://database.windows.net/.default"]
 
+
+
+BLOB = {"account": "contosodata", "container": "landing"}
+
+
+@pytest.mark.parametrize("config,problem", [
+    (BLOB, None),
+    ({**BLOB, "account": "evil.example.com/x"}, "storage account's name"),
+    ({**BLOB, "account": "Contoso"}, "storage account's name"),
+    ({"container": "landing"}, "storage account's name"),
+])
+def test_a_storage_token_goes_only_to_an_accounts_own_host(config, problem):
+    found = cloud.sign_in_problem(cloud.AZURE_BLOB, "azure", config)
+    assert (found is None) if problem is None else (problem in found)
+
+
+def test_blob_storage_takes_no_aws_credential():
+    assert "can't sign in with an AWS credential" in cloud.sign_in_problem(cloud.AZURE_BLOB, "aws", BLOB)
+
+
+def test_blob_storage_gets_a_token_for_the_storage_audience(monkeypatch):
+    opener = _opener(monkeypatch, {"access_token": "storage-token"})
+    assert cloud.database_token(cloud.AZURE_BLOB, "azure", AZURE, "s3cret", BLOB) == "storage-token"
+    body = urllib.parse.parse_qs(opener.requests[0][0].data.decode())
+    assert body["scope"] == ["https://storage.azure.com/.default"]

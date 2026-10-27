@@ -506,6 +506,21 @@ def test_a_streams_schema_carries_the_sources_own_primary_key(client, user, live
     assert unkeyed["primary_key"] == []
 
 
+def test_a_stream_name_with_a_slash_reaches_its_schema(client, user, live_pg):
+    # A folder of files is "sales/2026"; a table may be named so too. The route took only a
+    # name without one, so such a stream's schema answered 404.
+    _live_exec(live_pg, 'CREATE TABLE "eu/orders" (id int PRIMARY KEY)')
+    _login(client, user)
+    src = _live_conn(client, live_pg)
+
+    r = client.get(f"/connections/{src}/streams/eu%2Forders/schema")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["stream"] == "eu/orders"
+    assert r.json()["primary_key"] == ["id"]
+    assert r.json()["cursor_columns"] is None
+
+
 def test_streams_report_which_ones_already_have_a_pipeline(client, user, live_pg):
     _live_exec(
         live_pg, "CREATE SCHEMA sales", "CREATE SCHEMA archive",

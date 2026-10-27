@@ -8,6 +8,7 @@ import {
 } from '../api/client'
 import { deleteStrategyInvalidReason, writeModeInvalidReason } from '../wizard/matrix'
 import BehaviorStep from '../wizard/BehaviorStep'
+import KeyStep from '../wizard/KeyStep'
 import RouteLabel from './RouteLabel'
 import { writesToText } from '../lib/target'
 import ScheduleFields, { RunTimeoutField } from './ScheduleFields'
@@ -31,6 +32,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [columns, setColumns] = useState<Record<string, string>>({})
   const [schemaNotices, setSchemaNotices] = useState<string[]>([])
   const [sourceKey, setSourceKey] = useState<string[]>([])
+  // As in the wizard: the only columns the source can follow, null for any; with one, it is the cursor.
+  const [cursorColumns, setCursorColumns] = useState<string[] | null>(null)
 
   const [name, setName] = useState(pipeline.name)
   const [description, setDescription] = useState(pipeline.description ?? '')
@@ -80,6 +83,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
       .then((s) => {
         setColumns(s.columns)
         setSourceKey(s.primary_key ?? [])
+        setCursorColumns(s.cursor_columns ?? null)
         // A saved key or cursor naming a column the table no longer has can't be seen in the
         // column list, so it couldn't be unticked and saved fine; every later run then ended
         // CONFIG_ERROR. Drop it and say so, which also blocks Save until a valid one is picked.
@@ -92,14 +96,14 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
           )
         }
         const savedCursor = (pipeline.read_config as { cursor_column?: string } | null)?.cursor_column
-        if (
-          pipeline.read_strategy === 'INCREMENTAL' &&
-          savedCursor &&
-          !Object.hasOwn(s.columns, savedCursor)
-        ) {
-          setCursorColumn((c) => (Object.hasOwn(s.columns, c) ? c : ''))
+        const followable = (c: string) =>
+          Object.hasOwn(s.columns, c) && (s.cursor_columns == null || s.cursor_columns.includes(c))
+        if (pipeline.read_strategy === 'INCREMENTAL' && savedCursor && !followable(savedCursor)) {
+          setCursorColumn((c) => (followable(c) ? c : ''))
           notices.push(
-            `Cursor column ${savedCursor} no longer exists in ${pipeline.stream} and was cleared. Pick another.`,
+            Object.hasOwn(s.columns, savedCursor)
+              ? `${pipeline.stream} can be read incrementally only by ${s.cursor_columns?.join(', ')}, so cursor column ${savedCursor} was cleared.`
+              : `Cursor column ${savedCursor} no longer exists in ${pipeline.stream} and was cleared. Pick another.`,
           )
         }
         setSchemaNotices(notices)
@@ -161,12 +165,15 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const keyLocked = sourceKey.length > 0 && sameKey(sourceKey, pipeline.primary_key_columns)
   const keyDiffers = sourceKey.length > 0 && !keyLocked
 
+  const cursorChoices = cursorColumns ?? Object.keys(columns)
+  const cursor = cursorColumn || (cursorColumns?.length === 1 ? cursorColumns[0] : '')
+
   const canSave =
     Boolean(name.trim()) &&
     primaryKey.length > 0 &&
     !writeReason(writeMode) &&
     !deleteReason(deleteStrategy) &&
-    (readStrategy !== 'INCREMENTAL' || Boolean(cursorColumn))
+    (readStrategy !== 'INCREMENTAL' || Boolean(cursor))
 
   const save = async () => {
     setError(null)
@@ -176,7 +183,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         name: name.trim(),
         description: description.trim() ? description : null,
         read_strategy: readStrategy,
-        read_config: readStrategy === 'INCREMENTAL' ? { cursor_column: cursorColumn } : null,
+        read_config: readStrategy === 'INCREMENTAL' ? { cursor_column: cursor } : null,
         write_mode: writeMode,
         delete_strategy: deleteStrategy,
         primary_key_columns: primaryKey,
@@ -232,10 +239,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             readStrategy={readStrategy}
             writeMode={writeMode}
             deleteStrategy={deleteStrategy}
-            cursorColumn={cursorColumn}
-            columns={columns}
-            primaryKey={primaryKey}
-            primaryKeyLocked={keyLocked}
+            cursorColumn={cursor}
+            cursorColumns={cursorChoices}
             readReason={readReason}
             writeReason={writeReason}
             deleteReason={deleteReason}
@@ -243,8 +248,13 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             onWrite={setWriteMode}
             onDelete={setDeleteStrategy}
             onCursor={setCursorColumn}
-            onTogglePk={togglePk}
             cdcPrerequisites={sourceConnector?.cdc_prerequisites}
+          />
+          <KeyStep
+            columns={columns}
+            primaryKey={primaryKey}
+            primaryKeyLocked={keyLocked}
+            onTogglePk={togglePk}
           />
           {schemaNotices.map((n) => (
             <p key={n} className="error small" role="status">

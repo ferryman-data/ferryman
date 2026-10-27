@@ -647,4 +647,34 @@ describe('ConnectionForm sign-in', () => {
     expect(create.mock.calls[0][0].config).toEqual({ server: 'prod.database.windows.net', database: 'app' })
     expect(create.mock.calls[0][0].cloud_credential_id).toBe('c1')
   })
+  const blobCatalog: ConnectorCatalogEntry[] = [
+    {
+      name: 'azureblob',
+      display_name: 'Azure Blob Storage',
+      role: 'source',
+      config_schema: {
+        type: 'object',
+        properties: {
+          account: { type: 'string', title: 'Storage account' },
+          sas_token: { type: 'string', title: 'SAS token', 'x-secret': true },
+        },
+        required: ['account'],
+      },
+      supported_strategies: ['FULL_LOAD', 'INCREMENTAL'],
+      cloud_sign_in: ['azure'],
+      cloud_replaces: ['sas_token'],
+      cloud_needs: { azure: 'The Storage Blob Data Reader role.' },
+    },
+  ]
+
+  // Blob Storage signs in with a SAS token, not a password; the choice is named by its secret.
+  it('names the other sign-in by the secret a credential replaces', async () => {
+    vi.spyOn(api, 'connectionCloudCredentials').mockResolvedValue(usable)
+    pick(blobCatalog, 'azureblob')
+    expect(screen.getByRole('radio', { name: /^SAS token/ })).toBeChecked()
+    expect(screen.queryByRole('radio', { name: /^Password/ })).toBeNull()
+    expect(screen.getByLabelText('SAS token')).toHaveAttribute('type', 'password')
+    fireEvent.click(screen.getByRole('radio', { name: /^Cloud credential/ }))
+    expect(screen.queryByLabelText('SAS token')).toBeNull()
+  })
 })

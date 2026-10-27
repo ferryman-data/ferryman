@@ -1,9 +1,7 @@
-import functools
 import http.client
 import json
 import logging
 import re
-import socket
 import threading
 import urllib.error
 import urllib.request
@@ -15,7 +13,9 @@ import sqlalchemy as sa
 from prometheus_client import Counter
 from sqlalchemy.orm import Session, aliased
 
-from dataroute.connectors.endpoints import Endpoint, UnresolvedHost, check_endpoint
+from dataroute.connectors.endpoints import (
+    Endpoint, NoRedirects, PinnedHTTPS, UnresolvedHost, check_endpoint, proxied,
+)
 from dataroute.db.models.alert import AlertChannel, AlertDelivery
 from dataroute.db.models.api_key import ApiKey
 from dataroute.db.models.pipeline import Pipeline
@@ -304,11 +304,6 @@ class SendError(Exception):
         self.retry_after = retry_after
 
 
-class _NoRedirects(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
 def check_url(url: str) -> str:
     # HTTPS only: the payload names pipelines and carries their error line. Returns the host.
     # Run when a URL is saved: a name that doesn't resolve yet is stored, since what matters is
@@ -342,33 +337,6 @@ def _check(url: str) -> tuple[str, Endpoint]:
     return parts.hostname, endpoint
 
 
-class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-    # Connects to the address the check passed instead of resolving the name again; the name
-    # still goes into SNI and the certificate check, and the URL still sets the Host header.
-    def __init__(self, host, *, address: str, **kwargs):
-        super().__init__(host, **kwargs)
-        self._address = address
-
-    def connect(self):
-        sock = socket.create_connection((self._address, self.port), self.timeout, self.source_address)
-        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
-
-
-class _PinnedHTTPS(urllib.request.HTTPSHandler):
-    def __init__(self, address: str):
-        super().__init__()
-        self._address = address
-
-    def https_open(self, req):
-        connection = functools.partial(_PinnedHTTPSConnection, address=self._address)
-        return self.do_open(connection, req, context=self._context)
-
-
-def _proxied(host: str) -> bool:
-    # Through an egress proxy the proxy resolves the name, so there is no address to pin.
-    return bool(urllib.request.getproxies().get("https")) and not urllib.request.proxy_bypass(host)
-
-
 def _retry_after(exc: urllib.error.HTTPError) -> int | None:
     # Seconds only; the HTTP-date form is rare for webhooks and falls back to the backoff.
     value = (exc.headers or {}).get("Retry-After")
@@ -388,7 +356,7 @@ def post(url: str, body: dict) -> None:
         url, data=json.dumps(body).encode(), method="POST",
         headers={"Content-Type": "application/json", "User-Agent": "DataRoute-alerts"},
     )
-    handlers = [_NoRedirects] if _proxied(host) else [_NoRedirects, _PinnedHTTPS(endpoint.address)]
+    handlers = [NoRedirects] if proxied(host) else [NoRedirects, PinnedHTTPS(endpoint.address)]
     opener = urllib.request.build_opener(*handlers)
     try:
         with opener.open(request, timeout=SEND_TIMEOUT_SECONDS) as response:

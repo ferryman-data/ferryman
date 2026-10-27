@@ -329,10 +329,12 @@ def test_postgres_destination_declares_soft_delete():
 # --- config_schema strictness (M-21) ---
 
 from dataroute.connectors.destinations.postgres import PostgresDestination  # noqa: E402
+from dataroute.connectors.sources.azure_blob import AzureBlobSource  # noqa: E402
 from dataroute.connectors.sources.azure_sql import AzureSqlSource  # noqa: E402
 
 _PG_OK = {"host": "h", "dbname": "d", "user": "u"}
 _AZ_OK = {"server": "h", "database": "d", "user": "u"}
+_BLOB_OK = {"account": "contosodata"}
 
 
 @pytest.mark.parametrize("connector, config", [
@@ -345,6 +347,10 @@ _AZ_OK = {"server": "h", "database": "d", "user": "u"}
     (PostgresDestination(), {**_PG_OK, "sslmode": "on"}),
     (AzureSqlSource(), {**_AZ_OK, "encryption": "yes"}),
     (AzureSqlSource(), {**_AZ_OK, "port": -1}),
+    (AzureBlobSource(), {**_BLOB_OK, "acount": "x"}),
+    (AzureBlobSource(), {"account": "contoso.blob.core.windows.net"}),
+    (AzureBlobSource(), {**_BLOB_OK, "container": "Has_Caps"}),
+    (AzureBlobSource(), {**_BLOB_OK, "csv_delimiter": ","}),
 ])
 def test_config_schema_rejects_typos_and_bad_values(connector, config):
     with pytest.raises(PipelineConfigError):
@@ -355,20 +361,21 @@ def test_config_schema_rejects_typos_and_bad_values(connector, config):
     (PostgresSource(), {**_PG_OK, "port": 5432, "sslmode": "verify-full", "schema": "s", "password": "p"}),
     (PostgresDestination(), {**_PG_OK, "sslmode": "disable"}),
     (AzureSqlSource(), {**_AZ_OK, "port": 1433, "encrypt": "yes", "trust_server_certificate": "no"}),
+    (AzureBlobSource(), {**_BLOB_OK, "container": "landing-zone", "csv_delimiter": "tab", "sas_token": "sv=1&sig=x"}),
 ])
 def test_config_schema_accepts_valid_configs(connector, config):
     validate_connector_config(connector, config)
 
 
 # The new-connection picker titles each connector by its product name, its key beneath.
-@pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource])
+@pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource, AzureBlobSource])
 def test_every_connector_declares_its_product_name(connector):
     assert connector.display_name and connector.display_name != connector.name
 
 
 # UX-10: the connection form showed raw keys ("Dbname", "Sslmode"), no placeholders, and filed
 # User under Connection. The schema is what the form renders, so it carries the presentation.
-@pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource])
+@pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource, AzureBlobSource])
 def test_config_schema_titles_every_field(connector):
     props = connector.config_schema["properties"]
     assert all(p.get("title") for p in props.values()), [k for k, p in props.items() if not p.get("title")]
@@ -381,7 +388,7 @@ def test_config_schema_groups_the_login_under_credentials(connector):
     assert props["password"].get("x-secret") is True
 
 
-@pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource])
+@pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource, AzureBlobSource])
 def test_config_schema_gives_free_text_fields_an_example(connector):
     props = connector.config_schema["properties"]
     free = [k for k, p in props.items() if "enum" not in p and not p.get("x-secret") and k != "user"]
@@ -399,6 +406,10 @@ def test_config_schema_pairs_each_field_with_the_one_before_it(connector, pairs)
     for first, second in pairs:
         assert keys.index(second) == keys.index(first) + 1
         assert props[second].get("x-pair") is True
+
+
+def test_blob_storage_keeps_its_sas_token_secret():
+    assert AzureBlobSource.config_schema["properties"]["sas_token"].get("x-secret") is True
 
 
 # --- validate_source_stream: the live-source checks shared by pre-flight and the worker ---
@@ -431,6 +442,16 @@ def test_stream_check_reports_a_missing_cursor_column():
         validate_source_stream(
             _stream_pipeline(ReadStrategy.INCREMENTAL, cursor="updated_at"), _stream_source(), _SRC_SCHEMA
         )
+
+
+def test_stream_check_allows_only_the_cursor_columns_the_source_can_follow():
+    schema = SourceSchema(
+        "users", {"id": "integer", "_file_modified_at": "timestamptz"}, not_null={"id"},
+        cursor_columns=["_file_modified_at"],
+    )
+    with pytest.raises(PipelineConfigError, match="only by _file_modified_at, not 'id'"):
+        validate_source_stream(_stream_pipeline(ReadStrategy.INCREMENTAL, cursor="id"), _stream_source(), schema)
+    validate_source_stream(_stream_pipeline(ReadStrategy.INCREMENTAL, cursor="_file_modified_at"), _stream_source(), schema)
 
 
 def test_stream_check_runs_the_primary_key_check():

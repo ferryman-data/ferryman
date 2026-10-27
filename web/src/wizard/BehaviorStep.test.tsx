@@ -25,8 +25,7 @@ function setup(over: Partial<Parameters<typeof BehaviorStep>[0]> = {}) {
     writeMode: 'MERGE',
     deleteStrategy: 'IGNORE',
     cursorColumn: '',
-    columns: { id: 'integer', updated_at: 'timestamp' },
-    primaryKey: [] as string[],
+    cursorColumns: ['id', 'updated_at'],
     readReason: () => null,
     writeReason: () => null,
     deleteReason: () => null,
@@ -34,8 +33,6 @@ function setup(over: Partial<Parameters<typeof BehaviorStep>[0]> = {}) {
     onWrite: vi.fn(),
     onDelete: vi.fn(),
     onCursor: vi.fn(),
-    onTogglePk: vi.fn(),
-    primaryKeyLocked: false,
     ...over,
   }
   render(<BehaviorStep {...props} />)
@@ -93,12 +90,21 @@ describe('BehaviorStep interaction', () => {
     expect(screen.getByText('Cursor column')).toBeInTheDocument()
   })
 
-  // UX-18: Next stayed dim with nothing marking the primary key (or the cursor) as required.
-  it('marks the primary key and the cursor as required', () => {
+  // A folder of files is read again by when each file changed, so that is the only cursor.
+  it('offers only the cursor columns it is given', () => {
+    setup({
+      readStrategy: 'INCREMENTAL',
+      cursorColumns: ['_file_modified_at'],
+    })
+    fireEvent.click(screen.getByRole('combobox'))
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['_file_modified_at'])
+  })
+
+  // UX-18: Next stayed dim with nothing marking the cursor (or the primary key) as required.
+  it('marks the cursor as required', () => {
     setup({ readStrategy: 'INCREMENTAL' })
     const tags = [...document.querySelectorAll('.req')].map((t) => t.parentElement?.textContent)
-    expect(tags).toEqual([expect.stringMatching(/^Cursor column/), expect.stringMatching(/^Primary key/)])
-    expect(screen.getAllByText('Required')).toHaveLength(2)
+    expect(tags).toEqual([expect.stringMatching(/^Cursor column/)])
   })
 
   // UX-19: CDC was offered with nothing about what the source database must provide.
@@ -113,31 +119,5 @@ describe('BehaviorStep interaction', () => {
   it('shows no prerequisites for other strategies', () => {
     setup({ readStrategy: 'FULL_LOAD', cdcPrerequisites: ['wal_level = logical'] })
     expect(screen.queryByRole('note')).toBeNull()
-  })
-
-  it('reports primary key toggles', () => {
-    const p = setup()
-    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
-    expect(p.onTogglePk).toHaveBeenCalledWith('id')
-  })
-})
-
-describe('BehaviorStep primary key', () => {
-  it('lets the user pick the key when the source has none', () => {
-    const props = setup({ primaryKey: [] })
-    fireEvent.click(screen.getAllByRole('checkbox')[0])
-    expect(props.onTogglePk).toHaveBeenCalledWith('id')
-    expect(screen.queryByText(/taken from the source/i)).toBeNull()
-  })
-
-  it("shows the source's key as fixed and says where it came from", () => {
-    const props = setup({ primaryKey: ['id'], primaryKeyLocked: true })
-
-    const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[]
-    expect(boxes.map((b) => b.checked)).toEqual([true, false])
-    expect(boxes.every((b) => b.disabled)).toBe(true)
-    expect(screen.getByText(/taken from the source/i)).toBeInTheDocument()
-    fireEvent.click(screen.getByText('updated_at'))
-    expect(props.onTogglePk).not.toHaveBeenCalled()
   })
 })

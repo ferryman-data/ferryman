@@ -14,13 +14,14 @@ import { routeEndText } from '../lib/target'
 import { suggestName } from '../lib/schedule'
 import RouteStep from './RouteStep'
 import BehaviorStep from './BehaviorStep'
+import KeyStep from './KeyStep'
 import ScheduleStep from './ScheduleStep'
 import { buildScheduleConfig } from '../lib/schedule'
 import { useLatestRequest } from '../lib/latest'
 import { loadFailed } from '../lib/errors'
 import { clearDraft, loadDraft, saveDraft } from './draft'
 
-const STEPS = ['Route', 'Behavior', 'Schedule & review']
+const STEPS = ['Route', 'Columns & key', 'Behavior', 'Schedule & review']
 
 type WrittenTarget = {
   namespace: string | null
@@ -65,6 +66,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [pkEdit, setPkEdit] = useState<string[]>(draft.primaryKey ?? [])
   const [sourceKey, setSourceKey] = useState<string[]>([])
   const primaryKey = sourceKey.length > 0 ? sourceKey : pkEdit
+  // The only columns the source can follow (a folder of files, by when each changed); null: any.
+  // With just one, it is the cursor.
+  const [cursorColumns, setCursorColumns] = useState<string[] | null>(null)
+  const cursorChoices = cursorColumns ?? Object.keys(columns)
+  const cursor = cursorColumn || (cursorColumns?.length === 1 ? cursorColumns[0] : '')
   const [scheduleType, setScheduleType] = useState(draft.scheduleType ?? 'FIXED_INTERVAL')
   const [intervalSeconds, setIntervalSeconds] = useState(draft.intervalSeconds ?? 900)
   const [slaSeconds, setSlaSeconds] = useState(draft.slaSeconds ?? 3600)
@@ -212,9 +218,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const reachable =
     !sourceConnId || (needsNamespace && !namespace) || !stream || !destConnId || targetProblem()
       ? 0
-      : primaryKey.length === 0 || (readStrategy === 'INCREMENTAL' && !cursorColumn)
+      : primaryKey.length === 0
         ? 1
-        : 2
+        : readStrategy === 'INCREMENTAL' && !cursor
+          ? 2
+          : 3
   const step = Math.min(requested, reachable)
   const goTo = (n: number, replace = false) => setParams({ step: String(n + 1) }, { replace })
   useEffect(() => {
@@ -294,13 +302,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
 
   const readConfig = () => {
     const config: Record<string, string> = {}
-    if (readStrategy === 'INCREMENTAL') config.cursor_column = cursorColumn
+    if (readStrategy === 'INCREMENTAL') config.cursor_column = cursor
     if (chosenNamespace) config.namespace = chosenNamespace
     return Object.keys(config).length > 0 ? config : null
   }
 
   const next = () => {
-    if (step === 1) {
+    if (step === 2) {
       // Entering Schedule & review: clear the previous validation; the effect below runs it again.
       setValidation(null)
       setValidationWarning(null)
@@ -309,7 +317,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
 
   useEffect(() => {
-    if (step !== 2) return
+    if (step !== 3) return
     // Latest wins: after Back, a change and Next, a slower answer for the old configuration
     // must not replace the new one's.
     const isCurrent = beginValidationRequest()
@@ -349,6 +357,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setTaken({})
     setPkEdit([])
     setSourceKey([])
+    setCursorColumns(null)
     setCursorColumn('')
     const conn = connections.find((c) => c.id === id)
     const connector = connectors.find((c) => c.role === 'source' && c.name === conn?.connector)
@@ -428,6 +437,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setTaken({})
     setPkEdit([])
     setSourceKey([])
+    setCursorColumns(null)
     setCursorColumn('')
     beginSchemaRequest()
     await loadStreams(sourceConnId, n)
@@ -438,6 +448,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setColumns({})
     setPkEdit([])
     setSourceKey([])
+    setCursorColumns(null)
     setCursorColumn('')
     await loadColumns(sourceConnId, s, chosenNamespace || undefined)
   }
@@ -469,10 +480,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const isCurrent = beginSchemaRequest()
     if (!id || !s) return
     try {
-      const { columns, primary_key } = await api.streamSchema(id, s, ns)
+      const { columns, primary_key, cursor_columns } = await api.streamSchema(id, s, ns)
       if (isCurrent()) {
         setColumns(columns)
         setSourceKey(primary_key ?? [])
+        setCursorColumns(cursor_columns ?? null)
       }
     } catch (e) {
       if (isCurrent()) setError(String(e))
@@ -550,17 +562,23 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       return null
     }
     if (step === 1) {
+      if (primaryKey.length === 0) return 'Pick at least one primary-key column.'
+      if (!primaryKey.every((c) => Object.hasOwn(columns, c)))
+        return 'Pick primary-key columns from this table.'
+      return null
+    }
+    if (step === 2) {
       const read = readReason(readStrategy)
       if (read) return `Pick another read strategy: ${read}.`
-      if (readStrategy === 'INCREMENTAL' && !Object.hasOwn(columns, cursorColumn))
+      if (
+        readStrategy === 'INCREMENTAL' &&
+        !(Object.hasOwn(columns, cursor) && cursorChoices.includes(cursor))
+      )
         return 'Pick a cursor column for INCREMENTAL.'
       const write = writeReason(writeMode)
       if (write) return `Pick another write mode: ${write}.`
       const del = deleteReason(deleteStrategy)
       if (del) return `Pick another delete handling: ${del}.`
-      if (primaryKey.length === 0) return 'Pick at least one primary-key column.'
-      if (!primaryKey.every((c) => Object.hasOwn(columns, c)))
-        return 'Pick primary-key columns from this table.'
       return null
     }
     return name.trim() ? null : 'Give the pipeline a name.'
@@ -633,7 +651,6 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           stream={stream}
           streams={streams}
           taken={taken}
-          columns={columns}
           onSelectSource={(id) => void selectSource(id)}
           onSelectNamespace={(n) => void selectNamespace(n)}
           onSelectStream={(s) => void selectStream(s)}
@@ -662,16 +679,22 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           }
         />
       )}
-      {step === 1 && options && (
+      {step === 1 && (
+        <KeyStep
+          columns={columns}
+          primaryKey={primaryKey}
+          primaryKeyLocked={sourceKey.length > 0}
+          onTogglePk={togglePk}
+        />
+      )}
+      {step === 2 && options && (
         <BehaviorStep
           options={options}
           readStrategy={readStrategy}
           writeMode={writeMode}
           deleteStrategy={deleteStrategy}
-          cursorColumn={cursorColumn}
-          columns={columns}
-          primaryKey={primaryKey}
-          primaryKeyLocked={sourceKey.length > 0}
+          cursorColumn={cursor}
+          cursorColumns={cursorChoices}
           readReason={readReason}
           writeReason={writeReason}
           deleteReason={deleteReason}
@@ -679,11 +702,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onWrite={setWriteMode}
           onDelete={setDeleteStrategy}
           onCursor={setCursorColumn}
-          onTogglePk={togglePk}
           cdcPrerequisites={sourceConnector?.cdc_prerequisites}
         />
       )}
-      {step === 2 && options && (
+      {step === 3 && options && (
         <ScheduleStep
           options={options}
           scheduleType={scheduleType}

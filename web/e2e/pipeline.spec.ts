@@ -21,10 +21,14 @@ test('a pipeline built in the wizard runs and copies the table', async ({ page, 
   await page.getByRole('textbox', { name: 'Table' }).fill(table)
   await page.getByRole('button', { name: 'Next' }).click()
 
-  // Behavior: the defaults, with the key taken from the source's own primary key.
+  // Columns & key: the key taken from the source's own primary key.
+  await expect(page.getByRole('heading', { level: 2, name: 'Columns & key' })).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'use id in primary key' })).toBeChecked()
+  await page.getByRole('button', { name: 'Next' }).click()
+
+  // Behavior: the defaults.
   await expect(page.getByRole('heading', { level: 2, name: 'Behavior' })).toBeVisible()
   await expect(page.getByRole('radio', { name: /^FULL_LOAD/ })).toBeChecked()
-  await expect(page.getByRole('checkbox', { name: 'use id in primary key' })).toBeChecked()
   await page.getByRole('button', { name: 'Next' }).click()
 
   // Schedule & review

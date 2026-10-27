@@ -18,7 +18,6 @@ function setup(over: Partial<Parameters<typeof RouteStep>[0]> = {}) {
     stream: '',
     streams: [] as string[],
     taken: {} as Record<string, { id: string; name: string }>,
-    columns: {} as Record<string, string>,
     onSelectSource: vi.fn(),
     onSelectNamespace: vi.fn(),
     onSelectStream: vi.fn(),
@@ -85,10 +84,10 @@ describe('RouteStep selection', () => {
     expect(p.onSelectDest).toHaveBeenCalledWith('d1')
   })
 
-  it('renders the discovered columns', () => {
-    setup({ sourceConnId: 's1', streams: ['orders'], stream: 'orders', columns: { id: 'integer' } })
-    expect(screen.getByText('id')).toBeInTheDocument()
-    expect(screen.getByText('integer')).toBeInTheDocument()
+  // The table's columns are the next step, beside its key; listed here too, they were shown twice.
+  it('does not list the columns', () => {
+    setup({ sourceConnId: 's1', streams: ['orders'], stream: 'orders' })
+    expect(screen.queryByRole('table')).toBeNull()
   })
 })
 

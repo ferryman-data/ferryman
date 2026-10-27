@@ -4,7 +4,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS
+from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, NoRedirects
 
 AZURE = "azure"
 AWS = "aws"
@@ -20,12 +20,16 @@ AZURE_TEST_SCOPE = "https://management.azure.com/.default"
 # Azure's own hosts for that service.
 AZURE_POSTGRES_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
 AZURE_SQL_SCOPE = "https://database.windows.net/.default"
+# Azure Storage's audience: a token for it reads any storage account the principal has a data
+# role on, so it only goes to an account's own blob host, built from the account's name.
+AZURE_STORAGE_SCOPE = "https://storage.azure.com/.default"
 
 # The databases a connector can sign in to with a cloud credential (its `cloud_database`), and
 # the clouds that can sign in to each.
 POSTGRES = "postgres"
 AZURE_SQL = "azuresql"
-DATABASES = {POSTGRES: (AZURE, AWS), AZURE_SQL: (AZURE,)}
+AZURE_BLOB = "azureblob"
+DATABASES = {POSTGRES: (AZURE, AWS), AZURE_SQL: (AZURE,), AZURE_BLOB: (AZURE,)}
 # A token signs in on its own, so it never goes over a connection that might not be encrypted.
 SSL_MODES = ("require", "verify-ca", "verify-full")
 
@@ -41,7 +45,9 @@ _AZURE_HOSTS = {
     AZURE_SQL: ("server", re.compile(r"^[A-Za-z0-9.-]+\.database\.windows\.net$", re.IGNORECASE),
                 ".database.windows.net", "Azure SQL"),
 }
-_AZURE_SCOPES = {POSTGRES: AZURE_POSTGRES_SCOPE, AZURE_SQL: AZURE_SQL_SCOPE}
+_AZURE_SCOPES = {POSTGRES: AZURE_POSTGRES_SCOPE, AZURE_SQL: AZURE_SQL_SCOPE, AZURE_BLOB: AZURE_STORAGE_SCOPE}
+# A storage account's name, which is all of its blob host but the fixed suffix.
+STORAGE_ACCOUNT = re.compile(r"^[a-z0-9]{3,24}$")
 _RDS_REGION = re.compile(r"\.([a-z]{2}(-[a-z]+)+-\d{1,2})\.rds\.amazonaws\.com$", re.IGNORECASE)
 _ROLE_ARN = re.compile(r"^arn:aws[a-z-]*:iam::\d{12}:role/[\w+=,.@/-]{1,512}$")
 
@@ -123,6 +129,11 @@ def sign_in_problem(database: str | None, provider: str, config: dict) -> str | 
             "A cloud sign-in sends a token, so the connection must be encrypted to a checked "
             "server: set Encrypt to yes and Trust server certificate to no"
         )
+    # Always HTTPS to <account>.blob.core.windows.net, so the name is the only thing to check.
+    if database == AZURE_BLOB:
+        if not STORAGE_ACCOUNT.match(str(config.get("account", ""))):
+            return "The account must be a storage account's name: 3 to 24 lowercase letters and digits"
+        return None
     if provider == AZURE:
         key, host, suffix, service = _AZURE_HOSTS[database]
         if not host.match(str(config.get(key, ""))):
@@ -164,11 +175,6 @@ def sign_in_as(provider: str, settings: dict, secret: str) -> str:
     return aws_identity(settings, secret)
 
 
-class _NoRedirects(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
 def azure_token(settings: dict, secret: str, scope: str) -> str:
     # The OAuth 2.0 client credentials grant: the service principal's id and secret for a token
     # to `scope`, from the fixed Microsoft Entra host (not one anyone can point elsewhere).
@@ -184,7 +190,7 @@ def azure_token(settings: dict, secret: str, scope: str) -> str:
         method="POST",
         headers={"Content-Type": "application/x-www-form-urlencoded"},
     )
-    opener = urllib.request.build_opener(_NoRedirects)
+    opener = urllib.request.build_opener(NoRedirects)
     try:
         with opener.open(request, timeout=CONNECT_TIMEOUT_SECONDS) as response:
             body = json.load(response)

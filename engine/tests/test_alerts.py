@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from cryptography.fernet import Fernet
 
 from dataroute import alerts
+from dataroute.connectors import endpoints
 from dataroute.alerts import (
     RECOVERED, RUN_FAILED, SLA_MET, SLA_MISSED, SendError, channel_url_resolver, check_sla,
     deliver_due, headline, on_run_finished, record_run_finished, render,
@@ -482,11 +483,11 @@ def test_a_send_goes_to_the_address_checked(mocker):
     mocker.patch.dict("os.environ", {}, clear=True)
     build = mocker.patch("urllib.request.build_opener")
     alerts.post("https://hooks.example.com/x", {"text": "t"})
-    (pinned,) = [h for h in build.call_args.args if isinstance(h, alerts._PinnedHTTPS)]
+    (pinned,) = [h for h in build.call_args.args if isinstance(h, endpoints.PinnedHTTPS)]
     assert pinned._address == "192.0.2.7"
 
-    connection = alerts._PinnedHTTPSConnection("hooks.example.com", address="192.0.2.7", timeout=3)
-    create = mocker.patch("dataroute.alerts.socket.create_connection")
+    connection = endpoints.PinnedHTTPSConnection("hooks.example.com", address="192.0.2.7", timeout=3)
+    create = mocker.patch("dataroute.connectors.endpoints.socket.create_connection")
     wrap = mocker.patch.object(connection._context, "wrap_socket")
     connection.connect()
     assert create.call_args.args[0] == ("192.0.2.7", 443)
@@ -498,7 +499,7 @@ def test_through_an_egress_proxy_the_send_is_not_pinned(mocker):
     mocker.patch.dict("os.environ", {"HTTPS_PROXY": "http://proxy.internal:3128"}, clear=True)
     build = mocker.patch("urllib.request.build_opener")
     alerts.post("https://hooks.example.com/x", {"text": "t"})
-    assert not [h for h in build.call_args.args if isinstance(h, alerts._PinnedHTTPS)]
+    assert not [h for h in build.call_args.args if isinstance(h, endpoints.PinnedHTTPS)]
 
 
 def test_an_unresolvable_receiver_is_retried_but_its_url_can_be_saved(mocker):
@@ -509,7 +510,7 @@ def test_an_unresolvable_receiver_is_retried_but_its_url_can_be_saved(mocker):
 
 
 def test_redirects_are_not_followed():
-    handler = alerts._NoRedirects()
+    handler = endpoints.NoRedirects()
     assert handler.redirect_request(None, None, 302, "Found", {}, "https://elsewhere/") is None
 
 

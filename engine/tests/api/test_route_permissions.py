@@ -20,7 +20,7 @@ EXPECTED = {
     ("DELETE", "/connections/{conn_id}"): {"connections:delete"},
     ("POST", "/connections/{conn_id}/test"): {"connections:test"},
     ("GET", "/connections/{conn_id}/streams"): {"connections:use"},
-    ("GET", "/connections/{conn_id}/streams/{stream}/schema"): {"connections:use"},
+    ("GET", "/connections/{conn_id}/streams/{stream:path}/schema"): {"connections:use"},
     ("GET", "/connections/{conn_id}/namespaces"): {"connections:use"},
     ("GET", "/connections/{conn_id}/targets"): {"connections:use", "pipelines:view"},
     ("POST", "/connections/{conn_id}/namespaces"): {"connections:use", "pipelines:create"},
@@ -151,7 +151,7 @@ def _call(client, method, path):
         .replace("{role_id}", str(uuid.uuid4()))
         .replace("{key_id}", str(uuid.uuid4()))
         .replace("{channel_id}", str(uuid.uuid4()))
-        .replace("{stream}", "orders")
+        .replace("{stream:path}", "orders")
     )
     return client.request(method, url, json={} if method in {"POST", "PATCH", "PUT"} else None)
 

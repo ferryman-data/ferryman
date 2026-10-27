@@ -184,13 +184,30 @@ function pick(group: string, value: string) {
   fireEvent.click(el as HTMLElement)
 }
 
-async function toBehaviorStep(sourceName = 'pg-src') {
+const keyBox = () => document.querySelector('table input[type=checkbox]') as HTMLInputElement
+const nextButton = () => screen.getByText('Next') as HTMLButtonElement
+
+async function toKeyStep(sourceName = 'pg-src') {
   renderWizard()
   await screen.findByText('Route')
   await choose('Source connection', `${sourceName} (${sourceName === 'pg-src' ? 'postgres' : 'azuresql'})`)
   await choose('Table / stream', 'orders')
   await choose('Destination connection', 'pg-dst (postgres)')
-  fireEvent.click(screen.getByText('Next'))
+  fireEvent.click(nextButton())
+  await screen.findByText('Columns & key')
+}
+
+// Ticks the table's first column as the key, then goes on to Behavior.
+async function pickKeyAndGoOn() {
+  await waitFor(() => expect(keyBox()).toBeTruthy())
+  if (!keyBox().checked) fireEvent.click(keyBox())
+  await waitFor(() => expect(nextButton().disabled).toBe(false))
+  fireEvent.click(nextButton())
+}
+
+async function toBehaviorStep(sourceName = 'pg-src') {
+  await toKeyStep(sourceName)
+  await pickKeyAndGoOn()
   await screen.findByText('Behavior')
 }
 
@@ -273,31 +290,34 @@ describe('Wizard gating', () => {
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
   })
 
-  it('blocks Next on the behavior step until a primary key is chosen', async () => {
-    await toBehaviorStep()
-    await waitFor(() => expect(offered('read').length).toBeGreaterThan(0))
-    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+  it('blocks Next on the key step until a primary key is chosen', async () => {
+    await toKeyStep()
+    await waitFor(() => expect(keyBox()).toBeTruthy())
+    expect(nextButton().disabled).toBe(true)
 
-    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
-    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(keyBox())
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
   })
 
   it('says what is missing while Next is disabled', async () => {
     // UX-18: Next went dim with no word on why.
-    await toBehaviorStep()
-    await waitFor(() => expect(offered('read').length).toBeGreaterThan(0))
-    const next = screen.getByText('Next')
+    await toKeyStep()
+    await waitFor(() => expect(keyBox()).toBeTruthy())
     const why = await screen.findByText('Pick at least one primary-key column.')
-    expect(next).toHaveAttribute('aria-describedby', why.id)
+    expect(nextButton()).toHaveAttribute('aria-describedby', why.id)
+    fireEvent.click(keyBox())
+    await waitFor(() => expect(nextButton()).not.toBeDisabled())
+    expect(nextButton()).not.toHaveAttribute('aria-describedby')
 
+    fireEvent.click(nextButton())
+    await screen.findByText('Behavior')
+    await waitFor(() => expect(offered('read').length).toBeGreaterThan(0))
     pick('read', 'INCREMENTAL')
     expect(await screen.findByText('Pick a cursor column for INCREMENTAL.')).toBeInTheDocument()
 
     pick('read', 'FULL_LOAD')
-    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
-    await waitFor(() => expect(next).not.toBeDisabled())
+    await waitFor(() => expect(nextButton()).not.toBeDisabled())
     expect(screen.queryByText(/^Pick /)).toBeNull()
-    expect(next).not.toHaveAttribute('aria-describedby')
   })
 
   it('names the first missing route choice', async () => {
@@ -310,8 +330,7 @@ describe('Wizard gating', () => {
   it('requires a cursor column for INCREMENTAL', async () => {
     await toBehaviorStep()
     await waitFor(() => expect(offered('read').length).toBeGreaterThan(0))
-    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
-    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
 
     pick('read', 'INCREMENTAL')
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true))
@@ -333,19 +352,27 @@ describe('Wizard going Back to change the route', () => {
     })
   })
 
+  // Lands on the new table's key step, after CDC and a key were chosen for the old one.
   async function chooseCdcThenSwitchToAzure() {
     await toBehaviorStep()
     await waitFor(() => expect(offered('read')).toContain('CDC'))
     pick('read', 'CDC')
-    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
-    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
 
+    fireEvent.click(screen.getByText('Back'))
+    await screen.findByText('Columns & key')
     fireEvent.click(screen.getByText('Back'))
     await screen.findByText('Route')
     await choose('Source connection', 'sql-src (azuresql)')
     await choose('Table / stream', 'customers')
-    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(screen.getByText('Next'))
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.click(nextButton())
+    await screen.findByText('Columns & key')
+  }
+
+  async function switchToAzureAndGoOn() {
+    await chooseCdcThenSwitchToAzure()
+    await pickKeyAndGoOn()
     await screen.findByText('Behavior')
     await waitFor(() => expect(offered('read')).toEqual(['FULL_LOAD', 'INCREMENTAL']))
   }
@@ -359,20 +386,20 @@ describe('Wizard going Back to change the route', () => {
       if (s === 'customers') throw new Error('schema unavailable')
       return { stream: s, columns: { id: 'integer', name: 'text' }, not_null: [] }
     })
-    await toBehaviorStep()
+    await toKeyStep()
     await waitFor(() => expect(document.querySelectorAll('table input[type=checkbox]').length).toBe(2))
 
     fireEvent.click(screen.getByText('Back'))
     await screen.findByText('Route')
     await choose('Table / stream', 'customers')
-    fireEvent.click(screen.getByText('Next'))
-    await screen.findByText('Behavior')
+    fireEvent.click(nextButton())
+    await screen.findByText('Columns & key')
 
     expect(document.querySelectorAll('table input[type=checkbox]').length).toBe(0)
   })
 
   it('moves the read strategy to one the new source supports', async () => {
-    await chooseCdcThenSwitchToAzure()
+    await switchToAzureAndGoOn()
     expect(selected('read')).toBe('FULL_LOAD')
   })
 
@@ -380,23 +407,22 @@ describe('Wizard going Back to change the route', () => {
     await chooseCdcThenSwitchToAzure()
     const boxes = [...document.querySelectorAll<HTMLInputElement>('table input[type=checkbox]')]
     expect(boxes.some((b) => b.checked)).toBe(false)
-    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+    expect(nextButton().disabled).toBe(true)
   })
 
   it('moves focus to the new step heading so the step change is announced', async () => {
     // L-27: changing step left focus on a button that no longer existed.
     await chooseCdcThenSwitchToAzure()
-    expect(document.activeElement).toHaveTextContent('Behavior')
+    expect(document.activeElement).toHaveTextContent('Columns & key')
     expect(document.activeElement?.tagName).toBe('H2')
   })
 
   it('sends the table to pre-flight so the source itself is checked', async () => {
     // UX-05: without the stream, pre-flight could only check the strategy matrix and said
     // "passed" for a primary key the first run then rejected.
-    await chooseCdcThenSwitchToAzure()
-    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
-    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(screen.getByText('Next'))
+    await switchToAzureAndGoOn()
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.click(nextButton())
     await waitFor(() => expect(api.validatePipeline).toHaveBeenCalled())
     expect(vi.mocked(api.validatePipeline).mock.calls[0][0]).toMatchObject({
       stream: 'customers',
@@ -407,10 +433,9 @@ describe('Wizard going Back to change the route', () => {
   it('refuses a blank name and trims the one it sends', async () => {
     // L-26: the wizard checked !name, so "   " was accepted; the edit form trimmed.
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
-    await chooseCdcThenSwitchToAzure()
-    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
-    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(screen.getByText('Next'))
+    await switchToAzureAndGoOn()
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.click(nextButton())
     const button = (await screen.findByText('Create pipeline')) as HTMLButtonElement
     fireEvent.change(screen.getByLabelText(/Pipeline name/), { target: { value: '   ' } })
     expect(button.disabled).toBe(true)
@@ -422,10 +447,9 @@ describe('Wizard going Back to change the route', () => {
 
   it('submits only choices that belong to the current route', async () => {
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
-    await chooseCdcThenSwitchToAzure()
-    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
-    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(screen.getByText('Next'))
+    await switchToAzureAndGoOn()
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.click(nextButton())
     fireEvent.click(await screen.findByText('Create pipeline'))
     await waitFor(() => expect(create).toHaveBeenCalled())
     const body = create.mock.calls[0][0]
@@ -442,10 +466,9 @@ describe('Wizard going Back to change the route', () => {
 
   it('sends the time limit picked on the schedule step', async () => {
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
-    await chooseCdcThenSwitchToAzure()
-    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
-    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(screen.getByText('Next'))
+    await switchToAzureAndGoOn()
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.click(nextButton())
     await screen.findByText('Create pipeline')
     fireEvent.click(
       within(screen.getByRole('group', { name: 'Stop a run after' })).getByRole('button', { name: '6h' }),
@@ -453,6 +476,31 @@ describe('Wizard going Back to change the route', () => {
     fireEvent.click(screen.getByText('Create pipeline'))
     await waitFor(() => expect(create).toHaveBeenCalled())
     expect(create.mock.calls[0][0]).toMatchObject({ run_timeout_seconds: 21600 })
+  })
+})
+
+describe('Wizard cursor column', () => {
+  // A folder of files is read again by when each file changed: that is its only cursor, so it
+  // is the cursor without being picked.
+  it('takes the only cursor column a source can follow', async () => {
+    vi.mocked(api.streamSchema).mockResolvedValue({
+      stream: 'orders',
+      columns: { id: 'text', _file_modified_at: 'timestamp with time zone' },
+      not_null: [],
+      cursor_columns: ['_file_modified_at'],
+    })
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await toBehaviorStep('sql-src')
+    await waitFor(() => expect(offered('read')).toContain('INCREMENTAL'))
+    pick('read', 'INCREMENTAL')
+    expect(await screen.findByRole('combobox', { name: /Cursor column/ })).toHaveTextContent(
+      '_file_modified_at',
+    )
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    fireEvent.click(await screen.findByText('Create pipeline'))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].read_config).toEqual({ cursor_column: '_file_modified_at' })
   })
 })
 
@@ -498,7 +546,7 @@ describe('Wizard survives leaving the page', () => {
   // UX-07: the wizard was state inside /pipelines, so a reload, browser Back, or following
   // its own "Add a connection" link threw every choice away.
   it('keeps the step in the URL', async () => {
-    await toBehaviorStep()
+    await toKeyStep()
     expect(location).toBe('/pipelines/new?step=2')
     fireEvent.click(screen.getByText('Back'))
     await screen.findByText('Route')
@@ -506,22 +554,21 @@ describe('Wizard survives leaving the page', () => {
   })
 
   it('restores the draft and the step after a reload', async () => {
-    await toBehaviorStep()
-    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
+    await toKeyStep()
+    await waitFor(() => expect(keyBox()).toBeTruthy())
+    fireEvent.click(keyBox())
     cleanup()
 
     renderWizard('/pipelines/new?step=2')
-    await screen.findByText('Behavior')
-    await waitFor(() =>
-      expect(document.querySelector<HTMLInputElement>('table input[type=checkbox]')?.checked).toBe(true),
-    )
+    await screen.findByText('Columns & key')
+    await waitFor(() => expect(keyBox()?.checked).toBe(true))
     // UX-29: "pg-src.orders" read as schema.table, a concept H-10 removed.
     expect(screen.getByText(/pg-src · orders → pg-dst/)).toBeInTheDocument()
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
   })
 
   it('caps a step the draft has not reached', async () => {
-    renderWizard('/pipelines/new?step=3')
+    renderWizard('/pipelines/new?step=4')
     await screen.findByText('Route')
     await waitFor(() => expect(location).toBe('/pipelines/new?step=1'))
   })
@@ -583,7 +630,7 @@ describe('Wizard when the connector catalog arrives after everything else', () =
         primaryKey: ['id'],
       }),
     )
-    renderWizard('/pipelines/new?step=2')
+    renderWizard('/pipelines/new?step=3')
     await screen.findByText('Behavior')
     await act(async () => release())
     await waitFor(() => expect(draft().writeMode).not.toBe('REPLACE'))
@@ -602,7 +649,7 @@ describe('Wizard when the connector catalog arrives after everything else', () =
         primaryKey: ['id'],
       }),
     )
-    renderWizard('/pipelines/new?step=2')
+    renderWizard('/pipelines/new?step=3')
     await screen.findByText('Behavior')
     await act(async () => release())
     await waitFor(() => expect(draft().readStrategy).toBe('FULL_LOAD'))
@@ -638,7 +685,7 @@ describe('Wizard URL and pre-flight edge cases', () => {
     vi.spyOn(api, 'validatePipeline').mockImplementation(
       () => new Promise((resolve) => answers.push(resolve)),
     )
-    renderWizard('/pipelines/new?step=3')
+    renderWizard('/pipelines/new?step=4')
     await waitFor(() => expect(answers.length).toBe(1))
     fireEvent.click(screen.getByText('Back'))
     await screen.findByText('Behavior')
@@ -671,7 +718,7 @@ describe('Wizard column checks', () => {
       }),
     )
     renderWizard('/pipelines/new?step=2')
-    await screen.findByText('Behavior')
+    await screen.findByText('Columns & key')
     await waitFor(() => expect(document.querySelectorAll('table input[type=checkbox]').length).toBe(2))
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText('Pick primary-key columns from this table.')).toBeInTheDocument()
@@ -760,14 +807,14 @@ describe('Wizard source namespace', () => {
     await sourceChosen()
     await choose('Schema', 'sales')
     await choose('Table / stream', 'orders')
-    await waitFor(() => expect(document.querySelector('table')).not.toBeNull())
+    await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', 'sales'))
 
     vi.mocked(api.listStreams).mockResolvedValue({ streams: ['old_orders'] })
     await choose('Schema', 'archive')
 
     await waitFor(() => expect(api.listStreams).toHaveBeenLastCalledWith('s1', 'archive'))
     await waitFor(() => expect(trigger('Table / stream')?.textContent).toContain('Select a table'))
-    expect(document.querySelector('table')).toBeNull()
+    expect(screen.queryByText('Destination connection')).toBeNull()
   })
 
   it('clears the primary key chosen under the old schema', async () => {
@@ -775,12 +822,14 @@ describe('Wizard source namespace', () => {
     fireEvent.click(screen.getByText('Back'))
     await screen.findByText('Behavior')
     fireEvent.click(screen.getByText('Back'))
+    await screen.findByText('Columns & key')
+    fireEvent.click(screen.getByText('Back'))
     await screen.findByText('Route')
 
     await choose('Schema', 'archive')
     await choose('Table / stream', 'orders')
     fireEvent.click(screen.getByText('Next'))
-    await screen.findByText('Behavior')
+    await screen.findByText('Columns & key')
 
     expect(document.querySelector<HTMLInputElement>('table input[type=checkbox]')?.checked).toBe(false)
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
@@ -813,9 +862,10 @@ describe('Wizard source namespace', () => {
     await choose('Table / stream', 'orders')
     await choose('Destination connection', 'pg-dst (postgres)')
     fireEvent.click(screen.getByText('Next'))
+    await screen.findByText('Columns & key')
+    await pickKeyAndGoOn()
     await screen.findByText('Behavior')
-    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
-    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
     return screen.findByText('Create pipeline')
   }
@@ -836,11 +886,12 @@ describe('Wizard source namespace', () => {
     await choose('Table / stream', 'orders')
     await choose('Destination connection', 'pg-dst (postgres)')
     fireEvent.click(screen.getByText('Next'))
+    await screen.findByText('Columns & key')
+    await pickKeyAndGoOn()
     await screen.findByText('Behavior')
     await waitFor(() => expect(offered('read').length).toBeGreaterThan(0))
     pick('read', 'INCREMENTAL')
     await choose('Cursor column', 'id')
-    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
     fireEvent.click(await screen.findByText('Create pipeline'))
@@ -861,9 +912,10 @@ describe('Wizard source namespace', () => {
     await choose('Table / stream', 'orders')
     await choose('Destination connection', 'pg-dst (postgres)')
     fireEvent.click(screen.getByText('Next'))
+    await screen.findByText('Columns & key')
+    await pickKeyAndGoOn()
     await screen.findByText('Behavior')
-    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
-    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
     fireEvent.click(await screen.findByText('Create pipeline'))
 
@@ -1085,16 +1137,18 @@ describe('Wizard destination target', () => {
     fireEvent.click(screen.getByText('Back'))
     await screen.findByText('Behavior')
     fireEvent.click(screen.getByText('Back'))
+    await screen.findByText('Columns & key')
+    fireEvent.click(screen.getByText('Back'))
     await screen.findByText('Route')
   }
   const nameInput = () => screen.getByLabelText(/Pipeline name/) as HTMLInputElement
   async function forwardToReview() {
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
+    await screen.findByText('Columns & key')
+    await pickKeyAndGoOn()
     await screen.findByText('Behavior')
-    const key = document.querySelector('table input[type=checkbox]') as HTMLInputElement
-    if (!key.checked) fireEvent.click(key)
-    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
     await screen.findByText('Create pipeline')
   }
@@ -1262,9 +1316,10 @@ describe('Wizard destination target', () => {
     await toDestination()
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
+    await screen.findByText('Columns & key')
+    await pickKeyAndGoOn()
     await screen.findByText('Behavior')
-    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
-    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
     return screen.findByText('Create pipeline')
   }
@@ -1303,9 +1358,10 @@ describe('Wizard destination target', () => {
     await choose('Table / stream', 'orders')
     await choose('Destination connection', 'pg-dst (postgres)')
     fireEvent.click(screen.getByText('Next'))
+    await screen.findByText('Columns & key')
+    await pickKeyAndGoOn()
     await screen.findByText('Behavior')
-    fireEvent.click(document.querySelector('table input[type=checkbox]') as HTMLElement)
-    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
     fireEvent.click(await screen.findByText('Create pipeline'))
 
@@ -1345,19 +1401,19 @@ describe('Wizard source primary key', () => {
   const boxes = () => [...document.querySelectorAll<HTMLInputElement>('table input[type=checkbox]')]
   const next = () => screen.getByText('Next') as HTMLButtonElement
 
-  async function toBehavior() {
+  async function toKey() {
     renderWizard()
     await screen.findByText('Route')
     await choose('Source connection', 'pg-src (postgres)')
     await choose('Table / stream', 'orders')
     await choose('Destination connection', 'pg-dst (postgres)')
     fireEvent.click(next())
-    await screen.findByText('Behavior')
+    await screen.findByText('Columns & key')
   }
 
   it("preselects the source's key and locks it", async () => {
     vi.mocked(api.streamSchema).mockResolvedValue(sch(['id', 'region']))
-    await toBehavior()
+    await toKey()
 
     await waitFor(() => expect(boxes().map((b) => b.checked)).toEqual([true, true, false]))
     expect(boxes().every((b) => b.disabled)).toBe(true)
@@ -1368,7 +1424,10 @@ describe('Wizard source primary key', () => {
   it("sends the source's key on pre-flight and on create", async () => {
     vi.mocked(api.streamSchema).mockResolvedValue(sch(['id', 'region']))
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
-    await toBehavior()
+    await toKey()
+    await waitFor(() => expect(next().disabled).toBe(false))
+    fireEvent.click(next())
+    await screen.findByText('Behavior')
     await waitFor(() => expect(next().disabled).toBe(false))
     fireEvent.click(next())
     fireEvent.click(await screen.findByText('Create pipeline'))
@@ -1380,7 +1439,7 @@ describe('Wizard source primary key', () => {
 
   it('leaves the choice to the user when the source has no key', async () => {
     vi.mocked(api.streamSchema).mockResolvedValue(sch([]))
-    await toBehavior()
+    await toKey()
 
     await waitFor(() => expect(boxes().length).toBe(3))
     expect(boxes().every((b) => !b.disabled && !b.checked)).toBe(true)
@@ -1391,7 +1450,7 @@ describe('Wizard source primary key', () => {
 
   it('treats a server that sends no key as having none', async () => {
     vi.mocked(api.streamSchema).mockResolvedValue(sch(undefined))
-    await toBehavior()
+    await toKey()
 
     await waitFor(() => expect(boxes().length).toBe(3))
     expect(boxes().every((b) => !b.disabled)).toBe(true)
@@ -1400,7 +1459,7 @@ describe('Wizard source primary key', () => {
   it("replaces a key the user ticked earlier with the new table's own key", async () => {
     vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'] })
     vi.mocked(api.streamSchema).mockResolvedValueOnce(sch([]))
-    await toBehavior()
+    await toKey()
     await waitFor(() => expect(boxes().length).toBe(3))
     fireEvent.click(boxes()[2])
 
@@ -1409,7 +1468,7 @@ describe('Wizard source primary key', () => {
     vi.mocked(api.streamSchema).mockResolvedValue(sch(['id']))
     await choose('Table / stream', 'items')
     fireEvent.click(next())
-    await screen.findByText('Behavior')
+    await screen.findByText('Columns & key')
 
     await waitFor(() => expect(boxes().map((b) => b.checked)).toEqual([true, false, false]))
     expect(boxes().every((b) => b.disabled)).toBe(true)
@@ -1418,7 +1477,7 @@ describe('Wizard source primary key', () => {
   it('does not keep a source key for the next table when that one has none', async () => {
     vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'] })
     vi.mocked(api.streamSchema).mockResolvedValueOnce(sch(['id']))
-    await toBehavior()
+    await toKey()
     await waitFor(() => expect(boxes().every((b) => b.disabled)).toBe(true))
 
     fireEvent.click(screen.getByText('Back'))
@@ -1426,7 +1485,7 @@ describe('Wizard source primary key', () => {
     vi.mocked(api.streamSchema).mockResolvedValue(sch([]))
     await choose('Table / stream', 'items')
     fireEvent.click(next())
-    await screen.findByText('Behavior')
+    await screen.findByText('Columns & key')
 
     await waitFor(() => expect(boxes().length).toBe(3))
     expect(boxes().every((b) => !b.disabled && !b.checked)).toBe(true)
@@ -1444,7 +1503,7 @@ describe('Wizard source primary key', () => {
       }),
     )
     renderWizard('/pipelines/new?step=2')
-    await screen.findByText('Behavior')
+    await screen.findByText('Columns & key')
 
     await waitFor(() => expect(boxes().map((b) => b.checked)).toEqual([true, false, false]))
   })

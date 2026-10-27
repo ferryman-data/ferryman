@@ -435,3 +435,19 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 - `--w-form` stays for the other single-column forms (dialogs, the organisation name); `docs/decisions/design-system.md`'s "a form is 460px" no longer covers these two.
 - The cloud credential form listed its role boxes after both radios, so they read as part of "Everyone who can create connections", though they belong to "Admins and the roles ticked" above it (its first choice; the connection form puts that choice second, so its boxes followed it already). They are now right under it.
 
+
+## A source that can follow only some columns, and a sign-in that isn't a password (2026-10-26)
+
+- Azure Blob Storage reads a folder of files, which can be read incrementally only by when each file changed (`_file_modified_at`; `docs/decisions/engine-data.md`). The schema answer's `cursor_columns` lists the columns a source can follow (null: any). The wizard and the edit form offer only those in the cursor picker, and with just one, it is the cursor without being picked: a picker with one choice that must still be clicked is busywork. It is derived in render (`cursor`), as the defaults are; `cursorColumn` stays what the user picked.
+- The edit form clears a saved cursor the source can't follow, as it clears one the table no longer has, with a notice saying which columns it can follow.
+- **Sign in with**'s first choice was always "Password". Blob Storage's other sign-in is a SAS token, so the choice is named by the title of the secret the credential replaces (`cloud_replaces`): Password for Postgres and Azure SQL, SAS token for Blob Storage. Its hint is now the same for both ("Entered here and stored encrypted."), since "the user's own password" isn't true of a SAS.
+
+## The primary key is a wizard step of its own (2026-10-26)
+
+- Reported by the user: on the Behavior step the primary-key table had half of the 960px card (443px), so a table with long column names or types scrolled sideways even on a 1920px screen. The Route step's column preview was capped at 460px and scrolled too. Measured with a table of 37-character column names and `timestamp without time zone` types: it needs 628px.
+- First built, then dropped: the wizard filling the page, with the option cards and Route's fields kept at form width and the tables beside them taking the rest. It fixed the width, but the user asked whether the key needs to share a page with the read and write options at all. It doesn't: every write mode needs a key and the server checks it at pre-flight, whatever the strategy. The user chose a step of its own on the 960px card.
+- The steps are now Route → Columns & key → Behavior → Schedule & review. The key step shows the table's columns with their types and the key boxes, with the whole card (912px inside it), so the measured table fits without scrolling. The Route step no longer lists the columns: they were shown twice, there and beside the key. The key comes before Behavior because the write modes are described in terms of it ("Upsert on the primary key").
+- The cursor picker stays on Behavior: it is chosen with INCREMENTAL, and needs only the column names the wizard already has.
+- The edit form shows everything on one page, so `KeyStep` sits under the behavior options there, at the card's width, rather than beside them.
+- The column table's last column (Type) now takes the spare width. Spread evenly, the spare width put a wide gap between the boxes and the names. It isn't a `.grow` column, which cuts its value short: this table scrolls when it must, rather than hide a type. The `col-table` never had a `.grow` column.
+- A wizard draft saved in a browser tab before this change and reopened at `?step=3` now opens on Behavior rather than Schedule & review; drafts live only in `sessionStorage`.

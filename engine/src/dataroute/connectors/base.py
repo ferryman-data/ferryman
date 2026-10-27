@@ -28,6 +28,9 @@ class SourceSchema:
     not_null: set[str] = field(default_factory=set)  # columns the source marks NOT NULL
     # The source's own PRIMARY KEY, in key order; empty when it has none or can't say (a view).
     primary_key: list[str] = field(default_factory=list)
+    # The only columns an INCREMENTAL read can follow, when the source can follow just some (a
+    # folder of files, by when each file changed); None means any column.
+    cursor_columns: list[str] | None = None
 
 
 @dataclass
