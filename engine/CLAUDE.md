@@ -80,6 +80,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - A stream is a folder of one format (CSV, Parquet, JSON Lines, by extension), subfolders included; a Delta table's folder is refused.
   - Every row gets `_file`, `_file_row` and `_file_modified_at`. Columns come from the newest `_SAMPLE_FILES`; a file that doesn't fit them is `CONFIG_ERROR` naming it.
   - `INCREMENTAL` follows only `_file_modified_at` (`SourceSchema.cursor_columns`), skips files changed within `_SETTLE` of the listing, and reads with `If-Match`.
+  - Its boundary is strictly after the watermark under every write mode, the one exception to the `>=` rule below: the settle window already guarantees the files at the watermark were read.
   - pyarrow is the optional `azureblob` extra, imported only for Parquet.
 - **Streams and namespaces:**
   - A stream is a bare table name in the connection's namespace. A dot is part of the name; there is no `schema.table`.
@@ -144,7 +145,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - TRUNCATE is a keyless record.
   - Unchanged TOASTed columns are filled at parse time.
 - **INCREMENTAL:**
-  - The boundary is `>=` for MERGE/REPLACE and `>` for APPEND, reading `(c <op> :w OR c IS NULL)`.
+  - The boundary is `>=` for MERGE/REPLACE and `>` for APPEND, reading `(c <op> :w OR c IS NULL)`. Blob Storage is always `>` (above).
   - The watermark is serialized and checked before the merge, and saved only on success.
   - A `ServerText` value never becomes a watermark.
 - **Restart** (`Pipeline.restart_from`, `restart_id`) replaces the checkpoint until a run succeeds:

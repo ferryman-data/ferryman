@@ -499,10 +499,12 @@ class AzureBlobSource(BaseSource):
                 )
             if started is not None:
                 files = [f for f in files if f.modified < started - _SETTLE]
+            # Strictly after, whatever the write mode: the watermark is older than the settle
+            # cut-off of the run that set it, so every file at exactly that time was listed and
+            # read then. The engine's inclusive boundary re-read the newest file on every run.
             if state.get("cursor_value") is not None:
                 watermark = datetime.fromisoformat(state["cursor_value"])
-                inclusive = bool(state.get("inclusive"))
-                files = [f for f in files if (f.modified >= watermark if inclusive else f.modified > watermark)]
+                files = [f for f in files if f.modified > watermark]
         data_columns = {c: t for c, t in schema.columns.items() if c not in _PROVENANCE}
         fmt = _format_of(files[0].name) if files else None
         for blob in files:

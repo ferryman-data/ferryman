@@ -419,8 +419,11 @@ def test_incremental_reads_files_changed_since_the_watermark(storage):
     storage.put("sales/a.csv", b"id\n1\n", t1)
     storage.put("sales/b.csv", b"id\n2\n", t2)
     source = _source()
-    assert [r["id"] for r in _rows(source, state=_incremental(t1.isoformat()))] == ["1", "2"]
+    # Strictly after under every write mode: the file at the watermark was read by the run that
+    # set it, and an inclusive boundary re-read the newest file on every run.
+    assert [r["id"] for r in _rows(source, state=_incremental(t1.isoformat()))] == ["2"]
     assert [r["id"] for r in _rows(source, state=_incremental(t1.isoformat(), inclusive=False))] == ["2"]
+    assert _rows(source, state=_incremental(t2.isoformat())) == []
 
 
 def test_incremental_leaves_files_changed_just_before_the_listing_for_next_time(storage):
@@ -486,14 +489,16 @@ def test_files_land_in_postgres_and_the_next_run_reads_only_changed_files(storag
     assert run1.records_extracted == 2
     assert run1.checkpoint_data["cursor_value"] == (NOW - timedelta(days=2)).isoformat()
 
-    # A changed file and a new one: only they are read, and the change wins.
+    # A new file: only it is read, and its row for an existing key wins.
     storage.put("orders/2026-10-02.jsonl", b'{"id": 2, "total": 6.5}\n{"id": 3, "total": 1}\n', NOW - timedelta(days=1))
     run2 = _run()
     assert run2.status == RunStatus.SUCCEEDED, run2.error_message
-    # Inclusive under MERGE: the first file is re-read with the new one.
-    assert run2.records_extracted == 4
+    assert run2.records_extracted == 2
+    # Nothing changed since: nothing is read, even under MERGE, and the watermark stays.
     run3 = _run()
-    assert run3.records_extracted == 2
+    assert run3.status == RunStatus.SUCCEEDED, run3.error_message
+    assert run3.records_extracted == 0
+    assert run3.checkpoint_data["cursor_value"] == (NOW - timedelta(days=1)).isoformat()
 
     with dst.cursor() as cur:
         cur.execute("SELECT id, total, meta::text, _file FROM dst.orders ORDER BY id")
