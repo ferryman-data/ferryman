@@ -6,8 +6,19 @@ export const BLOB_READ_SCHEMA: ReadSchema = {
     file_format: {
       type: 'string',
       title: 'File format',
-      enum: ['csv', 'parquet', 'jsonl'],
-      'x-enum-titles': { csv: 'CSV', parquet: 'Parquet', jsonl: 'JSON Lines' },
+      enum: ['csv', 'parquet', 'jsonl', 'json', 'delta'],
+      'x-enum-titles': {
+        csv: 'CSV',
+        parquet: 'Parquet',
+        jsonl: 'JSON Lines',
+        json: 'JSON',
+        delta: 'Delta table',
+      },
+    },
+    file_name_contains: {
+      type: 'string',
+      title: 'File names containing',
+      'x-when': { file_format: ['csv', 'parquet', 'jsonl', 'json'] },
     },
     csv_delimiter: {
       type: 'string',

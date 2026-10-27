@@ -209,7 +209,12 @@ def test_folders_are_every_folder_holding_data_files(storage):
     for name in ["sales/2026/a.csv", "sales/b.CSV", "logs/x.jsonl", "notes/readme.txt", "sales/_temporary/c.csv",
                  "top.csv"]:
         storage.put(name, b"a\n1\n", NOW)
-    assert _source().list_streams() == ["logs", "sales", "sales/2026"]
+    assert _source().list_streams() == ["*", "logs", "sales", "sales/2026"]
+
+
+def test_a_container_without_data_files_offers_nothing(storage):
+    storage.put("notes/readme.txt", b"x", NOW)
+    assert _source().list_streams() == []
 
 
 def test_the_folders_files_are_read_recursively_oldest_first_skipping_markers(storage):
@@ -245,13 +250,74 @@ def test_a_mixed_folder_is_read_one_format_at_a_time(storage):
     assert [r["id"] for r in _rows(chosen)] == [3]
 
 
-def test_files_at_the_top_of_the_container_are_not_a_stream(storage):
-    with pytest.raises(PipelineConfigError, match="Choose a folder"):
+def test_the_whole_container_is_a_stream_with_its_top_and_every_folder(storage):
+    storage.put("top.csv", b"id\n1\n", NOW - timedelta(hours=3))
+    storage.put("2026/05/a.csv", b"id\n2\n", NOW - timedelta(hours=2))
+    storage.put("_temporary/b.csv", b"id\n9\n", NOW - timedelta(hours=1))
+    assert [(r["id"], r["_file"]) for r in _rows(_source(), "*")] == [("1", "top.csv"), ("2", "2026/05/a.csv")]
+    with pytest.raises(PipelineConfigError, match=r"Choose a folder, or \* for the whole container"):
         _source().discover("/")
+
+
+def test_the_folder_picker_looks_through_a_bounded_listing_but_a_read_takes_every_file(storage, mocker):
+    mocker.patch.object(azure_blob, "_LIST_LIMIT", 2)
+    for i, folder in enumerate(["a", "b", "c"]):
+        storage.put(f"{folder}/x.csv", b"id\n1\n", NOW - timedelta(hours=i + 1))
+    assert _source().list_streams() == ["*", "a", "b"]
+    assert len(_rows(_source(), "*")) == 3
 
 
 def test_an_empty_folder_has_no_columns(storage):
     assert _source().discover("sales").columns == {}
+
+
+def test_file_names_containing_picks_a_folders_files_by_name(storage):
+    # Events of several kinds in one dated folder tree, one pipeline per kind.
+    storage.put("2026/05/04/a_UserAdded_1.json", b'{"user": 1}', NOW - timedelta(hours=3))
+    storage.put("2026/05/05/b_SkillAdded_1.json", b'{"skill": "x"}', NOW - timedelta(hours=2))
+    storage.put("2026/05/05/c_UserAdded_2.json", b'{"user": 2}', NOW - timedelta(hours=1))
+    storage.put("2026/UserAdded/d.json", b'{"other": 1}', NOW - timedelta(hours=1))
+    source = _source(options={"file_name_contains": "_UserAdded_"})
+    schema = source.discover("*")
+    assert schema.read_options == {"file_format": "json"}
+    assert {k for k in schema.columns if not k.startswith("_")} == {"user"}
+    assert [(r["user"], r["_file"]) for r in _rows(source, "*")] == [
+        (1, "2026/05/04/a_UserAdded_1.json"), (2, "2026/05/05/c_UserAdded_2.json"),
+    ]
+    assert [r["skill"] for r in _rows(_source(options={"file_name_contains": "_SkillAdded_"}), "*")] == ["x"]
+    assert len(_rows(_source(options={"file_name_contains": ""}), "*")) == 4
+
+
+def test_a_folder_above_a_delta_table_reads_around_it_never_its_files(delta, storage):
+    # The table's data files include the old copy the delete left until VACUUM (#103).
+    path = delta("lake/orders")
+    _orders(path, [1, 2])
+    DeltaTable(str(path)).delete("id = 1")
+    storage.put("lake/extra.parquet", _parquet(pa.table({"id": [9]})), NOW - timedelta(hours=1))
+    for stream in ("lake", "*"):
+        source = _source(options={"file_format": "parquet"})
+        assert [r["id"] for r in _rows(source, stream)] == [9], stream
+    assert _source().list_streams() == ["*", "lake", "lake/orders"]
+
+
+def test_a_folder_holding_only_a_delta_table_is_not_offered_above_it(delta, storage):
+    _orders(delta("lake/orders"), [1, 2], mode="overwrite", regions=["eu", "us"])
+    assert _source().list_streams() == ["lake/orders"]
+    assert _source(options={"file_format": "parquet"}).discover("lake").columns == {}
+
+
+def test_a_container_that_is_a_delta_table_is_not_read_whole(storage):
+    storage.put("_delta_log/00000000000000000000.json", b"{}", NOW)
+    storage.put("part-0.parquet", b"x", NOW)
+    assert _source().list_streams() == []
+    with pytest.raises(PipelineConfigError, match="The container is itself a Delta table"):
+        _source().discover("*")
+
+
+def test_a_delta_table_is_read_whole_never_filtered_by_file_name(delta):
+    _orders(delta("sales"), [1], mode="overwrite")
+    with pytest.raises(PipelineConfigError, match="leave File names containing blank"):
+        _source(options={"file_name_contains": "part"}).discover("sales")
 
 
 # --- CSV ----------------------------------------------------------------------------------------
@@ -388,6 +454,44 @@ def test_a_line_that_isnt_a_json_object_is_a_config_error(storage, line, match):
     storage.put("events/a.ndjson", line, NOW - timedelta(hours=1))
     with pytest.raises(PipelineConfigError, match=match):
         _source().discover("events")
+
+
+# --- JSON ---------------------------------------------------------------------------------------
+
+
+def test_a_json_file_is_one_row_typed_like_json_lines(storage):
+    storage.put("events/a.json", "\ufeff{\n  \"id\": 1,\n  \"price\": 0.10,\n  \"tags\": {\"x\": [1]}\n}\n".encode(),
+                NOW - timedelta(hours=2))
+    storage.put("events/b.json", b'{"id": 2, "price": 3, "ok": true}', NOW - timedelta(hours=1))
+    source = _source()
+    schema = source.discover("events")
+    assert schema.read_options == {"file_format": "json"}
+    assert {k: v for k, v in schema.columns.items() if not k.startswith("_")} == {
+        "id": "bigint", "price": "numeric", "tags": "jsonb", "ok": "boolean",
+    }
+    first, second = _rows(source, "events")
+    assert (first["id"], first["price"], first["_file_row"]) == (1, Decimal("0.10"), 1)
+    assert first["tags"] == '{"x":[1]}' and first["ok"] is None
+    assert (second["id"], second["ok"]) == (2, True)
+
+
+@pytest.mark.parametrize("body, match", [
+    (b'[{"id": 1}]', "isn't one JSON object: a .json file is read as one row"),
+    (b'{"id": 1}\n{"id": 2}\n', "Extra data.*named .jsonl"),
+    (b'{"a": NaN}', "isn't one JSON object"),
+])
+def test_a_json_file_that_isnt_one_object_is_a_config_error_naming_it(storage, body, match):
+    storage.put("events/a.json", body, NOW - timedelta(hours=1))
+    with pytest.raises(PipelineConfigError, match=f"events/a.json {match}" if match.startswith("isn't") else match):
+        _source().discover("events")
+
+
+def test_a_json_file_too_large_to_parse_whole_is_refused_before_it_is_read(storage, mocker):
+    mocker.patch.object(azure_blob, "_JSON_FILE_BYTES", 8)
+    storage.put("events/a.json", b'{"id": 12345}', NOW - timedelta(hours=1))
+    with pytest.raises(PipelineConfigError, match="events/a.json is 0 MiB; a .json file is read as one object"):
+        _source().discover("events")
+    assert not any("events/a.json" in url for url, _ in storage.requests)
 
 
 def test_a_value_that_doesnt_fit_its_column_names_the_file_and_row(storage, mocker):
@@ -537,7 +641,7 @@ def test_a_delta_table_is_its_folder_and_its_partition_folders_are_not_streams(d
     _orders(delta("lake/orders"), [1, 2], mode="overwrite", regions=["eu", "us"])
     storage.put("lake/empty/_delta_log/00000000000000000000.json", b"{}", NOW)
     storage.put("logs/x.csv", b"a\n1\n", NOW)
-    assert _source().list_streams() == ["lake", "lake/empty", "lake/orders", "logs"]
+    assert _source().list_streams() == ["*", "lake/empty", "lake/orders", "logs"]
 
 
 def test_a_delta_table_reads_its_live_rows_each_with_the_tables_version(delta):

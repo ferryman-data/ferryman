@@ -61,10 +61,10 @@ export interface JsonSchemaProp {
   examples?: (string | number)[]
   minLength?: number
   maxLength?: number
-  // A source's read settings: each choice's name on the form, and the values of other settings
-  // this one is shown for.
+  // A source's read settings: each choice's name on the form, and the value (or any of the
+  // values) of other settings this one is shown for.
   'x-enum-titles'?: Record<string, string>
-  'x-when'?: Record<string, string>
+  'x-when'?: Record<string, string | string[]>
 }
 
 // What a source says a pipeline may set about how it reads its stream (a folder's file format),
