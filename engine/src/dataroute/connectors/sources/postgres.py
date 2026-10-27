@@ -111,7 +111,6 @@ def _change_value(column: dict):
 class PostgresSource(BaseSource):
     name = "postgres"
     display_name = "PostgreSQL"
-    version = "1.0.0"
     supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL, ReadStrategy.CDC]
     namespace_key = "schema"
     namespace_label = "Schema"

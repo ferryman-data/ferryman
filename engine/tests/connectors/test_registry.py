@@ -10,7 +10,6 @@ from dataroute.records import Record
 
 class FakeSource(BaseSource):
     name = "fake_source"
-    version = "1.0.0"
     supported_strategies = [ReadStrategy.FULL_LOAD]
     config_schema = {}
 
@@ -22,7 +21,6 @@ class FakeSource(BaseSource):
 
 class FakeDestination(BaseDestination):
     name = "fake_dest"
-    version = "1.0.0"
     supported_write_modes = [WriteMode.MERGE]
     config_schema = {}
 

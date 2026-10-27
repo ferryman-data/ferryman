@@ -393,7 +393,6 @@ def _microseconds(batch):
 class AzureBlobSource(BaseSource):
     name = "azureblob"
     display_name = "Azure Blob Storage"
-    version = "1.0.0"
     supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL, ReadStrategy.CDC]
     cdc_prerequisites = [
         "The folder is a Delta table, with its change data feed on (delta.enableChangeDataFeed = true).",

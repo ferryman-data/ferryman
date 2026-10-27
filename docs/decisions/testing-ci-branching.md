@@ -155,3 +155,26 @@ Until now every UI check beyond vitest was a Playwright script run by hand in on
 - `tsc -b` type-checks the specs (`tsconfig.e2e.json`), and vitest excludes them.
 
 **Found while writing them, not fixed here:** the sign-in error is a plain `<p>` with no `role="alert"`, so a screen reader isn't told the sign-in failed. The spec asserts the visible text instead. `p.error` is the app-wide pattern for errors, so this needs its own change.
+
+## Releases with release-please (2026-10-27)
+
+- **Before this,** nothing was tagged or published. Versions disagreed and nothing read them: `engine/pyproject.toml` said 0.1.0, `web/package.json` 0.0.0, the API hard-coded 0.1.0, and each connector class said `version = "1.0.0"`.
+- **The user's choices:**
+  - one product version, SemVer, starting at v0.1.0. Pre-1.0 because the project still changes behaviour (the Delta cursor changed meaning the same day);
+  - releases cut by release-please;
+  - images published to GHCR;
+  - the connector versions removed.
+- **One source.** The version is `engine/pyproject.toml`'s. The API reads it from the installed package (`dataroute.VERSION`, `importlib.metadata`), which the images install before copying the source. The SPA's `package.json` and lockfile carry no version: it is a private package that ships with the engine. `tests/test_version.py` checks that pyproject, `uv.lock`, the installed package and release-please's manifest agree, and that the SPA has none. The connectors' `version` attributes were dead metadata, never read, and are gone.
+- **release-please** (action v5, library 17.11.2):
+  - `release-type: simple` at the root, so a change anywhere releases. A Python package at `engine/` would release only engine changes.
+  - `extra-files` points it at pyproject's `$.project.version`; checked with its own TOML updater.
+  - `bump-minor-pre-major`: a breaking change stays 0.x.
+  - `bootstrap-sha` is master at the time (`4510ece`), so the first release lists what came after. A changelog of 336 earlier commits would be noise; that history is the log and these records.
+  - The manifest starts at 0.0.0, and the first `feat` makes the first release 0.1.0.
+  - `design:` commits, the repository's own type, get a Design section; docs, tests, refactors, CI, chores and style are hidden.
+  - `CHANGELOG.md` is release-please's to create: it inserts each release right under its first heading, so a hand-written intro ended up after the first release (measured with its updater). The intro is the README's "Releases and versions".
+- **`uv.lock` isn't release-please's to bump.** Its TOML updater can't select the project's entry: the filter `$.package[?(@.name==...)]` matched nothing, in three spellings. So the workflow's `lock` job runs `uv lock` on the release PR's branch after each update, and `tests/test_version.py` fails the PR if the two disagree.
+- **Images** are built in the same workflow as the release, because a release made with `GITHUB_TOKEN` starts no other workflow. Each is tagged `X.Y.Z` and `X.Y` by `docker/metadata-action`, and from the release's tag, not master's head.
+- **Tokens.** A PR or push made with `GITHUB_TOKEN` runs no CI, and CI must be green on all five jobs before a merge. So the workflow uses `secrets.RELEASE_PLEASE_TOKEN` when set: a fine-grained token with contents and pull-requests write on this repository. Without it, release-please still works, but the release PR shows no checks, and the repository must allow GitHub Actions to create pull requests (Settings → Actions → General).
+- **Not checked here:** the workflow has never run. Running actionlint in a container was refused in this sandbox, and release-please's dry run needs a GitHub token. The YAML parses; the config, and the outputs the jobs read (`release_created`, `version`, `tag_name`, `prs_created`, `pr.headBranchName`), were checked against the action's and the library's source.
+
