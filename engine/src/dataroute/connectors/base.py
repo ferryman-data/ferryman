@@ -122,10 +122,11 @@ class BaseSource(ABC):
         # the source has no CDC (default).
         return None
 
-    def cdc_prerequisite_problems(self) -> list[str]:
-        # What the source server lacks for CDC, as messages for the user. Checked before a
-        # CDC run and in pre-flight, so a missing server setting is a configuration error,
-        # not a run that fails and is retried. Default: nothing to check.
+    def cdc_prerequisite_problems(self, stream: str) -> list[str]:
+        # What the source server, or the stream itself (a Delta table's settings), lacks for
+        # CDC, as messages for the user. Checked before a CDC run and in pre-flight, so a
+        # missing setting is a configuration error, not a run that fails and is retried.
+        # Default: nothing to check.
         return []
 
     def cleanup_stale_slots(self, valid_pipeline_id_hexes: list[str]) -> int:

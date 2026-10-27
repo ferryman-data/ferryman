@@ -86,7 +86,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Every row gets `_file`, `_file_row` and `_file_modified_at`. Columns come from the newest `_SAMPLE_FILES`; a file that doesn't fit them is `CONFIG_ERROR` naming it.
   - `INCREMENTAL` follows only `_file_modified_at` (`SourceSchema.cursor_columns`), skips files changed within `_SETTLE` of the listing, and reads with `If-Match`.
   - Its boundary is strictly after the watermark under every write mode, the one exception to the `>=` rule below: the settle window already guarantees the files at the watermark were read.
-  - A Delta table is read through deltalake: a full read with `DeltaTable.scan()`, which handles deletion vectors and column mapping. Its rows carry `_delta_version`, the version read, which is never a cursor. `INCREMENTAL` follows one of the table's own orderable columns (`_orderable`) with `scan(predicate=...)`: the engine's `>=`/`>` rule plus `IS NULL`, the name quoted and the watermark re-rendered as a literal of the column's type (`_cursor_predicate`), never pasted in. Never read a table's files ourselves, and never use `load_cdf` without containing its crash (`docs/decisions/engine-data.md`). A DeltaError is `CONFIG_ERROR`, an OSError a retried `ConnectionError`; neither message may carry a SAS (`_delta_reason`).
+  - A Delta table is read through deltalake: a full read with `DeltaTable.scan()`, which handles deletion vectors and column mapping. Its rows carry `_delta_version`, the version read, which is never a cursor. `INCREMENTAL` follows one of the table's own orderable columns (`_orderable`) with `scan(predicate=...)`: the engine's `>=`/`>` rule plus `IS NULL`, the name quoted and the watermark re-rendered as a literal of the column's type (`_cursor_predicate`), never pasted in. Never read a table's files ourselves. `CDC` reads the change data feed (below). A DeltaError is `CONFIG_ERROR`, an OSError a retried `ConnectionError`; neither message may carry a SAS (`_delta_reason`).
   - pyarrow and deltalake are the optional `azureblob` extra, imported only for Parquet and Delta.
 - **Streams and namespaces:**
   - A stream is a bare table name in the connection's namespace. A dot is part of the name; there is no `schema.table`.
@@ -142,6 +142,9 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 ## CDC and incremental reads (why: `docs/decisions/engine-cdc-incremental.md`)
 
 - CDC is wal2json format-version 2 with `numeric-data-types-as-string` and a server-side `add-tables` filter (`_wal2json_name` escaping). One slot per pipeline: `dr_slot_<id.hex>`.
+- **Delta CDC** (`AzureBlobSource`) reads `load_cdf(since + 1, version)`, its checkpoint `{"version": …}`; the executor passes the whole checkpoint in the CDC state (`checkpoint`).
+  - Never on a table with deletion vectors or column mapping, or without its feed on (`_change_feed_problems`): checked at pre-flight (`cdc_prerequisite_problems(stream)`) and on every run.
+  - Read the whole range before yielding a row, by version with deletes first, preimages dropped (`_changes`); changes that can't be read (a DeltaError, a vacuumed file) mean a full read, as a re-snapshot.
 - **Stopping and checkpoints:**
   - A run stops on its own logical-message marker, never on an idle timeout.
   - It checkpoints the highest position received, never one read up front.

@@ -663,6 +663,81 @@ def test_an_incremental_read_skips_the_files_its_cursor_rules_out(delta):
         _rows(source, "t")
 
 
+FEED = {"delta.enableChangeDataFeed": "true"}
+
+
+_KINDS = ["DELETE", "UPDATE", "INSERT"]
+
+
+def _cdc(source, stream="sales", checkpoint=None):
+    # Rows in the order they were read, which must be by version and, within one, deletes first;
+    # the order among rows of one version and kind is delta-rs's, so it is sorted by id.
+    records = list(source.extract(stream, {"slot": "dr_slot_x", "lsn": None, "table": stream, "checkpoint": checkpoint}))
+    rows = [(r.operation.value, r.data["id"], r.data["v"], r.data["_delta_version"]) for r in records]
+    order = [(version, _KINDS.index(kind)) for kind, _, _, version in rows]
+    assert order == sorted(order)
+    rows.sort(key=lambda r: (r[3], _KINDS.index(r[0]), r[1]))
+    return rows, source.extracted_full_snapshot(), source.checkpoint()
+
+
+def test_cdc_reads_the_table_whole_first_then_its_changes_in_order(delta):
+    path = str(delta("sales"))
+    write_deltalake(path, pa.table({"id": [1, 2, 3], "v": ["a", "b", "c"]}), configuration=FEED)
+    source = _source()
+    assert _cdc(source) == ([("INSERT", 1, "a", 0), ("INSERT", 2, "b", 0), ("INSERT", 3, "c", 0)], True, {"version": 0})
+
+    DeltaTable(path).delete("id = 2")  # 1
+    DeltaTable(path).update(predicate="id = 3", updates={"v": "'C'"})  # 2: its preimage is left out
+    (DeltaTable(path).merge(pa.table({"id": [1, 5], "v": ["A", "e"]}), predicate="t.id = s.id", source_alias="s",
+                            target_alias="t").when_matched_update_all().when_not_matched_insert_all().execute())  # 3
+    write_deltalake(path, pa.table({"id": [9], "v": ["z"]}), mode="overwrite")  # 4: the old rows deleted first
+    assert _cdc(source, checkpoint={"version": 0}) == ([
+        ("DELETE", 2, "b", 1), ("UPDATE", 3, "C", 2), ("UPDATE", 1, "A", 3), ("INSERT", 5, "e", 3),
+        ("DELETE", 1, "A", 4), ("DELETE", 3, "C", 4), ("DELETE", 5, "e", 4), ("INSERT", 9, "z", 4),
+    ], False, {"version": 4})
+    assert _cdc(source, checkpoint={"version": 4}) == ([], False, {"version": 4})
+
+
+def test_cdc_reads_the_table_whole_when_its_changes_are_gone(delta):
+    path = delta("sales")
+    write_deltalake(str(path), pa.table({"id": [1, 2, 3], "v": ["a", "b", "c"]}), configuration=FEED)  # 0
+    DeltaTable(str(path)).alter.set_table_properties({"delta.enableChangeDataFeed": "false"})  # 1
+    DeltaTable(str(path)).alter.set_table_properties(FEED)  # 2
+    DeltaTable(str(path)).delete("id = 1")  # 3
+    whole = ([("INSERT", 2, "b", 3), ("INSERT", 3, "c", 3)], True, {"version": 3})
+    source = _source()
+    assert _cdc(source, checkpoint={"version": 0}) == whole  # the feed was turned off at 1
+    assert _cdc(source, checkpoint={"version": 7}) == whole  # a table replaced by one with fewer versions
+    assert _cdc(source, checkpoint={"version": 2}) == ([("DELETE", 1, "a", 3)], False, {"version": 3})
+    for change in (path / "_change_data").iterdir():
+        change.unlink()  # vacuumed
+    assert _cdc(source, checkpoint={"version": 2}) == whole
+
+
+def test_cdc_is_refused_on_a_table_whose_changes_deltalake_cant_read(delta, storage):
+    write_deltalake(str(delta("ok")), pa.table({"id": [1], "v": ["a"]}), configuration=FEED)
+    write_deltalake(str(delta("off")), pa.table({"id": [1], "v": ["a"]}))
+    delta("dv", DATA / "cdf-table-dv-multi-row-group")
+    delta("mapped", DATA / "table_with_partitioning_mapping")
+    storage.put("files/a.csv", b"id\n1\n", NOW)
+    source = _source()
+    assert source.cdc_prerequisite_problems("ok") == []
+    assert source.cdc_prerequisite_problems("files") == ["CDC reads a Delta table's change data feed; files isn't a Delta table"]
+    assert source.cdc_prerequisite_problems("off") == [
+        "off's change data feed is off: set delta.enableChangeDataFeed = true on the table"
+    ]
+    # Its change feed is on, but deltalake 1.6.6 crashes reading its deletion vectors' changes.
+    (dv,) = source.cdc_prerequisite_problems("dv")
+    assert "dv has deletion vectors enabled" in dv and "delta-io/delta-rs#4946, #4948" in dv
+    problems = source.cdc_prerequisite_problems("mapped")
+    assert len(problems) == 3 and problems[2] == "mapped uses column mapping, whose change data feed deltalake can't read"
+    # Checked again on every run: deletion vectors turned on after the pipeline was made.
+    with pytest.raises(PipelineConfigError, match="dv has deletion vectors enabled"):
+        _cdc(source, "dv", checkpoint={"version": 1})
+    with pytest.raises(PipelineConfigError, match="files isn't a Delta table"):
+        _cdc(source, "files")
+
+
 def test_delta_signs_in_with_the_connections_credential_and_only_to_its_account(storage, monkeypatch):
     def options(source):
         return AzureBlobSource._delta_location(source, "data", "sales")
@@ -782,11 +857,10 @@ def test_files_land_in_postgres_and_the_next_run_reads_only_changed_files(storag
     assert total_type == "numeric"
 
 
-def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_from_its_watermark(
-    storage, azurite, pg_config, session, tenant, mocker
-):
-    # delta-rs against the emulator, signed in with the connection's SAS; the listing that
-    # finds the table still goes to FakeStorage, which holds its _delta_log.
+@pytest.fixture
+def emulator(storage, azurite, mocker):
+    # delta-rs against the emulator, in a container of its own, signed in with the
+    # connection's SAS; the listing that finds a table still goes to FakeStorage.
     from azure.storage.blob import BlobServiceClient, ContainerSasPermissions, generate_container_sas
 
     account, key = azurite.account_name, azurite.account_key
@@ -797,18 +871,25 @@ def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_from_
     sas = generate_container_sas(account, container, account_key=key, expiry=NOW + timedelta(days=3650),
                                  permission=ContainerSasPermissions(read=True, list=True))
     on_storage = {"account_name": account, "azure_storage_endpoint": endpoint, "allow_http": "true"}
-    uri = f"az://{container}/orders"
-    write_deltalake(uri, pa.table({"id": [1, 2], "total": [9.5, 5.0], "seq": [1, 2]}),
-                    storage_options={**on_storage, "account_key": key})
-    storage.put("orders/_delta_log/00000000000000000000.json", b"{}", NOW)
     location = AzureBlobSource._delta_location
 
     def emulated(self, folder_container, folder):
         found, options = location(self, folder_container, folder)
-        assert (found, options["sas_token"]) == ("az://data/orders", sas)
-        return uri, {**options, **on_storage}
+        assert (found, options["sas_token"]) == (f"az://data/{folder}", sas)
+        return f"az://{container}/{folder}", {**options, **on_storage}
 
     mocker.patch.object(AzureBlobSource, "_delta_location", emulated)
+    return SimpleNamespace(
+        sas=sas, uri=lambda folder: f"az://{container}/{folder}", writing={**on_storage, "account_key": key},
+    )
+
+
+def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_from_its_watermark(
+    storage, emulator, pg_config, session, tenant
+):
+    uri, sas = emulator.uri("orders"), emulator.sas
+    write_deltalake(uri, pa.table({"id": [1, 2], "total": [9.5, 5.0], "seq": [1, 2]}), storage_options=emulator.writing)
+    storage.put("orders/_delta_log/00000000000000000000.json", b"{}", NOW)
     dst = psycopg2.connect(**pg_config)
     dst.autocommit = True
     with dst.cursor() as cur:
@@ -851,7 +932,7 @@ def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_from_
     # The table rewritten with id 2 changed and id 3 new: the rows from the watermark on are
     # read, the one at it again (>= under MERGE), and id 2's new values win.
     write_deltalake(uri, pa.table({"id": [1, 2, 3], "total": [9.5, 6.5, 1.0], "seq": [1, 3, 4]}), mode="overwrite",
-                    storage_options={**on_storage, "account_key": key})
+                    storage_options=emulator.writing)
     run2 = _run()
     assert run2.status == RunStatus.SUCCEEDED, run2.error_message
     assert (run2.records_extracted, run2.checkpoint_data["cursor_value"]) == (2, 4)
@@ -864,6 +945,67 @@ def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_from_
         rows = cur.fetchall()
     dst.close()
     assert rows == [(1, 9.5, 0), (2, 6.5, 1), (3, 1.0, 1)]
+
+
+def test_cdc_from_a_delta_table_lands_in_postgres_with_its_deletes(delta, pg_config, session, tenant):
+    # On local disk, not the emulator: Azurite ignores List Blobs' startFrom, which delta-rs
+    # lists a table's log with from a version on, so it can't read changes there ("Invalid
+    # table version: 1"). Storage itself honours it (API version 2023-05-03 on).
+    uri = str(delta("orders"))
+    write_deltalake(uri, pa.table({"id": [1, 2, 3], "v": ["a", "b", "c"]}), configuration=FEED)
+    dst = psycopg2.connect(**pg_config)
+    dst.autocommit = True
+    with dst.cursor() as cur:
+        cur.execute("CREATE SCHEMA dst")
+    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
+                      config={"account": "acct", "container": "data", "sas_token": SAS})
+    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+                           config={**pg_config, "schema": "dst"})
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="delta-cdc",
+        source_config_id=sc.id, destination_config_id=dc.id,
+        stream="orders", target_config={"table": "orders"}, read_strategy=ReadStrategy.CDC,
+        primary_key_columns=["id"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.HARD_DELETE,
+        read_config={"options": {"file_format": "delta"}},
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+    registry = ConnectorRegistry()
+    registry.register_source(AzureBlobSource)
+    registry.register_destination(PostgresDestination)
+    executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
+
+    def _run():
+        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
+                          claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+        session.add(run)
+        session.commit()
+        session.add(RunClaim(run_id=run.id, worker_id="w0"))
+        session.commit()
+        executor.execute(run.id)
+        session.refresh(run)
+        assert run.status == RunStatus.SUCCEEDED, run.error_message
+        return run.records_extracted, run.checkpoint_data
+
+    def _rows():
+        with dst.cursor() as cur:
+            cur.execute("SELECT id, v, _delta_version FROM dst.orders ORDER BY id")
+            return cur.fetchall()
+
+    assert _run() == (3, {"version": 0})  # the table whole
+    # A MERGE that deletes, updates and inserts, then a delete.
+    source = pa.table({"id": [2, 3, 4], "v": [None, "C", "d"], "gone": [True, False, False]})
+    (DeltaTable(uri).merge(source, predicate="t.id = s.id", source_alias="s", target_alias="t")
+     .when_matched_delete(predicate="s.gone").when_matched_update(updates={"v": "s.v"})
+     .when_not_matched_insert(updates={"id": "s.id", "v": "s.v"}).execute())
+    DeltaTable(uri).delete("id = 1")
+    assert _run() == (4, {"version": 2})  # its changes only
+    assert _rows() == [(3, "C", 1), (4, "d", 1)]
+    assert _run() == (0, {"version": 2})
+    dst.close()
 
 
 def test_every_read_setting_choice_has_a_title_on_the_form():

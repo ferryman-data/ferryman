@@ -271,4 +271,5 @@ Test logging with a mocked `log`, not `caplog`: alembic's `fileConfig` in the mi
   - in deltalake 1.6.6 `load_cdf` aborted the process on `cdf-table-dv-multi-row-group`, a Rust panic in the Parquet row selection that no `except` catches; whether a range after the deletion-vector commits avoids it is untested;
   - it refuses column-mapped tables;
   - `VACUUM` removes change data past retention, so a run whose version is gone needs a new full load, as CDC re-snapshots.
+- Built the same day: `docs/decisions/engine-cdc-incremental.md`, "CDC from a Delta table's change data feed".
 

@@ -327,6 +327,6 @@ def test_cdc_prerequisites_pass_on_a_ready_server(cdc_pg_config):
     src = PostgresSource()
     src.connect(cdc_pg_config)
     try:
-        assert src.cdc_prerequisite_problems() == []
+        assert src.cdc_prerequisite_problems("t") == []
     finally:
         src.close()

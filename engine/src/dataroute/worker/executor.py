@@ -533,11 +533,14 @@ class RunExecutor:
                     "read can do. Cancel the restart, or restart it from the beginning."
                 )
             # No position: the source re-snapshots, then streams from its slot, as on a first run.
+            # The whole checkpoint goes too, for a source whose position isn't an LSN (a Delta
+            # table's version).
             prior = None if restart is not None else self._load_checkpoint(pipeline.id, run_id)
             state = {
                 "slot": f"dr_slot_{pipeline.id.hex}",
                 "lsn": prior.get("lsn") if prior else None,
                 "table": pipeline.stream,
+                "checkpoint": prior,
             }
             return state, None, None
 

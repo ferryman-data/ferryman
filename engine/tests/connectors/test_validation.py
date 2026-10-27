@@ -428,7 +428,7 @@ def _stream_source(unique=True, cdc_problems=()):
     return SimpleNamespace(
         has_unique_key=lambda stream, cols: unique,
         replica_identity_columns=lambda stream: {"id"},
-        cdc_prerequisite_problems=lambda: list(cdc_problems),
+        cdc_prerequisite_problems=lambda stream: list(cdc_problems),
     )
 
 

@@ -521,7 +521,7 @@ class PostgresSource(BaseSource):
         # A unique key on a subset of `columns` proves `columns` is unique.
         return any(set(cols) <= target for cols in found)
 
-    def cdc_prerequisite_problems(self) -> list[str]:
+    def cdc_prerequisite_problems(self, stream: str) -> list[str]:
         with self._conn.cursor() as cur:
             # output_plugin_libraries only exists from Postgres 16.15; missing_ok gives NULL.
             cur.execute(

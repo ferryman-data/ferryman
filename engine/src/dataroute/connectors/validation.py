@@ -248,6 +248,6 @@ def validate_source_stream(pipeline, source: BaseSource, schema: SourceSchema) -
         )
     validate_source_primary_key(pipeline, source, schema)
     if pipeline.read_strategy == ReadStrategy.CDC:
-        problems = list(source.cdc_prerequisite_problems())
+        problems = list(source.cdc_prerequisite_problems(pipeline.stream))
         if problems:
             raise PipelineConfigError("; ".join(problems))
