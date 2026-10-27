@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   api,
   type CatalogOptions,
@@ -17,6 +17,9 @@ import ScheduleFields, { RunTimeoutField } from './ScheduleFields'
 import { buildScheduleConfig } from '../lib/schedule'
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
+
+// No connector catalog yet: one array, as in Wizard.tsx.
+const NO_STRATEGIES: string[] = []
 
 interface Props {
   pipeline: Pipeline
@@ -125,7 +128,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const destConn = connections.find((c) => c.id === pipeline.destination_connection_id)
   const sourceConnector = connectors.find((c) => c.role === 'source' && c.name === sourceConn?.connector)
   const destConnector = connectors.find((c) => c.role === 'destination' && c.name === destConn?.connector)
-  const supportedRead = useMemo(() => sourceConnector?.supported_strategies ?? [], [sourceConnector])
+  // Stable without a memo: the catalog entry's own array, or the one empty array.
+  const supportedRead = sourceConnector?.supported_strategies ?? NO_STRATEGIES
 
   // No cursor columns at all: the table can't be followed (a Delta table with deletion vectors).
   const noIncremental = cursorColumns?.length === 0
