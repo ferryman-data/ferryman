@@ -239,6 +239,8 @@ def validate_source_stream(pipeline, source: BaseSource, schema: SourceSchema) -
             f"cursor_column {cursor_column!r} does not exist in source "
             f"{pipeline.stream!r} (columns: {sorted(schema.columns)})"
         )
+    if cursor_column is not None and schema.cursor_columns == []:
+        raise PipelineConfigError(f"{pipeline.stream!r} can't be read incrementally: read it with FULL_LOAD")
     if cursor_column is not None and schema.cursor_columns is not None and cursor_column not in schema.cursor_columns:
         raise PipelineConfigError(
             f"{pipeline.stream!r} can be read incrementally only by {', '.join(schema.cursor_columns)}, "

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   api,
   type CatalogOptions,
@@ -17,6 +17,9 @@ import ScheduleFields, { RunTimeoutField } from './ScheduleFields'
 import { buildScheduleConfig } from '../lib/schedule'
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
+
+// No connector catalog yet: one array, as in Wizard.tsx.
+const NO_STRATEGIES: string[] = []
 
 interface Props {
   pipeline: Pipeline
@@ -107,9 +110,11 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         if (pipeline.read_strategy === 'INCREMENTAL' && savedCursor && !followable(savedCursor)) {
           setCursorColumn((c) => (followable(c) ? c : ''))
           notices.push(
-            Object.hasOwn(s.columns, savedCursor)
-              ? `${pipeline.stream} can be read incrementally only by ${s.cursor_columns?.join(', ')}, so cursor column ${savedCursor} was cleared.`
-              : `Cursor column ${savedCursor} no longer exists in ${pipeline.stream} and was cleared. Pick another.`,
+            !Object.hasOwn(s.columns, savedCursor)
+              ? `Cursor column ${savedCursor} no longer exists in ${pipeline.stream} and was cleared. Pick another.`
+              : s.cursor_columns?.length === 0
+                ? `${pipeline.stream} can no longer be read incrementally, so cursor column ${savedCursor} was cleared. Pick another read strategy.`
+                : `${pipeline.stream} can be read incrementally only by ${s.cursor_columns?.join(', ')}, so cursor column ${savedCursor} was cleared.`,
           )
         }
         setSchemaNotices(notices)
@@ -123,10 +128,15 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const destConn = connections.find((c) => c.id === pipeline.destination_connection_id)
   const sourceConnector = connectors.find((c) => c.role === 'source' && c.name === sourceConn?.connector)
   const destConnector = connectors.find((c) => c.role === 'destination' && c.name === destConn?.connector)
-  const supportedRead = useMemo(() => sourceConnector?.supported_strategies ?? [], [sourceConnector])
+  // Stable without a memo: the catalog entry's own array, or the one empty array.
+  const supportedRead = sourceConnector?.supported_strategies ?? NO_STRATEGIES
 
-  const readReason = (rs: string) =>
-    supportedRead.length && !supportedRead.includes(rs) ? `source doesn't support ${rs}` : null
+  // No cursor columns at all: the table can't be followed (a Delta table with deletion vectors).
+  const noIncremental = cursorColumns?.length === 0
+  const readReason = (rs: string) => {
+    if (supportedRead.length && !supportedRead.includes(rs)) return `source doesn't support ${rs}`
+    return rs === 'INCREMENTAL' && noIncremental ? "this table can't be read incrementally" : null
+  }
   const writeReason = (m: string) => {
     if (destConnector && !destConnector.supported_write_modes?.includes(m))
       return `destination doesn't support ${m}`

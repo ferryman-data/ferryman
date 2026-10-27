@@ -184,6 +184,21 @@ describe('PipelineEditForm', () => {
     expect(update.mock.calls[0][1].read_config).toEqual({ cursor_column: '_file_modified_at' })
   })
 
+  it('clears the cursor of a table that can no longer be read incrementally and blocks Save', async () => {
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({
+      columns: { id: 'text', updated_at: 'text', _delta_version: 'bigint' },
+      cursor_columns: [],
+    } as never)
+    renderForm(pipeline())
+    await waitFor(() =>
+      expect(
+        screen.getByText(/can no longer be read incrementally, so cursor column updated_at/),
+      ).toBeTruthy(),
+    )
+    expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true)
+  })
+
   // A folder's file settings are fixed once the pipeline exists: shown, read with, never sent.
   it('shows the saved file settings and reads the columns with them', async () => {
     stubCatalog()

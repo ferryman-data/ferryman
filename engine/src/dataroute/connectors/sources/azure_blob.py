@@ -3,11 +3,14 @@ import io
 import itertools
 import json
 import math
+import os
 import posixpath
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -29,6 +32,13 @@ FILE_COLUMN = "_file"
 ROW_COLUMN = "_file_row"
 MODIFIED_COLUMN = "_file_modified_at"
 _PROVENANCE = {FILE_COLUMN: "text", ROW_COLUMN: "bigint", MODIFIED_COLUMN: "timestamp with time zone"}
+# A Delta table's rows carry the table version they were read at instead: an INCREMENTAL read
+# follows the table's versions, not its files, whose times say nothing about which rows are live.
+VERSION_COLUMN = "_delta_version"
+_DELTA_LOG = "_delta_log/"
+# The account-key settings delta-rs takes from the environment, which it signs with ahead of a
+# SAS: a worker carrying one would read every SAS connection's account with the deployment's key.
+_ACCOUNT_KEY_ENV = ("azure_storage_account_key", "azure_storage_access_key", "azure_storage_master_key")
 
 _FORMATS = {".csv": "csv", ".parquet": "parquet", ".jsonl": "jsonl", ".ndjson": "jsonl"}
 _API_VERSION = "2023-11-03"
@@ -154,6 +164,12 @@ class _BlobService:
             if len(out) >= _LIST_LIMIT and not prefix:
                 break
         return out, started
+
+    def has_blobs(self, container: str, prefix: str) -> bool:
+        # One page of one blob: whether anything is under the prefix, without listing it.
+        query = {"restype": "container", "comp": "list", "prefix": prefix, "maxresults": "1"}
+        with self.request(container, query) as response:
+            return ET.fromstring(response.read()).find(".//Blob") is not None
 
     def get(self, container: str, blob: _Blob, start: int | None = None, end: int | None = None):
         # If-Match: a file overwritten between the listing and the read fails, rather than
@@ -422,9 +438,12 @@ class AzureBlobSource(BaseSource):
             "file_format": {
                 "type": "string",
                 "title": "File format",
-                "enum": list(_FORMAT_ORDER),
-                "x-enum-titles": {"csv": "CSV", "parquet": "Parquet", "jsonl": "JSON Lines"},
-                "description": "Only the folder's files of this format are read: .csv; .parquet; .jsonl or .ndjson.",
+                "enum": [*_FORMAT_ORDER, "delta"],
+                "x-enum-titles": {"csv": "CSV", "parquet": "Parquet", "jsonl": "JSON Lines", "delta": "Delta table"},
+                "description": (
+                    "Only the folder's files of this format are read: .csv; .parquet; .jsonl or .ndjson. "
+                    "A Delta table is a folder with a _delta_log, read as the table's current rows."
+                ),
             },
             "csv_delimiter": {
                 "type": "string",
@@ -482,6 +501,8 @@ class AzureBlobSource(BaseSource):
 
     def __init__(self) -> None:
         self._service: _BlobService | None = None
+        self._account: str | None = None
+        self._sas: str | None = None
         self._container: str | None = None
         self._schemas: dict[str, SourceSchema] = {}
         self._cancelled = False
@@ -499,6 +520,7 @@ class AzureBlobSource(BaseSource):
             if "sig=" not in sas:
                 raise PipelineConfigError("The SAS token must be a shared access signature's query string, from sv= to sig=")
         endpoint = check_endpoint(f"{account}.blob.core.windows.net", 443)
+        self._account, self._sas = account, sas
         self._container = config.get("container") or None
         self._service = _BlobService(account, endpoint.address, sas=sas, token=self.cloud_token)
         # Signs in now, so a wrong token, SAS or container fails the connection's Test.
@@ -516,17 +538,30 @@ class AzureBlobSource(BaseSource):
 
     def list_streams(self) -> list[str]:
         blobs, _ = self._service.blobs(self._require_container(), "")
-        folders = set()
+        folders, tables = set(), set()
         for blob in blobs:
+            # A Delta table is its folder; its partition folders hold Parquet files, which
+            # read on their own would include rows the table has deleted.
+            table, marker, _ = ("/" + blob.name).partition("/" + _DELTA_LOG)
+            if marker:
+                tables.add(table.lstrip("/"))
+                continue
             if _format_of(blob.name) is None or _hidden(blob.name):
                 continue
-            parts = blob.name.split("/")[:-1]
-            folders.update("/".join(parts[: i + 1]) for i in range(len(parts)))
-        return sorted(folders)
+            folders.update(_folders(blob.name.split("/")[:-1]))
+        for table in tables:
+            folders.update(_folders(table.split("/")) if table else ())
+        return sorted(
+            f for f in folders if not any(t == "" or f.startswith(t + "/") for t in tables)
+        )
 
     def discover(self, stream: str) -> SourceSchema:
         container = self._require_container()
         files, _, fmt = self._files(container, stream)
+        if fmt == "delta":
+            schema = self._discover_delta(container, stream)
+            self._schemas[stream] = schema
+            return schema
         options = self._settings(fmt)
         columns: dict[str, str | None] = {}
         if files:
@@ -553,6 +588,9 @@ class AzureBlobSource(BaseSource):
         container = self._require_container()
         schema = self._schemas.get(stream) or self.discover(stream)
         files, started, fmt = self._files(container, stream)
+        if fmt == "delta":
+            yield from self._extract_delta(container, stream, schema, state)
+            return
         options = self._settings(fmt)
         if state is not None:
             if state.get("cursor_column") != MODIFIED_COLUMN:
@@ -605,19 +643,25 @@ class AzureBlobSource(BaseSource):
         if not folder:
             raise PipelineConfigError("Choose a folder: files at the top of a container aren't read")
         prefix = folder + "/"
+        chosen = self.read_options.get("file_format")
+        if self._is_delta(container, folder):
+            if chosen not in (None, "delta"):
+                raise PipelineConfigError(
+                    f"{folder} is a Delta table: read as {chosen} files it would include rows the table "
+                    f"has deleted. Choose Delta table as its file format"
+                )
+            return [], None, "delta"
+        if chosen == "delta":
+            raise PipelineConfigError(f"{folder} isn't a Delta table: it has no {_DELTA_LOG.rstrip('/')} folder")
         blobs, started = self._service.blobs(container, prefix)
         found: dict[str, list[_Blob]] = {}
         for blob in blobs:
             inside = blob.name[len(prefix):]
-            if inside.startswith("_delta_log/"):
-                raise PipelineConfigError(
-                    f"{folder} is a Delta table: read as Parquet files it would include rows the table has deleted"
-                )
             fmt = _format_of(blob.name)
             if fmt is None or _hidden(inside):
                 continue
             found.setdefault(fmt, []).append(blob)
-        fmt = self.read_options.get("file_format") or next(
+        fmt = chosen or next(
             iter(sorted(found, key=lambda f: (-len(found[f]), _FORMAT_ORDER.index(f)))), None
         )
         files = sorted(found.get(fmt, []), key=lambda b: (b.modified, b.name))
@@ -729,6 +773,135 @@ class AzureBlobSource(BaseSource):
         for batch in pq.ParquetFile(f).iter_batches(batch_size=_PARQUET_BATCH_ROWS):
             yield from _microseconds(batch).to_pylist()
 
+    def _is_delta(self, container: str, folder: str) -> bool:
+        # Whether the folder is a Delta table; refused when it is inside one (a partition folder),
+        # whose Parquet files hold rows the table has since deleted.
+        parts = folder.split("/")
+        for depth in range(len(parts)):
+            above = "/".join(parts[:depth])
+            if self._service.has_blobs(container, f"{above}/{_DELTA_LOG}" if above else _DELTA_LOG):
+                where = f"the Delta table {above}" if above else "the Delta table at the top of the container"
+                raise PipelineConfigError(f"{folder} is inside {where}: choose the table's own folder")
+        return self._service.has_blobs(container, f"{folder}/{_DELTA_LOG}")
+
+    def _delta_location(self, container: str, folder: str) -> tuple[str, dict]:
+        # The table's URI and how delta-rs, which makes its own connections, signs in. The
+        # endpoint and use_emulator are set so environment variables can't send it elsewhere.
+        # Without a credential it is skip_signature: delta-rs would otherwise ask the cloud
+        # metadata address for one.
+        options = {
+            "account_name": self._account,
+            "azure_storage_endpoint": f"https://{self._account}.blob.core.windows.net",
+            "use_emulator": "false",
+            "connect_timeout": f"{CONNECT_TIMEOUT_SECONDS}s",
+        }
+        if self.cloud_token:
+            options["bearer_token"] = self.cloud_token
+        elif self._sas:
+            if any(name.lower() in _ACCOUNT_KEY_ENV for name in os.environ):
+                raise PipelineConfigError(
+                    "This deployment sets an Azure Storage account key in its environment, which the "
+                    "Delta reader would sign in with instead of the connection's SAS; remove it"
+                )
+            options["sas_token"] = self._sas
+        else:
+            options["skip_signature"] = "true"
+        return f"az://{container}/{folder}", options
+
+    def _delta_table(self, container: str, folder: str, version: int | None = None):
+        try:
+            from deltalake import DeltaTable
+        except ImportError as exc:
+            raise PipelineConfigError("Delta support isn't installed: the engine needs its azureblob extra (deltalake)") from exc
+        uri, options = self._delta_location(container, folder)
+        return DeltaTable(uri, version=version, storage_options=options)
+
+    def _discover_delta(self, container: str, stream: str) -> SourceSchema:
+        import pyarrow as pa
+
+        folder = stream.strip("/")
+        with _delta_errors(folder):
+            table = self._delta_table(container, folder)
+            fields = pa.schema(table.schema().to_arrow())
+            incremental = _dataset(table) is not None
+        if VERSION_COLUMN in fields.names:
+            raise PipelineConfigError(
+                f"{folder} has a column named {VERSION_COLUMN}, which DataRoute adds to every row from a Delta table"
+            )
+        columns = {field.name: _arrow_type(field.type) for field in fields}
+        return SourceSchema(
+            stream=stream,
+            columns={**columns, VERSION_COLUMN: "bigint"},
+            not_null={VERSION_COLUMN},
+            # Empty when the table's features keep an INCREMENTAL read from picking out new files.
+            cursor_columns=[VERSION_COLUMN] if incremental else [],
+            read_options={"file_format": "delta"},
+        )
+
+    def _extract_delta(self, container: str, stream: str, schema: SourceSchema, state: dict | None) -> Iterator[Record]:
+        folder = stream.strip("/")
+        if state is not None and state.get("cursor_column") != VERSION_COLUMN:
+            raise PipelineConfigError(
+                f"A Delta table is read incrementally only by {VERSION_COLUMN}, not {state.get('cursor_column')!r}"
+            )
+        data_columns = {c: t for c, t in schema.columns.items() if c != VERSION_COLUMN}
+        with _delta_errors(folder):
+            table = self._delta_table(container, folder)
+            version = table.version()
+            for batch in self._delta_batches(container, folder, table, state):
+                if self._cancelled:
+                    raise _Cancelled()
+                for row in _microseconds(batch).to_pylist():
+                    unknown = [c for c in row if c not in data_columns]
+                    if unknown:
+                        raise PipelineConfigError(
+                            f"{folder} has a column its schema didn't when the pipeline read it ({unknown[0]}): "
+                            f"read its columns again"
+                        )
+                    values = {}
+                    for column, pg_type in data_columns.items():
+                        try:
+                            values[column] = _fit(row.get(column), pg_type)
+                        except ValueError:
+                            raise PipelineConfigError(
+                                f"{folder}, version {version}: {column} holds {str(row[column])[:40]!r}, which "
+                                f"doesn't fit its type {pg_type}: read its columns again"
+                            ) from None
+                    values[VERSION_COLUMN] = version
+                    yield Record(stream=stream, data=values, extracted_at=datetime.now(timezone.utc))
+
+    def _delta_batches(self, container: str, folder: str, table, state: dict | None):
+        # The rows to read: the whole snapshot, or for an INCREMENTAL run with a watermark, the
+        # rows of the files added since that version. Strictly after: the run that set it read
+        # that version whole. An UPDATE, DELETE, MERGE or OPTIMIZE rewrites files, so their
+        # unchanged rows come again, which the write dedups on the key.
+        import pyarrow as pa
+        import pyarrow.dataset as ds
+        from deltalake.exceptions import DeltaError
+
+        watermark = state.get("cursor_value") if state else None
+        if watermark is None:
+            return pa.RecordBatchReader.from_stream(table.scan())
+        watermark = int(watermark)
+        if watermark == table.version():
+            return iter(())
+        dataset = _dataset(table)
+        if dataset is None:
+            features = ", ".join(sorted(table.protocol().reader_features or [])) or "its protocol"
+            raise PipelineConfigError(
+                f"{folder} uses {features}, which an INCREMENTAL read can't follow: read it with FULL_LOAD"
+            )
+        try:
+            seen = self._delta_table(container, folder, version=watermark)
+        except DeltaError:
+            # That version's log is gone (past the table's log retention), or the table was
+            # replaced by one with fewer versions: read it whole.
+            return pa.RecordBatchReader.from_stream(table.scan())
+        added = {urllib.parse.unquote(p) for p in _add_paths(table) - _add_paths(seen)}
+        fragments = [f for f in dataset.get_fragments() if f.path in added]
+        subset = ds.FileSystemDataset(fragments, dataset.schema, dataset.format, dataset.filesystem)
+        return subset.to_batches(batch_size=_PARQUET_BATCH_ROWS)
+
     def cancel(self) -> None:
         # Seen between chunks of a read, each bounded by the request timeout.
         self._cancelled = True
@@ -761,3 +934,60 @@ def _format_of(name: str) -> str | None:
 def _hidden(path: str) -> bool:
     # Spark's and Hadoop's markers and temporary files (_SUCCESS, _temporary/, .part.crc).
     return any(part.startswith(("_", ".")) for part in path.split("/"))
+
+
+def _folders(parts: list[str]) -> set[str]:
+    # A path's folder and every folder above it.
+    return {"/".join(parts[: i + 1]) for i in range(len(parts))}
+
+
+def _dataset(table):
+    # The table's live files as a pyarrow dataset, whose files can be read one by one; None for
+    # a table whose reader features (deletion vectors, column mapping) only delta-rs's own
+    # scan reads correctly.
+    from deltalake.exceptions import DeltaProtocolError
+
+    try:
+        return table.to_pyarrow_dataset()
+    except DeltaProtocolError:
+        return None
+
+
+def _add_paths(table) -> set[str]:
+    import pyarrow as pa
+
+    return set(pa.table(table.get_add_actions(flatten=True)).column("path").to_pylist())
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _delta_reason(exc: Exception) -> str:
+    # delta-rs's message is a chain of causes, one per coloured "↳" line, ending with Storage's
+    # XML when Storage refused; its Code and Message say it best, else the chain on one line. A
+    # URL's query string (a SAS) is dropped, though delta-rs already redacts a signed URL.
+    text = _ANSI.sub("", str(exc))
+    code = re.search(r"<Code>([^<]*)</Code>", text)
+    message = re.search(r"<Message>([^<\n]*)", text)
+    if code:
+        return f"{code.group(1)}: {message.group(1)}" if message else code.group(1)
+    causes = [" ".join(part.split()) for part in text.removeprefix("Kernel error -> ").split("↳")]
+    chain = ": ".join(c for c in causes if c) or type(exc).__name__
+    return re.sub(r"(https?://[^\s?]+)\?\S*", r"\1", chain)
+
+
+@contextmanager
+def _delta_errors(folder: str):
+    # delta-rs raises a DeltaError for the table itself (no log, a protocol it can't read),
+    # which retrying doesn't change, and an OSError for the connection and Storage's refusals,
+    # retried like the other reads'.
+    from deltalake.exceptions import DeltaError
+
+    try:
+        yield
+    except _Cancelled:
+        raise RuntimeError("The read was cancelled") from None
+    except DeltaError as exc:
+        raise PipelineConfigError(f"{folder} isn't readable as a Delta table: {_delta_reason(exc)}") from exc
+    except OSError as exc:
+        raise ConnectionError(f"Could not read the Delta table {folder} from Azure Storage: {_delta_reason(exc)}") from exc

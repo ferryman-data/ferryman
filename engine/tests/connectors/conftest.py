@@ -171,3 +171,22 @@ def mssql_config(_mssql_container):
         "encrypt": "no",
         "trust_server_certificate": "yes",
     }
+
+
+@pytest.fixture(scope="session")
+def azurite():
+    # The Blob service's emulator, for the Delta reader: delta-rs makes its own connections, so
+    # the FakeStorage the other Blob tests patch in can't stand in for it.
+    try:
+        from testcontainers.azurite import AzuriteContainer
+    except ImportError:
+        unavailable("DOCKER", "testcontainers not installed")
+    try:
+        container = AzuriteContainer("mcr.microsoft.com/azure-storage/azurite:3.35.0")
+        container.start()
+    except Exception as exc:
+        unavailable("DOCKER", f"Azurite container unavailable (is Docker running?): {exc}", broken=True)
+    try:
+        yield container
+    finally:
+        container.stop()
