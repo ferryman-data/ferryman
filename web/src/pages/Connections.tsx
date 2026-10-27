@@ -8,6 +8,7 @@ import DeleteButton from '../components/DeleteButton'
 import { SpinnerIcon, TestIcon } from '../components/TestIcons'
 import Tooltip, { FullText } from '../components/Tooltip'
 import ConfirmDialog from '../components/ConfirmDialog'
+import ConnectorIcon from '../components/ConnectorIcon'
 import { listStatus } from '../lib/listState'
 
 // Postgres stores the host as `host`, Azure SQL as `server`.
@@ -124,14 +125,17 @@ export default function Connections() {
                   }
                 >
                   <td className="grow">
-                    {editable ? (
-                      <Link to={`/connections/${c.id}/edit`} className="link">
-                        {c.name}
-                      </Link>
-                    ) : (
-                      c.name
-                    )}
-                    {c.access_roles !== null && <span className="tag restricted-tag">Restricted</span>}
+                    <span className="name-cell">
+                      <ConnectorIcon connector={c.connector} />
+                      {editable ? (
+                        <Link to={`/connections/${c.id}/edit`} className="link">
+                          {c.name}
+                        </Link>
+                      ) : (
+                        c.name
+                      )}
+                      {c.access_roles !== null && <span className="tag restricted-tag">Restricted</span>}
+                    </span>
                   </td>
                   <td data-label="Role">
                     <span className={c.role === 'source' ? 'tag accent' : 'tag'}>{c.role}</span>

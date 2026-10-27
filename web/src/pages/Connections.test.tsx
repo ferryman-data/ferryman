@@ -57,6 +57,19 @@ describe('Connections page', () => {
     expect(screen.getByText('sql.example.net')).toBeInTheDocument()
   })
 
+  it("puts each connection's connector icon to the left of its name", async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg, azure])
+    renderPage()
+    const link = await screen.findByRole('link', { name: 'forecast' })
+    const icon = link.previousElementSibling
+    expect(icon).toHaveClass('connector-icon')
+    expect(icon).toHaveAttribute('data-connector', 'azuresql')
+    expect(screen.getByRole('link', { name: 'localhost' }).previousElementSibling).toHaveAttribute(
+      'data-connector',
+      'postgres',
+    )
+  })
+
   it('scrolls the table inside its own wrapper', async () => {
     // UX-17: without a wrapper a wide table scrolled the whole content pane sideways at 375px.
     vi.spyOn(api, 'listConnections').mockResolvedValue([pg])

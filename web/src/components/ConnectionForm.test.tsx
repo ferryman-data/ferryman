@@ -97,6 +97,17 @@ describe('ConnectionForm single page', () => {
     expect(screen.getByText('PostgreSQL', { selector: 'strong' })).toBeInTheDocument()
   })
 
+  it("leads each connector card with the connector's icon, hidden from assistive tech", () => {
+    render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
+    const card = screen.getByRole('button', { name: /PostgreSQL/ })
+    const icon = card.firstElementChild
+    expect(icon).toHaveClass('connector-icon')
+    expect(icon).toHaveAttribute('data-connector', 'postgres')
+    expect(icon).toHaveAttribute('aria-hidden', 'true')
+    // The card's name is its text alone: the icon adds nothing to it.
+    expect(card).toHaveAccessibleName('PostgreSQLpostgres')
+  })
+
   it('stands the picker on the page and puts the settings in a card once a connector is picked', () => {
     const { container } = render(
       <ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />,

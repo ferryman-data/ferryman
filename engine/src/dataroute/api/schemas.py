@@ -221,6 +221,9 @@ class PipelineOut(BaseModel):
     description: str | None
     source_connection_id: str
     destination_connection_id: str
+    # The connections' connector keys ("postgres"), for the UI's product icons.
+    source_connector: str | None = None
+    destination_connector: str | None = None
     stream: str
     read_strategy: str
     write_mode: str

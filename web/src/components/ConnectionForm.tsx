@@ -8,6 +8,7 @@ import {
   type JsonSchemaProp,
 } from '../api/client'
 import { PROVIDER_NAMES } from '../lib/cloud'
+import ConnectorIcon from './ConnectorIcon'
 import FieldTip from './FieldTip'
 import Select from './Select'
 
@@ -406,6 +407,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                   className={connector === c.name ? 'option-card picker-card on' : 'option-card picker-card'}
                   onClick={() => pickConnector(c.name)}
                 >
+                  <ConnectorIcon connector={c.name} />
                   {/* The product name leads; the key a connection stores sits beneath it. */}
                   <span className="picker-text">
                     <span className="t">{c.display_name}</span>

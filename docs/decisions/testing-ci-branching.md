@@ -165,7 +165,7 @@ Until now every UI check beyond vitest was a Playwright script run by hand in on
   - images published to GHCR;
   - the connector versions removed.
 - **One source.** The version is `engine/pyproject.toml`'s. The API reads it from the installed package (`dataroute.VERSION`, `importlib.metadata`), which the images install before copying the source. The SPA's `package.json` and lockfile carry no version: it is a private package that ships with the engine. `tests/test_version.py` checks that pyproject, `uv.lock`, the installed package and release-please's manifest agree, and that the SPA has none. The connectors' `version` attributes were dead metadata, never read, and are gone.
-- **release-please** (action v5, library 17.11.2):
+- **release-please** (action v5, library 17.6.0, the version the action runs; see below):
   - `release-type: simple` at the root, so a change anywhere releases. A Python package at `engine/` would release only engine changes.
   - `extra-files` points it at pyproject's `$.project.version`; checked with its own TOML updater.
   - `bump-minor-pre-major`: a breaking change stays 0.x.
@@ -174,7 +174,7 @@ Until now every UI check beyond vitest was a Playwright script run by hand in on
   - `design:` commits, the repository's own type, get a Design section; docs, tests, refactors, CI, chores and style are hidden.
   - `CHANGELOG.md` is release-please's to create: it inserts each release right under its first heading, so a hand-written intro ended up after the first release (measured with its updater). The intro is the README's "Releases and versions".
 - **`uv.lock` isn't release-please's to bump.** Its TOML updater can't select the project's entry: the filter `$.package[?(@.name==...)]` matched nothing, in three spellings. So the workflow's `lock` job runs `uv lock` on the release PR's branch after each update, and `tests/test_version.py` fails the PR if the two disagree.
-- **Images** are built in the same workflow as the release, because a release made with `GITHUB_TOKEN` starts no other workflow. Each is tagged `X.Y.Z` and `X.Y` by `docker/metadata-action`, and from the release's tag, not master's head.
+- **Images** are built in the same workflow as the release, because a release made with `GITHUB_TOKEN` starts no other workflow. Each is tagged `X.Y.Z`, `X.Y` and `latest` by `docker/metadata-action`, and from the release's tag, not master's head (`latest` corrected below).
 - **Tokens.** A PR or push made with `GITHUB_TOKEN` runs no CI, and CI must be green on all five jobs before a merge. So the workflow uses `secrets.RELEASE_PLEASE_TOKEN` when set: a fine-grained token with contents and pull-requests write on this repository. Without it, release-please still works, but the release PR shows no checks, and the repository must allow GitHub Actions to create pull requests (Settings → Actions → General).
 - **Not checked here:** the workflow has never run. Running actionlint in a container was refused in this sandbox, and release-please's dry run needs a GitHub token. The YAML parses; the config, and the outputs the jobs read (`release_created`, `version`, `tag_name`, `prs_created`, `pr.headBranchName`), were checked against the action's and the library's source.
 
@@ -182,7 +182,15 @@ Until now every UI check beyond vitest was a Playwright script run by hand in on
 
 The merge of the release setup (#113) ran the workflow for the first time. It couldn't open its pull request (the repository didn't yet allow GitHub Actions to create one), but the commit it pushed to its branch showed three mistakes in the setup above:
 
-- **It proposed 1.0.0.** With no release tagged, release-please doesn't read the manifest's 0.0.0 as a release ("Expected 1 releases, only found 0"); it starts at the strategy's `initialReleaseVersion()`, which is 1.0.0 unless the package sets `initial-version` (`strategies/base.js`, 17.11.2). The config now sets 0.1.0, and `tests/test_version.py` checks that the first release stays below 1.0.
+- **It proposed 1.0.0.** With no release tagged, release-please doesn't read the manifest's 0.0.0 as a release ("Expected 1 releases, only found 0"); it starts at the strategy's `initialReleaseVersion()`, which is 1.0.0 unless the package sets `initial-version` (`strategies/base.js`). The config now sets 0.1.0, and `tests/test_version.py` checks that the first release stays below 1.0.
 - **It listed the change twice.** Merge commits carry the pull request's title in their body ("Merge pull request #113 from …", then "feat: versioned releases …"). release-please splits a commit's body at every paragraph that starts with a conventional-commit type (`splitMessages` in `commit.js`), so the merge counted as a second `feat` beside the branch's own commit. Squash merging would avoid it but drops the branch's commits, which the merge-commit rule keeps. So a pull request's title is a plain sentence; the type belongs to its commits and its branch name. #113's merge is already in the history, so the first release's notes list it twice unless the line is removed from the release pull request before it is merged.
 - **Its branch is `release-please--branches--master--components--dataroute`,** not `release-please--branches--master`: release-please adds the component, from `package-name`, whatever `include-component-in-tag` says. The release tag is still `vX.Y.Z`.
+
+## The first release, v0.1.0 (2026-10-27)
+
+- **The token needed three permissions.** The release PR opened only with `RELEASE_PLEASE_TOKEN` set, a fine-grained token on this repository with Contents, Pull requests and Issues read and write (Issues for its `autorelease: pending` label). With one missing, the run failed on its first call: "Resource not accessible by personal access token" listing pull requests.
+- **#113's duplicate was removed by hand** from the release PR's `CHANGELOG.md` and description before the merge, as planned above. v0.1.0's notes list each change once.
+- **The library is 17.6.0, not 17.11.2.** The setup above was checked against release-please 17.11.2 from npm; the action's log says `Running release-please version: 17.6.0`. The code it relies on is the same in 17.6.0 (checked): `initialReleaseVersion()` and the `initial-version` option, `splitMessages`, the branch component and the `autorelease: pending` label. The config's `$schema` now names 17.6.0. The action is pinned to `v5`, a moving tag, so its library can change with it.
+- **Images are also tagged `latest`.** `docker/metadata-action` adds `latest` beside a semver tag by default (`flavor: latest=auto`), which the setup above didn't say. The user kept it: it follows the newest release, and the README tells deployments to pin `X.Y.Z` or `X.Y`.
+- **The images are private,** as the repository is: pulling needs `docker login ghcr.io` with a token that can read packages, until each package's visibility is changed.
 

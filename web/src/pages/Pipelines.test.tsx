@@ -59,6 +59,36 @@ describe('Pipelines page', () => {
     expect(screen.queryByText('Active')).toBeNull()
   })
 
+  it("puts the source's connector icon to the left of the pipeline's name", async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline({ source_connector: 'azureblob' })])
+    renderPage()
+    const link = await screen.findByRole('link', { name: 'Demo' })
+    const icon = link.closest('.name-cell')!.querySelector('.icon-slot > svg')
+    expect(icon).toHaveClass('connector-icon')
+    expect(icon).toHaveAttribute('data-connector', 'azureblob')
+  })
+
+  it('shows a file-based pipeline as a page with its file format, in the same slot as the others', async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline({
+        id: 'p1',
+        name: 'Events',
+        source_connector: 'azureblob',
+        read_config: { options: { file_format: 'json', json_columns: 'payload' } },
+      }),
+      pipeline({ id: 'p2', name: 'Orders', source_connector: 'postgres' }),
+    ])
+    renderPage()
+    const file = await screen.findByRole('img', { name: 'JSON files' })
+    expect(file).toHaveTextContent('JSON')
+    expect(file.parentElement).toHaveClass('icon-slot')
+    const db = screen
+      .getByRole('link', { name: 'Orders' })
+      .closest('.name-cell')!
+      .querySelector('.icon-slot svg')
+    expect(db).toHaveAttribute('data-kind', 'database')
+  })
+
   it('shows a paused pipeline as paused beside its name', async () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline({ status: 'PAUSED' })])
     renderPage()

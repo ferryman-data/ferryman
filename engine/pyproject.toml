@@ -32,6 +32,7 @@ aws = [
 azureblob = [
     "deltalake>=1.6",
     "pyarrow>=17",
+    "urllib3>=2.2",
 ]
 
 [project.scripts]

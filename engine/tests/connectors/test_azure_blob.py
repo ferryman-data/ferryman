@@ -1,7 +1,12 @@
 import email.message
+import functools
+import http.server
 import io
 import json
-import urllib.error
+import socketserver
+import ssl
+import threading
+import traceback
 import urllib.parse
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -14,11 +19,16 @@ import psycopg2
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from deltalake import DeltaTable, write_deltalake
 
 from dataroute.connectors.base import JsonText
 from dataroute.connectors.destinations.postgres import PostgresDestination
-from dataroute.connectors.endpoints import Endpoint, PinnedHTTPS
+from dataroute.connectors import endpoints
+from dataroute.connectors.endpoints import Endpoint
 from dataroute.connectors.registry import ConnectorRegistry
 from dataroute.connectors.sources import azure_blob
 from dataroute.connectors.sources.azure_blob import AzureBlobSource
@@ -38,16 +48,23 @@ SAS = "sv=2023-11-03&ss=b&srt=co&sp=rl&se=2027-01-01&sig=abc%3D"
 
 
 class _Response(io.BytesIO):
-    def __init__(self, body: bytes, headers: dict | None = None):
+    # urllib3's response as far as the connector uses it.
+    def __init__(self, body: bytes, headers: dict | None = None, status: int = 200):
         super().__init__(body)
+        self.status = status
         self.headers = email.message.Message()
         for k, v in (headers or {}).items():
             self.headers[k] = v
+        self.released = False
+
+    def release_conn(self):
+        self.released = True
 
 
 class FakeStorage:
     # The Blob service as far as the connector uses it: list containers, list blobs (paged),
-    # and get a blob (ranges, If-Match). Every request is kept for assertions.
+    # and get a blob (ranges, If-Match), answering urllib3's pool interface. Every request is
+    # kept for assertions.
     def __init__(self):
         self.containers: dict[str, dict[str, tuple[bytes, datetime, str]]] = {"data": {}}
         self.requests: list[tuple[str, dict]] = []
@@ -59,23 +76,24 @@ class FakeStorage:
     def put(self, name: str, body: bytes, modified: datetime, container: str = "data") -> None:
         self.containers.setdefault(container, {})[name] = (body, modified, f"0x{uuid.uuid4().hex[:12].upper()}")
 
-    def open(self, request, timeout=None):
-        headers = {k.lower(): v for k, v in request.header_items()}
-        self.requests.append((request.full_url, headers))
-        url = urllib.parse.urlsplit(request.full_url)
-        assert url.hostname == HOST
+    def urlopen(self, method, url, headers=None, **kwargs):
+        headers = {k.lower(): v for k, v in (headers or {}).items()}
+        assert method == "GET" and headers["host"] == HOST
+        full_url = f"https://{headers['host']}{url}"
+        self.requests.append((full_url, headers))
+        url = urllib.parse.urlsplit(full_url)
         query = dict(urllib.parse.parse_qsl(url.query))
         path = urllib.parse.unquote(url.path.lstrip("/"))
         for kind, (status, code) in self.refuse.items():
             if kind in ("all", "containers" if not path else "blobs" if "/" not in path else "get"):
-                self._fail(request.full_url, status, code)
+                return self._fail(status, code)
         date_header = {"Date": format_datetime(self.now, usegmt=True)}
         if not path:
             names = "".join(f"<Container><Name>{n}</Name></Container>" for n in sorted(self.containers))
             return _Response(f"<EnumerationResults><Containers>{names}</Containers></EnumerationResults>".encode(), date_header)
         container, _, blob = path.partition("/")
         if container not in self.containers:
-            self._fail(request.full_url, 404, "ContainerNotFound")
+            return self._fail(404, "ContainerNotFound")
         blobs = self.containers[container]
         if not blob:
             names = sorted(n for n in blobs if n.startswith(query.get("prefix", "")))
@@ -94,31 +112,24 @@ class FakeStorage:
             self.on_get(blob)
         body, _, etag = blobs[blob]
         if headers.get("if-match") not in (None, f'"{etag}"'):
-            self._fail(request.full_url, 412, "ConditionNotMet")
+            return self._fail(412, "ConditionNotMet")
         if "x-ms-range" in headers:
             first, last = headers["x-ms-range"].removeprefix("bytes=").split("-")
             body = body[int(first):int(last) + 1]
         return _Response(body, date_header)
 
     @staticmethod
-    def _fail(url, status, code):
+    def _fail(status, code):
         body = f"<Error><Code>{code}</Code><Message>No.\nRequestId:1\nTime:x</Message></Error>".encode()
-        raise urllib.error.HTTPError(url, status, code, {}, io.BytesIO(body))
+        return _Response(body, status=status)
 
 
 @pytest.fixture
 def storage(mocker):
     fake = FakeStorage()
-    built = []
-
-    def build_opener(*handlers):
-        built.extend(handlers)
-        return fake
-
-    mocker.patch.object(azure_blob.urllib.request, "build_opener", side_effect=build_opener)
     mocker.patch.object(azure_blob, "check_endpoint", return_value=Endpoint("192.0.2.10", False))
+    fake.pinned = mocker.patch.object(azure_blob, "pinned_pool", return_value=fake)
     mocker.patch.object(azure_blob, "proxied", return_value=False)
-    fake.handlers = built
     return fake
 
 
@@ -150,8 +161,8 @@ def test_connect_signs_in_with_the_sas_to_the_checked_address(storage):
     assert "authorization" not in headers
     assert headers["x-ms-version"] == azure_blob._API_VERSION
     azure_blob.check_endpoint.assert_called_once_with(HOST, 443)
-    (pinned,) = [h for h in storage.handlers if isinstance(h, PinnedHTTPS)]
-    assert pinned._address == "192.0.2.10"
+    (host, address), _ = storage.pinned.call_args
+    assert (host, address) == (HOST, "192.0.2.10")
 
 
 def test_connect_with_a_token_sends_it_as_a_bearer_and_no_sas(storage):
@@ -194,6 +205,139 @@ def test_containers_are_listed_and_a_one_container_sas_says_to_name_it(storage):
     storage.refuse["containers"] = (403, "AuthorizationPermissionMismatch")
     with pytest.raises(ConnectionError, match="set Container on the connection"):
         _source().list_namespaces()
+
+
+# --- the transport, over real HTTPS ---------------------------------------------------------------
+
+
+@pytest.fixture
+def https_storage(storage, mocker, tmp_path):
+    # FakeStorage behind a local HTTPS server with a certificate for the account's name, read
+    # through the connector's own urllib3 pool, pinned to it as to Storage's checked address.
+    # fail_next answers the next requests with a status, or "drop" to close the connection
+    # unanswered; connections counts the TCP connections opened.
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, HOST)])
+    now = datetime.now(timezone.utc)
+    cert = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(1).not_valid_before(now - timedelta(hours=1)).not_valid_after(now + timedelta(hours=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(HOST)]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    cert_file, key_file = tmp_path / "cert.pem", tmp_path / "key.pem"
+    cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_file.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                           serialization.NoEncryption()))
+    storage.fail_next, storage.connections = [], 0
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):
+            if storage.fail_next:
+                failure = storage.fail_next.pop(0)
+                if failure == "drop":
+                    self.close_connection = True
+                    return
+                self.send_response(failure)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            response = storage.urlopen("GET", self.path, headers=dict(self.headers))
+            body = response.read()
+            self.send_response(response.status)
+            for header, value in response.headers.items():
+                self.send_header(header, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+        daemon_threads = True
+
+        def get_request(self):
+            storage.connections += 1
+            return super().get_request()
+
+    server = Server(("127.0.0.1", 0), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert_file, key_file)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    storage.port, storage.ca = server.server_address[1], str(cert_file)
+    mocker.patch.object(azure_blob, "check_endpoint", return_value=Endpoint("127.0.0.1", False))
+    mocker.patch.object(azure_blob, "pinned_pool", functools.partial(
+        endpoints.pinned_pool, port=server.server_address[1], ca_certs=str(cert_file),
+    ))
+    mocker.patch.object(azure_blob, "_BACKOFF_SECONDS", 0)
+    yield storage
+    server.shutdown()
+    server.server_close()
+
+
+def test_every_request_of_a_read_shares_one_kept_open_connection(https_storage):
+    # A new connection per file stalled one connect past its timeout on a large container.
+    for i in range(30):
+        https_storage.put(f"2026/05/{i:02}.json", b'{"id": %d}' % i, NOW - timedelta(hours=1, minutes=i))
+    source = _source(options={"file_format": "json"})
+    assert len(_rows(source, "*")) == 30
+    assert https_storage.connections == 1
+    assert all(headers["host"] == HOST for _, headers in https_storage.requests)
+
+
+def test_a_body_left_part_read_closes_its_connection_and_the_next_request_opens_another(https_storage):
+    # Sampling a CSV reads its header row only; the rest of that answer can't carry a request.
+    https_storage.put("sales/a.csv", b"id\n" + b"1\n" * 100_000, NOW - timedelta(hours=1))
+    source = _source()
+    source.discover("sales")
+    assert len(_rows(source)) == 100_000
+
+
+@pytest.mark.parametrize("failures", [[503, 500], ["drop", "drop"], [429]])
+def test_a_busy_server_or_a_dropped_connection_is_tried_again(https_storage, failures):
+    https_storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    source = _source()
+    source.discover("sales")
+    https_storage.fail_next = list(failures)
+    assert [r["id"] for r in _rows(source)] == ["1"]
+    assert https_storage.fail_next == []
+
+
+def test_retries_end_in_a_connection_error_that_names_no_sas(https_storage):
+    https_storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    source = _source()
+    source.discover("sales")
+    https_storage.fail_next = ["drop"] * (azure_blob._RETRIES + 1)
+    with pytest.raises(ConnectionError, match="Could not reach Azure Storage") as exc:
+        _rows(source)
+    assert not isinstance(exc.value, PipelineConfigError)
+    assert "sig=" not in "".join(traceback.format_exception(exc.value))
+
+
+def test_storage_refusing_is_not_retried(https_storage):
+    https_storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    https_storage.refuse["get"] = (403, "AuthorizationFailure")
+    source = _source()
+    with pytest.raises(ConnectionError, match="AuthorizationFailure"):
+        _rows(source)
+    assert sum("sales/a.csv" in url for url, _ in https_storage.requests) == 1
+
+
+def test_the_pin_checks_the_certificate_against_the_name_not_the_address(https_storage):
+    import urllib3
+
+    for name, fails in ((HOST, False), ("other.blob.core.windows.net", True)):
+        pool = endpoints.pinned_pool(name, "127.0.0.1", port=https_storage.port, ca_certs=https_storage.ca)
+        if fails:
+            with pytest.raises(urllib3.exceptions.SSLError, match="(?i)hostname|match"):
+                pool.urlopen("GET", "/", headers={"Host": name}, retries=False)
+        else:
+            assert pool.urlopen("GET", "/", headers={"Host": name}, retries=False).status == 200
 
 
 def test_without_a_container_a_read_asks_for_one(storage):
@@ -638,21 +782,21 @@ def delta(storage, tmp_path, mocker):
     # points the folder at its directory. FakeStorage lists the tables' files as they are on
     # disk at each request, as Storage would.
     tables = {}
-    listed = storage.open
+    listed = storage.urlopen
 
     def table(folder, path=None):
         path = Path(path or tmp_path / folder.replace("/", "_"))
         tables[folder] = str(path)
         return path
 
-    def open_synced(request, timeout=None):
+    def open_synced(method, url, **kwargs):
         for folder, path in tables.items():
             for file in Path(path).rglob("*"):
                 if file.is_file() and f"{folder}/{file.relative_to(path).as_posix()}" not in storage.containers["data"]:
                     storage.put(f"{folder}/{file.relative_to(path).as_posix()}", b"x", NOW)
-        return listed(request, timeout)
+        return listed(method, url, **kwargs)
 
-    storage.open = open_synced
+    storage.urlopen = open_synced
     mocker.patch.object(AzureBlobSource, "_delta_location", lambda self, container, folder: (tables[folder], {}))
     return table
 

@@ -1498,6 +1498,17 @@ def test_a_pipeline_reports_where_it_reads_by_default(client, user):
         "namespace": "public", "table": "orders"}
 
 
+def test_a_pipeline_reports_the_connector_at_each_end(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+
+    made = client.post("/pipelines", json=_payload(s, d)).json()
+    listed = client.get("/pipelines").json()
+
+    for got in (made, client.get(f"/pipelines/{made['id']}").json(), listed[0]):
+        assert (got["source_connector"], got["destination_connector"]) == ("postgres", "postgres")
+
+
 def test_a_pipeline_reports_the_namespace_it_was_given_to_read(client, user):
     _login(client, user)
     s, d = _connections(client)

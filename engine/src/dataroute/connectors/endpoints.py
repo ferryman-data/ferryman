@@ -121,6 +121,16 @@ class PinnedHTTPS(urllib.request.HTTPSHandler):
         return self.do_open(connection, req, context=self._context)
 
 
+def pinned_pool(host: str, address: str, *, port: int = 443, **pool_kw):
+    # PinnedHTTPS for many requests to one host: urllib3 keeps the connection open between them.
+    # The same pin: the name goes into SNI and the certificate check, the caller sends it as
+    # Host, and the connection goes to the checked address. urllib3 is imported here, by the
+    # connectors that use it.
+    import urllib3
+
+    return urllib3.HTTPSConnectionPool(address, port, server_hostname=host, assert_hostname=host, **pool_kw)
+
+
 def proxied(host: str) -> bool:
     # Through an egress proxy the proxy resolves the name, so there is no address to pin.
     return bool(urllib.request.getproxies().get("https")) and not urllib.request.proxy_bypass(host)
