@@ -358,7 +358,7 @@ def test_cdc_prerequisites_report_a_server_without_logical_decoding(pg_config):
     src = PostgresSource()
     src.connect(pg_config)
     try:
-        problems = src.cdc_prerequisite_problems()
+        problems = src.cdc_prerequisite_problems("t")
     finally:
         src.close()
     assert any("wal_level" in p and "logical" in p for p in problems)

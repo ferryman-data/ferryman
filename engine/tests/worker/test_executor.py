@@ -965,6 +965,7 @@ def test_executor_cdc_loads_and_persists_lsn_checkpoint(session, tenant):
 
     state = fake_src.extract.call_args.args[1]
     assert state["lsn"] == 100
+    assert state["checkpoint"] == {"lsn": 100}  # whole, for a source whose position isn't an LSN
     assert state["slot"] == f"dr_slot_{pipeline.id.hex}"
 
     session.refresh(run)
@@ -1995,6 +1996,7 @@ def test_a_cdc_restart_from_the_beginning_re_snapshots(session, tenant):
 
     # No position is what makes the source snapshot first, as on a pipeline's first run.
     assert fake_src.extract.call_args.args[1]["lsn"] is None
+    assert fake_src.extract.call_args.args[1]["checkpoint"] is None
     session.refresh(run)
     assert (run.status, run.checkpoint_data) == (RunStatus.SUCCEEDED, {"lsn": 300})
     assert _pending(session, pipeline) == (None, None)

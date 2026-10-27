@@ -22,7 +22,7 @@ from dataroute.connectors.base import BaseSource, JsonText, SourceSchema
 from dataroute.connectors.endpoints import (
     CONNECT_TIMEOUT_SECONDS, NoRedirects, PinnedHTTPS, check_endpoint, proxied,
 )
-from dataroute.enums import ReadStrategy
+from dataroute.enums import Operation, ReadStrategy
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 
@@ -39,6 +39,12 @@ _DELTA_LOG = "_delta_log/"
 # The account-key settings delta-rs takes from the environment, which it signs with ahead of a
 # SAS: a worker carrying one would read every SAS connection's account with the deployment's key.
 _ACCOUNT_KEY_ENV = ("azure_storage_account_key", "azure_storage_access_key", "azure_storage_master_key")
+# A change data feed row's kind, as the operation a CDC run stages; an update's preimage is
+# left out. Within a version, deletes come first: a file a commit rewrote shows its old rows
+# deleted and its new ones inserted, and the key's last row is the one kept.
+_CHANGES = {"delete": Operation.DELETE, "update_postimage": Operation.UPDATE, "insert": Operation.INSERT}
+# A change file VACUUM has removed, which no retry brings back.
+_GONE = re.compile(r"Object at location \S+ not found")
 
 _FORMATS = {".csv": "csv", ".parquet": "parquet", ".jsonl": "jsonl", ".ndjson": "jsonl"}
 _API_VERSION = "2023-11-03"
@@ -388,7 +394,13 @@ class AzureBlobSource(BaseSource):
     name = "azureblob"
     display_name = "Azure Blob Storage"
     version = "1.0.0"
-    supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
+    supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL, ReadStrategy.CDC]
+    cdc_prerequisites = [
+        "The folder is a Delta table, with its change data feed on (delta.enableChangeDataFeed = true).",
+        "No deletion vectors: delta-rs reads their changes wrongly or crashes until it ships the fixes "
+        "for delta-io/delta-rs#4946 and #4948.",
+        "No column mapping: delta-rs can't read a column-mapped table's change data feed.",
+    ]
     namespace_key = "container"
     namespace_label = "Container"
     cloud_database = cloud.AZURE_BLOB
@@ -506,6 +518,8 @@ class AzureBlobSource(BaseSource):
         self._container: str | None = None
         self._schemas: dict[str, SourceSchema] = {}
         self._cancelled = False
+        self._full_snapshot = False
+        self._version: int | None = None
 
     def connect(self, config: dict) -> None:
         # Checked here as well as in config_schema: /test connects a stored config without
@@ -588,6 +602,8 @@ class AzureBlobSource(BaseSource):
         container = self._require_container()
         schema = self._schemas.get(stream) or self.discover(stream)
         files, started, fmt = self._files(container, stream)
+        if state is not None and "checkpoint" in state and fmt != "delta":
+            raise PipelineConfigError(f"CDC reads a Delta table's change data feed; {stream.strip('/')} isn't a Delta table")
         if fmt == "delta":
             yield from self._extract_delta(container, stream, schema, state)
             return
@@ -840,13 +856,35 @@ class AzureBlobSource(BaseSource):
     def _extract_delta(self, container: str, stream: str, schema: SourceSchema, state: dict | None) -> Iterator[Record]:
         folder = stream.strip("/")
         data_columns = {c: t for c, t in schema.columns.items() if c != VERSION_COLUMN}
+        cdc = state is not None and "checkpoint" in state
         with _delta_errors(folder):
             table = self._delta_table(container, folder)
             version = table.version()
-            for batch in _delta_batches(folder, table, state):
+            batches = None
+            if cdc:
+                problems = _change_feed_problems(folder, table)
+                if problems:
+                    raise PipelineConfigError("; ".join(problems))
+                changes = _changes(table, (state["checkpoint"] or {}).get("version"), version)
+                # No changes to read from: the whole table, which the destination takes as a
+                # snapshot, deleting the keys it lacks (as Postgres CDC re-snapshots).
+                self._full_snapshot = changes is None
+                self._version = version
+                if changes is not None:
+                    batches = changes.to_batches(max_chunksize=_PARQUET_BATCH_ROWS)
+            if batches is None:
+                batches = _delta_batches(folder, table, None if cdc else state)
+            for batch in batches:
                 if self._cancelled:
                     raise _Cancelled()
                 for row in _microseconds(batch).to_pylist():
+                    operation = Operation.INSERT if cdc else None
+                    row_version = version
+                    if cdc and not self._full_snapshot:
+                        operation = _CHANGES[row.pop("_change_type")]
+                        row_version = row.pop("_commit_version")
+                        row.pop("_commit_timestamp")
+                        row.pop("_rank")
                     unknown = [c for c in row if c not in data_columns]
                     if unknown:
                         raise PipelineConfigError(
@@ -859,11 +897,28 @@ class AzureBlobSource(BaseSource):
                             values[column] = _fit(row.get(column), pg_type)
                         except ValueError:
                             raise PipelineConfigError(
-                                f"{folder}, version {version}: {column} holds {str(row[column])[:40]!r}, which "
+                                f"{folder}, version {row_version}: {column} holds {str(row[column])[:40]!r}, which "
                                 f"doesn't fit its type {pg_type}: read its columns again"
                             ) from None
-                    values[VERSION_COLUMN] = version
-                    yield Record(stream=stream, data=values, extracted_at=datetime.now(timezone.utc))
+                    values[VERSION_COLUMN] = row_version
+                    yield Record(
+                        stream=stream, data=values, extracted_at=datetime.now(timezone.utc), operation=operation
+                    )
+
+    def cdc_prerequisite_problems(self, stream: str) -> list[str]:
+        container = self._require_container()
+        folder = stream.strip("/")
+        if not self._is_delta(container, folder):
+            return [f"CDC reads a Delta table's change data feed; {folder} isn't a Delta table"]
+        with _delta_errors(folder):
+            return _change_feed_problems(folder, self._delta_table(container, folder))
+
+    def extracted_full_snapshot(self) -> bool:
+        return self._full_snapshot
+
+    def checkpoint(self) -> dict | None:
+        # The version a CDC run read the table or its changes up to; the next reads from after it.
+        return None if self._version is None else {"version": self._version}
 
     def cancel(self) -> None:
         # Seen between chunks of a read, each bounded by the request timeout.
@@ -914,6 +969,71 @@ def _orderable(t) -> bool:
         or pa.types.is_timestamp(t) or pa.types.is_string(t) or pa.types.is_large_string(t)
         or pa.types.is_string_view(t)
     )
+
+
+def _change_feed_problems(folder: str, table) -> list[str]:
+    # What keeps delta-rs from reading the table's change data feed correctly, in words.
+    config = table.metadata().configuration
+    features = set(table.protocol().reader_features or ())
+    problems = []
+    if config.get("delta.enableChangeDataFeed", "false").lower() != "true":
+        problems.append(f"{folder}'s change data feed is off: set delta.enableChangeDataFeed = true on the table")
+    if "deletionVectors" in features or config.get("delta.enableDeletionVectors", "false").lower() == "true":
+        problems.append(
+            f"{folder} has deletion vectors enabled, whose changes deltalake reads wrongly or crashes on "
+            f"(delta-io/delta-rs#4946, #4948): read it with FULL_LOAD or INCREMENTAL until a release fixes them"
+        )
+    if "columnMapping" in features or config.get("delta.columnMapping.mode", "none") != "none":
+        problems.append(f"{folder} uses column mapping, whose change data feed deltalake can't read")
+    return problems
+
+
+def _changes(table, since: int | None, version: int):
+    # The changes after version `since` up to `version`, in the order to apply them: by version,
+    # deletes first. All of them are read before any is returned, so a run that finds them gone
+    # reads the table whole instead, never half of each. None when they can't be read: no
+    # version yet, a table replaced by one with fewer versions, the feed off for part of the
+    # range or its log gone (a DeltaError), or a change file vacuumed.
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    from deltalake.exceptions import DeltaError
+
+    if since is None or since > version:
+        return None
+    if since == version:
+        return pa.table({})
+    try:
+        changes = pa.table(table.load_cdf(starting_version=since + 1, ending_version=version).read_all())
+    except DeltaError:
+        return None
+    except Exception as exc:
+        if _GONE.search(str(exc)):
+            return None
+        raise
+    # delta-rs gives text as string_view, which pyarrow can't yet filter or sort a table by.
+    changes = changes.cast(pa.schema([field.with_type(_plain(field.type)) for field in changes.schema]))
+    changes = changes.filter(pc.not_equal(changes.column("_change_type"), "update_preimage"))
+    rank = pc.index_in(changes.column("_change_type"), value_set=pa.array(list(_CHANGES)))
+    return changes.append_column("_rank", rank).sort_by([("_commit_version", "ascending"), ("_rank", "ascending")])
+
+
+def _plain(t):
+    # The type with string_view and binary_view, at any depth, as string and binary.
+    import pyarrow as pa
+
+    if pa.types.is_string_view(t):
+        return pa.string()
+    if pa.types.is_binary_view(t):
+        return pa.binary()
+    if pa.types.is_struct(t):
+        return pa.struct([t.field(i).with_type(_plain(t.field(i).type)) for i in range(t.num_fields)])
+    if pa.types.is_map(t):
+        return pa.map_(_plain(t.key_type), _plain(t.item_type))
+    if pa.types.is_large_list(t):
+        return pa.large_list(t.value_field.with_type(_plain(t.value_type)))
+    if pa.types.is_list(t) or pa.types.is_list_view(t):
+        return pa.list_(t.value_field.with_type(_plain(t.value_type)))
+    return t
 
 
 def _delta_batches(folder: str, table, state: dict | None):
