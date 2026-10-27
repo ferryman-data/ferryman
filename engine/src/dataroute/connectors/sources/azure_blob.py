@@ -6,7 +6,6 @@ import math
 import os
 import posixpath
 import re
-import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -19,9 +18,7 @@ from typing import Iterator
 
 from dataroute import cloud
 from dataroute.connectors.base import BaseSource, JsonText, SourceSchema
-from dataroute.connectors.endpoints import (
-    CONNECT_TIMEOUT_SECONDS, NoRedirects, PinnedHTTPS, check_endpoint, proxied,
-)
+from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint, pinned_pool, proxied
 from dataroute.enums import Operation, ReadStrategy
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
@@ -74,6 +71,12 @@ _JSON_FILE_BYTES = 64 << 20
 # returned, so following the newest time seen would skip it for good.
 _SETTLE = timedelta(seconds=60)
 _INT_RANGES = {"smallint": 1 << 15, "integer": 1 << 31, "bigint": 1 << 63}
+# A request that couldn't connect, broke before its answer, or met Storage's busy or server
+# errors is tried again, after 0, 2, 4, 8 and 16 seconds or Storage's Retry-After: one failure
+# among thousands of files would otherwise fail the run and start it over.
+_RETRIES = 5
+_BACKOFF_SECONDS = 1
+_RETRY_STATUSES = (408, 429, 500, 502, 503, 504)
 
 
 class _Cancelled(Exception):
@@ -95,55 +98,115 @@ class _Blob:
     etag: str
 
 
-def _error_reason(exc: urllib.error.HTTPError) -> str:
+def _error_reason(body: bytes, status: int) -> str:
     # Storage answers with <Error><Code/><Message/></Error>; its message ends with request ids
     # and a time on new lines.
     try:
-        root = ET.fromstring(exc.read(8192) or b"<Error/>")
+        root = ET.fromstring(body or b"<Error/>")
         code, message = root.findtext("Code"), root.findtext("Message")
-    except (ET.ParseError, OSError):
+    except ET.ParseError:
         code = message = None
     if message:
         return f"{code}: {message.splitlines()[0]}" if code else message.splitlines()[0]
-    return code or f"HTTP {exc.code}"
+    return code or f"HTTP {status}"
+
+
+def _connection_pool(host: str, address: str):
+    # One connection, kept open from request to request: a new one for every file is a TLS
+    # handshake each, and thousands of connects in a row stalled one past its timeout (measured
+    # from a worker in Docker). urllib3 retries as _RETRIES says, and never follows a redirect,
+    # which would go somewhere check_endpoint never saw.
+    import urllib3
+
+    retry = urllib3.Retry(
+        total=_RETRIES, connect=_RETRIES, read=_RETRIES, status=_RETRIES, other=_RETRIES,
+        backoff_factor=_BACKOFF_SECONDS, status_forcelist=_RETRY_STATUSES, allowed_methods=frozenset({"GET"}),
+        respect_retry_after_header=True, raise_on_status=False, redirect=False,
+    )
+    pool_kw = {
+        "retries": retry,
+        "timeout": urllib3.Timeout(connect=CONNECT_TIMEOUT_SECONDS, read=CONNECT_TIMEOUT_SECONDS),
+        "maxsize": 1,
+    }
+    if not proxied(host):
+        return pinned_pool(host, address, **pool_kw)
+    # Through an egress proxy, which resolves the name itself: a tunnel to it.
+    proxy = urllib3.util.parse_url(urllib.request.getproxies()["https"])
+    proxy_headers = urllib3.make_headers(proxy_basic_auth=proxy.auth) if proxy.auth else None
+    manager = urllib3.ProxyManager(proxy._replace(auth=None).url, proxy_headers=proxy_headers, **pool_kw)
+    return manager.connection_from_host(host, 443, scheme="https")
+
+
+@contextmanager
+def _reaching():
+    # urllib3's failures as the ConnectionError a run retries. Only the cause is named: a
+    # MaxRetryError's own text carries the request's URL, and with it the SAS.
+    import urllib3
+
+    try:
+        yield
+    except (urllib3.exceptions.HTTPError, OSError) as exc:
+        cause = exc.reason if isinstance(exc, urllib3.exceptions.MaxRetryError) and exc.reason else exc
+        raise ConnectionError(f"Could not reach Azure Storage: {cause}") from (
+            None if isinstance(cause, urllib3.exceptions.MaxRetryError) else cause
+        )
 
 
 class _BlobService:
     # The Blob service's REST API over HTTPS, to the address check_endpoint passed. Signed in
     # with a bearer token, a SAS query string, or nothing (a container open to anonymous reads).
     def __init__(self, account: str, address: str, *, sas: str | None, token: str | None):
+        try:
+            import urllib3  # noqa: F401
+        except ImportError as exc:
+            raise PipelineConfigError("Blob Storage needs the engine's azureblob extra (urllib3)") from exc
         self._host = f"{account}.blob.core.windows.net"
         self._sas = sas
         self._token = token
-        handlers = [NoRedirects] if proxied(self._host) else [NoRedirects, PinnedHTTPS(address)]
-        self._opener = urllib.request.build_opener(*handlers)
+        self._pool = _connection_pool(self._host, address)
 
     def request(self, path: str, query: dict, headers: dict | None = None):
+        # The response, its body unread: the caller reads it and hands the connection back
+        # (_fetch, _Body).
         qs = urllib.parse.urlencode(query)
         if self._sas:
             qs = f"{qs}&{self._sas}" if qs else self._sas
-        url = f"https://{self._host}/{urllib.parse.quote(path)}" + (f"?{qs}" if qs else "")
-        all_headers = {"x-ms-version": _API_VERSION, **(headers or {})}
+        url = f"/{urllib.parse.quote(path)}" + (f"?{qs}" if qs else "")
+        all_headers = {"Host": self._host, "x-ms-version": _API_VERSION, **(headers or {})}
         if self._token:
             all_headers["Authorization"] = f"Bearer {self._token}"
+        with _reaching():
+            # decode_content off: a blob's bytes as stored, whatever Content-Encoding it was given.
+            response = self._pool.urlopen(
+                "GET", url, headers=all_headers, preload_content=False, decode_content=False, redirect=False,
+            )
+        if response.status < 300:
+            return response
+        with _reaching():
+            body = response.read()
+        response.release_conn()
+        reason = _error_reason(body, response.status)
+        if response.status == 404 and reason.startswith("ContainerNotFound"):
+            raise PipelineConfigError(f"Azure Storage has no container {path.split('/')[0]!r}")
+        if response.status == 412:
+            raise ConnectionError("A file changed while it was read; the next try reads it again")
+        raise _Refused(f"Azure Storage refused the request: {reason}", response.status)
+
+    def _fetch(self, path: str, query: dict, headers: dict | None = None):
+        # A whole answer, its connection handed back for the next request.
+        response = self.request(path, query, headers)
         try:
-            return self._opener.open(urllib.request.Request(url, headers=all_headers), timeout=CONNECT_TIMEOUT_SECONDS)
-        except urllib.error.HTTPError as exc:
-            reason = _error_reason(exc)
-            if exc.code == 404 and reason.startswith("ContainerNotFound"):
-                raise PipelineConfigError(f"Azure Storage has no container {path.split('/')[0]!r}") from exc
-            if exc.code == 412:
-                raise ConnectionError("A file changed while it was read; the next try reads it again") from exc
-            raise _Refused(f"Azure Storage refused the request: {reason}", exc.code) from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise ConnectionError(f"Could not reach Azure Storage: {getattr(exc, 'reason', exc)}") from exc
+            with _reaching():
+                return response.read(), response.headers
+        finally:
+            response.release_conn()
 
     def _pages(self, path: str, query: dict, item: str) -> Iterator[tuple[ET.Element, str | None]]:
         marker = None
         while True:
-            with self.request(path, {**query, **({"marker": marker} if marker else {})}) as response:
-                date_header = response.headers.get("Date")
-                root = ET.fromstring(response.read())
+            body, headers = self._fetch(path, {**query, **({"marker": marker} if marker else {})})
+            date_header = headers.get("Date")
+            root = ET.fromstring(body)
             for element in root.iter(item):
                 yield element, date_header
             marker = root.findtext("NextMarker")
@@ -155,8 +218,7 @@ class _BlobService:
 
     def probe(self, container: str | None) -> None:
         query = {"restype": "container", "comp": "list", "maxresults": "1"} if container else {"comp": "list", "maxresults": "1"}
-        with self.request(container or "", query) as response:
-            response.read()
+        self._fetch(container or "", query)
 
     def blobs(self, container: str, prefix: str, limit: int | None = None) -> tuple[list[_Blob], datetime | None]:
         # Every blob under the prefix, or the first `limit` of them, and the server's time when the
@@ -181,16 +243,21 @@ class _BlobService:
     def has_blobs(self, container: str, prefix: str) -> bool:
         # One page of one blob: whether anything is under the prefix, without listing it.
         query = {"restype": "container", "comp": "list", "prefix": prefix, "maxresults": "1"}
-        with self.request(container, query) as response:
-            return ET.fromstring(response.read()).find(".//Blob") is not None
+        body, _ = self._fetch(container, query)
+        return ET.fromstring(body).find(".//Blob") is not None
 
-    def get(self, container: str, blob: _Blob, start: int | None = None, end: int | None = None):
+    def get(self, container: str, blob: _Blob):
+        return self.request(f"{container}/{blob.name}", {}, self._unchanged(blob))
+
+    def get_range(self, container: str, blob: _Blob, start: int, end: int) -> bytes:
+        body, _ = self._fetch(f"{container}/{blob.name}", {}, {**self._unchanged(blob), "x-ms-range": f"bytes={start}-{end}"})
+        return body
+
+    @staticmethod
+    def _unchanged(blob: _Blob) -> dict:
         # If-Match: a file overwritten between the listing and the read fails, rather than
         # mixing two versions of it into one run.
-        headers = {"If-Match": blob.etag if blob.etag.startswith('"') else f'"{blob.etag}"'} if blob.etag else {}
-        if start is not None:
-            headers["x-ms-range"] = f"bytes={start}-{end}"
-        return self.request(f"{container}/{blob.name}", {}, headers)
+        return {"If-Match": blob.etag if blob.etag.startswith('"') else f'"{blob.etag}"'} if blob.etag else {}
 
 
 class _Body(io.RawIOBase):
@@ -198,6 +265,7 @@ class _Body(io.RawIOBase):
     def __init__(self, response, cancelled):
         self._response = response
         self._cancelled = cancelled
+        self._ended = False
 
     def readable(self) -> bool:
         return True
@@ -205,10 +273,19 @@ class _Body(io.RawIOBase):
     def readinto(self, buffer) -> int:
         if self._cancelled():
             raise _Cancelled()
-        return self._response.readinto(buffer)
+        with _reaching():
+            count = self._response.readinto(buffer)
+        self._ended = count == 0
+        return count
 
     def close(self) -> None:
-        self._response.close()
+        # A body read to its end hands its connection back; one left part read (a CSV's header
+        # row) can't carry another request, so it is closed.
+        if not self.closed:
+            if self._ended:
+                self._response.release_conn()
+            else:
+                self._response.close()
         super().close()
 
 
@@ -239,8 +316,7 @@ class _RangeFile(io.RawIOBase):
         want = min(len(buffer), self._blob.size - self._pos)
         if want <= 0:
             return 0
-        with self._service.get(self._container, self._blob, self._pos, self._pos + want - 1) as response:
-            data = response.read()
+        data = self._service.get_range(self._container, self._blob, self._pos, self._pos + want - 1)
         buffer[: len(data)] = data
         self._pos += len(data)
         return len(data)
