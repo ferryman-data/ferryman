@@ -504,7 +504,8 @@ describe('Wizard cursor column', () => {
     expect(create.mock.calls[0][0].read_config).toEqual({ cursor_column: '_file_modified_at' })
   })
 
-  // A table with no cursor columns can't be followed (a Delta table with deletion vectors).
+  // A table with no cursor columns can't be followed (a Delta table with no
+  // column that orders).
   it('does not offer INCREMENTAL for a table that has no cursor column', async () => {
     vi.mocked(api.streamSchema).mockResolvedValue({
       stream: 'orders',

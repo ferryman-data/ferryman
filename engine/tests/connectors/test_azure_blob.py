@@ -497,7 +497,8 @@ def test_incremental_by_any_other_column_is_refused(storage):
 # --- Delta tables ------------------------------------------------------------------------------
 
 
-DV_TABLE = Path(__file__).parent / "data" / "table-with-dv-small"
+# delta-rs's test tables (data/README.md): deltalake can't write deletion vectors or column mapping.
+DATA = Path(__file__).parent / "data"
 
 
 @pytest.fixture
@@ -547,7 +548,7 @@ def test_a_delta_table_reads_its_live_rows_each_with_the_tables_version(delta):
     source = _source()
     schema = source.discover("sales")
     assert schema.columns == {"id": "bigint", "region": "text", "_delta_version": "bigint"}
-    assert schema.cursor_columns == ["_delta_version"]
+    assert schema.cursor_columns == ["id", "region"]
     assert schema.read_options == {"file_format": "delta"}
     rows = _rows(source)
     assert sorted((r["id"], r["region"], r["_delta_version"]) for r in rows) == [(2, "us", 2), (3, "eu", 2)]
@@ -574,47 +575,92 @@ def test_a_delta_column_named_like_the_version_column_is_refused(delta):
         _source().discover("sales")
 
 
-def _version(value=None, column="_delta_version"):
-    return {"cursor_column": column, "cursor_value": value, "inclusive": True}
+def _cursor(column, value, inclusive=True):
+    return {"cursor_column": column, "cursor_value": value, "inclusive": inclusive}
 
 
-def test_incremental_reads_the_files_added_after_the_watermarks_version(delta):
-    path = delta("sales")
-    _orders(path, [1, 2], mode="overwrite", regions=["e u", "us"])  # a partition value needing escapes
-    _orders(path, [3], regions=["e u"])
+def _changes(path):
+    t = [datetime(2026, 1, d, 9, tzinfo=timezone.utc) for d in (1, 2, 3)]
+    write_deltalake(str(path), pa.table({
+        "id": [1, 2, 3, 4], "updated_at": pa.array([t[0], t[1], t[2], None], pa.timestamp("us", "UTC")),
+    }))
+    return t
+
+
+def test_incremental_reads_the_rows_its_cursor_selects_and_those_without_one(delta):
+    t = _changes(delta("sales"))
     source = _source()
-    assert sorted(r["id"] for r in _rows(source, state=_version())) == [1, 2, 3]
-    assert [(r["id"], r["region"], r["_delta_version"]) for r in _rows(source, state=_version(0))] == [(3, "e u", 1)]
-    assert _rows(source, state=_version(1)) == []
-    with pytest.raises(PipelineConfigError, match="only by _delta_version"):
-        _rows(source, state=_version(column="id"))
+    # From the watermark on, under MERGE and REPLACE; strictly after it under APPEND. A row with
+    # no cursor value is read every time, as from Postgres.
+    assert sorted(r["id"] for r in _rows(source, state=_cursor("updated_at", t[1].isoformat()))) == [2, 3, 4]
+    assert sorted(r["id"] for r in _rows(source, state=_cursor("updated_at", t[1].isoformat(), False))) == [3, 4]
+    assert sorted(r["id"] for r in _rows(source, state=_cursor("id", 3))) == [3, 4]
+    assert sorted(r["id"] for r in _rows(source, state=_cursor("id", None))) == [1, 2, 3, 4]  # no watermark yet
+    assert {r["_delta_version"] for r in _rows(source)} == {0}
 
 
-def test_incremental_reads_the_table_whole_once_the_watermarks_log_is_gone(delta):
-    path = delta("sales")
-    for i in range(4):
-        _orders(path, [i], mode="overwrite" if i == 0 else "append")
-    DeltaTable(str(path)).create_checkpoint()
-    for log in sorted((path / "_delta_log").glob("*.json"))[:3]:
-        log.unlink()  # past the log's retention
-    assert sorted(r["id"] for r in _rows(_source(), state=_version(1))) == [0, 1, 2, 3]
+@pytest.mark.parametrize("column, values, watermark, expected", [
+    ("n", pa.array([1, 2, 3], pa.int32()), 2, [2, 3]),
+    ("amount", pa.array([Decimal("1.10"), Decimal("2.25"), Decimal("4.00")], pa.decimal128(10, 2)), "2.25", [2, 3]),
+    ("ratio", [0.1, 0.2, 0.30000000000000004], 0.2, [2, 3]),
+    ("code", ["a", "b'x", "c"], "b'x", [2, 3]),
+    ("day", [date(2026, 1, 1), date(2026, 1, 2), date(2026, 1, 3)], "2026-01-02", [2, 3]),
+    ("local", pa.array([datetime(2026, 1, 1), datetime(2026, 1, 2, 5, 30), datetime(2026, 1, 3)], pa.timestamp("us")),
+     "2026-01-02T05:30:00", [2, 3]),
+    ("at", pa.array([datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 1, 2, 5, 30, 0, 123456, tzinfo=timezone.utc),
+                     datetime(2026, 1, 3, tzinfo=timezone.utc)], pa.timestamp("us", "UTC")),
+     "2026-01-02T07:30:00.123456+02:00", [2, 3]),
+    ('we"ird', ["a", "b", "c"], "b", [2, 3]),
+])
+def test_a_watermark_of_each_orderable_type_is_read_back_as_that_type(delta, column, values, watermark, expected):
+    write_deltalake(str(delta("t")), pa.table({"id": [1, 2, 3], column: values}))
+    assert sorted(r["id"] for r in _rows(_source(), "t", state=_cursor(column, watermark))) == expected
 
 
-def test_deletion_vectors_are_read_by_a_full_load_and_refused_for_incremental(delta):
-    delta("dv", DV_TABLE)
+def test_the_cursor_is_one_of_the_tables_own_columns_that_order(delta):
+    write_deltalake(str(delta("t")), pa.table({
+        "id": [1], "flag": [True], "blob": [b"x"], "meta": [{"a": 1}], "at": pa.array([1], pa.timestamp("us", "UTC")),
+    }))
     source = _source()
-    schema = source.discover("dv")
-    assert schema.cursor_columns == []
-    # Its one file holds 0 to 9; the vector deletes 0 and 9.
-    assert sorted(r["value"] for r in _rows(source, "dv")) == [1, 2, 3, 4, 5, 6, 7, 8]
+    schema = source.discover("t")
+    assert schema.cursor_columns == ["id", "at"]
     pipeline = SimpleNamespace(
-        stream="dv", read_strategy=ReadStrategy.INCREMENTAL, read_config={"cursor_column": "_delta_version"},
-        primary_key_columns=["value"],
+        stream="t", read_strategy=ReadStrategy.INCREMENTAL, read_config={"cursor_column": "_delta_version"},
+        primary_key_columns=["id"],
     )
-    with pytest.raises(PipelineConfigError, match="'dv' can't be read incrementally: read it with FULL_LOAD"):
+    # The version is the same on every row a run reads, so it can't be a cursor.
+    with pytest.raises(PipelineConfigError, match="can be read incrementally only by id, at, not '_delta_version'"):
         validate_source_stream(pipeline, source, schema)
-    with pytest.raises(PipelineConfigError, match="dv uses deletionVectors, which an INCREMENTAL read can't follow"):
-        _rows(source, "dv", state=_version(0))
+    with pytest.raises(PipelineConfigError, match="t has no column 'flag' to read incrementally by"):
+        _rows(source, "t", state=_cursor("flag", True))
+    with pytest.raises(PipelineConfigError, match="The watermark 'soon' isn't a value of t's at"):
+        _rows(source, "t", state=_cursor("at", "soon"))
+
+
+def test_deletion_vector_and_column_mapped_tables_are_read_incrementally(delta):
+    delta("dv", DATA / "table-with-dv-small")
+    delta("mapped", DATA / "table_with_partitioning_mapping")
+    source = _source()
+    # 0 to 9 written, 0 and 9 deleted by the vector.
+    assert sorted(r["value"] for r in _rows(source, "dv", state=_cursor("value", 5))) == [5, 6, 7, 8]
+    # newid is a renamed partition column, stored as id.
+    rows = _rows(source, "mapped", state=_cursor("newid", 2))
+    assert [(r["newid"], r["description"]) for r in rows] == [(2, "Additional data")]
+
+
+def test_an_incremental_read_skips_the_files_its_cursor_rules_out(delta):
+    path = delta("t")
+    for day in (1, 2, 3):
+        write_deltalake(str(path), pa.table({
+            "id": [day], "at": pa.array([datetime(2026, 1, day, tzinfo=timezone.utc)], pa.timestamp("us", "UTC")),
+        }), mode="append")
+    actions = pa.table(DeltaTable(str(path)).get_add_actions(flatten=True)).to_pylist()
+    oldest = min(actions, key=lambda a: a["min.at"])
+    (path / oldest["path"]).write_bytes(b"not parquet")  # opening it would fail the read
+    source = _source()
+    assert [r["id"] for r in _rows(source, "t", state=_cursor("at", "2026-01-03T00:00:00+00:00"))] == [3]
+    with pytest.raises(Exception, match="Parquet"):
+        _rows(source, "t")
 
 
 def test_delta_signs_in_with_the_connections_credential_and_only_to_its_account(storage, monkeypatch):
@@ -736,7 +782,7 @@ def test_files_land_in_postgres_and_the_next_run_reads_only_changed_files(storag
     assert total_type == "numeric"
 
 
-def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_only_new_files(
+def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_from_its_watermark(
     storage, azurite, pg_config, session, tenant, mocker
 ):
     # delta-rs against the emulator, signed in with the connection's SAS; the listing that
@@ -752,7 +798,8 @@ def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_only_
                                  permission=ContainerSasPermissions(read=True, list=True))
     on_storage = {"account_name": account, "azure_storage_endpoint": endpoint, "allow_http": "true"}
     uri = f"az://{container}/orders"
-    write_deltalake(uri, pa.table({"id": [1, 2], "total": [9.5, 5.0]}), storage_options={**on_storage, "account_key": key})
+    write_deltalake(uri, pa.table({"id": [1, 2], "total": [9.5, 5.0], "seq": [1, 2]}),
+                    storage_options={**on_storage, "account_key": key})
     storage.put("orders/_delta_log/00000000000000000000.json", b"{}", NOW)
     location = AzureBlobSource._delta_location
 
@@ -777,7 +824,7 @@ def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_only_
         source_config_id=sc.id, destination_config_id=dc.id,
         stream="orders", target_config={"table": "orders"}, read_strategy=ReadStrategy.INCREMENTAL,
         primary_key_columns=["id"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
-        read_config={"cursor_column": "_delta_version", "options": {"file_format": "delta"}},
+        read_config={"cursor_column": "seq", "options": {"file_format": "delta"}},
         schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
@@ -800,16 +847,17 @@ def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_only_
 
     run1 = _run()
     assert run1.status == RunStatus.SUCCEEDED, run1.error_message
-    assert (run1.records_extracted, run1.checkpoint_data["cursor_value"]) == (2, 0)
-    # A new version adds a file: only its rows are read, and its row for an existing key wins.
-    write_deltalake(uri, pa.table({"id": [2, 3], "total": [6.5, 1.0]}), mode="append",
+    assert (run1.records_extracted, run1.checkpoint_data["cursor_value"]) == (2, 2)
+    # The table rewritten with id 2 changed and id 3 new: the rows from the watermark on are
+    # read, the one at it again (>= under MERGE), and id 2's new values win.
+    write_deltalake(uri, pa.table({"id": [1, 2, 3], "total": [9.5, 6.5, 1.0], "seq": [1, 3, 4]}), mode="overwrite",
                     storage_options={**on_storage, "account_key": key})
     run2 = _run()
     assert run2.status == RunStatus.SUCCEEDED, run2.error_message
-    assert (run2.records_extracted, run2.checkpoint_data["cursor_value"]) == (2, 1)
+    assert (run2.records_extracted, run2.checkpoint_data["cursor_value"]) == (2, 4)
     run3 = _run()
     assert run3.status == RunStatus.SUCCEEDED, run3.error_message
-    assert (run3.records_extracted, run3.checkpoint_data["cursor_value"]) == (0, 1)
+    assert (run3.records_extracted, run3.checkpoint_data["cursor_value"]) == (1, 4)
 
     with dst.cursor() as cur:
         cur.execute("SELECT id, total, _delta_version FROM dst.orders ORDER BY id")

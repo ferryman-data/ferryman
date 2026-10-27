@@ -463,6 +463,6 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 
 ## A table that can't be read incrementally (2026-10-27)
 
-- A Delta table with deletion vectors or column mapping can be read only whole (the engine side is in `docs/decisions/engine-data.md`, "Delta tables in Blob Storage"). Its schema says so with `cursor_columns: []`, beside `null` for any column and a list for those columns only. This needed no new field.
+- A Delta table with deletion vectors or column mapping can be read only whole (the engine side is in `docs/decisions/engine-data.md`, "Delta tables in Blob Storage"). Since "Delta INCREMENTAL follows a column" (2026-10-27), an empty list means a table with no column that orders. Its schema says so with `cursor_columns: []`, beside `null` for any column and a list for those columns only. This needed no new field.
 - The wizard and the edit form treat that as one more reason in `readReason`, so `INCREMENTAL` is hidden like any other invalid option. The wizard's read-strategy correction also moves off it, since the schema arrives after the strategy may have been chosen. The edit form clears a saved cursor and says the table "can no longer be read incrementally", which blocks Save until another read strategy is picked. Before, an empty list would have read "can be read incrementally only by , …".
 
