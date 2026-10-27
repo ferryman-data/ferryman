@@ -36,8 +36,63 @@ const GLYPHS = {
   ),
 }
 
-export default function ConnectorIcon({ connector }: { connector: string | null | undefined }) {
-  const kind = connector && Object.hasOwn(KINDS, connector) ? KINDS[connector] : 'plug'
+// A file format's label, in the band across a page icon: four letters at most read at
+// --icon-lg; five only just. Formats a pipeline reads as files, not a Delta table, which is a table.
+const FILE_LABELS: Record<string, { label: string; name: string }> = {
+  csv: { label: 'CSV', name: 'CSV files' },
+  json: { label: 'JSON', name: 'JSON files' },
+  jsonl: { label: 'JSONL', name: 'JSON Lines files' },
+  parquet: { label: 'PQ', name: 'Parquet files' },
+}
+// The label's size in the 24-unit grid, by its length, so the longest still fits the band.
+const LABEL_SIZES = [7, 7, 7, 7, 5.6, 4.6]
+
+// A page with the format in a band across it. It says what the row says nowhere else, so it is
+// named (role img), unlike the connector icons.
+export function FileIcon({ format }: { format: string }) {
+  const { label, name } = FILE_LABELS[format]
+  return (
+    <svg className="file-icon" viewBox="0 0 24 24" role="img" aria-label={name} data-format={format}>
+      <path d="M6 2.5h8l4 4v15h-12Z" />
+      <path d="M14 2.5v4h4" />
+      <rect className="band" x="2.5" y="11" width="19" height="7.5" rx="1.5" />
+      <text x="12" y="16.6" textAnchor="middle" fontSize={LABEL_SIZES[label.length]}>
+        {label}
+      </text>
+    </svg>
+  )
+}
+
+// What a pipeline reads from: a page with its file format for files, else its connector's kind
+// (a Delta table is a table; a folder read before formats were a pipeline's setting has none).
+export function SourceIcon({
+  connector,
+  fileFormat,
+}: {
+  connector: string | null | undefined
+  fileFormat: unknown
+}) {
+  if (
+    connector &&
+    KINDS[connector] === 'storage' &&
+    typeof fileFormat === 'string' &&
+    Object.hasOwn(FILE_LABELS, fileFormat)
+  )
+    return <FileIcon format={fileFormat} />
+  if (fileFormat === 'delta') return <ConnectorIcon connector={connector} kind="database" />
+  return <ConnectorIcon connector={connector} />
+}
+
+// `kind` overrides the connector's own, for what it reads rather than what it is (a Delta table
+// in Blob Storage is a table).
+export default function ConnectorIcon({
+  connector,
+  kind: given,
+}: {
+  connector: string | null | undefined
+  kind?: keyof typeof GLYPHS
+}) {
+  const kind = given ?? (connector && Object.hasOwn(KINDS, connector) ? KINDS[connector] : 'plug')
   return (
     <svg
       className="connector-icon"

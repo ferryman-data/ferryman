@@ -13,7 +13,7 @@ import { usePolling } from '../lib/usePolling'
 import { behaviorTagClass } from '../lib/behaviorTags'
 import StageProgress from '../components/StageProgress'
 import { FullText } from '../components/Tooltip'
-import ConnectorIcon from '../components/ConnectorIcon'
+import { SourceIcon } from '../components/ConnectorIcon'
 
 export default function Pipelines() {
   const can = useCan()
@@ -102,7 +102,15 @@ export default function Pipelines() {
                   {/* The status shows only when it isn't the normal one: a column of "Active"
                       took 84px the route and the name needed at 1280px. */}
                   <span className="name-cell">
-                    <ConnectorIcon connector={p.source_connector} />
+                    {/* A 24px slot for every row's icon, so the names line up whatever it draws. */}
+                    <span className="icon-slot">
+                      <SourceIcon
+                        connector={p.source_connector}
+                        fileFormat={
+                          (p.read_config?.options as Record<string, unknown> | undefined)?.file_format
+                        }
+                      />
+                    </span>
                     <FullText text={p.name}>
                       <Link to={`/pipelines/${p.id}`} className="link">
                         {p.name}

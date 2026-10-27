@@ -114,8 +114,9 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - Its hover colour is an `act-*` class: run, resume and enable `--ok`; pause `--warn`; disable `--tag-magenta`; restart and test `--info`; edit `--tag-blue`; delete (`.danger`) `--danger`; anything else `--accent`.
   - The Tooltip bubble never takes pointer events (it covers part of the button above); it stays open on hover by position (`useBubble`).
   - Row deletes use `components/DeleteButton`.
-  - Icons are inline SVG at `--icon-sm`/`--icon-md`, stroke 1.5. Never a Unicode glyph.
+  - Icons are inline SVG at `--icon-sm`/`--icon-md`, stroke 1.5. Never a Unicode glyph. `--icon-lg` is only for an icon with text in it (`FileIcon`).
   - A connector's icon is `components/ConnectorIcon`: our own line glyph for the kind of system (`KINDS`: every relational database the same, every file store the same), decorative and left of the name (connections, connector cards, pipelines by `source_connector`). A new connector gets a `KINDS` entry; never a product's own icon or a vendor's logo.
+  - A pipeline reading files shows a page with its `file_format` in a band (`FileIcon`, via `SourceIcon`: CSV, JSON, JSONL, PQ), named for assistive tech since nothing else in the row says it; a Delta table shows the database glyph. Every pipeline row's icon sits in a `--icon-lg` `.icon-slot`, so names line up.
 - **Dialogs:**
   - Use `ConfirmDialog`: it can't be dismissed while `busy`, ignores a drag that ends on the backdrop, and traps Tab. A dialog that only shows something (a key's details) takes `info`: one Close button.
   - A dialog that shows a secret once is `dismissible={false}` (`components/NewKeyDialog`).
