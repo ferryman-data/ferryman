@@ -300,6 +300,21 @@ def test_csv_settings_come_from_the_pipeline(storage, options, body, expected):
     assert [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows] == expected
 
 
+def test_a_field_opening_with_the_quote_character_fails_rather_than_merging_rows(storage):
+    # Lenient, this read as one row ['1', "90s,2\n3,00s", '4']: three fields, as the header has,
+    # so nothing noticed two rows had become one.
+    storage.put("sales/a.csv", b"id,era,n\n1,'90s,2\n3,'00s,4\n", NOW - timedelta(hours=1))
+    with pytest.raises(PipelineConfigError, match="sales/a.csv, line 3 .*',' expected after"):
+        _rows(_source(options={"file_format": "csv", "csv_quote": "single"}))
+
+
+def test_strict_parsing_still_reads_well_formed_quoting(storage):
+    body = b'id,note\n1,"a, ""b""\nc"\n2,5" pipe\n3,plain\n'
+    storage.put("sales/a.csv", body, NOW - timedelta(hours=1))
+    rows = _rows(_source(options={"file_format": "csv"}))
+    assert [r["note"] for r in rows] == ['a, "b"\nc', '5" pipe', "plain"]
+
+
 @pytest.mark.parametrize("custom", ["||", "\n", '"'])
 def test_a_custom_delimiter_is_one_character_other_than_a_line_break_or_the_quote(storage, custom):
     storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
@@ -312,6 +327,8 @@ def test_a_custom_delimiter_is_one_character_other_than_a_line_break_or_the_quot
     (b"id,name\n1\n", "line 2: 1 fields where the first row has 2"),
     (b"id,id\n1,2\n", "name every column once"),
     (b"id\n\xff\n", "utf-8 CSV"),
+    (b'id,note,n\n1,"oops,2\n3,ok,4\n', "line 3 isn't readable as utf-8 CSV: unexpected end of data"),
+    (b'id,n\n1,"a"b\n', "line 2 isn't readable as utf-8 CSV: ',' expected after"),
 ])
 def test_an_unreadable_csv_is_a_config_error_naming_the_file(storage, body, match):
     storage.put("sales/a.csv", body, NOW - timedelta(hours=1))

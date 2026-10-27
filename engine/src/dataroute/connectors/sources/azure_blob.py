@@ -692,7 +692,7 @@ class AzureBlobSource(BaseSource):
                 # CSV can't tell an empty value from none; an empty field is NULL, as Spark reads it.
                 yield {name: value if value != "" else None for name, value in zip(header, fields)}
         except (csv.Error, UnicodeError) as exc:
-            raise PipelineConfigError(f"{blob.name} isn't readable as {encoding} CSV: {exc}") from exc
+            raise PipelineConfigError(f"{blob.name}, line {reader.line_num} isn't readable as {encoding} CSV: {exc}") from exc
 
     def _jsonl_rows(self, blob: _Blob, body):
         for number, line in enumerate(io.BufferedReader(body, _CHUNK_BYTES), 1):
@@ -746,9 +746,12 @@ def _dialect(options: dict) -> dict:
         raise PipelineConfigError(
             f"The delimiter must be one character, not a line break or the quote character, not {delimiter!r}"
         )
+    # Strict: a field that opens with the quote character but isn't quoted (an apostrophe in
+    # '90s under single quotes) is refused. Left lenient, the reader ran on to the next quote,
+    # across delimiters and lines, and could merge two rows into one with the right field count.
     if quote is None:
-        return {"delimiter": delimiter, "quoting": csv.QUOTE_NONE}
-    return {"delimiter": delimiter, "quotechar": quote}
+        return {"delimiter": delimiter, "quoting": csv.QUOTE_NONE, "strict": True}
+    return {"delimiter": delimiter, "quotechar": quote, "strict": True}
 
 
 def _format_of(name: str) -> str | None:

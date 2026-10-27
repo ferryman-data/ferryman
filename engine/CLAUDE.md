@@ -82,7 +82,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - `SourceSchema` types are canonical Postgres names (`character varying`, not `varchar`), because they feed the Postgres destination's DDL. A non-Postgres source translates them (`AzureSqlSource._sqlserver_to_pg_type`).
 - `pyodbc` is optional and imported inside `AzureSqlSource.connect()`. `odbc_driver` is an allow-list. Brace-quote every free-text ODBC value (`_braced`).
 - **Azure Blob Storage** (`AzureBlobSource`):
-  - A stream is a folder, subfolders included. The pipeline's `file_format` picks its files by extension, else the format most of them have; a Delta table's folder is refused. CSV's delimiter, header row, quote and encoding are read options too, never connection settings.
+  - A stream is a folder, subfolders included. The pipeline's `file_format` picks its files by extension, else the format most of them have; a Delta table's folder is refused. CSV's delimiter, header row, quote and encoding are read options too, never connection settings. CSV is parsed with `strict=True` (`_dialect`): malformed quoting is `CONFIG_ERROR`, never rows read past it.
   - Every row gets `_file`, `_file_row` and `_file_modified_at`. Columns come from the newest `_SAMPLE_FILES`; a file that doesn't fit them is `CONFIG_ERROR` naming it.
   - `INCREMENTAL` follows only `_file_modified_at` (`SourceSchema.cursor_columns`), skips files changed within `_SETTLE` of the listing, and reads with `If-Match`.
   - Its boundary is strictly after the watermark under every write mode, the one exception to the `>=` rule below: the settle window already guarantees the files at the watermark were read.
