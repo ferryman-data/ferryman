@@ -199,6 +199,9 @@ export interface Pipeline {
   description: string | null
   source_connection_id: string
   destination_connection_id: string
+  // The connections' connector keys ("postgres"), for the product icons.
+  source_connector?: string | null
+  destination_connector?: string | null
   stream: string
   read_strategy: string
   write_mode: string

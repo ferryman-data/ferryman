@@ -88,3 +88,12 @@ At 1920 the cap held back only 192px; the pipeline column was already 835px wide
 
 Columns are flexible past 1440px through the caps, not the table layout. Each `.cap` widens by `--cap-grow`, a quarter of the table's width beyond 1440px (`.table-scroll` is an inline-size container, so `cqi` is the table's width). The Pipelines route column went from 275px to 370px at 1920 and 541px at 2560, showing table names that were cut off. Letting every cell size itself (`width: auto` past 1440px) was measured and rejected: the browser spreads the spare width by content length, so the `.grow` name column shrank to 223px and truncated names while Started took 446px.
 
+## Connector icons are our own glyphs (2026-10-27)
+
+- **Asked for:** a product icon left of each connection's name, on each connector card in the new-connection picker, and left of each pipeline's name for its source.
+- **Not the vendors' logos.** Microsoft's terms for the Azure architecture icons permit them "in architectural diagrams, training materials, or documentation" only, and say not to use them to represent your own product (learn.microsoft.com/azure/architecture/icons, read 2026-10-27). A product UI is neither. The user chose drawn glyphs over shipping them anyway or monogram badges.
+- **The glyphs** (`components/ConnectorIcon`) follow the icon rule: inline SVG on a 24 grid, stroke 1.5, `currentColor` in `--text-2`, `--icon-md`. Checked rendered at 16 px in both themes.
+- **One glyph per kind of system, not per product** (the user's call, after a first cut gave Azure SQL a database in a cloud): a database for every relational database (PostgreSQL, Azure SQL), files in a container for every file store (Blob Storage), a plug for a connector the SPA doesn't know. Where a product runs is not what the icon says. The kind is the SPA's `KINDS` map, so a new connector needs an entry there.
+- **Decorative** (`aria-hidden`): the name and the connector key are always beside the icon, so it adds nothing to a name read aloud.
+- **The pipelines list takes its source's connector from the server** (`PipelineOut.source_connector`, and `destination_connector` beside it), worked out with `reads_from` in `api/pipelines.py:_places`. Looking connections up in the SPA would re-derive what the server knows, cost a second request, and leave someone who may read pipelines but not connections without icons.
+

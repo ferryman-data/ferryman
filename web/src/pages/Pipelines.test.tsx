@@ -59,6 +59,15 @@ describe('Pipelines page', () => {
     expect(screen.queryByText('Active')).toBeNull()
   })
 
+  it("puts the source's connector icon to the left of the pipeline's name", async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline({ source_connector: 'azureblob' })])
+    renderPage()
+    const link = await screen.findByRole('link', { name: 'Demo' })
+    const cell = link.closest('.name-cell')!
+    expect(cell.firstElementChild).toHaveClass('connector-icon')
+    expect(cell.firstElementChild).toHaveAttribute('data-connector', 'azureblob')
+  })
+
   it('shows a paused pipeline as paused beside its name', async () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline({ status: 'PAUSED' })])
     renderPage()

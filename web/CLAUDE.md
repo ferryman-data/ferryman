@@ -115,6 +115,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
   - The Tooltip bubble never takes pointer events (it covers part of the button above); it stays open on hover by position (`useBubble`).
   - Row deletes use `components/DeleteButton`.
   - Icons are inline SVG at `--icon-sm`/`--icon-md`, stroke 1.5. Never a Unicode glyph.
+  - A connector's icon is `components/ConnectorIcon`: our own line glyph for the kind of system (`KINDS`: every relational database the same, every file store the same), decorative and left of the name (connections, connector cards, pipelines by `source_connector`). A new connector gets a `KINDS` entry; never a product's own icon or a vendor's logo.
 - **Dialogs:**
   - Use `ConfirmDialog`: it can't be dismissed while `busy`, ignores a drag that ends on the backdrop, and traps Tab. A dialog that only shows something (a key's details) takes `info`: one Close button.
   - A dialog that shows a secret once is `dismissible={false}` (`components/NewKeyDialog`).
