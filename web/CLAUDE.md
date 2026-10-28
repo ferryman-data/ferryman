@@ -13,6 +13,7 @@ npm test               # vitest
 npm run build
 ./check-image.sh       # the production nginx image (Dockerfile --target web) against a stub API
 E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) against a running stack
+E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screenshots, from a fresh stack (docker compose down -v first)
 ```
 
 ## End-to-end specs (`e2e/`; why: `docs/decisions/testing-ci-branching.md`)
@@ -29,6 +30,7 @@ E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright specs (e2e/) again
 - **Sign-in:** signed out, every path shows the sign-in form, and signing in keeps the path; there is no `/login` route.
 - **Retries:** there are none. A spec that passes on a second try has a cause; find it.
 - **CI:** CI runs the specs on the production web image (`docker-compose.e2e.yml`). `@playwright/test` is pinned exactly, because its Chromium build is tied to the version.
+- **Screenshots:** the guide's screenshots (`docs/site/screenshots/`) come from `e2e/docs/screenshots.spec.ts`, never by hand. Retake them (`npm run screenshots`) when a screen they show changes. The main config ignores `e2e/docs/`, and CI never runs it.
 
 - Never run Prettier without `web/.prettierrc`, which means no semicolons, single quotes and 110 columns.
 - `prettier` is pinned exactly.

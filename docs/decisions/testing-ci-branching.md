@@ -205,3 +205,13 @@ The merge of the release setup (#113) ran the workflow for the first time. It co
 - **Escaped:** VitePress compiles a page through Vue, which read the `<name>` in "API key <name>" as an element and failed; it is `&lt;name&gt;`, the same on GitHub.
 - **Not checked here:** the Pages actions (`upload-pages-artifact@v3`, `deploy-pages@v4`) have not run; they first run on a release or a manual run, after the repository's Pages source is set to GitHub Actions.
 
+
+## Screenshots in the guide (2026-10-28)
+
+- **Asked for:** screenshots of every area a user sees, in the dark theme (the app's default), from the real stack by a script.
+- **A script, not a suite.** `web/e2e/docs/screenshots.spec.ts` under its own config (`playwright.screenshots.config.ts`, `npm run screenshots`); the main config ignores `e2e/docs/`, and CI never runs it. It makes its data through the API on a fresh stack (it stops if any connection exists), runs real runs (six on one pipeline, for the charts; one that fails on a wrong password, for the error), and writes `docs/site/screenshots/`. Its names are fixed, so the pages always show the same objects.
+- **The wizard first.** The wizard offers a table to one pipeline per source, so it is shot before any pipeline exists, and each pipeline reads its own table. Shooting four pipelines on one table, as the first draft did, showed a state the UI won't let you build. The demo database's seed gained `demo_orders` (240 rows) and `demo_products` (40) for that.
+- **1280 wide at 1x.** The guide shows an image about 690px wide, so 1x is still sharp on a 2x screen; the 22 images are 3.1 MB, where 2x was 8.3 MB, paid again in the history on every retake.
+- **Tall pages** are taken in a viewport as tall as the page, not with `fullPage`, which left the sidebar (as tall as the viewport) short of the page.
+- **Waited for:** no "Loading…" text (the detail page's charts load lazily), no hover, no focus ring.
+- **Not run in Docker here:** the image builds couldn't reach PyPI from inside the build in the session that made them, so they were taken from the same code run on the host (the Vite dev server, API, worker and scheduler, with both databases in Docker). The failed run's error shows the demo database's address, since DataRoute connects to the address it checked.

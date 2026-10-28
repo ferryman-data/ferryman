@@ -8,6 +8,8 @@ DataRoute copies tables between databases on a schedule. You describe a **pipeli
 - **Watched.** Runs update live in the UI, failures and missed SLAs go to Slack or any webhook, and every process exports Prometheus metrics.
 - **One organisation, with access control.** Permissions through built-in and custom roles, an audit log, and API keys for automation. Connection passwords and webhook URLs are stored encrypted (Fernet) and never returned by the API.
 
+![The Overview page: record totals, run outcomes and the most recent runs](./screenshots/overview.png)
+
 ## How it works
 
 ```

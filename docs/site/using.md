@@ -2,6 +2,8 @@
 
 The sidebar shows only the sections your role lets you see.
 
+![The sign-in page](./screenshots/sign-in.png)
+
 ## Connections
 
 A connection is one database, as a **source** (read from) or a **destination** (written to). Pick the role and the connector, fill in its settings, and use **Test** to check it can connect. Passwords are stored encrypted and never shown again; once you change any other setting of a saved connection, its password has to be entered again, so nobody can point stored credentials at another server.
@@ -10,13 +12,30 @@ Leave a connection's schema empty to choose one per pipeline in the wizard, or s
 
 **Access** limits who can use a connection's credentials. By default everyone who may use connections can; restrict it and only admins and the roles you tick can test it, browse its schemas and tables, edit or delete it, build a pipeline on it, change a pipeline's behaviour on it, or drop its destination table when deleting a pipeline. Everyone still sees it in the list, marked **Restricted**, and in the wizard it is shown but can't be picked. Existing pipelines on it can still be viewed, run, paused and restarted by whoever may operate pipelines: running a pipeline does only what was configured.
 
+![The Connections page: each connection with its role, connector, server and schema](./screenshots/connections.png)
+
+![Choosing a source or destination connector for a new connection](./screenshots/connection-new.png)
+
+![The PostgreSQL connection form](./screenshots/connection-postgres.png)
+
 ## Pipelines
 
-**New pipeline** opens a three-step wizard, which keeps your choices if you reload or step away:
+![The Pipelines page: each pipeline's route, schedule and last run, with its actions](./screenshots/pipelines.png)
+
+**New pipeline** opens a four-step wizard, which keeps your choices if you reload or step away:
 
 1. **Route:** the source connection, schema and table, and where it lands: the destination schema (which you can create from here) and table. Tables that already have a pipeline are shown but can't be picked.
-2. **Behavior:** read strategy, write mode, delete handling, the primary key and, for `INCREMENTAL`, the cursor column. Only valid combinations are offered.
-3. **Schedule & review:** the schedule, a time limit for each run (24 hours unless you set one) and a summary. A pre-flight check connects to the source and runs the checks the first run would.
+2. **Columns & key:** the table's columns and the primary key. A source table's own primary key is picked for you and can't be changed.
+3. **Behavior:** read strategy, write mode, delete handling and, for `INCREMENTAL`, the cursor column. Only valid combinations are offered.
+4. **Schedule & review:** the schedule, a time limit for each run (24 hours unless you set one) and a summary. A pre-flight check connects to the source and runs the checks the first run would.
+
+![Wizard step 1, Route: source connection and table, destination connection and table](./screenshots/wizard-route.png)
+
+![Wizard step 2, Columns & key: the table's columns, with its primary key picked](./screenshots/wizard-key.png)
+
+![Wizard step 3, Behavior: read strategy, write mode and delete handling](./screenshots/wizard-behavior.png)
+
+![Wizard step 4, Schedule & review: the schedule, the summary and a passed pre-flight check](./screenshots/wizard-schedule.png)
 
 A pipeline's page shows where it reads and writes, its settings, row totals, when it runs next, charts of its last 30 successful runs and its run history. Its actions:
 
@@ -29,9 +48,13 @@ A pipeline's page shows where it reads and writes, its settings, row totals, whe
 | Edit | Name, description, behaviour, key, cursor, schedule and time limit. The source table and the destination can't be changed, behaviour can't change while a run is in progress, and the read strategy and cursor column can't change while a restart from a past run is pending. |
 | Delete | Removes the pipeline and its history; optionally drops the destination table too. |
 
+![A pipeline's page: its route and settings, row totals, next run, charts of recent runs and its run history](./screenshots/pipeline-detail.png)
+
 ## Runs
 
 **Runs** lists every run, newest first, filterable by pipeline and status. A run in progress shows its stage and a live count of rows read. A failed run leads with its error and says whether another attempt is coming; the full traceback is one click away. A run can be cancelled while it is queued or running (a merge already under way still commits). A `CONFIG_ERROR` means the pipeline or a connection needs fixing; it is never retried.
+
+![The Runs page, with a failed run opened to show its error](./screenshots/runs.png)
 
 ## Alerts
 
@@ -47,6 +70,8 @@ A pipeline that keeps failing alerts once, until it recovers. An alert carries o
 Two formats: **Slack** posts `{"text": …}`, which Slack and Mattermost incoming webhooks accept; **JSON** posts the whole event, for a receiver of your own (Microsoft Teams workflows need one). URLs must be `https://`, may not resolve to a link-local address or DataRoute's own database server (checked again before every send, and the send goes to the address checked), and redirects are not followed. **Send test** posts a test alert at once.
 
 The scheduler sends alerts in order for each pipeline (a recovery waits behind its failure). It retries a timeout, HTTP 408, 429 or 5xx with backoff for about an hour, and gives up at once on any other answer. A `Retry-After` on a 429 or 503 holds back every alert queued for that channel without spending their attempts. Every attempt is listed on the page.
+
+![The Alerts page: a Slack webhook channel](./screenshots/alerts.png)
 
 ## Organisation
 
@@ -64,6 +89,10 @@ A deployment is one organisation: everyone who signs in works in it, and every c
 - Giving a connection a credential, or changing the host, port, user or any other setting of a connection that has one, needs the right to use that credential. Renaming the connection doesn't. A credential a connection uses can't be deleted.
 - A cloud refusing the sign-in fails the run (Failed, retried), as an unreachable database does, rather than a configuration error: a secret renewed in the cloud fixes it.
 
+![The Organisation page: its name and the cloud credentials](./screenshots/organisation.png)
+
+![A new Azure cloud credential](./screenshots/cloud-credential-new.png)
+
 ## Users, roles and the audit log
 
 Two roles are built in: **Admin** may do everything; **Member** may view, create, edit and operate pipelines, view and use connections, and view runs. Admins can define **custom roles** from individual permissions (each shown in plain words in the role editor) and give them to users. Nobody can grant a permission they don't hold, or reset the password of, change the role of or delete a user whose role allows more than theirs.
@@ -73,6 +102,14 @@ Resetting a user's password signs them out everywhere. Deleting a user, or reset
 The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, alert channels, API keys and the organisation's name. Updates record which fields changed, never their values. Reads and failed sign-ins are not recorded.
 
 Sign-in is by email and password. After 5 failed attempts for one email from one address, further attempts are refused for 15 minutes.
+
+![The Users page](./screenshots/users.png)
+
+![The Roles page: the built-in roles and a custom one](./screenshots/roles.png)
+
+![Editing a custom role: its permissions in plain words](./screenshots/role-edit.png)
+
+![The audit log](./screenshots/audit.png)
 
 ## API keys
 
@@ -87,6 +124,10 @@ Scripts and CI call the API with an API key. Under **API keys**, choose a name, 
 - **Allowed addresses:** a key can be limited to addresses and ranges (`203.0.113.0/24`, one per line); from anywhere else it gets `403`. Empty, it works from any address. Unlike its permissions, the list can be changed later, under **Addresses**, by whoever could make the key. The address is the client's as forwarded by the proxies in `DATAROUTE_TRUSTED_PROXIES`.
 - **Rate limit:** each key may make `DATAROUTE_API_KEY_RATE_LIMIT` requests a minute (600 by default); past that it gets `429` with `Retry-After`.
 - **Audit:** what a key does is in the audit log as "API key &lt;name&gt;".
+
+![The API keys page](./screenshots/api-keys.png)
+
+![A new API key: its expiry, permissions and allowed addresses](./screenshots/api-key-new.png)
 
 Send the key in an `Authorization` header. Through the web app the API is under `/api`:
 

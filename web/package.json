@@ -6,11 +6,12 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint . && stylelint \"src/**/*.css\"",
-    "format": "prettier --write src e2e playwright.config.ts",
-    "format:check": "prettier --check src e2e playwright.config.ts",
+    "format": "prettier --write src e2e playwright.config.ts playwright.screenshots.config.ts",
+    "format:check": "prettier --check src e2e playwright.config.ts playwright.screenshots.config.ts",
     "preview": "vite preview",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "screenshots": "playwright test -c playwright.screenshots.config.ts"
   },
   "dependencies": {
     "react": "^19.2.6",

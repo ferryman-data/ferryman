@@ -17,7 +17,7 @@ docker compose up --build
 
 Sign in with `admin@dataroute.dev` / `password123`, or `member@dataroute.dev` / `member123` to see what a member sees.
 
-**A Postgres to read and write.** A second database, `demo-db`, is seeded with a `src.demo_customers` table so you can build a pipeline right away. Create a connection with host `demo-db`, port `5432`, database `demo`, user `postgres`, password `demo`, and use schema `src` for a source or `dst` for a destination.
+**A Postgres to read and write.** A second database, `demo-db`, is seeded with three tables in `src` (`demo_customers`, `demo_orders` and `demo_products`) so you can build pipelines right away. Create a connection with host `demo-db`, port `5432`, database `demo`, user `postgres`, password `demo`, and use schema `src` for a source or `dst` for a destination.
 
 **A SQL Server to read.** `mssql` runs the AdventureWorks2022 sample database, which has several schemas. Its first start downloads the backup from GitHub into a volume and restores it, so it needs network access and takes a while; the image is `linux/amd64` (emulated on Apple Silicon). Create a SQL Server / Azure SQL connection with server `mssql`, port `1433`, database `AdventureWorks2022`, user `dataroute_reader`, password `Reader_dev1!`, and trust the server certificate. That login is read-only.
 
