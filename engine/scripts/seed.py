@@ -66,6 +66,26 @@ def _seed_demo_schema(engine) -> None:
             "INSERT INTO src.demo_customers (id, name) VALUES (1,'Ada'),(2,'Bo'),(3,'Cy') "
             "ON CONFLICT DO NOTHING"
         )
+        # More tables, so several pipelines can each read their own (the wizard offers a table
+        # to one pipeline per source), as the guide's screenshots do.
+        conn.exec_driver_sql(
+            "CREATE TABLE IF NOT EXISTS src.demo_orders (id int PRIMARY KEY, "
+            "customer_id int NOT NULL, total numeric(10,2) NOT NULL, "
+            "updated_at timestamptz DEFAULT now())"
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO src.demo_orders (id, customer_id, total) "
+            "SELECT n, mod(n, 3) + 1, mod(n * 37, 500) + 9.99 FROM generate_series(1, 240) n "
+            "ON CONFLICT DO NOTHING"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE IF NOT EXISTS src.demo_products (id int PRIMARY KEY, name text NOT NULL, "
+            "updated_at timestamptz DEFAULT now())"
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO src.demo_products (id, name) "
+            "SELECT n, 'Product ' || n FROM generate_series(1, 40) n ON CONFLICT DO NOTHING"
+        )
 
 
 def _required(name: str) -> str:

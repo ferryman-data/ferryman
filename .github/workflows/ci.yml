@@ -87,6 +87,23 @@ jobs:
       - run: npm run build
       - run: ./check-image.sh
 
+  # The documentation site builds: a dead link fails it here rather than in a release's publish.
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: docs/site
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs/site/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
   # The SPA in a browser against the real stack: the production web image (nginx) in front of the
   # API, worker and scheduler, on Postgres with the seeded users and demo table (docker-compose.yml
   # plus docker-compose.e2e.yml). No retries: a spec that needs one has a cause to fix.

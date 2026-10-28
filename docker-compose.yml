@@ -2,9 +2,10 @@
 # passwords below are dev-only. Open the SPA at http://localhost:5180 and sign in with
 # admin@dataroute.dev / password123, or member@dataroute.dev / member123 to see what a
 # non-admin sees. Point source/destination connections at host "demo-db" port 5432
-# (db/user/password: demo/postgres/demo), schema "src" (seeded with demo_customers) or
-# "dst". "db" is DataRoute's own control-plane database: connectors refuse to read from it,
-# and write to it only because of the flag below (never into DataRoute's own schema).
+# (db/user/password: demo/postgres/demo), schema "src" (seeded with demo_customers,
+# demo_orders and demo_products) or "dst". "db" is DataRoute's own control-plane database:
+# connectors refuse to read from it, and write to it only because of the flag below (never
+# into DataRoute's own schema).
 x-engine-env: &engine-env
   DATAROUTE_DB_URL: postgresql://postgres:pg@db:5432/dataroute
   DATAROUTE_SECRET_KEY: YmPfRuBOdxtRKekq2EmPeEKp5A4P7l4ELIxcWAS2_Gk=

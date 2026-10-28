@@ -4,6 +4,8 @@ import { defineConfig, devices } from '@playwright/test'
 // image in front of the real API, worker and scheduler), or any stack at E2E_BASE_URL.
 export default defineConfig({
   testDir: './e2e',
+  // The guide's screenshots: playwright.screenshots.config.ts.
+  testIgnore: ['docs/**'],
   // One worker: every spec shares the stack's one scheduler and worker, so runs queue in order.
   workers: 1,
   fullyParallel: false,

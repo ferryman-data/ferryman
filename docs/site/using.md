@@ -1,0 +1,141 @@
+# Using DataRoute
+
+The sidebar shows only the sections your role lets you see.
+
+![The sign-in page](./screenshots/sign-in.png)
+
+## Connections
+
+A connection is one database, as a **source** (read from) or a **destination** (written to). Pick the role and the connector, fill in its settings, and use **Test** to check it can connect. Passwords are stored encrypted and never shown again; once you change any other setting of a saved connection, its password has to be entered again, so nobody can point stored credentials at another server.
+
+Leave a connection's schema empty to choose one per pipeline in the wizard, or set it to fix every pipeline on that connection to it. DataRoute refuses to read from its own database, and to connect to link-local addresses (cloud metadata).
+
+**Access** limits who can use a connection's credentials. By default everyone who may use connections can; restrict it and only admins and the roles you tick can test it, browse its schemas and tables, edit or delete it, build a pipeline on it, change a pipeline's behaviour on it, or drop its destination table when deleting a pipeline. Everyone still sees it in the list, marked **Restricted**, and in the wizard it is shown but can't be picked. Existing pipelines on it can still be viewed, run, paused and restarted by whoever may operate pipelines: running a pipeline does only what was configured.
+
+![The Connections page: each connection with its role, connector, server and schema](./screenshots/connections.png)
+
+![Choosing a source or destination connector for a new connection](./screenshots/connection-new.png)
+
+![The PostgreSQL connection form](./screenshots/connection-postgres.png)
+
+## Pipelines
+
+![The Pipelines page: each pipeline's route, schedule and last run, with its actions](./screenshots/pipelines.png)
+
+**New pipeline** opens a four-step wizard, which keeps your choices if you reload or step away:
+
+1. **Route:** the source connection, schema and table, and where it lands: the destination schema (which you can create from here) and table. Tables that already have a pipeline are shown but can't be picked.
+2. **Columns & key:** the table's columns and the primary key. A source table's own primary key is picked for you and can't be changed.
+3. **Behavior:** read strategy, write mode, delete handling and, for `INCREMENTAL`, the cursor column. Only valid combinations are offered.
+4. **Schedule & review:** the schedule, a time limit for each run (24 hours unless you set one) and a summary. A pre-flight check connects to the source and runs the checks the first run would.
+
+![Wizard step 1, Route: source connection and table, destination connection and table](./screenshots/wizard-route.png)
+
+![Wizard step 2, Columns & key: the table's columns, with its primary key picked](./screenshots/wizard-key.png)
+
+![Wizard step 3, Behavior: read strategy, write mode and delete handling](./screenshots/wizard-behavior.png)
+
+![Wizard step 4, Schedule & review: the schedule, the summary and a passed pre-flight check](./screenshots/wizard-schedule.png)
+
+A pipeline's page shows where it reads and writes, its settings, row totals, when it runs next, charts of its last 30 successful runs and its run history. Its actions:
+
+| Action | What it does |
+|---|---|
+| Run now | Queues a run at once, whatever the schedule. |
+| Pause / Resume | Stops or restarts the schedule. A paused pipeline can still be run by hand. |
+| Disable / Enable | A hard stop: no schedule, no manual runs, and a run already queued is cancelled when a worker picks it up. |
+| Restart from… | `INCREMENTAL` and `CDC` only. The next run reads from the beginning (a `CDC` pipeline takes a new snapshot), or, for `INCREMENTAL`, from the watermark a past successful run left, instead of where the last run stopped; optionally it runs at once. Shown on the page until a run succeeds, and can be cancelled until then. Rows already in the destination are matched on the primary key, so nothing is duplicated; nothing is emptied first. Not while a run is in progress. |
+| Edit | Name, description, behaviour, key, cursor, schedule and time limit. The source table and the destination can't be changed, behaviour can't change while a run is in progress, and the read strategy and cursor column can't change while a restart from a past run is pending. |
+| Delete | Removes the pipeline and its history; optionally drops the destination table too. |
+
+![A pipeline's page: its route and settings, row totals, next run, charts of recent runs and its run history](./screenshots/pipeline-detail.png)
+
+## Runs
+
+**Runs** lists every run, newest first, filterable by pipeline and status. A run in progress shows its stage and a live count of rows read. A failed run leads with its error and says whether another attempt is coming; the full traceback is one click away. A run can be cancelled while it is queued or running (a merge already under way still commits). A `CONFIG_ERROR` means the pipeline or a connection needs fixing; it is never retried.
+
+![The Runs page, with a failed run opened to show its error](./screenshots/runs.png)
+
+## Alerts
+
+Under **Alerts** an admin adds webhook channels. Every enabled channel hears:
+
+- a pipeline whose run **failed for good**: a configuration error, a failure with no retry left, or any failure on a paused or disabled pipeline;
+- that pipeline **recovering**, at its next successful run;
+- an `SLA_DRIVEN` pipeline whose data is older than its SLA (plus a grace of 5%, at least a minute), and its being fresh again;
+- an **API key** two weeks from expiring.
+
+A pipeline that keeps failing alerts once, until it recovers. An alert carries only the last line of the error, never the traceback, which can hold row values, and links to the pipeline when `DATAROUTE_PUBLIC_URL` is set.
+
+Two formats: **Slack** posts `{"text": …}`, which Slack and Mattermost incoming webhooks accept; **JSON** posts the whole event, for a receiver of your own (Microsoft Teams workflows need one). URLs must be `https://`, may not resolve to a link-local address or DataRoute's own database server (checked again before every send, and the send goes to the address checked), and redirects are not followed. **Send test** posts a test alert at once.
+
+The scheduler sends alerts in order for each pipeline (a recovery waits behind its failure). It retries a timeout, HTTP 408, 429 or 5xx with backoff for about an hour, and gives up at once on any other answer. A `Retry-After` on a 429 or 503 holds back every alert queued for that channel without spending their attempts. Every attempt is listed on the page.
+
+![The Alerts page: a Slack webhook channel](./screenshots/alerts.png)
+
+## Organisation
+
+A deployment is one organisation: everyone who signs in works in it, and every connection, pipeline, role, alert channel and API key belongs to it. Its name shows in the sidebar; an admin renames it under **Organisation**. There is nothing to create or switch between: separate companies or teams that must not see each other's work run separate deployments.
+
+**Cloud credentials** are the organisation's sign-ins to Azure and AWS, set up once under **Organisation** for connections to sign in with instead of a database password. A Postgres, Azure SQL or Azure Blob Storage connection can sign in with one (**Sign in with: Cloud credential**): Azure Database for PostgreSQL, Azure SQL and Blob Storage through Microsoft Entra, and RDS or Aurora PostgreSQL through IAM database authentication. Setting up each cloud, and checking it end to end, is in [Cloud sign-in](./cloud-sign-in.md).
+
+- **Azure:** a Microsoft Entra service principal, as its directory (tenant) ID or domain, the app registration's client ID, and a client secret.
+- **AWS:** an IAM access key ID and secret access key, a region, and optionally a role to assume.
+- The secret is stored encrypted like a connection's password and never shown again. Changing the client or access key ID needs the secret again.
+- **Test sign-in** signs in now and says as whom: the app and directory (from a token for Azure Resource Manager, which any service principal can get), or the AWS ARN (from STS `GetCallerIdentity`, after assuming the role when one is set).
+- A new credential is for admins only. An admin can let other roles give connections the credential, or every role that can create connections. Managing credentials needs the `cloud_credentials` permissions (Admin only by default), which an API key can never hold.
+- Only the public clouds: Azure Government, Azure China and AWS GovCloud sign-in hosts aren't supported.
+- **On a connection:** DataRoute asks the cloud for a token for each connection it opens (a run, a test, a table list) and signs in with it (as the password for Postgres; as an access token, with no user, for Azure SQL; as a bearer token for Blob Storage), so nothing on the connection expires. The connection must be encrypted (Postgres SSL mode `require` or stricter; Azure SQL Encrypt `yes` with the certificate checked; Blob Storage is always HTTPS), and an Azure token goes only to Azure's own hosts (`.postgres.database.azure.com`, `.database.windows.net`, `<account>.blob.core.windows.net`). A connection signs in with a password (or SAS token) or a credential, never both; switching to a credential deletes its stored password or SAS token.
+- Giving a connection a credential, or changing the host, port, user or any other setting of a connection that has one, needs the right to use that credential. Renaming the connection doesn't. A credential a connection uses can't be deleted.
+- A cloud refusing the sign-in fails the run (Failed, retried), as an unreachable database does, rather than a configuration error: a secret renewed in the cloud fixes it.
+
+![The Organisation page: its name and the cloud credentials](./screenshots/organisation.png)
+
+![A new Azure cloud credential](./screenshots/cloud-credential-new.png)
+
+## Users, roles and the audit log
+
+Two roles are built in: **Admin** may do everything; **Member** may view, create, edit and operate pipelines, view and use connections, and view runs. Admins can define **custom roles** from individual permissions (each shown in plain words in the role editor) and give them to users. Nobody can grant a permission they don't hold, or reset the password of, change the role of or delete a user whose role allows more than theirs.
+
+Resetting a user's password signs them out everywhere. Deleting a user, or resetting a password, leaves the API keys they created working; both dialogs name those keys and link to them.
+
+The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, alert channels, API keys and the organisation's name. Updates record which fields changed, never their values. Reads and failed sign-ins are not recorded.
+
+Sign-in is by email and password. After 5 failed attempts for one email from one address, further attempts are refused for 15 minutes.
+
+![The Users page](./screenshots/users.png)
+
+![The Roles page: the built-in roles and a custom one](./screenshots/roles.png)
+
+![Editing a custom role: its permissions in plain words](./screenshots/role-edit.png)
+
+![The audit log](./screenshots/audit.png)
+
+## API keys
+
+Scripts and CI call the API with an API key. Under **API keys**, choose a name, the permissions the key gets and when it expires (1 to 365 days, 90 by default). The key is shown once; DataRoute stores only its SHA-256.
+
+- **It belongs to the organisation**, not to the person who made it, so automation keeps working after they leave. The list shows who created each key and can be filtered by creator.
+- **Its permissions are its own**, fixed when it is created: never more than its creator holds, and never any to manage users, roles or other keys, so a leaked key can't leave access behind once revoked.
+- **Rotate** gives a key a new secret and a new expiry under the same name and permissions. The old secret stops working at once, so update everything that uses it.
+- **Revoke** deletes the key; it stops working at once.
+- **Expiry:** the page marks a key two weeks before it expires, and the alert channels are told once. A key made to last two weeks or less is meant to be short and never warns.
+- **Restricted connections:** a key can use a restricted connection only if it was made listing it, and only connections its maker can use may be listed. Unrestricted connections need no listing. Rotating a key keeps the list, less any connection deleted since.
+- **Allowed addresses:** a key can be limited to addresses and ranges (`203.0.113.0/24`, one per line); from anywhere else it gets `403`. Empty, it works from any address. Unlike its permissions, the list can be changed later, under **Addresses**, by whoever could make the key. The address is the client's as forwarded by the proxies in `DATAROUTE_TRUSTED_PROXIES`.
+- **Rate limit:** each key may make `DATAROUTE_API_KEY_RATE_LIMIT` requests a minute (600 by default); past that it gets `429` with `Retry-After`.
+- **Audit:** what a key does is in the audit log as "API key &lt;name&gt;".
+
+![The API keys page](./screenshots/api-keys.png)
+
+![A new API key: its expiry, permissions and allowed addresses](./screenshots/api-key-new.png)
+
+Send the key in an `Authorization` header. Through the web app the API is under `/api`:
+
+```bash
+curl -H "Authorization: Bearer drk_…" https://dataroute.example.com/api/pipelines
+curl -X POST -H "Authorization: Bearer drk_…" https://dataroute.example.com/api/pipelines/<pipeline id>/runs
+```
+
+Only `Authorization: Bearer drk_…` is read as a key. Such a request is judged by the key alone (a session cookie is ignored) and needs no `X-Requested-With` header, which every other state-changing request must carry. Any other `Authorization` header, such as one a login proxy adds, is ignored and the session decides. Keys start with `drk_`, so a secret scanner can be given that pattern.
+
+The API describes itself at `/openapi.json`, with interactive documentation at `/docs` (through the web app, `/api/openapi.json` and `/api/docs`). Its **Try it out** sends requests with your browser session, so it can read but not change anything: a state-changing request needs the `X-Requested-With` header, which the documentation page doesn't send, and there is no field to enter an API key.
