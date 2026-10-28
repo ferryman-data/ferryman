@@ -131,6 +131,8 @@ class PipelineCreate(BaseModel):
     primary_key_columns: list[str]
     read_config: dict | None = None
     target_config: dict | None = None
+    # What a run does when a source column's type changes incompatibly: STOP or REBUILD.
+    type_change: str = "STOP"
     schedule_type: str
     schedule_config: dict | None = None
     # None: the deployment's default (DATAROUTE_RUN_TIMEOUT_SECONDS).
@@ -148,6 +150,7 @@ class PipelineUpdate(BaseModel):
     delete_strategy: str | None = None
     primary_key_columns: list[str] | None = None
     read_config: dict | None = None
+    type_change: str | None = None
     schedule_type: str | None = None
     schedule_config: dict | None = None
     # Explicit null goes back to the deployment's default.
@@ -234,6 +237,9 @@ class PipelineOut(BaseModel):
     schedule_type: str
     schedule_config: dict | None
     run_timeout_seconds: int | None = None
+    type_change: str = "STOP"
+    # The destination's columns the source no longer has, as the latest run found them.
+    columns_not_in_source: list[str] = []
     status: str
     last_run: LastRunOut | None = None
     next_run: NextRunOut | None = None
@@ -271,6 +277,8 @@ class RunOut(BaseModel):
     records_deleted: int | None
     error_message: str | None
     checkpoint_data: dict | None
+    # What the run changed in the destination table: {column, change, from?, to?, kept_as?}.
+    schema_changes: list[dict] | None = None
 
 
 class RunStatsOut(BaseModel):
@@ -294,6 +302,7 @@ class CatalogOptionsOut(BaseModel):
     read_strategies: list[EnumOption]
     write_modes: list[EnumOption]
     delete_strategies: list[EnumOption]
+    type_change_policies: list[EnumOption]
     schedule_types: list[EnumOption]
     run_statuses: list[EnumOption]
     constraints: dict

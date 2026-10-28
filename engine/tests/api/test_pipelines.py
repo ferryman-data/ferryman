@@ -1733,3 +1733,62 @@ def test_read_options_are_fixed_once_the_pipeline_exists(client, user):
     kept = client.patch(f"/pipelines/{p['id']}", json={"read_config": {"cursor_column": "_file_modified_at"}})
     assert kept.status_code == 200, kept.text
     assert kept.json()["read_config"]["options"] == _CSV
+
+
+def test_a_pipeline_stops_on_a_type_change_unless_set_to_rebuild(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    stops = client.post("/pipelines", json=_payload(s, d)).json()
+    assert stops["type_change"] == "STOP"
+    assert stops["columns_not_in_source"] == []
+    rebuilds = client.post("/pipelines", json=_payload(s, d, name="p2", stream="o2", type_change="REBUILD"))
+    assert rebuilds.status_code == 201
+    assert rebuilds.json()["type_change"] == "REBUILD"
+    bad = client.post("/pipelines", json=_payload(s, d, name="p3", stream="o3", type_change="ALTER"))
+    assert bad.status_code == 400
+
+
+def test_the_type_change_policy_is_a_behavior_edit(client, user, api_engine):
+    # Rebuild changes destination columns, so it is edited like the write mode: not mid-run.
+    _login(client, user)
+    p = _make(client)
+    res = client.patch(f"/pipelines/{p['id']}", json={"type_change": "REBUILD"})
+    assert res.status_code == 200
+    assert res.json()["type_change"] == "REBUILD"
+    assert client.patch(f"/pipelines/{p['id']}", json={"type_change": "SOMETIMES"}).status_code == 400
+    _mark_running(api_engine, p["id"], user.tenant_id)
+    blocked = client.patch(f"/pipelines/{p['id']}", json={"type_change": "STOP"})
+    assert blocked.status_code == 409
+    # The same value is no change, and passes.
+    assert client.patch(f"/pipelines/{p['id']}", json={"type_change": "REBUILD"}).status_code == 200
+
+
+def test_a_pipeline_and_its_runs_show_what_changed_in_the_destination(client, user, api_engine):
+    from datetime import datetime, timezone
+    from sqlalchemy import update
+    from sqlalchemy.orm import Session
+    from dataroute.db.models.pipeline import Pipeline
+    from dataroute.db.models.pipeline_run import PipelineRun
+    from dataroute.enums import RunStatus
+
+    _login(client, user)
+    p = _make(client)
+    changes = [{"column": "legacy", "change": "no_longer_in_source"}]
+    with Session(api_engine) as s:
+        s.execute(update(Pipeline).where(Pipeline.id == uuid.UUID(p["id"]))
+                  .values(columns_not_in_source=["legacy"]))
+        s.add(PipelineRun(
+            id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(p["id"]),
+            status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc), schema_changes=changes,
+        ))
+        s.commit()
+    assert client.get(f"/pipelines/{p['id']}").json()["columns_not_in_source"] == ["legacy"]
+    (run,) = client.get(f"/pipelines/{p['id']}/runs").json()["items"]
+    assert run["schema_changes"] == changes
+
+
+def test_the_catalog_describes_each_type_change_policy(client, user):
+    _login(client, user)
+    options = client.get("/catalog/options").json()
+    assert [o["value"] for o in options["type_change_policies"]] == ["STOP", "REBUILD"]
+    assert all(o["description"] for o in options["type_change_policies"])

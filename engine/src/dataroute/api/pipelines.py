@@ -32,6 +32,7 @@ from dataroute.enums import (
     PipelineStatus,
     ReadStrategy,
     ScheduleType,
+    TypeChangePolicy,
     WriteMode,
 )
 from dataroute.errors import PipelineConfigError
@@ -74,6 +75,13 @@ def _enums(read_strategy, write_mode, delete_strategy, schedule_type=None):
         return out
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid value: {exc}")
+
+
+def _type_change(value) -> TypeChangePolicy:
+    try:
+        return TypeChangePolicy(value)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Invalid value: {value!r} is not STOP or REBUILD")
 
 
 _MAX_SCHEDULE_SECONDS = 366 * 24 * 3600
@@ -327,6 +335,8 @@ def _serialize(
         "schedule_type": p.schedule_type.value,
         "schedule_config": p.schedule_config,
         "run_timeout_seconds": p.run_timeout_seconds,
+        "type_change": p.type_change.value,
+        "columns_not_in_source": p.columns_not_in_source or [],
         "status": p.status.value,
         "last_run": _run_summary(last_run),
         "next_run": _next_run(p, last_run),
@@ -477,6 +487,7 @@ def create_pipeline(session, tenant_id, payload) -> dict:
         target_config=target_config,
         write_mode=write_mode,
         delete_strategy=delete_strategy,
+        type_change=_type_change(payload.type_change),
         schedule_type=schedule_type,
         schedule_config=payload.schedule_config,
         run_timeout_seconds=payload.run_timeout_seconds,
@@ -512,6 +523,7 @@ _BEHAVIOR_FIELDS = (
     "delete_strategy",
     "primary_key_columns",
     "read_config",
+    "type_change",
 )
 
 
@@ -531,6 +543,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         merged["delete_strategy"],
         patch.get("schedule_type", row.schedule_type),
     )
+    type_change = _type_change(merged["type_change"])
 
     # The executor has already read config for an in-flight run, so a behavior change
     # would only surface on the next one. Compare merged-vs-current so a no-op patch
@@ -541,6 +554,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         or delete_strategy != row.delete_strategy
         or merged["primary_key_columns"] != row.primary_key_columns
         or merged["read_config"] != row.read_config
+        or type_change != row.type_change
     )
     if changed_behavior:
         # A behavior edit re-reads the source through its connection (the wizard's checks), so
@@ -593,6 +607,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     row.schedule_type = schedule_type
     row.primary_key_columns = merged["primary_key_columns"]
     row.read_config = merged["read_config"]
+    row.type_change = type_change
     if "name" in patch:
         row.name = patch["name"]
     if "description" in patch:

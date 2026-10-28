@@ -25,6 +25,7 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
     readStrategy: 'FULL_LOAD',
     writeMode: 'MERGE',
     deleteStrategy: 'SOFT_DELETE',
+    typeChange: 'REBUILD',
     primaryKey: ['id', 'region'],
     validation: null,
     validationWarning: null,
@@ -49,6 +50,7 @@ describe('ScheduleStep summary', () => {
     expect(summary).toContain('FULL_LOAD')
     expect(summary).toContain('MERGE')
     expect(summary).toContain('SOFT_DELETE')
+    expect(summary).toContain('REBUILD')
     expect(summary).toContain('id, region')
   })
 

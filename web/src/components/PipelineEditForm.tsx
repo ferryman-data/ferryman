@@ -48,6 +48,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   )
   const [writeMode, setWriteMode] = useState(pipeline.write_mode)
   const [deleteStrategy, setDeleteStrategy] = useState(pipeline.delete_strategy)
+  const [typeChange, setTypeChange] = useState(pipeline.type_change ?? 'STOP')
   const [primaryKey, setPrimaryKey] = useState<string[]>(pipeline.primary_key_columns)
   const [scheduleType, setScheduleType] = useState(pipeline.schedule_type)
   const cfg = pipeline.schedule_config as {
@@ -203,6 +204,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         read_config: readStrategy === 'INCREMENTAL' ? { cursor_column: cursor } : null,
         write_mode: writeMode,
         delete_strategy: deleteStrategy,
+        type_change: typeChange,
         primary_key_columns: primaryKey,
         schedule_type: scheduleType,
         schedule_config: buildScheduleConfig(scheduleType, {
@@ -261,6 +263,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             readStrategy={readStrategy}
             writeMode={writeMode}
             deleteStrategy={deleteStrategy}
+            typeChange={typeChange}
             cursorColumn={cursor}
             cursorColumns={cursorChoices}
             readReason={readReason}
@@ -269,6 +272,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             onRead={setReadStrategy}
             onWrite={setWriteMode}
             onDelete={setDeleteStrategy}
+            onTypeChange={setTypeChange}
             onCursor={setCursorColumn}
             cdcPrerequisites={sourceConnector?.cdc_prerequisites}
           />

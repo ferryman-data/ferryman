@@ -9,10 +9,10 @@ import sqlalchemy as sa
 from datetime import timedelta
 
 from dataroute.worker.executor import RunExecutor, staging_table_name
-from dataroute.connectors.base import SourceSchema, WriteResult
+from dataroute.connectors.base import SchemaChanges, SourceSchema, WriteResult
 from dataroute.enums import (
     RunStatus, ReadStrategy, WriteMode, DeleteStrategy,
-    ScheduleType, PipelineStatus, Operation,
+    ScheduleType, PipelineStatus, Operation, TypeChangePolicy,
 )
 from dataroute.records import Record
 from dataroute.db.models.pipeline_run import PipelineRun
@@ -144,6 +144,7 @@ def _make_fake_dst(write_result=None):
     dst.namespace_key = None
     dst.namespace_creatable = False
     dst.target_schema = {}
+    dst.prepare_staging_table.return_value = SchemaChanges()
     if write_result is not None:
         dst.merge_to_final.return_value = write_result
     return dst
@@ -2014,3 +2015,88 @@ def test_a_cdc_pipeline_can_t_rewind_to_a_past_run(session, tenant):
     session.refresh(run)
     assert run.status == RunStatus.CONFIG_ERROR
     assert "only an INCREMENTAL read" in run.error_message
+
+
+# Schema changes and rebuilt columns ------------------------------------------------------
+
+
+def test_a_rebuild_still_owed_makes_the_run_read_in_full_and_merge_the_refill(session, tenant):
+    # The rebuilt column is NULL in rows the watermark would skip, so the run reads past it.
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant, write_mode=WriteMode.APPEND)
+    t_prev = datetime(2026, 1, 5, tzinfo=timezone.utc)
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        checkpoint_data={"cursor_column": "updated_at", "cursor_value": t_prev.isoformat()},
+    ))
+    pipeline.type_change = TypeChangePolicy.REBUILD
+    session.commit()
+    registry, fake_src, fake_dst = _inc_registry([], WriteResult(0, 0, 0))
+    fake_dst.prepare_staging_table.return_value = SchemaChanges(
+        changes=[{"column": "name", "change": "kept_as", "from": "text", "to": "integer",
+                  "kept_as": "name_before_20261028"}],
+        refill=["name"],
+    )
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+
+    assert fake_dst.prepare_staging_table.call_args.kwargs["type_change"] == TypeChangePolicy.REBUILD
+    assert fake_src.extract.call_args.args[1]["cursor_value"] is None
+    assert fake_dst.merge_to_final.call_args.kwargs["refill"] == ["name"]
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED
+    assert run.schema_changes == fake_dst.prepare_staging_table.return_value.changes
+    # With nothing read, the watermark is the full read's: none, not the one it read past.
+    assert run.checkpoint_data == {"cursor_column": "updated_at", "cursor_value": None}
+
+
+def test_a_column_leaving_the_source_is_recorded_once_and_kept_on_the_pipeline(session, tenant, mocker):
+    pipeline, first, sc, dc = _make_full_pipeline(session, tenant)
+    fake_dst = _make_fake_dst(WriteResult(records_written=1, records_skipped=0, bytes_written=0))
+    fake_dst.prepare_staging_table.return_value = SchemaChanges(not_in_source=["legacy"])
+    registry = MagicMock()
+    registry.get_destination.return_value = fake_dst
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+
+    def run_once():
+        run = PipelineRun(
+            id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
+            worker_id="batch-worker-0", claim_token=uuid.uuid4(),
+        )
+        session.add(run)
+        session.commit()
+        session.add(RunClaim(run_id=run.id, worker_id="batch-worker-0"))
+        session.commit()
+        registry.get_source.return_value = _make_fake_source()
+        executor.execute(run.id)
+        session.refresh(run)
+        session.refresh(pipeline)
+        return run
+
+    registry.get_source.return_value = _make_fake_source()
+    executor.execute(first.id)
+    session.refresh(first)
+    session.refresh(pipeline)
+    assert first.schema_changes == [{"column": "legacy", "change": "no_longer_in_source"}]
+    assert pipeline.columns_not_in_source == ["legacy"]
+
+    second = run_once()
+    assert second.schema_changes is None
+    assert pipeline.columns_not_in_source == ["legacy"]
+
+    fake_dst.prepare_staging_table.return_value = SchemaChanges()
+    run_once()
+    assert pipeline.columns_not_in_source is None
+
+
+def test_a_full_read_drops_the_watermark_or_the_cdc_position():
+    from dataroute.worker.executor import _full_read
+
+    cdc = Pipeline(read_strategy=ReadStrategy.CDC)
+    state = {"slot": "s", "lsn": "0/1", "table": "t", "checkpoint": {"lsn": "0/1"}}
+    assert _full_read(cdc, state) == {"slot": "s", "lsn": None, "table": "t", "checkpoint": None}
+    incremental = Pipeline(read_strategy=ReadStrategy.INCREMENTAL)
+    state = {"cursor_column": "c", "cursor_value": "v", "inclusive": True}
+    assert _full_read(incremental, state) == {"cursor_column": "c", "cursor_value": None, "inclusive": True}
+    assert _full_read(Pipeline(read_strategy=ReadStrategy.FULL_LOAD), None) is None

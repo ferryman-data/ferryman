@@ -111,6 +111,16 @@ def _serialize_cursor(value: object) -> object:
     return value
 
 
+def _full_read(pipeline: Pipeline, state: dict | None) -> dict | None:
+    # The read state of a restart from the beginning: no watermark, no CDC position (a new
+    # snapshot). A full load reads in full already.
+    if pipeline.read_strategy == ReadStrategy.CDC:
+        return {**state, "lsn": None, "checkpoint": None}
+    if pipeline.read_strategy == ReadStrategy.INCREMENTAL:
+        return {**state, "cursor_value": None}
+    return state
+
+
 class RunExecutor:
     def __init__(
         self,
@@ -237,9 +247,29 @@ class RunExecutor:
 
             schema = source.discover(pipeline.stream)
             validate_source_stream(pipeline, source, schema)
-            destination.prepare_staging_table(
-                staging_table, target_table, schema, pipeline.primary_key_columns
+            prepared = destination.prepare_staging_table(
+                staging_table, target_table, schema, pipeline.primary_key_columns,
+                type_change=pipeline.type_change,
             )
+            if prepared.refill:
+                # A rebuilt column is NULL in the rows that existed before its type changed:
+                # this run reads the source in full, as a restart from the beginning would,
+                # and the merge fills it. Nothing has been read yet.
+                state, prior_cursor_value = _full_read(pipeline, state), None
+            known_missing = set(pipeline.columns_not_in_source or [])
+            schema_changes = list(prepared.changes) + [
+                {"column": c, "change": "no_longer_in_source"}
+                for c in prepared.not_in_source if c not in known_missing
+            ]
+            if set(prepared.not_in_source) != known_missing:
+                # Committed with the run's RUNNING status below, and rolled back with it if the
+                # claim was lost.
+                self._session.execute(
+                    sa.update(Pipeline)
+                    .where(Pipeline.id == pipeline.id)
+                    .values(columns_not_in_source=prepared.not_in_source or None)
+                    .execution_options(synchronize_session=False)
+                )
             self._housekeep(
                 "stale staging tables",
                 lambda: destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids()),
@@ -251,7 +281,7 @@ class RunExecutor:
 
             self._set_run(
                 run_id, token, status=RunStatus.RUNNING, started_at=datetime.now(timezone.utc),
-                records_extracted=0,
+                records_extracted=0, schema_changes=schema_changes or None,
             )
 
             records_extracted = 0
@@ -323,6 +353,7 @@ class RunExecutor:
                     pk_cols,
                     pipeline.delete_strategy,
                     full_snapshot=source.extracted_full_snapshot(),
+                    refill=prepared.refill,
                 )
             else:
                 result = destination.merge_to_final(
@@ -331,6 +362,7 @@ class RunExecutor:
                     primary_key_columns=pk_cols,
                     write_mode=pipeline.write_mode,
                     delete_strategy=pipeline.delete_strategy,
+                    refill=prepared.refill,
                 )
 
             succeeded = {

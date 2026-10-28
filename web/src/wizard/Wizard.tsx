@@ -72,6 +72,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [createNsError, setCreateNsError] = useState<string | null>(null)
   const [writeMode, setWriteMode] = useState(draft.writeMode ?? 'MERGE')
   const [deleteStrategy, setDeleteStrategy] = useState(draft.deleteStrategy ?? 'IGNORE')
+  const [typeChange, setTypeChange] = useState(draft.typeChange ?? 'STOP')
   // What the user ticked; the source's own key, when it has one, wins and cannot be edited.
   const [pkEdit, setPkEdit] = useState<string[]>(draft.primaryKey ?? [])
   const [sourceKey, setSourceKey] = useState<string[]>([])
@@ -103,6 +104,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       cursorColumn,
       writeMode,
       deleteStrategy,
+      typeChange,
       primaryKey,
       scheduleType,
       intervalSeconds,
@@ -124,6 +126,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     cursorColumn,
     writeMode,
     deleteStrategy,
+    typeChange,
     primaryKey,
     scheduleType,
     intervalSeconds,
@@ -672,6 +675,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         primary_key_columns: primaryKey,
         read_config: readConfig(),
         target_config: targetConfig(),
+        type_change: typeChange,
         schedule_type: scheduleType,
         schedule_config: buildScheduleConfig(scheduleType, {
           intervalSeconds,
@@ -770,6 +774,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           readStrategy={readStrategy}
           writeMode={writeMode}
           deleteStrategy={deleteStrategy}
+          typeChange={typeChange}
           cursorColumn={cursor}
           cursorColumns={cursorChoices}
           readReason={readReason}
@@ -778,6 +783,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onRead={setReadStrategy}
           onWrite={setWriteMode}
           onDelete={setDeleteStrategy}
+          onTypeChange={setTypeChange}
           onCursor={setCursorColumn}
           cdcPrerequisites={sourceConnector?.cdc_prerequisites}
         />
@@ -796,6 +802,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           readStrategy={readStrategy}
           writeMode={writeMode}
           deleteStrategy={deleteStrategy}
+          typeChange={typeChange}
           primaryKey={primaryKey}
           validation={validation}
           validationWarning={validationWarning}

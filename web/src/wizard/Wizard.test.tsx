@@ -55,6 +55,10 @@ const options: CatalogOptions = {
     { value: 'SOFT_DELETE', description: 'mark' },
     { value: 'IGNORE', description: 'keep' },
   ],
+  type_change_policies: [
+    { value: 'STOP', description: 'stop' },
+    { value: 'REBUILD', description: 'rebuild' },
+  ],
   schedule_types: [{ value: 'MANUAL', description: 'on demand' }],
   run_statuses: [{ value: 'SUCCEEDED', description: 'ok' }],
   run_timeout_default_seconds: 86400,
@@ -1628,5 +1632,24 @@ describe('Wizard source primary key', () => {
     await screen.findByText('Columns & key')
 
     await waitFor(() => expect(boxes().map((b) => b.checked)).toEqual([true, false, false]))
+  })
+})
+
+describe('Wizard type changes', () => {
+  it('stops on a type change unless Rebuild is picked, and sends the pick', async () => {
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await toBehaviorStep()
+    await waitFor(() => expect(offered('type-change')).toEqual(['STOP', 'REBUILD']))
+    const checked = [...document.querySelectorAll<HTMLInputElement>('.option-card input')].find(
+      (i) => i.name === 'type-change' && i.checked,
+    )
+    expect(checked?.closest('label')?.querySelector('.t')?.textContent).toBe('STOP')
+    pick('type-change', 'REBUILD')
+    fireEvent.click(nextButton())
+    await screen.findByText('Create pipeline')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Pipeline name' }), { target: { value: 'orders' } })
+    fireEvent.click(screen.getByText('Create pipeline'))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0]).toMatchObject({ type_change: 'REBUILD' })
   })
 })

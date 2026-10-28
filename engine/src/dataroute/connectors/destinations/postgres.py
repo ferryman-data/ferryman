@@ -4,7 +4,7 @@ import json
 import logging
 import re
 import uuid
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from typing import Iterator
 
@@ -12,10 +12,16 @@ import psycopg2
 from psycopg2 import errors, sql
 
 from dataroute import cloud
-from dataroute.connectors.base import BaseDestination, JsonText, SourceSchema, WriteResult
+from dataroute.connectors.base import (
+    BaseDestination,
+    JsonText,
+    SchemaChanges,
+    SourceSchema,
+    WriteResult,
+)
 from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from dataroute.connectors.pg_schemas import MAX_IDENTIFIER_BYTES, create_schema, list_schemas
-from dataroute.enums import DeleteStrategy, WriteMode
+from dataroute.enums import DeleteStrategy, TypeChangePolicy, WriteMode
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 
@@ -32,6 +38,16 @@ _CURATED_TS = "_extracted_at"
 # observed it missing from a snapshot. Like _extracted_at it is exposed to downstream
 # consumers, so it is not _dr_-prefixed and a source column of this name is rejected.
 _CURATED_DELETED = "_deleted_at"
+
+# A rebuild's markers, as comments on the columns it made: kept with the table, so the change and
+# what is still owed for it commit together. A column marked refilling is NULL in the rows that
+# existed before its type changed, until a run that read the source in full fills it; a kept
+# column holds those rows' old values, under a name the source never had.
+_REFILLING = "DataRoute: refilling"
+_KEPT = "DataRoute: kept"
+# What converting a column in place may fail with, the table left as it was: a value that doesn't
+# convert, or no cast between the two types.
+_NOT_CONVERTIBLE = (errors.DataError, errors.CannotCoerce, errors.DatatypeMismatch, errors.UndefinedFunction)
 
 _BUILTIN_BASE = {
     "smallint", "integer", "bigint", "numeric", "decimal", "real", "double precision",
@@ -66,6 +82,18 @@ def _unique_index_name(table: str) -> str:
     suffix = f"_{hashlib.blake2b(table.encode(), digest_size=4).hexdigest()}_dr_uk"
     head = table.encode()[: 63 - len(suffix.encode())].decode(errors="ignore")
     return head + suffix
+
+
+def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
+    # "<column>_before_<yyyymmdd>", the column cut (on a character) to fit Postgres's 63 bytes,
+    # numbered if a rebuild that day already took the name.
+    suffix = f"_before_{(day or datetime.now(timezone.utc).date()).strftime('%Y%m%d')}"
+    for n in itertools.count(1):
+        tail = suffix if n == 1 else f"{suffix}_{n}"
+        room = MAX_IDENTIFIER_BYTES - len(tail.encode())
+        name = column.encode()[:room].decode("utf-8", "ignore") + tail
+        if name not in taken:
+            return name
 
 
 def _ddl_type(type_str: str) -> str:
@@ -469,7 +497,8 @@ class PostgresDestination(BaseDestination):
         stream: str,
         current_schema: SourceSchema,
         primary_key_columns: list[str],
-    ) -> None:
+        type_change: TypeChangePolicy = TypeChangePolicy.STOP,
+    ) -> SchemaChanges:
         # A column is data only if it does not start with `_dr_`, so such a source column
         # would be created but never populated or merged (or collide with a staging column).
         for column in current_schema.columns:
@@ -541,14 +570,21 @@ class PostgresDestination(BaseDestination):
                         final_ident, sql.SQL(", ").join(final_defs), pk_clause
                     )
                 )
+                changes = SchemaChanges()
             else:
-                self._reconcile_final(
-                    cur, final_schema, final_table, current_schema, existing, primary_key_columns
+                changes = self._reconcile_final(
+                    cur, final_schema, final_table, current_schema, existing, primary_key_columns,
+                    type_change,
                 )
         self._conn.commit()
+        return changes
 
-    def _reconcile_final(self, cur, schema, table, source_schema, existing, pk_cols):
+    def _reconcile_final(self, cur, schema, table, source_schema, existing, pk_cols, type_change):
         final_ident = sql.Identifier(schema, table)
+        changes: list[dict] = []
+        # Columns new to the table this run: their existing rows have no value, so NOT NULL isn't
+        # mirrored onto them.
+        added: set[str] = set()
 
         # Curated extraction-timestamp column — add to a pre-existing table if absent
         # (nullable; historical rows have no value).
@@ -575,6 +611,8 @@ class PostgresDestination(BaseDestination):
                         final_ident, sql.Identifier(name), sql.SQL(target)
                     )
                 )
+                changes.append({"column": name, "change": "added", "to": target})
+                added.add(name)
             elif existing[name] != target:
                 if _is_widening(existing[name], target) and _widening_alter_keeps_values(
                     existing[name], target
@@ -584,22 +622,26 @@ class PostgresDestination(BaseDestination):
                             final_ident, sql.Identifier(name), sql.SQL(target)
                         )
                     )
+                    changes.append(
+                        {"column": name, "change": "widened", "from": existing[name], "to": target}
+                    )
                 elif _is_widening(target, existing[name]):
                     # Destination column is already wider than the source — it can hold
                     # the source's values; leave it as-is.
                     pass
                 else:
-                    raise PipelineConfigError(
-                        f"Incompatible type change for {schema}.{table}.{name}: "
-                        f"{existing[name]} -> {target} (not a safe widening)"
-                    )
+                    changes.append(self._rebuild_column(
+                        cur, schema, table, name, existing, target, pk_cols, type_change
+                    ))
+                    if changes[-1]["change"] == "kept_as":
+                        added.add(name)
 
         # Mirror NOT NULL on columns present in both. PK columns are skipped — their
         # nullability is owned by the key. Added columns stay nullable (existing rows
         # have no value), so they're excluded via `name in existing`.
         existing_nn = self._final_not_null(cur, schema, table)
         for name in source_schema.columns:
-            if name in pk_cols or name not in existing:
+            if name in pk_cols or name not in existing or name in added:
                 continue
             src_nn = name in source_schema.not_null
             dst_nn = name in existing_nn
@@ -619,12 +661,14 @@ class PostgresDestination(BaseDestination):
                         final_ident, sql.Identifier(name)
                     )
                 )
+                changes.append({"column": name, "change": "not_null_set"})
             elif dst_nn and not src_nn:
                 cur.execute(
                     sql.SQL("ALTER TABLE {} ALTER COLUMN {} DROP NOT NULL").format(
                         final_ident, sql.Identifier(name)
                     )
                 )
+                changes.append({"column": name, "change": "not_null_dropped"})
         # Columns are never dropped, but one the source no longer sends must accept NULL:
         # otherwise every insert fails on it, forever. The curated columns are DataRoute's.
         for name in existing_nn - set(source_schema.columns) - set(pk_cols):
@@ -636,6 +680,16 @@ class PostgresDestination(BaseDestination):
                 )
             )
 
+        marks = self._marks(cur, schema, table)
+        refill = [
+            c for c in source_schema.columns if (marks.get(c) or "").startswith(_REFILLING)
+        ]
+        not_in_source = [
+            c for c in self._final_columns(cur, schema, table)
+            if c not in source_schema.columns
+            and c not in (_CURATED_TS, _CURATED_DELETED)
+            and not (marks.get(c) or "").startswith(_KEPT)
+        ]
         if pk_cols and not self._has_unique_on(cur, schema, table, pk_cols):
             index_name = _unique_index_name(table)
             self._free_index_name(cur, schema, table, index_name)
@@ -652,6 +706,110 @@ class PostgresDestination(BaseDestination):
                     f"Final table {schema}.{table} has duplicate primary keys; "
                     f"cannot create the unique index required for MERGE/CDC"
                 )
+        return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source)
+
+    def _rebuild_column(self, cur, schema, table, name, existing, target, pk_cols, type_change):
+        current = existing[name]
+        if type_change != TypeChangePolicy.REBUILD:
+            raise PipelineConfigError(
+                f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target} "
+                f"(not a safe widening). Change the destination column yourself, or set the "
+                f"pipeline to rebuild the column when its type changes."
+            )
+        if name in pk_cols:
+            raise PipelineConfigError(
+                f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target}. "
+                f"It is part of the primary key, which a rebuild never changes: change the "
+                f"destination column yourself."
+            )
+        if self._used_by_view(cur, schema, table, name):
+            # Postgres refuses to retype a column a view reads, and a rename would leave the view
+            # reading the old values for good.
+            raise PipelineConfigError(
+                f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target}, "
+                f"and a view uses the column. Drop or change the view, then run the pipeline again."
+            )
+        final_ident = sql.Identifier(schema, table)
+        # Converted in place only when no stored value changes: every value must convert and
+        # convert back to itself (1.50 into an integer is 2, '007' is 7). Padding into char(n)
+        # is the one change a round trip can't see, since converting back trims it.
+        if _widening_alter_keeps_values(current, target):
+            cur.execute("SAVEPOINT dr_convert")
+            try:
+                # A timestamp becoming timestamptz is read as UTC, not as the server's own zone.
+                cur.execute("SET LOCAL TimeZone = 'UTC'")
+                cur.execute(
+                    sql.SQL(
+                        "SELECT 1 FROM {t} WHERE {c} IS NOT NULL "
+                        "AND ({c}::{to})::{back} IS DISTINCT FROM {c} LIMIT 1"
+                    ).format(t=final_ident, c=sql.Identifier(name), to=sql.SQL(target),
+                             back=sql.SQL(current))
+                )
+                lossless = cur.fetchone() is None
+                if lossless:
+                    cur.execute(
+                        sql.SQL("ALTER TABLE {t} ALTER COLUMN {c} TYPE {to} USING {c}::{to}").format(
+                            t=final_ident, c=sql.Identifier(name), to=sql.SQL(target)
+                        )
+                    )
+            except _NOT_CONVERTIBLE:
+                lossless = False
+            if lossless:
+                cur.execute("RELEASE SAVEPOINT dr_convert")
+                return {"column": name, "change": "converted", "from": current, "to": target}
+            cur.execute("ROLLBACK TO SAVEPOINT dr_convert")
+
+        kept = _kept_name(name, set(existing) | {_CURATED_TS, _CURATED_DELETED})
+        cur.execute(
+            sql.SQL("ALTER TABLE {} RENAME COLUMN {} TO {}").format(
+                final_ident, sql.Identifier(name), sql.Identifier(kept)
+            )
+        )
+        cur.execute(
+            sql.SQL("COMMENT ON COLUMN {}.{} IS {}").format(
+                final_ident, sql.Identifier(kept),
+                sql.Literal(f"{_KEPT}: the values of {name} before its type changed from {current} to {target}."),
+            )
+        )
+        cur.execute(
+            sql.SQL("ALTER TABLE {} ADD COLUMN {} {}").format(
+                final_ident, sql.Identifier(name), sql.SQL(target)
+            )
+        )
+        cur.execute(
+            sql.SQL("COMMENT ON COLUMN {}.{} IS {}").format(
+                final_ident, sql.Identifier(name),
+                sql.Literal(f"{_REFILLING} from the source after its type changed; cleared by "
+                            f"the next run that fills it."),
+            )
+        )
+        return {"column": name, "change": "kept_as", "from": current, "to": target, "kept_as": kept}
+
+    def _used_by_view(self, cur, schema: str, table: str, column: str) -> bool:
+        cur.execute(
+            "SELECT 1 FROM pg_depend d JOIN pg_attribute a "
+            "ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid "
+            "WHERE d.classid = 'pg_rewrite'::regclass "
+            "AND d.refobjid = to_regclass(format('%%I.%%I', %s::text, %s::text)) "
+            "AND a.attname = %s LIMIT 1",
+            (schema, table, column),
+        )
+        return cur.fetchone() is not None
+
+    def _marks(self, cur, schema: str, table: str) -> dict[str, str]:
+        cur.execute(
+            "SELECT a.attname, col_description(a.attrelid, a.attnum) FROM pg_attribute a "
+            "WHERE a.attrelid = to_regclass(format('%%I.%%I', %s::text, %s::text)) "
+            "AND a.attnum > 0 AND NOT a.attisdropped",
+            (schema, table),
+        )
+        return {name: comment for name, comment in cur.fetchall() if comment}
+
+    def _clear_refill_marks(self, cur, final_ident, columns) -> None:
+        for column in columns:
+            cur.execute(
+                sql.SQL("COMMENT ON COLUMN {}.{} IS NULL").format(final_ident, sql.Identifier(column))
+            )
 
     def _free_index_name(self, cur, schema: str, table: str, name: str) -> None:
         # No index on the current key exists here, so one already under this name is DataRoute's
@@ -754,6 +912,7 @@ class PostgresDestination(BaseDestination):
         primary_key_columns: list[str],
         write_mode: WriteMode,
         delete_strategy: DeleteStrategy,
+        refill: list[str] | None = None,
     ) -> WriteResult:
         final_schema, final_table = self._locate(stream)
         final_ident = sql.Identifier(final_schema, final_table)
@@ -829,6 +988,10 @@ class PostgresDestination(BaseDestination):
                 ).format(final=final_ident, cols=insert_cols, latest=latest,
                          conflict=conflict, action=action),
             )
+            if refill:
+                # The upsert leaves an existing row alone under APPEND and REPLACE's DO NOTHING;
+                # a rebuilt column is filled in those rows too, and only where it is NULL.
+                updated += self._refill(cur, final_ident, staging_ident, col_list, pk, refill, data_cols)
             written = inserted + updated
 
             if delete_strategy == DeleteStrategy.HARD_DELETE:
@@ -863,6 +1026,7 @@ class PostgresDestination(BaseDestination):
         primary_key_columns: list[str],
         delete_strategy: DeleteStrategy,
         full_snapshot: bool = False,
+        refill: list[str] | None = None,
     ) -> WriteResult:
         if delete_strategy == DeleteStrategy.SOFT_DELETE:
             raise NotImplementedError("SOFT_DELETE is not supported in v1")
@@ -979,12 +1143,43 @@ class PostgresDestination(BaseDestination):
             # from it was deleted before the snapshot — in a gap no DELETE event survives.
             if full_snapshot and delete_strategy == DeleteStrategy.HARD_DELETE:
                 deleted += self._delete_absent_from_staging(cur, final_ident, staging_ident, pk)
+            # A snapshot's upsert rewrites every column of every key it holds, a rebuilt one
+            # included; only a snapshot settles what a rebuild owes.
+            if full_snapshot and refill:
+                updated += self._refill(
+                    cur, final_ident, staging_ident, col_list, pk, refill, data_cols
+                )
 
         self._conn.commit()
         return WriteResult(
             records_written=inserted + updated, records_skipped=0, bytes_written=0,
             records_inserted=inserted, records_updated=updated, records_deleted=deleted,
         )
+
+    def _refill(self, cur, final_ident, staging_ident, col_list, pk, refill, data_cols) -> int:
+        # Fills the rebuilt columns where NULL from the newest staged row per key, then clears
+        # their markers: in the merge's transaction, so the fill and the cleared marker commit
+        # together. Returns the rows it changed.
+        fill = [c for c in refill if c in data_cols and c not in pk]
+        changed = 0
+        if fill:
+            cur.execute(
+                sql.SQL("UPDATE {final} f SET {sets} FROM ({latest}) s WHERE {match} AND ({gaps})").format(
+                    final=final_ident,
+                    sets=sql.SQL(", ").join(
+                        sql.SQL("{0} = coalesce(f.{0}, s.{0})").format(sql.Identifier(c)) for c in fill
+                    ),
+                    latest=self._latest_per_key(staging_ident, col_list, pk),
+                    match=self._pk_match(pk, sql.SQL("f"), sql.SQL("s")),
+                    gaps=sql.SQL(" OR ").join(
+                        sql.SQL("(f.{0} IS NULL AND s.{0} IS NOT NULL)").format(sql.Identifier(c))
+                        for c in fill
+                    ),
+                )
+            )
+            changed = cur.rowcount
+        self._clear_refill_marks(cur, final_ident, refill)
+        return changed
 
     def _omitted_columns(self, cur, staging_ident, candidates: list[str]) -> set[str]:
         # DELETE and TRUNCATE events omit every non-key column by nature; only other events'

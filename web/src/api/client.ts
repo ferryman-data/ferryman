@@ -162,6 +162,8 @@ export interface CatalogOptions {
   read_strategies: EnumOption[]
   write_modes: EnumOption[]
   delete_strategies: EnumOption[]
+  // What a run does when a source column's type changes incompatibly: STOP or REBUILD.
+  type_change_policies: EnumOption[]
   schedule_types: EnumOption[]
   run_statuses: EnumOption[]
   constraints: MatrixConstraints
@@ -213,6 +215,10 @@ export interface Pipeline {
   schedule_config: Record<string, unknown> | null
   // null: the deployment's default limit.
   run_timeout_seconds?: number | null
+  // STOP or REBUILD; absent from a server before the setting existed.
+  type_change?: string
+  // The destination's columns the source no longer has, as the latest run found them.
+  columns_not_in_source?: string[]
   status: string
   last_run?: { id: string; status: string; queued_at: string | null; completed_at: string | null } | null
   next_run?: NextRun | null
@@ -254,6 +260,7 @@ export interface PipelineCreate {
   primary_key_columns: string[]
   read_config?: Record<string, unknown> | null
   target_config?: Record<string, string> | null
+  type_change?: string
   schedule_type: string
   schedule_config?: Record<string, unknown> | null
   run_timeout_seconds?: number | null
@@ -288,6 +295,24 @@ export interface Run {
   records_deleted: number | null
   error_message: string | null
   checkpoint_data: Record<string, unknown> | null
+  // What the run changed in the destination table; null or absent when nothing.
+  schema_changes?: SchemaChange[] | null
+}
+
+export interface SchemaChange {
+  column: string
+  change:
+    | 'added'
+    | 'widened'
+    | 'converted'
+    | 'kept_as'
+    | 'no_longer_in_source'
+    | 'not_null_set'
+    | 'not_null_dropped'
+  from?: string
+  to?: string
+  // kept_as: where the column's earlier values are.
+  kept_as?: string
 }
 
 // Totals over successful runs: a pipeline's, or the whole tenant's. The change counts start at changes_counted_since:

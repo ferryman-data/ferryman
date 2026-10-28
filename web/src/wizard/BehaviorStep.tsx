@@ -11,6 +11,7 @@ interface Props {
   readStrategy: string
   writeMode: string
   deleteStrategy: string
+  typeChange: string
   cursorColumn: string
   // What the cursor can be: the source's choices, else every column.
   cursorColumns: string[]
@@ -20,6 +21,7 @@ interface Props {
   onRead: (v: string) => void
   onWrite: (v: string) => void
   onDelete: (v: string) => void
+  onTypeChange: (v: string) => void
   onCursor: (v: string) => void
   cdcPrerequisites?: string[]
 }
@@ -125,6 +127,14 @@ export default function BehaviorStep(p: Props) {
         selected={p.deleteStrategy}
         reason={p.deleteReason}
         onPick={p.onDelete}
+      />
+      <OptionGroup
+        label="If a column's type changes"
+        group="type-change"
+        opts={p.options.type_change_policies}
+        selected={p.typeChange}
+        reason={() => null}
+        onPick={p.onTypeChange}
       />
     </>
   )

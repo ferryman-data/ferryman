@@ -18,6 +18,29 @@
 
 PostgreSQL is the only destination for now.
 
+### When the source's columns change
+
+Every run compares the source table with the destination table before it reads, and changes the destination to fit:
+
+| The source… | The destination |
+|---|---|
+| gains a column | gains it too, empty in the rows already there. |
+| widens a column's type (`integer` to `bigint`, `varchar(20)` to `text`, more numeric precision, `real` to `double precision`) | widens the column. |
+| narrows a column's type | keeps its wider column, which holds every new value. |
+| loses a column | keeps it, empty in new rows; the pipeline's page lists it as no longer in the source. |
+| changes a column's type any other way (`text` to `integer`, `date` to `timestamp`) | follows the pipeline's **If a column's type changes** setting, below. |
+
+**If a column's type changes** is set per pipeline, on the wizard's Behavior step:
+
+- **`STOP`** (the default): the run ends with a configuration error naming the column and both types, and so does every later run until the destination column is changed by hand or the setting is changed.
+- **`REBUILD`**: DataRoute changes the destination column itself, without losing a stored value:
+  1. **Converted in place** when every stored value converts to the new type and back to itself unchanged (`integer` to `text`, `date` to `timestamp`). A `timestamp` that gains a time zone is read as UTC.
+  2. **Otherwise kept:** the column is renamed `<column>_before_<yyyymmdd>`, with its values, and a new `<column>` of the new type is added. The next run reads the whole source, whatever the read strategy (an `INCREMENTAL` pipeline from the beginning, a `CDC` pipeline from a new snapshot), and fills the new column where it is empty, `APPEND` included. Until that run succeeds, every run reads in full.
+
+  A rebuild is refused, as under `STOP`, for a primary-key column and for a column a view reads.
+
+Each run lists what it changed in the destination table in its details on the Runs page.
+
 ## What the options mean
 
 | Option | Values |

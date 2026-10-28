@@ -27,6 +27,13 @@ class DeleteStrategy(str, enum.Enum):
     IGNORE = "IGNORE"
 
 
+class TypeChangePolicy(str, enum.Enum):
+    # What a run does when a source column's type changes in a way the destination column can't
+    # take by widening: stop with a configuration error, or change the destination column.
+    STOP = "STOP"
+    REBUILD = "REBUILD"
+
+
 class ScheduleType(str, enum.Enum):
     SLA_DRIVEN = "SLA_DRIVEN"
     FIXED_INTERVAL = "FIXED_INTERVAL"

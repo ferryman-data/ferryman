@@ -13,6 +13,7 @@ const draft: WizardDraft = {
   cursorColumn: 'updated_at',
   writeMode: 'MERGE',
   deleteStrategy: 'IGNORE',
+  typeChange: 'REBUILD',
   primaryKey: ['id'],
   scheduleType: 'FIXED_INTERVAL',
   intervalSeconds: 900,

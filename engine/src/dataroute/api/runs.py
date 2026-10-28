@@ -41,6 +41,7 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None) -> dict:
         "records_deleted": r.records_deleted,
         "error_message": r.error_message,
         "checkpoint_data": r.checkpoint_data,
+        "schema_changes": r.schema_changes,
     }
 
 

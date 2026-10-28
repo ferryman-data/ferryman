@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Iterator
 
-from dataroute.enums import DeleteStrategy, WriteMode
+from dataroute.enums import DeleteStrategy, TypeChangePolicy, WriteMode
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 
@@ -36,6 +36,21 @@ class SourceSchema:
     # The read settings this schema was read with (base.read_schema), defaults and anything the
     # source worked out filled in; None for a source that takes none.
     read_options: dict | None = None
+
+
+@dataclass
+class SchemaChanges:
+    # What preparing the destination changed in its table, each as {"column", "change", "from",
+    # "to"}: change is added, widened, converted (in place, values kept), kept_as (the old column
+    # renamed to "to", its values kept there), not_null_set or not_null_dropped. The executor adds
+    # no_longer_in_source for a column that has just left the source.
+    changes: list[dict] = field(default_factory=list)
+    # Columns that a rebuild added and whose existing rows are still NULL: this run must read the
+    # source in full, and the merge fills them where NULL. The destination keeps this with the
+    # table (a marker on the column), so a run that dies after the change still refills.
+    refill: list[str] = field(default_factory=list)
+    # The table's columns the source no longer has, the destination's own aside.
+    not_in_source: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -192,7 +207,8 @@ class BaseDestination(ABC):
         stream: str,
         current_schema: SourceSchema,
         primary_key_columns: list[str],
-    ) -> None: ...
+        type_change: TypeChangePolicy = TypeChangePolicy.STOP,
+    ) -> SchemaChanges: ...
 
     @abstractmethod
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None: ...
@@ -205,6 +221,7 @@ class BaseDestination(ABC):
         primary_key_columns: list[str],
         write_mode: WriteMode,
         delete_strategy: DeleteStrategy,
+        refill: list[str] | None = None,
     ) -> WriteResult: ...
 
     @abstractmethod
@@ -215,6 +232,7 @@ class BaseDestination(ABC):
         primary_key_columns: list[str],
         delete_strategy: DeleteStrategy,
         full_snapshot: bool = False,
+        refill: list[str] | None = None,
     ) -> WriteResult: ...
 
     @abstractmethod

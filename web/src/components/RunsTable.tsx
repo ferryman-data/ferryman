@@ -14,6 +14,7 @@ import {
 } from '../lib/runs'
 import ConfirmDialog from './ConfirmDialog'
 import { listStatus } from '../lib/listState'
+import { schemaChangeText } from '../lib/schemaChanges'
 import StageProgress from './StageProgress'
 import { FullText } from './Tooltip'
 
@@ -234,6 +235,16 @@ function RunRows({
                   <button type="button" className="danger" onClick={onCancel}>
                     Cancel run
                   </button>
+                </div>
+              )}
+              {r.schema_changes && r.schema_changes.length > 0 && (
+                <div>
+                  <div className="sect">Destination table changes</div>
+                  <ul className="schema-changes">
+                    {r.schema_changes.map((c) => (
+                      <li key={`${c.column}-${c.change}`}>{schemaChangeText(c)}</li>
+                    ))}
+                  </ul>
                 </div>
               )}
               {r.checkpoint_data != null && (

@@ -64,6 +64,9 @@ class PipelineRun(Base):
     records_deleted: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
     error_message: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     checkpoint_data: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
+    # What preparing the destination changed in its table, as {column, change, from, to} items
+    # (connectors.base.SchemaChanges); NULL when it changed nothing.
+    schema_changes: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
 
     __table_args__ = (
         # Partial unique index: prevents duplicate scheduled runs per pipeline.

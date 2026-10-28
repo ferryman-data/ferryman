@@ -276,3 +276,30 @@ describe('RunsTable keyboard access', () => {
     expect(screen.queryByText('boom')).toBeNull()
   })
 })
+
+describe('RunsTable destination table changes', () => {
+  it('lists what a run changed in the destination in its expanded row, and nothing when it changed nothing', () => {
+    render(
+      <RunsTable
+        runs={[
+          run({
+            schema_changes: [
+              { column: 'email', change: 'added', to: 'text' },
+              { column: 'legacy', change: 'no_longer_in_source' },
+            ],
+          }),
+        ]}
+      />,
+    )
+    fireEvent.click(screen.getByText('Succeeded'))
+    expect(screen.getByText('Destination table changes')).toBeInTheDocument()
+    expect(screen.getByText('Added email (text)')).toBeInTheDocument()
+    expect(screen.getByText('legacy is no longer in the source: kept, empty in new rows')).toBeInTheDocument()
+  })
+
+  it('shows no changes section for a run that changed nothing', () => {
+    render(<RunsTable runs={[run({ schema_changes: null })]} />)
+    fireEvent.click(screen.getByText('Succeeded'))
+    expect(screen.queryByText('Destination table changes')).toBeNull()
+  })
+})

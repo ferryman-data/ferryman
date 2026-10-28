@@ -1226,3 +1226,46 @@ def test_same_named_tables_from_two_source_schemas_land_in_two_destination_schem
     assert _scalar_rows(pg_config, "SELECT id, total FROM dst_sales.orders ORDER BY id") == [(1, 10)]
     assert _scalar_rows(pg_config, "SELECT id, total FROM dst_archive.orders ORDER BY id") == [
         (1, 99), (2, 98)]
+
+
+def test_a_rebuilt_column_is_refilled_past_the_watermark_end_to_end(pg_config, session, tenant):
+    # INCREMENTAL + APPEND is the hardest case: the watermark skips the existing rows and APPEND
+    # never rewrites one, yet the rebuilt column must be filled in them, from the source.
+    from dataroute.enums import TypeChangePolicy
+
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.docs (id int PRIMARY KEY, code text, updated_at timestamptz)")
+        cur.execute("INSERT INTO src.docs VALUES (1, 'abc', '2026-01-01'), (2, '12', '2026-01-01')")
+    run = _pipeline(session, tenant, pg_config, ReadStrategy.INCREMENTAL, "rebuild")
+    session.execute(sa.update(Pipeline).where(Pipeline.name == "rebuild").values(
+        write_mode=WriteMode.APPEND, read_config={"cursor_column": "updated_at"},
+        type_change=TypeChangePolicy.REBUILD,
+    ))
+    session.commit()
+    run()
+
+    with conn.cursor() as cur:
+        # The source's code becomes an integer; no row's updated_at moves.
+        cur.execute("ALTER TABLE src.docs DROP COLUMN code")
+        cur.execute("ALTER TABLE src.docs ADD COLUMN code integer")
+        cur.execute("UPDATE src.docs SET code = id * 10")
+    second = run()
+
+    kept = second.schema_changes[0]["kept_as"]
+    assert second.schema_changes == [{
+        "column": "code", "change": "kept_as", "from": "text", "to": "integer", "kept_as": kept,
+    }]
+    with conn.cursor() as cur:
+        cur.execute(f"SELECT id, code, {kept} FROM dst.docs ORDER BY id")
+        assert cur.fetchall() == [(1, 10, "abc"), (2, 20, "12")]
+        cur.execute("SELECT col_description('dst.docs'::regclass, attnum) FROM pg_attribute "
+                    "WHERE attrelid = 'dst.docs'::regclass AND attname = 'code'")
+        assert cur.fetchone()[0] is None
+
+    third = run()
+    assert third.schema_changes is None
+    assert third.records_extracted == 0
+    conn.close()

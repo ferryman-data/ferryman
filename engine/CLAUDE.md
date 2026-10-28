@@ -37,7 +37,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Every new model is imported in `db/models/__init__.py`, `alembic/env.py` and `tests/conftest.py`.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0028` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0029` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets it.
@@ -64,7 +64,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - `connect(config)`, `discover(stream) -> SourceSchema`, `extract(stream, state)`, `close()`;
   - optional: `list_streams`, `list_namespaces`, `has_unique_key`, `replica_identity_columns`, `extracted_full_snapshot`, `checkpoint`, `cleanup_stale_slots`, `cdc_prerequisites`/`cdc_prerequisite_problems`, `cancel`.
 - **Destination contract:**
-  - `prepare_staging_table`, `write_staging`, `merge_to_final`, `apply_changes(..., full_snapshot=)`, `drop_staging_table`, `cleanup_stale_staging_tables`, `close()`;
+  - `prepare_staging_table(..., type_change=) -> SchemaChanges`, `write_staging`, `merge_to_final(..., refill=)`, `apply_changes(..., full_snapshot=, refill=)`, `drop_staging_table`, `cleanup_stale_staging_tables`, `close()`;
   - plus the namespace methods, `connect_for_namespaces`, `target_schema`, `max_name_bytes` and `cancel`.
 - Capabilities are declared (`supported_strategies`, `supported_write_modes`, `supported_delete_strategies`) and enforced by `validation.validate_capabilities`. Every connector sets `display_name`.
 - **`config_schema`:**
@@ -126,8 +126,11 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - JSON is never decoded and re-encoded;
   - U+0000 is dropped.
 - **Schema mirroring:**
-  - Add columns and widen compatible types.
-  - A narrowing or incompatible change is a `CONFIG_ERROR`.
+  - Add columns and widen compatible types; a narrowed source type keeps the wider column.
+  - An incompatible type change follows the pipeline's `type_change` (`TypeChangePolicy`): `STOP` is a `CONFIG_ERROR` naming the fix; `REBUILD` converts in place only when every stored value converts and back unchanged (never into `char(n)` from another type, under `TimeZone` UTC), else renames the column `<col>_before_<yyyymmdd>` (`_kept_name`) and adds it anew.
+  - A rebuild's markers are column comments (`_REFILLING`, `_KEPT`), committed with its DDL, never control-plane state. A run that finds a refilling column reads in full (`executor._full_read`); the merge fills it where NULL and clears the marker in its own transaction (`_refill`), and a CDC change batch never does.
+  - Never rebuild a primary-key column or one a view reads.
+  - `prepare_staging_table` returns `SchemaChanges`; the run records them (`schema_changes`, plus `no_longer_in_source` for a column that just left) and the pipeline its `columns_not_in_source`.
   - Never drop a column or mirror defaults or CHECKs.
   - NOT NULL follows the source, except on added columns and primary-key columns.
 - `WriteResult` counts are `None` when unknown, never a guessed zero. "Updated" means rewritten.

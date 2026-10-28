@@ -10,6 +10,7 @@ from dataroute.enums import (
     PipelineStatus,
     ReadStrategy,
     ScheduleType,
+    TypeChangePolicy,
     WriteMode,
 )
 
@@ -44,6 +45,17 @@ class Pipeline(Base):
     delete_strategy: Mapped[DeleteStrategy] = mapped_column(
         sa.Enum(DeleteStrategy, name="delete_strategy", native_enum=False, length=50),
         nullable=False,
+    )
+    type_change: Mapped[TypeChangePolicy] = mapped_column(
+        sa.Enum(TypeChangePolicy, name="type_change_policy", native_enum=False, length=50),
+        nullable=False,
+        default=TypeChangePolicy.STOP,
+        server_default=TypeChangePolicy.STOP.value,
+    )
+    # The destination's columns the source no longer has, as the latest run to prepare the
+    # destination found them (its own kept columns aside). NULL when there are none.
+    columns_not_in_source: Mapped[list | None] = mapped_column(
+        sa.JSON(none_as_null=True), nullable=True
     )
     schedule_type: Mapped[ScheduleType] = mapped_column(
         sa.Enum(ScheduleType, name="schedule_type", native_enum=False, length=50),

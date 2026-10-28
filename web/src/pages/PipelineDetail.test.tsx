@@ -69,6 +69,7 @@ const options = {
   read_strategies: [],
   write_modes: [],
   delete_strategies: [],
+  type_change_policies: [],
   schedule_types: [],
   run_statuses: [{ value: 'FAILED', description: 'broke' }],
   run_timeout_default_seconds: 86400,
@@ -610,5 +611,24 @@ describe('PipelineDetail totals and charts', () => {
     renderPage()
     expect(await screen.findByRole('button', { name: 'Restart Demo from…' })).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('starts from the beginning')
+  })
+})
+
+describe('PipelineDetail schema evolution', () => {
+  it('shows the type-change policy and the columns no longer in the source', async () => {
+    stub({ pipeline: { ...pipeline, type_change: 'REBUILD', columns_not_in_source: ['legacy', 'old_code'] } })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Type changes')).toBeInTheDocument())
+    expect(screen.getByText('REBUILD')).toHaveClass('tag', 'tone-violet')
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'No longer in the source: legacy, old_code. Kept in the destination, empty in new rows.',
+    )
+  })
+
+  it('says nothing about missing columns when there are none', async () => {
+    stub({ pipeline: { ...pipeline, type_change: 'STOP', columns_not_in_source: [] } })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('STOP')).toBeInTheDocument())
+    expect(screen.queryByText(/No longer in the source/)).toBeNull()
   })
 })

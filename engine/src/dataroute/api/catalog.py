@@ -1,6 +1,6 @@
 from dataroute import cloud
 from dataroute.config import Settings
-from dataroute.enums import DeleteStrategy, ReadStrategy, RunStatus, ScheduleType, WriteMode
+from dataroute.enums import DeleteStrategy, ReadStrategy, RunStatus, ScheduleType, TypeChangePolicy, WriteMode
 
 # Human descriptions (tooltip copy) live in the API layer, not the engine core.
 _DESCRIPTIONS = {
@@ -20,6 +20,12 @@ _DESCRIPTIONS = {
         "HARD_DELETE": "Rows deleted (or absent) at the source are deleted from the destination.",
         "SOFT_DELETE": "Rows absent at the source are marked with a _deleted_at timestamp "
                        "instead of being removed.",
+    },
+    "type_change": {
+        "STOP": "Stop the pipeline with a configuration error until someone changes the "
+                "destination column.",
+        "REBUILD": "Change the destination column: convert its values, or keep them in a renamed "
+                   "column and refill it from the source.",
     },
     "schedule_type": {
         "FIXED_INTERVAL": "Run on a fixed cadence (every N minutes/hours).",
@@ -62,6 +68,7 @@ def build_options() -> dict:
         "read_strategies": _options(ReadStrategy, "read_strategy"),
         "write_modes": _options(WriteMode, "write_mode"),
         "delete_strategies": _options(DeleteStrategy, "delete_strategy"),
+        "type_change_policies": _options(TypeChangePolicy, "type_change"),
         "schedule_types": _options(ScheduleType, "schedule_type"),
         "run_statuses": _options(RunStatus, "run_status"),
         "constraints": _CONSTRAINTS,
