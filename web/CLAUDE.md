@@ -166,6 +166,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Form labels:** `.form label` stacks a label above its control. A label that lays out its own contents (`.radio-block`, `.perm`, `.opt` …) must be in that rule's `:not()` list, or its radio lands above its text.
 - **Color roles:**
   - Lime (`--accent`) is signal only: focus, active nav, selection, brand, the PK tag, switches, and the hover of an icon button with no `act-*` class.
+  - A highlighted row, option or chart band is `--highlight`, never `--surface-2` or `--accent-soft`.
   - Primary buttons are neutral (`--primary-bg`/`--primary-fg`).
 - **Contrast:**
   - Text tokens keep at least 4.5:1 on `--bg`, `--surface` and `--surface-2` in both themes, and controls at least 3:1. Measure a new or changed token against all three.
