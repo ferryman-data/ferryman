@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.4.0](https://github.com/nathan-sauer/DataRoute/compare/v0.3.0...v0.4.0) (2026-10-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* Blob Storage reads now fetch up to 8 files at once, opening up to 9 connections to the storage account per run. Set DATAROUTE_BLOB_READ_CONCURRENCY on the workers to tune it, or to 1 to read files one after another as before.
+* migration 0030 adds pipelines.max_rows_per_run and pipelines.backfill; run it before starting the new API, worker and scheduler.
+* migration 0029 merges source_configs and destination_configs into connections; every connection keeps its id and role. The API's connection field role ("source") is now roles (["source"]), on create, update and every response, and GET /connections/{id}/namespaces needs ?role= for a connection that is both.
+
+### Features
+
+* a connection can be a source, a destination or both ([c0a3fff](https://github.com/nathan-sauer/DataRoute/commit/c0a3ffff993e1210e3ac0b524cdcba796d749587))
+* cap the rows an incremental run reads, carrying on in the next run ([3117337](https://github.com/nathan-sauer/DataRoute/commit/311733792440d336d7c54a5c1acfb3df07d7eb0e))
+
+
+### Bug fixes
+
+* renew a cloud credential's token during a long Blob Storage read ([b5c516a](https://github.com/nathan-sauer/DataRoute/commit/b5c516a1e937dfe4056e0b2b8329368107be695e))
+
+
+### Performance
+
+* fetch a Blob Storage folder's files at once, and list it once a run ([ddde1ff](https://github.com/nathan-sauer/DataRoute/commit/ddde1ffd0267c6a38e4501e45ee0087378d826c3))
+
+
+### Design
+
+* highlight table rows, Select options and chart bands in one lime ([99df5b8](https://github.com/nathan-sauer/DataRoute/commit/99df5b85c9841a39637b08994dfa24f45b2cafbd))
+
 ## [0.3.0](https://github.com/nathan-sauer/DataRoute/compare/v0.2.0...v0.3.0) (2026-10-28)
 
 
