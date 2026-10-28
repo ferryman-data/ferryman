@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Iterator
+from typing import Callable, Iterator
 
 from dataroute.enums import DeleteStrategy, TypeChangePolicy, WriteMode
 from dataroute.errors import PipelineConfigError
@@ -95,6 +95,9 @@ class BaseSource(ABC):
     # The token to sign in with instead, set by secrets.resolve_connection on this instance just
     # before connect(), so it never sits in a config. None signs in with the config's password.
     cloud_token: str | None = None
+    # Makes a fresh token from the same credential, set alongside cloud_token, for a connector
+    # whose every request signs in (Blob Storage) and whose read can outlast one token.
+    renew_cloud_token: Callable[[], str] | None = None
     # JSON Schema of the settings a pipeline gives this source on how to read its stream (a
     # folder's file format), stored as read_config.options and fixed once the pipeline exists.
     # Empty: the source takes none.
@@ -193,6 +196,7 @@ class BaseDestination(ABC):
     cloud_replaces: tuple[str, ...] = ("password",)
     cloud_needs: dict[str, str] = {}
     cloud_token: str | None = None
+    renew_cloud_token: Callable[[], str] | None = None
     # JSON Schema of the settings a pipeline gives this destination (where it writes): a
     # `namespace` and a `table` today. A property's `x-default-from` ("source.namespace",
     # "source.stream") says what the wizard prefills it with.

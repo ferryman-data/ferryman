@@ -1,3 +1,4 @@
+import base64
 import email.message
 import functools
 import http.server
@@ -71,6 +72,8 @@ class FakeStorage:
         self.now = NOW
         self.refuse: dict[str, tuple[int, str]] = {}
         self.on_get = None
+        # Bearer tokens Storage no longer takes, as when one has expired.
+        self.expired: set[str] = set()
 
     def put(self, name: str, body: bytes, modified: datetime, container: str = "data") -> None:
         self.containers.setdefault(container, {})[name] = (body, modified, f"0x{uuid.uuid4().hex[:12].upper()}")
@@ -83,6 +86,8 @@ class FakeStorage:
         url = urllib.parse.urlsplit(full_url)
         query = dict(urllib.parse.parse_qsl(url.query))
         path = urllib.parse.unquote(url.path.lstrip("/"))
+        if headers.get("authorization", "").removeprefix("Bearer ") in self.expired:
+            return self._fail(401, "InvalidAuthenticationInfo")
         for kind, (status, code) in self.refuse.items():
             if kind in ("all", "containers" if not path else "blobs" if "/" not in path else "get"):
                 return self._fail(status, code)
@@ -132,9 +137,10 @@ def storage(mocker):
     return fake
 
 
-def _source(config=None, token=None, options=None) -> AzureBlobSource:
+def _source(config=None, token=None, options=None, renew=None) -> AzureBlobSource:
     source = AzureBlobSource()
     source.cloud_token = token
+    source.renew_cloud_token = renew
     apply_read_options(source, {"options": options} if options is not None else None)
     source.connect({"account": "acct", "container": "data", "sas_token": SAS, **(config or {})})
     return source
@@ -731,6 +737,83 @@ def test_cancel_stops_a_read_between_chunks(storage):
     source.cancel()
     with pytest.raises(RuntimeError, match="canceled"):
         _rows(source)
+
+
+# --- a cloud credential's token, renewed ---------------------------------------------------------
+
+
+def _jwt(expires: datetime) -> str:
+    def part(value):
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+    return f"{part({'alg': 'RS256'})}.{part({'exp': int(expires.timestamp())})}.sig"
+
+
+def _renewals(*tokens):
+    made = []
+
+    def renew():
+        made.append(tokens[len(made)])
+        return made[-1]
+
+    return renew, made
+
+
+def test_a_token_near_its_expiry_is_renewed_before_a_request_goes_out(storage):
+    old = _jwt(datetime.now(timezone.utc) + timedelta(minutes=2))
+    renew, made = _renewals("fresh")
+    _source({"sas_token": None}, token=old, renew=renew)
+    assert made == ["fresh"]
+    assert storage.requests[-1][1]["authorization"] == "Bearer fresh"
+
+
+def test_a_token_far_from_its_expiry_is_kept(storage):
+    token = _jwt(datetime.now(timezone.utc) + timedelta(hours=1))
+    renew, made = _renewals()
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    assert len(_rows(_source({"sas_token": None}, token=token, renew=renew))) == 1
+    assert made == []
+    assert {h["authorization"] for _, h in storage.requests} == {f"Bearer {token}"}
+
+
+def test_a_token_whose_expiry_cant_be_read_is_renewed_on_a_schedule(storage, mocker):
+    mocker.patch.object(blob, "_RENEW_UNREADABLE_AFTER", timedelta(0))
+    renew, made = _renewals("fresh", "fresher")
+    _source({"sas_token": None}, token="opaque", renew=renew)
+    assert made == ["fresh"]
+
+
+def test_a_token_storage_refuses_is_renewed_once_and_the_request_tried_again(storage):
+    # Expired early, or a clock behind: a 401 renews it whatever its exp claim said.
+    token = _jwt(datetime.now(timezone.utc) + timedelta(hours=1))
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    renew, made = _renewals("fresh")
+    source = _source({"sas_token": None}, token=token, renew=renew)
+    storage.expired.add(token)
+    assert len(_rows(source)) == 1
+    assert made == ["fresh"]
+
+
+def test_a_renewed_token_storage_also_refuses_fails_the_run_to_be_retried(storage):
+    token = _jwt(datetime.now(timezone.utc) + timedelta(hours=1))
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    renew, made = _renewals("fresh", "fresher")
+    source = _source({"sas_token": None}, token=token, renew=renew)
+    storage.expired.update({token, "fresh"})
+    with pytest.raises(ConnectionError, match="InvalidAuthenticationInfo") as exc:
+        _rows(source)
+    assert not isinstance(exc.value, PipelineConfigError)
+    assert made == ["fresh"]
+
+
+def test_a_sas_connection_has_nothing_to_renew(storage):
+    renew, made = _renewals("fresh")
+    source = _source(renew=renew)
+    storage.refuse["containers"] = (401, "InvalidAuthenticationInfo")
+    storage.refuse["blobs"] = (401, "InvalidAuthenticationInfo")
+    with pytest.raises(ConnectionError, match="InvalidAuthenticationInfo"):
+        source.discover("sales")
+    assert made == []
 
 
 # --- INCREMENTAL --------------------------------------------------------------------------------

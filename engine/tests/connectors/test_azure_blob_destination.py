@@ -103,7 +103,7 @@ def test_connect_checks_the_host_as_a_destination_and_signs_in_now(mocker):
     dest = AzureBlobDestination()
     dest.connect({"account": "acct", "container": "lake", "sas_token": "https://x/?sv=1&sig=abc"})
     check.assert_called_once_with("acct.blob.core.windows.net", 443, destination=True)
-    service.assert_called_once_with("acct", "192.0.2.10", sas="sv=1&sig=abc", token=None)
+    service.assert_called_once_with("acct", "192.0.2.10", sas="sv=1&sig=abc", token=None, renew=None)
     service.return_value.probe.assert_called_once_with("lake")
 
 

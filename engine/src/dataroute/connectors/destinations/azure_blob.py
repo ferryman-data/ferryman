@@ -333,7 +333,9 @@ class AzureBlobDestination(BaseDestination):
         endpoint = check_endpoint(f"{account}.blob.core.windows.net", 443, destination=True)
         self._account, self._sas = account, sas
         self._container = config.get("container") or None
-        self._service = _BlobService(account, endpoint.address, sas=sas, token=self.cloud_token)
+        self._service = _BlobService(
+            account, endpoint.address, sas=sas, token=self.cloud_token, renew=self.renew_cloud_token
+        )
         # Signs in now, so a wrong token, SAS or container fails the connection's Test.
         self._service.probe(self._container)
 

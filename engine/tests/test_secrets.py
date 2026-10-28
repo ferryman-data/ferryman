@@ -255,6 +255,21 @@ def test_a_credential_s_token_goes_to_the_connector(session, tenant, monkeypatch
     assert asked == [("postgres", "azure", credential.settings, "cloud-secret", _AZURE_CFG["host"])]
 
 
+def test_a_credential_s_renewal_makes_a_fresh_token_without_the_session(session, tenant, monkeypatch):
+    # A read longer than a token's life renews it from another thread, after the session has
+    # moved on: the renewal has what it needs already.
+    f = Fernet(Fernet.generate_key())
+    credential = _cloud_credential(session, tenant.id, f)
+    tokens = iter(["first", "second"])
+    monkeypatch.setattr(cloud, "database_token", lambda database, provider, settings, secret, config: next(tokens))
+    connector = _pg()
+    resolve_connection(_AZURE_CFG, credential.id, DbSecretResolver(session, f), session,
+                       connector=connector, tenant_id=tenant.id)
+    session.close()
+    assert connector.cloud_token == "first"
+    assert connector.renew_cloud_token() == "second"
+
+
 def test_a_config_the_credential_may_not_sign_in_to_is_a_config_error(session, tenant, monkeypatch):
     f = Fernet(Fernet.generate_key())
     credential = _cloud_credential(session, tenant.id, f)

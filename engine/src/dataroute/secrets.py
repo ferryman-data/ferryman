@@ -195,7 +195,12 @@ def resolve_connection(
     if problem:
         raise PipelineConfigError(problem)
     secret = resolver.resolve(credential.secret_id.hex, tenant_id)
-    connector.cloud_token = cloud.database_token(
-        connector.cloud_database, credential.provider, credential.settings, secret, out
-    )
+    # Copied, so a renewal from another thread later in the run never reads through the session.
+    database, provider, settings = connector.cloud_database, credential.provider, dict(credential.settings)
+
+    def sign_in() -> str:
+        return cloud.database_token(database, provider, settings, secret, out)
+
+    connector.cloud_token = sign_in()
+    connector.renew_cloud_token = sign_in
     return out
