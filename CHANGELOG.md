@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0](https://github.com/nathan-sauer/DataRoute/compare/v0.1.0...v0.2.0) (2026-10-27)
+
+
+### Features
+
+* connector icons beside connections and pipelines ([85e72b8](https://github.com/nathan-sauer/DataRoute/commit/85e72b8cde16e9ac169bae6b1a55385fd52b7226))
+* show a file-based pipeline's file format in its icon ([47bc1cd](https://github.com/nathan-sauer/DataRoute/commit/47bc1cd84bedeeabf7206aa4dd6e54f274ee8519))
+
+
+### Bug fixes
+
+* keep Blob Storage's connection open and retry what fails in passing ([c9d0f62](https://github.com/nathan-sauer/DataRoute/commit/c9d0f629900e6fc97a7ca2cd37c41b484451dd21))
+
 ## 0.1.0 (2026-10-27)
 
 
