@@ -474,3 +474,17 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 - **Stored names** move in migration 0027: canceled runs' status (`RunStatus` is a non-native Enum, so a `CANCELLED` row would fail to load under the new code), the permission in custom roles (built-in roles are code, and keys can never hold it), and the organization audit events' action and target type, so the log keeps naming them. It runs both ways.
 - **Kept:** "cancellation" (the US spelling too), `aria-labelledby` (an HTML attribute), the decision records, the specs, the changelog and the applied migrations, which record what was written then.
 - **Breaking:** API clients and scripts that call `/organisation`, compare a run's status with `CANCELLED`, or a dashboard on `dataroute_runs_finished_total{outcome="cancelled"}`.
+
+## A place joined as its connector says (2026-10-28)
+
+- **Asked for:** the route showed a Delta table as `lake.my orders`. A container and its folder were joined with the `.` every connector used. But `.` is part of a folder name, and the path is `lake/sales/orders`.
+- **Where the separator comes from:**
+  - The connector declares it (`namespace_separator`: `.` by default, `/` for Blob Storage's source and destination).
+  - The API publishes it on the catalog's `namespace` and on each pipeline's `reads_from`/`writes_to`.
+  - The SPA joins with it (`lib/target.ts:placeText`), so where a pipeline reads and writes stays the server's answer.
+  - The wizard's route header, its "already writes" blocker and the suggested pipeline name use the same join, as do the pipelines list, the detail page, the edit form and the drop-table confirmation.
+- **Found while checking it:**
+  - **The duplicate-target check went blind.** The wizard asked for a destination's namespaces, then the pipelines already writing it, in one `try`. When listing the namespaces failed (a destination that couldn't be reached), the writers were never fetched, so the check said nothing. The server still refuses the duplicate on create (409).
+  - **The fix:** the two requests are now separate (`loadDestination`). The writers come from the control plane and never depend on reaching the destination.
+  - **No pointless listing:** a namespace the connection fixes, on a destination that can't create one, isn't listed at all, since the list could only fail. That was the red "Could not list namespaces" line on a Delta connection with a container.
+- **Wording:** a taken place is named in the destination's own words ("already writes this folder. Choose another folder or container."), from its `target_schema` title.

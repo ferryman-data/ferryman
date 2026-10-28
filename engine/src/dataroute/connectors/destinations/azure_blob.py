@@ -249,6 +249,7 @@ class AzureBlobDestination(BaseDestination):
     ]
     namespace_key = "container"
     namespace_label = "Container"
+    namespace_separator = "/"
     cloud_database = cloud.AZURE_BLOB
     cloud_replaces = ("sas_token",)
     cloud_needs = {

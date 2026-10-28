@@ -93,7 +93,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - The REST client, the SAS and account parsing, delta-rs's sign-in (`delta_options`) and `_delta_reason` live in `connectors/blob.py`, shared by the source and the destination (`destinations/azure_blob.py`, below).
 - **Streams and namespaces:**
   - A stream is a bare table name in the connection's namespace. A dot is part of the name; there is no `schema.table`.
-  - Never name "schema" outside a connector: namespaces go through `namespace_key`/`namespace_label`/`default_namespace`.
+  - Never name "schema" outside a connector: namespaces go through `namespace_key`/`namespace_label`/`default_namespace`, and `namespace_separator` joins one to a stream for display (`.`, or `/` for a container), published on the catalog's `namespace` and on `reads_from`/`writes_to`.
   - The pipeline's choice is `read_config.namespace`, applied with `validation.apply_namespace`.
 - `stream`, `target_config` and `read_config.namespace` can't change on update (400). Two pipelines writing the same effective `(namespace, table)` on one destination are refused on create and `/pipelines/validate` (409), never at run time. The same goes for `max_name_bytes` and `max_name_chars` (`validation.check_name_lengths`), and for a table name the destination's `target_schema` refuses (`validation.check_target_table`, its `pattern` explained by `x-pattern-hint`): older pipelines keep running.
 - `validation.effective_target` is the only place that works out where a pipeline writes, and `effective_source`/`effective_namespace` where it reads. Don't re-derive either.

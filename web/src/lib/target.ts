@@ -1,9 +1,16 @@
-export function writesToText(target: { namespace: string | null; table: string } | null | undefined): string {
-  if (!target) return '—'
-  return target.namespace ? `${target.namespace}.${target.table}` : target.table
+import type { Place } from '../api/client'
+
+// A table inside its namespace, joined as its connector says ('.', or '/' for a container).
+export function placeText(namespace: string | null | undefined, table: string, separator = '.'): string {
+  return namespace ? `${namespace}${separator}${table}` : table
 }
 
-// One end of a route: the connection, where inside it (namespace.table), and optionally a link
+export function writesToText(target: Place | null | undefined): string {
+  if (!target) return '—'
+  return placeText(target.namespace, target.table, target.separator)
+}
+
+// One end of a route: the connection, where inside it (placeText), and optionally a link
 // to the connection.
 export interface RouteEnd {
   connection: string

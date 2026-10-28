@@ -70,6 +70,13 @@ export interface JsonSchemaProp {
   'x-when'?: Record<string, string | string[]>
 }
 
+// A table inside its namespace, as the server says to show it: sales.orders, lake/sales/orders.
+export interface Place {
+  namespace: string | null
+  table: string
+  separator?: string
+}
+
 // What a source says a pipeline may set about how it reads its stream (a folder's file format),
 // stored as read_config.options.
 export interface ReadSchema {
@@ -101,7 +108,8 @@ export interface ConnectorCatalogEntry {
   supported_strategies?: string[]
   // Sources with a level above their streams (a schema, a database) that a connection may
   // leave unset: the config key it lives under, the connector's word for it, its default.
-  namespace?: { key: string; label: string; default: string | null; creatable?: boolean }
+  // separator: what joins a namespace to a table when one is shown ('.', or '/' for a container).
+  namespace?: { key: string; label: string; default: string | null; creatable?: boolean; separator?: string }
   // Destinations: what a pipeline can set about where it writes (namespace, table).
   target_schema?: TargetSchema
   read_schema?: ReadSchema | null
@@ -229,10 +237,10 @@ export interface Pipeline {
   next_run?: NextRun | null
   // Where the pipeline writes, as the server works it out (the connection's namespace and the
   // stream's name unless the pipeline says otherwise).
-  writes_to?: { namespace: string | null; table: string } | null
+  writes_to?: Place | null
   // Where it reads, the same way: the pipeline's namespace, else the connection's, else the
   // connector's default.
-  reads_from?: { namespace: string | null; table: string } | null
+  reads_from?: Place | null
   // Set from "Restart from…": where the next run starts instead of the last checkpoint, until a
   // run succeeds.
   restart?: Restart | null

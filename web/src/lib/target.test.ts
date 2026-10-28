@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { routeEndText, writesToText } from './target'
+import { placeText, routeEndText, writesToText } from './target'
 
 describe('writesToText', () => {
   it('puts the namespace before the table', () => {
     expect(writesToText({ namespace: 'sales', table: 'orders' })).toBe('sales.orders')
+  })
+
+  it('joins a container and its folder with the separator the server gives', () => {
+    expect(writesToText({ namespace: 'lake', table: 'sales/orders', separator: '/' })).toBe(
+      'lake/sales/orders',
+    )
+    expect(placeText('lake', 'orders', '/')).toBe('lake/orders')
+    expect(placeText('', 'orders', '/')).toBe('orders')
   })
 
   it('is just the table for a destination without a namespace', () => {

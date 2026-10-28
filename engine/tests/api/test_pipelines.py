@@ -1435,9 +1435,9 @@ def test_a_pipeline_reports_where_it_writes_by_default(client, user):
 
     made = client.post("/pipelines", json=_payload(s, d)).json()
 
-    assert made["writes_to"] == {"namespace": "public", "table": "orders"}
+    assert made["writes_to"] == {"namespace": "public", "table": "orders", "separator": "."}
     assert client.get(f"/pipelines/{made['id']}").json()["writes_to"] == {
-        "namespace": "public", "table": "orders"}
+        "namespace": "public", "table": "orders", "separator": "."}
 
 
 def test_a_pipeline_reports_the_target_it_was_given(client, user):
@@ -1447,7 +1447,7 @@ def test_a_pipeline_reports_the_target_it_was_given(client, user):
     made = client.post("/pipelines", json=_payload(
         s, d, target_config={"namespace": "archive", "table": "orders_copy"})).json()
 
-    assert made["writes_to"] == {"namespace": "archive", "table": "orders_copy"}
+    assert made["writes_to"] == {"namespace": "archive", "table": "orders_copy", "separator": "."}
 
 
 def test_the_connections_own_schema_is_where_it_writes_when_the_target_names_none(client, user):
@@ -1457,7 +1457,7 @@ def test_the_connections_own_schema_is_where_it_writes_when_the_target_names_non
 
     made = client.post("/pipelines", json=_payload(s, pinned, target_config={"table": "t"})).json()
 
-    assert made["writes_to"] == {"namespace": "warehouse", "table": "t"}
+    assert made["writes_to"] == {"namespace": "warehouse", "table": "t", "separator": "."}
 
 
 def test_the_list_reports_it_for_every_pipeline(client, user):
@@ -1470,8 +1470,8 @@ def test_the_list_reports_it_for_every_pipeline(client, user):
     listed = {p["name"]: p["writes_to"] for p in client.get("/pipelines").json()}
 
     assert listed == {
-        "a": {"namespace": "public", "table": "a_t"},
-        "b": {"namespace": "dst2", "table": "b_t"},
+        "a": {"namespace": "public", "table": "a_t", "separator": "."},
+        "b": {"namespace": "dst2", "table": "b_t", "separator": "."},
     }
 
 
@@ -1484,7 +1484,7 @@ def test_a_pipeline_whose_destination_connector_is_gone_still_lists(client, user
     got = client.get(f"/pipelines/{made['id']}")
 
     assert got.status_code == 200
-    assert got.json()["writes_to"] == {"namespace": None, "table": "orders"}
+    assert got.json()["writes_to"] == {"namespace": None, "table": "orders", "separator": "."}
 
 
 def test_a_pipeline_reports_where_it_reads_by_default(client, user):
@@ -1493,9 +1493,9 @@ def test_a_pipeline_reports_where_it_reads_by_default(client, user):
 
     made = client.post("/pipelines", json=_payload(s, d)).json()
 
-    assert made["reads_from"] == {"namespace": "public", "table": "orders"}
+    assert made["reads_from"] == {"namespace": "public", "table": "orders", "separator": "."}
     assert client.get(f"/pipelines/{made['id']}").json()["reads_from"] == {
-        "namespace": "public", "table": "orders"}
+        "namespace": "public", "table": "orders", "separator": "."}
 
 
 def test_a_pipeline_reports_the_connector_at_each_end(client, user):
@@ -1516,7 +1516,7 @@ def test_a_pipeline_reports_the_namespace_it_was_given_to_read(client, user):
     made = client.post("/pipelines", json=_payload(
         s, d, read_config={"cursor_column": "updated_at", "namespace": "sales"})).json()
 
-    assert made["reads_from"] == {"namespace": "sales", "table": "orders"}
+    assert made["reads_from"] == {"namespace": "sales", "table": "orders", "separator": "."}
 
 
 def test_the_source_connections_own_schema_is_where_it_reads(client, user):
@@ -1526,7 +1526,7 @@ def test_the_source_connections_own_schema_is_where_it_reads(client, user):
 
     made = client.post("/pipelines", json=_payload(pinned, d)).json()
 
-    assert made["reads_from"] == {"namespace": "archive", "table": "orders"}
+    assert made["reads_from"] == {"namespace": "archive", "table": "orders", "separator": "."}
 
 
 def test_the_list_reports_where_each_pipeline_reads(client, user):
@@ -1539,8 +1539,8 @@ def test_the_list_reports_where_each_pipeline_reads(client, user):
     listed = {p["name"]: p["reads_from"] for p in client.get("/pipelines").json()}
 
     assert listed == {
-        "a": {"namespace": "public", "table": "a_t"},
-        "b": {"namespace": "archive", "table": "b_t"},
+        "a": {"namespace": "public", "table": "a_t", "separator": "."},
+        "b": {"namespace": "archive", "table": "b_t", "separator": "."},
     }
 
 
@@ -1571,6 +1571,8 @@ def test_a_delta_folder_the_destination_cant_take_is_refused_on_create(client, u
     assert "can't be used: use letters, digits" in refused.json()["detail"]
     assert "name the destination table" in refused.json()["detail"]
     assert named.status_code == 201
+    # A folder is shown in its container as its path is: lake/sales/my-orders.
+    assert named.json()["writes_to"] == {"namespace": "lake", "table": "sales/my-orders", "separator": "/"}
 
 
 def test_the_limit_counts_bytes_not_characters_in_the_api_too(client, user):

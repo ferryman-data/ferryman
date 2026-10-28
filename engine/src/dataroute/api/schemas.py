@@ -190,6 +190,8 @@ class NextRunOut(BaseModel):
 class PlaceOut(BaseModel):
     namespace: str | None
     table: str
+    # What joins the two when shown (the connector's namespace_separator).
+    separator: str = "."
 
 
 class RestartOut(BaseModel):
@@ -315,6 +317,7 @@ class NamespaceOut(BaseModel):
     label: str
     default: str | None = None
     creatable: bool | None = None
+    separator: str = "."
 
 
 class CatalogConnectorOut(BaseModel):

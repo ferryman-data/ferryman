@@ -1235,6 +1235,80 @@ describe('Wizard destination target', () => {
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
   })
 
+  it('still finds the pipelines writing a table when the destination cannot be reached', async () => {
+    // The list of writers comes from the control plane; a failed namespace listing hid it.
+    vi.mocked(api.listNamespaces).mockImplementation(async (id: string) => {
+      if (id === 'd1') throw new Error('Could not list namespaces: could not resolve host name')
+      return { namespaces: ['archive', 'public', 'sales'] }
+    })
+    vi.mocked(api.listTargets).mockResolvedValue({
+      targets: [
+        { namespace: 'sales', table: 'orders', pipeline: { id: 'p1', name: 'one' } },
+        { namespace: 'sales', table: 'sales_orders', pipeline: { id: 'p2', name: 'two' } },
+      ],
+    })
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Schema', 'sales')
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'pg-dst (postgres)')
+
+    await screen.findByText(/already writes this table/)
+    expect(screen.getByText(/could not resolve host name/)).toBeInTheDocument()
+  })
+
+  it('joins a container and its folder with the separator the destination declares', async () => {
+    const lake: Connection = {
+      ...connections[2],
+      id: 'd2',
+      name: 'lake',
+      connector: 'azureblob',
+      config: { container: 'lake' },
+    }
+    vi.mocked(api.listConnections).mockResolvedValue([...connections, lake])
+    vi.mocked(api.catalogConnectors).mockResolvedValue([
+      ...catalog(),
+      {
+        name: 'azureblob',
+        display_name: 'Azure Blob Storage',
+        role: 'destination',
+        config_schema: {},
+        supported_write_modes: ['APPEND', 'MERGE', 'REPLACE'],
+        supported_delete_strategies: ['HARD_DELETE', 'SOFT_DELETE', 'IGNORE'],
+        namespace: { key: 'container', label: 'Container', default: null, creatable: false, separator: '/' },
+        target_schema: {
+          properties: {
+            namespace: { type: 'string', title: 'Container', examples: ['lake'] },
+            table: {
+              type: 'string',
+              title: 'Folder',
+              examples: ['sales/orders'],
+              'x-default-from': 'source.stream',
+            },
+          },
+        },
+      },
+    ])
+    vi.mocked(api.listTargets).mockResolvedValue({
+      targets: [{ namespace: 'lake', table: 'orders', pipeline: { id: 'p1', name: 'one' } }],
+    })
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Schema', 'sales')
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'lake (azureblob)')
+
+    await waitFor(() => expect(screen.getByLabelText('Folder')).toHaveValue('sales_orders'))
+    fireEvent.change(screen.getByLabelText('Folder'), { target: { value: 'orders' } })
+    await waitFor(() =>
+      expect(document.querySelector('#wizard-why')?.textContent).toBe('one already writes lake/orders.'),
+    )
+    // The connection fixes the container, which can't be created: there is nothing to list.
+    expect(vi.mocked(api.listNamespaces).mock.calls.map(([id]) => id)).not.toContain('d2')
+  })
+
   it('treats a table in another schema as free', async () => {
     vi.mocked(api.listTargets).mockResolvedValue({
       targets: [{ namespace: 'archive', table: 'orders', pipeline: { id: 'p1', name: 'other' } }],

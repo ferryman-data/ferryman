@@ -92,7 +92,12 @@ def build_connectors(registry) -> list[dict]:
             "config_schema": src.config_schema,
             "supported_strategies": [s.value for s in src.supported_strategies],
             "namespace": (
-                {"key": src.namespace_key, "label": src.namespace_label, "default": src.default_namespace}
+                {
+                    "key": src.namespace_key,
+                    "label": src.namespace_label,
+                    "default": src.default_namespace,
+                    "separator": src.namespace_separator,
+                }
                 if src.namespace_key
                 else None
             ),
@@ -117,6 +122,7 @@ def build_connectors(registry) -> list[dict]:
                     "label": dst.namespace_label,
                     "default": dst.default_namespace,
                     "creatable": dst.namespace_creatable,
+                    "separator": dst.namespace_separator,
                 }
                 if dst.namespace_key
                 else None

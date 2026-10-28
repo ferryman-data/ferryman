@@ -82,6 +82,9 @@ class BaseSource(ABC):
     namespace_key: str | None = None
     namespace_label: str = ""
     default_namespace: str | None = None
+    # What joins a namespace to a stream when one is shown: sales.orders, or a container and its
+    # folder, lake/sales/orders.
+    namespace_separator: str = "."
     # The database a cloud credential signs in to through this connector (cloud.DATABASES); None
     # when it can only sign in with its own password. The settings a credential's sign-in takes
     # the place of: left out with a credential, and those that aren't secrets required without.
@@ -171,6 +174,7 @@ class BaseDestination(ABC):
     namespace_label: str = ""
     default_namespace: str | None = None
     namespace_creatable: bool = False
+    namespace_separator: str = "."
     # As on BaseSource.
     cloud_database: str | None = None
     cloud_replaces: tuple[str, ...] = ("password",)

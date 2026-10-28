@@ -290,22 +290,23 @@ def _places(session, pipelines) -> dict:
     for p in pipelines:
         try:
             row = sources[p.source_config_id]
-            reads = effective_source(
-                registry.get_source(row.connector), row.config, p.read_config, p.stream
-            )
+            source = registry.get_source(row.connector)
+            reads = (*effective_source(source, row.config, p.read_config, p.stream), source.namespace_separator)
         except Exception:
             # A connector that is no longer installed can't say; the table is still the stream's.
-            reads = (None, p.stream)
+            reads = (None, p.stream, ".")
         try:
             row = dests[p.destination_config_id]
-            writes = effective_target(
-                registry.get_destination(row.connector), row.config, p.target_config, p.stream
+            destination = registry.get_destination(row.connector)
+            writes = (
+                *effective_target(destination, row.config, p.target_config, p.stream),
+                destination.namespace_separator,
             )
         except Exception:
-            writes = (None, (p.target_config or {}).get("table") or p.stream)
+            writes = (None, (p.target_config or {}).get("table") or p.stream, ".")
         out[p.id] = (
-            {"namespace": reads[0], "table": reads[1]},
-            {"namespace": writes[0], "table": writes[1]},
+            {"namespace": reads[0], "table": reads[1], "separator": reads[2]},
+            {"namespace": writes[0], "table": writes[1], "separator": writes[2]},
             getattr(sources.get(p.source_config_id), "connector", None),
             getattr(dests.get(p.destination_config_id), "connector", None),
         )

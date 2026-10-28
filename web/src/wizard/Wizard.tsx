@@ -12,7 +12,7 @@ import {
 import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
 import { nameLimit } from '../lib/bytes'
 import { nameMisfit } from '../lib/targetName'
-import { routeEndText } from '../lib/target'
+import { placeText, routeEndText } from '../lib/target'
 import { suggestName } from '../lib/schedule'
 import RouteStep from './RouteStep'
 import BehaviorStep from './BehaviorStep'
@@ -207,7 +207,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (limit && limit.size(targetTable) > limit.max)
       return `The table name is ${limit.size(targetTable)} ${limit.unit}; the destination allows ${limit.max}. Name the destination table.`
     if (takenBy)
-      return `${takenBy} already writes ${targetNamespace ? `${targetNamespace}.` : ''}${targetTable}.`
+      return `${takenBy} already writes ${placeText(targetNamespace, targetTable, destNsInfo?.separator)}.`
     return null
   }
   const targetConfig = (): Record<string, string> | undefined =>
@@ -216,22 +216,17 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       : undefined
 
   // The route: connection, then the namespace and table inside it (components/RouteLabel).
-  const qualified = (ns: string, name: string) => (ns ? `${ns}.${name}` : name)
-  const fromEnd = {
-    connection: sourceConn?.name ?? '…',
-    place: qualified(configuredNamespace || namespace, stream),
-  }
+  const sourcePlace = placeText(configuredNamespace || namespace, stream, namespaceInfo?.separator)
+  const fromEnd = { connection: sourceConn?.name ?? '…', place: sourcePlace }
   const toEnd = {
     connection: destConn?.name ?? '…',
-    place: hasTarget ? qualified(targetNamespace, targetTable) : null,
+    place: hasTarget ? placeText(targetNamespace, targetTable, destNsInfo?.separator) : null,
   }
 
   // Qualified, so same-named tables from two namespaces don't suggest the same name. Derived
   // from the route, so changing the source or destination before saving updates it; a name the
   // user typed is kept.
-  const suggestedName = stream
-    ? suggestName(qualified(configuredNamespace || namespace, stream), destConn?.name ?? '')
-    : ''
+  const suggestedName = stream ? suggestName(sourcePlace, destConn?.name ?? '') : ''
   const name = nameTouched ? nameEdit : suggestedName
 
   const rawStep = params.get('step')
@@ -429,25 +424,33 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     beginCreateNsRequest()
     const conn = connections.find((c) => c.id === id)
     void loadDestination(
-      id,
+      conn,
       connectors.find((c) => c.role === 'destination' && c.name === conn?.connector),
     )
   }
-  async function loadDestination(id: string, connector: ConnectorCatalogEntry | undefined) {
+  async function loadDestination(conn: Connection | undefined, connector: ConnectorCatalogEntry | undefined) {
     const isCurrent = beginDestRequest()
-    if (!id) return
-    try {
-      if (connector?.namespace) {
-        const { namespaces } = await api.listNamespaces(id)
-        if (isCurrent()) setDestNamespaces(namespaces)
-      }
-      if (connector?.target_schema) {
-        const { targets } = await api.listTargets(id)
-        if (isCurrent()) setTargets(targets)
-      }
-    } catch (e) {
-      if (isCurrent()) setError(String(e))
-    }
+    if (!conn) return
+    const ns = connector?.namespace
+    // The pipelines already writing here come from the control plane, never the destination:
+    // asked for on their own, so a destination that can't be reached doesn't hide them.
+    const loads: Promise<void>[] = []
+    if (connector?.target_schema)
+      loads.push(
+        api.listTargets(conn.id).then(({ targets }) => {
+          if (isCurrent()) setTargets(targets)
+        }),
+      )
+    // A namespace the connection fixes, on a destination that can't create one, is the only
+    // choice: listing them would only be a request that can fail.
+    if (ns && (ns.creatable || !configuredValue(conn, ns.key)))
+      loads.push(
+        api.listNamespaces(conn.id).then(({ namespaces }) => {
+          if (isCurrent()) setDestNamespaces(namespaces)
+        }),
+      )
+    for (const result of await Promise.allSettled(loads))
+      if (result.status === 'rejected' && isCurrent()) setError(String(result.reason))
   }
   // Creating a namespace is deliberate and happens here, never in a run: the run would only
   // fail on a missing one.
@@ -599,7 +602,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const destDraft = connections.find((c) => c.id === draft.destConnId)
     if (destDraft) {
       void loadDestination(
-        destDraft.id,
+        destDraft,
         connectors.find((c) => c.role === 'destination' && c.name === destDraft.connector),
       )
     }

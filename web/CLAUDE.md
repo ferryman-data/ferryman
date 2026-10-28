@@ -55,7 +55,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A filtered-to-nothing result offers to clear the filters.
 - Follow a run in flight with `lib/usePolling.ts`. Poll only while something on screen is active; stages and `isActive` are in `lib/runs.ts`.
 - Whether a connection may be used is the server's `usable`. An unusable one stays listed, tagged Restricted, with nothing that would use it; the wizard shows it disabled with "No access".
-- Where a pipeline reads, writes and runs next is the server's answer (`reads_from`, `writes_to`, `next_run`, `retry`). Display it; never re-derive it.
+- Where a pipeline reads, writes and runs next is the server's answer (`reads_from`, `writes_to`, `next_run`, `retry`). Display it; never re-derive it. A place is shown joined with its own `separator` (`lib/target.ts:placeText`: `sales.orders`, `lake/sales/orders`), never a literal `.`.
 - **Contracts:**
   - The wizard's option matrix is `wizard/matrix.ts`, tested against `wizard/matrix.contract.json`.
   - Permissions are read through `auth/permissions.ts` (`canDo`, `useCan`), tested against `auth/permissions.contract.json`.
@@ -75,6 +75,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - The auto-correct effects in `Wizard.tsx` and `PipelineEditForm.tsx` depend on `writeMode` and the destination connector.
 - **Route changes:**
   - Choices tied to the route reset in the handlers (`selectSource`, `selectStream`, the namespace change), not in effects.
+  - The pipelines already writing a destination come from the control plane (`listTargets`), fetched apart from its namespaces, so a destination that can't be reached never hides them (`loadDestination`).
   - Next re-checks that the read strategy and the key and cursor columns still exist.
 - **State:**
   - Only what the user typed is state (`nameEdit`, `destNsEdit`, `destTableEdit`, `pkEdit`). Defaults are derived in render.

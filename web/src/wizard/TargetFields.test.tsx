@@ -229,6 +229,19 @@ describe('TargetFields', () => {
     expect(screen.getByText("Folder 'my orders' can't be used: use letters and digits.")).toBeInTheDocument()
   })
 
+  it('names a taken place in the words the destination uses', () => {
+    const folder: TargetSchema = {
+      properties: {
+        namespace: { type: 'string', title: 'Container', examples: ['lake'] },
+        table: { type: 'string', title: 'Folder', examples: ['sales/orders'] },
+      },
+    }
+    setup({ schema: folder, namespaceLabel: 'Container', table: 'orders', takenBy: 'one' })
+    expect(
+      screen.getByText('one already writes this folder. Choose another folder or container.'),
+    ).toBeInTheDocument()
+  })
+
   it('has no opinion on length when the destination gives no limit', () => {
     setup({ nameLimit: null, table: 't'.repeat(500) })
     expect(screen.queryByText(/bytes/)).toBeNull()

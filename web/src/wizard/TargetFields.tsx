@@ -44,6 +44,8 @@ export default function TargetFields(p: Props) {
     }
   }
   const noun = p.namespaceLabel.toLowerCase()
+  // The destination's word for a table ("folder" for a Delta table).
+  const tableNoun = (p.schema?.properties?.table?.title ?? 'table').toLowerCase()
   const props = p.schema?.properties ?? {}
   // Hides itself once the namespace it was creating is the one chosen.
   const showCreate = adding && p.namespace !== newName.trim()
@@ -159,7 +161,8 @@ export default function TargetFields(p: Props) {
       })}
       {p.takenBy && (
         <p className="error small" role="status">
-          {p.takenBy} already writes this table. Choose another table{noun ? ` or ${noun}` : ''}.
+          {p.takenBy} already writes this {tableNoun}. Choose another {tableNoun}
+          {noun ? ` or ${noun}` : ''}.
         </p>
       )}
     </>
