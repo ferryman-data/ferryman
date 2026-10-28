@@ -191,6 +191,7 @@ class PostgresSource(BaseSource):
         self._address = None
         self._last_lsn = None
         self._full_snapshot = False
+        self._resume: dict | None = None
 
     def _connect_kwargs(self) -> dict:
         c = self._config
@@ -304,7 +305,63 @@ class PostgresSource(BaseSource):
         finally:
             cur.close()
 
+    def row_cap_problem(self, read_options: dict) -> str | None:
+        return None
+
+    def resume_position(self) -> dict | None:
+        return self._resume
+
+    def _extract_capped(self, stream: str, state: dict) -> Iterator[Record]:
+        # At most row_limit rows, in (cursor, key) order with NULL cursors last, where a plain
+        # ascending index has them (NULLS FIRST can't use one, and every run would sort the
+        # rest of the table): strictly after where the last capped run stopped, else from the
+        # watermark. Past every non-NULL cursor come the NULLs, in key order.
+        self._resume = None
+        schema_name, table = self._locate(stream)
+        cursor = state["cursor_column"]
+        keys = [k for k in state["key_columns"] if k != cursor]
+        c = sql.Identifier(cursor)
+        key_list = sql.SQL(", ").join(sql.Identifier(k) for k in keys)
+        resume = state.get("resume")
+        params: list = []
+        if resume is None:
+            where = None
+            if state.get("cursor_value") is not None:
+                operator = sql.SQL(">=") if state.get("inclusive") else sql.SQL(">")
+                where = sql.SQL("({c} {op} %s OR {c} IS NULL)").format(c=c, op=operator)
+                params.append(state["cursor_value"])
+        elif resume["cursor"] is None:
+            where = sql.SQL("({c} IS NULL AND ({keys}) > ({marks}))").format(
+                c=c, keys=key_list, marks=sql.SQL(", ").join(sql.Placeholder() * len(keys))
+            )
+            params.extend(resume["key"])
+        else:
+            columns = sql.SQL(", ").join(sql.Identifier(n) for n in [cursor, *keys])
+            where = sql.SQL("(({columns}) > ({marks}) OR {c} IS NULL)").format(
+                columns=columns, c=c, marks=sql.SQL(", ").join(sql.Placeholder() * (1 + len(keys)))
+            )
+            params.extend([resume["cursor"], *resume["key"]])
+        order = sql.SQL(", ").join([sql.SQL("{} NULLS LAST").format(c)] + [sql.Identifier(k) for k in keys])
+        query = sql.SQL("SELECT * FROM {}.{}").format(sql.Identifier(schema_name), sql.Identifier(table))
+        if where is not None:
+            query += sql.SQL(" WHERE ") + where
+        query += sql.SQL(" ORDER BY {} LIMIT %s").format(order)
+        params.append(state["row_limit"])
+        count, last = 0, None
+        for record in self._yield_rows(stream, query, params, None, "dr_extract"):
+            count += 1
+            last = record.data
+            yield record
+        self._resume = (
+            {"cursor": last[cursor], "key": [last[k] for k in keys]}
+            if last is not None and count >= state["row_limit"]
+            else None
+        )
+
     def _extract_query(self, stream: str, state: dict | None) -> Iterator[Record]:
+        if state and state.get("row_limit"):
+            yield from self._extract_capped(stream, state)
+            return
         schema_name, table = self._locate(stream)
         query = sql.SQL("SELECT * FROM {}.{}").format(
             sql.Identifier(schema_name), sql.Identifier(table)

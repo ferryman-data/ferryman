@@ -37,7 +37,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Every new model is imported in `db/models/__init__.py`, `alembic/env.py` and `tests/conftest.py`.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0030` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0031` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets it.
@@ -185,6 +185,11 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - The boundary is `>=` for MERGE/REPLACE and `>` for APPEND, reading `(c <op> :w OR c IS NULL)`. Blob Storage is always `>` (above).
   - The watermark is serialized and checked before the merge, and saved only on success.
   - A `ServerText` value never becomes a watermark.
+- **Capped runs** (`Pipeline.max_rows_per_run`, INCREMENTAL only, `validate_row_cap`):
+  - every capped read is in (cursor, key) order, first run included, and resumes strictly after the last row's (cursor, key), never at the watermark alone;
+  - the source gets `row_limit`, `key_columns` and `resume` in its state and returns `resume_position()`; a source that can't stop at a row count says so in `row_cap_problem`;
+  - `resume` is used only on the same cursor and key and with no restart pending; a refill read (`_full_read`) is uncapped;
+  - `Pipeline.backfill` commits with the run's SUCCEEDED, and the run that reads to the end clears it.
 - **Restart** (`Pipeline.restart_from`, `restart_id`) replaces the checkpoint until a run succeeds:
   - it is cleared in the SUCCEEDED transaction, guarded on `restart_id`;
   - `from: run` is INCREMENTAL only;
@@ -226,7 +231,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Derive a run's slot from state every scheduler sees, never from `now`.
   - Treat only a unique violation as a lost race.
   - Retries own a failed pipeline until `attempt > max_retries`.
-  - `evaluator.upcoming_run` is the one rule for what runs next.
+  - `evaluator.upcoming_run` is the one rule for what runs next. A SUCCEEDED run whose checkpoint has a `resume` is followed at once (`continue`), whatever the schedule, while the pipeline is ACTIVE and no restart is pending.
 - **Database guards:** the database enforces one active run per pipeline (`uix_pipeline_runs_one_active`) and one run per slot. The API and scheduler checks only give the friendly answer.
 - **Per-tick cost:** keep it to one indexed latest-run query per pipeline. Never a scan of run history.
 

@@ -19,6 +19,8 @@ NewPassword = Annotated[str, Field(min_length=8, max_length=1024)]
 # A run's time limit: at least a minute (it is checked once per heartbeat, every 30 s by
 # default) and at most 30 days. Strict, so "3600" is refused rather than coerced.
 RunTimeout = Annotated[int, Field(strict=True, ge=60, le=30 * 86_400)]
+# The most rows one INCREMENTAL run reads (Pipeline.max_rows_per_run).
+RowCap = Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
 
 
 class UserCreate(BaseModel):
@@ -123,6 +125,7 @@ class PipelineValidateRequest(BaseModel):
     stream: str | None = None
     read_config: dict | None = None
     target_config: dict | None = None
+    max_rows_per_run: RowCap | None = None
 
 
 class PipelineCreate(BaseModel):
@@ -143,6 +146,8 @@ class PipelineCreate(BaseModel):
     schedule_config: dict | None = None
     # None: the deployment's default (DATAROUTE_RUN_TIMEOUT_SECONDS).
     run_timeout_seconds: RunTimeout | None = None
+    # INCREMENTAL only; None: no cap.
+    max_rows_per_run: RowCap | None = None
 
 
 class PipelineUpdate(BaseModel):
@@ -161,6 +166,8 @@ class PipelineUpdate(BaseModel):
     schedule_config: dict | None = None
     # Explicit null goes back to the deployment's default.
     run_timeout_seconds: RunTimeout | None = None
+    # Explicit null removes the cap.
+    max_rows_per_run: RowCap | None = None
 
     @model_validator(mode="after")
     def _no_null_for_required_fields(self):
@@ -190,7 +197,13 @@ class LastRunOut(BaseModel):
 class NextRunOut(BaseModel):
     at: str
     attempt: int
+    # scheduled, retry, or continue: the next part of a capped read.
     kind: str
+
+
+class BackfillOut(BaseModel):
+    rows: int
+    since: str | None = None
 
 
 class PlaceOut(BaseModel):
@@ -245,6 +258,9 @@ class PipelineOut(BaseModel):
     schedule_type: str
     schedule_config: dict | None
     run_timeout_seconds: int | None = None
+    max_rows_per_run: int | None = None
+    # While capped runs are part-way through what there is to read: rows so far and since when.
+    backfill: BackfillOut | None = None
     type_change: str = "STOP"
     # The destination's columns the source no longer has, as the latest run found them.
     columns_not_in_source: list[str] = []

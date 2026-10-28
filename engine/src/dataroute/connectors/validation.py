@@ -223,6 +223,25 @@ def effective_source(source, config: dict, read_config: dict | None, stream: str
     return effective_namespace(source, config, (read_config or {}).get("namespace")), stream
 
 
+def validate_row_cap(pipeline, source: BaseSource) -> None:
+    # A cap on the rows one run reads is a pass that spans runs, each carrying on from where the
+    # last stopped: only an INCREMENTAL read has a position to carry on from, and only a source
+    # that reads in (cursor, key) order can stop at a row count and resume.
+    cap = getattr(pipeline, "max_rows_per_run", None)
+    if cap is None:
+        return
+    if cap < 1:
+        raise PipelineConfigError("max_rows_per_run must be at least 1")
+    if pipeline.read_strategy != ReadStrategy.INCREMENTAL:
+        raise PipelineConfigError(
+            f"max_rows_per_run caps an INCREMENTAL read; a {pipeline.read_strategy.value} pipeline reads "
+            f"everything it needs in one run"
+        )
+    problem = source.row_cap_problem(((pipeline.read_config or {}).get("options")) or {})
+    if problem:
+        raise PipelineConfigError(problem)
+
+
 def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestination) -> None:
     if pipeline.read_strategy not in source.supported_strategies:
         raise PipelineConfigError(

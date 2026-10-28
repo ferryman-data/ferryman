@@ -19,6 +19,7 @@ from dataroute.connectors.validation import (
     effective_source,
     effective_target,
     validate_capabilities,
+    validate_row_cap,
     validate_source_stream,
     validate_target_config,
 )
@@ -356,6 +357,8 @@ def _serialize(
         "schedule_type": p.schedule_type.value,
         "schedule_config": p.schedule_config,
         "run_timeout_seconds": p.run_timeout_seconds,
+        "max_rows_per_run": p.max_rows_per_run,
+        "backfill": p.backfill,
         "type_change": p.type_change.value,
         "columns_not_in_source": p.columns_not_in_source or [],
         "status": p.status.value,
@@ -379,9 +382,12 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
         write_mode=write_mode,
         delete_strategy=delete_strategy,
         primary_key_columns=payload.primary_key_columns,
+        max_rows_per_run=payload.max_rows_per_run,
+        read_config=payload.read_config,
     )
     try:
         validate_capabilities(spec, src, dst)
+        validate_row_cap(spec, src)
     except PipelineConfigError as exc:
         return {"valid": False, "errors": [str(exc)]}
     src_row = _config_row(session, tenant_id, payload.source_connection_id, "source")
@@ -437,7 +443,7 @@ def _destination_problem(session, fernet, dst, dst_row, target_config, stream) -
 
 def _source_stream_problem(session, fernet, tenant_id, payload, spec) -> str | None:
     row = _config_row(session, tenant_id, payload.source_connection_id, "source")
-    pipeline = SimpleNamespace(**vars(spec), stream=payload.stream, read_config=payload.read_config)
+    pipeline = SimpleNamespace(**{**vars(spec), "stream": payload.stream, "read_config": payload.read_config})
     src = None
     try:
         src = _connected_source(
@@ -469,9 +475,12 @@ def create_pipeline(session, tenant_id, payload) -> dict:
         write_mode=write_mode,
         delete_strategy=delete_strategy,
         primary_key_columns=payload.primary_key_columns,
+        max_rows_per_run=payload.max_rows_per_run,
+        read_config=payload.read_config,
     )
     try:
         validate_capabilities(spec, src, dst)
+        validate_row_cap(spec, src)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if not payload.stream.strip():
@@ -506,6 +515,7 @@ def create_pipeline(session, tenant_id, payload) -> dict:
         schedule_type=schedule_type,
         schedule_config=payload.schedule_config,
         run_timeout_seconds=payload.run_timeout_seconds,
+        max_rows_per_run=payload.max_rows_per_run,
         status=PipelineStatus.ACTIVE,
     )
     session.add(row)
@@ -606,9 +616,14 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         write_mode=write_mode,
         delete_strategy=delete_strategy,
         primary_key_columns=merged["primary_key_columns"],
+        # A strategy edit away from INCREMENTAL with a cap still set is refused, as a cap set
+        # on another strategy is.
+        max_rows_per_run=patch.get("max_rows_per_run", row.max_rows_per_run),
+        read_config=merged["read_config"],
     )
     try:
         validate_capabilities(spec, src, dst)
+        validate_row_cap(spec, src)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -633,6 +648,10 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     # started with, so it needs no "run in progress" check.
     if "run_timeout_seconds" in patch:
         row.run_timeout_seconds = patch["run_timeout_seconds"]
+    # Not a behavior change either: a run under way keeps the cap it started with, and the next
+    # one carries on from where it stopped, or from its watermark when the cap is gone.
+    if "max_rows_per_run" in patch:
+        row.max_rows_per_run = patch["max_rows_per_run"]
 
     try:
         session.commit()

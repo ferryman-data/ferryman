@@ -20,7 +20,7 @@ import Tooltip from '../components/Tooltip'
 import RunFilters from '../components/RunFilters'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { isActive, pipelineStatusClass, relativeTime, shortWhen, statusClass, statusLabel } from '../lib/runs'
-import { nextRunText, runTimeoutText, scheduleText } from '../lib/schedule'
+import { nextRunText, rowCapText, runTimeoutText, scheduleText } from '../lib/schedule'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
@@ -296,6 +296,12 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             <dt>Schedule</dt>
             <dd>{scheduleText(pipeline.schedule_type, pipeline.schedule_config)}</dd>
           </div>
+          {pipeline.read_strategy === 'INCREMENTAL' && pipeline.max_rows_per_run != null && (
+            <div>
+              <dt>Rows per run</dt>
+              <dd>{rowCapText(pipeline.max_rows_per_run)}</dd>
+            </div>
+          )}
           {(pipeline.run_timeout_seconds || options) && (
             <div>
               <dt>Time limit</dt>
@@ -314,6 +320,14 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             </div>
           )}
         </dl>
+        {pipeline.backfill && (
+          <p className="muted small" role="status">
+            Backfilling: {pipeline.backfill.rows.toLocaleString()}{' '}
+            {pipeline.backfill.rows === 1 ? 'row' : 'rows'} so far
+            {pipeline.backfill.since && <>, since {shortWhen(pipeline.backfill.since)}</>}. Each run merges
+            its rows and the next starts where it stopped, until a run reaches the end.
+          </p>
+        )}
         {pipeline.columns_not_in_source && pipeline.columns_not_in_source.length > 0 && (
           <p className="muted small" role="note">
             No longer in the source: {pipeline.columns_not_in_source.join(', ')}. Kept in the destination,

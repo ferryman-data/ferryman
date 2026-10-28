@@ -217,6 +217,23 @@ def _cursor_page_filter(order, inclusive: bool, watermark):
     return page_filter
 
 
+def _capped_page_filter(order, inclusive: bool, watermark):
+    # A capped read's pages: as _cursor_page_filter, and from the start of the table (NULL
+    # cursors first, where SQL Server sorts them) when there is no watermark yet.
+    if watermark is not None:
+        return _cursor_page_filter(order, inclusive, watermark)
+    name = _qi(order[0][0])
+
+    def page_filter(last):
+        if last is None:
+            return None, []
+        if last[0] is None:
+            after, params = _after(order[1:], last[1:])
+            return f"(({name} IS NULL AND {after}) OR {name} IS NOT NULL)", params
+        return _after(order, last)
+    return page_filter
+
+
 class AzureSqlSource(BaseSource):
     name = "azuresql"
     display_name = "SQL Server / Azure SQL"
@@ -322,6 +339,7 @@ class AzureSqlSource(BaseSource):
         self._last_cursor = None
         self._schema = "dbo"
         self._page_size = _DEFAULT_PAGE_SIZE
+        self._resume: dict | None = None
 
     def connect(self, config: dict) -> None:
         # Not pinned to the checked address, unlike Postgres: Azure SQL's gateway routes a login by
@@ -417,6 +435,9 @@ class AzureSqlSource(BaseSource):
         columns = [(row[0], row[1]) for row in described]
         select_columns = columns if _needs_select_list(columns) else None
         params: list = []
+        if state and state.get("row_limit"):
+            yield from self._extract_capped(stream, schema_name, table, described, select_columns, state)
+            return
         key = self._primary_key(schema_name, table)
         if state and state.get("cursor_value") is not None:
             cursor_column = state["cursor_column"]
@@ -548,6 +569,82 @@ class AzureSqlSource(BaseSource):
                 )
             if len(rows) < self._page_size:
                 return
+
+    def row_cap_problem(self, read_options: dict) -> str | None:
+        return None
+
+    def resume_position(self) -> dict | None:
+        return self._resume
+
+    def _extract_capped(self, stream, schema_name, table, described, select_columns, state) -> Iterator[Record]:
+        # At most row_limit rows in (cursor, key) order, NULL cursors first, strictly after the
+        # bookmark the last capped run stopped at, else from the watermark. In pages when an
+        # index is in this order (each a seek); without one, one query, which scans and sorts
+        # the rows past the bookmark and holds a lock wherever it pauses, as the unpaged read does.
+        cursor = state["cursor_column"]
+        names = [cursor] + [k for k in state["key_columns"] if k != cursor]
+        order = self._order(names, described)
+        if order is None:
+            raise PipelineConfigError(
+                f"{schema_name}.{table} can't be read in capped runs: one of {', '.join(names)} has a type "
+                f"that can't be compared exactly"
+            )
+        types = {name: dtype for name, dtype, _ in order}
+        watermark = state.get("cursor_value")
+        watermark = None if watermark is None else _cursor_param(watermark, types[cursor])
+        page_filter = _capped_page_filter(order, bool(state.get("inclusive")), watermark)
+        resume = state.get("resume")
+        last = None
+        if resume is not None:
+            # The bookmark as the page reported it: exact text for the fractional types, bound as
+            # the pager binds it (back through a datetime, .1234567 is .123456 and the run reads
+            # the same rows again, forever); the rest as a watermark is.
+            last = [
+                v if v is None or types[n].lower() in _FRACTIONAL_KEY_TYPES else _cursor_param(v, types[n])
+                for n, v in zip(names, [resume["cursor"], *resume["key"]])
+            ]
+        limit = state["row_limit"]
+        paged = self._has_index_ordered_by(schema_name, table, names)
+        if not paged:
+            log.warning(
+                "%s.%s has no index on (%s); each capped run scans and sorts the rows past where the "
+                "last one stopped", schema_name, table, ", ".join(names),
+            )
+        count = 0
+        while count < limit:
+            size = min(self._page_size, limit - count) if paged else limit - count
+            where, where_params = page_filter(last)
+            query = _build_page_query(schema_name, table, order, where, columns=select_columns)
+            cur = self._cursor()
+            if paged:
+                # Fetched whole and closed before a row is yielded, as _extract_pages does.
+                try:
+                    cur.execute(query, size, *where_params)
+                    col_names = [d[0] for d in cur.description][: -len(order)]
+                    rows = cur.fetchall()
+                finally:
+                    cur.close()
+                batches = [rows]
+            else:
+                cur.execute(query, size, *where_params)
+                col_names = [d[0] for d in cur.description][: -len(order)]
+                batches = iter(lambda: cur.fetchmany(_FETCH_SIZE), [])
+            read = 0
+            try:
+                for rows in batches:
+                    for row in rows:
+                        read += 1
+                        last = list(row[-len(order):])
+                        yield Record(
+                            stream=stream, data=dict(zip(col_names, row)), extracted_at=datetime.now(timezone.utc)
+                        )
+            finally:
+                if not paged:
+                    cur.close()
+            count += read
+            if read < size:
+                break
+        self._resume = {"cursor": last[0], "key": last[1:]} if count >= limit and last is not None else None
 
     def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
         schema_name, table = self._locate(stream)

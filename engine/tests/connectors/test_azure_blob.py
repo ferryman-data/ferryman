@@ -768,6 +768,50 @@ def test_incremental_by_any_other_column_is_refused(storage):
         _rows(_source(), state=_incremental(column="id"))
 
 
+def _read_capped(source, limit, stream="sales"):
+    # Capped runs until one reads to the end, each from where the last stopped, the position
+    # round-tripped through the checkpoint as the executor stores it.
+    from dataroute.worker.executor import _serialize_cursor
+
+    state, chunks = {**_incremental(), "row_limit": limit, "key_columns": ["_file_path", "_row_number"]}, []
+    for _ in range(20):  # a position that doesn't move would read the same files forever
+        chunks.append([r["id"] for r in _rows(source, stream, state)])
+        resume = source.resume_position()
+        if resume is None:
+            return chunks
+        state = {**state, "resume": {"cursor": _serialize_cursor(resume["cursor"]), "key": resume["key"]}}
+    pytest.fail(f"never reached the end: {chunks[:3]}")
+
+
+def test_a_capped_read_stops_at_the_end_of_the_file_that_reaches_the_cap(storage):
+    # Never inside a file: a run reads past the cap by at most one file's rows.
+    t = NOW - timedelta(hours=1)
+    storage.put("sales/a.csv", b"id\n1\n2\n", t - timedelta(minutes=2))
+    storage.put("sales/b.csv", b"id\n3\n", t - timedelta(minutes=1))
+    storage.put("sales/c.csv", b"id\n4\n5\n6\n", t)
+    assert _read_capped(_source(), 2) == [["1", "2"], ["3", "4", "5", "6"]]
+    assert _read_capped(_source(), 3) == [["1", "2", "3"], ["4", "5", "6"]]
+    assert _read_capped(_source(), 100) == [["1", "2", "3", "4", "5", "6"]]
+
+
+def test_a_capped_read_carries_on_past_files_that_share_a_modified_time(storage):
+    # The position is the file's time and name: the watermark alone would skip b and c.
+    t = NOW - timedelta(hours=1)
+    for name in ("a", "b", "c"):
+        storage.put(f"sales/{name}.csv", f"id\n{name}\n".encode(), t)
+    assert _read_capped(_source(), 1) == [["a"], ["b"], ["c"]]
+
+
+def test_a_capped_read_without_a_position_starts_after_the_watermark(storage):
+    t1, t2 = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
+    storage.put("sales/a.csv", b"id\n1\n", t1)
+    storage.put("sales/b.csv", b"id\n2\n", t2)
+    state = {**_incremental(t1.isoformat()), "row_limit": 5, "key_columns": ["_file_path", "_row_number"]}
+    source = _source()
+    assert [r["id"] for r in _rows(source, state=state)] == ["2"]
+    assert source.resume_position() is None
+
+
 # --- Delta tables ------------------------------------------------------------------------------
 
 
@@ -935,6 +979,15 @@ def test_an_incremental_read_skips_the_files_its_cursor_rules_out(delta):
     assert [r["id"] for r in _rows(source, "t", state=_cursor("at", "2026-01-03T00:00:00+00:00"))] == [3]
     with pytest.raises(Exception, match="Parquet"):
         _rows(source, "t")
+
+
+def test_a_delta_table_cant_be_read_in_capped_runs(delta):
+    _orders(delta("sales"), [1], mode="overwrite")
+    source = _source()
+    assert source.row_cap_problem({"file_format": "delta"}) is not None
+    assert source.row_cap_problem({"file_format": "csv"}) is None
+    with pytest.raises(PipelineConfigError, match="capped runs"):
+        _rows(source, state={**_incremental(), "row_limit": 5, "key_columns": ["id"]})
 
 
 FEED = {"delta.enableChangeDataFeed": "true"}

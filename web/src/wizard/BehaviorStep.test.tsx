@@ -39,6 +39,8 @@ function setup(over: Partial<Parameters<typeof BehaviorStep>[0]> = {}) {
     onDelete: vi.fn(),
     onTypeChange: vi.fn(),
     onCursor: vi.fn(),
+    maxRowsPerRun: null as number | null,
+    onMaxRowsPerRun: vi.fn(),
     ...over,
   }
   render(<BehaviorStep {...props} />)
@@ -135,5 +137,34 @@ describe('BehaviorStep type changes', () => {
     expect(offered('type-change')).toEqual(['STOP', 'REBUILD'])
     fireEvent.click(screen.getByText('REBUILD'))
     expect(props.onTypeChange).toHaveBeenCalledWith('REBUILD')
+  })
+})
+
+describe('BehaviorStep rows per run', () => {
+  const field = () => screen.queryByRole('spinbutton', { name: 'Rows per run' }) as HTMLInputElement | null
+
+  it('is offered for an INCREMENTAL read only', () => {
+    setup({ readStrategy: 'FULL_LOAD' })
+    expect(field()).toBeNull()
+  })
+
+  it('reports a whole number, and empty as no cap', () => {
+    const p = setup({ readStrategy: 'INCREMENTAL', maxRowsPerRun: 500 })
+    expect(field()!.value).toBe('500')
+    fireEvent.change(field()!, { target: { value: '1000000' } })
+    expect(p.onMaxRowsPerRun).toHaveBeenLastCalledWith(1000000)
+    fireEvent.change(field()!, { target: { value: '' } })
+    expect(p.onMaxRowsPerRun).toHaveBeenLastCalledWith(null)
+  })
+
+  it.each(['0', '2.5', '-3', String(2 ** 31)])('does not apply %s, and says so on blur', (value) => {
+    const p = setup({ readStrategy: 'INCREMENTAL' })
+    fireEvent.change(field()!, { target: { value } })
+    expect(p.onMaxRowsPerRun).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.blur(field()!)
+    expect(screen.getByRole('alert')).toHaveTextContent("this value isn't applied")
+    fireEvent.change(field()!, { target: { value: '10' } })
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

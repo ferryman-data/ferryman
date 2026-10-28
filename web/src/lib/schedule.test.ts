@@ -6,6 +6,7 @@ import {
   buildScheduleConfig,
   formatSeconds,
   nextRunText,
+  rowCapText,
   scheduleText,
   suggestName,
   toSeconds,
@@ -110,8 +111,22 @@ describe('nextRunText', () => {
     expect(nextRunText({ at: at(0), attempt: 1, kind: 'scheduled' }, now)).toBe('due now')
   })
 
+  it('names the next part of a capped backfill', () => {
+    expect(nextRunText({ at: at(-5), attempt: 1, kind: 'continue' }, now)).toBe(
+      'Next part of the backfill, due now',
+    )
+  })
+
   it('names a retry and its attempt', () => {
     expect(nextRunText({ at: at(120), attempt: 3, kind: 'retry' }, now)).toBe('Retry, attempt 3, in 2m')
     expect(nextRunText({ at: at(-5), attempt: 2, kind: 'retry' }, now)).toBe('Retry, attempt 2, due now')
+  })
+})
+
+describe('rowCapText', () => {
+  it('reads an unset cap as none and a cap as its count', () => {
+    expect(rowCapText(null)).toBe('No cap')
+    expect(rowCapText(undefined)).toBe('No cap')
+    expect(rowCapText(1_000_000)).toBe((1_000_000).toLocaleString())
   })
 })

@@ -869,3 +869,26 @@ def test_the_alert_gauges_count_pending_deliveries_and_age_the_oldest(session, t
     SchedulerService(session=session).observe_queue()
     assert _metric("dataroute_alerts_pending") == 2
     assert 1795 <= _metric("dataroute_oldest_pending_alert_age_seconds") < 1810
+
+
+def test_a_run_that_stopped_at_its_cap_is_carried_on_at_once_manual_included(session, tenant):
+    # A capped run left where it stopped in its checkpoint: the next part is queued now, slotted
+    # on that run's end, and counted as a continuation, not a scheduled run.
+    pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.MANUAL, name="capped")
+    done = datetime.now(timezone.utc) - timedelta(seconds=5)
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.SUCCEEDED,
+        queued_at=done - timedelta(minutes=1), started_at=done - timedelta(minutes=1), completed_at=done,
+        checkpoint_data={"cursor_column": "u", "cursor_value": "x", "resume": {"cursor": "x", "key": [1]}},
+    ))
+    session.commit()
+    before = _metric("dataroute_runs_enqueued_total", kind="continue")
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    svc.tick()
+    svc.tick()
+    queued = session.scalars(
+        sa.select(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED)
+    ).all()
+    assert len(queued) == 1 and queued[0].attempt == 1
+    assert queued[0].scheduled_for.replace(tzinfo=timezone.utc) == done
+    assert _metric("dataroute_runs_enqueued_total", kind="continue") - before == 1

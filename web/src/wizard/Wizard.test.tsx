@@ -515,6 +515,37 @@ describe('Wizard cursor column', () => {
     expect(create.mock.calls[0][0].read_config).toEqual({ cursor_column: '_file_modified_at' })
   })
 
+  it('checks and sends the rows per run of an INCREMENTAL read, and drops it for another', async () => {
+    vi.mocked(api.streamSchema).mockResolvedValue({
+      stream: 'orders',
+      columns: { id: 'text', updated_at: 'timestamp with time zone' },
+      not_null: [],
+      cursor_columns: ['updated_at'],
+    })
+    const validate = vi.spyOn(api, 'validatePipeline').mockResolvedValue({ valid: true, errors: [] })
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await toBehaviorStep('sql-src')
+    await waitFor(() => expect(offered('read')).toContain('INCREMENTAL'))
+    pick('read', 'INCREMENTAL')
+    fireEvent.change(await screen.findByRole('spinbutton', { name: 'Rows per run' }), {
+      target: { value: '1000000' },
+    })
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    await waitFor(() => expect(validate).toHaveBeenCalled())
+    expect(validate.mock.calls.at(-1)?.[0]).toMatchObject({ max_rows_per_run: 1000000 })
+    fireEvent.click(await screen.findByText('Create pipeline'))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0]).toMatchObject({ read_strategy: 'INCREMENTAL', max_rows_per_run: 1000000 })
+
+    fireEvent.click(screen.getByText('Back'))
+    pick('read', 'FULL_LOAD')
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    await waitFor(() => expect(validate).toHaveBeenCalledTimes(2))
+    expect(validate.mock.calls[1][0]).not.toHaveProperty('max_rows_per_run')
+  })
+
   // A table with no cursor columns can't be followed (a Delta table with no
   // column that orders).
   it('does not offer INCREMENTAL for a table that has no cursor column', async () => {

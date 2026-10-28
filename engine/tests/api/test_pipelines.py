@@ -1003,7 +1003,8 @@ def test_pipelines_carry_their_latest_run(client, user, api_engine):
     assert client.get(f"/pipelines/{busy['id']}").json()["last_run"]["status"] == "FAILED"
 
 
-def _add_run(api_engine, user, pipeline_id, status, queued_at, completed_at=None, attempt=1):
+def _add_run(api_engine, user, pipeline_id, status, queued_at, completed_at=None, attempt=1,
+             checkpoint_data=None):
     from sqlalchemy.orm import Session
 
     from dataroute.db.models.pipeline_run import PipelineRun
@@ -1013,7 +1014,7 @@ def _add_run(api_engine, user, pipeline_id, status, queued_at, completed_at=None
         session.add(PipelineRun(
             id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(pipeline_id),
             status=RunStatus(status), attempt=attempt, queued_at=queued_at,
-            completed_at=completed_at,
+            completed_at=completed_at, checkpoint_data=checkpoint_data,
         ))
         session.commit()
 
@@ -1862,3 +1863,86 @@ def test_a_pipeline_never_writes_onto_the_table_it_reads(client, user, target):
     assert r.json() == {"valid": False, "errors": [
         "public.orders is the table this pipeline reads. Choose another table or schema.",
     ]}
+
+
+def test_a_pipeline_without_a_row_cap_returns_none_and_no_backfill(client, user):
+    _login(client, user)
+    body = _make(client)
+    assert body["max_rows_per_run"] is None
+    assert body["backfill"] is None
+
+
+def test_an_incremental_pipeline_can_cap_its_rows_per_run(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    r = client.post("/pipelines", json=_payload(s, d, max_rows_per_run=1_000_000))
+    assert r.status_code == 201, r.text
+    assert client.get(f"/pipelines/{r.json()['id']}").json()["max_rows_per_run"] == 1_000_000
+
+
+@pytest.mark.parametrize("value", [0, -1, 2**31, "1000", 10.5, True])
+def test_a_row_cap_below_one_or_not_an_integer_is_refused(client, user, value):
+    _login(client, user)
+    s, d = _connections(client)
+    assert client.post("/pipelines", json=_payload(s, d, max_rows_per_run=value)).status_code == 422
+
+
+def test_a_row_cap_is_refused_on_a_full_load_on_create_update_and_in_pre_flight(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    body = _payload(s, d, read_strategy="FULL_LOAD", read_config=None, max_rows_per_run=1000)
+    res = client.post("/pipelines", json=body)
+    assert res.status_code == 400
+    assert "INCREMENTAL" in res.json()["detail"]
+    check = client.post("/pipelines/validate", json=body).json()
+    assert check["valid"] is False and "INCREMENTAL" in check["errors"][0]
+    capped = client.post("/pipelines", json=_payload(s, d, max_rows_per_run=1000)).json()
+    changed = client.patch(f"/pipelines/{capped['id']}", json={"read_strategy": "FULL_LOAD", "read_config": None})
+    assert changed.status_code == 400
+
+
+def test_a_row_cap_can_be_set_kept_and_cleared(client, user, api_engine):
+    # Not a behavior change, as a time limit isn't: allowed during a run, and the next run reads
+    # with whatever cap is set then.
+    _login(client, user)
+    p = _make(client)
+    url = f"/pipelines/{p['id']}"
+    _mark_running(api_engine, p["id"], user.tenant_id)
+    assert client.patch(url, json={"max_rows_per_run": 500}).json()["max_rows_per_run"] == 500
+    assert client.patch(url, json={"name": "renamed"}).json()["max_rows_per_run"] == 500
+    assert client.patch(url, json={"max_rows_per_run": None}).json()["max_rows_per_run"] is None
+
+
+def test_a_delta_table_cant_be_read_in_capped_runs(client, user):
+    _login(client, user)
+    s, d = _blob_connections(client)
+    body = _payload(s, d, read_config={"cursor_column": "_file_modified_at", "options": {"file_format": "delta"}},
+                    max_rows_per_run=1000)
+    res = client.post("/pipelines", json=body)
+    assert res.status_code == 400
+    assert "Delta" in res.json()["detail"]
+
+
+def test_a_pipeline_mid_backfill_reports_it_and_its_next_chunk(client, user, api_engine):
+    from datetime import datetime, timezone
+
+    from sqlalchemy.orm import Session
+
+    from dataroute.db.models.pipeline import Pipeline
+
+    _login(client, user)
+    s, d = _connections(client)
+    p = client.post("/pipelines", json=_payload(s, d, max_rows_per_run=1000)).json()
+    done = datetime(2030, 1, 1, 12, 0, tzinfo=timezone.utc)
+    _add_run(api_engine, user, p["id"], "SUCCEEDED", done, done, checkpoint_data={
+        "cursor_column": "updated_at", "cursor_value": "2029-12-31T00:00:00+00:00",
+        "resume": {"cursor": "2029-12-31T00:00:00+00:00", "key": [1000]}, "key_columns": ["id"],
+    })
+    with Session(api_engine) as session:
+        session.get(Pipeline, uuid.UUID(p["id"])).backfill = {"rows": 1000, "since": "2030-01-01T11:00:00+00:00"}
+        session.commit()
+
+    got = client.get(f"/pipelines/{p['id']}").json()
+
+    assert got["backfill"] == {"rows": 1000, "since": "2030-01-01T11:00:00+00:00"}
+    assert got["next_run"] == {"at": "2030-01-01T12:00:00+00:00", "attempt": 1, "kind": "continue"}

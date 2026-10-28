@@ -225,12 +225,39 @@ describe('PipelineDetail', () => {
     await waitFor(() => expect(value()).toBe('1h 30m'))
   })
 
+  it('shows a capped read under way, its cap and its next part', async () => {
+    const value = (key: string) =>
+      [...document.querySelectorAll('.detail-card dl dt')].find((d) => d.textContent === key)
+        ?.nextElementSibling?.textContent
+    stub({
+      pipeline: {
+        ...pipeline,
+        read_strategy: 'INCREMENTAL',
+        max_rows_per_run: 1000000,
+        backfill: { rows: 37000000, since: '2026-10-01T08:00:00Z' },
+        next_run: { at: '2020-01-01T00:00:00Z', attempt: 1, kind: 'continue' },
+      },
+    })
+    renderPage()
+    await waitFor(() => expect(value('Rows per run')).toBe((1000000).toLocaleString()))
+    expect(value('Next run')).toContain('Next part of the backfill, due now')
+    expect(screen.getByText(/^Backfilling:/)).toHaveTextContent(`${(37000000).toLocaleString()} rows so far`)
+  })
+
+  it('says one row, not one rows', async () => {
+    stub({ pipeline: { ...pipeline, read_strategy: 'INCREMENTAL', backfill: { rows: 1, since: null } } })
+    renderPage()
+    expect(await screen.findByText(/^Backfilling:/)).toHaveTextContent(/^Backfilling: 1 row so far\. /)
+  })
+
   it('leaves out rows that do not apply', async () => {
     stub()
     renderPage()
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
     const keys = [...document.querySelectorAll('.detail-card dl dt')].map((d) => d.textContent)
     expect(keys).not.toContain('Cursor')
+    expect(keys).not.toContain('Rows per run')
+    expect(screen.queryByText(/^Backfilling:/)).toBeNull()
     expect(keys).not.toContain('Description')
   })
 

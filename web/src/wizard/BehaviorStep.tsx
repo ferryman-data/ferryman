@@ -1,5 +1,7 @@
+import { useId, useState } from 'react'
 import type { CatalogOptions } from '../api/client'
 import Select from '../components/Select'
+import { MAX_ROWS_PER_RUN } from '../lib/schedule'
 
 interface EnumOpt {
   value: string
@@ -23,6 +25,9 @@ interface Props {
   onDelete: (v: string) => void
   onTypeChange: (v: string) => void
   onCursor: (v: string) => void
+  // The most rows one INCREMENTAL run reads; null: no cap.
+  maxRowsPerRun: number | null
+  onMaxRowsPerRun: (n: number | null) => void
   cdcPrerequisites?: string[]
 }
 
@@ -45,6 +50,54 @@ function OptionCard({
         <span className="d">{opt.description}</span>
       </span>
     </label>
+  )
+}
+
+// Empty is no cap. A value that isn't a whole number in range is shown, said so on blur, and not
+// applied, as the duration fields do.
+function RowCapField({ rows, onChange }: { rows: number | null; onChange: (n: number | null) => void }) {
+  const [text, setText] = useState(rows === null ? '' : String(rows))
+  const [invalid, setInvalid] = useState(false)
+  const apply = (value: string) => {
+    setText(value)
+    const n = Number(value)
+    const ok = value === '' || (Number.isInteger(n) && n >= 1 && n <= MAX_ROWS_PER_RUN)
+    if (ok) {
+      setInvalid(false)
+      onChange(value === '' ? null : n)
+    }
+  }
+  const hintId = useId()
+  return (
+    <div className="field">
+      <label>
+        Rows per run
+        <input
+          type="number"
+          inputMode="numeric"
+          min={1}
+          step={1}
+          placeholder="e.g. 1000000"
+          value={text}
+          aria-describedby={hintId}
+          onChange={(e) => apply(e.target.value)}
+          onBlur={() => {
+            const n = Number(text)
+            setInvalid(text !== '' && !(Number.isInteger(n) && n >= 1 && n <= MAX_ROWS_PER_RUN))
+          }}
+        />
+      </label>
+      <p className="muted small" id={hintId}>
+        Empty reads everything new in one run. With a number, a run stops after that many rows and merges
+        them, and the next run starts at once where it stopped, until it reaches the end. A lost connection
+        then costs one run, not the whole backfill.
+      </p>
+      {invalid && (
+        <p className="error small" role="alert">
+          A whole number from 1 to {MAX_ROWS_PER_RUN.toLocaleString()}; this value isn't applied.
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -111,6 +164,9 @@ export default function BehaviorStep(p: Props) {
             onChange={p.onCursor}
           />
         </label>
+      )}
+      {p.readStrategy === 'INCREMENTAL' && (
+        <RowCapField rows={p.maxRowsPerRun} onChange={p.onMaxRowsPerRun} />
       )}
       <OptionGroup
         label="Write mode"

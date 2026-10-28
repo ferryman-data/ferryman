@@ -1274,3 +1274,36 @@ def test_a_rebuilt_column_is_refilled_past_the_watermark_end_to_end(pg_config, s
     assert third.schema_changes is None
     assert third.records_extracted == 0
     conn.close()
+
+
+def test_a_capped_backfill_runs_in_chunks_until_it_reaches_the_end_end_to_end(pg_config, session, tenant):
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text, c int)")
+        cur.execute("INSERT INTO src.items SELECT g, 'n' || g, g / 3 FROM generate_series(1, 10) g")
+        cur.execute("UPDATE src.items SET c = NULL WHERE id IN (4, 9)")
+    run = _pipeline(session, tenant, pg_config, ReadStrategy.INCREMENTAL, "capped", stream="items")
+    pipeline = session.scalars(sa.select(Pipeline).where(Pipeline.name == "capped")).one()
+    pipeline.read_config = {"cursor_column": "c"}
+    pipeline.max_rows_per_run = 4
+    session.commit()
+
+    first = run()
+    assert first.records_extracted == 4
+    assert first.checkpoint_data["resume"] == {"cursor": 1, "key": [5]}
+    session.refresh(pipeline)
+    assert pipeline.backfill["rows"] == 4
+    second = run()
+    assert second.checkpoint_data["resume"] == {"cursor": 3, "key": [10]}
+    session.refresh(pipeline)
+    assert pipeline.backfill["rows"] == 8
+    last = run()
+    assert last.records_extracted == 2
+    assert "resume" not in last.checkpoint_data
+    assert last.checkpoint_data["cursor_value"] == 3
+    session.refresh(pipeline)
+    assert pipeline.backfill is None
+    src.close()
+    assert _ids(pg_config, "dst") == _ids(pg_config, "src")

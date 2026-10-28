@@ -88,6 +88,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [slaSeconds, setSlaSeconds] = useState(draft.slaSeconds ?? 3600)
   const [minIntervalSeconds, setMinIntervalSeconds] = useState(draft.minIntervalSeconds ?? 60)
   const [runTimeoutSeconds, setRunTimeoutSeconds] = useState<number | null>(draft.runTimeoutSeconds ?? null)
+  const [maxRowsPerRun, setMaxRowsPerRun] = useState<number | null>(draft.maxRowsPerRun ?? null)
+  // Only an INCREMENTAL read is capped; a cap left from before a change of strategy isn't sent.
+  const rowCap = readStrategy === 'INCREMENTAL' ? maxRowsPerRun : null
   // What the user typed. The suggestion below is derived from the route, so it follows it.
   const [nameEdit, setNameEdit] = useState(draft.name ?? '')
   const [nameTouched, setNameTouched] = useState(draft.nameTouched ?? false)
@@ -112,6 +115,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       slaSeconds,
       minIntervalSeconds,
       runTimeoutSeconds,
+      maxRowsPerRun,
       name: nameEdit,
       nameTouched,
     })
@@ -134,6 +138,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     slaSeconds,
     minIntervalSeconds,
     runTimeoutSeconds,
+    maxRowsPerRun,
     nameEdit,
     nameTouched,
   ])
@@ -375,6 +380,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         stream,
         read_config: readConfig(),
         target_config: targetConfig(),
+        ...(rowCap !== null && { max_rows_per_run: rowCap }),
       })
       .then((v) => {
         if (isCurrent()) setValidation(v)
@@ -698,6 +704,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           minIntervalSeconds,
         }),
         ...(runTimeoutSeconds !== null && { run_timeout_seconds: runTimeoutSeconds }),
+        ...(rowCap !== null && { max_rows_per_run: rowCap }),
       })
       clearDraft()
       onDone()
@@ -800,6 +807,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onDelete={setDeleteStrategy}
           onTypeChange={setTypeChange}
           onCursor={setCursorColumn}
+          maxRowsPerRun={maxRowsPerRun}
+          onMaxRowsPerRun={setMaxRowsPerRun}
           cdcPrerequisites={sourceConnector?.cdc_prerequisites}
         />
       )}
@@ -811,6 +820,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           slaSeconds={slaSeconds}
           minIntervalSeconds={minIntervalSeconds}
           runTimeoutSeconds={runTimeoutSeconds}
+          maxRowsPerRun={rowCap}
           name={name}
           from={fromEnd}
           to={toEnd}

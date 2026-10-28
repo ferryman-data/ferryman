@@ -26,7 +26,7 @@ Leave a connection's schema empty to choose one per pipeline in the wizard, or s
 
 1. **Route:** the source connection, schema and table, and where it lands: the destination schema (which you can create from here) and table. Tables that already have a pipeline are shown but can't be picked. A connection that is both can be the source and the destination of one pipeline, but never written to the table it reads: there the destination table starts as `<schema>_<table>`.
 2. **Columns & key:** the table's columns and the primary key. A source table's own primary key is picked for you and can't be changed.
-3. **Behavior:** read strategy, write mode, delete handling, what happens if a column's type changes (see [when the source's columns change](./connectors.md#when-the-source-s-columns-change)) and, for `INCREMENTAL`, the cursor column. Only valid combinations are offered.
+3. **Behavior:** read strategy, write mode, delete handling, what happens if a column's type changes (see [when the source's columns change](./connectors.md#when-the-source-s-columns-change)) and, for `INCREMENTAL`, the cursor column and the rows per run (see [backfilling in parts](#backfilling-a-large-table-in-parts)). Only valid combinations are offered.
 4. **Schedule & review:** the schedule, a time limit for each run (24 hours unless you set one) and a summary. A pre-flight check connects to the source and runs the checks the first run would.
 
 ![Wizard step 1, Route: source connection and table, destination connection and table](./screenshots/wizard-route.png)
@@ -45,10 +45,22 @@ A pipeline's page shows where it reads and writes, its settings, row totals, whe
 | Pause / Resume | Stops or restarts the schedule. A paused pipeline can still be run by hand. |
 | Disable / Enable | A hard stop: no schedule, no manual runs, and a run already queued is canceled when a worker picks it up. |
 | Restart from… | `INCREMENTAL` and `CDC` only. The next run reads from the beginning (a `CDC` pipeline takes a new snapshot), or, for `INCREMENTAL`, from the watermark a past successful run left, instead of where the last run stopped; optionally it runs at once. Shown on the page until a run succeeds, and can be canceled until then. Rows already in the destination are matched on the primary key, so nothing is duplicated; nothing is emptied first. Not while a run is in progress. |
-| Edit | Name, description, behavior (what happens if a column's type changes included), key, cursor, schedule and time limit. The source table and the destination can't be changed, behavior can't change while a run is in progress, and the read strategy and cursor column can't change while a restart from a past run is pending. |
+| Edit | Name, description, behavior (what happens if a column's type changes included), key, cursor, rows per run, schedule and time limit. The source table and the destination can't be changed, behavior can't change while a run is in progress, and the read strategy and cursor column can't change while a restart from a past run is pending. |
 | Delete | Removes the pipeline and its history; optionally drops the destination table too. |
 
 ![A pipeline's page: its route and settings, row totals, next run, charts of recent runs and its run history](./screenshots/pipeline-detail.png)
+
+### Backfilling a large table in parts
+
+An `INCREMENTAL` pipeline reads everything past its watermark in one run, so its first run reads the whole table. On a large table, a dropped connection late in that run means starting again. **Rows per run** caps it:
+
+- A run stops after that many rows, merges them into the destination table and succeeds as any run does.
+- The next run is queued at once, whatever the schedule (a `MANUAL` pipeline's included), and starts where the last one stopped. A failed run is retried from the last part that succeeded, so a lost connection costs one part.
+- The pipeline's page says **Backfilling** with the rows read so far, and its next run is **Next part of the backfill**. A run that reads fewer rows than the cap ends the backfill, and the schedule takes over again.
+- Every run is capped, not only the first: catching up after a long pause is read in parts too.
+- Pause the pipeline to stop between parts. Each part's rows are in the destination as soon as it succeeds, so the table fills while the backfill runs.
+
+A capped read goes in cursor order, then primary key order. Add an index on the cursor column then the key (`(updated_at, id)`), or each part sorts the rest of the table; see [known limits](./limits.md).
 
 ## Runs
 

@@ -445,6 +445,7 @@ class AzureBlobSource(BaseSource):
         self._canceled = False
         self._full_snapshot = False
         self._version: int | None = None
+        self._resume: dict | None = None
 
     def connect(self, config: dict) -> None:
         # Checked here as well as in config_schema: /test connects a stored config without
@@ -517,6 +518,10 @@ class AzureBlobSource(BaseSource):
         container = self._require_container()
         schema = self._schemas.get(stream) or self.discover(stream)
         files, started, fmt = self._files(container, stream)
+        self._resume = None
+        limit = (state or {}).get("row_limit")
+        if limit and fmt == "delta":
+            raise PipelineConfigError(self.row_cap_problem({"file_format": "delta"}))
         if state is not None and "checkpoint" in state and fmt != "delta":
             raise PipelineConfigError(f"CDC reads a Delta table's change data feed; {stream.strip('/')} isn't a Delta table")
         if fmt == "delta":
@@ -534,13 +539,26 @@ class AzureBlobSource(BaseSource):
             # Strictly after, whatever the write mode: the watermark is older than the settle
             # cut-off of the run that set it, so every file at exactly that time was listed and
             # read then. The engine's inclusive boundary re-read the newest file on every run.
-            if state.get("cursor_value") is not None:
+            resume = state.get("resume") if limit else None
+            if resume is not None:
+                # Carrying on a capped read: past the last file it read, in listing order. Files
+                # at that file's time but after it by name are still to read, so not the watermark.
+                after = (datetime.fromisoformat(resume["cursor"]), resume["key"][0])
+                files = [f for f in files if (f.modified, f.name) > after]
+            elif state.get("cursor_value") is not None:
                 watermark = datetime.fromisoformat(state["cursor_value"])
                 files = [f for f in files if f.modified > watermark]
         data_columns = {c: t for c, t in schema.columns.items() if c not in _PROVENANCE}
         payload = options.get("json_columns") == "payload"
-        for blob in files:
+        count = 0
+        for index, blob in enumerate(files):
+            if limit and count >= limit:
+                # Capped at a file's end, never inside one: the next run starts at the next file.
+                previous = files[index - 1]
+                self._resume = {"cursor": previous.modified, "key": [previous.name]}
+                return
             for row_number, row in enumerate(self._rows(container, blob, fmt, options), 1):
+                count += 1
                 if payload:
                     yield self._record(stream, blob, row_number, {PAYLOAD_COLUMN: JsonText(_json_text(row))})
                     continue
@@ -847,6 +865,16 @@ class AzureBlobSource(BaseSource):
                     yield Record(
                         stream=stream, data=values, extracted_at=datetime.now(timezone.utc), operation=operation
                     )
+
+    def row_cap_problem(self, read_options: dict) -> str | None:
+        # Files are listed in (modified, name) order and a capped read stops at a file's end. A
+        # Delta table is scanned unordered: ordering it would sort the rest of the table each run.
+        if read_options.get("file_format") == "delta":
+            return "A Delta table can't be read in capped runs yet: leave Rows per run empty"
+        return None
+
+    def resume_position(self) -> dict | None:
+        return self._resume
 
     def cdc_prerequisite_problems(self, stream: str) -> list[str]:
         container = self._require_container()

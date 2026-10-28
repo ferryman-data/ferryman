@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import ScheduleStep from './ScheduleStep'
 import type { CatalogOptions } from '../api/client'
@@ -19,6 +19,7 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
     slaSeconds: 3600,
     minIntervalSeconds: 60,
     runTimeoutSeconds: null as number | null,
+    maxRowsPerRun: null as number | null,
     name: 'orders → pg-dst',
     from: { connection: 'pg-src', place: 'orders' },
     to: { connection: 'pg-dst' },
@@ -90,6 +91,20 @@ describe('ScheduleStep summary', () => {
     expect(p.onRunTimeout).toHaveBeenLastCalledWith(21600)
     fireEvent.click(limit.getByRole('button', { name: 'Default (24h)' }))
     expect(p.onRunTimeout).toHaveBeenLastCalledWith(null)
+  })
+
+  it('sums up the rows per run of an INCREMENTAL read only', () => {
+    const cell = () =>
+      [...document.querySelectorAll('.summary dt')].find((d) => d.textContent === 'Rows per run')
+        ?.nextElementSibling?.textContent
+    setup({ readStrategy: 'FULL_LOAD', maxRowsPerRun: null })
+    expect(cell()).toBeUndefined()
+    cleanup()
+    setup({ readStrategy: 'INCREMENTAL', maxRowsPerRun: null })
+    expect(cell()).toBe('No cap')
+    cleanup()
+    setup({ readStrategy: 'INCREMENTAL', maxRowsPerRun: 1000 })
+    expect(cell()).toBe((1000).toLocaleString())
   })
 
   it('reports name edits', () => {

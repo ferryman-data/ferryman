@@ -71,6 +71,14 @@ class Pipeline(Base):
     # How long one run may take before it is stopped and failed; NULL = the deployment's
     # DATAROUTE_RUN_TIMEOUT_SECONDS, so changing that setting moves every pipeline left on it.
     run_timeout_seconds: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
+    # INCREMENTAL only: the most rows one run reads. A run that reaches it merges what it read
+    # and leaves where it stopped in its checkpoint ("resume"); the scheduler queues the next run
+    # at once, which carries on from there. NULL: no cap.
+    max_rows_per_run: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
+    # While capped runs are part-way through what there is to read: {"rows": read so far,
+    # "since": when the pass began}. Committed with each run's SUCCEEDED, and cleared by the run
+    # that reads to the end. none_as_null, so clearing it leaves SQL NULL.
+    backfill: Mapped[dict | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     # When this pipeline's open alerts were raised (dataroute/alerts.py): a run that failed for
     # good, and its SLA missed. Set once per incident, so a pipeline that keeps failing alerts
     # once; cleared, with a recovery alert, when it recovers. NULL is "no open alert".

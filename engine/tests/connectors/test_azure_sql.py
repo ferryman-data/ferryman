@@ -5,6 +5,7 @@ from dataroute.connectors.sources.azure_sql import (
     _build_extract_query,
     _after,
     _build_page_query,
+    _capped_page_filter,
     _cursor_page_filter,
     _cursor_param,
     _key_cast,
@@ -269,6 +270,24 @@ def test_a_cursor_read_past_a_cursor_value_runs_in_cursor_then_key_order():
         "([v] = CAST(? AS int) AND [id] > CAST(? AS int)))",
         [30, 30, 30, 7],
     )
+
+
+def test_a_capped_read_with_no_watermark_starts_at_the_null_cursors():
+    page_filter = _capped_page_filter([_V, _ID], inclusive=True, watermark=None)
+    assert page_filter(None) == (None, [])
+    assert page_filter([None, 7]) == ("(([v] IS NULL AND ([id] > CAST(? AS int))) OR [v] IS NOT NULL)", [7])
+    assert page_filter([30, 7]) == (
+        "[v] >= CAST(? AS int) AND (([v] > CAST(? AS int)) OR "
+        "([v] = CAST(? AS int) AND [id] > CAST(? AS int)))",
+        [30, 30, 30, 7],
+    )
+
+
+def test_a_capped_read_with_a_watermark_pages_as_a_cursor_read():
+    capped = _capped_page_filter([_V, _ID], inclusive=False, watermark=20)
+    plain = _cursor_page_filter([_V, _ID], inclusive=False, watermark=20)
+    for last in (None, [None, 7], [30, 7]):
+        assert capped(last) == plain(last)
 
 
 def test_page_size_is_bounded_in_the_config_schema():
@@ -935,3 +954,70 @@ def test_cancel_from_another_thread_interrupts_a_running_statement(mssql_config)
         assert time.monotonic() - started < 10
     finally:
         src.close()
+
+
+def _read_capped(config, page_size, state):
+    # Capped runs until one reads to the end, each from where the last stopped, the position
+    # round-tripped through the checkpoint as the executor stores it.
+    from dataroute.worker.executor import _serialize_cursor
+
+    chunks = []
+    for _ in range(20):  # a position that doesn't move would read the same rows forever
+        src = AzureSqlSource()
+        src.connect({**config, "page_size": page_size})
+        try:
+            chunks.append([r.data["id"] for r in src.extract("capped", state)])
+            resume = src.resume_position()
+        finally:
+            src.close()
+        if resume is None:
+            return chunks
+        state = {**state, "resume": {"cursor": _serialize_cursor(resume["cursor"]),
+                                     "key": [_serialize_cursor(v) for v in resume["key"]]}}
+    pytest.fail(f"never reached the end: {chunks[:3]}")
+
+
+@pytest.mark.parametrize("index", [True, False])
+def test_a_capped_read_goes_in_cursor_then_key_order_with_nulls_first(mssql_config, mocker, index):
+    pages = mocker.spy(AzureSqlSource, "_has_index_ordered_by")
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.capped",
+        "CREATE TABLE dbo.capped (id int NOT NULL PRIMARY KEY, v int)",
+        *(["CREATE INDEX ix_v ON dbo.capped (v)"] if index else []),
+        "INSERT INTO dbo.capped VALUES (5, 10), (2, 10), (9, 10), (1, 10), (4, 20), (3, NULL), "
+        "(7, 30), (8, NULL), (6, 20)",
+    )
+    state = {"cursor_column": "v", "cursor_value": None, "inclusive": True, "row_limit": 3,
+             "key_columns": ["id"]}
+    for page_size in (1, 2, 1000):
+        assert _read_capped(mssql_config, page_size, state) == [[3, 8, 1], [2, 5, 9], [4, 6, 7], []]
+    assert all(r is index for r in pages.spy_return_list)
+
+
+def test_a_capped_read_keeps_datetime2_positions_exact(mssql_config):
+    # Distinct only in the seventh digit, which pyodbc drops: the position is the exact text.
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.capped",
+        "CREATE TABLE dbo.capped (id int NOT NULL PRIMARY KEY, v datetime2(7))",
+        "CREATE INDEX ix_v ON dbo.capped (v)",
+        *(f"INSERT INTO dbo.capped VALUES ({d}, '2026-01-01T00:00:00.123456{8 - d}')" for d in range(1, 8)),
+    )
+    state = {"cursor_column": "v", "cursor_value": None, "inclusive": True, "row_limit": 2,
+             "key_columns": ["id"]}
+    for page_size in (1, 1000):
+        assert _read_capped(mssql_config, page_size, state) == [[7, 6], [5, 4], [3, 2], [1]]
+
+
+@pytest.mark.parametrize("inclusive, expected", [(True, [[4, 2], [3]]), (False, [[4, 3], []])])
+def test_a_capped_read_without_a_position_starts_at_the_watermark(mssql_config, inclusive, expected):
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.capped",
+        "CREATE TABLE dbo.capped (id int NOT NULL PRIMARY KEY, v int)",
+        "INSERT INTO dbo.capped VALUES (1, 10), (2, 20), (3, 30), (4, NULL)",
+    )
+    state = {"cursor_column": "v", "cursor_value": 20, "inclusive": inclusive, "row_limit": 2,
+             "key_columns": ["id"]}
+    assert _read_capped(mssql_config, 1000, state) == expected

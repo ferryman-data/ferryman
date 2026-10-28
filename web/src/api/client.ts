@@ -210,7 +210,14 @@ export interface RunPage {
 export interface NextRun {
   at: string
   attempt: number
-  kind: 'scheduled' | 'retry'
+  // continue: the next part of a capped read, queued as soon as the last part succeeded.
+  kind: 'scheduled' | 'retry' | 'continue'
+}
+
+// A capped read under way: the rows its runs have read so far, and when its first run was queued.
+export interface Backfill {
+  rows: number
+  since: string | null
 }
 
 export interface Pipeline {
@@ -233,6 +240,10 @@ export interface Pipeline {
   schedule_config: Record<string, unknown> | null
   // null: the deployment's default limit.
   run_timeout_seconds?: number | null
+  // The most rows one run of an INCREMENTAL pipeline reads; null: no cap.
+  max_rows_per_run?: number | null
+  // Set while a capped read hasn't reached the end yet; null otherwise.
+  backfill?: Backfill | null
   // STOP or REBUILD; absent from a server before the setting existed.
   type_change?: string
   // The destination's columns the source no longer has, as the latest run found them.
@@ -282,6 +293,7 @@ export interface PipelineCreate {
   schedule_type: string
   schedule_config?: Record<string, unknown> | null
   run_timeout_seconds?: number | null
+  max_rows_per_run?: number | null
 }
 
 export interface ValidateResult {
