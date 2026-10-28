@@ -1,16 +1,21 @@
 import csv
+import functools
 import io
 import itertools
 import json
 import math
 import posixpath
 import re
+import threading
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
-from typing import Iterator
+from typing import Callable, Iterator
 
 from dataroute import cloud
+from dataroute.config import Settings
 from dataroute.connectors.base import BaseSource, JsonText, SourceSchema
 from dataroute.connectors.blob import (
     _Blob,
@@ -63,6 +68,10 @@ _SAMPLE_LINES = 1000
 # How many blobs the folder picker looks through.
 _LIST_LIMIT = 50_000
 _CHUNK_BYTES = 1 << 20
+# A read fetches a folder's files ahead, DATAROUTE_BLOB_READ_CONCURRENCY at once, each whole: a
+# file up to this size, and this much in all at a time. A larger one is read as it streams.
+_PREFETCH_FILE_BYTES = 8 << 20
+_PREFETCH_BYTES = 64 << 20
 _PARQUET_BATCH_ROWS = 10_000
 # A .json file is one object, parsed whole: a larger one is refused rather than held in memory.
 _JSON_FILE_BYTES = 64 << 20
@@ -446,6 +455,9 @@ class AzureBlobSource(BaseSource):
         self._full_snapshot = False
         self._version: int | None = None
         self._resume: dict | None = None
+        # The listing discover made, which the read that follows takes instead of listing again.
+        self._listings: dict[str, tuple[list[_Blob], datetime | None, str | None]] = {}
+        self._concurrency = 1
 
     def connect(self, config: dict) -> None:
         # Checked here as well as in config_schema: /test connects a stored config without
@@ -454,7 +466,12 @@ class AzureBlobSource(BaseSource):
         endpoint = check_endpoint(f"{account}.blob.core.windows.net", 443)
         self._account, self._sas = account, sas
         self._container = config.get("container") or None
-        self._service = _BlobService(account, endpoint.address, sas=sas, token=self.cloud_token)
+        self._concurrency = Settings().blob_read_concurrency
+        # A connection for each file fetched ahead, and one for the read's own requests.
+        self._service = _BlobService(
+            account, endpoint.address, sas=sas, token=self.cloud_token, renew=self.renew_cloud_token,
+            connections=self._concurrency + 1,
+        )
         # Signs in now, so a wrong token, SAS or container fails the connection's Test.
         self._service.probe(self._container)
 
@@ -485,7 +502,11 @@ class AzureBlobSource(BaseSource):
 
     def discover(self, stream: str) -> SourceSchema:
         container = self._require_container()
-        files, _, fmt = self._files(container, stream)
+        listing = self._files(container, stream)
+        # A listing is a request per 5,000 files, minutes for a large folder: the read that
+        # follows takes this one rather than listing again.
+        self._listings[stream] = listing
+        files, _, fmt = listing
         if fmt == "delta":
             schema = self._discover_delta(container, stream)
             self._schemas[stream] = schema
@@ -517,7 +538,7 @@ class AzureBlobSource(BaseSource):
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
         container = self._require_container()
         schema = self._schemas.get(stream) or self.discover(stream)
-        files, started, fmt = self._files(container, stream)
+        files, started, fmt = self._listings.pop(stream, None) or self._files(container, stream)
         self._resume = None
         limit = (state or {}).get("row_limit")
         if limit and fmt == "delta":
@@ -551,33 +572,80 @@ class AzureBlobSource(BaseSource):
         data_columns = {c: t for c, t in schema.columns.items() if c not in _PROVENANCE}
         payload = options.get("json_columns") == "payload"
         count = 0
-        for index, blob in enumerate(files):
-            if limit and count >= limit:
-                # Capped at a file's end, never inside one: the next run starts at the next file.
-                previous = files[index - 1]
-                self._resume = {"cursor": previous.modified, "key": [previous.name]}
-                return
-            for row_number, row in enumerate(self._rows(container, blob, fmt, options), 1):
-                count += 1
-                if payload:
-                    yield self._record(stream, blob, row_number, {PAYLOAD_COLUMN: JsonText(_json_text(row))})
-                    continue
-                unknown = [c for c in row if c not in data_columns]
-                if unknown:
-                    raise PipelineConfigError(
-                        f"{blob.name} has a column the folder's newest files don't ({unknown[0]}): "
-                        f"columns come from the newest {_SAMPLE_FILES} files"
-                    )
-                values = {}
-                for column, pg_type in data_columns.items():
-                    try:
-                        values[column] = _fit(row.get(column), pg_type)
-                    except ValueError:
+        fetched = self._fetched(container, files)
+        try:
+            for index, (blob, fetch) in enumerate(fetched):
+                if limit and count >= limit:
+                    # Capped at a file's end, never inside one: the next run starts at the next file.
+                    # Checked before the file's own fetch is waited on, so one fetched ahead past the
+                    # cap can't fail the run.
+                    previous = files[index - 1]
+                    self._resume = {"cursor": previous.modified, "key": [previous.name]}
+                    return
+                for row_number, row in enumerate(self._rows(container, blob, fmt, options, data=fetch()), 1):
+                    count += 1
+                    if payload:
+                        yield self._record(stream, blob, row_number, {PAYLOAD_COLUMN: JsonText(_json_text(row))})
+                        continue
+                    unknown = [c for c in row if c not in data_columns]
+                    if unknown:
                         raise PipelineConfigError(
-                            f"{blob.name}, row {row_number}: {column} holds {str(row[column])[:40]!r}, which "
-                            f"doesn't fit its type {pg_type}, worked out from the folder's newest files"
-                        ) from None
-                yield self._record(stream, blob, row_number, values)
+                            f"{blob.name} has a column the folder's newest files don't ({unknown[0]}): "
+                            f"columns come from the newest {_SAMPLE_FILES} files"
+                        )
+                    values = {}
+                    for column, pg_type in data_columns.items():
+                        try:
+                            values[column] = _fit(row.get(column), pg_type)
+                        except ValueError:
+                            raise PipelineConfigError(
+                                f"{blob.name}, row {row_number}: {column} holds {str(row[column])[:40]!r}, which "
+                                f"doesn't fit its type {pg_type}, worked out from the folder's newest files"
+                            ) from None
+                    yield self._record(stream, blob, row_number, values)
+        finally:
+            fetched.close()
+
+    def _fetched(self, container: str, files: list[_Blob]) -> Iterator[tuple[_Blob, Callable[[], bytes | None]]]:
+        # Each file in the order given, with what waits for its bytes: fetched ahead, up to
+        # _concurrency at once on threads of their own, so a folder of many small files isn't a
+        # round trip after a round trip. The order is the read's: the newer file's row wins a
+        # key, and a capped read stops at a file's end. A file too large to hold, or a read of
+        # one at a time, gives None and is read as it streams, as every file was.
+        if self._concurrency <= 1:
+            for blob in files:
+                yield blob, _nothing
+            return
+        service, stop = self._service, threading.Event()
+
+        def canceled() -> bool:
+            return self._canceled or stop.is_set()
+
+        pool = ThreadPoolExecutor(self._concurrency, thread_name_prefix="blob-read")
+        window: deque = deque()
+        held, upcoming = 0, iter(files)
+        try:
+            while True:
+                for blob in upcoming:
+                    if blob.size > _PREFETCH_FILE_BYTES:
+                        window.append((blob, None))
+                    else:
+                        window.append((blob, pool.submit(_download, service, container, blob, canceled)))
+                        held += blob.size
+                    if len(window) >= self._concurrency or held >= _PREFETCH_BYTES:
+                        break
+                if not window:
+                    return
+                blob, future = window.popleft()
+                if future is None:
+                    yield blob, _nothing
+                    continue
+                held -= blob.size
+                yield blob, functools.partial(_result, future)
+        finally:
+            # Fetches still running stop at their next chunk: no thread outlives the read.
+            stop.set()
+            pool.shutdown(wait=True, cancel_futures=True)
 
     @staticmethod
     def _record(stream: str, blob: _Blob, row_number: int, values: dict) -> Record:
@@ -668,16 +736,20 @@ class AzureBlobSource(BaseSource):
                 types[name] = _wider(types.get(name), _json_type(value))
         return list(types.items())
 
-    def _rows(self, container: str, blob: _Blob, fmt: str, options: dict, header_only: bool = False) -> Iterator[dict]:
+    def _rows(
+        self, container: str, blob: _Blob, fmt: str, options: dict, header_only: bool = False,
+        data: bytes | None = None,
+    ) -> Iterator[dict]:
+        # From `data` when the file was fetched ahead (_fetched), else read as it streams.
         if fmt == "parquet":
-            yield from self._parquet(container, blob, self._parquet_rows)
+            yield from self._parquet(container, blob, self._parquet_rows, data)
             return
         if fmt == "json" and blob.size > _JSON_FILE_BYTES:
             raise PipelineConfigError(
                 f"{blob.name} is {blob.size >> 20} MiB; a .json file is read as one object, up to "
                 f"{_JSON_FILE_BYTES >> 20} MiB"
             )
-        body = _Body(self._service.get(container, blob), lambda: self._canceled)
+        body = io.BytesIO(data) if data is not None else _Body(self._service.get(container, blob), lambda: self._canceled)
         try:
             if fmt == "csv":
                 yield from self._csv_rows(blob, body, options, header_only)
@@ -748,14 +820,18 @@ class AzureBlobSource(BaseSource):
             raise PipelineConfigError(f"{blob.name} isn't one JSON object: a .json file is read as one row")
         return row
 
-    def _parquet(self, container: str, blob: _Blob, read) -> Iterator:
+    def _parquet(self, container: str, blob: _Blob, read, data: bytes | None = None) -> Iterator:
         # What read(file) yields, the file open throughout: a batch of rows at a time, so a
-        # large file is never held whole.
+        # large file is never held whole. One fetched ahead is read from its bytes.
         try:
             import pyarrow as pa
         except ImportError as exc:
             raise PipelineConfigError("Parquet support isn't installed: the engine needs its azureblob extra (pyarrow)") from exc
-        with io.BufferedReader(_RangeFile(self._service, container, blob, lambda: self._canceled), _CHUNK_BYTES) as f:
+        opened = (
+            io.BytesIO(data) if data is not None
+            else io.BufferedReader(_RangeFile(self._service, container, blob, lambda: self._canceled), _CHUNK_BYTES)
+        )
+        with opened as f:
             try:
                 yield from read(f)
             except _Canceled:
@@ -897,6 +973,29 @@ class AzureBlobSource(BaseSource):
 
     def close(self) -> None:
         self._service = None
+
+
+def _nothing() -> None:
+    return None
+
+
+def _download(service: _BlobService, container: str, blob: _Blob, canceled) -> bytes:
+    # A file's bytes, whole, on a fetching thread; a chunk at a time, so a cancel stops it.
+    body = _Body(service.get(container, blob), canceled)
+    try:
+        chunks, buffer = [], bytearray(_CHUNK_BYTES)
+        while count := body.readinto(buffer):
+            chunks.append(bytes(buffer[:count]))
+        return b"".join(chunks)
+    finally:
+        body.close()
+
+
+def _result(future) -> bytes:
+    try:
+        return future.result()
+    except _Canceled:
+        raise RuntimeError("The read was canceled") from None
 
 
 def _dialect(options: dict) -> dict:

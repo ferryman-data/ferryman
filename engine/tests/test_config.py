@@ -153,3 +153,15 @@ def test_a_trusted_proxy_must_be_an_address_or_range(monkeypatch, value):
     monkeypatch.setenv("DATAROUTE_TRUSTED_PROXIES", value)
     with pytest.raises(ValidationError, match="not an address or range"):
         Settings()
+
+
+def test_a_blob_read_fetches_eight_files_at_once_by_default(monkeypatch):
+    monkeypatch.delenv("DATAROUTE_BLOB_READ_CONCURRENCY", raising=False)
+    assert Settings().blob_read_concurrency == 8
+
+
+@pytest.mark.parametrize("value", ["0", "65"])
+def test_settings_reject_a_blob_read_concurrency_outside_1_to_64(monkeypatch, value):
+    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", value)
+    with pytest.raises(ValueError, match="blob_read_concurrency"):
+        Settings()

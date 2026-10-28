@@ -1,8 +1,10 @@
+import base64
 import io
 import json
 import sys
 import urllib.error
 import urllib.parse
+from datetime import datetime, timezone
 
 import pytest
 from botocore.stub import Stubber
@@ -290,3 +292,19 @@ def test_blob_storage_gets_a_token_for_the_storage_audience(monkeypatch):
     assert cloud.database_token(cloud.AZURE_BLOB, "azure", AZURE, "s3cret", BLOB) == "storage-token"
     body = urllib.parse.parse_qs(opener.requests[0][0].data.decode())
     assert body["scope"] == ["https://storage.azure.com/.default"]
+
+
+def _jwt(claims) -> str:
+    def part(value):
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+    return f"{part({'alg': 'RS256'})}.{part(claims)}.signature"
+
+
+def test_a_tokens_expiry_is_read_from_its_exp_claim():
+    assert cloud.token_expiry(_jwt({"exp": 1_800_000_000})) == datetime(2027, 1, 15, 8, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("token", ["opaque", "a.b.c", _jwt({"iat": 1}), _jwt({"exp": "soon"}), _jwt([1])])
+def test_a_token_without_a_readable_expiry_has_none(token):
+    assert cloud.token_expiry(token) is None

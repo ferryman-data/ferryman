@@ -1,13 +1,14 @@
 import os
 import re
+import threading
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import Iterator
+from typing import Callable, Iterator
 
 from dataroute import cloud
 from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, pinned_pool, proxied
@@ -26,6 +27,10 @@ _API_VERSION = "2023-11-03"
 _RETRIES = 5
 _BACKOFF_SECONDS = 1
 _RETRY_STATUSES = (408, 429, 500, 502, 503, 504)
+# A cloud credential's token is renewed this long before it expires, so no request goes out on
+# one about to run out; one whose expiry can't be read is renewed once it is this old.
+_RENEW_BEFORE = timedelta(minutes=5)
+_RENEW_UNREADABLE_AFTER = timedelta(minutes=45)
 
 
 class _Refused(ConnectionError):
@@ -56,11 +61,11 @@ def _error_reason(body: bytes, status: int) -> str:
     return code or f"HTTP {status}"
 
 
-def _connection_pool(host: str, address: str):
-    # One connection, kept open from request to request: a new one for every file is a TLS
-    # handshake each, and thousands of connects in a row stalled one past its timeout (measured
-    # from a worker in Docker). urllib3 retries as _RETRIES says, and never follows a redirect,
-    # which would go somewhere check_endpoint never saw.
+def _connection_pool(host: str, address: str, connections: int = 1):
+    # Connections kept open from request to request, one for each request in flight at once: a
+    # new one for every file is a TLS handshake each, and thousands of connects in a row stalled
+    # one past its timeout (measured from a worker in Docker). urllib3 retries as _RETRIES says,
+    # and never follows a redirect, which would go somewhere check_endpoint never saw.
     import urllib3
 
     retry = urllib3.Retry(
@@ -71,7 +76,7 @@ def _connection_pool(host: str, address: str):
     pool_kw = {
         "retries": retry,
         "timeout": urllib3.Timeout(connect=CONNECT_TIMEOUT_SECONDS, read=CONNECT_TIMEOUT_SECONDS),
-        "maxsize": 1,
+        "maxsize": connections,
     }
     if not proxied(host):
         return pinned_pool(host, address, **pool_kw)
@@ -100,7 +105,11 @@ def _reaching():
 class _BlobService:
     # The Blob service's REST API over HTTPS, to the address check_endpoint passed. Signed in
     # with a bearer token, a SAS query string, or nothing (a container open to anonymous reads).
-    def __init__(self, account: str, address: str, *, sas: str | None, token: str | None):
+    # Safe to share between threads, up to `connections` requests at once.
+    def __init__(
+        self, account: str, address: str, *, sas: str | None, token: str | None,
+        renew: Callable[[], str] | None = None, connections: int = 1,
+    ):
         try:
             import urllib3  # noqa: F401
         except ImportError as exc:
@@ -108,7 +117,29 @@ class _BlobService:
         self._host = f"{account}.blob.core.windows.net"
         self._sas = sas
         self._token = token
-        self._pool = _connection_pool(self._host, address)
+        # A cloud credential's token is made once, at connect, and Entra's last about an hour: a
+        # read longer than that renewed nothing and was refused part way, failing the run.
+        self._renew = renew if token else None
+        self._renew_at = self._next_renewal()
+        self._token_lock = threading.Lock()
+        self._pool = _connection_pool(self._host, address, connections)
+
+    def _next_renewal(self) -> datetime | None:
+        if self._renew is None:
+            return None
+        expires = cloud.token_expiry(self._token)
+        return expires - _RENEW_BEFORE if expires else datetime.now(timezone.utc) + _RENEW_UNREADABLE_AFTER
+
+    def _bearer(self, refused: str | None = None) -> str | None:
+        # The token to send: a new one once the current one is near its end, or when Storage
+        # refused `refused` and no other request has renewed it since.
+        if self._renew is None:
+            return self._token
+        with self._token_lock:
+            if (refused is not None and refused == self._token) or datetime.now(timezone.utc) >= self._renew_at:
+                self._token = self._renew()
+                self._renew_at = self._next_renewal()
+            return self._token
 
     def request(self, path: str, query: dict, headers: dict | None = None, method: str = "GET"):
         # The response, its body unread: the caller reads it and hands the connection back
@@ -117,25 +148,40 @@ class _BlobService:
         if self._sas:
             qs = f"{qs}&{self._sas}" if qs else self._sas
         url = f"/{urllib.parse.quote(path)}" + (f"?{qs}" if qs else "")
-        all_headers = {"Host": self._host, "x-ms-version": _API_VERSION, **(headers or {})}
-        if self._token:
-            all_headers["Authorization"] = f"Bearer {self._token}"
-        with _reaching():
-            # decode_content off: a blob's bytes as stored, whatever Content-Encoding it was given.
-            response = self._pool.urlopen(
-                method, url, headers=all_headers, preload_content=False, decode_content=False, redirect=False,
-            )
+        token = self._bearer()
+        response = self._send(method, url, headers, token)
+        if response.status == 401 and self._renew is not None:
+            # A token Storage no longer takes (expired early, or a clock behind): one new one,
+            # one more try. A refusal of the new one is the run's failure.
+            self._discard(response)
+            response = self._send(method, url, headers, self._bearer(refused=token))
         if response.status < 300:
             return response
-        with _reaching():
-            body = response.read()
-        response.release_conn()
+        body = self._discard(response)
         reason = _error_reason(body, response.status)
         if response.status == 404 and reason.startswith("ContainerNotFound"):
             raise PipelineConfigError(f"Azure Storage has no container {path.split('/')[0]!r}")
         if response.status == 412:
             raise ConnectionError("A file changed while it was read; the next try reads it again")
         raise _Refused(f"Azure Storage refused the request: {reason}", response.status)
+
+    def _send(self, method: str, url: str, headers: dict | None, token: str | None):
+        all_headers = {"Host": self._host, "x-ms-version": _API_VERSION, **(headers or {})}
+        if token:
+            all_headers["Authorization"] = f"Bearer {token}"
+        with _reaching():
+            # decode_content off: a blob's bytes as stored, whatever Content-Encoding it was given.
+            return self._pool.urlopen(
+                method, url, headers=all_headers, preload_content=False, decode_content=False, redirect=False,
+            )
+
+    @staticmethod
+    def _discard(response) -> bytes:
+        # A refusal's body, read so its connection can carry the next request.
+        with _reaching():
+            body = response.read()
+        response.release_conn()
+        return body
 
     def _fetch(self, path: str, query: dict, headers: dict | None = None):
         # A whole answer, its connection handed back for the next request.

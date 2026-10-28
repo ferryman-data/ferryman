@@ -364,3 +364,32 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Roles can change** (the user's choice). Adding one sends the credentials nowhere new, so it never asks for the password again; taking away a role pipelines use is a 409 naming them. No constraint ties a pipeline to its connection's role, so a race past that check is caught by the executor, which ends the run `CONFIG_ERROR` before connecting.
 - **`/connections/{id}/namespaces` takes `role`.** A destination lists namespaces through `connect_for_namespaces`, without its guards; a source through `connect`. A connection that is both must say which (400 otherwise); one with one role needs nothing, so existing clients keep working. `/test` tests each role, and names the one that failed.
 - **A pipeline never writes the table it reads.** On one connection that is both, the wizard's defaults (the source's schema, the stream's name) were exactly the source table, and a run would add `_extracted_at` to it and rewrite it (under REPLACE, with only what it read). Create and validate refuse it (`_assert_not_its_source`, 400), and the wizard treats that table like one another pipeline writes: the default becomes `<schema>_<table>`, and a typed one blocks Next with the reason. Two different connections to one database can still do it; telling that apart (host aliases, addresses) isn't attempted.
+
+## Blob Storage renews a cloud credential's token (2026-10-28)
+
+- **What happened:** an uncapped `INCREMENTAL` run over a folder of small files failed after 55 minutes, close to an Entra token's life. The token was made once, at connect, and sent with every request: the "not done" of 2026-10-27. The run's error was `InvalidAuthenticationInfo: Server failed to authenticate the request. Please refer to the information in the www-authenticate header.`, Storage's answer to a missing or invalid bearer token, on a file GET partway through the read.
+- **The token is renewed** (`_BlobService._bearer`):
+  - `secrets.resolve_connection` sets `renew_cloud_token` beside `cloud_token`. It is a closure over the credential's provider, a copy of its settings and its secret, so a renewal later in the run never reads through the run's session, which has moved on by then.
+  - The client renews five minutes before the token's `exp` (`cloud.token_expiry`, read without verifying: only the time is used), or every 45 minutes when no expiry can be read.
+  - It also renews once more on a 401, for a token that ended early or a clock that's behind. A second 401 fails the run, which is retried.
+  - Microsoft's table of common REST API error codes lists that code with that message as 401 Unauthorized; the same code with "not provided in the correct format" is a 400, a malformed header, which renewing wouldn't fix. The run's error didn't print the status, so the 401 is the documented mapping, not one seen on the wire. Renewal leads on the clock either way; the 401 retry is the fallback.
+  - The renewal runs under a lock, and only replaces the token that was refused, so requests made at once don't each sign in again.
+- **Not done:** delta-rs takes a token when a table is opened, so a Delta read or write longer than a token's life still fails (`docs/site/limits.md`).
+
+## Blob Storage fetches files ahead (2026-10-28)
+
+- **What happened:** an `INCREMENTAL` pipeline read a folder of 464,963 small files into Postgres. Capped at 2,000 rows per run (one row per file), each run took about 7 minutes. An uncapped run failed after 55 minutes, having read 49,000 files. The worker logs weren't available, so the split below is worked out from those two runs, not measured. The uncapped run read about 14.8 files a second, the capped ones about 4.8. That fits a fixed cost of about 4 to 5 minutes a run (the folder listed twice: about 93 pages of 5,000 names each time) on top of about 67 ms a file (one GET after another over one connection).
+- **Files are fetched ahead, at once** (`AzureBlobSource._fetched`): up to `DATAROUTE_BLOB_READ_CONCURRENCY` (8 by default, 1 to 64) on threads of their own. This replaces "one kept-open connection, as reads are one after another" (the entry of 2026-10-27).
+  - Each file is fetched whole when it is at most 8 MiB (`_PREFETCH_FILE_BYTES`), with at most 64 MiB held ahead (`_PREFETCH_BYTES`). A larger file streams as before, when its turn comes, with ranged reads for Parquet.
+  - Rows go on in listing order (modified time, then name), however the fetches finish: the newer file's row wins a key in the merge (`_dr_seq`), and a capped read stops at a file's end and resumes after it.
+  - A capped read checks its cap before waiting on the next file's fetch, so a file fetched ahead past the cap can't fail the run.
+  - A failed fetch fails the read when its turn comes, after the rows of the files before it.
+  - A cancel or the run time limit stops every fetch at its next chunk, and no fetching thread outlives the read (`pool.shutdown(wait=True)`).
+- **One connection per request in flight:** the pool's `maxsize` is the concurrency plus one, for the read's own requests (listing, a streamed file). Connections stay open from file to file, so the many-connects stall of 2026-10-27 doesn't come back.
+  - Through the real transport, 30 files at a concurrency of 4 used at most 5 connections; at 1, one (`test_a_read_keeps_a_connection_open_for_each_file_fetched_at_once`).
+  - The speed-up against real Storage is not measured. It depends on the round trip to the account and Storage's own limits.
+- **The target database gets no pool.** Its writes were a few seconds of the 55 minutes: one `COPY` per `DATAROUTE_BATCH_SIZE` rows. Writing staging over several connections would also interleave `_dr_seq`, which decides which file's row wins a key, and the staging lock is held on one session.
+- **One listing a run:** the read takes the listing its `discover` made (`_listings`), popped so a later read lists again. Files changed after that listing wait for the next run, as the settle window already has it.
+- **Not done:**
+  - Sampling a folder's newest 20 files stays one after another.
+  - A listing still covers the whole folder each run: Storage lists by name, and the read goes in modified-time order.

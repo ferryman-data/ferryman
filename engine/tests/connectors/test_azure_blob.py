@@ -1,3 +1,4 @@
+import base64
 import email.message
 import functools
 import http.server
@@ -6,6 +7,7 @@ import json
 import socketserver
 import ssl
 import threading
+import time
 import traceback
 import urllib.parse
 import uuid
@@ -71,6 +73,8 @@ class FakeStorage:
         self.now = NOW
         self.refuse: dict[str, tuple[int, str]] = {}
         self.on_get = None
+        # Bearer tokens Storage no longer takes, as when one has expired.
+        self.expired: set[str] = set()
 
     def put(self, name: str, body: bytes, modified: datetime, container: str = "data") -> None:
         self.containers.setdefault(container, {})[name] = (body, modified, f"0x{uuid.uuid4().hex[:12].upper()}")
@@ -83,6 +87,8 @@ class FakeStorage:
         url = urllib.parse.urlsplit(full_url)
         query = dict(urllib.parse.parse_qsl(url.query))
         path = urllib.parse.unquote(url.path.lstrip("/"))
+        if headers.get("authorization", "").removeprefix("Bearer ") in self.expired:
+            return self._fail(401, "InvalidAuthenticationInfo")
         for kind, (status, code) in self.refuse.items():
             if kind in ("all", "containers" if not path else "blobs" if "/" not in path else "get"):
                 return self._fail(status, code)
@@ -132,9 +138,10 @@ def storage(mocker):
     return fake
 
 
-def _source(config=None, token=None, options=None) -> AzureBlobSource:
+def _source(config=None, token=None, options=None, renew=None) -> AzureBlobSource:
     source = AzureBlobSource()
     source.cloud_token = token
+    source.renew_cloud_token = renew
     apply_read_options(source, {"options": options} if options is not None else None)
     source.connect({"account": "acct", "container": "data", "sas_token": SAS, **(config or {})})
     return source
@@ -279,13 +286,16 @@ def https_storage(storage, mocker, tmp_path):
     server.server_close()
 
 
-def test_every_request_of_a_read_shares_one_kept_open_connection(https_storage):
-    # A new connection per file stalled one connect past its timeout on a large container.
+@pytest.mark.parametrize("concurrency", [1, 4])
+def test_a_read_keeps_a_connection_open_for_each_file_fetched_at_once(https_storage, monkeypatch, concurrency):
+    # A new connection per file stalled one connect past its timeout on a large container; files
+    # fetched ahead each keep a connection of their own, never one per file.
+    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", str(concurrency))
     for i in range(30):
         https_storage.put(f"2026/05/{i:02}.json", b'{"id": %d}' % i, NOW - timedelta(hours=1, minutes=i))
     source = _source(options={"file_format": "json"})
-    assert len(_rows(source, "*")) == 30
-    assert https_storage.connections == 1
+    assert [r["id"] for r in _rows(source, "*")] == list(range(29, -1, -1))
+    assert https_storage.connections == 1 if concurrency == 1 else https_storage.connections <= concurrency + 1
     assert all(headers["host"] == HOST for _, headers in https_storage.requests)
 
 
@@ -676,7 +686,12 @@ def test_a_value_that_doesnt_fit_its_column_names_the_file_and_row(storage, mock
 # --- Parquet ------------------------------------------------------------------------------------
 
 
-def test_parquet_types_and_values_read_in_ranges(storage):
+@pytest.mark.parametrize("fetched_ahead", [True, False])
+def test_parquet_types_and_values_read_in_ranges_or_fetched_whole(storage, mocker, fetched_ahead):
+    # Sampling reads the footer in ranges; a read fetches a small file whole, ahead, and reads a
+    # large one in ranges as it goes.
+    if not fetched_ahead:
+        mocker.patch.object(azure_blob, "_PREFETCH_FILE_BYTES", 0)
     table = pa.table({
         "id": pa.array([1, 2], pa.int32()),
         "amount": pa.array([Decimal("1.50"), None], pa.decimal128(10, 2)),
@@ -689,6 +704,7 @@ def test_parquet_types_and_values_read_in_ranges(storage):
     storage.put("facts/part-0.parquet", _parquet(table, row_group_size=1), NOW - timedelta(hours=1))
     source = _source()
     schema = source.discover("facts")
+    sampled = len(storage.requests)
     assert {k: v for k, v in schema.columns.items() if not k.startswith("_")} == {
         "id": "integer", "amount": "numeric(10,2)", "at": "timestamp with time zone", "day": "date",
         "tags": "jsonb", "label": "text", "big": "numeric(20,0)",
@@ -698,8 +714,14 @@ def test_parquet_types_and_values_read_in_ranges(storage):
     assert first["at"] == datetime(2023, 11, 14, 22, 13, 20, 123456, tzinfo=timezone.utc)
     assert first["day"] == date(2026, 1, 2) and first["tags"] == '["a"]' and first["label"] == "x"
     assert first["big"] == 2**64 - 1
-    gets = [h for url, h in storage.requests if "facts/part-0" in url]
-    assert gets and all("x-ms-range" in h and h["if-match"].startswith('"') for h in gets)
+    sampling = [h for url, h in storage.requests[:sampled] if "facts/part-0" in url]
+    reading = [h for url, h in storage.requests[sampled:] if "facts/part-0" in url]
+    assert sampling and all("x-ms-range" in h for h in sampling)
+    assert reading and all(h["if-match"].startswith('"') for h in sampling + reading)
+    if fetched_ahead:
+        assert len(reading) == 1 and "x-ms-range" not in reading[0]
+    else:
+        assert all("x-ms-range" in h for h in reading)
 
 
 def test_a_file_that_isnt_parquet_is_a_config_error(storage):
@@ -731,6 +753,183 @@ def test_cancel_stops_a_read_between_chunks(storage):
     source.cancel()
     with pytest.raises(RuntimeError, match="canceled"):
         _rows(source)
+
+
+# --- files fetched ahead, at once ------------------------------------------------------------------
+
+
+def _fetches_at_once(storage, slow=()):
+    # Counts the file GETs in flight together; the files named in `slow` take longer, so later
+    # files finish first.
+    lock, state = threading.Lock(), {"now": 0, "peak": 0}
+
+    def on_get(name):
+        with lock:
+            state["now"] += 1
+            state["peak"] = max(state["peak"], state["now"])
+        time.sleep(0.05 if name in slow else 0.01)
+        with lock:
+            state["now"] -= 1
+
+    storage.on_get = on_get
+    return state
+
+
+@pytest.mark.parametrize("concurrency", [1, 4])
+def test_files_are_fetched_at_once_and_their_rows_come_in_the_folders_order(storage, monkeypatch, concurrency):
+    # The newer file's row wins a key and a capped read stops at a file's end, so the order holds
+    # however the fetches finish.
+    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", str(concurrency))
+    for i in range(12):
+        storage.put(f"sales/{i:02}.csv", f"id\n{i}\n".encode(), NOW - timedelta(hours=2) + timedelta(minutes=i))
+    source = _source()
+    source.discover("sales")
+    state = _fetches_at_once(storage, slow={"sales/00.csv", "sales/04.csv"})
+    assert [r["id"] for r in _rows(source)] == [str(i) for i in range(12)]
+    assert state["peak"] == 1 if concurrency == 1 else 1 < state["peak"] <= concurrency
+    assert not [t for t in threading.enumerate() if t.name.startswith("blob-read")]
+
+
+def test_a_file_that_fails_fails_the_read_after_the_rows_before_it(storage, monkeypatch):
+    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", "4")
+    for i in range(6):
+        storage.put(f"sales/{i}.csv", f"id\n{i}\n".encode(), NOW - timedelta(hours=1) + timedelta(minutes=i))
+    source = _source()
+    source.discover("sales")
+
+    def changed(name):
+        if name == "sales/3.csv":
+            body, modified, _ = storage.containers["data"][name]
+            storage.containers["data"][name] = (body, modified, "0xCHANGED")
+
+    storage.on_get = changed
+    read = []
+    with pytest.raises(ConnectionError, match="changed while it was read"):
+        for record in source.extract("sales", None):
+            read.append(record.data["id"])
+    assert read == ["0", "1", "2"]
+    assert not [t for t in threading.enumerate() if t.name.startswith("blob-read")]
+
+
+def test_a_file_fetched_ahead_past_the_cap_never_fails_the_run(storage, monkeypatch):
+    # The cap is checked before a file's fetch is waited on: a file the run doesn't take can't fail it.
+    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", "4")
+    t = NOW - timedelta(hours=1)
+    storage.put("sales/a.csv", b"id\n1\n2\n", t - timedelta(minutes=2))
+    storage.put("sales/b.csv", b"id\n3\n", t - timedelta(minutes=1))
+    source = _source()
+    source.discover("sales")
+    storage.on_get = lambda name: (_ for _ in ()).throw(ConnectionError("unreachable")) if name == "sales/b.csv" else None
+    state = {**_incremental(), "row_limit": 2, "key_columns": ["_file"]}
+    assert [r["id"] for r in _rows(source, state=state)] == ["1", "2"]
+    assert source.resume_position() == {"cursor": t - timedelta(minutes=2), "key": ["sales/a.csv"]}
+
+
+def test_a_large_file_is_read_as_it_streams_among_files_fetched_ahead(storage, monkeypatch, mocker):
+    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", "4")
+    mocker.patch.object(azure_blob, "_PREFETCH_FILE_BYTES", 10)
+    t = NOW - timedelta(hours=1)
+    storage.put("sales/a.csv", b"id\n1\n", t - timedelta(minutes=3))
+    storage.put("sales/b.csv", b"id\n" + b"\n".join(str(i).encode() for i in range(2, 2000)) + b"\n", t - timedelta(minutes=2))
+    storage.put("sales/c.csv", b"id\n2000\n", t - timedelta(minutes=1))
+    source = _source()
+    assert [int(r["id"]) for r in _rows(source)] == list(range(1, 2001))
+
+
+def test_a_read_after_discover_lists_the_folder_once(storage):
+    # A listing is a request per page of 5,000 names, minutes for a large folder: the run's read
+    # takes the one its discover made. Another read lists again.
+    storage.page_size = 2
+    for i in range(5):
+        storage.put(f"sales/{i}.csv", f"id\n{i}\n".encode(), NOW - timedelta(hours=1) + timedelta(minutes=i))
+
+    def listings():
+        return sum("comp=list" in url and "prefix=sales%2F&" in url + "&" for url, _ in storage.requests)
+
+    source = _source()
+    source.discover("sales")
+    assert listings() == 3
+    assert len(_rows(source)) == 5
+    assert listings() == 3
+    assert len(_rows(source)) == 5
+    assert listings() == 6
+
+
+# --- a cloud credential's token, renewed ---------------------------------------------------------
+
+
+def _jwt(expires: datetime) -> str:
+    def part(value):
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+    return f"{part({'alg': 'RS256'})}.{part({'exp': int(expires.timestamp())})}.sig"
+
+
+def _renewals(*tokens):
+    made = []
+
+    def renew():
+        made.append(tokens[len(made)])
+        return made[-1]
+
+    return renew, made
+
+
+def test_a_token_near_its_expiry_is_renewed_before_a_request_goes_out(storage):
+    old = _jwt(datetime.now(timezone.utc) + timedelta(minutes=2))
+    renew, made = _renewals("fresh")
+    _source({"sas_token": None}, token=old, renew=renew)
+    assert made == ["fresh"]
+    assert storage.requests[-1][1]["authorization"] == "Bearer fresh"
+
+
+def test_a_token_far_from_its_expiry_is_kept(storage):
+    token = _jwt(datetime.now(timezone.utc) + timedelta(hours=1))
+    renew, made = _renewals()
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    assert len(_rows(_source({"sas_token": None}, token=token, renew=renew))) == 1
+    assert made == []
+    assert {h["authorization"] for _, h in storage.requests} == {f"Bearer {token}"}
+
+
+def test_a_token_whose_expiry_cant_be_read_is_renewed_on_a_schedule(storage, mocker):
+    mocker.patch.object(blob, "_RENEW_UNREADABLE_AFTER", timedelta(0))
+    renew, made = _renewals("fresh", "fresher")
+    _source({"sas_token": None}, token="opaque", renew=renew)
+    assert made == ["fresh"]
+
+
+def test_a_token_storage_refuses_is_renewed_once_and_the_request_tried_again(storage):
+    # Expired early, or a clock behind: a 401 renews it whatever its exp claim said.
+    token = _jwt(datetime.now(timezone.utc) + timedelta(hours=1))
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    renew, made = _renewals("fresh")
+    source = _source({"sas_token": None}, token=token, renew=renew)
+    storage.expired.add(token)
+    assert len(_rows(source)) == 1
+    assert made == ["fresh"]
+
+
+def test_a_renewed_token_storage_also_refuses_fails_the_run_to_be_retried(storage):
+    token = _jwt(datetime.now(timezone.utc) + timedelta(hours=1))
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    renew, made = _renewals("fresh", "fresher")
+    source = _source({"sas_token": None}, token=token, renew=renew)
+    storage.expired.update({token, "fresh"})
+    with pytest.raises(ConnectionError, match="InvalidAuthenticationInfo") as exc:
+        _rows(source)
+    assert not isinstance(exc.value, PipelineConfigError)
+    assert made == ["fresh"]
+
+
+def test_a_sas_connection_has_nothing_to_renew(storage):
+    renew, made = _renewals("fresh")
+    source = _source(renew=renew)
+    storage.refuse["containers"] = (401, "InvalidAuthenticationInfo")
+    storage.refuse["blobs"] = (401, "InvalidAuthenticationInfo")
+    with pytest.raises(ConnectionError, match="InvalidAuthenticationInfo"):
+        source.discover("sales")
+    assert made == []
 
 
 # --- INCREMENTAL --------------------------------------------------------------------------------

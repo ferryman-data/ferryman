@@ -1,8 +1,10 @@
+import base64
 import json
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 
 from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, NoRedirects
 
@@ -203,6 +205,18 @@ def azure_token(settings: dict, secret: str, scope: str) -> str:
     if not token:
         raise CloudError("Microsoft Entra answered without a token")
     return token
+
+
+def token_expiry(token: str) -> datetime | None:
+    # When a Microsoft Entra token expires, from its own exp claim, read without verifying it:
+    # only the time is taken from it, to make the next one before it runs out. None when it
+    # isn't a JWT carrying one.
+    try:
+        payload = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        return datetime.fromtimestamp(int(claims["exp"]), timezone.utc)
+    except (IndexError, ValueError, TypeError, KeyError, OverflowError):
+        return None
 
 
 def _entra_reason(exc: urllib.error.HTTPError) -> str:
