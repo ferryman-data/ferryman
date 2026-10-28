@@ -1,0 +1,49 @@
+# Configuration
+
+
+Every engine setting is an environment variable with the `DATAROUTE_` prefix.
+
+**Required**
+
+| Variable | Default | Notes |
+|---|---|---|
+| `DATAROUTE_DB_URL` | `postgresql://localhost/dataroute` | The control-plane database. Every process. |
+| `DATAROUTE_SECRET_KEY` | none | Fernet key that encrypts connection passwords and alert webhook URLs, or a comma-separated list of keys during a [rotation](./operations.md): the first encrypts, any of them decrypts. Set the **same** value on the API, the workers and the scheduler (which sends alerts), and keep every key until nothing is stored under it. A process with a malformed key refuses to start. Generate one with `uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. |
+| `DATAROUTE_API_SESSION_SECRET` | none | API only, which refuses to start without it. A private random value: anyone who knows it can forge a session. |
+
+**API**
+
+| Variable | Default | Notes |
+|---|---|---|
+| `DATAROUTE_API_SESSION_HTTPS_ONLY` | `true` | Marks the session cookie `Secure`. Serve the UI over HTTPS and leave it on; set `false` only for plain-http development. |
+| `DATAROUTE_API_SESSION_MAX_AGE_SECONDS` | `43200` | Session lifetime (12 hours). |
+| `DATAROUTE_TRUSTED_PROXIES` | `127.0.0.1` | Comma-separated addresses or ranges of the proxies in front of the API (the web image, a load balancer, an ingress), whose `X-Forwarded-For` it believes. List every hop: the client is the first address, from the right, that isn't one of them, and it is what the sign-in limit and API keys' allowed addresses judge. Left at the default behind a proxy, every client looks like the proxy. Never list a range clients can send from, or they can claim any address. |
+| `DATAROUTE_API_KEY_RATE_LIMIT` | `600` | Requests one API key may make a minute, counted by each API process, so N replicas allow up to N times this. `0` turns the limit off; at most `10000`. |
+
+**Runs**
+
+| Variable | Default | Notes |
+|---|---|---|
+| `DATAROUTE_RUN_TIMEOUT_SECONDS` | `86400` | How long one run may take (24 hours) unless its pipeline sets a limit. A run past it is stopped, recorded FAILED and retried like any failure. The API reads it too, to name the default in the UI, so set it on the API and the workers alike. |
+| `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION` | `false` | Lets *destination* connections use DataRoute's own database server. Sources are always refused, and so is the schema holding DataRoute's tables. Set it on the API and the workers alike. |
+| `DATAROUTE_WORKER_ID` | the hostname | Identifies a worker. Give each worker process its own. |
+| `DATAROUTE_BATCH_SIZE` | `1000` | Records per staging batch. |
+| `DATAROUTE_WORKER_POLL_INTERVAL_SECONDS` | `5` | How often an idle worker looks for work. |
+| `DATAROUTE_WORKER_HEARTBEAT_SECONDS` | `30` | How often a running worker renews its claim. Must be positive and below the stale threshold, or the process refuses to start. |
+| `DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS` | `600` | A run whose worker stops renewing its claim for this long is re-queued, which counts as an attempt. |
+| `DATAROUTE_SCHEDULER_INTERVAL_SECONDS` | `10` | How often the scheduler ticks. |
+
+**Scheduler: history and alerts**
+
+| Variable | Default | Notes |
+|---|---|---|
+| `DATAROUTE_RUN_RETENTION_DAYS` | `90` | Days of run history, and of sent alerts, to keep; `0` keeps everything. See [History retention](./operations.md). |
+| `DATAROUTE_AUDIT_RETENTION_DAYS` | `0` | Days of audit log to keep; `0`, the default, keeps it all. |
+| `DATAROUTE_PUBLIC_URL` | none | Where people open the web app (`https://dataroute.example.com`), so alerts can link to their pipeline. |
+
+**Every process**
+
+| Variable | Default | Notes |
+|---|---|---|
+| `DATAROUTE_LOG_FORMAT` | `text` | `json` writes one JSON object per line, for a log collector; the images set it. |
+| `DATAROUTE_OPS_PORT` | `9110` | Where each process serves `/metrics`, and the scheduler and worker `/livez` and `/readyz`. Keep it internal. |

@@ -29,7 +29,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Enums: all in `enums.py`, as `str, enum.Enum`. `TERMINAL_RUN_STATUSES` and `ACTIVE_RUN_STATUSES` live there too. A new `RunStatus` needs no migration.
 - Cross-cutting exceptions go in `errors.py` (`PipelineConfigError`), not in a connector module.
 - `batch = []` to start a new batch, never `batch.clear()` after `iter(batch)`.
-- Config is `Settings` (`config.py`, `DATAROUTE_` prefix). A new field gets a row in the README's environment-variable table.
+- Config is `Settings` (`config.py`, `DATAROUTE_` prefix). A new field gets a row in `docs/site/configuration.md`.
 
 ## Models and migrations (why: `docs/decisions/engine-data.md`)
 
@@ -212,7 +212,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Liveness never touches the database; a failed iteration still beats.
   - Readiness is `database_reachable`, on its own `NullPool` engine.
 - **Metrics:**
-  - Prometheus, `dataroute_*`, declared at the top of the module that updates them, each with a row in the README's Metrics table.
+  - Prometheus, `dataroute_*`, declared at the top of the module that updates them, each with a row in the Metrics table in `docs/site/deployment.md`.
   - Never a pipeline or tenant label. API routes are labelled by route template.
   - Never build product UI on Prometheus.
 - **Logs:**

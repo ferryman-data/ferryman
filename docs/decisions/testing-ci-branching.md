@@ -194,3 +194,14 @@ The merge of the release setup (#113) ran the workflow for the first time. It co
 - **Images are also tagged `latest`.** `docker/metadata-action` adds `latest` beside a semver tag by default (`flavor: latest=auto`), which the setup above didn't say. The user kept it: it follows the newest release, and the README tells deployments to pin `X.Y.Z` or `X.Y`.
 - **The images are private,** as the repository is: pulling needs `docker login ghcr.io` with a token that can read packages, until each package's visibility is changed.
 
+## The guide on GitHub Pages (2026-10-28)
+
+- **Asked for:** publish the project's documentation with GitHub Pages, now that the account has a paid plan.
+- **Public.** On a personal paid plan a Pages site is public even though the repository is private; only Enterprise Cloud restricts who can read one. The user accepted that, so the site carries the user and operator guide only: the decision records and specs stay in the repository.
+- **One copy.** The README's sections (connectors, using DataRoute, running locally, deployment, configuration, operating notes, known limits) moved word for word into pages under `docs/site/`, with `docs/cloud-sign-in.md`; links between sections became links between pages, written as `./page.md` so they work on GitHub and on the site. The README keeps what DataRoute is, links into the guide, how to run the tests, and the repository layout. Keeping the README whole beside the site would have meant two copies to keep in step. The rules that named the README's tables now name the pages.
+- **VitePress** (1.6.4, pinned exactly), the user's choice over MkDocs Material and Jekyll: it is built on Vite, which `web/` already uses, with local search, a sidebar and dark mode. Its own package in `docs/site/`, apart from the SPA's.
+- **Published with each release** (`docs.yml`, called by `release.yml`'s `docs` job with the release's tag), so the site describes the images people can pull. The workflow's own ref stays master, which the `github-pages` environment deploys from, and it checks out the tag. It can be run by hand with any ref; v0.2.0 predates `docs/site/`, so the first publish is the next release's, or a manual run on master.
+- **CI builds it** (a sixth job, `docs`): VitePress fails a build on a dead link between pages, so a broken link fails the pull request, not the release. Links to the local stack (`localhost`) are meant and allowed (`ignoreDeadLinks: 'localhostLinks'`). VitePress doesn't check anchors; those the pages link to were checked in the built HTML.
+- **Escaped:** VitePress compiles a page through Vue, which read the `<name>` in "API key <name>" as an element and failed; it is `&lt;name&gt;`, the same on GitHub.
+- **Not checked here:** the Pages actions (`upload-pages-artifact@v3`, `deploy-pages@v4`) have not run; they first run on a release or a manual run, after the repository's Pages source is set to GitHub Actions.
+

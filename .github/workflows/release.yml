@@ -65,6 +65,18 @@ jobs:
           git commit -m "chore: lock the release's version" uv.lock
           git push
 
+  docs:
+    # The guide for this release, built from its tag and published to GitHub Pages (docs.yml).
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/docs.yml
+    with:
+      ref: ${{ needs.release-please.outputs.tag_name }}
+
   images:
     # The four images a deployment runs, tagged X.Y.Z, X.Y and latest, from the release's tag.
     needs: release-please
