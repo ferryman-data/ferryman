@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.3.0](https://github.com/nathan-sauer/DataRoute/compare/v0.2.0...v0.3.0) (2026-10-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* run the 0028 migration before starting the new images. It adds pipelines.type_change (STOP for every existing pipeline, which therefore behaves as before), pipelines.columns_not_in_source and pipeline_runs.schema_changes.
+* run the 0027 migration before starting the new images. The API route PATCH /organisation is now PATCH /organization, the permission organisation:update is organization:update, a canceled run's status is CANCELED (was CANCELLED), and the dataroute_runs_finished_total and dataroute_run_duration_seconds outcome label value cancelled is now canceled. Update scripts and dashboards that use the old names.
+
+### Features
+
+* a pipeline can rebuild a column whose type changed ([50bffa8](https://github.com/nathan-sauer/DataRoute/commit/50bffa8d90f37935ed226001e066ef5b839b12a4))
+* a pipeline can write a Delta table to Azure Blob Storage ([778b434](https://github.com/nathan-sauer/DataRoute/commit/778b4347742727705a1ffae22c74a2df492273ca))
+* SQL Server and Azure SQL can be a destination ([ff5f1d0](https://github.com/nathan-sauer/DataRoute/commit/ff5f1d05a09ff36ec6c161027b1b18bea599e181))
+
+
+### Bug fixes
+
+* show a container's folder as its path, and keep the wizard's duplicate check ([b823992](https://github.com/nathan-sauer/DataRoute/commit/b8239927da28a8687beafb8b0d1ea57ee7997773))
+* US English everywhere, organization included ([f58f28f](https://github.com/nathan-sauer/DataRoute/commit/f58f28ffbcb6713272fed6b2e4fddae477e19e36))
+
 ## [0.2.0](https://github.com/nathan-sauer/DataRoute/compare/v0.1.0...v0.2.0) (2026-10-27)
 
 
