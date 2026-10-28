@@ -375,3 +375,21 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
   - The status Storage answers for an expired bearer token wasn't confirmed against a real account. That's why renewal leads on the clock, and the 401 retry is only the fallback.
   - The renewal runs under a lock, and only replaces the token that was refused, so requests made at once don't each sign in again.
 - **Not done:** delta-rs takes a token when a table is opened, so a Delta read or write longer than a token's life still fails (`docs/site/limits.md`).
+
+## Blob Storage fetches files ahead (2026-10-28)
+
+- **What happened:** an `INCREMENTAL` pipeline read a folder of 464,963 small files into Postgres. Capped at 2,000 rows per run (one row per file), each run took about 7 minutes. An uncapped run failed after 55 minutes, having read 49,000 files. The worker logs weren't available, so the split below is worked out from those two runs, not measured. The uncapped run read about 14.8 files a second, the capped ones about 4.8. That fits a fixed cost of about 4 to 5 minutes a run (the folder listed twice: about 93 pages of 5,000 names each time) on top of about 67 ms a file (one GET after another over one connection).
+- **Files are fetched ahead, at once** (`AzureBlobSource._fetched`): up to `DATAROUTE_BLOB_READ_CONCURRENCY` (8 by default, 1 to 64) on threads of their own. This replaces "one kept-open connection, as reads are one after another" (the entry of 2026-10-27).
+  - Each file is fetched whole when it is at most 8 MiB (`_PREFETCH_FILE_BYTES`), with at most 64 MiB held ahead (`_PREFETCH_BYTES`). A larger file streams as before, when its turn comes, with ranged reads for Parquet.
+  - Rows go on in listing order (modified time, then name), however the fetches finish: the newer file's row wins a key in the merge (`_dr_seq`), and a capped read stops at a file's end and resumes after it.
+  - A capped read checks its cap before waiting on the next file's fetch, so a file fetched ahead past the cap can't fail the run.
+  - A failed fetch fails the read when its turn comes, after the rows of the files before it.
+  - A cancel or the run time limit stops every fetch at its next chunk, and no fetching thread outlives the read (`pool.shutdown(wait=True)`).
+- **One connection per request in flight:** the pool's `maxsize` is the concurrency plus one, for the read's own requests (listing, a streamed file). Connections stay open from file to file, so the many-connects stall of 2026-10-27 doesn't come back.
+  - Through the real transport, 30 files at a concurrency of 4 used at most 5 connections; at 1, one (`test_a_read_keeps_a_connection_open_for_each_file_fetched_at_once`).
+  - The speed-up against real Storage is not measured. It depends on the round trip to the account and Storage's own limits.
+- **The target database gets no pool.** Its writes were a few seconds of the 55 minutes: one `COPY` per `DATAROUTE_BATCH_SIZE` rows. Writing staging over several connections would also interleave `_dr_seq`, which decides which file's row wins a key, and the staging lock is held on one session.
+- **One listing a run:** the read takes the listing its `discover` made (`_listings`), popped so a later read lists again. Files changed after that listing wait for the next run, as the settle window already has it.
+- **Not done:**
+  - Sampling a folder's newest 20 files stays one after another.
+  - A listing still covers the whole folder each run: Storage lists by name, and the read goes in modified-time order.

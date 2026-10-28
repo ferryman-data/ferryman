@@ -61,11 +61,11 @@ def _error_reason(body: bytes, status: int) -> str:
     return code or f"HTTP {status}"
 
 
-def _connection_pool(host: str, address: str):
-    # One connection, kept open from request to request: a new one for every file is a TLS
-    # handshake each, and thousands of connects in a row stalled one past its timeout (measured
-    # from a worker in Docker). urllib3 retries as _RETRIES says, and never follows a redirect,
-    # which would go somewhere check_endpoint never saw.
+def _connection_pool(host: str, address: str, connections: int = 1):
+    # Connections kept open from request to request, one for each request in flight at once: a
+    # new one for every file is a TLS handshake each, and thousands of connects in a row stalled
+    # one past its timeout (measured from a worker in Docker). urllib3 retries as _RETRIES says,
+    # and never follows a redirect, which would go somewhere check_endpoint never saw.
     import urllib3
 
     retry = urllib3.Retry(
@@ -76,7 +76,7 @@ def _connection_pool(host: str, address: str):
     pool_kw = {
         "retries": retry,
         "timeout": urllib3.Timeout(connect=CONNECT_TIMEOUT_SECONDS, read=CONNECT_TIMEOUT_SECONDS),
-        "maxsize": 1,
+        "maxsize": connections,
     }
     if not proxied(host):
         return pinned_pool(host, address, **pool_kw)
@@ -105,9 +105,10 @@ def _reaching():
 class _BlobService:
     # The Blob service's REST API over HTTPS, to the address check_endpoint passed. Signed in
     # with a bearer token, a SAS query string, or nothing (a container open to anonymous reads).
+    # Safe to share between threads, up to `connections` requests at once.
     def __init__(
         self, account: str, address: str, *, sas: str | None, token: str | None,
-        renew: Callable[[], str] | None = None,
+        renew: Callable[[], str] | None = None, connections: int = 1,
     ):
         try:
             import urllib3  # noqa: F401
@@ -121,7 +122,7 @@ class _BlobService:
         self._renew = renew if token else None
         self._renew_at = self._next_renewal()
         self._token_lock = threading.Lock()
-        self._pool = _connection_pool(self._host, address)
+        self._pool = _connection_pool(self._host, address, connections)
 
     def _next_renewal(self) -> datetime | None:
         if self._renew is None:

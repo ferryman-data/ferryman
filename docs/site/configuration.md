@@ -28,6 +28,7 @@ Every engine setting is an environment variable with the `DATAROUTE_` prefix.
 | `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION` | `false` | Lets *destination* connections use DataRoute's own database server. Sources are always refused, and so is the schema holding DataRoute's tables. Set it on the API and the workers alike. |
 | `DATAROUTE_WORKER_ID` | the hostname | Identifies a worker. Give each worker process its own. |
 | `DATAROUTE_BATCH_SIZE` | `1000` | Records per staging batch. |
+| `DATAROUTE_BLOB_READ_CONCURRENCY` | `8` | How many of a Blob Storage folder's files a run fetches at once, from `1` (one after another) to `64`. Each file up to 8 MiB is fetched whole, ahead of the read, over a kept-open connection of its own; rows still arrive in the folder's order. Raise it for a folder of many small files far from the worker; lower it if Storage answers 503 (busy). Workers only. |
 | `DATAROUTE_WORKER_POLL_INTERVAL_SECONDS` | `5` | How often an idle worker looks for work. |
 | `DATAROUTE_WORKER_HEARTBEAT_SECONDS` | `30` | How often a running worker renews its claim. Must be positive and below the stale threshold, or the process refuses to start. |
 | `DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS` | `600` | A run whose worker stops renewing its claim for this long is re-queued, which counts as an attempt. |
