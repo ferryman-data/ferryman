@@ -10,7 +10,7 @@ import {
   type ReadOptions,
 } from '../api/client'
 import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
-import { byteLength } from '../lib/bytes'
+import { nameLimit } from '../lib/bytes'
 import { routeEndText } from '../lib/target'
 import { suggestName } from '../lib/schedule'
 import RouteStep from './RouteStep'
@@ -191,17 +191,17 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     destNsInfo?.creatable && destNamespaces && targetNamespace && !destNamespaces.includes(targetNamespace),
   )
   const destNoun = (destNsInfo?.label ?? '').toLowerCase()
-  const maxName = destConnector?.max_name_bytes ?? null
+  const limit = nameLimit(destConnector)
   const targetProblem = (): string | null => {
     if (!hasTarget || !destConnId) return null
     if (destNsInfo && !targetNamespace) return `Pick a ${destNoun}.`
     // Checked before "missing": a name the destination can't hold can't be created either.
-    if (maxName !== null && byteLength(targetNamespace) > maxName)
-      return `The ${destNoun} name is ${byteLength(targetNamespace)} bytes; the destination allows ${maxName}.`
+    if (limit && limit.size(targetNamespace) > limit.max)
+      return `The ${destNoun} name is ${limit.size(targetNamespace)} ${limit.unit}; the destination allows ${limit.max}.`
     if (nsMissing) return `Create ${destNoun} '${targetNamespace}' or pick another.`
     if (!targetTable.trim()) return 'Give the destination table a name.'
-    if (maxName !== null && byteLength(targetTable) > maxName)
-      return `The table name is ${byteLength(targetTable)} bytes; the destination allows ${maxName}. Name the destination table.`
+    if (limit && limit.size(targetTable) > limit.max)
+      return `The table name is ${limit.size(targetTable)} ${limit.unit}; the destination allows ${limit.max}. Name the destination table.`
     if (takenBy)
       return `${takenBy} already writes ${targetNamespace ? `${targetNamespace}.` : ''}${targetTable}.`
     return null
@@ -745,7 +745,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
                   namespaceLocked: Boolean(destFixedNs),
                   namespaces: destNamespaces,
                   creatable: Boolean(destNsInfo?.creatable),
-                  maxBytes: maxName,
+                  nameLimit: limit,
                   table: targetTable,
                   takenBy,
                   missing: nsMissing,

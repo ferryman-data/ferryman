@@ -17,7 +17,7 @@ docker build -f Dockerfile.worker -t dataroute-worker:dev .   # also Dockerfile.
 docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$PWD/engine":/app -w /app -e UV_PROJECT_ENVIRONMENT=/opt/venv \
   -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal -e TESTCONTAINERS_RYUK_DISABLED=true \
-  dataroute-worker:dev uv run --extra azuresql pytest tests/connectors/test_azure_sql.py -v
+  dataroute-worker:dev uv run --extra azuresql pytest tests/connectors/test_azure_sql.py tests/connectors/test_azure_sql_destination.py tests/connectors/test_sqlserver.py -v
 ```
 
 ## Code
@@ -65,7 +65,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - optional: `list_streams`, `list_namespaces`, `has_unique_key`, `replica_identity_columns`, `extracted_full_snapshot`, `checkpoint`, `cleanup_stale_slots`, `cdc_prerequisites`/`cdc_prerequisite_problems`, `cancel`.
 - **Destination contract:**
   - `prepare_staging_table(..., type_change=) -> SchemaChanges`, `write_staging`, `merge_to_final(..., refill=)`, `apply_changes(..., full_snapshot=, refill=)`, `drop_staging_table`, `cleanup_stale_staging_tables`, `close()`;
-  - plus the namespace methods, `connect_for_namespaces`, `target_schema`, `max_name_bytes` and `cancel`.
+  - plus the namespace methods, `connect_for_namespaces`, `target_schema`, `max_name_bytes` (UTF-8 bytes, Postgres) or `max_name_chars` (UTF-16 units, SQL Server) and `cancel`.
 - Capabilities are declared (`supported_strategies`, `supported_write_modes`, `supported_delete_strategies`) and enforced by `validation.validate_capabilities`. Every connector sets `display_name`.
 - **`config_schema`:**
   - `additionalProperties: false`, the `sslmode` enum and a `port` range;
@@ -79,8 +79,8 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - `discover` returns the settings it read with, defaults filled in (`SourceSchema.read_options`).
 - `connect()` calls `endpoints.check_endpoint` first. It refuses link-local addresses and the control-plane server; destinations may use the control-plane server only under `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION`, and never its schema. Every connect is bounded by `CONNECT_TIMEOUT_SECONDS`.
 - Connect to the address `check_endpoint` returns (`Endpoint.address`), never to the name again: Postgres passes it as libpq's `hostaddr` beside `host`, and HTTPS goes through `endpoints.PinnedHTTPS` with `NoRedirects` (alert sends) or `endpoints.pinned_pool` (Blob Storage, urllib3, redirects off). An unresolvable host raises `UnresolvedHost` (retryable, not `CONFIG_ERROR`). SQL Server is the documented exception: Azure SQL refuses logins made to an IP address. So are Delta reads, which delta-rs makes itself to `<account>.blob.core.windows.net`, with the endpoint and `use_emulator` set and `skip_signature` when there is no credential (`_delta_location`).
-- `SourceSchema` types are canonical Postgres names (`character varying`, not `varchar`), because they feed the Postgres destination's DDL. A non-Postgres source translates them (`AzureSqlSource._sqlserver_to_pg_type`).
-- `pyodbc` is optional and imported inside `AzureSqlSource.connect()`. `odbc_driver` is an allow-list. Brace-quote every free-text ODBC value (`_braced`).
+- `SourceSchema` types are canonical Postgres names (`character varying`, not `varchar`), because they feed the destinations' DDL. A non-Postgres source translates them (`AzureSqlSource._sqlserver_to_pg_type`), and a non-Postgres destination maps them (`destinations/azure_sql._target_type`).
+- `pyodbc` is optional and imported inside `connectors/sqlserver.open_connection()`, the one way the SQL Server source and destination connect. `odbc_driver` is an allow-list. Brace-quote every free-text ODBC value (`_braced`).
 - **Azure Blob Storage** (`AzureBlobSource`):
   - A stream is a folder, subfolders included, or `*` (`WHOLE_CONTAINER`), every folder and the container's top. The pipeline's `file_format` picks its files by extension, else the format most of them have, and `file_name_contains` by name. A `.json` file is one object, one row (`_json_object`). JSON and JSON Lines read with `json_columns: payload` are one `jsonb` column, `payload`, never sampled or typed. A folder with a `_delta_log/` is a Delta table, read only as `delta` (`_is_delta`), and a folder inside one is refused. A folder above one skips the table's files (`_tables`, `_in_table`); a container that is one isn't read whole. Only the folder picker's listing is bounded (`_LIST_LIMIT`), never a read's. CSV's delimiter, header row, quote and encoding are read options too, never connection settings. CSV is parsed with `strict=True` (`_dialect`): malformed quoting is `CONFIG_ERROR`, never rows read past it.
   - Every row gets `_file`, `_file_row` and `_file_modified_at`. Columns come from the newest `_SAMPLE_FILES`; a file that doesn't fit them is `CONFIG_ERROR` naming it.
@@ -93,7 +93,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - A stream is a bare table name in the connection's namespace. A dot is part of the name; there is no `schema.table`.
   - Never name "schema" outside a connector: namespaces go through `namespace_key`/`namespace_label`/`default_namespace`.
   - The pipeline's choice is `read_config.namespace`, applied with `validation.apply_namespace`.
-- `stream`, `target_config` and `read_config.namespace` can't change on update (400). Two pipelines writing the same effective `(namespace, table)` on one destination are refused on create and `/pipelines/validate` (409), never at run time. The same goes for `max_name_bytes` (`validation.check_name_lengths`): older pipelines keep running.
+- `stream`, `target_config` and `read_config.namespace` can't change on update (400). Two pipelines writing the same effective `(namespace, table)` on one destination are refused on create and `/pipelines/validate` (409), never at run time. The same goes for `max_name_bytes` and `max_name_chars` (`validation.check_name_lengths`): older pipelines keep running.
 - `validation.effective_target` is the only place that works out where a pipeline writes, and `effective_source`/`effective_namespace` where it reads. Don't re-derive either.
 - **Secrets:**
   - Only `x-secret` fields resolve `kv:` refs (`secrets.resolve_config`).
@@ -112,7 +112,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 
 ## Writes (why: `docs/decisions/engine-data.md`)
 
-- Every write dedups on the pipeline's primary key with `ON CONFLICT (pk)`:
+- Every write dedups on the pipeline's primary key with `ON CONFLICT (pk)` (SQL Server: below):
   - MERGE and CDC upsert;
   - APPEND and REPLACE use `DO NOTHING`.
 - No mode may produce a duplicate on a retry. A primary key is required and must be unique and NOT NULL at the source (`validate_source_primary_key`).
@@ -128,11 +128,18 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Schema mirroring:**
   - Add columns and widen compatible types; a narrowed source type keeps the wider column.
   - An incompatible type change follows the pipeline's `type_change` (`TypeChangePolicy`): `STOP` is a `CONFIG_ERROR` naming the fix; `REBUILD` converts in place only when every stored value converts and back unchanged (never into `char(n)` from another type, under `TimeZone` UTC), else renames the column `<col>_before_<yyyymmdd>` (`_kept_name`) and adds it anew.
-  - A rebuild's markers are column comments (`_REFILLING`, `_KEPT`), committed with its DDL, never control-plane state. A run that finds a refilling column reads in full (`executor._full_read`); the merge fills it where NULL and clears the marker in its own transaction (`_refill`), and a CDC change batch never does.
-  - Never rebuild a primary-key column or one a view reads.
+  - A rebuild's markers are column comments (`_REFILLING`, `_KEPT`; on SQL Server an extended property named `DataRoute`), committed with its DDL, never control-plane state. A run that finds a refilling column reads in full (`executor._full_read`); the merge fills it where NULL and clears the marker in its own transaction (`_refill`), and a CDC change batch never does.
+  - Never rebuild a primary-key column, nor on Postgres one a view reads.
   - `prepare_staging_table` returns `SchemaChanges`; the run records them (`schema_changes`, plus `no_longer_in_source` for a column that just left) and the pipeline its `columns_not_in_source`.
   - Never drop a column or mirror defaults or CHECKs.
   - NOT NULL follows the source, except on added columns and primary-key columns.
+- **SQL Server destination** (`destinations/azure_sql.py`):
+  - Staging is all `nvarchar(max)`, written with `fast_executemany` and every parameter sized unbounded; the merge converts each column with `CONVERT` and an explicit style (`_style`), never typed staging.
+  - No T-SQL `MERGE`: an `UPDATE` from the deduped rows (`#dr_latest`), then `INSERT … WHERE NOT EXISTS`, in one transaction.
+  - A text key column is `nvarchar(450) COLLATE Latin1_General_100_BIN2` (`_KEY_COLLATION`); a value past a column's length is refused (`_check_lengths`), never cut, and a key past its index (error 1946) is a `CONFIG_ERROR`.
+  - A value that doesn't convert names its column (`TRY_CONVERT`), never SQL Server's message, which carries the value.
+  - The staging lock is `sp_getapplock` with `@LockOwner = 'Session'`, released in `close()`.
+  - A failed `ALTER COLUMN` rolls back the whole transaction, savepoints included. Never catch one mid-transaction and carry on: commit first and attempt it alone (`_rebuild`), or raise (`_alter`).
 - `WriteResult` counts are `None` when unknown, never a guessed zero. "Updated" means rewritten.
 - **The strategy matrix** (`validate_capabilities`, mirrored in `api/catalog.py` and the web contract):
   - REPLACE requires FULL_LOAD;

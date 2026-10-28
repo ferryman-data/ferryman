@@ -95,20 +95,25 @@ def effective_target(destination, config: dict, target_config: dict | None, stre
 
 def check_name_lengths(destination, namespace: str | None, table: str) -> None:
     # Postgres cuts an identifier at 63 bytes without saying so, so two long names that share
-    # their first 63 would land in one table. Checked in bytes, as the database counts them.
-    limit = getattr(destination, "max_name_bytes", None)
-    if limit is None:
-        return
+    # their first 63 would land in one table: checked in bytes, as it counts them. SQL Server
+    # refuses one past 128 characters, at the first run: checked in UTF-16 units, as nvarchar
+    # counts them (an emoji is two).
     label = (getattr(destination, "namespace_label", "") or "namespace").lower()
-    for what, name in (("table", table), (label, namespace)):
-        if name is None:
+    for unit, limit, size_of in (
+        ("bytes", getattr(destination, "max_name_bytes", None), lambda n: len(n.encode("utf-8"))),
+        ("characters", getattr(destination, "max_name_chars", None), lambda n: len(n.encode("utf-16-le")) // 2),
+    ):
+        if limit is None:
             continue
-        size = len(name.encode("utf-8"))
-        if size > limit:
-            shown = name if len(name) <= 30 else f"{name[:30]}…"
-            raise PipelineConfigError(
-                f"The {what} name '{shown}' is {size} bytes; {destination.name} allows {limit}."
-            )
+        for what, name in (("table", table), (label, namespace)):
+            if name is None:
+                continue
+            size = size_of(name)
+            if size > limit:
+                shown = name if len(name) <= 30 else f"{name[:30]}…"
+                raise PipelineConfigError(
+                    f"The {what} name '{shown}' is {size} {unit}; {destination.name} allows {limit}."
+                )
 
 
 def effective_source(source, config: dict, read_config: dict | None, stream: str):

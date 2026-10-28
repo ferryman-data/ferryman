@@ -123,6 +123,7 @@ def build_connectors(registry) -> list[dict]:
             ),
             "target_schema": dst.target_schema or None,
             "max_name_bytes": dst.max_name_bytes,
+            "max_name_chars": dst.max_name_chars,
             "cloud_sign_in": _cloud_sign_in(dst),
             "cloud_replaces": list(dst.cloud_replaces) if dst.cloud_database else None,
             "cloud_needs": dict(dst.cloud_needs) if dst.cloud_database else None,

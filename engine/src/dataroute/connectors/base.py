@@ -183,6 +183,9 @@ class BaseDestination(ABC):
     # The longest a namespace or table name may be, in UTF-8 bytes, or None when it has no
     # limit worth checking. Postgres keeps 63 and silently cuts the rest.
     max_name_bytes: int | None = None
+    # The same in characters, for a database that counts them (SQL Server: 128) and refuses a
+    # longer name rather than cutting it.
+    max_name_chars: int | None = None
 
     def connect_for_namespaces(self, config: dict) -> None:
         # A connection used only to list or create namespaces: some destinations refuse a

@@ -69,12 +69,19 @@ Every cloud sign-in needs:
 1. **App registration and cloud credential**, as steps 1 and 2 for Azure Postgres above.
 2. **Entra admin on the server.** On the logical server's (or managed instance's) **Microsoft Entra
    ID** page, set yourself or a group you're in as the Microsoft Entra admin.
-3. **A user for the app.** Connect to the database the connection reads, as that admin (Azure Data
+3. **A user for the app.** Connect to the database the connection reads or writes, as that admin (Azure Data
    Studio or SSMS with Microsoft Entra sign-in), and run:
 
    ```sql
    CREATE USER [<app display name>] FROM EXTERNAL PROVIDER;
    ALTER ROLE db_datareader ADD MEMBER [<app display name>];
+   ```
+
+   A connection used as a destination also needs to create and change tables:
+
+   ```sql
+   ALTER ROLE db_datawriter ADD MEMBER [<app display name>];
+   ALTER ROLE db_ddladmin ADD MEMBER [<app display name>];
    ```
 
 4. **Connection.** Server `<server>.database.windows.net` (it must end in `.database.windows.net`;

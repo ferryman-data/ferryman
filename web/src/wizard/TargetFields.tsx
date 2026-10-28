@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { TargetSchema } from '../api/client'
 import Select from '../components/Select'
-import { byteLength } from '../lib/bytes'
+import type { NameLimit } from '../lib/bytes'
 import { useToast } from '../toast/ToastContext'
 
 interface Props {
@@ -14,7 +14,7 @@ interface Props {
   namespaces: string[] | null
   creatable: boolean
   // The longest a name may be, in UTF-8 bytes; null when the destination gives none.
-  maxBytes: number | null
+  nameLimit: NameLimit | null
   table: string
   // The pipeline already writing this place, if any.
   takenBy: string | null
@@ -46,9 +46,9 @@ export default function TargetFields(p: Props) {
   const props = p.schema?.properties ?? {}
   // Hides itself once the namespace it was creating is the one chosen.
   const showCreate = adding && p.namespace !== newName.trim()
-  const over = (text: string) => p.maxBytes !== null && byteLength(text) > p.maxBytes
+  const over = (text: string) => p.nameLimit !== null && p.nameLimit.size(text) > p.nameLimit.max
   const tooLong = (what: string, text: string) =>
-    `${what} name is ${byteLength(text)} bytes; this destination allows ${p.maxBytes}.`
+    `${what} name is ${p.nameLimit?.size(text)} ${p.nameLimit?.unit}; this destination allows ${p.nameLimit?.max}.`
   const namespaceTooLong = over(p.namespace)
 
   const namespaceField = (title: string) => {

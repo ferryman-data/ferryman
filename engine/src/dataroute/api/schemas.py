@@ -333,6 +333,8 @@ class CatalogConnectorOut(BaseModel):
     # JSON Schema of the settings a pipeline gives a source on how to read (read_config.options).
     read_schema: dict | None = None
     max_name_bytes: int | None = None
+    # The same in characters (UTF-16 units), for a destination that counts them: SQL Server.
+    max_name_chars: int | None = None
     # The clouds whose credentials it can sign in with, in place of a password.
     cloud_sign_in: list[str] | None = None
     # The settings a cloud sign-in takes the place of (password; Azure SQL's user too).

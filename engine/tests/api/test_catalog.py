@@ -75,6 +75,10 @@ def test_catalog_publishes_how_long_a_destination_name_may_be(client, user):
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
 
     assert by[("postgres", "destination")]["max_name_bytes"] == 63
+    assert "max_name_chars" not in by[("postgres", "destination")]
+    assert by[("azuresql", "destination")]["max_name_chars"] == 128
+    assert "max_name_bytes" not in by[("azuresql", "destination")]
+    assert by[("azuresql", "destination")]["cloud_sign_in"] == ["azure"]
     assert "max_name_bytes" not in by[("postgres", "source")]
 
 

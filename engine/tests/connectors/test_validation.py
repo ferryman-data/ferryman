@@ -637,6 +637,25 @@ def test_the_postgres_destination_declares_what_postgres_allows():
     assert PostgresDestination.max_name_bytes == 63
 
 
+def test_a_character_limit_counts_characters_not_bytes():
+    check_name_lengths(_target_dest(max_name_chars=128), "n" * 128, "é" * 128)
+    with pytest.raises(PipelineConfigError, match=r"table.*129 characters.*128"):
+        check_name_lengths(_target_dest(max_name_chars=128), None, "é" * 129)
+
+
+def test_a_character_limit_counts_an_emoji_as_two_as_sql_server_does():
+    with pytest.raises(PipelineConfigError, match="130 characters"):
+        check_name_lengths(_target_dest(max_name_chars=128), None, "t" * 126 + "\U0001F600\U0001F600")
+    check_name_lengths(_target_dest(max_name_chars=128), None, "t" * 126 + "\U0001F600")
+
+
+def test_the_sql_server_destination_declares_what_sql_server_allows():
+    from dataroute.connectors.destinations.azure_sql import AzureSqlDestination
+
+    assert AzureSqlDestination.max_name_chars == 128
+    assert AzureSqlDestination.max_name_bytes is None
+
+
 # --- apply_read_options: a pipeline's settings on how a source reads its stream ---
 
 from dataroute.connectors.validation import apply_read_options  # noqa: E402

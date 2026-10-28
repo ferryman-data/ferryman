@@ -104,6 +104,8 @@ export interface ConnectorCatalogEntry {
   read_schema?: ReadSchema | null
   // The longest a destination's schema or table name may be, in UTF-8 bytes; absent for none.
   max_name_bytes?: number | null
+  // The same in characters (UTF-16 units, as JavaScript counts them), for SQL Server.
+  max_name_chars?: number | null
   supported_write_modes?: string[]
   supported_delete_strategies?: string[]
   // The clouds whose credentials it can sign in with instead of a password.

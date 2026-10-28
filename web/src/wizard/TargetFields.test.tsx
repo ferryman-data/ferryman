@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from 'vitest'
 import type { TargetSchema } from '../api/client'
 import TargetFields from './TargetFields'
 import { ToastProvider } from '../toast/ToastContext'
+import { byteLength, type NameLimit } from '../lib/bytes'
+
+const bytesLimit = (max: number): NameLimit => ({ max, unit: 'bytes', size: byteLength })
 
 const schema: TargetSchema = {
   properties: {
@@ -17,7 +20,7 @@ function setup(over: Partial<React.ComponentProps<typeof TargetFields>> = {}) {
     namespaceLabel: 'Schema',
     namespace: 'sales',
     namespaceLocked: false,
-    maxBytes: null as number | null,
+    nameLimit: null as NameLimit | null,
     namespaces: ['public', 'sales'],
     creatable: true,
     table: 'orders',
@@ -200,29 +203,29 @@ describe('TargetFields', () => {
   })
 
   it('says when the table name is longer than the destination allows, counting bytes', () => {
-    setup({ maxBytes: 63, table: 'é'.repeat(32) })
+    setup({ nameLimit: bytesLimit(63), table: 'é'.repeat(32) })
     expect(screen.getByText(/Table name is 64 bytes; this destination allows 63/)).toBeInTheDocument()
   })
 
   it('says nothing about a name that fits, or when there is no limit', () => {
-    setup({ maxBytes: 63, table: 't'.repeat(63) })
+    setup({ nameLimit: bytesLimit(63), table: 't'.repeat(63) })
     expect(screen.queryByText(/allows/)).toBeNull()
   })
 
   it('has no opinion on length when the destination gives no limit', () => {
-    setup({ maxBytes: null, table: 't'.repeat(500) })
+    setup({ nameLimit: null, table: 't'.repeat(500) })
     expect(screen.queryByText(/bytes/)).toBeNull()
   })
 
   it('says when the schema name is too long and does not offer to create it', () => {
-    const props = setup({ maxBytes: 63, namespace: 'n'.repeat(64), missing: true })
+    const props = setup({ nameLimit: bytesLimit(63), namespace: 'n'.repeat(64), missing: true })
     expect(screen.getByText(/Schema name is 64 bytes; this destination allows 63/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Create it' })).toBeNull()
     expect(props.onCreateNamespace).not.toHaveBeenCalled()
   })
 
   it('will not create a new schema whose name is too long', async () => {
-    setup({ maxBytes: 63 })
+    setup({ nameLimit: bytesLimit(63) })
     fireEvent.click(trigger('Schema') as HTMLElement)
     fireEvent.click(
       [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
