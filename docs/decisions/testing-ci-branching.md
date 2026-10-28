@@ -215,3 +215,10 @@ The merge of the release setup (#113) ran the workflow for the first time. It co
 - **Tall pages** are taken in a viewport as tall as the page, not with `fullPage`, which left the sidebar (as tall as the viewport) short of the page.
 - **Waited for:** no "Loading…" text (the detail page's charts load lazily), no hover, no focus ring.
 - **Not run in Docker here:** the image builds couldn't reach PyPI from inside the build in the session that made them, so they were taken from the same code run on the host (the Vite dev server, API, worker and scheduler, with both databases in Docker). The failed run's error shows the demo database's address, since DataRoute connects to the address it checked.
+
+## Several changes in one pull request (2026-10-28)
+
+- **Was:** one pull request per change.
+- **Now:** a pull request may carry several changes, one commit per change. The user's reason: with releases cut by release-please, a release gathers several changes anyway, and pull requests grow to match.
+- **What keeps the changelog right:** pull requests merge with a merge commit, never a squash, so every commit on the branch reaches `master` and release-please reads each one's type and message. A squash would collapse them into one entry under the title's type, which is why the merge rule stays.
+- **The cost, accepted:** a larger review, and changes that can no longer be reverted or held back one by one (a problem in one blocks the others on the branch).
