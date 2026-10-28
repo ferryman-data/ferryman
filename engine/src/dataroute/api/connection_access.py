@@ -4,12 +4,9 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from dataroute.api.principal import API_KEY, Principal
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.role import Role
-from dataroute.db.models.source_config import SourceConfig
 from dataroute.enums import UserRole
-
-_MODELS = (SourceConfig, DestinationConfig)
 
 
 def can_use(actor: Principal, conn_id, access_roles: list | None) -> bool:
@@ -26,24 +23,20 @@ def can_use(actor: Principal, conn_id, access_roles: list | None) -> bool:
 
 def require_use(db, actor: Principal, conn_id: uuid.UUID, *, referenced: bool = False) -> None:
     # referenced: an id from a request body, whose service answers an unknown one with a 400.
-    for model in _MODELS:
-        row = db.get(model, conn_id)
-        if row is not None and row.tenant_id == actor.tenant_id:
-            if not can_use(actor, row.id, row.access_roles):
-                raise HTTPException(
-                    status_code=403, detail=f"You don't have access to the connection '{row.name}'"
-                )
-            return
+    row = db.get(Connection, conn_id)
+    if row is not None and row.tenant_id == actor.tenant_id:
+        if not can_use(actor, row.id, row.access_roles):
+            raise HTTPException(
+                status_code=403, detail=f"You don't have access to the connection '{row.name}'"
+            )
+        return
     if not referenced:
         raise HTTPException(status_code=404, detail="Connection not found")
 
 
 def connection_exists(db, tenant_id, conn_id) -> bool:
-    for model in _MODELS:
-        row = db.get(model, uuid.UUID(str(conn_id)))
-        if row is not None and row.tenant_id == tenant_id:
-            return True
-    return False
+    row = db.get(Connection, uuid.UUID(str(conn_id)))
+    return row is not None and row.tenant_id == tenant_id
 
 
 def role_options(db, tenant_id) -> list[dict]:

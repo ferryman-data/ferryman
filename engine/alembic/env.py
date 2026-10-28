@@ -8,8 +8,7 @@ from dataroute.db.base import Base
 
 # Import all models so Alembic sees them
 import dataroute.db.models.tenant  # noqa: F401
-import dataroute.db.models.source_config  # noqa: F401
-import dataroute.db.models.destination_config  # noqa: F401
+import dataroute.db.models.connection  # noqa: F401
 import dataroute.db.models.pipeline  # noqa: F401
 import dataroute.db.models.pipeline_run  # noqa: F401
 import dataroute.db.models.run_claim  # noqa: F401

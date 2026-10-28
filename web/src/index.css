@@ -2222,6 +2222,11 @@ table.grid td.last-run {
   background: var(--surface-2);
   white-space: nowrap;
 }
+/* A connection's roles, side by side: source, destination or both. */
+.role-tags {
+  display: inline-flex;
+  gap: var(--space-1);
+}
 /* Beside a connection's name in the list. */
 .restricted-tag {
   margin-left: var(--space-2);

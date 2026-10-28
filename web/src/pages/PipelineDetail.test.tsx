@@ -110,8 +110,8 @@ function stub(
         : { items: over.runs ?? [run], total: over.total ?? 1 },
     )
   vi.spyOn(api, 'listConnections').mockResolvedValue([
-    { id: 's1', name: 'pg-src', role: 'source', connector: 'postgres', config: {} },
-    { id: 'd1', name: 'pg-dst', role: 'destination', connector: 'postgres', config: {} },
+    { id: 's1', name: 'pg-src', roles: ['source'], connector: 'postgres', config: {} },
+    { id: 'd1', name: 'pg-dst', roles: ['destination'], connector: 'postgres', config: {} },
   ] as Connection[])
   vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
   return pr

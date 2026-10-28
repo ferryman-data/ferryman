@@ -592,11 +592,10 @@ def test_a_postgres_table_lands_in_delta_and_reads_back_through_the_blob_source(
     from dataroute.connectors.registry import ConnectorRegistry
     from dataroute.connectors.sources.azure_blob import AzureBlobSource
     from dataroute.connectors.sources.postgres import PostgresSource
-    from dataroute.db.models.destination_config import DestinationConfig
+    from dataroute.db.models.connection import Connection
     from dataroute.db.models.pipeline import Pipeline
     from dataroute.db.models.pipeline_run import PipelineRun
     from dataroute.db.models.run_claim import RunClaim
-    from dataroute.db.models.source_config import SourceConfig
     from dataroute.enums import PipelineStatus, ReadStrategy, RunStatus, ScheduleType
     from dataroute.worker.executor import RunExecutor
 
@@ -613,9 +612,9 @@ def test_a_postgres_table_lands_in_delta_and_reads_back_through_the_blob_source(
         self._service = lake.storage
 
     mocker.patch.object(AzureBlobDestination, "connect", offline)
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
                       config={**pg_config, "schema": "src"})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="lake", connector="azureblob",
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="lake", connector="azureblob",
                            config={"account": "acct", "container": "data", "sas_token": lake.sas})
     session.add_all([sc, dc])
     session.flush()

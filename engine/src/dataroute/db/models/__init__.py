@@ -2,8 +2,7 @@
 # touches the DB (FKs like secrets.tenant_id -> tenants resolve regardless of which
 # submodule was imported first). Importing any submodule runs this package __init__.
 from dataroute.db.models.tenant import Tenant
-from dataroute.db.models.source_config import SourceConfig
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
@@ -23,8 +22,7 @@ __all__ = [
     "Role",
     "AuditEvent",
     "Tenant",
-    "SourceConfig",
-    "DestinationConfig",
+    "Connection",
     "Pipeline",
     "PipelineRun",
     "RunClaim",

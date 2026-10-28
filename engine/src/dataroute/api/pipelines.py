@@ -22,11 +22,10 @@ from dataroute.connectors.validation import (
     validate_source_stream,
     validate_target_config,
 )
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
-from dataroute.db.models.source_config import SourceConfig
 from dataroute.enums import (
     ACTIVE_RUN_STATUSES,
     DeleteStrategy,
@@ -42,16 +41,18 @@ from dataroute.secrets import db_then_env_resolver, resolve_connection
 from dataroute.worker.executor import staging_table_name
 
 
-def _config_row(session, model, tenant_id, cid, label):
-    row = session.get(model, cid)
+def _config_row(session, tenant_id, cid, role):
+    row = session.get(Connection, cid)
     if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=400, detail=f"{label} connection not found")
+        raise HTTPException(status_code=400, detail=f"{role} connection not found")
+    if role not in row.roles:
+        raise HTTPException(status_code=400, detail=f"Connection '{row.name}' is not a {role}")
     return row
 
 
 def _connectors(session, tenant_id, source_id, dest_id):
-    sc = _config_row(session, SourceConfig, tenant_id, source_id, "source")
-    dc = _config_row(session, DestinationConfig, tenant_id, dest_id, "destination")
+    sc = _config_row(session, tenant_id, source_id, "source")
+    dc = _config_row(session, tenant_id, dest_id, "destination")
     registry = get_registry()
     try:
         src = registry.get_source(sc.connector)
@@ -193,6 +194,23 @@ def _assert_target_free(session, dst, dst_row, target_config, stream) -> None:
         )
 
 
+def _assert_not_its_source(src, src_row, dst, dst_row, read_config, target_config, stream) -> None:
+    # A connection that is both a source and a destination may be both ends of one pipeline,
+    # and by default the target is the source's namespace and the stream's name: the table it
+    # reads, which a run would alter and rewrite (under REPLACE, with only what it just read).
+    if src_row.id != dst_row.id:
+        return
+    place = effective_target(dst, dst_row.config, target_config, stream)
+    if effective_source(src, src_row.config, read_config, stream) == place:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"{_target_label(*place)} is the table this pipeline reads. Choose another table "
+                f"or {dst.namespace_label.lower() or 'namespace'}."
+            ),
+        )
+
+
 _FIXED_READ = {"namespace": "namespace", "options": "file settings"}
 
 
@@ -284,8 +302,8 @@ def _places(session, pipelines) -> dict:
     def rows(model, ids):
         return {r.id: r for r in session.scalars(select(model).where(model.id.in_(ids)))}
 
-    sources = rows(SourceConfig, {p.source_config_id for p in pipelines})
-    dests = rows(DestinationConfig, {p.destination_config_id for p in pipelines})
+    sources = rows(Connection, {p.source_config_id for p in pipelines})
+    dests = rows(Connection, {p.destination_config_id for p in pipelines})
     out = {}
     for p in pipelines:
         try:
@@ -366,23 +384,21 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
         validate_capabilities(spec, src, dst)
     except PipelineConfigError as exc:
         return {"valid": False, "errors": [str(exc)]}
+    src_row = _config_row(session, tenant_id, payload.source_connection_id, "source")
     try:
-        _check_namespace(
-            src,
-            _config_row(session, SourceConfig, tenant_id, payload.source_connection_id, "source"),
-            payload.read_config,
-        )
+        _check_namespace(src, src_row, payload.read_config)
         _check_read_options(src, payload.read_config)
     except HTTPException as exc:
         return {"valid": False, "errors": [exc.detail]}
-    dst_row = _config_row(
-        session, DestinationConfig, tenant_id, payload.destination_connection_id, "destination"
-    )
+    dst_row = _config_row(session, tenant_id, payload.destination_connection_id, "destination")
     target_config = payload.target_config or None
     try:
         _check_target(dst, dst_row, target_config)
         if payload.stream:
             _check_target_names(dst, dst_row, target_config, payload.stream)
+            _assert_not_its_source(
+                src, src_row, dst, dst_row, payload.read_config, target_config, payload.stream
+            )
             _assert_target_free(session, dst, dst_row, target_config, payload.stream)
     except HTTPException as exc:
         return {"valid": False, "errors": [exc.detail]}
@@ -420,7 +436,7 @@ def _destination_problem(session, fernet, dst, dst_row, target_config, stream) -
 
 
 def _source_stream_problem(session, fernet, tenant_id, payload, spec) -> str | None:
-    row = _config_row(session, SourceConfig, tenant_id, payload.source_connection_id, "source")
+    row = _config_row(session, tenant_id, payload.source_connection_id, "source")
     pipeline = SimpleNamespace(**vars(spec), stream=payload.stream, read_config=payload.read_config)
     src = None
     try:
@@ -461,19 +477,15 @@ def create_pipeline(session, tenant_id, payload) -> dict:
     if not payload.stream.strip():
         raise HTTPException(status_code=400, detail="stream is required")
     _check_read_config(read_strategy, payload.read_config)
-    _check_namespace(
-        src,
-        _config_row(session, SourceConfig, tenant_id, payload.source_connection_id, "source"),
-        payload.read_config,
-    )
+    src_row = _config_row(session, tenant_id, payload.source_connection_id, "source")
+    _check_namespace(src, src_row, payload.read_config)
     _check_read_options(src, payload.read_config)
     _check_schedule_config(schedule_type, payload.schedule_config)
-    dst_row = _config_row(
-        session, DestinationConfig, tenant_id, payload.destination_connection_id, "destination"
-    )
+    dst_row = _config_row(session, tenant_id, payload.destination_connection_id, "destination")
     target_config = payload.target_config or None
     _check_target(dst, dst_row, target_config)
     _check_target_names(dst, dst_row, target_config, payload.stream)
+    _assert_not_its_source(src, src_row, dst, dst_row, payload.read_config, target_config, payload.stream)
     _assert_target_free(session, dst, dst_row, target_config, payload.stream)
 
     row = Pipeline(
@@ -713,7 +725,7 @@ def _cleanup_slots(session, fernet, row) -> list[str]:
     # and a tenant-scoped list dropped the others' slots between their runs.
     src = None
     try:
-        src_row = session.get(SourceConfig, row.source_config_id)
+        src_row = session.get(Connection, row.source_config_id)
         src = _connected_source(session, fernet, src_row)
         hexes = [
             pid.hex
@@ -784,7 +796,7 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
     warnings: list[str] = []
     try:
         _assert_no_active_run(session, row.id)
-        dest_row = session.get(DestinationConfig, row.destination_config_id)
+        dest_row = session.get(Connection, row.destination_config_id)
         try:
             dst_cls = get_registry().get_destination(dest_row.connector)
         except KeyError:

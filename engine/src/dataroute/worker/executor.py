@@ -25,8 +25,7 @@ from dataroute.errors import PipelineConfigError
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
-from dataroute.db.models.source_config import SourceConfig
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.alerts import record_run_finished
 from dataroute.enums import (
     ACTIVE_RUN_STATUSES, TERMINAL_RUN_STATUSES, PipelineStatus, ReadStrategy, RunStatus, WriteMode,
@@ -207,12 +206,15 @@ class RunExecutor:
             # queued before the disable is still claimed. Paused only stops the schedule.
             if pipeline.status == PipelineStatus.DISABLED:
                 raise _PipelineDisabled()
-            source_cfg = self._session.get(SourceConfig, pipeline.source_config_id)
-            dest_cfg = self._session.get(DestinationConfig, pipeline.destination_config_id)
+            source_cfg = self._session.get(Connection, pipeline.source_config_id)
+            dest_cfg = self._session.get(Connection, pipeline.destination_config_id)
             if source_cfg is None or dest_cfg is None:
                 raise PipelineConfigError(
                     f"Source or destination config missing for pipeline {pipeline.id}"
                 )
+            for cfg, role in ((source_cfg, "source"), (dest_cfg, "destination")):
+                if role not in cfg.roles:
+                    raise PipelineConfigError(f"Connection '{cfg.name}' is no longer a {role}")
 
             source = self._registry.get_source(source_cfg.connector)
             destination = self._registry.get_destination(dest_cfg.connector)

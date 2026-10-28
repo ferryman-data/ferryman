@@ -12,21 +12,20 @@ from dataroute.api.connection_access import check_access_roles
 from dataroute.api.principal import Principal
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import (
+    CONNECTION_ROLES,
     apply_namespace,
     apply_read_options,
+    connection_schema,
     effective_namespace,
     effective_target,
     validate_connector_config,
 )
 from dataroute.db.models.cloud_credential import CloudCredential
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.secret import Secret
-from dataroute.db.models.source_config import SourceConfig
 from dataroute.errors import PipelineConfigError
 from dataroute.secrets import check_sign_in, db_then_env_resolver, resolve_connection, secret_fields
-
-_MODELS = {"source": SourceConfig, "destination": DestinationConfig}
 
 
 def _connector_for(role: str, connector: str):
@@ -38,6 +37,12 @@ def _connector_for(role: str, connector: str):
         return getter(connector)
     except KeyError:
         raise HTTPException(status_code=400, detail=f"Unknown {role} connector: {connector}")
+
+
+def _connectors_for(connector: str, roles) -> dict:
+    # The connector for each of a connection's roles, in CONNECTION_ROLES order; the first
+    # also answers for its sign-in, which every role of a connector shares.
+    return {role: _connector_for(role, connector) for role in CONNECTION_ROLES if role in roles}
 
 
 def _settings(config: dict, config_schema: dict) -> dict:
@@ -103,9 +108,8 @@ def _drop_unreferenced_secrets(session, tenant_id, candidates: set[uuid.UUID]) -
         return
     session.flush()
     in_use = set()
-    for model in _MODELS.values():
-        for config in session.scalars(select(model.config).where(model.tenant_id == tenant_id)):
-            in_use |= _secret_refs(config)
+    for config in session.scalars(select(Connection.config).where(Connection.tenant_id == tenant_id)):
+        in_use |= _secret_refs(config)
     orphaned = candidates - in_use
     if orphaned:
         session.execute(
@@ -113,11 +117,11 @@ def _drop_unreferenced_secrets(session, tenant_id, candidates: set[uuid.UUID]) -
         )
 
 
-def _serialize(row, role: str, credential: CloudCredential | None = None) -> dict:
+def _serialize(row, credential: CloudCredential | None = None) -> dict:
     return {
         "id": str(row.id),
         "name": row.name,
-        "role": role,
+        "roles": row.roles,
         "connector": row.connector,
         "config": row.config,
         "access_roles": row.access_roles,
@@ -128,9 +132,9 @@ def _serialize(row, role: str, credential: CloudCredential | None = None) -> dic
     }
 
 
-def _with_credential(session, row, role: str) -> dict:
+def _with_credential(session, row) -> dict:
     credential = session.get(CloudCredential, row.cloud_credential_id) if row.cloud_credential_id else None
-    return _serialize(row, role, credential)
+    return _serialize(row, credential)
 
 
 def _cloud_sign_in(session, actor: Principal, connector, config: dict, credential_id, *, changed: bool):
@@ -160,59 +164,70 @@ def _cloud_sign_in(session, actor: Principal, connector, config: dict, credentia
 
 def create_connection(session, fernet, actor: Principal, payload) -> dict:
     tenant_id = actor.tenant_id
-    connector = _connector_for(payload.role, payload.connector)
+    connectors = _connectors_for(payload.connector, payload.roles)
+    connector = next(iter(connectors.values()))
+    schema = connection_schema(connectors)
     try:
-        validate_connector_config(connector, payload.config)
+        validate_connector_config(connector, payload.config, schema)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     credential = _cloud_sign_in(
         session, actor, connector, payload.config, payload.cloud_credential_id, changed=True
     )
-    stored = _store_secrets(payload.config, connector.config_schema, tenant_id, fernet, session)
-    model = _MODELS[payload.role]
-    row = model(
+    stored = _store_secrets(payload.config, schema, tenant_id, fernet, session)
+    row = Connection(
         id=uuid.uuid4(), tenant_id=tenant_id, name=payload.name,
         connector=payload.connector, config=stored,
+        is_source="source" in connectors, is_destination="destination" in connectors,
         access_roles=check_access_roles(session, tenant_id, payload.access_roles),
         cloud_credential_id=credential.id if credential else None,
     )
     session.add(row)
     session.commit()
     session.refresh(row)
-    return _serialize(row, payload.role, credential)
+    return _serialize(row, credential)
 
 
 def list_connections(session, tenant_id) -> list[dict]:
     credentials = {
         c.id: c for c in session.scalars(select(CloudCredential).where(CloudCredential.tenant_id == tenant_id))
     }
-    out = []
-    for role, model in _MODELS.items():
-        for row in session.scalars(select(model).where(model.tenant_id == tenant_id)):
-            out.append(_serialize(row, role, credentials.get(row.cloud_credential_id)))
-    return out
+    return [
+        _serialize(row, credentials.get(row.cloud_credential_id))
+        for row in session.scalars(select(Connection).where(Connection.tenant_id == tenant_id))
+    ]
 
 
-def _find_row(session, tenant_id, conn_id):
-    for role, model in _MODELS.items():
-        row = session.get(model, conn_id)
-        if row is not None and row.tenant_id == tenant_id:
-            return row, role
-    raise HTTPException(status_code=404, detail="Connection not found")
+def _find_row(session, tenant_id, conn_id) -> Connection:
+    row = session.get(Connection, conn_id)
+    if row is None or row.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Connection not found")
+    return row
 
 
 def get_connection(session, tenant_id, conn_id) -> dict:
-    row, role = _find_row(session, tenant_id, conn_id)
-    return _with_credential(session, row, role)
+    return _with_credential(session, _find_row(session, tenant_id, conn_id))
 
 
 def update_connection(session, fernet, actor: Principal, conn_id, payload) -> dict:
-    # Role and connector are immutable; only name + config change. Secret fields kept as their
+    # The connector is immutable; name, roles and config change. Secret fields kept as their
     # existing kv: ref pass straight through _store_secrets; a new plaintext value is re-encrypted.
+    # Roles are not settings: adding or dropping one sends the credentials nowhere new.
     tenant_id = actor.tenant_id
-    row, role = _find_row(session, tenant_id, conn_id)
-    connector = _connector_for(role, row.connector)
-    secrets = secret_fields(connector.config_schema)
+    row = _find_row(session, tenant_id, conn_id)
+    roles = payload.roles if payload.roles is not None else row.roles
+    for role in set(row.roles) - set(roles):
+        in_use = _pipelines_using(session, role, row.id)
+        if in_use:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Used as a {role} by pipelines: {', '.join(sorted(in_use))}. "
+                f"Delete them first, or keep it a {role}.",
+            )
+    connectors = _connectors_for(row.connector, roles)
+    connector = next(iter(connectors.values()))
+    schema = connection_schema(connectors)
+    secrets = secret_fields(schema)
     # Omitted keeps the credential; an explicit null goes back to a password.
     credential_id = (
         payload.cloud_credential_id if "cloud_credential_id" in payload.model_fields_set
@@ -226,18 +241,18 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload) -> di
         # A stored password sent back unchanged is dropped: the credential replaces it.
         config = {k: v for k, v in payload.config.items() if not (k in secrets and v == row.config.get(k))}
     try:
-        validate_connector_config(connector, config)
+        validate_connector_config(connector, config, schema)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     changed = credential_id != row.cloud_credential_id or (
-        _settings(config, connector.config_schema) != _settings(row.config, connector.config_schema)
+        _settings(config, schema) != _settings(row.config, schema)
     )
     credential = _cloud_sign_in(session, actor, connector, config, credential_id, changed=changed)
-    stored = _store_secrets(
-        config, connector.config_schema, tenant_id, fernet, session, existing=row.config
-    )
+    stored = _store_secrets(config, schema, tenant_id, fernet, session, existing=row.config)
     replaced = _secret_refs(row.config) - _secret_refs(stored)
     row.name = payload.name
+    row.is_source = "source" in connectors
+    row.is_destination = "destination" in connectors
     row.config = stored
     row.cloud_credential_id = credential.id if credential else None
     if "access_roles" in payload.model_fields_set:
@@ -245,7 +260,7 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload) -> di
     _drop_unreferenced_secrets(session, tenant_id, replaced)
     session.commit()
     session.refresh(row)
-    return _serialize(row, role, credential)
+    return _serialize(row, credential)
 
 
 def _pipelines_using(session, role: str, conn_id) -> list[str]:
@@ -256,8 +271,8 @@ def _pipelines_using(session, role: str, conn_id) -> list[str]:
 def delete_connection(session, tenant_id, conn_id) -> None:
     # Pipelines reference connections by foreign key, so a delete would otherwise surface
     # as a raw 500 from the database.
-    row, role = _find_row(session, tenant_id, conn_id)
-    in_use = _pipelines_using(session, role, row.id)
+    row = _find_row(session, tenant_id, conn_id)
+    in_use = {name for role in row.roles for name in _pipelines_using(session, role, row.id)}
     if in_use:
         raise HTTPException(
             status_code=409,
@@ -277,23 +292,21 @@ def delete_connection(session, tenant_id, conn_id) -> None:
 
 
 def test_connection(session, fernet, tenant_id, conn_id) -> dict:
+    # A connection that is both is tested as each: a destination may connect where a source
+    # may not (DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION).
     info = get_connection(session, tenant_id, conn_id)
-    registry = get_registry()
-    connector = (
-        registry.get_source(info["connector"])
-        if info["role"] == "source"
-        else registry.get_destination(info["connector"])
-    )
-    try:
-        resolved = resolve_connection(
-            info["config"], _credential_id(info), db_then_env_resolver(session, fernet), session,
-            connector=connector, tenant_id=tenant_id,
-        )
-        connector.connect(resolved)
-        connector.close()
-        return {"ok": True, "error": None}
-    except Exception as exc:
-        return {"ok": False, "error": str(exc)}
+    for role in info["roles"]:
+        connector = _connector_for(role, info["connector"])
+        try:
+            resolved = resolve_connection(
+                info["config"], _credential_id(info), db_then_env_resolver(session, fernet), session,
+                connector=connector, tenant_id=tenant_id,
+            )
+            connector.connect(resolved)
+            connector.close()
+        except Exception as exc:
+            return {"ok": False, "error": f"As a {role}: {exc}" if len(info["roles"]) > 1 else str(exc)}
+    return {"ok": True, "error": None}
 
 
 def _credential_id(info: dict):
@@ -301,13 +314,10 @@ def _credential_id(info: dict):
     return uuid.UUID(credential["id"]) if credential else None
 
 
-def _connect(session, fernet, tenant_id, info, namespace=None, namespaces_only=False, read_options=None):
-    registry = get_registry()
-    connector = (
-        registry.get_source(info["connector"])
-        if info["role"] == "source"
-        else registry.get_destination(info["connector"])
-    )
+def _connect(
+    session, fernet, tenant_id, info, role, namespace=None, namespaces_only=False, read_options=None
+):
+    connector = _connector_for(role, info["connector"])
     if read_options is not None:
         try:
             apply_read_options(connector, {"options": read_options})
@@ -321,7 +331,7 @@ def _connect(session, fernet, tenant_id, info, namespace=None, namespaces_only=F
         resolved = apply_namespace(connector, resolved, namespace)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    if namespaces_only and info["role"] == "destination":
+    if namespaces_only and role == "destination":
         connector.connect_for_namespaces(resolved)
     else:
         connector.connect(resolved)
@@ -329,9 +339,23 @@ def _connect(session, fernet, tenant_id, info, namespace=None, namespaces_only=F
 
 
 def _connected_source(session, fernet, tenant_id, info, namespace=None, read_options=None):
-    if info["role"] != "source":
+    if "source" not in info["roles"]:
         raise HTTPException(status_code=400, detail="Only source connections support this")
-    return _connect(session, fernet, tenant_id, info, namespace, read_options=read_options)
+    return _connect(session, fernet, tenant_id, info, "source", namespace, read_options=read_options)
+
+
+def _role_for(info, role: str | None) -> str:
+    # Which of a connection's roles a request means: its own, when it has one.
+    if role is None:
+        if len(info["roles"]) > 1:
+            raise HTTPException(
+                status_code=400,
+                detail="The connection is both a source and a destination: say which (role)",
+            )
+        return info["roles"][0]
+    if role not in info["roles"]:
+        raise HTTPException(status_code=400, detail=f"The connection is not a {role}")
+    return role
 
 
 def _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace) -> dict:
@@ -351,11 +375,12 @@ def _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace) -
     return taken
 
 
-def list_namespaces_for(session, fernet, tenant_id, conn_id) -> list[str]:
+def list_namespaces_for(session, fernet, tenant_id, conn_id, role=None) -> list[str]:
     info = get_connection(session, tenant_id, conn_id)
+    role = _role_for(info, role)
     src = None
     try:
-        src = _connect(session, fernet, tenant_id, info, namespaces_only=True)
+        src = _connect(session, fernet, tenant_id, info, role, namespaces_only=True)
         return src.list_namespaces()
     except HTTPException:
         raise
@@ -371,13 +396,13 @@ def list_namespaces_for(session, fernet, tenant_id, conn_id) -> list[str]:
 
 def create_namespace_for(session, fernet, tenant_id, conn_id, name) -> list[str]:
     info = get_connection(session, tenant_id, conn_id)
-    if info["role"] != "destination":
+    if "destination" not in info["roles"]:
         raise HTTPException(
             status_code=400, detail="Only destination connections can create a namespace"
         )
     dst = None
     try:
-        dst = _connect(session, fernet, tenant_id, info, namespaces_only=True)
+        dst = _connect(session, fernet, tenant_id, info, "destination", namespaces_only=True)
         if not dst.namespace_creatable:
             raise HTTPException(
                 status_code=400, detail=f"{dst.name} cannot create a namespace"
@@ -404,7 +429,7 @@ def list_targets_for(session, tenant_id, conn_id) -> list[dict]:
     # What the pipelines on a destination connection write, as the executor would work it out,
     # so the wizard never re-derives that rule: it only asks.
     info = get_connection(session, tenant_id, conn_id)
-    if info["role"] != "destination":
+    if "destination" not in info["roles"]:
         raise HTTPException(status_code=400, detail="Only destination connections have targets")
     dst = _connector_for("destination", info["connector"])
     rows = session.execute(

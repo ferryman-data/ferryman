@@ -18,16 +18,17 @@ from dataroute.records import Record
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.run_claim import RunClaim
-from dataroute.db.models.source_config import SourceConfig
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 
 
 def _make_full_pipeline(session, tenant):
-    sc = SourceConfig(
+    sc = Connection(
+        is_source=True,
         id=uuid.uuid4(), tenant_id=tenant.id, name="src",
         connector="fake", config={"host": "localhost"},
     )
-    dc = DestinationConfig(
+    dc = Connection(
+        is_destination=True,
         id=uuid.uuid4(), tenant_id=tenant.id, name="dst",
         connector="fake", config={"host": "localhost"},
     )
@@ -60,11 +61,13 @@ def _make_full_pipeline(session, tenant):
 
 
 def _make_incremental_pipeline(session, tenant, write_mode=WriteMode.MERGE, read_config=None):
-    sc = SourceConfig(
+    sc = Connection(
+        is_source=True,
         id=uuid.uuid4(), tenant_id=tenant.id, name="isrc",
         connector="fake", config={"host": "localhost"},
     )
-    dc = DestinationConfig(
+    dc = Connection(
+        is_destination=True,
         id=uuid.uuid4(), tenant_id=tenant.id, name="idst",
         connector="fake", config={"host": "localhost"},
     )
@@ -2100,3 +2103,19 @@ def test_a_full_read_drops_the_watermark_or_the_cdc_position():
     state = {"cursor_column": "c", "cursor_value": "v", "inclusive": True}
     assert _full_read(incremental, state) == {"cursor_column": "c", "cursor_value": None, "inclusive": True}
     assert _full_read(Pipeline(read_strategy=ReadStrategy.FULL_LOAD), None) is None
+
+
+def test_a_connection_that_lost_its_role_is_a_config_error(session, tenant):
+    # The API refuses taking a role away from a connection pipelines use; one taken anyway (a
+    # race, or by hand) stops the run before anything connects.
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
+    sc.is_source, sc.is_destination = False, True
+    session.commit()
+    registry, fake_src, fake_dst = _inc_registry([], WriteResult(0, 0, 0))
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "Connection 'isrc' is no longer a source" in run.error_message
+    fake_src.connect.assert_not_called()
+    fake_dst.connect.assert_not_called()

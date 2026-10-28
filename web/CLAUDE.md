@@ -77,6 +77,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Choices tied to the route reset in the handlers (`selectSource`, `selectStream`, the namespace change), not in effects.
   - The pipelines already writing a destination come from the control plane (`listTargets`), fetched apart from its namespaces, so a destination that can't be reached never hides them (`loadDestination`).
   - Next re-checks that the read strategy and the key and cursor columns still exist.
+  - On one connection that is both, the source table counts as taken (`isSourceTable`): the default target moves off it, and a typed one blocks Next.
 - **State:**
   - Only what the user typed is state (`nameEdit`, `destNsEdit`, `destTableEdit`, `pkEdit`). Defaults are derived in render.
   - A disabled wizard button says why: `Wizard.tsx:blocker` is both the gate and the text.
@@ -95,6 +96,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A dialog that takes input keeps it, with the server's reason in `error`, when the request fails.
   - A permission you don't hold is a disabled box, explained once in visible text above the grid (`CANT_GRANT_NOTE`, linked by `aria-describedby`), never in a tip per box.
   - The connection form is rendered from the connector's `config_schema` (`title`, `examples`, `x-secret`, `x-group`, `x-pair`, `display_name`). Its presentation lives in the schema, not in the SPA.
+  - A connection's `roles` is a list: `source`, `destination` or both. The form offers the roles the catalog has entries for, `both` rendered from its own `both` entry; the edit form can change the role.
   - A source with a `read_schema` (a folder's file settings) shows it on the Route step under the table (`ReadOptionFields`, rendered like the connection form, with `x-when` and `x-enum-titles`). Only what the user changed is state (`readOptionsEdit`); the rest is the schema answer's `read_options`. A change resets the key and cursor and reads the columns again. The edit form shows the saved settings, fixed.
   - A connector with `cloud_sign_in` offers **Sign in with**: its own secret (named by the title of the secret in `cloud_replaces`: Password, SAS token), or a credential from `/connections/cloud-credentials`. With a credential its `cloud_replaces` are hidden and never sent; without, those that aren't secrets are required. What each cloud needs is the catalog's `cloud_needs`.
 - **No `title` attributes.** A button's short label is a `Tooltip`, a cut value `FullText`; anything a row has no room for (exact times, full ids, lists) goes in a details dialog or an expanded row, and a meaning in visible text.

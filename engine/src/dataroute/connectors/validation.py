@@ -5,10 +5,97 @@ from dataroute.enums import DeleteStrategy, ReadStrategy, WriteMode
 from dataroute.errors import PipelineConfigError
 
 
-def validate_connector_config(connector, config: dict) -> None:
-    # Validate the resolved config against the connector's declared JSON Schema so a
-    # misconfiguration is terminal (CONFIG_ERROR) instead of a retryable connect failure.
-    schema = getattr(connector, "config_schema", None)
+CONNECTION_ROLES = ("source", "destination")
+# What a property may say differently as a source and as a destination; anything else must
+# agree, or one connection's settings could not satisfy both.
+_ROLE_WORDING = {"description", "examples"}
+
+
+def role_connectors(registry, connector: str, roles) -> dict:
+    # The connector class instance for each role a connection has. KeyError when the connector
+    # has no implementation for one of them.
+    get = {"source": registry.get_source, "destination": registry.get_destination}
+    return {role: get[role](connector) for role in CONNECTION_ROLES if role in roles}
+
+
+def connection_schema(connectors: dict) -> dict:
+    # The settings of a connection with these roles (role_connectors): one role's config_schema,
+    # or, for both, one schema that takes each role's settings. A property both declare keeps
+    # the source's wording, and its description says both.
+    if len(connectors) == 1:
+        return next(iter(connectors.values())).config_schema
+    src = connectors["source"].config_schema
+    dst = connectors["destination"].config_schema
+    properties = dict(src.get("properties", {}))
+    for key, prop in dst.get("properties", {}).items():
+        mine = properties.get(key)
+        if mine is None:
+            properties[key] = prop
+            continue
+        differs = {k for k in set(mine) | set(prop) if mine.get(k) != prop.get(k)}
+        if differs - _ROLE_WORDING:
+            raise ValueError(
+                f"{connectors['source'].name}: '{key}' differs as a source and as a destination "
+                f"({', '.join(sorted(differs - _ROLE_WORDING))})"
+            )
+        if "description" in differs and mine.get("description") and prop.get("description"):
+            properties[key] = {
+                **mine,
+                "description": _both_wordings(mine["description"], prop["description"]),
+            }
+        elif "description" in differs:
+            properties[key] = {**mine, "description": mine.get("description") or prop["description"]}
+    required = list(src.get("required", []))
+    required += [k for k in dst.get("required", []) if k not in required]
+    return {**src, "properties": properties, "required": required}
+
+
+def _both_wordings(source: str, destination: str) -> str:
+    return f"As a source: {source} As a destination: {destination}"
+
+
+def connection_cloud_needs(connectors: dict) -> dict:
+    # Per cloud, what its sign-in needs for a connection with these roles: a connection that is
+    # both needs what each role does (Blob Storage: Reader to read, Contributor to write).
+    if len(connectors) == 1:
+        return dict(next(iter(connectors.values())).cloud_needs)
+    src = connectors["source"].cloud_needs
+    dst = connectors["destination"].cloud_needs
+    out = {}
+    for cloud in {**src, **dst}:
+        if cloud not in dst or src.get(cloud) == dst[cloud]:
+            out[cloud] = src[cloud]
+        elif cloud not in src:
+            out[cloud] = dst[cloud]
+        else:
+            out[cloud] = _both_wordings(src[cloud], dst[cloud])
+    return out
+
+
+def settings_for(connector, config: dict, registry) -> dict:
+    # A connection that is both a source and a destination stores both roles' settings; each
+    # connector gets only its own (Azure SQL's page_size is the source's). Only the settings
+    # the other role alone declares are left out, so anything else still meets the schema.
+    own_role, other_role = (
+        ("destination", "source") if isinstance(connector, BaseDestination) else ("source", "destination")
+    )
+    try:
+        registered = role_connectors(registry, getattr(connector, "name", None), CONNECTION_ROLES)
+    except KeyError:
+        return config
+    if type(registered[own_role]) is not type(connector):
+        return config  # not the registered connector of that name (a test double)
+    own = set(connector.config_schema.get("properties", {}))
+    only_other = set(registered[other_role].config_schema.get("properties", {})) - own
+    return {k: v for k, v in config.items() if k not in only_other}
+
+
+def validate_connector_config(connector, config: dict, schema: dict | None = None) -> None:
+    # Validate the resolved config against the connector's declared JSON Schema (or a
+    # connection's, connection_schema) so a misconfiguration is terminal (CONFIG_ERROR) instead
+    # of a retryable connect failure.
+    if schema is None:
+        schema = getattr(connector, "config_schema", None)
     if not isinstance(schema, dict) or not schema:
         return
     try:

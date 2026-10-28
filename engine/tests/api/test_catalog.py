@@ -259,3 +259,20 @@ def test_catalog_publishes_what_a_pipeline_sets_on_how_a_source_reads(client, us
     )
     assert "csv_delimiter" not in blob["config_schema"]["properties"]
     assert "read_schema" not in by[("postgres", "source")]
+
+
+def test_a_connector_that_is_both_has_an_entry_for_a_connection_that_is_both(client, user):
+    # The connection form shows one set of settings for a connection that is both; a connector
+    # with one role has no such entry.
+    _login(client, user)
+    entries = client.get("/catalog/connectors").json()
+    by = {(c["name"], c["role"]): c for c in entries}
+    both = by[("azuresql", "both")]
+    assert "page_size" in both["config_schema"]["properties"]
+    assert both["config_schema"]["required"] == ["server", "database"]
+    assert both["cloud_sign_in"] == by[("azuresql", "source")]["cloud_sign_in"]
+    assert "supported_strategies" not in both and "supported_write_modes" not in both
+    names = {n for n, role in by if role in ("source", "destination")}
+    for name in names:
+        has_both_roles = (name, "source") in by and (name, "destination") in by
+        assert ((name, "both") in by) == has_both_roles

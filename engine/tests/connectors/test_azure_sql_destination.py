@@ -580,11 +580,10 @@ def test_a_postgres_table_reaches_sql_server_through_a_run(cfg, pg_config, sessi
     from dataroute.connectors.registry import ConnectorRegistry
     from dataroute.worker.executor import staging_table_name
     from dataroute.connectors.sources.postgres import PostgresSource
-    from dataroute.db.models.destination_config import DestinationConfig
+    from dataroute.db.models.connection import Connection
     from dataroute.db.models.pipeline import Pipeline
     from dataroute.db.models.pipeline_run import PipelineRun
     from dataroute.db.models.run_claim import RunClaim
-    from dataroute.db.models.source_config import SourceConfig
     from dataroute.enums import PipelineStatus, ReadStrategy, RunStatus, ScheduleType
     from dataroute.worker.executor import RunExecutor
 
@@ -602,9 +601,9 @@ def test_a_postgres_table_reaches_sql_server_through_a_run(cfg, pg_config, sessi
         )
     src.close()
 
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
                       config={**pg_config, "schema": "src"})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="azuresql",
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="azuresql",
                            config=cfg)
     session.add_all([sc, dc])
     session.flush()

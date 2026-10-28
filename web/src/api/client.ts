@@ -101,7 +101,9 @@ export interface ConnectorCatalogEntry {
   // pick it by ("PostgreSQL"), the key when a connector declares none.
   name: string
   display_name: string
-  role: 'source' | 'destination'
+  // 'both': the settings of a connection that is both, for a connector that is both; it carries
+  // only the connection's settings and sign-in, never a role's capabilities.
+  role: ConnectionRole | 'both'
   config_schema: JsonSchema
   // Sources offering CDC: what the source database must provide.
   cdc_prerequisites?: string[]
@@ -127,10 +129,13 @@ export interface ConnectorCatalogEntry {
   cloud_needs?: Partial<Record<CloudProvider, string>>
 }
 
+export type ConnectionRole = 'source' | 'destination'
+
 export interface Connection {
   id: string
   name: string
-  role: string
+  // What pipelines may do with it: read from it, write to it, or both, in that order.
+  roles: ConnectionRole[]
   connector: string
   config: Record<string, unknown>
   // The roles, besides Admin, that may use it; null is everyone who can use connections.
@@ -579,7 +584,7 @@ export const api = {
   // an update keeps what the connection has.
   createConnection: (body: {
     name: string
-    role: string
+    roles: ConnectionRole[]
     connector: string
     config: Record<string, unknown>
     access_roles: string[] | null
@@ -589,6 +594,8 @@ export const api = {
     id: string,
     body: {
       name: string
+      // Omitted keeps them; a role pipelines use can't be taken away (409).
+      roles?: ConnectionRole[]
       config: Record<string, unknown>
       access_roles: string[] | null
       cloud_credential_id?: string | null
@@ -609,8 +616,12 @@ export const api = {
     request<{
       targets: { namespace: string | null; table: string; pipeline: { id: string; name: string } }[]
     }>('GET', `/connections/${connId}/targets`),
-  listNamespaces: (connId: string) =>
-    request<{ namespaces: string[] }>('GET', `/connections/${connId}/namespaces`),
+  // role: which side's, as a connection that is both lists them for either.
+  listNamespaces: (connId: string, role: ConnectionRole) =>
+    request<{ namespaces: string[] }>(
+      'GET',
+      `/connections/${connId}/namespaces?role=${encodeURIComponent(role)}`,
+    ),
   // `pipelines` names the streams that already have a pipeline in this namespace.
   listStreams: (connId: string, namespace?: string) =>
     request<{ streams: string[]; pipelines?: Record<string, { id: string; name: string }> }>(

@@ -6,12 +6,11 @@ from sqlalchemy.orm import Session
 
 from dataroute.db.base import Base
 from dataroute.db.models.audit import AuditEvent  # noqa: F401
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim  # noqa: F401
 from dataroute.db.models.secret import Secret  # noqa: F401
-from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User  # noqa: F401
 from dataroute.enums import (
@@ -31,8 +30,8 @@ def test_purge_keeps_the_latest_and_checkpoint_runs_on_postgres(pg_config):
     old = datetime.now(timezone.utc) - timedelta(days=200)
     with Session(engine) as s:
         t = Tenant(id=uuid.uuid4(), name="t")
-        sc = SourceConfig(id=uuid.uuid4(), tenant_id=t.id, name="s", connector="f", config={})
-        dc = DestinationConfig(id=uuid.uuid4(), tenant_id=t.id, name="d", connector="f", config={})
+        sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=t.id, name="s", connector="f", config={})
+        dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=t.id, name="d", connector="f", config={})
         p = Pipeline(
             id=uuid.uuid4(), tenant_id=t.id, name="p", source_config_id=sc.id,
             destination_config_id=dc.id, stream="t", read_strategy=ReadStrategy.INCREMENTAL,

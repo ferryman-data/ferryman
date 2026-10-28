@@ -64,7 +64,7 @@ function stubCatalog() {
     {
       id: 's1',
       name: 'src-db',
-      role: 'source',
+      roles: ['source'],
       connector: 'postgres',
       config: {},
       access_roles: null,
@@ -74,7 +74,7 @@ function stubCatalog() {
     {
       id: 'd1',
       name: 'warehouse',
-      role: 'destination',
+      roles: ['destination'],
       connector: 'postgres',
       config: {},
       access_roles: null,

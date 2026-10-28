@@ -1,5 +1,6 @@
 from dataroute import cloud
 from dataroute.config import Settings
+from dataroute.connectors.validation import connection_cloud_needs, connection_schema, role_connectors
 from dataroute.enums import DeleteStrategy, ReadStrategy, RunStatus, ScheduleType, TypeChangePolicy, WriteMode
 
 # Human descriptions (tooltip copy) live in the API layer, not the engine core.
@@ -133,5 +134,21 @@ def build_connectors(registry) -> list[dict]:
             "cloud_sign_in": _cloud_sign_in(dst),
             "cloud_replaces": list(dst.cloud_replaces) if dst.cloud_database else None,
             "cloud_needs": dict(dst.cloud_needs) if dst.cloud_database else None,
+        })
+    # A connector that is both may make a connection that is both: one set of settings for
+    # both roles (connection_schema), which is what the connection form shows for it.
+    for name in registry.list_sources():
+        if name not in registry.list_destinations():
+            continue
+        both = role_connectors(registry, name, ("source", "destination"))
+        src = both["source"]
+        out.append({
+            "name": name,
+            "display_name": src.display_name or name,
+            "role": "both",
+            "config_schema": connection_schema(both),
+            "cloud_sign_in": _cloud_sign_in(src),
+            "cloud_replaces": list(src.cloud_replaces) if src.cloud_database else None,
+            "cloud_needs": connection_cloud_needs(both) if src.cloud_database else None,
         })
     return out

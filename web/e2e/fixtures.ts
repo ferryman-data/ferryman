@@ -52,7 +52,7 @@ export async function createConnection(
   const response = await api.post('connections', {
     data: {
       name,
-      role,
+      roles: [role],
       connector: 'postgres',
       config: {
         host: DEMO_DB.host,

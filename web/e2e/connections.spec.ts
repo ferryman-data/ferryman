@@ -1,6 +1,6 @@
 import { DEMO_DB, apiAs, expect, signIn, test, uid } from './fixtures'
 
-for (const role of ['Source', 'Destination'] as const) {
+for (const role of ['Source', 'Destination', 'Both'] as const) {
   test(`a ${role.toLowerCase()} connection is created through the form and tests ok`, async ({ page }) => {
     const name = uid(`e2e-form-${role.toLowerCase()}`)
     await signIn(page)
@@ -12,7 +12,7 @@ for (const role of ['Source', 'Destination'] as const) {
     await page.getByRole('textbox', { name: 'Host' }).fill(DEMO_DB.host)
     await page.getByRole('spinbutton', { name: 'Port' }).fill(String(DEMO_DB.port))
     await page.getByRole('textbox', { name: 'Database' }).fill(DEMO_DB.database)
-    await page.getByRole('textbox', { name: 'Schema' }).fill(role === 'Source' ? 'src' : 'dst')
+    await page.getByRole('textbox', { name: 'Schema' }).fill(role === 'Destination' ? 'dst' : 'src')
     await page.getByRole('radio', { name: 'disable' }).check()
     await page.getByRole('textbox', { name: 'User' }).fill(DEMO_DB.user)
     await page.getByRole('textbox', { name: 'Password' }).fill(DEMO_DB.password)

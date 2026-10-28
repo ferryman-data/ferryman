@@ -7,7 +7,7 @@ from dataroute import cloud
 from dataroute.api.security import hash_password
 from dataroute.connectors.sources.postgres import PostgresSource
 from dataroute.db.models.secret import Secret
-from dataroute.db.models.source_config import SourceConfig
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User
 
@@ -64,7 +64,7 @@ def _credential(admin, provider="azure", access_roles=None, name=None):
 
 def _create(client, credential_id, config=AZURE_CFG, role="source", **over):
     return client.post("/connections", json={
-        "name": f"{role}-{uuid.uuid4().hex[:6]}", "role": role, "connector": "postgres", "config": config,
+        "name": f"{role}-{uuid.uuid4().hex[:6]}", "roles": [role], "connector": "postgres", "config": config,
         "cloud_credential_id": credential_id, **over,
     })
 
@@ -86,7 +86,7 @@ def test_a_connection_signs_in_with_a_credential_instead_of_a_password(admin):
 
 def test_a_password_connection_has_no_credential(admin):
     r = admin.post("/connections", json={
-        "name": "pw", "role": "destination", "connector": "postgres",
+        "name": "pw", "roles": ["destination"], "connector": "postgres",
         "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"},
     })
     assert r.status_code == 201, r.text
@@ -124,7 +124,7 @@ def test_an_azure_token_goes_only_to_azure_postgres_hosts(admin):
 def test_only_a_connector_that_can_sign_in_to_the_cloud_takes_a_credential(admin):
     cred = _credential(admin, "aws")
     r = admin.post("/connections", json={
-        "name": "sql", "role": "source", "connector": "azuresql",
+        "name": "sql", "roles": ["source"], "connector": "azuresql",
         "config": {"server": "x.database.windows.net", "database": "d"},
         "cloud_credential_id": cred["id"],
     })
@@ -198,10 +198,10 @@ def test_a_key_may_give_only_a_credential_open_to_every_role(admin, new_client):
     c = new_client()
     auth = {"Authorization": f"Bearer {key['token']}"}
     assert c.post("/connections", headers=auth, json={
-        "name": "a", "role": "source", "connector": "postgres", "config": AZURE_CFG, "cloud_credential_id": closed["id"],
+        "name": "a", "roles": ["source"], "connector": "postgres", "config": AZURE_CFG, "cloud_credential_id": closed["id"],
     }).status_code == 403
     assert c.post("/connections", headers=auth, json={
-        "name": "b", "role": "source", "connector": "postgres", "config": AZURE_CFG, "cloud_credential_id": opened["id"],
+        "name": "b", "roles": ["source"], "connector": "postgres", "config": AZURE_CFG, "cloud_credential_id": opened["id"],
     }).status_code == 201
 
 
@@ -210,7 +210,7 @@ def test_a_key_may_give_only_a_credential_open_to_every_role(admin, new_client):
 
 def test_switching_to_a_credential_deletes_the_stored_password(admin, api_engine):
     created = admin.post("/connections", json={
-        "name": "pw", "role": "source", "connector": "postgres", "config": {**AZURE_CFG, "password": "p"},
+        "name": "pw", "roles": ["source"], "connector": "postgres", "config": {**AZURE_CFG, "password": "p"},
     }).json()
     ref = created["config"]["password"]
     cred = _credential(admin)
@@ -249,7 +249,7 @@ def test_a_credential_in_use_cannot_be_deleted(admin, api_engine):
     }).status_code == 200
     assert admin.delete(f"/cloud-credentials/{cred['id']}").status_code == 204
     with Session(api_engine) as s:
-        assert s.get(SourceConfig, uuid.UUID(conn["id"])).cloud_credential_id is None
+        assert s.get(Connection, uuid.UUID(conn["id"])).cloud_credential_id is None
 
 
 # --- connecting ---
@@ -295,7 +295,7 @@ SQL_CFG = {"server": "prod.database.windows.net", "database": "app"}
 
 def _sql(client, credential_id, config=SQL_CFG):
     return client.post("/connections", json={
-        "name": f"sql-{uuid.uuid4().hex[:6]}", "role": "source", "connector": "azuresql",
+        "name": f"sql-{uuid.uuid4().hex[:6]}", "roles": ["source"], "connector": "azuresql",
         "config": config, "cloud_credential_id": credential_id,
     })
 

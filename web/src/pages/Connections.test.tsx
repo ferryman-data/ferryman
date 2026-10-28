@@ -21,7 +21,7 @@ vi.mock('react-router-dom', async (orig) => {
 const pg: Connection = {
   id: 'c1',
   name: 'localhost',
-  role: 'source',
+  roles: ['source'],
   connector: 'postgres',
   access_roles: null,
   cloud_credential: null,
@@ -31,7 +31,7 @@ const pg: Connection = {
 const azure: Connection = {
   id: 'c2',
   name: 'forecast',
-  role: 'source',
+  roles: ['source'],
   connector: 'azuresql',
   access_roles: null,
   cloud_credential: null,
@@ -55,6 +55,15 @@ describe('Connections page', () => {
     // Postgres stores it as `host`, Azure SQL as `server`.
     await waitFor(() => expect(screen.getByText('db')).toBeInTheDocument())
     expect(screen.getByText('sql.example.net')).toBeInTheDocument()
+  })
+
+  it('tags each role a connection has', async () => {
+    const both = { ...pg, id: 'c3', name: 'shared', roles: ['source', 'destination'] } satisfies Connection
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg, both])
+    renderPage()
+    const row = (await screen.findByRole('link', { name: 'shared' })).closest('tr')!
+    const roles = within(row).getByText('source').closest('td')!
+    expect([...roles.querySelectorAll('.tag')].map((t) => t.textContent)).toEqual(['source', 'destination'])
   })
 
   it("puts each connection's connector icon to the left of its name", async () => {

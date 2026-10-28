@@ -18,10 +18,10 @@ _CFG = {"host": "h", "dbname": "d", "user": "u", "password": "p"}
 def victim(client, user, member):
     client.post("/auth/login", json={"email": user.email, "password": user.password})
     src = client.post("/connections", json={
-        "name": "s", "role": "source", "connector": "postgres", "config": _CFG,
+        "name": "s", "roles": ["source"], "connector": "postgres", "config": _CFG,
     }).json()
     dst = client.post("/connections", json={
-        "name": "d", "role": "destination", "connector": "postgres", "config": _CFG,
+        "name": "d", "roles": ["destination"], "connector": "postgres", "config": _CFG,
     }).json()
     pipeline = client.post("/pipelines", json={
         "name": "p", "source_connection_id": src["id"], "destination_connection_id": dst["id"],

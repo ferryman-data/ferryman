@@ -4,6 +4,7 @@ import {
   type AccessRole,
   type Connection,
   type ConnectionCredential,
+  type ConnectionRole,
   type ConnectorCatalogEntry,
   type JsonSchemaProp,
 } from '../api/client'
@@ -21,15 +22,25 @@ const labelText = (key: string, prop?: JsonSchemaProp) => {
 
 const isCredential = (prop: JsonSchemaProp) => Boolean(prop['x-secret']) || prop['x-group'] === 'credentials'
 
-const ROLE_LABELS: Record<string, string> = { source: 'Source', destination: 'Destination' }
+const ROLE_LABELS: Record<Role, string> = { source: 'Source', destination: 'Destination', both: 'Both' }
 
 const isKeptSecret = (v: unknown): v is string => typeof v === 'string' && v.startsWith('kv:')
 
 // What each role is for, under its name on the role card.
-const ROLE_HINTS: Record<string, string> = {
+const ROLE_HINTS: Record<Role, string> = {
   source: 'Pipelines read from it.',
   destination: 'Pipelines write to it.',
+  both: 'Pipelines read from it and write to it.',
 }
+
+// The form's one choice, and the roles a connection stores for it.
+const ROLES: Role[] = ['source', 'destination', 'both']
+const ROLES_OF: Record<Role, ConnectionRole[]> = {
+  source: ['source'],
+  destination: ['destination'],
+  both: ['source', 'destination'],
+}
+const roleOf = (roles: ConnectionRole[]): Role => (roles.length > 1 ? 'both' : roles[0])
 
 interface Props {
   catalog: ConnectorCatalogEntry[]
@@ -38,7 +49,9 @@ interface Props {
   existing?: Connection
 }
 
-type Role = 'source' | 'destination'
+// 'both': a connection pipelines read from and write to, for a connector that is both (the
+// catalog's 'both' entry, whose schema takes each role's settings).
+type Role = ConnectionRole | 'both'
 type SignIn = 'password' | 'cloud'
 
 function inputType(prop: JsonSchemaProp): string {
@@ -53,6 +66,8 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const [filter, setFilter] = useState('')
   const [role, setRole] = useState<Role>('source')
   const forRole = useMemo(() => catalog.filter((c) => c.role === role), [catalog, role])
+  // Only the roles some connector has.
+  const offeredRoles = ROLES.filter((r) => catalog.some((c) => c.role === r))
   const [connector, setConnector] = useState('')
   const [name, setName] = useState('')
   const [config, setConfig] = useState<Record<string, string>>({})
@@ -85,6 +100,8 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   }, [])
 
   const selected = forRole.find((c) => c.name === connector)
+  // The roles the chosen connector has: what the edit form can switch between.
+  const connectorRoles = ROLES.filter((r) => catalog.some((c) => c.role === r && c.name === connector))
   const props = selected?.config_schema.properties ?? {}
   const clouds = selected?.cloud_sign_in ?? []
   const offersCloud = clouds.length > 0
@@ -134,7 +151,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   // unless the user types a new value.
   useEffect(() => {
     if (!existing || initDone) return
-    const entry = catalog.find((c) => c.role === existing.role && c.name === existing.connector)
+    const entry = catalog.find((c) => c.role === roleOf(existing.roles) && c.name === existing.connector)
     if (!entry) return
     const secretKeys = new Set(
       Object.entries(entry.config_schema.properties ?? {})
@@ -147,7 +164,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
       cfg[k] = v == null ? '' : String(v)
     }
     /* eslint-disable react-hooks/set-state-in-effect -- one-time hydration from async props, guarded by initDone */
-    setRole(existing.role as Role)
+    setRole(roleOf(existing.roles))
     setConnector(existing.connector)
     setName(existing.name)
     setConfig(cfg)
@@ -220,9 +237,10 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     const access_roles = restricted ? accessRoles : null
     const signInWith = offersCloud ? { cloud_credential_id: byCloud ? credentialId : null } : {}
     try {
+      const roles = ROLES_OF[role]
       if (editing && existing)
-        await api.updateConnection(existing.id, { name, config: built, access_roles, ...signInWith })
-      else await api.createConnection({ name, role, connector, config: built, access_roles, ...signInWith })
+        await api.updateConnection(existing.id, { name, roles, config: built, access_roles, ...signInWith })
+      else await api.createConnection({ name, roles, connector, config: built, access_roles, ...signInWith })
       onCreated()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save connection')
@@ -375,7 +393,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           <fieldset className="picker-step">
             <legend>Role</legend>
             <div className="choice-grid">
-              {(['source', 'destination'] as Role[]).map((r) => (
+              {offeredRoles.map((r) => (
                 <label key={r} className={role === r ? 'option-card on' : 'option-card'}>
                   <input type="radio" name="cf-role" checked={role === r} onChange={() => changeRole(r)} />
                   <span>
@@ -396,7 +414,13 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                 onChange={(e) => setFilter(e.target.value)}
               />
             )}
-            {shown.length === 0 && <p className="muted small">No {role} connectors available.</p>}
+            {shown.length === 0 && (
+              <p className="muted small">
+                {role === 'both'
+                  ? 'No connector can be both a source and a destination.'
+                  : `No ${role} connectors available.`}
+              </p>
+            )}
             {/* Picking one moves straight on to its settings, so these are buttons with a chevron,
                 not radios. */}
             <div className="choice-grid">
@@ -425,7 +449,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
         connector && (
           <div className="picker-summary">
             <span>
-              <span className="muted">{ROLE_LABELS[role]} · </span>
+              {!editing && <span className="muted">{ROLE_LABELS[role]} · </span>}
               <strong>{selected?.display_name ?? connector}</strong>
             </span>
             {!editing && (
@@ -447,6 +471,23 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
             </span>
             <input id="cf-name" value={name} onChange={(e) => setName(e.target.value)} required />
           </div>
+          {editing && (
+            // The connector stays; what pipelines may do with it can change. A role pipelines
+            // use can't be taken away: the server says which.
+            <fieldset className="enum-field">
+              <legend>
+                <span className="field-name">Role</span>
+              </legend>
+              <div className="radio-row">
+                {connectorRoles.map((r) => (
+                  <label key={r} className="radio-inline">
+                    <input type="radio" name="cf-role" checked={role === r} onChange={() => setRole(r)} />
+                    {ROLE_LABELS[r]}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
           {connectionEntries.length > 0 && <div className="form-section">Connection</div>}
           {rows.map((row) =>
             row.length === 2 ? (

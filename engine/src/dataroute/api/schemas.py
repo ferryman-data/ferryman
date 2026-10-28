@@ -62,9 +62,13 @@ class OrganizationOut(BaseModel):
     name: str
 
 
+ConnectionRole = Literal["source", "destination"]
+
+
 class ConnectionCreate(BaseModel):
     name: str
-    role: str  # "source" | "destination"
+    # What pipelines may do with it: read from it, write to it, or both, as its connector allows.
+    roles: list[ConnectionRole] = Field(min_length=1)
     connector: str
     config: dict
     # Roles, besides Admin, that may use it; None is everyone with connections:use.
@@ -75,7 +79,9 @@ class ConnectionCreate(BaseModel):
 
 class ConnectionUpdate(BaseModel):
     name: str
-    config: dict  # role/connector are immutable; secret fields may be kv: refs (kept) or plaintext
+    config: dict  # the connector is immutable; secret fields may be kv: refs (kept) or plaintext
+    # Omitted keeps the stored roles; a role pipelines use can't be taken away.
+    roles: list[ConnectionRole] | None = Field(default=None, min_length=1)
     # Omitted keeps the stored list; an explicit null opens the connection to everyone again.
     access_roles: list[str] | None = None
     # Omitted keeps the stored credential; an explicit null signs in with a password again.
@@ -92,7 +98,7 @@ class ConnectionCredentialOut(BaseModel):
 class ConnectionOut(BaseModel):
     id: str
     name: str
-    role: str
+    roles: list[ConnectionRole]
     connector: str
     config: dict  # x-secret values are kv: references, never plaintext
     access_roles: list[str] | None
@@ -322,10 +328,11 @@ class NamespaceOut(BaseModel):
 
 class CatalogConnectorOut(BaseModel):
     # Sources carry supported_strategies, destinations the other two; the route drops the
-    # ones that don't apply (response_model_exclude_none).
+    # ones that don't apply (response_model_exclude_none). A connector that is both a source and
+    # a destination has a third entry, role "both": the settings of a connection that is both.
     name: str
     display_name: str
-    role: str
+    role: Literal["source", "destination", "both"]
     config_schema: dict
     supported_strategies: list[str] | None = None
     namespace: NamespaceOut | None = None

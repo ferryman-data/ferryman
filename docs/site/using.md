@@ -6,15 +6,15 @@ The sidebar shows only the sections your role lets you see.
 
 ## Connections
 
-A connection is one database, as a **source** (read from) or a **destination** (written to). Pick the role and the connector, fill in its settings, and use **Test** to check it can connect. Passwords are stored encrypted and never shown again; once you change any other setting of a saved connection, its password has to be entered again, so nobody can point stored credentials at another server.
+A connection is one database, as a **source** (read from), a **destination** (written to) or **both**, with one set of settings and one password for both roles. **Both** is offered for the connectors that can read and write (all of them today). Pick the role and the connector, fill in its settings, and use **Test** to check it can connect; a connection that is both is tested as each. A connection's role can be changed later, except to take away a role that pipelines use. Passwords are stored encrypted and never shown again; once you change any other setting of a saved connection, its password has to be entered again, so nobody can point stored credentials at another server.
 
-Leave a connection's schema empty to choose one per pipeline in the wizard, or set it to fix every pipeline on that connection to it. DataRoute refuses to read from its own database, and to connect to link-local addresses (cloud metadata).
+Leave a connection's schema empty to choose one per pipeline in the wizard, or set it to fix every pipeline on that connection to it. For a connection that is both, that fixes where pipelines read and where they write, so leave it empty to read from one schema and write to another. DataRoute refuses to read from its own database, and to connect to link-local addresses (cloud metadata).
 
 **Access** limits who can use a connection's credentials. By default everyone who may use connections can; restrict it and only admins and the roles you tick can test it, browse its schemas and tables, edit or delete it, build a pipeline on it, change a pipeline's behavior on it, or drop its destination table when deleting a pipeline. Everyone still sees it in the list, marked **Restricted**, and in the wizard it is shown but can't be picked. Existing pipelines on it can still be viewed, run, paused and restarted by whoever may operate pipelines: running a pipeline does only what was configured.
 
 ![The Connections page: each connection with its role, connector, server and schema](./screenshots/connections.png)
 
-![Choosing a source or destination connector for a new connection](./screenshots/connection-new.png)
+![Choosing a new connection's role (source, destination or both) and its connector](./screenshots/connection-new.png)
 
 ![The PostgreSQL connection form](./screenshots/connection-postgres.png)
 
@@ -24,7 +24,7 @@ Leave a connection's schema empty to choose one per pipeline in the wizard, or s
 
 **New pipeline** opens a four-step wizard, which keeps your choices if you reload or step away:
 
-1. **Route:** the source connection, schema and table, and where it lands: the destination schema (which you can create from here) and table. Tables that already have a pipeline are shown but can't be picked.
+1. **Route:** the source connection, schema and table, and where it lands: the destination schema (which you can create from here) and table. Tables that already have a pipeline are shown but can't be picked. A connection that is both can be the source and the destination of one pipeline, but never written to the table it reads: there the destination table starts as `<schema>_<table>`.
 2. **Columns & key:** the table's columns and the primary key. A source table's own primary key is picked for you and can't be changed.
 3. **Behavior:** read strategy, write mode, delete handling, what happens if a column's type changes (see [when the source's columns change](./connectors.md#when-the-source-s-columns-change)) and, for `INCREMENTAL`, the cursor column. Only valid combinations are offered.
 4. **Schedule & review:** the schedule, a time limit for each run (24 hours unless you set one) and a summary. A pre-flight check connects to the source and runs the checks the first run would.

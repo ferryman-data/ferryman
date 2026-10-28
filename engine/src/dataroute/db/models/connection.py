@@ -7,8 +7,11 @@ from sqlalchemy.orm import Mapped, mapped_column
 from dataroute.db.base import Base
 
 
-class SourceConfig(Base):
-    __tablename__ = "source_configs"
+class Connection(Base):
+    __tablename__ = "connections"
+    __table_args__ = (
+        sa.CheckConstraint("is_source OR is_destination", name="ck_connections_has_role"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(
@@ -16,6 +19,10 @@ class SourceConfig(Base):
     )
     name: Mapped[str] = mapped_column(sa.String(255), nullable=False)
     connector: Mapped[str] = mapped_column(sa.String(100), nullable=False)
+    # What pipelines may do with it: read from it, write to it, or both, with one config and
+    # one set of secrets.
+    is_source: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=False)
+    is_destination: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=False)
     config: Mapped[dict] = mapped_column(sa.JSON, nullable=False)
     # The roles, besides the built-in Admin, that may use this connection's credentials (test,
     # tables, new pipelines); NULL is everyone holding connections:use, [] is admins only.
@@ -39,3 +46,7 @@ class SourceConfig(Base):
         server_default=sa.func.now(),
         onupdate=lambda: datetime.now(timezone.utc),
     )
+
+    @property
+    def roles(self) -> list[str]:
+        return [r for r, on in (("source", self.is_source), ("destination", self.is_destination)) if on]

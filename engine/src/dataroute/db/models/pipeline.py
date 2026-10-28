@@ -25,10 +25,10 @@ class Pipeline(Base):
     name: Mapped[str] = mapped_column(sa.String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     source_config_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("source_configs.id"), nullable=False
+        sa.Uuid, sa.ForeignKey("connections.id"), nullable=False
     )
     destination_config_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("destination_configs.id"), nullable=False
+        sa.Uuid, sa.ForeignKey("connections.id"), nullable=False
     )
     stream: Mapped[str] = mapped_column(sa.String(255), nullable=False)
     read_strategy: Mapped[ReadStrategy] = mapped_column(

@@ -717,3 +717,80 @@ def test_read_options_the_schema_refuses_are_a_config_error(options, match):
 def test_a_source_without_read_settings_takes_no_options():
     with pytest.raises(PipelineConfigError, match="takes no read options"):
         apply_read_options(PostgresSource(), {"options": {"file_format": "csv"}})
+
+
+# --- a connection that is both a source and a destination ---
+
+from dataroute.connectors.registry import get_registry  # noqa: E402
+from dataroute.connectors.validation import (  # noqa: E402
+    connection_cloud_needs,
+    connection_schema,
+    role_connectors,
+    settings_for,
+)
+
+_BOTH = [n for n in get_registry().list_sources() if n in get_registry().list_destinations()]
+
+
+@pytest.mark.parametrize("name", _BOTH)
+def test_a_connector_s_roles_agree_on_everything_but_wording(name):
+    # One connection's settings must satisfy both roles, and it signs in once for both.
+    both = role_connectors(get_registry(), name, ("source", "destination"))
+    connection_schema(both)  # raises when a shared property differs beyond its wording
+    src, dst = both["source"], both["destination"]
+    for attr in ("display_name", "cloud_database", "cloud_replaces"):
+        assert getattr(src, attr) == getattr(dst, attr), attr
+    assert set(connection_cloud_needs(both)) == set(src.cloud_needs) | set(dst.cloud_needs)
+
+
+def test_a_both_connection_needs_what_each_role_s_cloud_sign_in_needs():
+    both = role_connectors(get_registry(), "azureblob", ("source", "destination"))
+    assert connection_cloud_needs(both) == {
+        "azure": "As a source: The app needs the Storage Blob Data Reader role on the storage "
+                 "account or the container. As a destination: The app needs the Storage Blob Data "
+                 "Contributor role on the storage account or the container.",
+    }
+    one = role_connectors(get_registry(), "azureblob", ("destination",))
+    assert connection_cloud_needs(one) == one["destination"].cloud_needs
+
+
+def test_a_both_schema_takes_each_role_s_settings_and_says_both_wordings():
+    both = role_connectors(get_registry(), "azuresql", ("source", "destination"))
+    schema = connection_schema(both)
+    props = schema["properties"]
+    assert "page_size" in props  # the source's alone
+    assert props["schema"]["description"] == (
+        "As a source: Schema to read tables from. Defaults to dbo. "
+        "As a destination: Schema to write tables into. Defaults to dbo."
+    )
+    assert list(props)[: len(both["source"].config_schema["properties"])] == list(
+        both["source"].config_schema["properties"]
+    )
+    validate_connector_config(both["source"], {"server": "s", "database": "d", "page_size": 500}, schema)
+    with pytest.raises(PipelineConfigError):
+        validate_connector_config(both["source"], {"server": "s", "database": "d", "typo": 1}, schema)
+
+
+def test_one_role_s_schema_is_its_connector_s():
+    both = role_connectors(get_registry(), "postgres", ("destination",))
+    assert connection_schema(both) is both["destination"].config_schema
+
+
+def test_a_property_the_roles_disagree_on_is_refused():
+    src = SimpleNamespace(name="x", config_schema={"properties": {"port": {"type": "integer"}}})
+    dst = SimpleNamespace(name="x", config_schema={"properties": {"port": {"type": "string"}}})
+    with pytest.raises(ValueError, match="'port' differs as a source and as a destination"):
+        connection_schema({"source": src, "destination": dst})
+
+
+def test_each_connector_gets_only_its_own_role_s_settings():
+    registry = get_registry()
+    config = {"server": "s", "database": "d", "page_size": 500}
+    assert settings_for(registry.get_destination("azuresql"), config, registry) == {
+        "server": "s", "database": "d",
+    }
+    assert settings_for(registry.get_source("azuresql"), config, registry) == config
+    # Anything neither role declares still reaches the connector's own schema check.
+    assert settings_for(registry.get_destination("azuresql"), {"typo": 1}, registry) == {"typo": 1}
+    double = SimpleNamespace(name="azuresql", config_schema={})
+    assert settings_for(double, config, registry) == config

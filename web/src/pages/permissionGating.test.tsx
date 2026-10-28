@@ -41,7 +41,7 @@ const pipeline = {
 const connection: Connection = {
   id: 'c1',
   name: 'localhost',
-  role: 'source',
+  roles: ['source'],
   connector: 'postgres',
   access_roles: null,
   cloud_credential: null,
@@ -81,7 +81,7 @@ const stubPipelineApis = () => {
   vi.spyOn(api, 'getPipeline').mockResolvedValue(pipeline)
   vi.spyOn(api, 'listConnections').mockResolvedValue([
     { ...connection, id: 's1', name: 'src' },
-    { ...connection, id: 'd1', name: 'dst', role: 'destination' },
+    { ...connection, id: 'd1', name: 'dst', roles: ['destination'] },
   ])
   vi.spyOn(api, 'pipelineRuns').mockResolvedValue({ items: [], total: 0 })
   vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })

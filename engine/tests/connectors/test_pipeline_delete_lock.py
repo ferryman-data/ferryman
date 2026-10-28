@@ -9,12 +9,11 @@ from sqlalchemy.orm import Session
 
 from dataroute.api import pipelines as pipelines_service
 from dataroute.db.base import Base
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun  # noqa: F401
 from dataroute.db.models.run_claim import RunClaim  # noqa: F401
 from dataroute.db.models.secret import Secret  # noqa: F401
-from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User  # noqa: F401
 from dataroute.enums import (
@@ -25,8 +24,8 @@ from dataroute.enums import (
 def _seed(engine):
     with Session(engine) as s:
         t = Tenant(id=uuid.uuid4(), name="t")
-        sc = SourceConfig(id=uuid.uuid4(), tenant_id=t.id, name="s", connector="fake", config={})
-        dc = DestinationConfig(id=uuid.uuid4(), tenant_id=t.id, name="d", connector="fake", config={})
+        sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=t.id, name="s", connector="fake", config={})
+        dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=t.id, name="d", connector="fake", config={})
         p = Pipeline(
             id=uuid.uuid4(), tenant_id=t.id, name="p", source_config_id=sc.id,
             destination_config_id=dc.id, stream="users", read_strategy=ReadStrategy.FULL_LOAD,

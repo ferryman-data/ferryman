@@ -138,7 +138,13 @@ export default function Connections() {
                     </span>
                   </td>
                   <td data-label="Role">
-                    <span className={c.role === 'source' ? 'tag accent' : 'tag'}>{c.role}</span>
+                    <span className="role-tags">
+                      {c.roles.map((r) => (
+                        <span key={r} className={r === 'source' ? 'tag accent' : 'tag'}>
+                          {r}
+                        </span>
+                      ))}
+                    </span>
                   </td>
                   <td data-label="Connector">
                     <span className="tag">{c.connector}</span>

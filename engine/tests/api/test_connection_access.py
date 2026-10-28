@@ -16,7 +16,7 @@ def _login(client, who):
 
 
 def _connection(client, role="source", access_roles=..., name=None):
-    body = {"name": name or f"{role}-{uuid.uuid4().hex[:6]}", "role": role, "connector": "postgres", "config": CFG}
+    body = {"name": name or f"{role}-{uuid.uuid4().hex[:6]}", "roles": [role], "connector": "postgres", "config": CFG}
     if access_roles is not ...:
         body["access_roles"] = access_roles
     r = client.post("/connections", json=body)
@@ -127,7 +127,7 @@ def test_listing_the_member_role_lets_members_use_it(admin, as_member):
 
 
 def test_only_known_roles_can_be_listed_and_admin_needs_no_listing(admin):
-    body = {"name": "s", "role": "source", "connector": "postgres", "config": CFG}
+    body = {"name": "s", "roles": ["source"], "connector": "postgres", "config": CFG}
     assert admin.post("/connections", json={**body, "access_roles": ["nope"]}).status_code == 400
     r = admin.post("/connections", json={**body, "access_roles": ["ADMIN"]})
     assert (r.status_code, "Admin always has access" in r.json()["detail"]) == (400, True)

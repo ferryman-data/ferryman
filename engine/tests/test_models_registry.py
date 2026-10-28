@@ -11,7 +11,7 @@ def test_importing_one_model_registers_full_metadata():
         "import dataroute.db.models.secret\n"
         "from dataroute.db.base import Base\n"
         "need = {'tenants', 'users', 'secrets', 'pipelines', 'pipeline_runs',"
-        " 'source_configs', 'destination_configs', 'run_claims'}\n"
+        " 'connections', 'run_claims'}\n"
         "missing = need - set(Base.metadata.tables)\n"
         "assert not missing, f'missing tables: {missing}'\n"
         "print('ok')\n"

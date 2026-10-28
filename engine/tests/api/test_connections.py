@@ -12,7 +12,7 @@ from dataroute.secrets import DbSecretResolver
 
 _PG = {
     "name": "prod-pg",
-    "role": "source",
+    "roles": ["source"],
     "connector": "postgres",
     "config": {"host": "h", "dbname": "d", "user": "u", "password": "s3cret"},
 }
@@ -32,7 +32,7 @@ def test_create_connection_encrypts_secret(client, user):
     r = client.post("/connections", json=_PG)
     assert r.status_code == 201, r.text
     body = r.json()
-    assert body["role"] == "source"
+    assert body["roles"] == ["source"]
     assert body["connector"] == "postgres"
     # the x-secret field is replaced with a kv: ref; no plaintext anywhere in the response
     assert body["config"]["password"].startswith("kv:")
@@ -105,7 +105,7 @@ def test_update_renames_and_keeps_secret(client, user):
     body = r.json()
     assert body["name"] == "renamed"
     # role/connector unchanged; passing the existing kv: ref keeps the same secret
-    assert body["role"] == "source"
+    assert body["roles"] == ["source"]
     assert body["connector"] == "postgres"
     assert body["config"]["password"] == kept_secret
 
@@ -152,13 +152,13 @@ def test_update_ignores_undeclared_keys(client, user, api_engine):
     # schemas rejected undeclared keys must not read as a settings change on a rename.
     from sqlalchemy import update
 
-    from dataroute.db.models.source_config import SourceConfig
+    from dataroute.db.models.connection import Connection
 
     _login(client, user)
     created = client.post("/connections", json=_PG).json()
     with Session(api_engine) as s:
         s.execute(
-            update(SourceConfig).where(SourceConfig.id == uuid.UUID(created["id"]))
+            update(Connection).where(Connection.id == uuid.UUID(created["id"]))
             .values(config={**created["config"], "legacy": "x"})
         )
         s.commit()
@@ -280,7 +280,7 @@ def test_test_endpoint_reports_failure(client, user):
     # then the connect to an unreachable host fails -> ok:false (not a 500).
     _login(client, user)
     down = {
-        "name": "down", "role": "source", "connector": "postgres",
+        "name": "down", "roles": ["source"], "connector": "postgres",
         "config": {"host": "127.0.0.1", "port": 1, "dbname": "d", "user": "u", "password": "pw"},
     }
     created = client.post("/connections", json=down).json()
@@ -294,7 +294,7 @@ def test_test_endpoint_reports_failure(client, user):
 def test_streams_is_source_only(client, user):
     _login(client, user)
     dest = {
-        "name": "wh", "role": "destination", "connector": "postgres",
+        "name": "wh", "roles": ["destination"], "connector": "postgres",
         "config": {"host": "h", "dbname": "d", "user": "u", "password": "pw"},
     }
     created = client.post("/connections", json=dest).json()
@@ -313,7 +313,7 @@ def test_streams_and_schema_live(client, user, live_pg):
     _login(client, user)
     created = client.post(
         "/connections",
-        json={"name": "live", "role": "source", "connector": "postgres", "config": dict(live_pg)},
+        json={"name": "live", "roles": ["source"], "connector": "postgres", "config": dict(live_pg)},
     ).json()
 
     streams = client.get(f"/connections/{created['id']}/streams").json()
@@ -337,7 +337,7 @@ def _live_exec(live_pg, *statements):
 
 def _live_conn(client, live_pg, role="source", name="live", **extra):
     return client.post("/connections", json={
-        "name": name, "role": role, "connector": "postgres", "config": {**live_pg, **extra},
+        "name": name, "roles": [role], "connector": "postgres", "config": {**live_pg, **extra},
     }).json()["id"]
 
 
@@ -603,7 +603,7 @@ def test_delete_refuses_a_connection_pipelines_use(client, user):
     # merely "stop working".
     _login(client, user)
     src = client.post("/connections", json=_PG).json()
-    dst = client.post("/connections", json={**_PG, "name": "wh", "role": "destination"}).json()
+    dst = client.post("/connections", json={**_PG, "name": "wh", "roles": ["destination"]}).json()
     _pipeline_using(client, src["id"], dst["id"])
 
     for conn in (src, dst):
@@ -625,7 +625,7 @@ def test_delete_maps_a_racing_reference_to_409(client, user, api_engine, mocker)
         conn.exec_driver_sql("PRAGMA foreign_keys=ON")
     _login(client, user)
     src = client.post("/connections", json=_PG).json()
-    dst = client.post("/connections", json={**_PG, "name": "wh", "role": "destination"}).json()
+    dst = client.post("/connections", json={**_PG, "name": "wh", "roles": ["destination"]}).json()
     _pipeline_using(client, src["id"], dst["id"])
     mocker.patch("dataroute.api.connections._pipelines_using", return_value=[])
     r = client.delete(f"/connections/{src['id']}")
@@ -660,12 +660,13 @@ def test_rotated_and_deleted_secrets_are_removed(client, user, api_engine):
 
 def test_a_secret_still_referenced_elsewhere_is_kept(client, user, api_engine):
     # Rows from before refs were tied to their connection may share one.
-    from dataroute.db.models.source_config import SourceConfig
+    from dataroute.db.models.connection import Connection
 
     _login(client, user)
     created = client.post("/connections", json=_PG).json()
     with Session(api_engine) as s:
-        s.add(SourceConfig(
+        s.add(Connection(
+            is_source=True,
             id=uuid.uuid4(), tenant_id=user.tenant_id, name="legacy-copy",
             connector="postgres", config=dict(created["config"]),
         ))
@@ -675,10 +676,10 @@ def test_a_secret_still_referenced_elsewhere_is_kept(client, user, api_engine):
 
 
 def _set_password(api_engine, conn_id, value):
-    from dataroute.db.models.source_config import SourceConfig
+    from dataroute.db.models.connection import Connection
 
     with Session(api_engine) as s:
-        row = s.get(SourceConfig, uuid.UUID(conn_id))
+        row = s.get(Connection, uuid.UUID(conn_id))
         row.config = {**row.config, "password": value}
         s.commit()
 
@@ -773,3 +774,100 @@ def test_targets_is_destination_only(client, user, live_pg):
 
 def test_targets_needs_a_login(client):
     assert client.get(f"/connections/{uuid.uuid4()}/targets").status_code == 401
+
+
+# --- a connection that is a source, a destination or both ---
+
+
+def test_a_connection_can_be_both_a_source_and_a_destination(client, user):
+    _login(client, user)
+    r = client.post("/connections", json={**_PG, "roles": ["destination", "source", "source"]})
+    assert r.status_code == 201, r.text
+    assert r.json()["roles"] == ["source", "destination"]
+    assert client.get(f"/connections/{r.json()['id']}").json()["roles"] == ["source", "destination"]
+
+
+def test_a_connection_has_at_least_one_role(client, user):
+    _login(client, user)
+    assert client.post("/connections", json={**_PG, "roles": []}).status_code == 422
+    assert client.post("/connections", json={**_PG, "roles": ["sink"]}).status_code == 422
+
+
+def test_a_both_connection_takes_each_role_s_settings(client, user):
+    # page_size is the SQL Server source's alone: a destination refuses it, a both connection
+    # keeps it (and the destination never sees it, validation.settings_for).
+    _login(client, user)
+    sql = {"name": "sql", "connector": "azuresql", "config": {
+        "server": "s", "database": "d", "user": "u", "password": "p", "page_size": 500,
+    }}
+    assert client.post("/connections", json={**sql, "roles": ["destination"]}).status_code == 400
+    r = client.post("/connections", json={**sql, "roles": ["source", "destination"]})
+    assert r.status_code == 201, r.text
+    assert r.json()["config"]["page_size"] == 500
+
+
+def test_a_role_can_be_added_without_re_entering_the_password(client, user):
+    _login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    r = client.patch(f"/connections/{created['id']}", json={
+        "name": "prod-pg", "roles": ["source", "destination"], "config": created["config"],
+    })
+    assert r.status_code == 200, r.text
+    assert r.json()["roles"] == ["source", "destination"]
+    assert r.json()["config"]["password"] == created["config"]["password"]
+    # Omitted, the roles are kept.
+    r = client.patch(f"/connections/{created['id']}", json={"name": "renamed", "config": created["config"]})
+    assert r.json()["roles"] == ["source", "destination"]
+
+
+def test_a_role_pipelines_use_cannot_be_taken_away(client, user):
+    _login(client, user)
+    both = client.post("/connections", json={**_PG, "roles": ["source", "destination"]}).json()
+    dst = client.post("/connections", json={**_PG, "name": "wh", "roles": ["destination"]}).json()
+    _pipeline_using(client, both["id"], dst["id"])
+
+    r = client.patch(f"/connections/{both['id']}", json={
+        "name": "prod-pg", "roles": ["destination"], "config": both["config"],
+    })
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"] == (
+        "Used as a source by pipelines: uses-it. Delete them first, or keep it a source."
+    )
+    assert client.get(f"/connections/{both['id']}").json()["roles"] == ["source", "destination"]
+    # The role no pipeline uses can go.
+    r = client.patch(f"/connections/{both['id']}", json={
+        "name": "prod-pg", "roles": ["source"], "config": both["config"],
+    })
+    assert r.status_code == 200, r.text
+    assert r.json()["roles"] == ["source"]
+
+
+def test_a_both_connection_names_the_role_whose_namespaces_it_lists(client, user):
+    _login(client, user)
+    both = client.post("/connections", json={**_PG, "roles": ["source", "destination"]}).json()
+    src = client.post("/connections", json={**_PG, "name": "src"}).json()
+    r = client.get(f"/connections/{both['id']}/namespaces")
+    assert r.status_code == 400
+    assert "both a source and a destination" in r.json()["detail"]
+    r = client.get(f"/connections/{src['id']}/namespaces", params={"role": "destination"})
+    assert r.status_code == 400
+    assert r.json()["detail"] == "The connection is not a destination"
+    assert client.get(f"/connections/{both['id']}/namespaces", params={"role": "sink"}).status_code == 422
+
+
+def test_a_both_connection_is_tested_as_each_role(client, user, mocker):
+    _login(client, user)
+    both = client.post("/connections", json={**_PG, "roles": ["source", "destination"]}).json()
+    tried = []
+    mocker.patch(
+        "dataroute.connectors.sources.postgres.PostgresSource.connect",
+        side_effect=lambda config: tried.append("source"),
+    )
+    mocker.patch("dataroute.connectors.sources.postgres.PostgresSource.close")
+    mocker.patch(
+        "dataroute.connectors.destinations.postgres.PostgresDestination.connect",
+        side_effect=OSError("refused"),
+    )
+    r = client.post(f"/connections/{both['id']}/test")
+    assert r.json() == {"ok": False, "error": "As a destination: refused"}
+    assert tried == ["source"]

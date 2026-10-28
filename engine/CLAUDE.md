@@ -37,7 +37,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Every new model is imported in `db/models/__init__.py`, `alembic/env.py` and `tests/conftest.py`.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0029` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0030` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets it.
@@ -61,6 +61,11 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 ## Connectors (why: `docs/decisions/engine-data.md`)
 
 - The base classes are in `connectors/base.py`. Sources go in `connectors/sources/`, destinations in `connectors/destinations/`, and the registry discovers them. A module that fails to import is logged and skipped; two classes under one `name` raise.
+- **Connections** (why: `docs/decisions/engine-data.md`):
+  - A connection is one `connections` row that is a source, a destination or both (`is_source`, `is_destination`; the API's `roles`). Check a role with `"source" in roles`, never by table.
+  - One that is both is validated against `validation.connection_schema`, and each connector gets only its own role's settings (`settings_for`, in `resolve_connection`).
+  - A connector's source and destination may differ only in a property's wording (`_ROLE_WORDING`) and `cloud_needs`.
+  - A role pipelines use can't be taken away (409); a pipeline never writes the table it reads (`api/pipelines.py:_assert_not_its_source`).
 - **Source contract:**
   - `connect(config)`, `discover(stream) -> SourceSchema`, `extract(stream, state)`, `close()`;
   - optional: `list_streams`, `list_namespaces`, `has_unique_key`, `replica_identity_columns`, `extracted_full_snapshot`, `checkpoint`, `cleanup_stale_slots`, `cdc_prerequisites`/`cdc_prerequisite_problems`, `cancel`.

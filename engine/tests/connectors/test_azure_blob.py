@@ -33,11 +33,10 @@ from dataroute.connectors.registry import ConnectorRegistry
 from dataroute.connectors.sources import azure_blob
 from dataroute.connectors.sources.azure_blob import AzureBlobSource
 from dataroute.connectors.validation import apply_read_options, validate_source_stream
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
-from dataroute.db.models.source_config import SourceConfig
 from dataroute.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
 from dataroute.errors import PipelineConfigError
 from dataroute.worker.executor import RunExecutor
@@ -1070,9 +1069,9 @@ def test_files_land_in_postgres_and_the_next_run_reads_only_changed_files(storag
     dst.autocommit = True
     with dst.cursor() as cur:
         cur.execute("CREATE SCHEMA dst")
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
                       config={"account": "acct", "container": "data", "sas_token": SAS})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
                            config={**pg_config, "schema": "dst"})
     session.add_all([sc, dc])
     session.flush()
@@ -1139,9 +1138,9 @@ def test_a_container_of_json_events_lands_whole_as_payload_keyed_by_file(storage
     dst.autocommit = True
     with dst.cursor() as cur:
         cur.execute("CREATE SCHEMA dst")
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
                       config={"account": "acct", "container": "data", "sas_token": SAS})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
                            config={**pg_config, "schema": "dst"})
     session.add_all([sc, dc])
     session.flush()
@@ -1217,9 +1216,9 @@ def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_from_
     dst.autocommit = True
     with dst.cursor() as cur:
         cur.execute("CREATE SCHEMA dst")
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
                       config={"account": "acct", "container": "data", "sas_token": sas})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
                            config={**pg_config, "schema": "dst"})
     session.add_all([sc, dc])
     session.flush()
@@ -1280,9 +1279,9 @@ def test_cdc_from_a_delta_table_lands_in_postgres_with_its_deletes(delta, pg_con
     dst.autocommit = True
     with dst.cursor() as cur:
         cur.execute("CREATE SCHEMA dst")
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
                       config={"account": "acct", "container": "data", "sas_token": SAS})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
                            config={**pg_config, "schema": "dst"})
     session.add_all([sc, dc])
     session.flush()
