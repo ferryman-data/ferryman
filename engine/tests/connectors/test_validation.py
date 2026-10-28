@@ -6,14 +6,15 @@ from dataroute.connectors.destinations.postgres import PostgresDestination
 from dataroute.connectors.validation import (
     apply_namespace,
     check_name_lengths,
+    check_target_table,
     effective_namespace,
     effective_source,
     effective_target,
     validate_capabilities,
     validate_target_config,
 )
-from dataroute.errors import PipelineConfigError
 from dataroute.enums import DeleteStrategy, ReadStrategy, WriteMode
+from dataroute.errors import PipelineConfigError
 
 
 def _pipeline(read_strategy, write_mode, delete_strategy, primary_key_columns=("id",)):
@@ -328,9 +329,32 @@ def test_postgres_destination_declares_soft_delete():
 
 # --- config_schema strictness (M-21) ---
 
+from dataroute.connectors.destinations.azure_blob import (
+    AzureBlobDestination,  # noqa: E402
+)
+from dataroute.connectors.destinations.azure_sql import (
+    AzureSqlDestination,  # noqa: E402
+)
 from dataroute.connectors.destinations.postgres import PostgresDestination  # noqa: E402
 from dataroute.connectors.sources.azure_blob import AzureBlobSource  # noqa: E402
 from dataroute.connectors.sources.azure_sql import AzureSqlSource  # noqa: E402
+
+CONNECTORS = [
+    PostgresSource, PostgresDestination, AzureSqlSource, AzureSqlDestination, AzureBlobSource, AzureBlobDestination,
+]
+DESTINATIONS = [PostgresDestination, AzureSqlDestination, AzureBlobDestination]
+
+
+# The schema checks below run over CONNECTORS: one missing from it is never checked, as the SQL
+# Server destination wasn't when it was added.
+def test_the_schema_checks_cover_every_registered_connector():
+    from dataroute.connectors.registry import get_registry
+
+    registry = get_registry()
+    registered = {type(registry.get_source(n)) for n in registry.list_sources()} | {
+        type(registry.get_destination(n)) for n in registry.list_destinations()
+    }
+    assert registered == set(CONNECTORS)
 
 _PG_OK = {"host": "h", "dbname": "d", "user": "u"}
 _AZ_OK = {"server": "h", "database": "d", "user": "u"}
@@ -368,27 +392,27 @@ def test_config_schema_accepts_valid_configs(connector, config):
 
 
 # The new-connection picker titles each connector by its product name, its key beneath.
-@pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource, AzureBlobSource])
+@pytest.mark.parametrize("connector", CONNECTORS)
 def test_every_connector_declares_its_product_name(connector):
     assert connector.display_name and connector.display_name != connector.name
 
 
 # UX-10: the connection form showed raw keys ("Dbname", "Sslmode"), no placeholders, and filed
 # User under Connection. The schema is what the form renders, so it carries the presentation.
-@pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource, AzureBlobSource])
+@pytest.mark.parametrize("connector", CONNECTORS)
 def test_config_schema_titles_every_field(connector):
     props = connector.config_schema["properties"]
     assert all(p.get("title") for p in props.values()), [k for k, p in props.items() if not p.get("title")]
 
 
-@pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource])
+@pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource, AzureSqlDestination])
 def test_config_schema_groups_the_login_under_credentials(connector):
     props = connector.config_schema["properties"]
     assert props["user"].get("x-group") == "credentials"
     assert props["password"].get("x-secret") is True
 
 
-@pytest.mark.parametrize("connector", [PostgresSource, PostgresDestination, AzureSqlSource, AzureBlobSource])
+@pytest.mark.parametrize("connector", CONNECTORS)
 def test_config_schema_gives_free_text_fields_an_example(connector):
     props = connector.config_schema["properties"]
     free = [k for k, p in props.items() if "enum" not in p and not p.get("x-secret") and k != "user"]
@@ -399,6 +423,7 @@ def test_config_schema_gives_free_text_fields_an_example(connector):
     (PostgresSource, [("host", "port"), ("dbname", "schema")]),
     (PostgresDestination, [("host", "port"), ("dbname", "schema")]),
     (AzureSqlSource, [("server", "port"), ("database", "schema")]),
+    (AzureSqlDestination, [("server", "port"), ("database", "schema")]),
 ])
 def test_config_schema_pairs_each_field_with_the_one_before_it(connector, pairs):
     keys = list(connector.config_schema["properties"])
@@ -513,18 +538,27 @@ def test_the_input_config_is_not_modified():
 
 # The wizard renders a destination's target step from target_schema, as the connection form
 # renders config_schema, so it carries the presentation the same way.
-@pytest.mark.parametrize("destination", [PostgresDestination])
+@pytest.mark.parametrize("destination", DESTINATIONS)
 def test_target_schema_titles_and_exemplifies_every_field(destination):
     props = destination.target_schema["properties"]
     assert all(p.get("title") for p in props.values())
     assert all(p.get("examples") for p in props.values())
 
 
-@pytest.mark.parametrize("destination", [PostgresDestination])
+@pytest.mark.parametrize("destination", DESTINATIONS)
 def test_target_schema_defaults_only_from_what_the_wizard_knows(destination):
     props = destination.target_schema["properties"]
     known = {"source.namespace", "source.stream"}
     assert {p["x-default-from"] for p in props.values() if "x-default-from" in p} <= known
+
+
+def test_a_target_table_the_destination_refuses_is_named_with_its_hint():
+    check_target_table(PostgresDestination, "my table")
+    check_target_table(AzureBlobDestination, "sales/orders")
+    with pytest.raises(PipelineConfigError, match=r"The table name 'my table' can't be used: use letters, digits"):
+        check_target_table(AzureBlobDestination, "my table")
+    with pytest.raises(PipelineConfigError, match="can't be used"):
+        check_target_table(AzureBlobDestination, "x" * 1025)
 
 
 def _target_dest(**over):

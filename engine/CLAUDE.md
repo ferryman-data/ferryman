@@ -56,6 +56,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - API tests: build clients with the `new_client` fixture, which sends the CSRF header, never `TestClient(...)` by hand. Use `base_url="https://testserver"` (cookies are Secure), and assert 401 without login on every route that needs one.
 - Wait for the thing you assert on. To assert absence, first wait for the content that would contain it.
 - If `test_cdc_drain_deadline_checkpoints_only_what_was_received` fails again, investigate it; never retry or skip it.
+- Delta tests run on Azurite 3.37.0 (the `azurite` fixture): 3.35.0 refuses every commit after version 1.
 
 ## Connectors (why: `docs/decisions/engine-data.md`)
 
@@ -78,7 +79,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - `x-when` shows a field only while another has that value (or one of a list of them), `x-enum-titles` names each choice;
   - `discover` returns the settings it read with, defaults filled in (`SourceSchema.read_options`).
 - `connect()` calls `endpoints.check_endpoint` first. It refuses link-local addresses and the control-plane server; destinations may use the control-plane server only under `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION`, and never its schema. Every connect is bounded by `CONNECT_TIMEOUT_SECONDS`.
-- Connect to the address `check_endpoint` returns (`Endpoint.address`), never to the name again: Postgres passes it as libpq's `hostaddr` beside `host`, and HTTPS goes through `endpoints.PinnedHTTPS` with `NoRedirects` (alert sends) or `endpoints.pinned_pool` (Blob Storage, urllib3, redirects off). An unresolvable host raises `UnresolvedHost` (retryable, not `CONFIG_ERROR`). SQL Server is the documented exception: Azure SQL refuses logins made to an IP address. So are Delta reads, which delta-rs makes itself to `<account>.blob.core.windows.net`, with the endpoint and `use_emulator` set and `skip_signature` when there is no credential (`_delta_location`).
+- Connect to the address `check_endpoint` returns (`Endpoint.address`), never to the name again: Postgres passes it as libpq's `hostaddr` beside `host`, and HTTPS goes through `endpoints.PinnedHTTPS` with `NoRedirects` (alert sends) or `endpoints.pinned_pool` (Blob Storage, urllib3, redirects off). An unresolvable host raises `UnresolvedHost` (retryable, not `CONFIG_ERROR`). SQL Server is the documented exception: Azure SQL refuses logins made to an IP address. So are Delta reads and writes, which delta-rs makes itself to `<account>.blob.core.windows.net`, with the endpoint and `use_emulator` set and `skip_signature` when there is no credential (`blob.delta_options`).
 - `SourceSchema` types are canonical Postgres names (`character varying`, not `varchar`), because they feed the destinations' DDL. A non-Postgres source translates them (`AzureSqlSource._sqlserver_to_pg_type`), and a non-Postgres destination maps them (`destinations/azure_sql._target_type`).
 - `pyodbc` is optional and imported inside `connectors/sqlserver.open_connection()`, the one way the SQL Server source and destination connect. `odbc_driver` is an allow-list. Brace-quote every free-text ODBC value (`_braced`).
 - **Azure Blob Storage** (`AzureBlobSource`):
@@ -89,11 +90,12 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - A Delta table is read through deltalake: a full read with `DeltaTable.scan()`, which handles deletion vectors and column mapping. Its rows carry `_delta_version`, the version read, which is never a cursor. `INCREMENTAL` follows one of the table's own orderable columns (`_orderable`) with `scan(predicate=...)`: the engine's `>=`/`>` rule plus `IS NULL`, the name quoted and the watermark re-rendered as a literal of the column's type (`_cursor_predicate`), never pasted in. Never read a table's files ourselves. `CDC` reads the change data feed (below). A DeltaError is `CONFIG_ERROR`, an OSError a retried `ConnectionError`; neither message may carry a SAS (`_delta_reason`).
   - Requests share one kept-open connection (`_connection_pool`, `maxsize` 1) and retry connect failures, dropped connections, 408, 429 and 5xx with backoff and `Retry-After` (`_RETRIES`); never a refusal. A body read to its end hands its connection back; one left part-read is closed (`_Body`). A failure names only urllib3's cause, never its `MaxRetryError`, whose text carries the URL and the SAS (`_reaching`).
   - urllib3, pyarrow and deltalake are the optional `azureblob` extra: urllib3 for every request, imported when a connection is made; pyarrow and deltalake only for Parquet and Delta.
+  - The REST client, the SAS and account parsing, delta-rs's sign-in (`delta_options`) and `_delta_reason` live in `connectors/blob.py`, shared by the source and the destination (`destinations/azure_blob.py`, below).
 - **Streams and namespaces:**
   - A stream is a bare table name in the connection's namespace. A dot is part of the name; there is no `schema.table`.
   - Never name "schema" outside a connector: namespaces go through `namespace_key`/`namespace_label`/`default_namespace`.
   - The pipeline's choice is `read_config.namespace`, applied with `validation.apply_namespace`.
-- `stream`, `target_config` and `read_config.namespace` can't change on update (400). Two pipelines writing the same effective `(namespace, table)` on one destination are refused on create and `/pipelines/validate` (409), never at run time. The same goes for `max_name_bytes` and `max_name_chars` (`validation.check_name_lengths`): older pipelines keep running.
+- `stream`, `target_config` and `read_config.namespace` can't change on update (400). Two pipelines writing the same effective `(namespace, table)` on one destination are refused on create and `/pipelines/validate` (409), never at run time. The same goes for `max_name_bytes` and `max_name_chars` (`validation.check_name_lengths`), and for a table name the destination's `target_schema` refuses (`validation.check_target_table`, its `pattern` explained by `x-pattern-hint`): older pipelines keep running.
 - `validation.effective_target` is the only place that works out where a pipeline writes, and `effective_source`/`effective_namespace` where it reads. Don't re-derive either.
 - **Secrets:**
   - Only `x-secret` fields resolve `kv:` refs (`secrets.resolve_config`).
@@ -112,7 +114,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 
 ## Writes (why: `docs/decisions/engine-data.md`)
 
-- Every write dedups on the pipeline's primary key with `ON CONFLICT (pk)` (SQL Server: below):
+- Every write dedups on the pipeline's primary key with `ON CONFLICT (pk)` (SQL Server and Delta: below):
   - MERGE and CDC upsert;
   - APPEND and REPLACE use `DO NOTHING`.
 - No mode may produce a duplicate on a retry. A primary key is required and must be unique and NOT NULL at the source (`validate_source_primary_key`).
@@ -128,7 +130,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Schema mirroring:**
   - Add columns and widen compatible types; a narrowed source type keeps the wider column.
   - An incompatible type change follows the pipeline's `type_change` (`TypeChangePolicy`): `STOP` is a `CONFIG_ERROR` naming the fix; `REBUILD` converts in place only when every stored value converts and back unchanged (never into `char(n)` from another type, under `TimeZone` UTC), else renames the column `<col>_before_<yyyymmdd>` (`_kept_name`) and adds it anew.
-  - A rebuild's markers are column comments (`_REFILLING`, `_KEPT`; on SQL Server an extended property named `DataRoute`), committed with its DDL, never control-plane state. A run that finds a refilling column reads in full (`executor._full_read`); the merge fills it where NULL and clears the marker in its own transaction (`_refill`), and a CDC change batch never does.
+  - A rebuild's markers are column comments (`_REFILLING`, `_KEPT`; on SQL Server an extended property named `DataRoute`; on Delta the column's metadata key `dataroute`), committed with its DDL, never control-plane state. A run that finds a refilling column reads in full (`executor._full_read`); the merge fills it where NULL and clears the marker in its own transaction (`_refill`), and a CDC change batch never does.
   - Never rebuild a primary-key column, nor on Postgres one a view reads.
   - `prepare_staging_table` returns `SchemaChanges`; the run records them (`schema_changes`, plus `no_longer_in_source` for a column that just left) and the pipeline its `columns_not_in_source`.
   - Never drop a column or mirror defaults or CHECKs.
@@ -140,6 +142,16 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - A value that doesn't convert names its column (`TRY_CONVERT`), never SQL Server's message, which carries the value.
   - The staging lock is `sp_getapplock` with `@LockOwner = 'Session'`, released in `close()`.
   - A failed `ALTER COLUMN` rolls back the whole transaction, savepoints included. Never catch one mid-transaction and carry on: commit first and attempt it alone (`_rebuild`), or raise (`_alter`).
+- **Delta destination** (`destinations/azure_blob.py`, a Delta table in a container's folder):
+  - Staging is a local Delta table in a directory of the run's own under the temp directory, held by an `flock` until the run lets it go; `cleanup_stale_staging_tables` removes only one whose lock it can take. Never stage in the storage account.
+  - Values are typed when staged (`_value`): a decimal is rounded to its scale half away from zero, in a context wider than 38 digits (`_WIDE`). A value that doesn't fit names its column, never the value.
+  - Each run's write is one commit: `DeltaTable.merge` from the deduped stage (`QueryBuilder`, `ROW_NUMBER`), or one overwrite for `REPLACE`; a change batch's `TRUNCATE` is "delete when not matched by the source" in that commit.
+  - `CommitFailedError` (another writer committed first) is FAILED and retried. Catch it before `DeltaError`, its base class, which is `CONFIG_ERROR` (`_writing`).
+  - A widening or a rebuild rewrites the whole table in one overwrite, every change of the run in it, streamed through `QueryBuilder`. Never read a table's dataset while writing it: delta-rs nests its runtime and panics.
+  - An exception raised inside batches delta-rs consumes comes back as a `DeltaError` with a traceback: feed batches through `_Feed`, which raises the original.
+  - Parenthesize every DataFusion condition: it reads `a IS DISTINCT FROM 'x' AND b` as `a IS DISTINCT FROM ('x' AND b)`.
+  - A marker is cleared by setting its key to `""` after the commit that filled the column (`set_column_metadata` merges, so `{}` clears nothing).
+  - NOT NULL isn't mirrored: key columns are NOT NULL, the rest nullable.
 - `WriteResult` counts are `None` when unknown, never a guessed zero. "Updated" means rewritten.
 - **The strategy matrix** (`validate_capabilities`, mirrored in `api/catalog.py` and the web contract):
   - REPLACE requires FULL_LOAD;
@@ -197,7 +209,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - A graceful stop hands the run back to QUEUED without spending an attempt.
   - Cancel clears the token and deletes the claim.
 - **Staging lock:**
-  - The staging table is guarded by a session advisory lock until `close()`.
+  - The staging table is guarded by a session advisory lock until `close()` (Delta: a local staging directory per run, under an `flock`).
   - Cleanups go through `_housekeep`, where a failure is logged and never fails the run.
   - A successful run drops its own staging table.
 - **Pipeline status:**

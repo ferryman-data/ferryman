@@ -1,0 +1,277 @@
+import os
+import re
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from email.utils import parsedate_to_datetime
+from typing import Iterator
+
+from dataroute import cloud
+from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, pinned_pool, proxied
+from dataroute.errors import PipelineConfigError
+
+# Azure Blob Storage, shared by the source and the destination: the REST client every listing,
+# read and delete goes through, and how delta-rs, which makes its own connections, signs in.
+
+# The account-key settings delta-rs takes from the environment, which it signs with ahead of a
+# SAS: a worker carrying one would read every SAS connection's account with the deployment's key.
+_ACCOUNT_KEY_ENV = ("azure_storage_account_key", "azure_storage_access_key", "azure_storage_master_key")
+_API_VERSION = "2023-11-03"
+# A request that couldn't connect, broke before its answer, or met Storage's busy or server
+# errors is tried again, after 0, 2, 4, 8 and 16 seconds or Storage's Retry-After: one failure
+# among thousands of files would otherwise fail the run and start it over.
+_RETRIES = 5
+_BACKOFF_SECONDS = 1
+_RETRY_STATUSES = (408, 429, 500, 502, 503, 504)
+
+
+class _Refused(ConnectionError):
+    # Storage's refusal, retried like any connect failure: a SAS can expire, a role be granted.
+    def __init__(self, message: str, status: int):
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class _Blob:
+    name: str
+    modified: datetime
+    size: int
+    etag: str
+
+
+def _error_reason(body: bytes, status: int) -> str:
+    # Storage answers with <Error><Code/><Message/></Error>; its message ends with request ids
+    # and a time on new lines.
+    try:
+        root = ET.fromstring(body or b"<Error/>")
+        code, message = root.findtext("Code"), root.findtext("Message")
+    except ET.ParseError:
+        code = message = None
+    if message:
+        return f"{code}: {message.splitlines()[0]}" if code else message.splitlines()[0]
+    return code or f"HTTP {status}"
+
+
+def _connection_pool(host: str, address: str):
+    # One connection, kept open from request to request: a new one for every file is a TLS
+    # handshake each, and thousands of connects in a row stalled one past its timeout (measured
+    # from a worker in Docker). urllib3 retries as _RETRIES says, and never follows a redirect,
+    # which would go somewhere check_endpoint never saw.
+    import urllib3
+
+    retry = urllib3.Retry(
+        total=_RETRIES, connect=_RETRIES, read=_RETRIES, status=_RETRIES, other=_RETRIES,
+        backoff_factor=_BACKOFF_SECONDS, status_forcelist=_RETRY_STATUSES, allowed_methods=frozenset({"GET", "DELETE"}),
+        respect_retry_after_header=True, raise_on_status=False, redirect=False,
+    )
+    pool_kw = {
+        "retries": retry,
+        "timeout": urllib3.Timeout(connect=CONNECT_TIMEOUT_SECONDS, read=CONNECT_TIMEOUT_SECONDS),
+        "maxsize": 1,
+    }
+    if not proxied(host):
+        return pinned_pool(host, address, **pool_kw)
+    # Through an egress proxy, which resolves the name itself: a tunnel to it.
+    proxy = urllib3.util.parse_url(urllib.request.getproxies()["https"])
+    proxy_headers = urllib3.make_headers(proxy_basic_auth=proxy.auth) if proxy.auth else None
+    manager = urllib3.ProxyManager(proxy._replace(auth=None).url, proxy_headers=proxy_headers, **pool_kw)
+    return manager.connection_from_host(host, 443, scheme="https")
+
+
+@contextmanager
+def _reaching():
+    # urllib3's failures as the ConnectionError a run retries. Only the cause is named: a
+    # MaxRetryError's own text carries the request's URL, and with it the SAS.
+    import urllib3
+
+    try:
+        yield
+    except (urllib3.exceptions.HTTPError, OSError) as exc:
+        cause = exc.reason if isinstance(exc, urllib3.exceptions.MaxRetryError) and exc.reason else exc
+        raise ConnectionError(f"Could not reach Azure Storage: {cause}") from (
+            None if isinstance(cause, urllib3.exceptions.MaxRetryError) else cause
+        )
+
+
+class _BlobService:
+    # The Blob service's REST API over HTTPS, to the address check_endpoint passed. Signed in
+    # with a bearer token, a SAS query string, or nothing (a container open to anonymous reads).
+    def __init__(self, account: str, address: str, *, sas: str | None, token: str | None):
+        try:
+            import urllib3  # noqa: F401
+        except ImportError as exc:
+            raise PipelineConfigError("Blob Storage needs the engine's azureblob extra (urllib3)") from exc
+        self._host = f"{account}.blob.core.windows.net"
+        self._sas = sas
+        self._token = token
+        self._pool = _connection_pool(self._host, address)
+
+    def request(self, path: str, query: dict, headers: dict | None = None, method: str = "GET"):
+        # The response, its body unread: the caller reads it and hands the connection back
+        # (_fetch, _Body).
+        qs = urllib.parse.urlencode(query)
+        if self._sas:
+            qs = f"{qs}&{self._sas}" if qs else self._sas
+        url = f"/{urllib.parse.quote(path)}" + (f"?{qs}" if qs else "")
+        all_headers = {"Host": self._host, "x-ms-version": _API_VERSION, **(headers or {})}
+        if self._token:
+            all_headers["Authorization"] = f"Bearer {self._token}"
+        with _reaching():
+            # decode_content off: a blob's bytes as stored, whatever Content-Encoding it was given.
+            response = self._pool.urlopen(
+                method, url, headers=all_headers, preload_content=False, decode_content=False, redirect=False,
+            )
+        if response.status < 300:
+            return response
+        with _reaching():
+            body = response.read()
+        response.release_conn()
+        reason = _error_reason(body, response.status)
+        if response.status == 404 and reason.startswith("ContainerNotFound"):
+            raise PipelineConfigError(f"Azure Storage has no container {path.split('/')[0]!r}")
+        if response.status == 412:
+            raise ConnectionError("A file changed while it was read; the next try reads it again")
+        raise _Refused(f"Azure Storage refused the request: {reason}", response.status)
+
+    def _fetch(self, path: str, query: dict, headers: dict | None = None):
+        # A whole answer, its connection handed back for the next request.
+        response = self.request(path, query, headers)
+        try:
+            with _reaching():
+                return response.read(), response.headers
+        finally:
+            response.release_conn()
+
+    def _pages(self, path: str, query: dict, item: str) -> Iterator[tuple[ET.Element, str | None]]:
+        marker = None
+        while True:
+            body, headers = self._fetch(path, {**query, **({"marker": marker} if marker else {})})
+            date_header = headers.get("Date")
+            root = ET.fromstring(body)
+            for element in root.iter(item):
+                yield element, date_header
+            marker = root.findtext("NextMarker")
+            if not marker:
+                return
+
+    def containers(self) -> list[str]:
+        return [e.findtext("Name") for e, _ in self._pages("", {"comp": "list"}, "Container")]
+
+    def probe(self, container: str | None) -> None:
+        query = {"restype": "container", "comp": "list", "maxresults": "1"} if container else {"comp": "list", "maxresults": "1"}
+        self._fetch(container or "", query)
+
+    def blobs(self, container: str, prefix: str, limit: int | None = None) -> tuple[list[_Blob], datetime | None]:
+        # Every blob under the prefix, or the first `limit` of them, and the server's time when the
+        # listing began.
+        out, started = [], None
+        for element, date_header in self._pages(
+            container, {"restype": "container", "comp": "list", "prefix": prefix, "maxresults": "5000"}, "Blob"
+        ):
+            if started is None and date_header:
+                started = parsedate_to_datetime(date_header)
+            props = element.find("Properties")
+            out.append(_Blob(
+                name=element.findtext("Name"),
+                modified=parsedate_to_datetime(props.findtext("Last-Modified")),
+                size=int(props.findtext("Content-Length") or 0),
+                etag=props.findtext("Etag") or "",
+            ))
+            if limit is not None and len(out) >= limit:
+                break
+        return out, started
+
+    def has_blobs(self, container: str, prefix: str) -> bool:
+        # One page of one blob: whether anything is under the prefix, without listing it.
+        query = {"restype": "container", "comp": "list", "prefix": prefix, "maxresults": "1"}
+        body, _ = self._fetch(container, query)
+        return ET.fromstring(body).find(".//Blob") is not None
+
+    def get(self, container: str, blob: _Blob):
+        return self.request(f"{container}/{blob.name}", {}, self._unchanged(blob))
+
+    def get_range(self, container: str, blob: _Blob, start: int, end: int) -> bytes:
+        body, _ = self._fetch(f"{container}/{blob.name}", {}, {**self._unchanged(blob), "x-ms-range": f"bytes={start}-{end}"})
+        return body
+
+    def delete(self, container: str, name: str) -> None:
+        # Gone already counts: a retried DELETE whose first answer was lost finds nothing.
+        try:
+            response = self.request(f"{container}/{name}", {}, method="DELETE")
+        except _Refused as exc:
+            if exc.status == 404:
+                return
+            raise
+        with _reaching():
+            response.read()
+        response.release_conn()
+
+    @staticmethod
+    def _unchanged(blob: _Blob) -> dict:
+        # If-Match: a file overwritten between the listing and the read fails, rather than
+        # mixing two versions of it into one run.
+        return {"If-Match": blob.etag if blob.etag.startswith('"') else f'"{blob.etag}"'} if blob.etag else {}
+
+
+def parse_account(config: dict) -> str:
+    # Checked here as well as in config_schema: /test connects a stored config without
+    # re-validating it, and the name becomes the host every request goes to.
+    account = str(config.get("account", ""))
+    if not cloud.STORAGE_ACCOUNT.match(account):
+        raise PipelineConfigError("account must be a storage account's name: 3 to 24 lowercase letters and digits")
+    return account
+
+
+def parse_sas(config: dict) -> str | None:
+    sas = config.get("sas_token") or None
+    if sas:
+        # Pasted as a whole SAS URL, only its query string is the token.
+        sas = sas.strip().rpartition("?")[2]
+        if "sig=" not in sas:
+            raise PipelineConfigError("The SAS token must be a shared access signature's query string, from sv= to sig=")
+    return sas
+
+
+def delta_options(account: str, sas: str | None, token: str | None, what: str = "Delta reader") -> dict:
+    # How delta-rs, which makes its own connections, signs in. The endpoint and use_emulator are
+    # set so environment variables can't send it elsewhere. Without a credential it is
+    # skip_signature: delta-rs would otherwise ask the cloud metadata address for one.
+    options = {
+        "account_name": account,
+        "azure_storage_endpoint": f"https://{account}.blob.core.windows.net",
+        "use_emulator": "false",
+        "connect_timeout": f"{CONNECT_TIMEOUT_SECONDS}s",
+    }
+    if token:
+        options["bearer_token"] = token
+    elif sas:
+        if any(name.lower() in _ACCOUNT_KEY_ENV for name in os.environ):
+            raise PipelineConfigError(
+                f"This deployment sets an Azure Storage account key in its environment, which the "
+                f"{what} would sign in with instead of the connection's SAS; remove it"
+            )
+        options["sas_token"] = sas
+    else:
+        options["skip_signature"] = "true"
+    return options
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _delta_reason(exc: Exception) -> str:
+    # delta-rs's message is a chain of causes, one per colored "↳" line, ending with Storage's
+    # XML when Storage refused; its Code and Message say it best, else the chain on one line. A
+    # URL's query string (a SAS) is dropped, though delta-rs already redacts a signed URL.
+    text = _ANSI.sub("", str(exc))
+    code = re.search(r"<Code>([^<]*)</Code>", text)
+    message = re.search(r"<Message>([^<\n]*)", text)
+    if code:
+        return f"{code.group(1)}: {message.group(1)}" if message else code.group(1)
+    causes = [" ".join(part.split()) for part in text.removeprefix("Kernel error -> ").split("↳")]
+    chain = ": ".join(c for c in causes if c) or type(exc).__name__
+    return re.sub(r"(https?://[^\s?]+)\?\S*", r"\1", chain)

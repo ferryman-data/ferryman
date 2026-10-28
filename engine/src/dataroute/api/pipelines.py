@@ -15,6 +15,7 @@ from dataroute.connectors.validation import (
     apply_namespace,
     apply_read_options,
     check_name_lengths,
+    check_target_table,
     effective_source,
     effective_target,
     validate_capabilities,
@@ -147,6 +148,7 @@ def _check_target_names(dst, dst_row, target_config: dict | None, stream: str) -
     namespace, table = effective_target(dst, dst_row.config, target_config, stream)
     try:
         check_name_lengths(dst, namespace, table)
+        check_target_table(dst, table)
     except PipelineConfigError as exc:
         hint = ""
         if not (target_config or {}).get("table"):

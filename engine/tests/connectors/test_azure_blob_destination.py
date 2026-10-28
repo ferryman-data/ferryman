@@ -1,0 +1,662 @@
+import os
+import uuid
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
+
+import pyarrow as pa
+import pytest
+from deltalake import DeltaTable, write_deltalake
+
+from dataroute.connectors.base import JsonText, SourceSchema
+from dataroute.connectors.blob import _Blob
+from dataroute.connectors.destinations import azure_blob
+from dataroute.connectors.destinations.azure_blob import (
+    AzureBlobDestination,
+    _delta_type,
+    _is_widening,
+    _kept_name,
+    _value,
+    _writing,
+)
+from dataroute.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
+from dataroute.errors import PipelineConfigError
+from dataroute.records import Record
+
+STAGING = "_dr_staging_testpipeline"
+PK = ["id"]
+SCHEMA = SourceSchema(stream="users", columns={"id": "integer", "name": "text"})
+REBUILD = TypeChangePolicy.REBUILD
+NOW = datetime(2026, 10, 28, tzinfo=timezone.utc)
+
+
+# Unit: types, widening, values, names -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("pg, arrow", [
+    ("smallint", pa.int16()), ("integer", pa.int32()), ("bigint", pa.int64()),
+    ("numeric(10,2)", pa.decimal128(10, 2)), ("numeric", pa.decimal128(38, 18)), ("numeric(50,4)", pa.decimal128(38, 4)),
+    ("real", pa.float32()), ("double precision", pa.float64()), ("boolean", pa.bool_()), ("date", pa.date32()),
+    ("timestamp with time zone", pa.timestamp("us", "UTC")), ("timestamp(3) with time zone", pa.timestamp("us", "UTC")),
+    ("timestamp without time zone", pa.timestamp("us")), ("bytea", pa.binary()),
+    ("text", pa.string()), ("character varying(20)", pa.string()), ("uuid", pa.string()),
+    ("time without time zone", pa.string()), ("interval", pa.string()), ("jsonb", pa.string()), ("integer[]", pa.string()),
+])
+def test_each_source_type_has_a_delta_type(pg, arrow):
+    assert _delta_type(pg) == arrow
+
+
+@pytest.mark.parametrize("current, target, wider", [
+    (pa.int16(), pa.int32(), True), (pa.int32(), pa.int64(), True), (pa.int64(), pa.int32(), False),
+    (pa.int32(), pa.decimal128(12, 2), True), (pa.int32(), pa.decimal128(10, 2), False),
+    (pa.decimal128(10, 2), pa.decimal128(12, 3), True), (pa.decimal128(10, 2), pa.decimal128(12, 1), False),
+    (pa.float32(), pa.float64(), True), (pa.float64(), pa.float32(), False),
+    (pa.int32(), pa.string(), False), (pa.date32(), pa.timestamp("us"), False),
+])
+def test_widening_follows_the_postgres_rules(current, target, wider):
+    assert _is_widening(current, target) is wider
+
+
+def test_values_take_the_form_their_column_holds():
+    assert _value(Decimal("1.1234567890123456789012"), pa.decimal128(38, 18)) == Decimal("1.123456789012345679")
+    # 20 digits before the point and 18 after are 38, past Python's default 28.
+    assert _value(Decimal("12345678901234567890.5"), pa.decimal128(38, 18)) == Decimal("12345678901234567890.5")
+    # Half away from zero, as Postgres and SQL Server round.
+    assert _value(Decimal("-2.5"), pa.decimal128(5, 0)) == Decimal("-3")
+    assert _value(0.1, pa.decimal128(5, 2)) == Decimal("0.10")
+    assert _value(JsonText('{"n": 1.10}'), pa.string()) == '{"n": 1.10}'
+    assert _value(["a", 1], pa.string()) == '["a", 1]'
+    assert _value(time(3, 4, 5), pa.string()) == "03:04:05"
+    assert _value(memoryview(b"\x00\xff"), pa.binary()) == b"\x00\xff"
+    assert _value(None, pa.int32()) is None
+
+
+def test_kept_names_never_collide():
+    day = date(2026, 10, 28)
+    assert _kept_name("v", set(), day) == "v_before_20261028"
+    assert _kept_name("v", {"v_before_20261028"}, day) == "v_before_20261028_2"
+
+
+@pytest.mark.parametrize("folder", ["orders", "sales/orders", "a.b/c-d_e", "2026/05"])
+def test_a_folder_of_plain_segments_is_a_table(folder):
+    assert AzureBlobDestination._folder(folder) == folder
+
+
+@pytest.mark.parametrize("folder", ["_orders", "sales/_delta_log", ".hidden", "a//b", "my table", "a/../b", "é"])
+def test_a_folder_that_would_be_hidden_or_need_encoding_is_refused(folder):
+    with pytest.raises(PipelineConfigError, match="can't be a Delta table's folder"):
+        AzureBlobDestination._folder(folder)
+
+
+def test_it_is_registered_as_a_destination():
+    from dataroute.connectors.registry import get_registry
+
+    assert isinstance(get_registry().get_destination("azureblob"), AzureBlobDestination)
+
+
+def test_connect_checks_the_host_as_a_destination_and_signs_in_now(mocker):
+    from dataroute.connectors.endpoints import Endpoint
+
+    check = mocker.patch.object(azure_blob, "check_endpoint", return_value=Endpoint("192.0.2.10", False))
+    service = mocker.patch.object(azure_blob, "_BlobService")
+    dest = AzureBlobDestination()
+    dest.connect({"account": "acct", "container": "lake", "sas_token": "https://x/?sv=1&sig=abc"})
+    check.assert_called_once_with("acct.blob.core.windows.net", 443, destination=True)
+    service.assert_called_once_with("acct", "192.0.2.10", sas="sv=1&sig=abc", token=None)
+    service.return_value.probe.assert_called_once_with("lake")
+
+
+def test_the_delta_writer_refuses_an_account_key_in_the_environment(monkeypatch):
+    monkeypatch.setenv("AZURE_STORAGE_ACCOUNT_KEY", "k")
+    dest = AzureBlobDestination()
+    dest._account, dest._sas, dest._container = "acct", "sv=1&sig=abc", "lake"
+    with pytest.raises(PipelineConfigError, match="Delta writer would sign in with"):
+        dest._location("orders")
+
+
+def test_delta_errors_become_a_run_outcome_without_the_sas():
+    from deltalake.exceptions import CommitFailedError, DeltaError
+
+    with pytest.raises(RuntimeError, match="committed first"):
+        with _writing("orders"):
+            raise CommitFailedError("a concurrent transaction")
+    with pytest.raises(PipelineConfigError, match="Couldn't write the Delta table orders"):
+        with _writing("orders"):
+            raise DeltaError("bad schema")
+    with pytest.raises(ConnectionError) as caught:
+        with _writing("orders"):
+            raise OSError("failed https://acct.blob.core.windows.net/x?sv=1&sig=secret")
+    assert "sig=secret" not in str(caught.value)
+
+
+def test_an_error_inside_batches_delta_rs_consumes_is_raised_as_itself(tmp_path):
+    from dataroute.connectors.destinations.azure_blob import _Feed
+
+    schema = pa.schema([pa.field("id", pa.int32())])
+
+    def batches():
+        yield pa.RecordBatch.from_arrays([pa.array([1], pa.int32())], schema=schema)
+        raise PipelineConfigError("column id doesn't convert")
+
+    feed = _Feed(schema, batches())
+    with pytest.raises(PipelineConfigError, match="column id doesn't convert"):
+        with feed.raising():
+            write_deltalake(str(tmp_path / "t"), feed.reader)
+
+
+# Integration: Azurite ---------------------------------------------------------------------------
+
+
+class _Storage:
+    # The listings, checks and deletes the destination makes through _BlobService, answered by
+    # the emulator through its SDK.
+    def __init__(self, container_client):
+        self._cc = container_client
+
+    def probe(self, container):
+        pass
+
+    def containers(self):
+        return ["data"]
+
+    def has_blobs(self, container, prefix):
+        return next(iter(self._cc.list_blobs(name_starts_with=prefix)), None) is not None
+
+    def blobs(self, container, prefix, limit=None):
+        return [
+            _Blob(name=b.name, modified=b.last_modified, size=b.size, etag=b.etag)
+            for b in self._cc.list_blobs(name_starts_with=prefix)
+        ], None
+
+    def delete(self, container, name):
+        self._cc.delete_blob(name)
+
+
+@pytest.fixture
+def lake(azurite, mocker):
+    from azure.storage.blob import (
+        BlobServiceClient,
+        ContainerSasPermissions,
+        generate_container_sas,
+    )
+
+    account, key = azurite.account_name, azurite.account_key
+    endpoint = f"http://{azurite.get_container_host_ip()}:{azurite.get_exposed_port(10000)}/{account}"
+    container = f"c{uuid.uuid4().hex[:12]}"
+    client = BlobServiceClient.from_connection_string(azurite.get_connection_string(), api_version="2023-11-03")
+    client.create_container(container)
+    sas = generate_container_sas(
+        account, container, account_key=key, expiry=NOW + timedelta(days=3650),
+        permission=ContainerSasPermissions(read=True, add=True, create=True, write=True, list=True),
+    )
+    on_storage = {"account_name": account, "azure_storage_endpoint": endpoint, "allow_http": "true"}
+    location = AzureBlobDestination._location
+
+    def emulated(self, folder):
+        found, options = location(self, folder)
+        assert (found, options["sas_token"]) == (f"az://data/{folder}", sas)
+        return f"az://{container}/{folder}", {**options, **on_storage}
+
+    mocker.patch.object(AzureBlobDestination, "_location", emulated)
+    return SimpleNamespace(
+        sas=sas, storage=_Storage(client.get_container_client(container)),
+        uri=lambda folder: f"az://{container}/{folder}", options={**on_storage, "account_key": key},
+        container_client=client.get_container_client(container),
+    )
+
+
+def _dest(lake):
+    dest = AzureBlobDestination()
+    dest._account, dest._sas, dest._container = "acct", lake.sas, "data"
+    dest._service = lake.storage
+    return dest
+
+
+def _rec(data, operation=None):
+    return Record(stream="users", data=data, extracted_at=datetime.now(timezone.utc), operation=operation)
+
+
+def _load(lake, records, schema=SCHEMA, write_mode=WriteMode.MERGE, delete=DeleteStrategy.IGNORE,
+          policy=TypeChangePolicy.STOP, pk=PK, table="users"):
+    dest = _dest(lake)
+    try:
+        changes = dest.prepare_staging_table(STAGING, table, schema, pk, type_change=policy)
+        dest.write_staging(STAGING, iter(records))
+        result = dest.merge_to_final(STAGING, table, pk, write_mode, delete, refill=changes.refill)
+    finally:
+        dest.close()
+    return result, changes
+
+
+def _table(lake, folder="users"):
+    return DeltaTable(lake.uri(folder), storage_options=lake.options)
+
+
+def _rows(lake, folder="users", columns=("id", "name")):
+    rows = _table(lake, folder).to_pyarrow_table().to_pylist()
+    return sorted(tuple(r[c] for c in columns) for r in rows)
+
+
+def _field(lake, column, folder="users"):
+    return pa.schema(_table(lake, folder).schema().to_arrow()).field(column)
+
+
+def _mark(lake, column, folder="users"):
+    return (_field(lake, column, folder).metadata or {}).get(b"dataroute", b"").decode()
+
+
+def test_merge_inserts_updates_and_keeps_the_newest_row_of_a_batch(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
+    result, _ = _load(lake, [
+        _rec({"id": 2, "name": "Bob"}), _rec({"id": 3, "name": "Cy"}), _rec({"id": 3, "name": "Cyd"}),
+    ])
+    assert _rows(lake) == [(1, "Ada"), (2, "Bob"), (3, "Cyd")]
+    assert (result.records_inserted, result.records_updated, result.records_skipped) == (1, 1, 1)
+    # One commit to create the table, and one per run's write.
+    assert _table(lake).version() == 2
+
+
+def test_the_table_is_created_with_its_key_not_null_and_the_curated_columns(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    schema = pa.schema(_table(lake).schema().to_arrow())
+    assert schema.names == ["id", "name", "_extracted_at", "_deleted_at"]
+    assert (schema.field("id").nullable, schema.field("name").nullable, schema.field("_extracted_at").nullable) == (
+        False, True, False,
+    )
+    assert schema.field("_extracted_at").type == pa.timestamp("us", "UTC")
+
+
+def test_append_never_rewrites_a_row(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})], write_mode=WriteMode.APPEND)
+    result, _ = _load(lake, [_rec({"id": 1, "name": "X"}), _rec({"id": 2, "name": "Bo"})], write_mode=WriteMode.APPEND)
+    assert _rows(lake) == [(1, "Ada"), (2, "Bo")]
+    assert (result.records_inserted, result.records_updated, result.records_skipped) == (1, 0, 1)
+
+
+def test_replace_overwrites_and_counts_what_it_removed(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
+    result, _ = _load(lake, [_rec({"id": 3, "name": "Cy"}), _rec({"id": 3, "name": "Cyd"})], write_mode=WriteMode.REPLACE)
+    assert _rows(lake) == [(3, "Cyd")]
+    assert (result.records_inserted, result.records_deleted, result.records_skipped) == (1, 2, 1)
+    assert _field(lake, "id").nullable is False
+
+
+def test_hard_delete_removes_and_soft_delete_marks_absent_keys(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
+    result, _ = _load(lake, [_rec({"id": 1, "name": "Ada"})], delete=DeleteStrategy.SOFT_DELETE)
+    assert (result.records_updated, result.records_deleted) == (1, 1)
+    assert _rows(lake, columns=("id", "_deleted_at"))[0][1] is None
+    assert _rows(lake, columns=("id", "_deleted_at"))[1][1] is not None
+    # Marked once: a second run leaves it, and its time, alone.
+    marked = _rows(lake, columns=("id", "_deleted_at"))[1][1]
+    result, _ = _load(lake, [_rec({"id": 1, "name": "Ada"})], delete=DeleteStrategy.SOFT_DELETE)
+    assert result.records_deleted == 0
+    assert _rows(lake, columns=("id", "_deleted_at"))[1][1] == marked
+    # Back in the snapshot, it is live again.
+    _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})], delete=DeleteStrategy.SOFT_DELETE)
+    assert [d for _, d in _rows(lake, columns=("id", "_deleted_at"))] == [None, None]
+    result, _ = _load(lake, [_rec({"id": 2, "name": "Bo"})], delete=DeleteStrategy.HARD_DELETE)
+    assert _rows(lake) == [(2, "Bo")]
+    assert result.records_deleted == 1
+
+
+def test_an_empty_snapshot_never_empties_the_table(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    for mode, delete in ((WriteMode.REPLACE, DeleteStrategy.IGNORE), (WriteMode.MERGE, DeleteStrategy.HARD_DELETE)):
+        with pytest.raises(RuntimeError, match="refusing to remove the 1 rows"):
+            _load(lake, [], write_mode=mode, delete=delete)
+    assert _rows(lake) == [(1, "Ada")]
+    result, _ = _load(lake, [])
+    assert result.records_written == 0
+
+
+def test_text_keys_differing_in_case_or_trailing_spaces_are_different_rows(lake):
+    schema = SourceSchema(stream="users", columns={"id": "text", "name": "text"})
+    _load(lake, [_rec({"id": "abc", "name": "lower"}), _rec({"id": "ABC", "name": "upper"}),
+                 _rec({"id": "abc ", "name": "spaced"})], schema=schema)
+    _load(lake, [_rec({"id": "abc", "name": "lower2"})], schema=schema)
+    assert _rows(lake) == [("ABC", "upper"), ("abc", "lower2"), ("abc ", "spaced")]
+
+
+def test_every_kind_of_value_lands_as_its_type(lake):
+    schema = SourceSchema(stream="users", columns={
+        "id": "integer", "price": "numeric(10,2)", "ratio": "double precision", "ok": "boolean",
+        "day": "date", "at": "timestamp without time zone", "at_tz": "timestamp with time zone",
+        "clock": "time without time zone", "ref": "uuid", "raw": "bytea", "tags": "text[]",
+        "doc": "jsonb", "big": "numeric", "small": "smallint",
+    })
+    ref = uuid.uuid4()
+    _load(lake, [_rec({
+        "id": 1, "price": Decimal("12.34"), "ratio": 0.5, "ok": True, "day": date(2026, 1, 2),
+        "at": datetime(2026, 1, 2, 3, 4, 5, 123456),
+        "at_tz": datetime(2026, 1, 2, 4, 4, 5, tzinfo=timezone(timedelta(hours=1))),
+        "clock": time(3, 4, 5), "ref": ref, "raw": b"\x00\xff", "tags": ["a", "b"],
+        "doc": JsonText('{"n": 1.10}'), "big": Decimal("12345678901234567890.5"), "small": 7,
+    }), _rec({"id": 2})], schema=schema)
+    rows = sorted(_table(lake).to_pyarrow_table().to_pylist(), key=lambda r: r["id"])
+    row = {k: v for k, v in rows[0].items() if k not in ("_extracted_at", "_deleted_at")}
+    assert row == {
+        "id": 1, "price": Decimal("12.34"), "ratio": 0.5, "ok": True, "day": date(2026, 1, 2),
+        "at": datetime(2026, 1, 2, 3, 4, 5, 123456),
+        "at_tz": datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc),
+        "clock": "03:04:05", "ref": str(ref), "raw": b"\x00\xff", "tags": '["a", "b"]',
+        "doc": '{"n": 1.10}', "big": Decimal("12345678901234567890.500000000000000000"), "small": 7,
+    }
+    assert all(v is None for k, v in rows[1].items() if k not in ("id", "_extracted_at"))
+    assert _field(lake, "at").type == pa.timestamp("us")
+
+
+def test_a_value_that_does_not_fit_names_its_column_never_the_value(lake):
+    schema = SourceSchema(stream="users", columns={"id": "integer", "big": "numeric"})
+    with pytest.raises(PipelineConfigError, match=r"column big doesn't fit .*decimal\(38,18\)") as caught:
+        _load(lake, [_rec({"id": 1, "big": Decimal("123456789012345678901")})], schema=schema)
+    assert "123456789012345678901" not in str(caught.value)
+
+
+def test_the_staging_table_is_local_to_the_run_and_removed_with_it(lake):
+    dest = _dest(lake)
+    dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    path = dest._stages[STAGING].path
+    assert path.is_dir() and path.name.startswith(STAGING + "-")
+    dest.write_staging(STAGING, iter([_rec({"id": 1, "name": "Ada"})]))
+    dest.close()
+    assert not path.exists()
+    # Nothing staged in the storage account.
+    assert [b.name for b in lake.container_client.list_blobs() if "_dr_" in b.name] == []
+
+
+def test_stale_staging_is_removed_unless_its_pipeline_is_active_or_a_run_holds_it(lake):
+    live, held = _dest(lake), _dest(lake)
+    held.prepare_staging_table("_dr_staging_" + "b" * 32, "users", SCHEMA, PK)
+    crashed = Path(held._stages["_dr_staging_" + "b" * 32].path.parent) / ("_dr_staging_" + "c" * 32 + "-x")
+    crashed.mkdir()
+    active = Path(crashed.parent) / ("_dr_staging_" + "d" * 32 + "-x")
+    active.mkdir()
+    try:
+        assert live.cleanup_stale_staging_tables(["d" * 8 + "-" + "d" * 24]) == 1
+        assert not crashed.exists() and active.exists()
+        assert held._stages["_dr_staging_" + "b" * 32].path.exists()
+    finally:
+        held.close()
+        active.rmdir()
+
+
+def test_the_table_goes_only_where_nothing_else_is(lake):
+    lake.container_client.upload_blob("landing/file.csv", b"a,b\n")
+    with pytest.raises(PipelineConfigError, match="holds files that aren't a Delta table"):
+        _load(lake, [_rec({"id": 1, "name": "Ada"})], table="landing")
+    _load(lake, [_rec({"id": 1, "name": "Ada"})], table="sales")
+    with pytest.raises(PipelineConfigError, match="is inside the Delta table sales"):
+        _load(lake, [_rec({"id": 1, "name": "Ada"})], table="sales/part")
+
+
+def test_a_delta_table_already_there_is_written_to_as_it_is(lake):
+    write_deltalake(lake.uri("users"), pa.table({"id": pa.array([1], pa.int32()), "name": ["Ada"], "extra": ["x"]}),
+                    storage_options=lake.options)
+    _, changes = _load(lake, [_rec({"id": 2, "name": "Bo"})])
+    assert changes.changes == [] and changes.not_in_source == ["extra"]
+    assert _rows(lake) == [(1, "Ada"), (2, "Bo")]
+
+
+def test_dropping_the_table_deletes_its_folder_only(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})], table="users")
+    _load(lake, [_rec({"id": 1, "name": "Ada"})], table="users2")
+    dest = _dest(lake)
+    dest.drop_final_table("users")
+    names = [b.name for b in lake.container_client.list_blobs()]
+    assert names and all(n.startswith("users2/") for n in names)
+    dest.drop_final_table("never-written")
+
+
+def test_namespaces_are_the_connections_container_else_the_accounts(lake):
+    dest = _dest(lake)
+    assert dest.list_namespaces() == ["data"]
+    dest._container = None
+    assert dest.list_namespaces() == ["data"]
+
+
+def test_a_second_writer_from_the_same_version_is_refused_and_retried(lake, mocker):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    dest = _dest(lake)
+    dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    dest.write_staging(STAGING, iter([_rec({"id": 1, "name": "Z"})]))
+    stale = dest._table("users")
+    _load(lake, [_rec({"id": 1, "name": "Bo"})])
+    mocker.patch.object(dest, "_table", return_value=stale)
+    try:
+        with pytest.raises(RuntimeError, match="committed first"):
+            dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _rows(lake) == [(1, "Bo")]
+
+
+# CDC -----------------------------------------------------------------------------------------------
+
+
+def _apply(lake, records, delete=DeleteStrategy.HARD_DELETE, full_snapshot=False, schema=SCHEMA):
+    dest = _dest(lake)
+    try:
+        changes = dest.prepare_staging_table(STAGING, "users", schema, PK)
+        dest.write_staging(STAGING, iter(records))
+        return dest.apply_changes(STAGING, "users", PK, delete, full_snapshot=full_snapshot, refill=changes.refill)
+    finally:
+        dest.close()
+
+
+def test_changes_upsert_and_delete(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
+    result = _apply(lake, [
+        _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE), _rec({"id": 2}, Operation.DELETE),
+        _rec({"id": 3, "name": "Cy"}, Operation.INSERT), _rec({"id": 4, "name": "x"}, Operation.INSERT),
+        _rec({"id": 4}, Operation.DELETE), _rec({"id": 9}, Operation.DELETE),
+    ])
+    assert _rows(lake) == [(1, "Ada2"), (3, "Cy")]
+    assert (result.records_inserted, result.records_updated, result.records_deleted) == (1, 1, 1)
+
+
+def test_ignore_skips_deletes_and_keeps_the_last_change_before_one(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    _apply(lake, [_rec({"id": 1, "name": "Ada2"}, Operation.UPDATE), _rec({"id": 1}, Operation.DELETE)],
+           delete=DeleteStrategy.IGNORE)
+    assert _rows(lake) == [(1, "Ada2")]
+
+
+def test_a_truncate_empties_the_table_in_the_same_commit_as_what_followed(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
+    before = _table(lake).version()
+    _apply(lake, [_rec({"id": 5, "name": "early"}, Operation.INSERT), _rec({}, Operation.TRUNCATE),
+                  _rec({"id": 3, "name": "Cy"}, Operation.INSERT)])
+    assert _rows(lake) == [(3, "Cy")]
+    assert _table(lake).version() == before + 1
+
+
+def test_a_column_an_event_left_out_keeps_the_newest_value_sent(lake):
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "doc": "text"})
+    _load(lake, [_rec({"id": 1, "name": "Ada", "doc": "big"}), _rec({"id": 2, "name": "Bo", "doc": "old"})], schema=schema)
+    _apply(lake, [
+        _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE),
+        _rec({"id": 2, "name": "Bo", "doc": "new"}, Operation.UPDATE),
+        _rec({"id": 2, "name": "Bo2"}, Operation.UPDATE),
+        _rec({"id": 3, "name": "Cy"}, Operation.INSERT),
+    ], schema=schema)
+    assert _rows(lake, columns=("id", "name", "doc")) == [(1, "Ada2", "big"), (2, "Bo2", "new"), (3, "Cy", None)]
+
+
+def test_a_full_snapshot_deletes_keys_it_lacks(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
+    result = _apply(lake, [_rec({"id": 2, "name": "Bo"}, Operation.INSERT)], full_snapshot=True)
+    assert _rows(lake) == [(2, "Bo")]
+    assert result.records_deleted == 1
+
+
+# Schema evolution ----------------------------------------------------------------------------------
+
+
+def test_columns_are_added_widened_and_reported(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})], schema=SourceSchema(
+        stream="users", columns={"id": "integer", "name": "text", "n": "integer"},
+    ))
+    _, changes = _load(lake, [_rec({"id": 2, "name": "Bo", "n": 1 << 40, "email": "b@x"})], schema=SourceSchema(
+        stream="users", columns={"id": "integer", "name": "text", "n": "bigint", "email": "text"},
+    ))
+    assert changes.changes == [
+        {"column": "n", "change": "widened", "from": "integer", "to": "long"},
+        {"column": "email", "change": "added", "to": "string"},
+    ]
+    assert _rows(lake, columns=("id", "n", "email")) == [(1, None, None), (2, 1 << 40, "b@x")]
+    # A narrower source type keeps the wider column; a column the source dropped is reported.
+    _, changes = _load(lake, [_rec({"id": 3, "n": 5})], schema=SourceSchema(
+        stream="users", columns={"id": "integer", "n": "integer"},
+    ))
+    assert changes.changes == [] and changes.not_in_source == ["name", "email"]
+    assert _field(lake, "n").type == pa.int64()
+
+
+def test_an_incompatible_change_stops_by_default(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    with pytest.raises(PipelineConfigError, match=r"users.name: string -> integer \(not a safe widening\)"):
+        _load(lake, [_rec({"id": 1, "name": 7})],
+              schema=SourceSchema(stream="users", columns={"id": "integer", "name": "integer"}))
+
+
+def test_rebuild_converts_in_place_when_every_value_round_trips(lake):
+    _load(lake, [_rec({"id": 1, "name": "7"}), _rec({"id": 2, "name": None})])
+    _, changes = _load(lake, [_rec({"id": 3, "name": 8})], policy=REBUILD,
+                       schema=SourceSchema(stream="users", columns={"id": "integer", "name": "integer"}))
+    assert changes.changes == [{"column": "name", "change": "converted", "from": "string", "to": "integer"}]
+    assert changes.refill == []
+    assert _rows(lake) == [(1, 7), (2, None), (3, 8)]
+
+
+@pytest.mark.parametrize("stored", ["abc", "007"])
+def test_rebuild_keeps_values_it_cannot_convert_and_refills_under_append(lake, stored):
+    _load(lake, [_rec({"id": 1, "name": stored})], write_mode=WriteMode.APPEND)
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": "integer"})
+    dest = _dest(lake)
+    changes = dest.prepare_staging_table(STAGING, "users", schema, PK, type_change=REBUILD)
+    dest.close()
+    kept = changes.changes[0]["kept_as"]
+    assert changes.changes[0]["change"] == "kept_as" and changes.refill == ["name"]
+    assert _mark(lake, kept).startswith("DataRoute: kept") and _mark(lake, "name").startswith("DataRoute: refilling")
+    assert _rows(lake, columns=("id", "name", kept)) == [(1, None, stored)]
+    # The next run reads in full and fills the new column, APPEND included, then clears its marker.
+    result, changes = _load(lake, [_rec({"id": 1, "name": 7}), _rec({"id": 2, "name": 8})], schema=schema,
+                            write_mode=WriteMode.APPEND, policy=REBUILD)
+    assert changes.refill == ["name"]
+    assert (result.records_inserted, result.records_updated) == (1, 1)
+    assert _rows(lake, columns=("id", "name", kept)) == [(1, 7, stored), (2, 8, None)]
+    assert _mark(lake, "name") == "" and _mark(lake, kept).startswith("DataRoute: kept")
+    _, changes = _load(lake, [_rec({"id": 1, "name": 7})], schema=schema, write_mode=WriteMode.APPEND, policy=REBUILD)
+    assert changes.refill == [] and changes.not_in_source == []
+
+
+def test_a_rebuild_still_owed_is_found_again_by_the_next_run(lake):
+    _load(lake, [_rec({"id": 1, "name": "abc"})])
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": "integer"})
+    dest = _dest(lake)
+    dest.prepare_staging_table(STAGING, "users", schema, PK, type_change=REBUILD)
+    dest.close()  # the run dies before its merge
+    _, changes = _load(lake, [_rec({"id": 1, "name": 1})], schema=schema, policy=REBUILD)
+    assert changes.changes == [] and changes.refill == ["name"]
+
+
+def test_rebuild_never_touches_a_key_column(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    with pytest.raises(PipelineConfigError, match="part of the primary key"):
+        _load(lake, [_rec({"id": "a", "name": "Ada"})], policy=REBUILD,
+              schema=SourceSchema(stream="users", columns={"id": "text", "name": "text"}))
+
+
+def test_a_key_column_the_table_lacks_is_refused(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    with pytest.raises(PipelineConfigError, match="has no column code"):
+        _load(lake, [_rec({"id": 1, "code": "a", "name": "Ada"})], pk=["id", "code"],
+              schema=SourceSchema(stream="users", columns={"id": "integer", "code": "text", "name": "text"}))
+
+
+def test_a_column_with_any_name_is_written(lake):
+    schema = SourceSchema(stream="users", columns={"id": "integer", 'my "odd", col=1': "text"})
+    _load(lake, [_rec({"id": 1, 'my "odd", col=1': "v"})], schema=schema)
+    _load(lake, [_rec({"id": 1, 'my "odd", col=1': "w"})], schema=schema)
+    assert _rows(lake, columns=("id", 'my "odd", col=1')) == [(1, "w")]
+
+
+# End to end: Postgres into Delta through the executor, read back through the Blob source -------
+
+
+def test_a_postgres_table_lands_in_delta_and_reads_back_through_the_blob_source(lake, pg_config, session, tenant, mocker):
+    import psycopg2
+
+    from dataroute.connectors.registry import ConnectorRegistry
+    from dataroute.connectors.sources.azure_blob import AzureBlobSource
+    from dataroute.connectors.sources.postgres import PostgresSource
+    from dataroute.db.models.destination_config import DestinationConfig
+    from dataroute.db.models.pipeline import Pipeline
+    from dataroute.db.models.pipeline_run import PipelineRun
+    from dataroute.db.models.run_claim import RunClaim
+    from dataroute.db.models.source_config import SourceConfig
+    from dataroute.enums import PipelineStatus, ReadStrategy, RunStatus, ScheduleType
+    from dataroute.worker.executor import RunExecutor
+
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src")
+        cur.execute("CREATE TABLE src.users (id int PRIMARY KEY, name text, price numeric(10,2), seen timestamptz)")
+        cur.execute("INSERT INTO src.users VALUES (1, 'Ada', 9.50, '2026-01-02 03:04:05+00'), (2, NULL, NULL, NULL)")
+    src.close()
+
+    def offline(self, config):
+        self._account, self._sas, self._container = "acct", config["sas_token"], config.get("container")
+        self._service = lake.storage
+
+    mocker.patch.object(AzureBlobDestination, "connect", offline)
+    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+                      config={**pg_config, "schema": "src"})
+    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="lake", connector="azureblob",
+                           config={"account": "acct", "container": "data", "sas_token": lake.sas})
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="to-delta", source_config_id=sc.id,
+        destination_config_id=dc.id, stream="users", target_config={"table": "crm/users"},
+        read_strategy=ReadStrategy.FULL_LOAD, primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.HARD_DELETE, schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+    run = PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
+        claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0",
+    )
+    session.add(run)
+    session.commit()
+    session.add(RunClaim(run_id=run.id, worker_id="w0"))
+    session.commit()
+    registry = ConnectorRegistry()
+    registry.register_source(PostgresSource)
+    registry.register_destination(AzureBlobDestination)
+
+    RunExecutor(session=session, registry=registry, worker_id="w0").execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert run.records_written == 2
+    assert _rows(lake, "crm/users", ("id", "name", "price", "seen")) == [
+        (1, "Ada", Decimal("9.50"), datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)), (2, None, None, None),
+    ]
+    assert not list((Path(os.environ.get("TMPDIR", "/tmp")) / "dataroute-staging").glob(f"*{pipeline.id.hex}*"))
+
+    # What DataRoute wrote, DataRoute reads: the table through the Blob Storage source.
+    source = AzureBlobSource()
+    source._account, source._sas = "acct", lake.sas
+    mocker.patch.object(AzureBlobSource, "_delta_location",
+                        lambda self, container, folder: (lake.uri(folder), lake.options))
+    schema = source._discover_delta("data", "crm/users")
+    assert {c: schema.columns[c] for c in ("id", "name", "price", "seen")} == {
+        "id": "integer", "name": "text", "price": "numeric(10,2)", "seen": "timestamp with time zone",
+    }
+    rows = sorted(r.data["id"] for r in source._extract_delta("data", "crm/users", schema, None))
+    assert rows == [1, 2]

@@ -11,6 +11,7 @@ import {
 } from '../api/client'
 import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
 import { nameLimit } from '../lib/bytes'
+import { nameMisfit } from '../lib/targetName'
 import { routeEndText } from '../lib/target'
 import { suggestName } from '../lib/schedule'
 import RouteStep from './RouteStep'
@@ -200,6 +201,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       return `The ${destNoun} name is ${limit.size(targetNamespace)} ${limit.unit}; the destination allows ${limit.max}.`
     if (nsMissing) return `Create ${destNoun} '${targetNamespace}' or pick another.`
     if (!targetTable.trim()) return 'Give the destination table a name.'
+    const tableRule = targetSchema?.properties?.table
+    const misfit = nameMisfit(tableRule, targetTable.trim())
+    if (misfit) return `The ${(tableRule?.title ?? 'table').toLowerCase()} name ${misfit}`
     if (limit && limit.size(targetTable) > limit.max)
       return `The table name is ${limit.size(targetTable)} ${limit.unit}; the destination allows ${limit.max}. Name the destination table.`
     if (takenBy)

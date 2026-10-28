@@ -61,6 +61,9 @@ export interface JsonSchemaProp {
   examples?: (string | number)[]
   minLength?: number
   maxLength?: number
+  // A name a destination takes, and what to say when one doesn't match.
+  pattern?: string
+  'x-pattern-hint'?: string
   // A source's read settings: each choice's name on the form, and the value (or any of the
   // values) of other settings this one is shown for.
   'x-enum-titles'?: Record<string, string>

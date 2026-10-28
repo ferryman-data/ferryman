@@ -70,6 +70,19 @@ def test_catalog_publishes_a_destinations_namespace_and_target_settings(client, 
     assert "creatable" not in by[("postgres", "source")]["namespace"]
 
 
+def test_catalog_publishes_the_delta_destination_on_blob_storage(client, user):
+    _login(client, user)
+    by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
+
+    dst = by[("azureblob", "destination")]
+    assert dst["namespace"] == {"key": "container", "label": "Container", "creatable": False}
+    assert dst["target_schema"]["properties"]["table"]["title"] == "Folder"
+    # The wizard asks for a container rather than taking the source's schema as one.
+    assert "x-default-from" not in dst["target_schema"]["properties"]["namespace"]
+    assert dst["cloud_sign_in"] == ["azure"] and dst["cloud_replaces"] == ["sas_token"]
+    assert "Contributor" in dst["cloud_needs"]["azure"]
+
+
 def test_catalog_publishes_how_long_a_destination_name_may_be(client, user):
     _login(client, user)
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}

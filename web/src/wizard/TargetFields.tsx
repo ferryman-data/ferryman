@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { TargetSchema } from '../api/client'
 import Select from '../components/Select'
 import type { NameLimit } from '../lib/bytes'
+import { nameMisfit } from '../lib/targetName'
 import { useToast } from '../toast/ToastContext'
 
 interface Props {
@@ -144,6 +145,11 @@ export default function TargetFields(p: Props) {
               {over(p.table) && (
                 <p className="error small" role="status">
                   {tooLong(title, p.table)}
+                </p>
+              )}
+              {!over(p.table) && nameMisfit(prop, p.table.trim()) && (
+                <p className="error small" role="status">
+                  {title} {nameMisfit(prop, p.table.trim())}
                 </p>
               )}
             </div>

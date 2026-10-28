@@ -116,6 +116,21 @@ def check_name_lengths(destination, namespace: str | None, table: str) -> None:
                 )
 
 
+def check_target_table(destination, table: str) -> None:
+    # A name the destination's target_schema refuses (a Delta table's folder), checked on the
+    # name a pipeline actually writes, its stream's by default: validate_target_config only sees
+    # a table the pipeline names.
+    rule = ((getattr(destination, "target_schema", None) or {}).get("properties") or {}).get("table")
+    if not rule:
+        return
+    try:
+        jsonschema.validate(instance=table, schema=rule)
+    except jsonschema.ValidationError:
+        shown = table if len(table) <= 30 else f"{table[:30]}…"
+        hint = rule.get("x-pattern-hint") or "the destination doesn't take it"
+        raise PipelineConfigError(f"The table name '{shown}' can't be used: {hint}") from None
+
+
 def effective_source(source, config: dict, read_config: dict | None, stream: str):
     # (namespace, table) a pipeline reads from.
     return effective_namespace(source, config, (read_config or {}).get("namespace")), stream

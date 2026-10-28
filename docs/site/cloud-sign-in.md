@@ -93,7 +93,8 @@ Every cloud sign-in needs:
 
 1. **App registration and cloud credential**, as steps 1 and 2 for Azure Postgres above.
 2. **A data role for the app.** On the storage account (or one container), under **Access control
-   (IAM) → Add role assignment**, give the app **Storage Blob Data Reader**. A role on the account
+   (IAM) → Add role assignment**, give the app **Storage Blob Data Reader**, or **Storage Blob Data
+   Contributor** for a connection that writes Delta tables. A role on the account
    lets the wizard list its containers; a role on one container needs Container set on the
    connection. Azure can take a few minutes to apply a new role.
 3. **Connection.** Storage account the account's name (`contosodata` for
@@ -101,7 +102,8 @@ Every cloud sign-in needs:
    the credential. The token goes only to that account's blob host.
 
 Without a credential, a connection signs in with a SAS token (Read and List, on the account or one
-container), or with neither for a container whose public access level is Container.
+container; to write, also Add, Create and Write, and Delete to drop a table with its pipeline), or,
+to read only, with neither for a container whose public access level is Container.
 
 ## Checking it end to end
 

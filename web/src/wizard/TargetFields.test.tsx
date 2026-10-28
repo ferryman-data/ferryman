@@ -212,6 +212,23 @@ describe('TargetFields', () => {
     expect(screen.queryByText(/allows/)).toBeNull()
   })
 
+  it('says why a folder the destination declares a pattern for cannot be used', () => {
+    const folder: TargetSchema = {
+      properties: {
+        namespace: { type: 'string', title: 'Container', examples: ['lake'] },
+        table: {
+          type: 'string',
+          title: 'Folder',
+          examples: ['sales/orders'],
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$',
+          'x-pattern-hint': 'use letters and digits.',
+        },
+      },
+    }
+    setup({ schema: folder, namespaceLabel: 'Container', table: 'my orders' })
+    expect(screen.getByText("Folder 'my orders' can't be used: use letters and digits.")).toBeInTheDocument()
+  })
+
   it('has no opinion on length when the destination gives no limit', () => {
     setup({ nameLimit: null, table: 't'.repeat(500) })
     expect(screen.queryByText(/bytes/)).toBeNull()

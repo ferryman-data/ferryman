@@ -1554,6 +1554,25 @@ def test_a_destination_table_name_over_the_destinations_limit_is_refused(client,
     assert "64 bytes" in r.json()["detail"] and "63" in r.json()["detail"]
 
 
+def test_a_delta_folder_the_destination_cant_take_is_refused_on_create(client, user):
+    # The source table's name is the folder by default, and isn't checked by target_config.
+    _login(client, user)
+    s, _ = _connections(client)
+    lake = client.post("/connections", json={
+        "name": "lake", "role": "destination", "connector": "azureblob",
+        "config": {"account": "acct", "container": "lake", "sas_token": "sv=1&sig=x"},
+    }).json()["id"]
+
+    refused = client.post("/pipelines", json=_payload(s, lake, name="a", stream="my orders"))
+    named = client.post("/pipelines", json=_payload(s, lake, name="b", stream="my orders",
+                                                    target_config={"table": "sales/my-orders"}))
+
+    assert refused.status_code == 400
+    assert "can't be used: use letters, digits" in refused.json()["detail"]
+    assert "name the destination table" in refused.json()["detail"]
+    assert named.status_code == 201
+
+
 def test_the_limit_counts_bytes_not_characters_in_the_api_too(client, user):
     _login(client, user)
     s, d = _connections(client)
