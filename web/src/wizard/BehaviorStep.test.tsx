@@ -16,6 +16,10 @@ const options = {
     { value: 'HARD_DELETE', description: 'remove' },
     { value: 'IGNORE', description: 'keep' },
   ],
+  type_change_policies: [
+    { value: 'STOP', description: 'stop' },
+    { value: 'REBUILD', description: 'rebuild' },
+  ],
 } as CatalogOptions
 
 function setup(over: Partial<Parameters<typeof BehaviorStep>[0]> = {}) {
@@ -24,6 +28,7 @@ function setup(over: Partial<Parameters<typeof BehaviorStep>[0]> = {}) {
     readStrategy: 'FULL_LOAD',
     writeMode: 'MERGE',
     deleteStrategy: 'IGNORE',
+    typeChange: 'STOP',
     cursorColumn: '',
     cursorColumns: ['id', 'updated_at'],
     readReason: () => null,
@@ -32,6 +37,7 @@ function setup(over: Partial<Parameters<typeof BehaviorStep>[0]> = {}) {
     onRead: vi.fn(),
     onWrite: vi.fn(),
     onDelete: vi.fn(),
+    onTypeChange: vi.fn(),
     onCursor: vi.fn(),
     ...over,
   }
@@ -57,7 +63,7 @@ describe('BehaviorStep option filtering', () => {
     expect(offered('write')).toEqual(['MERGE'])
   })
 
-  it('never renders a disabled card — invalid options are absent, not greyed', () => {
+  it('never renders a disabled card — invalid options are absent, not grayed', () => {
     setup({ deleteReason: (v: string) => (v === 'HARD_DELETE' ? 'needs FULL_LOAD' : null) })
     expect(screen.queryByText('needs FULL_LOAD')).toBeNull()
     expect(document.querySelectorAll('.option-card input[disabled]').length).toBe(0)
@@ -119,5 +125,15 @@ describe('BehaviorStep interaction', () => {
   it('shows no prerequisites for other strategies', () => {
     setup({ readStrategy: 'FULL_LOAD', cdcPrerequisites: ['wal_level = logical'] })
     expect(screen.queryByRole('note')).toBeNull()
+  })
+})
+
+describe('BehaviorStep type changes', () => {
+  it('offers both type-change policies under their own heading and reports the pick', () => {
+    const props = setup()
+    expect(screen.getByText("If a column's type changes")).toBeInTheDocument()
+    expect(offered('type-change')).toEqual(['STOP', 'REBUILD'])
+    fireEvent.click(screen.getByText('REBUILD'))
+    expect(props.onTypeChange).toHaveBeenCalledWith('REBUILD')
   })
 })

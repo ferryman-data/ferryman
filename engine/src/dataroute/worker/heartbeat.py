@@ -134,7 +134,7 @@ class ClaimHeartbeat:
             log.exception("Run %s is past its time limit, but stopping it failed; retrying", self._run_id)
             return False
         self._deadline = None
-        # A run that finished (or lost its claim) first is not stopped: nothing is cancelled.
+        # A run that finished (or lost its claim) first is not stopped: nothing is canceled.
         if not expired:
             return False
         self._timed_out.set()
@@ -150,7 +150,7 @@ class ClaimHeartbeat:
     def _loop(self) -> None:
         while not self._stop.wait(self._interval):
             # Once past its limit the thread stops, beats included, so a worker whose stuck
-            # call could not be cancelled stops looking live and the orchestrator restarts it.
+            # call could not be canceled stops looking live and the orchestrator restarts it.
             if self._past_deadline():
                 return
             try:

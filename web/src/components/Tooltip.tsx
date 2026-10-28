@@ -88,7 +88,7 @@ function useBubble(anchor: RefObject<HTMLElement | null>, text: string, side: 'a
     }
   }, [open])
 
-  // Above the anchor, centred; below it when there is no room above; kept on screen. Beside it,
+  // Above the anchor, centered; below it when there is no room above; kept on screen. Beside it,
   // on the right, for an anchor in a column of them (the sidebar rail), where above would cover
   // the one before.
   useLayoutEffect(() => {

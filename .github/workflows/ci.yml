@@ -36,7 +36,7 @@ jobs:
           DATAROUTE_REQUIRE_DOCKER: "1"
 
   # pyodbc and the Microsoft ODBC driver are only in the worker image, so the SQL Server
-  # suite runs there, against a SQL Server container started next to it.
+  # suites (source and destination) run there, against a SQL Server container started next to it.
   azure-sql:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -54,7 +54,8 @@ jobs:
           -e TESTCONTAINERS_RYUK_DISABLED=true
           -e DATAROUTE_REQUIRE_MSSQL=1
           dataroute-worker:ci
-          uv run --extra azuresql pytest tests/connectors/test_azure_sql.py -q -rs
+          uv run --extra azuresql pytest tests/connectors/test_azure_sql.py
+          tests/connectors/test_azure_sql_destination.py tests/connectors/test_sqlserver.py -q -rs
 
   images:
     runs-on: ubuntu-latest

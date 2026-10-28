@@ -1,6 +1,6 @@
 from dataroute import cloud
 from dataroute.config import Settings
-from dataroute.enums import DeleteStrategy, ReadStrategy, RunStatus, ScheduleType, WriteMode
+from dataroute.enums import DeleteStrategy, ReadStrategy, RunStatus, ScheduleType, TypeChangePolicy, WriteMode
 
 # Human descriptions (tooltip copy) live in the API layer, not the engine core.
 _DESCRIPTIONS = {
@@ -21,6 +21,12 @@ _DESCRIPTIONS = {
         "SOFT_DELETE": "Rows absent at the source are marked with a _deleted_at timestamp "
                        "instead of being removed.",
     },
+    "type_change": {
+        "STOP": "Stop the pipeline with a configuration error until someone changes the "
+                "destination column.",
+        "REBUILD": "Change the destination column: convert its values, or keep them in a renamed "
+                   "column and refill it from the source.",
+    },
     "schedule_type": {
         "FIXED_INTERVAL": "Run on a fixed cadence (every N minutes/hours).",
         "SLA_DRIVEN": "Run as needed to meet a freshness SLA.",
@@ -34,7 +40,7 @@ _DESCRIPTIONS = {
         "MERGING": "Applying staged rows to the final table.",
         "SUCCEEDED": "Completed successfully.",
         "FAILED": "Failed; will be retried up to max_retries.",
-        "CANCELLED": "Stopped before completing.",
+        "CANCELED": "Stopped before completing.",
         "CONFIG_ERROR": "Misconfigured — terminal, never retried.",
     },
 }
@@ -62,6 +68,7 @@ def build_options() -> dict:
         "read_strategies": _options(ReadStrategy, "read_strategy"),
         "write_modes": _options(WriteMode, "write_mode"),
         "delete_strategies": _options(DeleteStrategy, "delete_strategy"),
+        "type_change_policies": _options(TypeChangePolicy, "type_change"),
         "schedule_types": _options(ScheduleType, "schedule_type"),
         "run_statuses": _options(RunStatus, "run_status"),
         "constraints": _CONSTRAINTS,
@@ -85,7 +92,12 @@ def build_connectors(registry) -> list[dict]:
             "config_schema": src.config_schema,
             "supported_strategies": [s.value for s in src.supported_strategies],
             "namespace": (
-                {"key": src.namespace_key, "label": src.namespace_label, "default": src.default_namespace}
+                {
+                    "key": src.namespace_key,
+                    "label": src.namespace_label,
+                    "default": src.default_namespace,
+                    "separator": src.namespace_separator,
+                }
                 if src.namespace_key
                 else None
             ),
@@ -110,12 +122,14 @@ def build_connectors(registry) -> list[dict]:
                     "label": dst.namespace_label,
                     "default": dst.default_namespace,
                     "creatable": dst.namespace_creatable,
+                    "separator": dst.namespace_separator,
                 }
                 if dst.namespace_key
                 else None
             ),
             "target_schema": dst.target_schema or None,
             "max_name_bytes": dst.max_name_bytes,
+            "max_name_chars": dst.max_name_chars,
             "cloud_sign_in": _cloud_sign_in(dst),
             "cloud_replaces": list(dst.cloud_replaces) if dst.cloud_database else None,
             "cloud_needs": dict(dst.cloud_needs) if dst.cloud_database else None,

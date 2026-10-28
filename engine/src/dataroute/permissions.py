@@ -40,9 +40,9 @@ API_KEYS_VIEW = "api_keys:view"
 API_KEYS_CREATE = "api_keys:create"
 # Revoking only takes access away, so it needs no comparison with what the key holds.
 API_KEYS_REVOKE = "api_keys:revoke"
-# A deployment is one organisation; this renames it.
-ORGANISATION_UPDATE = "organisation:update"
-# The organisation's cloud credentials (an Entra service principal, an AWS key), which
+# A deployment is one organization; this renames it.
+ORGANIZATION_UPDATE = "organization:update"
+# The organization's cloud credentials (an Entra service principal, an AWS key), which
 # connections sign in with. Update includes testing one, which signs in to the cloud with it.
 CLOUD_CREDENTIALS_VIEW = "cloud_credentials:view"
 CLOUD_CREDENTIALS_CREATE = "cloud_credentials:create"
@@ -59,21 +59,21 @@ ALL_PERMISSIONS = frozenset({
     AUDIT_VIEW,
     ALERTS_VIEW, ALERTS_CREATE, ALERTS_UPDATE, ALERTS_DELETE,
     API_KEYS_VIEW, API_KEYS_CREATE, API_KEYS_REVOKE,
-    ORGANISATION_UPDATE,
+    ORGANIZATION_UPDATE,
     CLOUD_CREDENTIALS_VIEW, CLOUD_CREDENTIALS_CREATE, CLOUD_CREDENTIALS_UPDATE,
     CLOUD_CREDENTIALS_DELETE,
 })
 
 # What an API key may be given. Never who may sign in, what a role allows, other keys or the
-# organisation's name or cloud credentials: a leaked key that could create a user, a role or a
+# organization's name or cloud credentials: a leaked key that could create a user, a role or a
 # key would leave access behind after it is revoked, a key that could read or replace a cloud
-# credential would reach past DataRoute into the cloud, and renaming the organisation is not
+# credential would reach past DataRoute into the cloud, and renaming the organization is not
 # automation's job. It also spares the user and role rules from comparing a key with a person.
 KEY_GRANTABLE = ALL_PERMISSIONS - frozenset({
     USERS_VIEW, USERS_CREATE, USERS_UPDATE, USERS_SET_ROLE, USERS_DELETE,
     ROLES_VIEW, ROLES_CREATE, ROLES_UPDATE, ROLES_DELETE,
     API_KEYS_VIEW, API_KEYS_CREATE, API_KEYS_REVOKE,
-    ORGANISATION_UPDATE,
+    ORGANIZATION_UPDATE,
     CLOUD_CREDENTIALS_VIEW, CLOUD_CREDENTIALS_CREATE, CLOUD_CREDENTIALS_UPDATE,
     CLOUD_CREDENTIALS_DELETE,
 })
@@ -111,7 +111,7 @@ IMPLIES: dict[str, frozenset[str]] = {
 DESCRIPTIONS: dict[str, str] = {
     PIPELINES_VIEW: "See pipelines and their configuration",
     PIPELINES_CREATE: "Create pipelines",
-    PIPELINES_UPDATE: "Edit a pipeline's name, behaviour and schedule",
+    PIPELINES_UPDATE: "Edit a pipeline's name, behavior and schedule",
     PIPELINES_OPERATE: "Run, pause, resume, disable and enable pipelines, and cancel runs",
     PIPELINES_DELETE: "Delete pipelines, optionally with their destination table",
     CONNECTIONS_VIEW: "See connections",
@@ -135,11 +135,11 @@ DESCRIPTIONS: dict[str, str] = {
     ALERTS_CREATE: "Add alert channels",
     ALERTS_UPDATE: "Edit alert channels and send a test alert",
     ALERTS_DELETE: "Delete alert channels",
-    API_KEYS_VIEW: "See the organisation's API keys",
+    API_KEYS_VIEW: "See the organization's API keys",
     API_KEYS_CREATE: "Create API keys, with permissions you hold",
     API_KEYS_REVOKE: "Revoke any API key",
-    ORGANISATION_UPDATE: "Rename the organisation",
-    CLOUD_CREDENTIALS_VIEW: "See the organisation's cloud credentials (never their secrets)",
+    ORGANIZATION_UPDATE: "Rename the organization",
+    CLOUD_CREDENTIALS_VIEW: "See the organization's cloud credentials (never their secrets)",
     CLOUD_CREDENTIALS_CREATE: "Add cloud credentials",
     CLOUD_CREDENTIALS_UPDATE: "Edit and test cloud credentials, and choose who may use them",
     CLOUD_CREDENTIALS_DELETE: "Delete cloud credentials",

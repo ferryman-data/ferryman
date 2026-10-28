@@ -242,12 +242,12 @@ def test_past_its_deadline_the_thread_stops_the_run_cancels_once_and_goes_quiet(
     mocker.patch("dataroute.worker.heartbeat.log")
     token = uuid.uuid4()
     run_id = _claimed_run(file_engine, token)
-    cancelled, beats = [], []
+    canceled, beats = [], []
     hb = ClaimHeartbeat(
         file_engine, run_id, token, interval_seconds=0.02,
         on_beat=lambda: beats.append(1),
         deadline=time.monotonic() + 0.1, timeout_message="too long",
-        on_timeout=lambda: cancelled.append(1),
+        on_timeout=lambda: canceled.append(1),
     )
     hb.start()
     time.sleep(0.4)
@@ -255,27 +255,27 @@ def test_past_its_deadline_the_thread_stops_the_run_cancels_once_and_goes_quiet(
     time.sleep(0.2)
     hb.stop()
     assert hb.timed_out and hb.lost
-    assert cancelled == [1]
-    # Silent once stopped: a worker whose stuck call could not be cancelled must stop looking
+    assert canceled == [1]
+    # Silent once stopped: a worker whose stuck call could not be canceled must stop looking
     # live, so the orchestrator restarts it.
     assert len(beats) == beats_after
     assert _run_row(file_engine, run_id)[0] == RunStatus.FAILED
 
 
-def test_a_run_finished_before_its_deadline_is_not_cancelled(file_engine, mocker):
+def test_a_run_finished_before_its_deadline_is_not_canceled(file_engine, mocker):
     mocker.patch("dataroute.worker.heartbeat.log")
     token = uuid.uuid4()
     run_id = _claimed_run(file_engine, token)
     with Session(file_engine) as s:
         s.execute(sa.update(PipelineRun).values(status=RunStatus.SUCCEEDED))
         s.commit()
-    cancelled = []
+    canceled = []
     hb = ClaimHeartbeat(
         file_engine, run_id, token, interval_seconds=0.02,
-        deadline=time.monotonic(), timeout_message="x", on_timeout=lambda: cancelled.append(1),
+        deadline=time.monotonic(), timeout_message="x", on_timeout=lambda: canceled.append(1),
     )
     hb.start()
     time.sleep(0.2)
     hb.stop()
     assert not hb.timed_out
-    assert cancelled == []
+    assert canceled == []

@@ -66,7 +66,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const [accessRoles, setAccessRoles] = useState<string[]>(existing?.access_roles ?? [])
   const [roleOptions, setRoleOptions] = useState<AccessRole[] | null>(null)
   const [roleOptionsError, setRoleOptionsError] = useState<string | null>(null)
-  // A password, or one of the organisation's cloud credentials, for a connector that can take
+  // A password, or one of the organization's cloud credentials, for a connector that can take
   // one. Only a choice the user made is state; otherwise it is what the connection has.
   const [signInEdit, setSignInEdit] = useState<SignIn | null>(null)
   const [credentialEdit, setCredentialEdit] = useState<string | null>(null)
@@ -493,7 +493,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
               </label>
               {credentials !== null && credentialOptions.length === 0 && (
                 <p className="muted small">
-                  There is no cloud credential you can use. An admin adds them under Organisation.
+                  There is no cloud credential you can use. An admin adds them under Organization.
                 </p>
               )}
               {credentialsError && <p className="error">{credentialsError}</p>}

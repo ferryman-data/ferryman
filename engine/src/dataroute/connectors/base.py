@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Iterator
 
-from dataroute.enums import DeleteStrategy, WriteMode
+from dataroute.enums import DeleteStrategy, TypeChangePolicy, WriteMode
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 
@@ -39,6 +39,21 @@ class SourceSchema:
 
 
 @dataclass
+class SchemaChanges:
+    # What preparing the destination changed in its table, each as {"column", "change", "from",
+    # "to"}: change is added, widened, converted (in place, values kept), kept_as (the old column
+    # renamed to "to", its values kept there), not_null_set or not_null_dropped. The executor adds
+    # no_longer_in_source for a column that has just left the source.
+    changes: list[dict] = field(default_factory=list)
+    # Columns that a rebuild added and whose existing rows are still NULL: this run must read the
+    # source in full, and the merge fills them where NULL. The destination keeps this with the
+    # table (a marker on the column), so a run that dies after the change still refills.
+    refill: list[str] = field(default_factory=list)
+    # The table's columns the source no longer has, the destination's own aside.
+    not_in_source: list[str] = field(default_factory=list)
+
+
+@dataclass
 class WriteResult:
     records_written: int
     records_skipped: int
@@ -67,6 +82,9 @@ class BaseSource(ABC):
     namespace_key: str | None = None
     namespace_label: str = ""
     default_namespace: str | None = None
+    # What joins a namespace to a stream when one is shown: sales.orders, or a container and its
+    # folder, lake/sales/orders.
+    namespace_separator: str = "."
     # The database a cloud credential signs in to through this connector (cloud.DATABASES); None
     # when it can only sign in with its own password. The settings a credential's sign-in takes
     # the place of: left out with a credential, and those that aren't secrets required without.
@@ -156,6 +174,7 @@ class BaseDestination(ABC):
     namespace_label: str = ""
     default_namespace: str | None = None
     namespace_creatable: bool = False
+    namespace_separator: str = "."
     # As on BaseSource.
     cloud_database: str | None = None
     cloud_replaces: tuple[str, ...] = ("password",)
@@ -168,6 +187,9 @@ class BaseDestination(ABC):
     # The longest a namespace or table name may be, in UTF-8 bytes, or None when it has no
     # limit worth checking. Postgres keeps 63 and silently cuts the rest.
     max_name_bytes: int | None = None
+    # The same in characters, for a database that counts them (SQL Server: 128) and refuses a
+    # longer name rather than cutting it.
+    max_name_chars: int | None = None
 
     def connect_for_namespaces(self, config: dict) -> None:
         # A connection used only to list or create namespaces: some destinations refuse a
@@ -192,7 +214,8 @@ class BaseDestination(ABC):
         stream: str,
         current_schema: SourceSchema,
         primary_key_columns: list[str],
-    ) -> None: ...
+        type_change: TypeChangePolicy = TypeChangePolicy.STOP,
+    ) -> SchemaChanges: ...
 
     @abstractmethod
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None: ...
@@ -205,6 +228,7 @@ class BaseDestination(ABC):
         primary_key_columns: list[str],
         write_mode: WriteMode,
         delete_strategy: DeleteStrategy,
+        refill: list[str] | None = None,
     ) -> WriteResult: ...
 
     @abstractmethod
@@ -215,6 +239,7 @@ class BaseDestination(ABC):
         primary_key_columns: list[str],
         delete_strategy: DeleteStrategy,
         full_snapshot: bool = False,
+        refill: list[str] | None = None,
     ) -> WriteResult: ...
 
     @abstractmethod

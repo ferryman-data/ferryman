@@ -55,6 +55,10 @@ const options: CatalogOptions = {
     { value: 'SOFT_DELETE', description: 'mark' },
     { value: 'IGNORE', description: 'keep' },
   ],
+  type_change_policies: [
+    { value: 'STOP', description: 'stop' },
+    { value: 'REBUILD', description: 'rebuild' },
+  ],
   schedule_types: [{ value: 'MANUAL', description: 'on demand' }],
   run_statuses: [{ value: 'SUCCEEDED', description: 'ok' }],
   run_timeout_default_seconds: 86400,
@@ -143,7 +147,7 @@ beforeEach(() => {
   vi.spyOn(api, 'validatePipeline').mockResolvedValue({ valid: true, errors: [] })
 })
 
-// The Select is a custom listbox portalled to <body>. Target each one via its own label —
+// The Select is a custom listbox portaled to <body>. Target each one via its own label —
 // matching triggers by their placeholder text is ambiguous, since source and destination
 // share one — and wait for the options to arrive, because the trigger mounts before the
 // data behind it has loaded.
@@ -957,7 +961,7 @@ describe('Wizard source namespace', () => {
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('greys out a table that already has a pipeline and says which', async () => {
+  it('grays out a table that already has a pipeline and says which', async () => {
     vi.mocked(api.listStreams).mockResolvedValue({
       streams: ['items', 'orders'],
       pipelines: { orders: { id: 'p1', name: 'sales-orders' } },
@@ -1229,6 +1233,80 @@ describe('Wizard destination target', () => {
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
     fireEvent.change(tableInput(), { target: { value: 'orders_v2' } })
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  it('still finds the pipelines writing a table when the destination cannot be reached', async () => {
+    // The list of writers comes from the control plane; a failed namespace listing hid it.
+    vi.mocked(api.listNamespaces).mockImplementation(async (id: string) => {
+      if (id === 'd1') throw new Error('Could not list namespaces: could not resolve host name')
+      return { namespaces: ['archive', 'public', 'sales'] }
+    })
+    vi.mocked(api.listTargets).mockResolvedValue({
+      targets: [
+        { namespace: 'sales', table: 'orders', pipeline: { id: 'p1', name: 'one' } },
+        { namespace: 'sales', table: 'sales_orders', pipeline: { id: 'p2', name: 'two' } },
+      ],
+    })
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Schema', 'sales')
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'pg-dst (postgres)')
+
+    await screen.findByText(/already writes this table/)
+    expect(screen.getByText(/could not resolve host name/)).toBeInTheDocument()
+  })
+
+  it('joins a container and its folder with the separator the destination declares', async () => {
+    const lake: Connection = {
+      ...connections[2],
+      id: 'd2',
+      name: 'lake',
+      connector: 'azureblob',
+      config: { container: 'lake' },
+    }
+    vi.mocked(api.listConnections).mockResolvedValue([...connections, lake])
+    vi.mocked(api.catalogConnectors).mockResolvedValue([
+      ...catalog(),
+      {
+        name: 'azureblob',
+        display_name: 'Azure Blob Storage',
+        role: 'destination',
+        config_schema: {},
+        supported_write_modes: ['APPEND', 'MERGE', 'REPLACE'],
+        supported_delete_strategies: ['HARD_DELETE', 'SOFT_DELETE', 'IGNORE'],
+        namespace: { key: 'container', label: 'Container', default: null, creatable: false, separator: '/' },
+        target_schema: {
+          properties: {
+            namespace: { type: 'string', title: 'Container', examples: ['lake'] },
+            table: {
+              type: 'string',
+              title: 'Folder',
+              examples: ['sales/orders'],
+              'x-default-from': 'source.stream',
+            },
+          },
+        },
+      },
+    ])
+    vi.mocked(api.listTargets).mockResolvedValue({
+      targets: [{ namespace: 'lake', table: 'orders', pipeline: { id: 'p1', name: 'one' } }],
+    })
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Schema', 'sales')
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'lake (azureblob)')
+
+    await waitFor(() => expect(screen.getByLabelText('Folder')).toHaveValue('sales_orders'))
+    fireEvent.change(screen.getByLabelText('Folder'), { target: { value: 'orders' } })
+    await waitFor(() =>
+      expect(document.querySelector('#wizard-why')?.textContent).toBe('one already writes lake/orders.'),
+    )
+    // The connection fixes the container, which can't be created: there is nothing to list.
+    expect(vi.mocked(api.listNamespaces).mock.calls.map(([id]) => id)).not.toContain('d2')
   })
 
   it('treats a table in another schema as free', async () => {
@@ -1628,5 +1706,24 @@ describe('Wizard source primary key', () => {
     await screen.findByText('Columns & key')
 
     await waitFor(() => expect(boxes().map((b) => b.checked)).toEqual([true, false, false]))
+  })
+})
+
+describe('Wizard type changes', () => {
+  it('stops on a type change unless Rebuild is picked, and sends the pick', async () => {
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await toBehaviorStep()
+    await waitFor(() => expect(offered('type-change')).toEqual(['STOP', 'REBUILD']))
+    const checked = [...document.querySelectorAll<HTMLInputElement>('.option-card input')].find(
+      (i) => i.name === 'type-change' && i.checked,
+    )
+    expect(checked?.closest('label')?.querySelector('.t')?.textContent).toBe('STOP')
+    pick('type-change', 'REBUILD')
+    fireEvent.click(nextButton())
+    await screen.findByText('Create pipeline')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Pipeline name' }), { target: { value: 'orders' } })
+    fireEvent.click(screen.getByText('Create pipeline'))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0]).toMatchObject({ type_change: 'REBUILD' })
   })
 })

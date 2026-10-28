@@ -112,7 +112,7 @@ describe('App routing', () => {
     ['/admin/roles/new', 'roles:create'],
     ['/admin/roles/r1', 'roles:view'],
     ['/admin/api-keys/new', 'api_keys:create'],
-    ['/admin/organisation', 'organisation:update'],
+    ['/admin/organization', 'organization:update'],
     ['/pipelines/new', 'pipelines:create'],
     ['/connections/new', 'connections:create'],
     ['/connections/c1/edit', 'connections:update'],

@@ -27,6 +27,13 @@ class DeleteStrategy(str, enum.Enum):
     IGNORE = "IGNORE"
 
 
+class TypeChangePolicy(str, enum.Enum):
+    # What a run does when a source column's type changes in a way the destination column can't
+    # take by widening: stop with a configuration error, or change the destination column.
+    STOP = "STOP"
+    REBUILD = "REBUILD"
+
+
 class ScheduleType(str, enum.Enum):
     SLA_DRIVEN = "SLA_DRIVEN"
     FIXED_INTERVAL = "FIXED_INTERVAL"
@@ -52,14 +59,14 @@ class RunStatus(str, enum.Enum):
     MERGING = "MERGING"
     SUCCEEDED = "SUCCEEDED"
     FAILED = "FAILED"
-    CANCELLED = "CANCELLED"
+    CANCELED = "CANCELED"
     CONFIG_ERROR = "CONFIG_ERROR"
 
 
 TERMINAL_RUN_STATUSES = frozenset({
     RunStatus.SUCCEEDED,
     RunStatus.FAILED,
-    RunStatus.CANCELLED,
+    RunStatus.CANCELED,
     RunStatus.CONFIG_ERROR,
 })
 

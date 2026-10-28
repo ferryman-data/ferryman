@@ -30,7 +30,7 @@ The images run as an unprivileged user (uid 10001) and start their process direc
 DataRoute has one version for everything: the engine, the API, the web app and the images. It follows [semantic versioning](https://semver.org), tagged `vX.Y.Z`. Before 1.0, a minor release (0.**2**.0) may need you to act when upgrading.
 
 - **Images:** each release publishes `ghcr.io/nathan-sauer/dataroute-api`, `-worker`, `-scheduler` and `-web`. Each is tagged `X.Y.Z`, `X.Y` (which follows the latest patch) and `latest` (the newest release); pin `X.Y.Z` or `X.Y` in a deployment. Run the same version of all four; the API reports its version in `/api/openapi.json` (`info.version`).
-- **Release notes** are the [GitHub Releases](https://github.com/nathan-sauer/DataRoute/releases) and `CHANGELOG.md`, written from the commits since the last release. Read **⚠ BREAKING CHANGES** before upgrading: it lists the migrations, new or changed `DATAROUTE_*` settings and pipeline behaviour changes that need you to act.
+- **Release notes** are the [GitHub Releases](https://github.com/nathan-sauer/DataRoute/releases) and `CHANGELOG.md`, written from the commits since the last release. Read **⚠ BREAKING CHANGES** before upgrading: it lists the migrations, new or changed `DATAROUTE_*` settings and pipeline behavior changes that need you to act.
 - **Upgrading:** run `alembic upgrade head` from the new API image first (see [What to run](#what-to-run)), then replace the API, scheduler, workers and web.
 - **Cutting a release** (maintainers): every merge to `master` updates one open release pull request with the next version and its notes. Merge it when you want to release; that tags the release and publishes the images. Commits must follow [conventional commits](https://www.conventionalcommits.org): `feat` and `fix` decide the next version. Pull request titles must not: a merge commit carries its title, and a typed title would list the change twice.
 
@@ -47,7 +47,7 @@ The image sends `X-Forwarded-For`, so set `DATAROUTE_TRUSTED_PROXIES` on the API
 
 A login proxy in front (HTTP Basic auth, or an SSO proxy that forwards its own `Authorization` header) is fine: the API reads only `Bearer drk_…` as an API key and ignores any other `Authorization` header. Redact `Authorization` in any proxy or APM that logs request headers, since it carries API keys; DataRoute never logs it.
 
-`web/check-image.sh` builds the image and checks these behaviours against a stub API; CI runs it.
+`web/check-image.sh` builds the image and checks these behaviors against a stub API; CI runs it.
 
 ## Health probes
 
@@ -70,14 +70,14 @@ On Kubernetes, point `livenessProbe` and `readinessProbe` at these paths. The li
 
 Every engine process serves Prometheus metrics at `GET /metrics` on `DATAROUTE_OPS_PORT` (9110), as text or OpenMetrics, whichever the scraper asks for. Scrape all of them. The API's metrics are deliberately not on port 8000, which the web image exposes.
 
-No metric carries a pipeline or organisation label: series would grow with every customer, and which pipeline is failing is the product's question (the UI and alerts answer it), not the metrics backend's. The database is the record of every run and its row counts; the counters below are the same events added up for operators and lose increments when a process restarts. For per-pipeline charts in Grafana, query `pipeline_runs` through a Postgres data source.
+No metric carries a pipeline or organization label: series would grow with every customer, and which pipeline is failing is the product's question (the UI and alerts answer it), not the metrics backend's. The database is the record of every run and its row counts; the counters below are the same events added up for operators and lose increments when a process restarts. For per-pipeline charts in Grafana, query `pipeline_runs` through a Postgres data source.
 
 | Metric | Type | From | What it says |
 |---|---|---|---|
-| `dataroute_runs_finished_total{outcome}` | counter | worker | Runs a worker stopped executing: `succeeded`, `failed`, `config_error`, `cancelled`, `timed_out` (stopped at its time limit), `handed_back` (a graceful stop returned it to the queue) or `claim_lost` (cancelled, or re-queued under it). |
+| `dataroute_runs_finished_total{outcome}` | counter | worker | Runs a worker stopped executing: `succeeded`, `failed`, `config_error`, `canceled`, `timed_out` (stopped at its time limit), `handed_back` (a graceful stop returned it to the queue) or `claim_lost` (canceled, or re-queued under it). |
 | `dataroute_run_duration_seconds{outcome}` | histogram | worker | Time a worker spent on a run, claim to finish. |
 | `dataroute_rows_total{kind}` | counter | worker | Rows moved by successful runs: `extracted`, `inserted`, `updated`, `deleted` (the last three only where the destination can tell). |
-| `dataroute_worker_busy` | gauge | worker | 1 while executing a run. Averaged over workers, it is utilisation. |
+| `dataroute_worker_busy` | gauge | worker | 1 while executing a run. Averaged over workers, it is utilization. |
 | `dataroute_worker_loop_errors_total` | counter | worker | Claiming or bookkeeping that raised, apart from runs' own failures. |
 | `dataroute_heartbeat_failures_total` | counter | worker | Claim heartbeats that could not reach the database. Enough in a row and the sweep re-queues a live run. |
 | `dataroute_runs_active{status}` | gauge | scheduler | Runs in each active status (`QUEUED` … `MERGING`), across the deployment, as of the last tick. |

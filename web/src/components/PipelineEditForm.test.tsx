@@ -17,6 +17,10 @@ const options: CatalogOptions = {
     { value: 'REPLACE', description: 'truncate and load' },
   ],
   delete_strategies: [{ value: 'IGNORE', description: 'keep deletes' }],
+  type_change_policies: [
+    { value: 'STOP', description: 'stop' },
+    { value: 'REBUILD', description: 'rebuild' },
+  ],
   schedule_types: [
     { value: 'FIXED_INTERVAL', description: 'every N seconds' },
     { value: 'SLA_DRIVEN', description: 'keep data fresh' },
@@ -442,5 +446,20 @@ describe('PipelineEditForm', () => {
       expect(screen.queryByText(/taken from the source/i)).toBeNull()
       expect(screen.queryByText(/differs from the source/i)).toBeNull()
     })
+  })
+})
+
+describe('PipelineEditForm type changes', () => {
+  it('shows the saved type-change policy and saves a new one', async () => {
+    stubCatalog()
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+    renderForm(pipeline({ type_change: 'STOP' }))
+    const rebuild = await screen.findByText('REBUILD')
+    fireEvent.click(rebuild)
+    const save = screen.getByText('Save changes') as HTMLButtonElement
+    await waitFor(() => expect(save.disabled).toBe(false))
+    fireEvent.click(save)
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1].type_change).toBe('REBUILD')
   })
 })

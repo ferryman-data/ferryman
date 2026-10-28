@@ -157,7 +157,7 @@ def test_update_applies_only_sent_fields(client, user):
     assert body["primary_key_columns"] == ["id"]
 
 
-def test_update_can_change_behaviour(client, user):
+def test_update_can_change_behavior(client, user):
     _login(client, user)
     p = _make(client)
     res = client.patch(
@@ -235,7 +235,7 @@ def _mark_running(api_engine, pipeline_id, tenant_id):
         s.commit()
 
 
-def test_behaviour_edit_blocked_during_active_run(client, user, api_engine):
+def test_behavior_edit_blocked_during_active_run(client, user, api_engine):
     _login(client, user)
     p = _make(client)
     _mark_running(api_engine, p["id"], user.tenant_id)
@@ -258,7 +258,7 @@ def test_name_and_schedule_edit_allowed_during_active_run(client, user, api_engi
     assert res.json()["name"] == "renamed mid-run"
 
 
-def test_noop_behaviour_patch_allowed_during_active_run(client, user, api_engine):
+def test_noop_behavior_patch_allowed_during_active_run(client, user, api_engine):
     _login(client, user)
     p = _make(client)
     _mark_running(api_engine, p["id"], user.tenant_id)
@@ -1435,9 +1435,9 @@ def test_a_pipeline_reports_where_it_writes_by_default(client, user):
 
     made = client.post("/pipelines", json=_payload(s, d)).json()
 
-    assert made["writes_to"] == {"namespace": "public", "table": "orders"}
+    assert made["writes_to"] == {"namespace": "public", "table": "orders", "separator": "."}
     assert client.get(f"/pipelines/{made['id']}").json()["writes_to"] == {
-        "namespace": "public", "table": "orders"}
+        "namespace": "public", "table": "orders", "separator": "."}
 
 
 def test_a_pipeline_reports_the_target_it_was_given(client, user):
@@ -1447,7 +1447,7 @@ def test_a_pipeline_reports_the_target_it_was_given(client, user):
     made = client.post("/pipelines", json=_payload(
         s, d, target_config={"namespace": "archive", "table": "orders_copy"})).json()
 
-    assert made["writes_to"] == {"namespace": "archive", "table": "orders_copy"}
+    assert made["writes_to"] == {"namespace": "archive", "table": "orders_copy", "separator": "."}
 
 
 def test_the_connections_own_schema_is_where_it_writes_when_the_target_names_none(client, user):
@@ -1457,7 +1457,7 @@ def test_the_connections_own_schema_is_where_it_writes_when_the_target_names_non
 
     made = client.post("/pipelines", json=_payload(s, pinned, target_config={"table": "t"})).json()
 
-    assert made["writes_to"] == {"namespace": "warehouse", "table": "t"}
+    assert made["writes_to"] == {"namespace": "warehouse", "table": "t", "separator": "."}
 
 
 def test_the_list_reports_it_for_every_pipeline(client, user):
@@ -1470,8 +1470,8 @@ def test_the_list_reports_it_for_every_pipeline(client, user):
     listed = {p["name"]: p["writes_to"] for p in client.get("/pipelines").json()}
 
     assert listed == {
-        "a": {"namespace": "public", "table": "a_t"},
-        "b": {"namespace": "dst2", "table": "b_t"},
+        "a": {"namespace": "public", "table": "a_t", "separator": "."},
+        "b": {"namespace": "dst2", "table": "b_t", "separator": "."},
     }
 
 
@@ -1484,7 +1484,7 @@ def test_a_pipeline_whose_destination_connector_is_gone_still_lists(client, user
     got = client.get(f"/pipelines/{made['id']}")
 
     assert got.status_code == 200
-    assert got.json()["writes_to"] == {"namespace": None, "table": "orders"}
+    assert got.json()["writes_to"] == {"namespace": None, "table": "orders", "separator": "."}
 
 
 def test_a_pipeline_reports_where_it_reads_by_default(client, user):
@@ -1493,9 +1493,9 @@ def test_a_pipeline_reports_where_it_reads_by_default(client, user):
 
     made = client.post("/pipelines", json=_payload(s, d)).json()
 
-    assert made["reads_from"] == {"namespace": "public", "table": "orders"}
+    assert made["reads_from"] == {"namespace": "public", "table": "orders", "separator": "."}
     assert client.get(f"/pipelines/{made['id']}").json()["reads_from"] == {
-        "namespace": "public", "table": "orders"}
+        "namespace": "public", "table": "orders", "separator": "."}
 
 
 def test_a_pipeline_reports_the_connector_at_each_end(client, user):
@@ -1516,7 +1516,7 @@ def test_a_pipeline_reports_the_namespace_it_was_given_to_read(client, user):
     made = client.post("/pipelines", json=_payload(
         s, d, read_config={"cursor_column": "updated_at", "namespace": "sales"})).json()
 
-    assert made["reads_from"] == {"namespace": "sales", "table": "orders"}
+    assert made["reads_from"] == {"namespace": "sales", "table": "orders", "separator": "."}
 
 
 def test_the_source_connections_own_schema_is_where_it_reads(client, user):
@@ -1526,7 +1526,7 @@ def test_the_source_connections_own_schema_is_where_it_reads(client, user):
 
     made = client.post("/pipelines", json=_payload(pinned, d)).json()
 
-    assert made["reads_from"] == {"namespace": "archive", "table": "orders"}
+    assert made["reads_from"] == {"namespace": "archive", "table": "orders", "separator": "."}
 
 
 def test_the_list_reports_where_each_pipeline_reads(client, user):
@@ -1539,8 +1539,8 @@ def test_the_list_reports_where_each_pipeline_reads(client, user):
     listed = {p["name"]: p["reads_from"] for p in client.get("/pipelines").json()}
 
     assert listed == {
-        "a": {"namespace": "public", "table": "a_t"},
-        "b": {"namespace": "archive", "table": "b_t"},
+        "a": {"namespace": "public", "table": "a_t", "separator": "."},
+        "b": {"namespace": "archive", "table": "b_t", "separator": "."},
     }
 
 
@@ -1552,6 +1552,27 @@ def test_a_destination_table_name_over_the_destinations_limit_is_refused(client,
 
     assert r.status_code == 400
     assert "64 bytes" in r.json()["detail"] and "63" in r.json()["detail"]
+
+
+def test_a_delta_folder_the_destination_cant_take_is_refused_on_create(client, user):
+    # The source table's name is the folder by default, and isn't checked by target_config.
+    _login(client, user)
+    s, _ = _connections(client)
+    lake = client.post("/connections", json={
+        "name": "lake", "role": "destination", "connector": "azureblob",
+        "config": {"account": "acct", "container": "lake", "sas_token": "sv=1&sig=x"},
+    }).json()["id"]
+
+    refused = client.post("/pipelines", json=_payload(s, lake, name="a", stream="my orders"))
+    named = client.post("/pipelines", json=_payload(s, lake, name="b", stream="my orders",
+                                                    target_config={"table": "sales/my-orders"}))
+
+    assert refused.status_code == 400
+    assert "can't be used: use letters, digits" in refused.json()["detail"]
+    assert "name the destination table" in refused.json()["detail"]
+    assert named.status_code == 201
+    # A folder is shown in its container as its path is: lake/sales/my-orders.
+    assert named.json()["writes_to"] == {"namespace": "lake", "table": "sales/my-orders", "separator": "/"}
 
 
 def test_the_limit_counts_bytes_not_characters_in_the_api_too(client, user):
@@ -1733,3 +1754,62 @@ def test_read_options_are_fixed_once_the_pipeline_exists(client, user):
     kept = client.patch(f"/pipelines/{p['id']}", json={"read_config": {"cursor_column": "_file_modified_at"}})
     assert kept.status_code == 200, kept.text
     assert kept.json()["read_config"]["options"] == _CSV
+
+
+def test_a_pipeline_stops_on_a_type_change_unless_set_to_rebuild(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    stops = client.post("/pipelines", json=_payload(s, d)).json()
+    assert stops["type_change"] == "STOP"
+    assert stops["columns_not_in_source"] == []
+    rebuilds = client.post("/pipelines", json=_payload(s, d, name="p2", stream="o2", type_change="REBUILD"))
+    assert rebuilds.status_code == 201
+    assert rebuilds.json()["type_change"] == "REBUILD"
+    bad = client.post("/pipelines", json=_payload(s, d, name="p3", stream="o3", type_change="ALTER"))
+    assert bad.status_code == 400
+
+
+def test_the_type_change_policy_is_a_behavior_edit(client, user, api_engine):
+    # Rebuild changes destination columns, so it is edited like the write mode: not mid-run.
+    _login(client, user)
+    p = _make(client)
+    res = client.patch(f"/pipelines/{p['id']}", json={"type_change": "REBUILD"})
+    assert res.status_code == 200
+    assert res.json()["type_change"] == "REBUILD"
+    assert client.patch(f"/pipelines/{p['id']}", json={"type_change": "SOMETIMES"}).status_code == 400
+    _mark_running(api_engine, p["id"], user.tenant_id)
+    blocked = client.patch(f"/pipelines/{p['id']}", json={"type_change": "STOP"})
+    assert blocked.status_code == 409
+    # The same value is no change, and passes.
+    assert client.patch(f"/pipelines/{p['id']}", json={"type_change": "REBUILD"}).status_code == 200
+
+
+def test_a_pipeline_and_its_runs_show_what_changed_in_the_destination(client, user, api_engine):
+    from datetime import datetime, timezone
+    from sqlalchemy import update
+    from sqlalchemy.orm import Session
+    from dataroute.db.models.pipeline import Pipeline
+    from dataroute.db.models.pipeline_run import PipelineRun
+    from dataroute.enums import RunStatus
+
+    _login(client, user)
+    p = _make(client)
+    changes = [{"column": "legacy", "change": "no_longer_in_source"}]
+    with Session(api_engine) as s:
+        s.execute(update(Pipeline).where(Pipeline.id == uuid.UUID(p["id"]))
+                  .values(columns_not_in_source=["legacy"]))
+        s.add(PipelineRun(
+            id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(p["id"]),
+            status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc), schema_changes=changes,
+        ))
+        s.commit()
+    assert client.get(f"/pipelines/{p['id']}").json()["columns_not_in_source"] == ["legacy"]
+    (run,) = client.get(f"/pipelines/{p['id']}/runs").json()["items"]
+    assert run["schema_changes"] == changes
+
+
+def test_the_catalog_describes_each_type_change_policy(client, user):
+    _login(client, user)
+    options = client.get("/catalog/options").json()
+    assert [o["value"] for o in options["type_change_policies"]] == ["STOP", "REBUILD"]
+    assert all(o["description"] for o in options["type_change_policies"])

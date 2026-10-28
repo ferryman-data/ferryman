@@ -62,7 +62,7 @@ def set_restart(db, tenant_id, pipeline_id, payload) -> dict:
             status_code=400,
             detail="A FULL_LOAD pipeline reads the whole table on every run; there is nothing to restart",
         )
-    # Like a behaviour edit: the run in progress has already read where it starts from.
+    # Like a behavior edit: the run in progress has already read where it starts from.
     _assert_no_active_run(db, row.id)
     now = datetime.now(timezone.utc).isoformat()
     if payload.from_ == "start":

@@ -30,13 +30,13 @@ function setup(over: Partial<Parameters<typeof RouteStep>[0]> = {}) {
   return props
 }
 
-const labelled = (text: string) =>
+const labeled = (text: string) =>
   [...document.querySelectorAll('label')]
     .find((l) => l.textContent?.startsWith(text))
     ?.querySelector('button[role=combobox]') as HTMLElement | undefined
 
 async function chooseIn(labelText: string, optionText: string) {
-  fireEvent.click(labelled(labelText) as HTMLElement)
+  fireEvent.click(labeled(labelText) as HTMLElement)
   await waitFor(() => expect(document.querySelectorAll('[role=option]').length).toBeGreaterThan(0))
   const opt = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
     (o) => o.textContent === optionText,
@@ -47,29 +47,29 @@ async function chooseIn(labelText: string, optionText: string) {
 describe('RouteStep progressive disclosure', () => {
   it('shows only the source picker before anything is chosen', () => {
     setup()
-    expect(labelled('Source connection')).toBeTruthy()
+    expect(labeled('Source connection')).toBeTruthy()
     // Nothing to pick a table from, and no destination until a table is chosen.
-    expect(labelled('Table / stream')).toBeFalsy()
-    expect(labelled('Destination connection')).toBeFalsy()
+    expect(labeled('Table / stream')).toBeFalsy()
+    expect(labeled('Destination connection')).toBeFalsy()
   })
 
   it('reveals the table picker once streams have loaded', () => {
     setup({ sourceConnId: 's1', streams: ['orders', 'customers'] })
-    expect(labelled('Table / stream')).toBeTruthy()
-    expect(labelled('Destination connection')).toBeFalsy()
+    expect(labeled('Table / stream')).toBeTruthy()
+    expect(labeled('Destination connection')).toBeFalsy()
   })
 
   it('says it is loading the tables until they arrive', () => {
     setup({ sourceConnId: 's1' })
     expect(screen.getByText('Loading tables…')).toBeInTheDocument()
-    expect(labelled('Table / stream')).toBeFalsy()
+    expect(labeled('Table / stream')).toBeFalsy()
   })
 
   it('says when there is nothing to read, rather than showing nothing', () => {
     setup({ sourceConnId: 's1', streams: [] })
     expect(screen.getByText('Nothing to read in this connection.')).toBeInTheDocument()
     expect(screen.queryByText('Loading tables…')).not.toBeInTheDocument()
-    expect(labelled('Table / stream')).toBeFalsy()
+    expect(labeled('Table / stream')).toBeFalsy()
   })
 
   it('offers another namespace when the chosen one is empty', () => {
@@ -109,7 +109,7 @@ describe('RouteStep progressive disclosure', () => {
 
   it('reveals the destination only once a table is picked', () => {
     setup({ sourceConnId: 's1', streams: ['orders'], stream: 'orders' })
-    expect(labelled('Destination connection')).toBeTruthy()
+    expect(labeled('Destination connection')).toBeTruthy()
     expect(screen.getByText(/Target table = source table \(orders\)/)).toBeInTheDocument()
   })
 })
@@ -143,12 +143,12 @@ describe('RouteStep selection', () => {
 describe('RouteStep namespace', () => {
   it('has no selector when the source has none', () => {
     setup({ sourceConnId: 's1', streams: ['orders'] })
-    expect(labelled('Schema')).toBeUndefined()
+    expect(labeled('Schema')).toBeUndefined()
   })
 
   it("shows the connector's word for it once a source is picked, not before", () => {
     setup({ namespaceLabel: 'Database' })
-    expect(labelled('Database')).toBeUndefined()
+    expect(labeled('Database')).toBeUndefined()
   })
 
   it('offers the namespaces and reports the one chosen', async () => {
@@ -168,14 +168,14 @@ describe('RouteStep namespace', () => {
       namespaces: null,
       streams: ['orders'],
     })
-    const trigger = labelled('Schema') as HTMLButtonElement
+    const trigger = labeled('Schema') as HTMLButtonElement
     expect(trigger.disabled).toBe(true)
     expect(trigger.textContent).toContain('sales')
   })
 
   it('shows a restored choice while the list is still loading', () => {
     setup({ sourceConnId: 's1', namespaceLabel: 'Schema', namespace: 'sales', namespaces: null })
-    expect((labelled('Schema') as HTMLButtonElement).textContent).toContain('sales')
+    expect((labeled('Schema') as HTMLButtonElement).textContent).toContain('sales')
   })
 
   it('puts the selector between the source and the tables', () => {
@@ -193,7 +193,7 @@ describe('RouteStep namespace', () => {
       taken: { orders: { id: 'p1', name: 'sales-orders' } },
     })
 
-    fireEvent.click(labelled('Table / stream') as HTMLElement)
+    fireEvent.click(labeled('Table / stream') as HTMLElement)
     const orders = [...document.querySelectorAll<HTMLElement>('[role=option]')].find((o) =>
       o.textContent?.startsWith('orders'),
     ) as HTMLElement
@@ -206,7 +206,7 @@ describe('RouteStep namespace', () => {
 
   it('is not fooled by a table named like an object property', () => {
     setup({ sourceConnId: 's1', streams: ['constructor', 'toString'], taken: {} })
-    fireEvent.click(labelled('Table / stream') as HTMLElement)
+    fireEvent.click(labeled('Table / stream') as HTMLElement)
     const disabled = document.querySelectorAll('[role=option][aria-disabled=true]')
     expect(disabled.length).toBe(0)
   })
@@ -222,7 +222,7 @@ describe('RouteStep connection access', () => {
       ],
       onSelectSource,
     })
-    fireEvent.click(labelled('Source connection') as HTMLElement)
+    fireEvent.click(labeled('Source connection') as HTMLElement)
     const option = await screen.findByRole('option', { name: /finance/ })
     expect(option).toHaveAttribute('aria-disabled', 'true')
     expect(option).toHaveTextContent('No access: restricted to other roles')

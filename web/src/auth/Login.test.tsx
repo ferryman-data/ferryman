@@ -73,7 +73,7 @@ describe('Login', () => {
     await waitFor(() => expect(screen.queryByText('Invalid credentials')).toBeNull())
   })
 
-  it('renders the colour-cycling backdrop zones', () => {
+  it('renders the color-cycling backdrop zones', () => {
     setup()
     // Three zones, each carrying its own duration custom property.
     expect(document.querySelectorAll('.hex-zone').length).toBe(3)

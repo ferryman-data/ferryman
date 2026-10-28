@@ -27,7 +27,7 @@ from deltalake import DeltaTable, write_deltalake
 
 from dataroute.connectors.base import JsonText
 from dataroute.connectors.destinations.postgres import PostgresDestination
-from dataroute.connectors import endpoints
+from dataroute.connectors import blob, endpoints
 from dataroute.connectors.endpoints import Endpoint
 from dataroute.connectors.registry import ConnectorRegistry
 from dataroute.connectors.sources import azure_blob
@@ -128,8 +128,8 @@ class FakeStorage:
 def storage(mocker):
     fake = FakeStorage()
     mocker.patch.object(azure_blob, "check_endpoint", return_value=Endpoint("192.0.2.10", False))
-    fake.pinned = mocker.patch.object(azure_blob, "pinned_pool", return_value=fake)
-    mocker.patch.object(azure_blob, "proxied", return_value=False)
+    fake.pinned = mocker.patch.object(blob, "pinned_pool", return_value=fake)
+    mocker.patch.object(blob, "proxied", return_value=False)
     return fake
 
 
@@ -159,7 +159,7 @@ def test_connect_signs_in_with_the_sas_to_the_checked_address(storage):
     url, headers = storage.requests[-1]
     assert urllib.parse.urlsplit(url).query.endswith(SAS)
     assert "authorization" not in headers
-    assert headers["x-ms-version"] == azure_blob._API_VERSION
+    assert headers["x-ms-version"] == blob._API_VERSION
     azure_blob.check_endpoint.assert_called_once_with(HOST, 443)
     (host, address), _ = storage.pinned.call_args
     assert (host, address) == (HOST, "192.0.2.10")
@@ -271,10 +271,10 @@ def https_storage(storage, mocker, tmp_path):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     storage.port, storage.ca = server.server_address[1], str(cert_file)
     mocker.patch.object(azure_blob, "check_endpoint", return_value=Endpoint("127.0.0.1", False))
-    mocker.patch.object(azure_blob, "pinned_pool", functools.partial(
+    mocker.patch.object(blob, "pinned_pool", functools.partial(
         endpoints.pinned_pool, port=server.server_address[1], ca_certs=str(cert_file),
     ))
-    mocker.patch.object(azure_blob, "_BACKOFF_SECONDS", 0)
+    mocker.patch.object(blob, "_BACKOFF_SECONDS", 0)
     yield storage
     server.shutdown()
     server.server_close()
@@ -312,7 +312,7 @@ def test_retries_end_in_a_connection_error_that_names_no_sas(https_storage):
     https_storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
     source = _source()
     source.discover("sales")
-    https_storage.fail_next = ["drop"] * (azure_blob._RETRIES + 1)
+    https_storage.fail_next = ["drop"] * (blob._RETRIES + 1)
     with pytest.raises(ConnectionError, match="Could not reach Azure Storage") as exc:
         _rows(source)
     assert not isinstance(exc.value, PipelineConfigError)
@@ -730,7 +730,7 @@ def test_cancel_stops_a_read_between_chunks(storage):
     source = _source()
     source.discover("sales")
     source.cancel()
-    with pytest.raises(RuntimeError, match="cancelled"):
+    with pytest.raises(RuntimeError, match="canceled"):
         _rows(source)
 
 
@@ -1044,8 +1044,8 @@ def test_delta_errors_say_storages_reason_and_only_the_tables_own_are_config_err
         "Kernel error -> Generic MicrosoftAzure error\n  \x1b[31m↳\x1b[0m Error performing GET "
         "https://acct.blob.core.windows.net/data/x?sig=secret in 10s\n  \x1b[31m↳\x1b[0m tcp connect error"
     )
-    assert azure_blob._delta_reason(refused) == "AuthorizationFailure: Server failed to authenticate the request."
-    assert azure_blob._delta_reason(unreachable) == (
+    assert blob._delta_reason(refused) == "AuthorizationFailure: Server failed to authenticate the request."
+    assert blob._delta_reason(unreachable) == (
         "Generic MicrosoftAzure error: Error performing GET https://acct.blob.core.windows.net/data/x in 10s: "
         "tcp connect error"
     )
@@ -1273,7 +1273,7 @@ def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_from_
 def test_cdc_from_a_delta_table_lands_in_postgres_with_its_deletes(delta, pg_config, session, tenant):
     # On local disk, not the emulator: Azurite ignores List Blobs' startFrom, which delta-rs
     # lists a table's log with from a version on, so it can't read changes there ("Invalid
-    # table version: 1"). Storage itself honours it (API version 2023-05-03 on).
+    # table version: 1"). Storage itself honors it (API version 2023-05-03 on).
     uri = str(delta("orders"))
     write_deltalake(uri, pa.table({"id": [1, 2, 3], "v": ["a", "b", "c"]}), configuration=FEED)
     dst = psycopg2.connect(**pg_config)

@@ -175,14 +175,15 @@ def mssql_config(_mssql_container):
 
 @pytest.fixture(scope="session")
 def azurite():
-    # The Blob service's emulator, for the Delta reader: delta-rs makes its own connections, so
-    # the FakeStorage the other Blob tests patch in can't stand in for it.
+    # The Blob service's emulator, for the Delta reader and writer: delta-rs makes its own
+    # connections, so the FakeStorage the other Blob tests patch in can't stand in for it.
+    # 3.35.0 refused every Delta commit after version 1 ("Invalid table version: 1").
     try:
         from testcontainers.azurite import AzuriteContainer
     except ImportError:
         unavailable("DOCKER", "testcontainers not installed")
     try:
-        container = AzuriteContainer("mcr.microsoft.com/azure-storage/azurite:3.35.0")
+        container = AzuriteContainer("mcr.microsoft.com/azure-storage/azurite:3.37.0")
         container.start()
     except Exception as exc:
         unavailable("DOCKER", f"Azurite container unavailable (is Docker running?): {exc}", broken=True)

@@ -61,10 +61,20 @@ export interface JsonSchemaProp {
   examples?: (string | number)[]
   minLength?: number
   maxLength?: number
+  // A name a destination takes, and what to say when one doesn't match.
+  pattern?: string
+  'x-pattern-hint'?: string
   // A source's read settings: each choice's name on the form, and the value (or any of the
   // values) of other settings this one is shown for.
   'x-enum-titles'?: Record<string, string>
   'x-when'?: Record<string, string | string[]>
+}
+
+// A table inside its namespace, as the server says to show it: sales.orders, lake/sales/orders.
+export interface Place {
+  namespace: string | null
+  table: string
+  separator?: string
 }
 
 // What a source says a pipeline may set about how it reads its stream (a folder's file format),
@@ -98,12 +108,15 @@ export interface ConnectorCatalogEntry {
   supported_strategies?: string[]
   // Sources with a level above their streams (a schema, a database) that a connection may
   // leave unset: the config key it lives under, the connector's word for it, its default.
-  namespace?: { key: string; label: string; default: string | null; creatable?: boolean }
+  // separator: what joins a namespace to a table when one is shown ('.', or '/' for a container).
+  namespace?: { key: string; label: string; default: string | null; creatable?: boolean; separator?: string }
   // Destinations: what a pipeline can set about where it writes (namespace, table).
   target_schema?: TargetSchema
   read_schema?: ReadSchema | null
   // The longest a destination's schema or table name may be, in UTF-8 bytes; absent for none.
   max_name_bytes?: number | null
+  // The same in characters (UTF-16 units, as JavaScript counts them), for SQL Server.
+  max_name_chars?: number | null
   supported_write_modes?: string[]
   supported_delete_strategies?: string[]
   // The clouds whose credentials it can sign in with instead of a password.
@@ -162,6 +175,8 @@ export interface CatalogOptions {
   read_strategies: EnumOption[]
   write_modes: EnumOption[]
   delete_strategies: EnumOption[]
+  // What a run does when a source column's type changes incompatibly: STOP or REBUILD.
+  type_change_policies: EnumOption[]
   schedule_types: EnumOption[]
   run_statuses: EnumOption[]
   constraints: MatrixConstraints
@@ -213,15 +228,19 @@ export interface Pipeline {
   schedule_config: Record<string, unknown> | null
   // null: the deployment's default limit.
   run_timeout_seconds?: number | null
+  // STOP or REBUILD; absent from a server before the setting existed.
+  type_change?: string
+  // The destination's columns the source no longer has, as the latest run found them.
+  columns_not_in_source?: string[]
   status: string
   last_run?: { id: string; status: string; queued_at: string | null; completed_at: string | null } | null
   next_run?: NextRun | null
   // Where the pipeline writes, as the server works it out (the connection's namespace and the
   // stream's name unless the pipeline says otherwise).
-  writes_to?: { namespace: string | null; table: string } | null
+  writes_to?: Place | null
   // Where it reads, the same way: the pipeline's namespace, else the connection's, else the
   // connector's default.
-  reads_from?: { namespace: string | null; table: string } | null
+  reads_from?: Place | null
   // Set from "Restart from…": where the next run starts instead of the last checkpoint, until a
   // run succeeds.
   restart?: Restart | null
@@ -254,6 +273,7 @@ export interface PipelineCreate {
   primary_key_columns: string[]
   read_config?: Record<string, unknown> | null
   target_config?: Record<string, string> | null
+  type_change?: string
   schedule_type: string
   schedule_config?: Record<string, unknown> | null
   run_timeout_seconds?: number | null
@@ -288,6 +308,24 @@ export interface Run {
   records_deleted: number | null
   error_message: string | null
   checkpoint_data: Record<string, unknown> | null
+  // What the run changed in the destination table; null or absent when nothing.
+  schema_changes?: SchemaChange[] | null
+}
+
+export interface SchemaChange {
+  column: string
+  change:
+    | 'added'
+    | 'widened'
+    | 'converted'
+    | 'kept_as'
+    | 'no_longer_in_source'
+    | 'not_null_set'
+    | 'not_null_dropped'
+  from?: string
+  to?: string
+  // kept_as: where the column's earlier values are.
+  kept_as?: string
 }
 
 // Totals over successful runs: a pipeline's, or the whole tenant's. The change counts start at changes_counted_since:
@@ -305,7 +343,7 @@ export interface RunStats {
 
 export type CloudProvider = 'azure' | 'aws'
 
-// An organisation's sign-in to a cloud, which connections can use. Its secret (Azure's client
+// An organization's sign-in to a cloud, which connections can use. Its secret (Azure's client
 // secret, AWS's secret access key) is write-only: it is never sent back.
 export interface CloudCredential {
   id: string
@@ -353,7 +391,7 @@ export interface AlertDelivery {
 export interface ApiKey {
   id: string
   name: string
-  // The key's first characters, to recognise it; never enough to use it.
+  // The key's first characters, to recognize it; never enough to use it.
   prefix: string
   permissions: string[]
   // The restricted connections the key may use.
@@ -462,8 +500,8 @@ export const api = {
   login: (email: string, password: string) => request<User>('POST', '/auth/login', { email, password }),
   logout: () => request<void>('POST', '/auth/logout'),
   me: () => request<User>('GET', '/me'),
-  renameOrganisation: (name: string) =>
-    request<{ id: string; name: string }>('PATCH', '/organisation', { name }),
+  renameOrganization: (name: string) =>
+    request<{ id: string; name: string }>('PATCH', '/organization', { name }),
 
   listAudit: (params?: { action?: string; limit?: number; offset?: number }) => {
     const q = new URLSearchParams()

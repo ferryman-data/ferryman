@@ -1,8 +1,8 @@
 # Signing in to a database with a cloud credential
 
-A Postgres, Azure SQL or Azure Blob Storage connection can sign in with one of the organisation's
+A Postgres, Azure SQL or Azure Blob Storage connection can sign in with one of the organization's
 cloud credentials instead of a password (or SAS token): for each connection it opens, DataRoute asks the cloud for a token and
-signs in with it. Set the credential up once under **Organisation**, then pick **Sign in with:
+signs in with it. Set the credential up once under **Organization**, then pick **Sign in with:
 Cloud credential** on the connection.
 
 Every cloud sign-in needs:
@@ -20,7 +20,7 @@ Every cloud sign-in needs:
 1. **App registration.** In Microsoft Entra ID, register an app (or reuse one) and add a client
    secret. Note the directory (tenant) ID, the application (client) ID, the secret and the app's
    display name.
-2. **Cloud credential.** Under **Organisation → New cloud credential**, choose Microsoft Azure and
+2. **Cloud credential.** Under **Organization → New cloud credential**, choose Microsoft Azure and
    enter the directory ID, client ID and secret. **Test sign-in** should answer "signed in as App
    … in directory …".
 3. **Entra on the server.** On the server's **Authentication** page, allow Microsoft Entra
@@ -56,7 +56,7 @@ Every cloud sign-in needs:
    Then grant it what the connection needs, as for any role.
 3. **IAM permission.** Give the IAM user (or the role the credential assumes) `rds-db:connect` on
    `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId or cluster resource id>/dataroute`.
-4. **Cloud credential.** Under **Organisation → New cloud credential**, choose Amazon Web Services
+4. **Cloud credential.** Under **Organization → New cloud credential**, choose Amazon Web Services
    with the access key ID and secret, a region, and the role ARN if it should assume one. **Test
    sign-in** should answer with the ARN.
 5. **Connection.** Host the instance or cluster endpoint (`….<region>.rds.amazonaws.com`; the token
@@ -69,12 +69,19 @@ Every cloud sign-in needs:
 1. **App registration and cloud credential**, as steps 1 and 2 for Azure Postgres above.
 2. **Entra admin on the server.** On the logical server's (or managed instance's) **Microsoft Entra
    ID** page, set yourself or a group you're in as the Microsoft Entra admin.
-3. **A user for the app.** Connect to the database the connection reads, as that admin (Azure Data
+3. **A user for the app.** Connect to the database the connection reads or writes, as that admin (Azure Data
    Studio or SSMS with Microsoft Entra sign-in), and run:
 
    ```sql
    CREATE USER [<app display name>] FROM EXTERNAL PROVIDER;
    ALTER ROLE db_datareader ADD MEMBER [<app display name>];
+   ```
+
+   A connection used as a destination also needs to create and change tables:
+
+   ```sql
+   ALTER ROLE db_datawriter ADD MEMBER [<app display name>];
+   ALTER ROLE db_ddladmin ADD MEMBER [<app display name>];
    ```
 
 4. **Connection.** Server `<server>.database.windows.net` (it must end in `.database.windows.net`;
@@ -86,7 +93,8 @@ Every cloud sign-in needs:
 
 1. **App registration and cloud credential**, as steps 1 and 2 for Azure Postgres above.
 2. **A data role for the app.** On the storage account (or one container), under **Access control
-   (IAM) → Add role assignment**, give the app **Storage Blob Data Reader**. A role on the account
+   (IAM) → Add role assignment**, give the app **Storage Blob Data Reader**, or **Storage Blob Data
+   Contributor** for a connection that writes Delta tables. A role on the account
    lets the wizard list its containers; a role on one container needs Container set on the
    connection. Azure can take a few minutes to apply a new role.
 3. **Connection.** Storage account the account's name (`contosodata` for
@@ -94,7 +102,8 @@ Every cloud sign-in needs:
    the credential. The token goes only to that account's blob host.
 
 Without a credential, a connection signs in with a SAS token (Read and List, on the account or one
-container), or with neither for a container whose public access level is Container.
+container; to write, also Add, Create and Write, and Delete to drop a table with its pipeline), or,
+to read only, with neither for a container whose public access level is Container.
 
 ## Checking it end to end
 

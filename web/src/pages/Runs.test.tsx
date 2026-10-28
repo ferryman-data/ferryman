@@ -36,6 +36,7 @@ const options = {
   read_strategies: [],
   write_modes: [],
   delete_strategies: [],
+  type_change_policies: [],
   schedule_types: [],
   run_statuses: [{ value: 'FAILED', description: 'broke' }],
   constraints: {},

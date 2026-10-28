@@ -5,7 +5,7 @@ import pytest
 
 from dataroute.connectors.base import SourceSchema
 from dataroute.connectors.destinations.postgres import PostgresDestination
-from dataroute.enums import DeleteStrategy, Operation, WriteMode
+from dataroute.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 
@@ -1682,3 +1682,218 @@ def test_apply_changes_ignore_counts_no_deletes(pg_config):
     finally:
         dest.close()
     assert _counts(result) == (0, 0, 0)
+
+
+# Rebuilding a column whose type changed incompatibly (TypeChangePolicy.REBUILD) ------------
+
+REBUILD = TypeChangePolicy.REBUILD
+
+
+def _prepare_with(pg_config, schema, policy=REBUILD, pk=PK):
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        return dest.prepare_staging_table(STAGING, "users", schema, pk, type_change=policy)
+    finally:
+        dest.close()
+
+
+def _comment(pg_config, table, col):
+    return _rows(
+        pg_config,
+        f"SELECT col_description('{table}'::regclass, attnum) FROM pg_attribute "
+        f"WHERE attrelid = '{table}'::regclass AND attname = '{col}'",
+    )[0][0]
+
+
+def _kept(col):
+    from dataroute.connectors.destinations.postgres import _kept_name
+    return _kept_name(col, set())
+
+
+def test_stop_names_the_fix_and_changes_nothing(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)",
+          "INSERT INTO users VALUES (1, 'x')")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": "integer"})
+    with pytest.raises(PipelineConfigError, match="rebuild the column when its type changes"):
+        _prepare_with(pg_config, schema, TypeChangePolicy.STOP)
+    assert _col_type(pg_config, "users", "val") == "text"
+    assert _rows(pg_config, "SELECT val FROM users") == [("x",)]
+
+
+def test_rebuild_converts_in_place_when_every_value_round_trips(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val integer, born date)",
+          "INSERT INTO users VALUES (1, 7, '2026-01-02'), (2, NULL, NULL)")
+    schema = SourceSchema(stream="users", columns={
+        "id": "integer", "val": "text", "born": "timestamp without time zone",
+    })
+    changes = _prepare_with(pg_config, schema)
+    assert _col_type(pg_config, "users", "val") == "text"
+    assert _col_type(pg_config, "users", "born") == "timestamp without time zone"
+    assert sorted(_rows(pg_config, "SELECT id, val, born::text FROM users")) == [
+        (1, "7", "2026-01-02 00:00:00"), (2, None, None),
+    ]
+    assert {c["column"]: c["change"] for c in changes.changes} == {"val": "converted", "born": "converted"}
+    assert changes.refill == []
+
+
+def test_rebuild_reads_a_timestamp_as_utc_when_it_gains_a_zone(pg_config):
+    _exec(pg_config, "ALTER DATABASE test SET timezone TO 'America/New_York'")
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, at timestamp)",
+          "INSERT INTO users VALUES (1, '2026-01-02 03:04:05')")
+    try:
+        _prepare_with(pg_config, SourceSchema(stream="users", columns={
+            "id": "integer", "at": "timestamp with time zone",
+        }))
+    finally:
+        _exec(pg_config, "ALTER DATABASE test RESET timezone")
+    assert _rows(pg_config, "SELECT to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') FROM users") == [
+        ("2026-01-02 03:04:05",),
+    ]
+
+
+@pytest.mark.parametrize("before, after, stored", [
+    ("text", "integer", "'abc'"),           # doesn't convert
+    ("text", "integer", "'007'"),           # converts, but not back to itself
+    ("numeric(10,2)", "integer", "1.50"),   # rounds
+    ("character varying(10)", "character(20)", "'ab'"),  # pads
+    ("jsonb", "integer", "'{}'"),           # no cast at all
+])
+def test_rebuild_keeps_values_it_cannot_convert_unchanged(pg_config, before, after, stored):
+    _exec(pg_config, f"CREATE TABLE users (id int PRIMARY KEY, val {before} NOT NULL)",
+          f"INSERT INTO users VALUES (1, {stored})")
+    original = _rows(pg_config, "SELECT val::text FROM users")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": after})
+
+    changes = _prepare_with(pg_config, schema)
+
+    kept = _kept("val")
+    assert _col_type(pg_config, "users", "val") == after
+    assert _col_type(pg_config, "users", kept) == before
+    assert _rows(pg_config, f"SELECT {kept}::text, val FROM users") == [(original[0][0], None)]
+    assert changes.changes == [
+        {"column": "val", "change": "kept_as", "from": before, "to": after, "kept_as": kept},
+    ]
+    assert changes.refill == ["val"]
+    # The kept column is DataRoute's own, so it isn't reported as missing from the source.
+    assert changes.not_in_source == []
+    assert _comment(pg_config, "users", kept).startswith("DataRoute: kept")
+    assert _comment(pg_config, "users", "val").startswith("DataRoute: refilling")
+
+
+def test_rebuild_refills_under_append_and_clears_its_marker(pg_config):
+    # APPEND never rewrites an existing row, so the merge fills the rebuilt column itself, only
+    # where it is NULL; the row's other columns stay as they were written.
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text, val text)",
+          "INSERT INTO users VALUES (1, 'Old', 'abc')")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "val": "integer"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        changes = dest.prepare_staging_table(STAGING, "users", schema, PK, type_change=REBUILD)
+        dest.write_staging(STAGING, iter([
+            Record(stream="users", data={"id": 1, "name": "New", "val": 5},
+                   extracted_at=datetime.now(timezone.utc)),
+            Record(stream="users", data={"id": 2, "name": "Bob", "val": 6},
+                   extracted_at=datetime.now(timezone.utc)),
+        ]))
+        result = dest.merge_to_final(
+            STAGING, "users", PK, WriteMode.APPEND, DeleteStrategy.IGNORE, refill=changes.refill
+        )
+    finally:
+        dest.close()
+    assert sorted(_rows(pg_config, f"SELECT id, name, val, {_kept('val')} FROM users")) == [
+        (1, "Old", 5, "abc"), (2, "Bob", 6, None),
+    ]
+    assert (result.records_inserted, result.records_updated) == (1, 1)
+    assert _comment(pg_config, "users", "val") is None
+    assert _prepare_with(pg_config, schema).refill == []
+
+
+def test_a_rebuild_still_owed_is_found_again_by_the_next_run(pg_config):
+    # The marker lives with the table: a run that died after the change still refills.
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)",
+          "INSERT INTO users VALUES (1, 'abc')")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": "integer"})
+    assert _prepare_with(pg_config, schema).refill == ["val"]
+    again = _prepare_with(pg_config, schema)
+    assert again.refill == ["val"]
+    assert again.changes == []
+
+
+def test_a_cdc_snapshot_settles_a_rebuild_and_a_change_batch_does_not(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)",
+          "INSERT INTO users VALUES (1, 'abc')")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": "integer"})
+    for full_snapshot, marker in ((False, "DataRoute: refilling"), (True, None)):
+        dest = PostgresDestination()
+        dest.connect(pg_config)
+        try:
+            changes = dest.prepare_staging_table(STAGING, "users", schema, PK, type_change=REBUILD)
+            dest.write_staging(STAGING, iter([Record(
+                stream="users", data={"id": 1, "val": 9},
+                extracted_at=datetime.now(timezone.utc), operation=Operation.INSERT,
+            )]))
+            dest.apply_changes(STAGING, "users", PK, DeleteStrategy.IGNORE,
+                               full_snapshot=full_snapshot, refill=changes.refill)
+        finally:
+            dest.close()
+        comment = _comment(pg_config, "users", "val")
+        assert (comment or "").startswith(marker or "\0") if marker else comment is None
+    assert _rows(pg_config, "SELECT val FROM users") == [(9,)]
+
+
+def test_rebuild_never_touches_a_key_column(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id text PRIMARY KEY, name text)")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": "text"})
+    with pytest.raises(PipelineConfigError, match="part of the primary key"):
+        _prepare_with(pg_config, schema)
+    assert _col_type(pg_config, "users", "id") == "text"
+
+
+def test_rebuild_refuses_a_column_a_view_reads(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)",
+          "INSERT INTO users VALUES (1, 'abc')",
+          "CREATE VIEW users_v AS SELECT id, val FROM users")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": "integer"})
+    try:
+        with pytest.raises(PipelineConfigError, match="a view uses the column"):
+            _prepare_with(pg_config, schema)
+    finally:
+        _exec(pg_config, "DROP VIEW users_v")
+    assert _col_type(pg_config, "users", "val") == "text"
+
+
+def test_changes_are_reported(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name varchar(10), gone text, nn text NOT NULL)")
+    schema = SourceSchema(
+        stream="users",
+        columns={"id": "integer", "name": "character varying(20)", "nn": "text", "email": "text"},
+    )
+    changes = _prepare_with(pg_config, schema, TypeChangePolicy.STOP)
+    assert changes.changes == [
+        {"column": "name", "change": "widened", "from": "character varying(10)", "to": "character varying(20)"},
+        {"column": "email", "change": "added", "to": "text"},
+        {"column": "nn", "change": "not_null_dropped"},
+    ]
+    assert changes.not_in_source == ["gone"]
+    assert changes.refill == []
+
+
+def test_a_new_table_reports_no_changes(pg_config):
+    changes = _prepare_with(pg_config, SCHEMA)
+    assert (changes.changes, changes.refill, changes.not_in_source) == ([], [], [])
+
+
+def test_kept_names_fit_postgres_and_never_collide():
+    from datetime import date
+
+    from dataroute.connectors.destinations.postgres import _kept_name
+
+    day = date(2026, 10, 28)
+    assert _kept_name("price", set(), day) == "price_before_20261028"
+    assert _kept_name("price", {"price_before_20261028"}, day) == "price_before_20261028_2"
+    long = "é" * 40  # 80 bytes
+    name = _kept_name(long, set(), day)
+    assert len(name.encode()) <= 63 and name.endswith("_before_20261028")
+    assert name.encode().decode() == name

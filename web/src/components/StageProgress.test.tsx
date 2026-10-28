@@ -30,7 +30,7 @@ describe('StageProgress', () => {
     ])
   })
 
-  it.each(['SUCCEEDED', 'FAILED', 'CONFIG_ERROR', 'CANCELLED', 'SOMETHING_NEW'])(
+  it.each(['SUCCEEDED', 'FAILED', 'CONFIG_ERROR', 'CANCELED', 'SOMETHING_NEW'])(
     'renders nothing for %s: it is not in flight',
     (status) => {
       const { container } = render(<StageProgress status={status} />)

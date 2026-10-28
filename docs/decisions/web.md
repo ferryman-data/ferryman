@@ -466,3 +466,25 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 - A Delta table with deletion vectors or column mapping can be read only whole (the engine side is in `docs/decisions/engine-data.md`, "Delta tables in Blob Storage"). Since "Delta INCREMENTAL follows a column" (2026-10-27), an empty list means a table with no column that orders. Its schema says so with `cursor_columns: []`, beside `null` for any column and a list for those columns only. This needed no new field.
 - The wizard and the edit form treat that as one more reason in `readReason`, so `INCREMENTAL` is hidden like any other invalid option. The wizard's read-strategy correction also moves off it, since the schema arrives after the strategy may have been chosen. The edit form clears a saved cursor and says the table "can no longer be read incrementally", which blocks Save until another read strategy is picked. Before, an empty list would have read "can be read incrementally only by , …".
 
+
+## US English (2026-10-28)
+
+- **Asked for:** the user read "organisation" as a misspelling. It was British English, used throughout on purpose (the rule said "organisation" on screen), but mixed: the wizard's step was "Behavior". The user chose US English everywhere, stored names included, over changing the screen alone (which would leave code and screen disagreeing) or one word (which would keep the mix).
+- **What changed:** every user-facing word (organization, behavior, color, canceled, gray, center, honor, labeled…) in the SPA, the API's messages and the guide, and the code's own names and comments: `PATCH /organization`, the permission `organization:update`, the run status `CANCELED`, the audit action `organization.update`, the files `api/organization.py` and `pages/Organization.tsx`, the run-outcome metric label `canceled`.
+- **Stored names** move in migration 0027: canceled runs' status (`RunStatus` is a non-native Enum, so a `CANCELLED` row would fail to load under the new code), the permission in custom roles (built-in roles are code, and keys can never hold it), and the organization audit events' action and target type, so the log keeps naming them. It runs both ways.
+- **Kept:** "cancellation" (the US spelling too), `aria-labelledby` (an HTML attribute), the decision records, the specs, the changelog and the applied migrations, which record what was written then.
+- **Breaking:** API clients and scripts that call `/organisation`, compare a run's status with `CANCELLED`, or a dashboard on `dataroute_runs_finished_total{outcome="cancelled"}`.
+
+## A place joined as its connector says (2026-10-28)
+
+- **Asked for:** the route showed a Delta table as `lake.my orders`. A container and its folder were joined with the `.` every connector used. But `.` is part of a folder name, and the path is `lake/sales/orders`.
+- **Where the separator comes from:**
+  - The connector declares it (`namespace_separator`: `.` by default, `/` for Blob Storage's source and destination).
+  - The API publishes it on the catalog's `namespace` and on each pipeline's `reads_from`/`writes_to`.
+  - The SPA joins with it (`lib/target.ts:placeText`), so where a pipeline reads and writes stays the server's answer.
+  - The wizard's route header, its "already writes" blocker and the suggested pipeline name use the same join, as do the pipelines list, the detail page, the edit form and the drop-table confirmation.
+- **Found while checking it:**
+  - **The duplicate-target check went blind.** The wizard asked for a destination's namespaces, then the pipelines already writing it, in one `try`. When listing the namespaces failed (a destination that couldn't be reached), the writers were never fetched, so the check said nothing. The server still refuses the duplicate on create (409).
+  - **The fix:** the two requests are now separate (`loadDestination`). The writers come from the control plane and never depend on reaching the destination.
+  - **No pointless listing:** a namespace the connection fixes, on a destination that can't create one, isn't listed at all, since the list could only fail. That was the red "Could not list namespaces" line on a Delta connection with a container.
+- **Wording:** a taken place is named in the destination's own words ("already writes this folder. Choose another folder or container."), from its `target_schema` title.

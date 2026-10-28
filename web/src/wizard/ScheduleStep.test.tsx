@@ -25,6 +25,7 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
     readStrategy: 'FULL_LOAD',
     writeMode: 'MERGE',
     deleteStrategy: 'SOFT_DELETE',
+    typeChange: 'REBUILD',
     primaryKey: ['id', 'region'],
     validation: null,
     validationWarning: null,
@@ -41,7 +42,7 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
 }
 
 describe('ScheduleStep summary', () => {
-  it('summarises the route and every behaviour choice', () => {
+  it('summarizes the route and every behavior choice', () => {
     setup()
     const ends = [...document.querySelectorAll('.summary .route-end')].map((e) => e.textContent)
     expect(ends).toEqual(['pg-src·orders', 'pg-dst'])
@@ -49,6 +50,7 @@ describe('ScheduleStep summary', () => {
     expect(summary).toContain('FULL_LOAD')
     expect(summary).toContain('MERGE')
     expect(summary).toContain('SOFT_DELETE')
+    expect(summary).toContain('REBUILD')
     expect(summary).toContain('id, region')
   })
 

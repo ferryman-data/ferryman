@@ -4,7 +4,7 @@ import { apiAs, expect, signIn, test, uid } from './fixtures'
 test('an admin adds a cloud credential for admins only, renames it and deletes it', async ({ page }) => {
   const name = uid('e2e-cloud')
   await signIn(page)
-  await page.goto('/admin/organisation')
+  await page.goto('/admin/organization')
   await page.getByRole('link', { name: '+ New cloud credential' }).click()
 
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill(name)
@@ -86,7 +86,7 @@ test('a connection signs in with a cloud credential, which then cannot be delete
   expect((await refused.json()).detail).toContain(name)
 
   // Refused from the page too: the dialog stays open with the reason in it, announced as an alert.
-  await page.goto('/admin/organisation')
+  await page.goto('/admin/organization')
   await page.getByRole('button', { name: `Delete ${credential}` }).click()
   const dialog = page.getByRole('dialog', { name: 'Delete cloud credential' })
   await dialog.getByRole('button', { name: 'Delete' }).click()

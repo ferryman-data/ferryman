@@ -3,22 +3,26 @@ import io
 import itertools
 import json
 import math
-import os
 import posixpath
 import re
-import urllib.parse
-import urllib.request
-import xml.etree.ElementTree as ET
 from contextlib import contextmanager
-from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
-from email.utils import parsedate_to_datetime
 from typing import Iterator
 
 from dataroute import cloud
 from dataroute.connectors.base import BaseSource, JsonText, SourceSchema
-from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint, pinned_pool, proxied
+from dataroute.connectors.blob import (
+    _Blob,
+    _BlobService,
+    _delta_reason,
+    _reaching,
+    _Refused,
+    delta_options,
+    parse_account,
+    parse_sas,
+)
+from dataroute.connectors.endpoints import check_endpoint
 from dataroute.enums import Operation, ReadStrategy
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
@@ -37,9 +41,6 @@ PAYLOAD_COLUMN = "payload"
 _DELTA_LOG = "_delta_log/"
 # The stream that is the whole container, every folder included.
 WHOLE_CONTAINER = "*"
-# The account-key settings delta-rs takes from the environment, which it signs with ahead of a
-# SAS: a worker carrying one would read every SAS connection's account with the deployment's key.
-_ACCOUNT_KEY_ENV = ("azure_storage_account_key", "azure_storage_access_key", "azure_storage_master_key")
 # A change data feed row's kind, as the operation a CDC run stages; an update's preimage is
 # left out. Within a version, deletes come first: a file a commit rewrote shows its old rows
 # deleted and its new ones inserted, and the key's last row is the one kept.
@@ -48,7 +49,6 @@ _CHANGES = {"delete": Operation.DELETE, "update_postimage": Operation.UPDATE, "i
 _GONE = re.compile(r"Object at location \S+ not found")
 
 _FORMATS = {".csv": "csv", ".parquet": "parquet", ".jsonl": "jsonl", ".ndjson": "jsonl", ".json": "json"}
-_API_VERSION = "2023-11-03"
 _DELIMITERS = {"comma": ",", "semicolon": ";", "tab": "\t", "pipe": "|"}
 _QUOTES = {"double": '"', "single": "'", "none": None}
 # utf-8-sig reads UTF-8 and drops a byte-order mark; utf-16 needs one to know its byte order.
@@ -71,208 +71,25 @@ _JSON_FILE_BYTES = 64 << 20
 # returned, so following the newest time seen would skip it for good.
 _SETTLE = timedelta(seconds=60)
 _INT_RANGES = {"smallint": 1 << 15, "integer": 1 << 31, "bigint": 1 << 63}
-# A request that couldn't connect, broke before its answer, or met Storage's busy or server
-# errors is tried again, after 0, 2, 4, 8 and 16 seconds or Storage's Retry-After: one failure
-# among thousands of files would otherwise fail the run and start it over.
-_RETRIES = 5
-_BACKOFF_SECONDS = 1
-_RETRY_STATUSES = (408, 429, 500, 502, 503, 504)
 
 
-class _Cancelled(Exception):
+class _Canceled(Exception):
     pass
 
 
-class _Refused(ConnectionError):
-    # Storage's refusal, retried like any connect failure: a SAS can expire, a role be granted.
-    def __init__(self, message: str, status: int):
-        super().__init__(message)
-        self.status = status
-
-
-@dataclass(frozen=True)
-class _Blob:
-    name: str
-    modified: datetime
-    size: int
-    etag: str
-
-
-def _error_reason(body: bytes, status: int) -> str:
-    # Storage answers with <Error><Code/><Message/></Error>; its message ends with request ids
-    # and a time on new lines.
-    try:
-        root = ET.fromstring(body or b"<Error/>")
-        code, message = root.findtext("Code"), root.findtext("Message")
-    except ET.ParseError:
-        code = message = None
-    if message:
-        return f"{code}: {message.splitlines()[0]}" if code else message.splitlines()[0]
-    return code or f"HTTP {status}"
-
-
-def _connection_pool(host: str, address: str):
-    # One connection, kept open from request to request: a new one for every file is a TLS
-    # handshake each, and thousands of connects in a row stalled one past its timeout (measured
-    # from a worker in Docker). urllib3 retries as _RETRIES says, and never follows a redirect,
-    # which would go somewhere check_endpoint never saw.
-    import urllib3
-
-    retry = urllib3.Retry(
-        total=_RETRIES, connect=_RETRIES, read=_RETRIES, status=_RETRIES, other=_RETRIES,
-        backoff_factor=_BACKOFF_SECONDS, status_forcelist=_RETRY_STATUSES, allowed_methods=frozenset({"GET"}),
-        respect_retry_after_header=True, raise_on_status=False, redirect=False,
-    )
-    pool_kw = {
-        "retries": retry,
-        "timeout": urllib3.Timeout(connect=CONNECT_TIMEOUT_SECONDS, read=CONNECT_TIMEOUT_SECONDS),
-        "maxsize": 1,
-    }
-    if not proxied(host):
-        return pinned_pool(host, address, **pool_kw)
-    # Through an egress proxy, which resolves the name itself: a tunnel to it.
-    proxy = urllib3.util.parse_url(urllib.request.getproxies()["https"])
-    proxy_headers = urllib3.make_headers(proxy_basic_auth=proxy.auth) if proxy.auth else None
-    manager = urllib3.ProxyManager(proxy._replace(auth=None).url, proxy_headers=proxy_headers, **pool_kw)
-    return manager.connection_from_host(host, 443, scheme="https")
-
-
-@contextmanager
-def _reaching():
-    # urllib3's failures as the ConnectionError a run retries. Only the cause is named: a
-    # MaxRetryError's own text carries the request's URL, and with it the SAS.
-    import urllib3
-
-    try:
-        yield
-    except (urllib3.exceptions.HTTPError, OSError) as exc:
-        cause = exc.reason if isinstance(exc, urllib3.exceptions.MaxRetryError) and exc.reason else exc
-        raise ConnectionError(f"Could not reach Azure Storage: {cause}") from (
-            None if isinstance(cause, urllib3.exceptions.MaxRetryError) else cause
-        )
-
-
-class _BlobService:
-    # The Blob service's REST API over HTTPS, to the address check_endpoint passed. Signed in
-    # with a bearer token, a SAS query string, or nothing (a container open to anonymous reads).
-    def __init__(self, account: str, address: str, *, sas: str | None, token: str | None):
-        try:
-            import urllib3  # noqa: F401
-        except ImportError as exc:
-            raise PipelineConfigError("Blob Storage needs the engine's azureblob extra (urllib3)") from exc
-        self._host = f"{account}.blob.core.windows.net"
-        self._sas = sas
-        self._token = token
-        self._pool = _connection_pool(self._host, address)
-
-    def request(self, path: str, query: dict, headers: dict | None = None):
-        # The response, its body unread: the caller reads it and hands the connection back
-        # (_fetch, _Body).
-        qs = urllib.parse.urlencode(query)
-        if self._sas:
-            qs = f"{qs}&{self._sas}" if qs else self._sas
-        url = f"/{urllib.parse.quote(path)}" + (f"?{qs}" if qs else "")
-        all_headers = {"Host": self._host, "x-ms-version": _API_VERSION, **(headers or {})}
-        if self._token:
-            all_headers["Authorization"] = f"Bearer {self._token}"
-        with _reaching():
-            # decode_content off: a blob's bytes as stored, whatever Content-Encoding it was given.
-            response = self._pool.urlopen(
-                "GET", url, headers=all_headers, preload_content=False, decode_content=False, redirect=False,
-            )
-        if response.status < 300:
-            return response
-        with _reaching():
-            body = response.read()
-        response.release_conn()
-        reason = _error_reason(body, response.status)
-        if response.status == 404 and reason.startswith("ContainerNotFound"):
-            raise PipelineConfigError(f"Azure Storage has no container {path.split('/')[0]!r}")
-        if response.status == 412:
-            raise ConnectionError("A file changed while it was read; the next try reads it again")
-        raise _Refused(f"Azure Storage refused the request: {reason}", response.status)
-
-    def _fetch(self, path: str, query: dict, headers: dict | None = None):
-        # A whole answer, its connection handed back for the next request.
-        response = self.request(path, query, headers)
-        try:
-            with _reaching():
-                return response.read(), response.headers
-        finally:
-            response.release_conn()
-
-    def _pages(self, path: str, query: dict, item: str) -> Iterator[tuple[ET.Element, str | None]]:
-        marker = None
-        while True:
-            body, headers = self._fetch(path, {**query, **({"marker": marker} if marker else {})})
-            date_header = headers.get("Date")
-            root = ET.fromstring(body)
-            for element in root.iter(item):
-                yield element, date_header
-            marker = root.findtext("NextMarker")
-            if not marker:
-                return
-
-    def containers(self) -> list[str]:
-        return [e.findtext("Name") for e, _ in self._pages("", {"comp": "list"}, "Container")]
-
-    def probe(self, container: str | None) -> None:
-        query = {"restype": "container", "comp": "list", "maxresults": "1"} if container else {"comp": "list", "maxresults": "1"}
-        self._fetch(container or "", query)
-
-    def blobs(self, container: str, prefix: str, limit: int | None = None) -> tuple[list[_Blob], datetime | None]:
-        # Every blob under the prefix, or the first `limit` of them, and the server's time when the
-        # listing began.
-        out, started = [], None
-        for element, date_header in self._pages(
-            container, {"restype": "container", "comp": "list", "prefix": prefix, "maxresults": "5000"}, "Blob"
-        ):
-            if started is None and date_header:
-                started = parsedate_to_datetime(date_header)
-            props = element.find("Properties")
-            out.append(_Blob(
-                name=element.findtext("Name"),
-                modified=parsedate_to_datetime(props.findtext("Last-Modified")),
-                size=int(props.findtext("Content-Length") or 0),
-                etag=props.findtext("Etag") or "",
-            ))
-            if limit is not None and len(out) >= limit:
-                break
-        return out, started
-
-    def has_blobs(self, container: str, prefix: str) -> bool:
-        # One page of one blob: whether anything is under the prefix, without listing it.
-        query = {"restype": "container", "comp": "list", "prefix": prefix, "maxresults": "1"}
-        body, _ = self._fetch(container, query)
-        return ET.fromstring(body).find(".//Blob") is not None
-
-    def get(self, container: str, blob: _Blob):
-        return self.request(f"{container}/{blob.name}", {}, self._unchanged(blob))
-
-    def get_range(self, container: str, blob: _Blob, start: int, end: int) -> bytes:
-        body, _ = self._fetch(f"{container}/{blob.name}", {}, {**self._unchanged(blob), "x-ms-range": f"bytes={start}-{end}"})
-        return body
-
-    @staticmethod
-    def _unchanged(blob: _Blob) -> dict:
-        # If-Match: a file overwritten between the listing and the read fails, rather than
-        # mixing two versions of it into one run.
-        return {"If-Match": blob.etag if blob.etag.startswith('"') else f'"{blob.etag}"'} if blob.etag else {}
-
-
 class _Body(io.RawIOBase):
-    # A blob's bytes as a stream, stopping when the run is cancelled.
-    def __init__(self, response, cancelled):
+    # A blob's bytes as a stream, stopping when the run is canceled.
+    def __init__(self, response, canceled):
         self._response = response
-        self._cancelled = cancelled
+        self._canceled = canceled
         self._ended = False
 
     def readable(self) -> bool:
         return True
 
     def readinto(self, buffer) -> int:
-        if self._cancelled():
-            raise _Cancelled()
+        if self._canceled():
+            raise _Canceled()
         with _reaching():
             count = self._response.readinto(buffer)
         self._ended = count == 0
@@ -291,9 +108,9 @@ class _Body(io.RawIOBase):
 
 class _RangeFile(io.RawIOBase):
     # A blob as a seekable file of ranged reads, for Parquet, whose footer is read first.
-    def __init__(self, service: _BlobService, container: str, blob: _Blob, cancelled):
+    def __init__(self, service: _BlobService, container: str, blob: _Blob, canceled):
         self._service, self._container, self._blob = service, container, blob
-        self._cancelled = cancelled
+        self._canceled = canceled
         self._pos = 0
 
     def readable(self) -> bool:
@@ -311,8 +128,8 @@ class _RangeFile(io.RawIOBase):
         return self._pos
 
     def readinto(self, buffer) -> int:
-        if self._cancelled():
-            raise _Cancelled()
+        if self._canceled():
+            raise _Canceled()
         want = min(len(buffer), self._blob.size - self._pos)
         if want <= 0:
             return 0
@@ -485,6 +302,7 @@ class AzureBlobSource(BaseSource):
     ]
     namespace_key = "container"
     namespace_label = "Container"
+    namespace_separator = "/"
     cloud_database = cloud.AZURE_BLOB
     cloud_replaces = ("sas_token",)
     cloud_needs = {
@@ -624,22 +442,14 @@ class AzureBlobSource(BaseSource):
         self._sas: str | None = None
         self._container: str | None = None
         self._schemas: dict[str, SourceSchema] = {}
-        self._cancelled = False
+        self._canceled = False
         self._full_snapshot = False
         self._version: int | None = None
 
     def connect(self, config: dict) -> None:
         # Checked here as well as in config_schema: /test connects a stored config without
         # re-validating it, and the name becomes the host every request goes to.
-        account = str(config.get("account", ""))
-        if not cloud.STORAGE_ACCOUNT.match(account):
-            raise PipelineConfigError("account must be a storage account's name: 3 to 24 lowercase letters and digits")
-        sas = config.get("sas_token") or None
-        if sas:
-            # Pasted as a whole SAS URL, only its query string is the token.
-            sas = sas.strip().rpartition("?")[2]
-            if "sig=" not in sas:
-                raise PipelineConfigError("The SAS token must be a shared access signature's query string, from sv= to sig=")
+        account, sas = parse_account(config), parse_sas(config)
         endpoint = check_endpoint(f"{account}.blob.core.windows.net", 443)
         self._account, self._sas = account, sas
         self._container = config.get("container") or None
@@ -849,7 +659,7 @@ class AzureBlobSource(BaseSource):
                 f"{blob.name} is {blob.size >> 20} MiB; a .json file is read as one object, up to "
                 f"{_JSON_FILE_BYTES >> 20} MiB"
             )
-        body = _Body(self._service.get(container, blob), lambda: self._cancelled)
+        body = _Body(self._service.get(container, blob), lambda: self._canceled)
         try:
             if fmt == "csv":
                 yield from self._csv_rows(blob, body, options, header_only)
@@ -857,8 +667,8 @@ class AzureBlobSource(BaseSource):
                 yield self._json_object(blob, body)
             else:
                 yield from self._jsonl_rows(blob, body)
-        except _Cancelled:
-            raise RuntimeError("The read was cancelled") from None
+        except _Canceled:
+            raise RuntimeError("The read was canceled") from None
         finally:
             body.close()
 
@@ -927,11 +737,11 @@ class AzureBlobSource(BaseSource):
             import pyarrow as pa
         except ImportError as exc:
             raise PipelineConfigError("Parquet support isn't installed: the engine needs its azureblob extra (pyarrow)") from exc
-        with io.BufferedReader(_RangeFile(self._service, container, blob, lambda: self._cancelled), _CHUNK_BYTES) as f:
+        with io.BufferedReader(_RangeFile(self._service, container, blob, lambda: self._canceled), _CHUNK_BYTES) as f:
             try:
                 yield from read(f)
-            except _Cancelled:
-                raise RuntimeError("The read was cancelled") from None
+            except _Canceled:
+                raise RuntimeError("The read was canceled") from None
             except pa.ArrowInvalid as exc:
                 raise PipelineConfigError(f"{blob.name} isn't readable as Parquet: {exc}") from exc
 
@@ -954,28 +764,8 @@ class AzureBlobSource(BaseSource):
         return self._service.has_blobs(container, f"{folder}/{_DELTA_LOG}")
 
     def _delta_location(self, container: str, folder: str) -> tuple[str, dict]:
-        # The table's URI and how delta-rs, which makes its own connections, signs in. The
-        # endpoint and use_emulator are set so environment variables can't send it elsewhere.
-        # Without a credential it is skip_signature: delta-rs would otherwise ask the cloud
-        # metadata address for one.
-        options = {
-            "account_name": self._account,
-            "azure_storage_endpoint": f"https://{self._account}.blob.core.windows.net",
-            "use_emulator": "false",
-            "connect_timeout": f"{CONNECT_TIMEOUT_SECONDS}s",
-        }
-        if self.cloud_token:
-            options["bearer_token"] = self.cloud_token
-        elif self._sas:
-            if any(name.lower() in _ACCOUNT_KEY_ENV for name in os.environ):
-                raise PipelineConfigError(
-                    "This deployment sets an Azure Storage account key in its environment, which the "
-                    "Delta reader would sign in with instead of the connection's SAS; remove it"
-                )
-            options["sas_token"] = self._sas
-        else:
-            options["skip_signature"] = "true"
-        return f"az://{container}/{folder}", options
+        # The table's URI and how delta-rs signs in.
+        return f"az://{container}/{folder}", delta_options(self._account, self._sas, self.cloud_token)
 
     def _delta_table(self, container: str, folder: str):
         try:
@@ -1028,8 +818,8 @@ class AzureBlobSource(BaseSource):
             if batches is None:
                 batches = _delta_batches(folder, table, None if cdc else state)
             for batch in batches:
-                if self._cancelled:
-                    raise _Cancelled()
+                if self._canceled:
+                    raise _Canceled()
                 for row in _microseconds(batch).to_pylist():
                     operation = Operation.INSERT if cdc else None
                     row_version = version
@@ -1075,7 +865,7 @@ class AzureBlobSource(BaseSource):
 
     def cancel(self) -> None:
         # Seen between chunks of a read, each bounded by the request timeout.
-        self._cancelled = True
+        self._canceled = True
 
     def close(self) -> None:
         self._service = None
@@ -1243,23 +1033,6 @@ def _cursor_predicate(folder: str, fields, state: dict) -> str:
     return f"{name} {'>=' if state.get('inclusive', True) else '>'} {literal} OR {name} IS NULL"
 
 
-_ANSI = re.compile(r"\x1b\[[0-9;]*m")
-
-
-def _delta_reason(exc: Exception) -> str:
-    # delta-rs's message is a chain of causes, one per coloured "↳" line, ending with Storage's
-    # XML when Storage refused; its Code and Message say it best, else the chain on one line. A
-    # URL's query string (a SAS) is dropped, though delta-rs already redacts a signed URL.
-    text = _ANSI.sub("", str(exc))
-    code = re.search(r"<Code>([^<]*)</Code>", text)
-    message = re.search(r"<Message>([^<\n]*)", text)
-    if code:
-        return f"{code.group(1)}: {message.group(1)}" if message else code.group(1)
-    causes = [" ".join(part.split()) for part in text.removeprefix("Kernel error -> ").split("↳")]
-    chain = ": ".join(c for c in causes if c) or type(exc).__name__
-    return re.sub(r"(https?://[^\s?]+)\?\S*", r"\1", chain)
-
-
 @contextmanager
 def _delta_errors(folder: str):
     # delta-rs raises a DeltaError for the table itself (no log, a protocol it can't read),
@@ -1269,8 +1042,8 @@ def _delta_errors(folder: str):
 
     try:
         yield
-    except _Cancelled:
-        raise RuntimeError("The read was cancelled") from None
+    except _Canceled:
+        raise RuntimeError("The read was canceled") from None
     except DeltaError as exc:
         raise PipelineConfigError(f"{folder} isn't readable as a Delta table: {_delta_reason(exc)}") from exc
     except OSError as exc:

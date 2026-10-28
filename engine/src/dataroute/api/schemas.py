@@ -47,17 +47,17 @@ class UserOut(BaseModel):
 
 
 class MeOut(UserOut):
-    # The signed-in user's own view: the SPA shows the organisation (the tenant) by name.
+    # The signed-in user's own view: the SPA shows the organization (the tenant) by name.
     tenant_name: str
     # What this user may do; the SPA hides what it can't, the API refuses it regardless.
     permissions: list[str]
 
 
-class OrganisationUpdate(BaseModel):
+class OrganizationUpdate(BaseModel):
     name: Annotated[str, Field(min_length=1, max_length=255)]
 
 
-class OrganisationOut(BaseModel):
+class OrganizationOut(BaseModel):
     id: uuid.UUID
     name: str
 
@@ -131,6 +131,8 @@ class PipelineCreate(BaseModel):
     primary_key_columns: list[str]
     read_config: dict | None = None
     target_config: dict | None = None
+    # What a run does when a source column's type changes incompatibly: STOP or REBUILD.
+    type_change: str = "STOP"
     schedule_type: str
     schedule_config: dict | None = None
     # None: the deployment's default (DATAROUTE_RUN_TIMEOUT_SECONDS).
@@ -148,6 +150,7 @@ class PipelineUpdate(BaseModel):
     delete_strategy: str | None = None
     primary_key_columns: list[str] | None = None
     read_config: dict | None = None
+    type_change: str | None = None
     schedule_type: str | None = None
     schedule_config: dict | None = None
     # Explicit null goes back to the deployment's default.
@@ -187,6 +190,8 @@ class NextRunOut(BaseModel):
 class PlaceOut(BaseModel):
     namespace: str | None
     table: str
+    # What joins the two when shown (the connector's namespace_separator).
+    separator: str = "."
 
 
 class RestartOut(BaseModel):
@@ -234,6 +239,9 @@ class PipelineOut(BaseModel):
     schedule_type: str
     schedule_config: dict | None
     run_timeout_seconds: int | None = None
+    type_change: str = "STOP"
+    # The destination's columns the source no longer has, as the latest run found them.
+    columns_not_in_source: list[str] = []
     status: str
     last_run: LastRunOut | None = None
     next_run: NextRunOut | None = None
@@ -271,6 +279,8 @@ class RunOut(BaseModel):
     records_deleted: int | None
     error_message: str | None
     checkpoint_data: dict | None
+    # What the run changed in the destination table: {column, change, from?, to?, kept_as?}.
+    schema_changes: list[dict] | None = None
 
 
 class RunStatsOut(BaseModel):
@@ -294,6 +304,7 @@ class CatalogOptionsOut(BaseModel):
     read_strategies: list[EnumOption]
     write_modes: list[EnumOption]
     delete_strategies: list[EnumOption]
+    type_change_policies: list[EnumOption]
     schedule_types: list[EnumOption]
     run_statuses: list[EnumOption]
     constraints: dict
@@ -306,6 +317,7 @@ class NamespaceOut(BaseModel):
     label: str
     default: str | None = None
     creatable: bool | None = None
+    separator: str = "."
 
 
 class CatalogConnectorOut(BaseModel):
@@ -324,6 +336,8 @@ class CatalogConnectorOut(BaseModel):
     # JSON Schema of the settings a pipeline gives a source on how to read (read_config.options).
     read_schema: dict | None = None
     max_name_bytes: int | None = None
+    # The same in characters (UTF-16 units), for a destination that counts them: SQL Server.
+    max_name_chars: int | None = None
     # The clouds whose credentials it can sign in with, in place of a password.
     cloud_sign_in: list[str] | None = None
     # The settings a cloud sign-in takes the place of (password; Azure SQL's user too).

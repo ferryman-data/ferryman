@@ -3,7 +3,8 @@ import type { RouteEnd } from '../lib/target'
 
 // The route in one form everywhere (pipeline detail, the edit form, the wizard's review): each
 // end is its connection, then the namespace and table inside it. A connection is joined with
-// "·" and a table to its namespace with ".", so the two don't read alike.
+// "·" and a table to its namespace with its connector's separator (lib/target.ts:placeText),
+// so the two don't read alike.
 export default function RouteLabel({ from, to }: { from: RouteEnd; to: RouteEnd }) {
   return (
     <div className="spec">

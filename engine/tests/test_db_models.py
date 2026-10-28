@@ -179,7 +179,7 @@ def test_one_active_run_per_pipeline(session, tenant, source_config, dest_config
 
 def test_terminal_runs_do_not_count_as_active(session, tenant, source_config, dest_config):
     p = _make_pipeline(session, tenant, source_config, dest_config, name="history")
-    for status in (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.CONFIG_ERROR):
+    for status in (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELED, RunStatus.CONFIG_ERROR):
         _make_run(session, p, status=status)
     _make_run(session, p, status=RunStatus.QUEUED)
     other = _make_pipeline(session, tenant, source_config, dest_config, name="other-pipe")

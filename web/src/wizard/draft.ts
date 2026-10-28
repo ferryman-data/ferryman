@@ -12,6 +12,7 @@ export type WizardDraft = {
   cursorColumn: string
   writeMode: string
   deleteStrategy: string
+  typeChange: string
   primaryKey: string[]
   scheduleType: string
   intervalSeconds: number
@@ -38,6 +39,7 @@ const KINDS: Record<keyof WizardDraft, 'string' | 'number' | 'number?' | 'boolea
     cursorColumn: 'string',
     writeMode: 'string',
     deleteStrategy: 'string',
+    typeChange: 'string',
     primaryKey: 'strings',
     scheduleType: 'string',
     intervalSeconds: 'number',

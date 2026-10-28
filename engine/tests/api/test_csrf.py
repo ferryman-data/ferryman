@@ -20,7 +20,7 @@ def _login(c, user):
 
 def test_a_state_change_without_the_header_is_refused(bare_client, user):
     # L-11: body-less POSTs (trigger, pause, logout, /test) accepted form-encoded cross-site
-    # posts; SameSite=Lax was the only defence, and it admits any same-site origin.
+    # posts; SameSite=Lax was the only defense, and it admits any same-site origin.
     assert _login(bare_client, user).status_code == 200
     for method, path in [
         ("POST", "/auth/logout"), ("POST", "/pipelines/00000000-0000-0000-0000-000000000000/pause"),

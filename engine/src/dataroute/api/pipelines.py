@@ -15,6 +15,7 @@ from dataroute.connectors.validation import (
     apply_namespace,
     apply_read_options,
     check_name_lengths,
+    check_target_table,
     effective_source,
     effective_target,
     validate_capabilities,
@@ -32,6 +33,7 @@ from dataroute.enums import (
     PipelineStatus,
     ReadStrategy,
     ScheduleType,
+    TypeChangePolicy,
     WriteMode,
 )
 from dataroute.errors import PipelineConfigError
@@ -74,6 +76,13 @@ def _enums(read_strategy, write_mode, delete_strategy, schedule_type=None):
         return out
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid value: {exc}")
+
+
+def _type_change(value) -> TypeChangePolicy:
+    try:
+        return TypeChangePolicy(value)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Invalid value: {value!r} is not STOP or REBUILD")
 
 
 _MAX_SCHEDULE_SECONDS = 366 * 24 * 3600
@@ -139,6 +148,7 @@ def _check_target_names(dst, dst_row, target_config: dict | None, stream: str) -
     namespace, table = effective_target(dst, dst_row.config, target_config, stream)
     try:
         check_name_lengths(dst, namespace, table)
+        check_target_table(dst, table)
     except PipelineConfigError as exc:
         hint = ""
         if not (target_config or {}).get("table"):
@@ -280,22 +290,23 @@ def _places(session, pipelines) -> dict:
     for p in pipelines:
         try:
             row = sources[p.source_config_id]
-            reads = effective_source(
-                registry.get_source(row.connector), row.config, p.read_config, p.stream
-            )
+            source = registry.get_source(row.connector)
+            reads = (*effective_source(source, row.config, p.read_config, p.stream), source.namespace_separator)
         except Exception:
             # A connector that is no longer installed can't say; the table is still the stream's.
-            reads = (None, p.stream)
+            reads = (None, p.stream, ".")
         try:
             row = dests[p.destination_config_id]
-            writes = effective_target(
-                registry.get_destination(row.connector), row.config, p.target_config, p.stream
+            destination = registry.get_destination(row.connector)
+            writes = (
+                *effective_target(destination, row.config, p.target_config, p.stream),
+                destination.namespace_separator,
             )
         except Exception:
-            writes = (None, (p.target_config or {}).get("table") or p.stream)
+            writes = (None, (p.target_config or {}).get("table") or p.stream, ".")
         out[p.id] = (
-            {"namespace": reads[0], "table": reads[1]},
-            {"namespace": writes[0], "table": writes[1]},
+            {"namespace": reads[0], "table": reads[1], "separator": reads[2]},
+            {"namespace": writes[0], "table": writes[1], "separator": writes[2]},
             getattr(sources.get(p.source_config_id), "connector", None),
             getattr(dests.get(p.destination_config_id), "connector", None),
         )
@@ -327,6 +338,8 @@ def _serialize(
         "schedule_type": p.schedule_type.value,
         "schedule_config": p.schedule_config,
         "run_timeout_seconds": p.run_timeout_seconds,
+        "type_change": p.type_change.value,
+        "columns_not_in_source": p.columns_not_in_source or [],
         "status": p.status.value,
         "last_run": _run_summary(last_run),
         "next_run": _next_run(p, last_run),
@@ -477,6 +490,7 @@ def create_pipeline(session, tenant_id, payload) -> dict:
         target_config=target_config,
         write_mode=write_mode,
         delete_strategy=delete_strategy,
+        type_change=_type_change(payload.type_change),
         schedule_type=schedule_type,
         schedule_config=payload.schedule_config,
         run_timeout_seconds=payload.run_timeout_seconds,
@@ -506,12 +520,13 @@ def get_pipeline(session, tenant_id, pipeline_id) -> dict:
     return _one(session, row)
 
 
-_BEHAVIOUR_FIELDS = (
+_BEHAVIOR_FIELDS = (
     "read_strategy",
     "write_mode",
     "delete_strategy",
     "primary_key_columns",
     "read_config",
+    "type_change",
 )
 
 
@@ -522,7 +537,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         raise HTTPException(status_code=404, detail="Pipeline not found")
 
     patch = payload.model_dump(exclude_unset=True)
-    merged = {f: patch.get(f, getattr(row, f)) for f in _BEHAVIOUR_FIELDS}
+    merged = {f: patch.get(f, getattr(row, f)) for f in _BEHAVIOR_FIELDS}
     merged["read_config"] = _kept_namespace(row.read_config, merged["read_config"])
 
     read_strategy, write_mode, delete_strategy, schedule_type = _enums(
@@ -531,19 +546,21 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         merged["delete_strategy"],
         patch.get("schedule_type", row.schedule_type),
     )
+    type_change = _type_change(merged["type_change"])
 
-    # The executor has already read config for an in-flight run, so a behaviour change
+    # The executor has already read config for an in-flight run, so a behavior change
     # would only surface on the next one. Compare merged-vs-current so a no-op patch
     # (or a name/schedule edit) is never blocked.
-    changed_behaviour = (
+    changed_behavior = (
         read_strategy != row.read_strategy
         or write_mode != row.write_mode
         or delete_strategy != row.delete_strategy
         or merged["primary_key_columns"] != row.primary_key_columns
         or merged["read_config"] != row.read_config
+        or type_change != row.type_change
     )
-    if changed_behaviour:
-        # A behaviour edit re-reads the source through its connection (the wizard's checks), so
+    if changed_behavior:
+        # A behavior edit re-reads the source through its connection (the wizard's checks), so
         # it needs access to both; a rename or a schedule change doesn't.
         require_use(session, actor, row.source_config_id)
         require_use(session, actor, row.destination_config_id)
@@ -556,10 +573,10 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         if active is not None:
             raise HTTPException(
                 status_code=409,
-                detail="Cannot change pipeline behaviour while a run is in progress",
+                detail="Cannot change pipeline behavior while a run is in progress",
             )
     # A pending restart from a past run is a watermark on one cursor column of an incremental
-    # read; under another, every run would end CONFIG_ERROR until the restart was cancelled.
+    # read; under another, every run would end CONFIG_ERROR until the restart was canceled.
     restart = row.restart_from
     if restart is not None and restart.get("from") == "run" and (
         read_strategy != ReadStrategy.INCREMENTAL
@@ -593,13 +610,14 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     row.schedule_type = schedule_type
     row.primary_key_columns = merged["primary_key_columns"]
     row.read_config = merged["read_config"]
+    row.type_change = type_change
     if "name" in patch:
         row.name = patch["name"]
     if "description" in patch:
         row.description = patch["description"]
     if "schedule_config" in patch:
         row.schedule_config = patch["schedule_config"]
-    # Like the schedule, not a behaviour change: a run already under way keeps the limit it
+    # Like the schedule, not a behavior change: a run already under way keeps the limit it
     # started with, so it needs no "run in progress" check.
     if "run_timeout_seconds" in patch:
         row.run_timeout_seconds = patch["run_timeout_seconds"]

@@ -74,7 +74,7 @@ test('the guide screenshots', async ({ page, baseURL }) => {
   const source = await connection(api, 'Demo database', 'source', 'src')
   const warehouse = await connection(api, 'Warehouse', 'destination', 'dst')
   const archive = await connection(api, 'Archive', 'destination', 'dst', 'not-the-password')
-  expect((await api.patch('organisation', { data: { name: 'Contoso' } })).ok()).toBe(true)
+  expect((await api.patch('organization', { data: { name: 'Contoso' } })).ok()).toBe(true)
 
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
@@ -127,7 +127,7 @@ test('the guide screenshots', async ({ page, baseURL }) => {
     }),
   )
   const products = await created(
-    await pipeline('Product catalogue', 'demo_products', {
+    await pipeline('Product catalog', 'demo_products', {
       read_strategy: 'FULL_LOAD',
       write_mode: 'REPLACE',
       delete_strategy: 'HARD_DELETE',
@@ -222,7 +222,7 @@ test('the guide screenshots', async ({ page, baseURL }) => {
     ['/admin/roles', 'Roles', 'roles'],
     ['/admin/api-keys', 'API keys', 'api-keys'],
     ['/admin/audit', 'Audit log', 'audit'],
-    ['/admin/organisation', 'Organisation', 'organisation'],
+    ['/admin/organization', 'Organization', 'organization'],
   ]) {
     await page.goto(path)
     await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible()
@@ -235,7 +235,7 @@ test('the guide screenshots', async ({ page, baseURL }) => {
   await page.goto('/admin/api-keys/new')
   await expect(page.getByRole('textbox', { name: 'Name' })).toBeVisible()
   await shoot(page, 'api-key-new', true)
-  await page.goto('/admin/organisation/cloud-credentials/new')
+  await page.goto('/admin/organization/cloud-credentials/new')
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
   await shoot(page, 'cloud-credential-new', true)
 })

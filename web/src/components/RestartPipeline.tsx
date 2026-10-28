@@ -200,7 +200,7 @@ export function RestartNotice({ pipeline, onChanged }: Props) {
     setBusy(true)
     try {
       await api.cancelRestart(pipeline.id)
-      toast.success(`${pipeline.name}: restart cancelled`)
+      toast.success(`${pipeline.name}: restart canceled`)
       onChanged()
     } catch (e) {
       toast.error(`${pipeline.name}: ${e instanceof Error ? e.message : 'Could not cancel the restart'}`)

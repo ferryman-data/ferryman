@@ -53,8 +53,8 @@ _FINISH_RETRY_DELAY = 2.0
 RUNS_FINISHED = Counter(
     "dataroute_runs_finished",
     "Runs this worker stopped executing, by how they ended: succeeded, failed, config_error, "
-    "cancelled, timed_out (past its time limit), handed_back (a graceful stop) or claim_lost "
-    "(cancelled or re-queued under it).",
+    "canceled, timed_out (past its time limit), handed_back (a graceful stop) or claim_lost "
+    "(canceled or re-queued under it).",
     ["outcome"],
 )
 RUN_SECONDS = Histogram(
@@ -109,6 +109,16 @@ def _serialize_cursor(value: object) -> object:
         # Postgres's bytea hex literal; a source with binary cursors converts it back.
         return "\\x" + value.hex()
     return value
+
+
+def _full_read(pipeline: Pipeline, state: dict | None) -> dict | None:
+    # The read state of a restart from the beginning: no watermark, no CDC position (a new
+    # snapshot). A full load reads in full already.
+    if pipeline.read_strategy == ReadStrategy.CDC:
+        return {**state, "lsn": None, "checkpoint": None}
+    if pipeline.read_strategy == ReadStrategy.INCREMENTAL:
+        return {**state, "cursor_value": None}
+    return state
 
 
 class RunExecutor:
@@ -168,7 +178,7 @@ class RunExecutor:
         outcome = None
         started = time_module.monotonic()
         heartbeat = None
-        # The connectors a timed-out run's calls are cancelled on, once they exist.
+        # The connectors a timed-out run's calls are canceled on, once they exist.
         connectors: list = []
         limit = (pipeline.run_timeout_seconds if pipeline is not None else None) or self._run_timeout
         if self._heartbeat_interval:
@@ -237,9 +247,29 @@ class RunExecutor:
 
             schema = source.discover(pipeline.stream)
             validate_source_stream(pipeline, source, schema)
-            destination.prepare_staging_table(
-                staging_table, target_table, schema, pipeline.primary_key_columns
+            prepared = destination.prepare_staging_table(
+                staging_table, target_table, schema, pipeline.primary_key_columns,
+                type_change=pipeline.type_change,
             )
+            if prepared.refill:
+                # A rebuilt column is NULL in the rows that existed before its type changed:
+                # this run reads the source in full, as a restart from the beginning would,
+                # and the merge fills it. Nothing has been read yet.
+                state, prior_cursor_value = _full_read(pipeline, state), None
+            known_missing = set(pipeline.columns_not_in_source or [])
+            schema_changes = list(prepared.changes) + [
+                {"column": c, "change": "no_longer_in_source"}
+                for c in prepared.not_in_source if c not in known_missing
+            ]
+            if set(prepared.not_in_source) != known_missing:
+                # Committed with the run's RUNNING status below, and rolled back with it if the
+                # claim was lost.
+                self._session.execute(
+                    sa.update(Pipeline)
+                    .where(Pipeline.id == pipeline.id)
+                    .values(columns_not_in_source=prepared.not_in_source or None)
+                    .execution_options(synchronize_session=False)
+                )
             self._housekeep(
                 "stale staging tables",
                 lambda: destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids()),
@@ -251,7 +281,7 @@ class RunExecutor:
 
             self._set_run(
                 run_id, token, status=RunStatus.RUNNING, started_at=datetime.now(timezone.utc),
-                records_extracted=0,
+                records_extracted=0, schema_changes=schema_changes or None,
             )
 
             records_extracted = 0
@@ -323,6 +353,7 @@ class RunExecutor:
                     pk_cols,
                     pipeline.delete_strategy,
                     full_snapshot=source.extracted_full_snapshot(),
+                    refill=prepared.refill,
                 )
             else:
                 result = destination.merge_to_final(
@@ -331,6 +362,7 @@ class RunExecutor:
                     primary_key_columns=pk_cols,
                     write_mode=pipeline.write_mode,
                     delete_strategy=pipeline.delete_strategy,
+                    refill=prepared.refill,
                 )
 
             succeeded = {
@@ -382,9 +414,9 @@ class RunExecutor:
             self._hand_back(run_id, token)
 
         except _PipelineDisabled:
-            outcome = "cancelled"
+            outcome = "canceled"
             finished = self._finish(
-                run_id, token, RunStatus.CANCELLED, "The pipeline was disabled before this run started."
+                run_id, token, RunStatus.CANCELED, "The pipeline was disabled before this run started."
             )
 
         except PipelineConfigError as exc:
@@ -394,7 +426,7 @@ class RunExecutor:
 
         except Exception:
             if heartbeat is not None and heartbeat.timed_out:
-                # The cancelled call raising: the run is already recorded FAILED, and this
+                # The canceled call raising: the run is already recorded FAILED, and this
                 # finish only finds its claim revoked.
                 outcome = "timed_out"
                 self._session.rollback()

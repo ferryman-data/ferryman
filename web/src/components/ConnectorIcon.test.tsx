@@ -40,7 +40,7 @@ describe('SourceIcon', () => {
     ['json', 'JSON', 'JSON files'],
     ['jsonl', 'JSONL', 'JSON Lines files'],
     ['parquet', 'PQ', 'Parquet files'],
-  ])('shows files read as %s as a page labelled %s, named for assistive tech', (format, label, name) => {
+  ])('shows files read as %s as a page labeled %s, named for assistive tech', (format, label, name) => {
     const svg = source('azureblob', format)
     expect(svg).toHaveClass('file-icon')
     expect(svg).toHaveTextContent(label)

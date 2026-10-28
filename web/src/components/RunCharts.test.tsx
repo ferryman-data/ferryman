@@ -37,7 +37,7 @@ const tableOf = (title: string) => {
 }
 
 describe('RowsChart', () => {
-  it('names every series in a legend, so no colour has to be matched alone', () => {
+  it('names every series in a legend, so no color has to be matched alone', () => {
     render(<RowsChart runs={[run({})]} />)
     const legend = document.querySelector('.chart-legend') as HTMLElement
     expect([...legend.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
@@ -48,7 +48,7 @@ describe('RowsChart', () => {
     ])
   })
 
-  it('gives Updated a square swatch, its cue beside a colour close to Inserted green', () => {
+  it('gives Updated a square swatch, its cue beside a color close to Inserted green', () => {
     render(<RowsChart runs={[run({})]} />)
     const legend = document.querySelector('.chart-legend') as HTMLElement
     const square = [...legend.querySelectorAll('li')].filter((li) => li.querySelector('.swatch.square'))

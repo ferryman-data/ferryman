@@ -592,7 +592,7 @@ describe('ConnectionForm sign-in', () => {
     pick(cloudCatalog, 'postgres')
     expect(
       await screen.findByText(
-        'There is no cloud credential you can use. An admin adds them under Organisation.',
+        'There is no cloud credential you can use. An admin adds them under Organization.',
       ),
     ).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /^Cloud credential/ })).toBeDisabled()

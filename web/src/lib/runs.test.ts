@@ -97,19 +97,19 @@ describe('formatDuration', () => {
 })
 
 describe('pipelineStatusClass', () => {
-  it('colours paused with warn rather than the muted cancelled style', () => {
+  it('colors paused with warn rather than the muted canceled style', () => {
     expect(pipelineStatusClass('PAUSED')).toBe('pill paused')
     expect(pipelineStatusClass('ACTIVE')).toBe('pill ok')
-    expect(pipelineStatusClass('ARCHIVED')).toBe('pill cancelled')
+    expect(pipelineStatusClass('ARCHIVED')).toBe('pill canceled')
     expect(pipelineStatusClass('CONFIG_ERROR')).toBe('pill fail')
   })
 })
 
 describe('pipelineStatusClass — disabled', () => {
-  it('gives disabled its own class, distinct from paused and cancelled', () => {
+  it('gives disabled its own class, distinct from paused and canceled', () => {
     expect(pipelineStatusClass('DISABLED')).toBe('pill disabled')
     expect(pipelineStatusClass('PAUSED')).toBe('pill paused')
-    expect(pipelineStatusClass('ARCHIVED')).toBe('pill cancelled')
+    expect(pipelineStatusClass('ARCHIVED')).toBe('pill canceled')
   })
 })
 
@@ -145,7 +145,7 @@ describe('errorHeadline', () => {
   })
 
   it('returns a plain message unchanged', () => {
-    expect(errorHeadline('Cancelled by admin@dataroute.dev')).toBe('Cancelled by admin@dataroute.dev')
+    expect(errorHeadline('Canceled by admin@dataroute.dev')).toBe('Canceled by admin@dataroute.dev')
   })
 })
 

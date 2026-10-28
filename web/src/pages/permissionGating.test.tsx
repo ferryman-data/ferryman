@@ -89,6 +89,7 @@ const stubPipelineApis = () => {
     read_strategies: [],
     write_modes: [],
     delete_strategies: [],
+    type_change_policies: [],
     schedule_types: [],
     run_statuses: [],
     constraints: {},
@@ -222,7 +223,7 @@ describe('Runs page', () => {
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [runningRun], total: 1 })
   }
 
-  it('offers cancelling an active run to someone who may operate pipelines', async () => {
+  it('offers canceling an active run to someone who may operate pipelines', async () => {
     signInAs('MEMBER')
     stubRuns()
     inShell(<Runs />)

@@ -21,7 +21,7 @@ import AuditLog from './pages/AuditLog'
 import Alerts from './pages/Alerts'
 import ApiKeys from './pages/ApiKeys'
 import ApiKeyNew from './pages/ApiKeyNew'
-import Organisation from './pages/Organisation'
+import Organization from './pages/Organization'
 import CloudCredentialNew from './pages/CloudCredentialNew'
 import CloudCredentialEdit from './pages/CloudCredentialEdit'
 import NotFound from './pages/NotFound'
@@ -63,15 +63,15 @@ export default function App() {
         <Route path="/admin/api-keys" element={guard('api_keys:view', <ApiKeys />)} />
         <Route path="/admin/api-keys/new" element={guard('api_keys:create', <ApiKeyNew />)} />
         <Route
-          path="/admin/organisation"
-          element={guard(['organisation:update', 'cloud_credentials:view'], <Organisation />)}
+          path="/admin/organization"
+          element={guard(['organization:update', 'cloud_credentials:view'], <Organization />)}
         />
         <Route
-          path="/admin/organisation/cloud-credentials/new"
+          path="/admin/organization/cloud-credentials/new"
           element={guard('cloud_credentials:create', <CloudCredentialNew />)}
         />
         <Route
-          path="/admin/organisation/cloud-credentials/:id"
+          path="/admin/organization/cloud-credentials/:id"
           element={guard('cloud_credentials:view', <CloudCredentialEdit />)}
         />
         <Route path="*" element={<NotFound />} />

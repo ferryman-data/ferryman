@@ -266,6 +266,14 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
               <span className={behaviorTagClass(pipeline.delete_strategy)}>{pipeline.delete_strategy}</span>
             </dd>
           </div>
+          {pipeline.type_change && (
+            <div>
+              <dt>Type changes</dt>
+              <dd>
+                <span className={behaviorTagClass(pipeline.type_change)}>{pipeline.type_change}</span>
+              </dd>
+            </div>
+          )}
           <div>
             <dt>Primary key</dt>
             <dd>
@@ -306,6 +314,12 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             </div>
           )}
         </dl>
+        {pipeline.columns_not_in_source && pipeline.columns_not_in_source.length > 0 && (
+          <p className="muted small" role="note">
+            No longer in the source: {pipeline.columns_not_in_source.join(', ')}. Kept in the destination,
+            empty in new rows.
+          </p>
+        )}
         {pipeline.description && (
           <dl className="kv">
             <div>
@@ -364,7 +378,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       <RunsTable
         runs={runs}
         error={errors.runs ?? null}
-        onCancelled={can('pipelines:operate') ? refresh : undefined}
+        onCanceled={can('pipelines:operate') ? refresh : undefined}
         onClearFilters={
           status
             ? () => {

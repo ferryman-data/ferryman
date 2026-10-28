@@ -14,6 +14,7 @@ import {
 } from '../lib/runs'
 import ConfirmDialog from './ConfirmDialog'
 import { listStatus } from '../lib/listState'
+import { schemaChangeText } from '../lib/schemaChanges'
 import StageProgress from './StageProgress'
 import { FullText } from './Tooltip'
 
@@ -22,8 +23,8 @@ interface Props {
   runs: Run[] | null
   error?: string | null
   pipelineName?: (id: string) => string
-  // Supplying it offers Cancel on active runs; called after a run is cancelled.
-  onCancelled?: () => void
+  // Supplying it offers Cancel on active runs; called after a run is canceled.
+  onCanceled?: () => void
   // Passed while a filter is set: an empty result then means "nothing matches", not "no runs".
   onClearFilters?: () => void
 }
@@ -32,9 +33,9 @@ function when(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : '—'
 }
 
-export default function RunsTable({ runs, error = null, pipelineName, onCancelled, onClearFilters }: Props) {
+export default function RunsTable({ runs, error = null, pipelineName, onCanceled, onClearFilters }: Props) {
   const [open, setOpen] = useState<string | null>(null)
-  const [cancelling, setCancelling] = useState<Run | null>(null)
+  const [canceling, setCanceling] = useState<Run | null>(null)
   const [busy, setBusy] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
 
@@ -43,8 +44,8 @@ export default function RunsTable({ runs, error = null, pipelineName, onCancelle
     setCancelError(null)
     try {
       await api.cancelRun(run.id)
-      setCancelling(null)
-      onCancelled?.()
+      setCanceling(null)
+      onCanceled?.()
     } catch (e) {
       setCancelError(e instanceof Error ? e.message : 'Cancel failed')
     } finally {
@@ -78,7 +79,7 @@ export default function RunsTable({ runs, error = null, pipelineName, onCancelle
                 isOpen={open === r.id}
                 onToggle={() => setOpen(open === r.id ? null : r.id)}
                 when={when}
-                onCancel={onCancelled && isActive(r.status) ? () => setCancelling(r) : undefined}
+                onCancel={onCanceled && isActive(r.status) ? () => setCanceling(r) : undefined}
               />
             ))}
             {listStatus(runs, error) === 'loading' && (
@@ -107,16 +108,16 @@ export default function RunsTable({ runs, error = null, pipelineName, onCancelle
           </tbody>
         </table>
       </div>
-      {cancelling && (
+      {canceling && (
         <ConfirmDialog
           title="Cancel run"
           body="The run stops at its next step. A merge that has already started still completes."
           confirmLabel="Cancel this run"
           busy={busy}
           error={cancelError}
-          onConfirm={() => void confirmCancel(cancelling)}
+          onConfirm={() => void confirmCancel(canceling)}
           onCancel={() => {
-            setCancelling(null)
+            setCanceling(null)
             setCancelError(null)
           }}
         />
@@ -234,6 +235,16 @@ function RunRows({
                   <button type="button" className="danger" onClick={onCancel}>
                     Cancel run
                   </button>
+                </div>
+              )}
+              {r.schema_changes && r.schema_changes.length > 0 && (
+                <div>
+                  <div className="sect">Destination table changes</div>
+                  <ul className="schema-changes">
+                    {r.schema_changes.map((c) => (
+                      <li key={`${c.column}-${c.change}`}>{schemaChangeText(c)}</li>
+                    ))}
+                  </ul>
                 </div>
               )}
               {r.checkpoint_data != null && (

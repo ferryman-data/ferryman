@@ -132,7 +132,7 @@ def test_only_a_connector_that_can_sign_in_to_the_cloud_takes_a_credential(admin
     assert "can't sign in with an AWS credential" in r.json()["detail"]
 
 
-def test_an_unknown_or_another_organisations_credential_is_refused(admin, api_engine, fernet_key):
+def test_an_unknown_or_another_organizations_credential_is_refused(admin, api_engine, fernet_key):
     assert _create(admin, str(uuid.uuid4())).status_code == 400
     from cryptography.fernet import Fernet
 

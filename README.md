@@ -6,7 +6,7 @@ DataRoute copies tables between databases on a schedule. You describe a **pipeli
 - **Safe to retry.** Delivery is at-least-once, and every write is idempotent on the table's primary key, so a retry never produces duplicate rows.
 - **No broker.** The job queue lives in the control-plane Postgres database. There is no Celery, Redis or message broker to run.
 - **Watched.** Runs update live in the UI, failures and missed SLAs go to Slack or any webhook, and every process exports Prometheus metrics.
-- **One organisation, with access control.** Permissions through built-in and custom roles, an audit log, and API keys for automation. Connection passwords and webhook URLs are stored encrypted (Fernet) and never returned by the API.
+- **One organization, with access control.** Permissions through built-in and custom roles, an audit log, and API keys for automation. Connection passwords and webhook URLs are stored encrypted (Fernet) and never returned by the API.
 
 ## Documentation
 
@@ -14,7 +14,7 @@ The guide is published at **https://nathan-sauer.github.io/DataRoute/** with eac
 
 - [How it works](docs/site/index.md#how-it-works)
 - [Connectors](docs/site/connectors.md): what each source and destination reads and writes, and the CDC prerequisites
-- [Using DataRoute](docs/site/using.md): connections, pipelines, runs, alerts, the organisation, users and roles, API keys
+- [Using DataRoute](docs/site/using.md): connections, pipelines, runs, alerts, the organization, users and roles, API keys
 - [Cloud sign-in](docs/site/cloud-sign-in.md): Azure and AWS credentials, set up and checked end to end
 - [Running locally](docs/site/running-locally.md)
 - [Deployment](docs/site/deployment.md): what to run, releases and upgrading, serving the web app, probes, metrics and logs

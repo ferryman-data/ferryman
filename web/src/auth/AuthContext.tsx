@@ -18,7 +18,7 @@ interface AuthState {
   signedOutReason: string | null
   login: (email: string, password: string) => Promise<void>
   logout: () => Promise<void>
-  // Reads /me again, after a change it carries (the organisation's name).
+  // Reads /me again, after a change it carries (the organization's name).
   reload: () => Promise<void>
 }
 

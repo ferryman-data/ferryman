@@ -161,6 +161,6 @@ describe('CloudCredentialForm', () => {
     expect(screen.getByText('You can see this credential but not change it.')).toBeInTheDocument()
     expect(screen.getByLabelText('Name')).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Back to organisation' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Back to organization' })).toBeInTheDocument()
   })
 })

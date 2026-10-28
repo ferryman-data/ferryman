@@ -6,7 +6,7 @@ DataRoute copies tables between databases on a schedule. You describe a **pipeli
 - **Safe to retry.** Delivery is at-least-once, and every write is idempotent on the table's primary key, so a retry never produces duplicate rows.
 - **No broker.** The job queue lives in the control-plane Postgres database. There is no Celery, Redis or message broker to run.
 - **Watched.** Runs update live in the UI, failures and missed SLAs go to Slack or any webhook, and every process exports Prometheus metrics.
-- **One organisation, with access control.** Permissions through built-in and custom roles, an audit log, and API keys for automation. Connection passwords and webhook URLs are stored encrypted (Fernet) and never returned by the API.
+- **One organization, with access control.** Permissions through built-in and custom roles, an audit log, and API keys for automation. Connection passwords and webhook URLs are stored encrypted (Fernet) and never returned by the API.
 
 ![The Overview page: record totals, run outcomes and the most recent runs](./screenshots/overview.png)
 

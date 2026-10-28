@@ -6,7 +6,7 @@ import { useAuth } from './AuthContext'
 // deliberately close (1 : 1.12 : 1.35) — no zone should read as the fast one — and the
 // whole palette turns over in well under half a minute. The durations are primes, so the
 // arrangement does not repeat for two hours. Positions stay inside the lattice's own
-// radial mask — a zone outside it has no hexagons to recolour.
+// radial mask — a zone outside it has no hexagons to recolor.
 const HEX_ZONES: Record<string, string>[] = [
   { '--x': '34%', '--y': '36%', '--s': '880px', '--d': '17s', '--o': '0s' },
   { '--x': '66%', '--y': '38%', '--s': '880px', '--d': '19s', '--o': '0s' },

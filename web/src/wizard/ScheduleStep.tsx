@@ -18,6 +18,7 @@ interface Props {
   readStrategy: string
   writeMode: string
   deleteStrategy: string
+  typeChange: string
   primaryKey: string[]
   validation: ValidateResult | null
   validationWarning: string | null
@@ -64,6 +65,10 @@ export default function ScheduleStep(p: Props) {
           <div>
             <dt className="muted">Deletes</dt>
             <dd className="mono">{p.deleteStrategy}</dd>
+          </div>
+          <div>
+            <dt className="muted">Type changes</dt>
+            <dd className="mono">{p.typeChange}</dd>
           </div>
           <div>
             <dt className="muted">Primary key</dt>

@@ -45,7 +45,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # One publish at a time, never cancelled half-deployed.
+    # One publish at a time, never canceled half-deployed.
     concurrency:
       group: pages
       cancel-in-progress: false

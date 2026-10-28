@@ -102,6 +102,7 @@ DataRoute moves tables between databases on a schedule, through a database-backe
 - Only `x-secret` connector fields resolve `kv:` refs. Resolved secrets are never stored or returned.
 - The database enforces one active run per pipeline and one run per scheduled slot. The API and scheduler checks only give the friendly answer.
 - No metric carries a pipeline or tenant label. The database, not Prometheus, is the record of runs.
+- US English everywhere: on screen, in API messages, the guide, code and stored names (organization, behavior, color, canceled). The decision records and the changelog keep the spelling they were written in.
 
 ### Change one, change the other
 
@@ -120,7 +121,7 @@ DataRoute moves tables between databases on a schedule, through a database-backe
   - a new metric, in the Metrics table in `docs/site/deployment.md`;
   - a new route, in `tests/api/test_route_permissions.py`.
 - **Deployment settings** read by both the API and the workers (`DATAROUTE_RUN_TIMEOUT_SECONDS`, `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION`) are set on both.
-- **The guide:** `docs/site/` is the one place behaviour is described for users and operators. Keep it accurate when behaviour changes. `README.md` is the repository's front door: what DataRoute is, links into the guide, and how to contribute; never a second copy of a page.
+- **The guide:** `docs/site/` is the one place behavior is described for users and operators. Keep it accurate when behavior changes. `README.md` is the repository's front door: what DataRoute is, links into the guide, and how to contribute; never a second copy of a page.
 
 ### Verify, commit, merge
 
@@ -131,7 +132,7 @@ DataRoute moves tables between databases on a schedule, through a database-backe
   - for a change to `docs/site/`, `npm run build` there: a dead link fails it.
 - **CI** (`.github/workflows/ci.yml`) has six jobs: `engine`, `azure-sql`, `images`, `web`, `docs` (the guide builds) and `e2e` (Playwright against the compose stack). It sets `DATAROUTE_REQUIRE_DOCKER` and `DATAROUTE_REQUIRE_MSSQL`, so a missing dependency fails instead of skipping. Merge only when all six jobs are green.
 - **Pull requests and merging:**
-  - One pull request per change, from a branch named for its commit type (`feat/…`, `fix/…`, `chore/…`, `docs/…`).
+  - A pull request may carry several changes, one commit per change with its own type and message: release-please lists each commit, so the changelog stays per change. Its branch is named for its largest change's type (`feat/…`, `fix/…`, `chore/…`, `docs/…`).
   - Its title is a plain sentence, never a conventional commit (`feat: …`): the merge commit's body is the title, and release-please counts a typed one as a second commit.
   - Merge with a merge commit, never a squash, and delete the branch afterwards.
 - **Releases** (`.github/workflows/release.yml`, release-please):

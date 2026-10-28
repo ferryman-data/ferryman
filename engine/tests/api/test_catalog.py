@@ -37,11 +37,13 @@ def test_catalog_publishes_what_a_source_calls_its_namespace(client, user):
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
 
     assert by[("postgres", "source")]["namespace"] == {
-        "key": "schema", "label": "Schema", "default": "public",
+        "key": "schema", "label": "Schema", "default": "public", "separator": ".",
     }
     assert by[("azuresql", "source")]["namespace"] == {
-        "key": "schema", "label": "Schema", "default": "dbo",
+        "key": "schema", "label": "Schema", "default": "dbo", "separator": ".",
     }
+    # A container's folders are joined to it with '/', as their paths are.
+    assert by[("azureblob", "source")]["namespace"]["separator"] == "/"
 
 
 def test_catalog_publishes_which_clouds_sign_in_and_what_they_replace(client, user):
@@ -63,11 +65,24 @@ def test_catalog_publishes_a_destinations_namespace_and_target_settings(client, 
 
     dst = by[("postgres", "destination")]
     assert dst["namespace"] == {
-        "key": "schema", "label": "Schema", "default": "public", "creatable": True,
+        "key": "schema", "label": "Schema", "default": "public", "creatable": True, "separator": ".",
     }
     assert set(dst["target_schema"]["properties"]) == {"namespace", "table"}
     assert "target_schema" not in by[("postgres", "source")]
     assert "creatable" not in by[("postgres", "source")]["namespace"]
+
+
+def test_catalog_publishes_the_delta_destination_on_blob_storage(client, user):
+    _login(client, user)
+    by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
+
+    dst = by[("azureblob", "destination")]
+    assert dst["namespace"] == {"key": "container", "label": "Container", "creatable": False, "separator": "/"}
+    assert dst["target_schema"]["properties"]["table"]["title"] == "Folder"
+    # The wizard asks for a container rather than taking the source's schema as one.
+    assert "x-default-from" not in dst["target_schema"]["properties"]["namespace"]
+    assert dst["cloud_sign_in"] == ["azure"] and dst["cloud_replaces"] == ["sas_token"]
+    assert "Contributor" in dst["cloud_needs"]["azure"]
 
 
 def test_catalog_publishes_how_long_a_destination_name_may_be(client, user):
@@ -75,6 +90,10 @@ def test_catalog_publishes_how_long_a_destination_name_may_be(client, user):
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
 
     assert by[("postgres", "destination")]["max_name_bytes"] == 63
+    assert "max_name_chars" not in by[("postgres", "destination")]
+    assert by[("azuresql", "destination")]["max_name_chars"] == 128
+    assert "max_name_bytes" not in by[("azuresql", "destination")]
+    assert by[("azuresql", "destination")]["cloud_sign_in"] == ["azure"]
     assert "max_name_bytes" not in by[("postgres", "source")]
 
 

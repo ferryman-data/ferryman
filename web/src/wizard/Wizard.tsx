@@ -10,8 +10,9 @@ import {
   type ReadOptions,
 } from '../api/client'
 import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
-import { byteLength } from '../lib/bytes'
-import { routeEndText } from '../lib/target'
+import { nameLimit } from '../lib/bytes'
+import { nameMisfit } from '../lib/targetName'
+import { placeText, routeEndText } from '../lib/target'
 import { suggestName } from '../lib/schedule'
 import RouteStep from './RouteStep'
 import BehaviorStep from './BehaviorStep'
@@ -72,6 +73,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [createNsError, setCreateNsError] = useState<string | null>(null)
   const [writeMode, setWriteMode] = useState(draft.writeMode ?? 'MERGE')
   const [deleteStrategy, setDeleteStrategy] = useState(draft.deleteStrategy ?? 'IGNORE')
+  const [typeChange, setTypeChange] = useState(draft.typeChange ?? 'STOP')
   // What the user ticked; the source's own key, when it has one, wins and cannot be edited.
   const [pkEdit, setPkEdit] = useState<string[]>(draft.primaryKey ?? [])
   const [sourceKey, setSourceKey] = useState<string[]>([])
@@ -103,6 +105,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       cursorColumn,
       writeMode,
       deleteStrategy,
+      typeChange,
       primaryKey,
       scheduleType,
       intervalSeconds,
@@ -124,6 +127,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     cursorColumn,
     writeMode,
     deleteStrategy,
+    typeChange,
     primaryKey,
     scheduleType,
     intervalSeconds,
@@ -188,19 +192,22 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     destNsInfo?.creatable && destNamespaces && targetNamespace && !destNamespaces.includes(targetNamespace),
   )
   const destNoun = (destNsInfo?.label ?? '').toLowerCase()
-  const maxName = destConnector?.max_name_bytes ?? null
+  const limit = nameLimit(destConnector)
   const targetProblem = (): string | null => {
     if (!hasTarget || !destConnId) return null
     if (destNsInfo && !targetNamespace) return `Pick a ${destNoun}.`
     // Checked before "missing": a name the destination can't hold can't be created either.
-    if (maxName !== null && byteLength(targetNamespace) > maxName)
-      return `The ${destNoun} name is ${byteLength(targetNamespace)} bytes; the destination allows ${maxName}.`
+    if (limit && limit.size(targetNamespace) > limit.max)
+      return `The ${destNoun} name is ${limit.size(targetNamespace)} ${limit.unit}; the destination allows ${limit.max}.`
     if (nsMissing) return `Create ${destNoun} '${targetNamespace}' or pick another.`
     if (!targetTable.trim()) return 'Give the destination table a name.'
-    if (maxName !== null && byteLength(targetTable) > maxName)
-      return `The table name is ${byteLength(targetTable)} bytes; the destination allows ${maxName}. Name the destination table.`
+    const tableRule = targetSchema?.properties?.table
+    const misfit = nameMisfit(tableRule, targetTable.trim())
+    if (misfit) return `The ${(tableRule?.title ?? 'table').toLowerCase()} name ${misfit}`
+    if (limit && limit.size(targetTable) > limit.max)
+      return `The table name is ${limit.size(targetTable)} ${limit.unit}; the destination allows ${limit.max}. Name the destination table.`
     if (takenBy)
-      return `${takenBy} already writes ${targetNamespace ? `${targetNamespace}.` : ''}${targetTable}.`
+      return `${takenBy} already writes ${placeText(targetNamespace, targetTable, destNsInfo?.separator)}.`
     return null
   }
   const targetConfig = (): Record<string, string> | undefined =>
@@ -209,22 +216,17 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       : undefined
 
   // The route: connection, then the namespace and table inside it (components/RouteLabel).
-  const qualified = (ns: string, name: string) => (ns ? `${ns}.${name}` : name)
-  const fromEnd = {
-    connection: sourceConn?.name ?? '…',
-    place: qualified(configuredNamespace || namespace, stream),
-  }
+  const sourcePlace = placeText(configuredNamespace || namespace, stream, namespaceInfo?.separator)
+  const fromEnd = { connection: sourceConn?.name ?? '…', place: sourcePlace }
   const toEnd = {
     connection: destConn?.name ?? '…',
-    place: hasTarget ? qualified(targetNamespace, targetTable) : null,
+    place: hasTarget ? placeText(targetNamespace, targetTable, destNsInfo?.separator) : null,
   }
 
   // Qualified, so same-named tables from two namespaces don't suggest the same name. Derived
   // from the route, so changing the source or destination before saving updates it; a name the
   // user typed is kept.
-  const suggestedName = stream
-    ? suggestName(qualified(configuredNamespace || namespace, stream), destConn?.name ?? '')
-    : ''
+  const suggestedName = stream ? suggestName(sourcePlace, destConn?.name ?? '') : ''
   const name = nameTouched ? nameEdit : suggestedName
 
   const rawStep = params.get('step')
@@ -422,25 +424,33 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     beginCreateNsRequest()
     const conn = connections.find((c) => c.id === id)
     void loadDestination(
-      id,
+      conn,
       connectors.find((c) => c.role === 'destination' && c.name === conn?.connector),
     )
   }
-  async function loadDestination(id: string, connector: ConnectorCatalogEntry | undefined) {
+  async function loadDestination(conn: Connection | undefined, connector: ConnectorCatalogEntry | undefined) {
     const isCurrent = beginDestRequest()
-    if (!id) return
-    try {
-      if (connector?.namespace) {
-        const { namespaces } = await api.listNamespaces(id)
-        if (isCurrent()) setDestNamespaces(namespaces)
-      }
-      if (connector?.target_schema) {
-        const { targets } = await api.listTargets(id)
-        if (isCurrent()) setTargets(targets)
-      }
-    } catch (e) {
-      if (isCurrent()) setError(String(e))
-    }
+    if (!conn) return
+    const ns = connector?.namespace
+    // The pipelines already writing here come from the control plane, never the destination:
+    // asked for on their own, so a destination that can't be reached doesn't hide them.
+    const loads: Promise<void>[] = []
+    if (connector?.target_schema)
+      loads.push(
+        api.listTargets(conn.id).then(({ targets }) => {
+          if (isCurrent()) setTargets(targets)
+        }),
+      )
+    // A namespace the connection fixes, on a destination that can't create one, is the only
+    // choice: listing them would only be a request that can fail.
+    if (ns && (ns.creatable || !configuredValue(conn, ns.key)))
+      loads.push(
+        api.listNamespaces(conn.id).then(({ namespaces }) => {
+          if (isCurrent()) setDestNamespaces(namespaces)
+        }),
+      )
+    for (const result of await Promise.allSettled(loads))
+      if (result.status === 'rejected' && isCurrent()) setError(String(result.reason))
   }
   // Creating a namespace is deliberate and happens here, never in a run: the run would only
   // fail on a missing one.
@@ -592,7 +602,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const destDraft = connections.find((c) => c.id === draft.destConnId)
     if (destDraft) {
       void loadDestination(
-        destDraft.id,
+        destDraft,
         connectors.find((c) => c.role === 'destination' && c.name === destDraft.connector),
       )
     }
@@ -672,6 +682,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         primary_key_columns: primaryKey,
         read_config: readConfig(),
         target_config: targetConfig(),
+        type_change: typeChange,
         schedule_type: scheduleType,
         schedule_config: buildScheduleConfig(scheduleType, {
           intervalSeconds,
@@ -741,7 +752,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
                   namespaceLocked: Boolean(destFixedNs),
                   namespaces: destNamespaces,
                   creatable: Boolean(destNsInfo?.creatable),
-                  maxBytes: maxName,
+                  nameLimit: limit,
                   table: targetTable,
                   takenBy,
                   missing: nsMissing,
@@ -770,6 +781,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           readStrategy={readStrategy}
           writeMode={writeMode}
           deleteStrategy={deleteStrategy}
+          typeChange={typeChange}
           cursorColumn={cursor}
           cursorColumns={cursorChoices}
           readReason={readReason}
@@ -778,6 +790,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onRead={setReadStrategy}
           onWrite={setWriteMode}
           onDelete={setDeleteStrategy}
+          onTypeChange={setTypeChange}
           onCursor={setCursorColumn}
           cdcPrerequisites={sourceConnector?.cdc_prerequisites}
         />
@@ -796,6 +809,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           readStrategy={readStrategy}
           writeMode={writeMode}
           deleteStrategy={deleteStrategy}
+          typeChange={typeChange}
           primaryKey={primaryKey}
           validation={validation}
           validationWarning={validationWarning}

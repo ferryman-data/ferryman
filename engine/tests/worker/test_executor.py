@@ -9,10 +9,10 @@ import sqlalchemy as sa
 from datetime import timedelta
 
 from dataroute.worker.executor import RunExecutor, staging_table_name
-from dataroute.connectors.base import SourceSchema, WriteResult
+from dataroute.connectors.base import SchemaChanges, SourceSchema, WriteResult
 from dataroute.enums import (
     RunStatus, ReadStrategy, WriteMode, DeleteStrategy,
-    ScheduleType, PipelineStatus, Operation,
+    ScheduleType, PipelineStatus, Operation, TypeChangePolicy,
 )
 from dataroute.records import Record
 from dataroute.db.models.pipeline_run import PipelineRun
@@ -144,6 +144,7 @@ def _make_fake_dst(write_result=None):
     dst.namespace_key = None
     dst.namespace_creatable = False
     dst.target_schema = {}
+    dst.prepare_staging_table.return_value = SchemaChanges()
     if write_result is not None:
         dst.merge_to_final.return_value = write_result
     return dst
@@ -208,7 +209,7 @@ def test_a_claim_that_cannot_be_released_is_logged(session, tenant, mocker):
     assert any("claim" in w for w in warnings)
 
 
-def test_a_run_for_a_disabled_pipeline_is_cancelled_without_touching_anything(session, tenant):
+def test_a_run_for_a_disabled_pipeline_is_canceled_without_touching_anything(session, tenant):
     # DISABLED is a hard stop and delete relies on it ("close the door first"), but the worker
     # never looked at the pipeline's status: a run queued before the disable still executed
     # and recreated the staging and final tables.
@@ -220,7 +221,7 @@ def test_a_run_for_a_disabled_pipeline_is_cancelled_without_touching_anything(se
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
 
     session.refresh(run)
-    assert run.status == RunStatus.CANCELLED
+    assert run.status == RunStatus.CANCELED
     assert "disabled" in run.error_message.lower()
     assert run.completed_at is not None
     registry.get_source.assert_not_called()
@@ -451,9 +452,9 @@ def test_executor_stops_before_merge_when_claim_lost_during_extraction(session, 
     assert session.get(RunClaim, run.id).worker_id == "worker-B"
 
 
-def test_executor_stops_without_writing_when_its_run_is_cancelled(session, tenant):
+def test_executor_stops_without_writing_when_its_run_is_canceled(session, tenant):
     # A cancel revokes the claim token; the executor's next fenced write fails, so it stops
-    # before the merge and leaves the CANCELLED status alone.
+    # before the merge and leaves the CANCELED status alone.
     from types import SimpleNamespace
 
     from dataroute.api.runs import cancel_run
@@ -473,7 +474,7 @@ def test_executor_stops_without_writing_when_its_run_is_cancelled(session, tenan
 
     fake_dst.merge_to_final.assert_not_called()
     session.expire_all()
-    assert session.get(PipelineRun, run.id).status == RunStatus.CANCELLED
+    assert session.get(PipelineRun, run.id).status == RunStatus.CANCELED
 
 
 def test_a_failing_cleanup_does_not_fail_the_run(session, tenant):
@@ -562,13 +563,13 @@ def test_shutdown_during_extraction_hands_the_run_back(session, tenant):
 
 def test_a_run_whose_token_was_cleared_before_execute_is_left_alone(session, tenant):
     # Cancel and the stale-claim sweep clear claim_token. `claim_token = NULL` matches a NULL
-    # token, so without a guard the late worker's fenced writes all matched and a CANCELLED
+    # token, so without a guard the late worker's fenced writes all matched and a CANCELED
     # run was resurrected to RUNNING and executed.
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     session.execute(sa.delete(RunClaim).where(RunClaim.run_id == run.id))
     session.execute(
         sa.update(PipelineRun).where(PipelineRun.id == run.id)
-        .values(status=RunStatus.CANCELLED, claim_token=None, worker_id=None)
+        .values(status=RunStatus.CANCELED, claim_token=None, worker_id=None)
     )
     session.commit()
     registry = MagicMock()
@@ -576,7 +577,7 @@ def test_a_run_whose_token_was_cleared_before_execute_is_left_alone(session, ten
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
 
     session.expire_all()
-    assert session.get(PipelineRun, run.id).status == RunStatus.CANCELLED
+    assert session.get(PipelineRun, run.id).status == RunStatus.CANCELED
     registry.get_source.assert_not_called()
 
 
@@ -1770,7 +1771,7 @@ def test_a_config_error_logs_its_message_without_a_traceback(session, tenant, mo
     log.exception.assert_not_called()
 
 
-def _blocked_until_cancelled(session, tenant, *, pipeline_limit=None, worker_limit=None):
+def _blocked_until_canceled(session, tenant, *, pipeline_limit=None, worker_limit=None):
     # A merge that never returns on its own, as on a destination lock or a dead network path,
     # until the destination's cancel() interrupts it the way a driver's cancel does.
     import threading
@@ -1781,16 +1782,16 @@ def _blocked_until_cancelled(session, tenant, *, pipeline_limit=None, worker_lim
             sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(run_timeout_seconds=pipeline_limit)
         )
         session.commit()
-    cancelled = threading.Event()
+    canceled = threading.Event()
 
     def merge(**kw):
-        if not cancelled.wait(10):
-            raise AssertionError("never cancelled")
+        if not canceled.wait(10):
+            raise AssertionError("never canceled")
         raise RuntimeError("canceling statement due to user request")
 
     fake_dst = _make_fake_dst()
     fake_dst.merge_to_final.side_effect = merge
-    fake_dst.cancel.side_effect = cancelled.set
+    fake_dst.cancel.side_effect = canceled.set
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()
     registry.get_destination.return_value = fake_dst
@@ -1802,13 +1803,13 @@ def _blocked_until_cancelled(session, tenant, *, pipeline_limit=None, worker_lim
     return session.get(PipelineRun, run.id), fake_dst
 
 
-def test_a_run_past_its_pipelines_time_limit_is_failed_and_its_blocked_call_cancelled(file_session, mocker):
+def test_a_run_past_its_pipelines_time_limit_is_failed_and_its_blocked_call_canceled(file_session, mocker):
     session, tenant = file_session
     log = mocker.patch("dataroute.worker.executor.log")
     mocker.patch("dataroute.worker.heartbeat.log")
     timed_out = _metric("dataroute_runs_finished_total", outcome="timed_out")
 
-    run, fake_dst = _blocked_until_cancelled(session, tenant, pipeline_limit=1, worker_limit=3600)
+    run, fake_dst = _blocked_until_canceled(session, tenant, pipeline_limit=1, worker_limit=3600)
 
     assert run.status == RunStatus.FAILED
     assert run.error_message == "The run exceeded its time limit of 1s and was stopped."
@@ -1816,7 +1817,7 @@ def test_a_run_past_its_pipelines_time_limit_is_failed_and_its_blocked_call_canc
     assert session.get(RunClaim, run.id) is None
     fake_dst.cancel.assert_called_once()
     assert _metric("dataroute_runs_finished_total", outcome="timed_out") == timed_out + 1
-    # Not reported as a failure of its own: the cancelled call's error is the stop, not a cause.
+    # Not reported as a failure of its own: the canceled call's error is the stop, not a cause.
     log.exception.assert_not_called()
 
 
@@ -1824,7 +1825,7 @@ def test_the_deployment_limit_applies_to_a_pipeline_without_its_own(file_session
     session, tenant = file_session
     mocker.patch("dataroute.worker.executor.log")
     mocker.patch("dataroute.worker.heartbeat.log")
-    run, _ = _blocked_until_cancelled(session, tenant, worker_limit=1)
+    run, _ = _blocked_until_canceled(session, tenant, worker_limit=1)
     assert run.error_message == "The run exceeded its time limit of 1s and was stopped."
 
 
@@ -2014,3 +2015,88 @@ def test_a_cdc_pipeline_can_t_rewind_to_a_past_run(session, tenant):
     session.refresh(run)
     assert run.status == RunStatus.CONFIG_ERROR
     assert "only an INCREMENTAL read" in run.error_message
+
+
+# Schema changes and rebuilt columns ------------------------------------------------------
+
+
+def test_a_rebuild_still_owed_makes_the_run_read_in_full_and_merge_the_refill(session, tenant):
+    # The rebuilt column is NULL in rows the watermark would skip, so the run reads past it.
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant, write_mode=WriteMode.APPEND)
+    t_prev = datetime(2026, 1, 5, tzinfo=timezone.utc)
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        checkpoint_data={"cursor_column": "updated_at", "cursor_value": t_prev.isoformat()},
+    ))
+    pipeline.type_change = TypeChangePolicy.REBUILD
+    session.commit()
+    registry, fake_src, fake_dst = _inc_registry([], WriteResult(0, 0, 0))
+    fake_dst.prepare_staging_table.return_value = SchemaChanges(
+        changes=[{"column": "name", "change": "kept_as", "from": "text", "to": "integer",
+                  "kept_as": "name_before_20261028"}],
+        refill=["name"],
+    )
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+
+    assert fake_dst.prepare_staging_table.call_args.kwargs["type_change"] == TypeChangePolicy.REBUILD
+    assert fake_src.extract.call_args.args[1]["cursor_value"] is None
+    assert fake_dst.merge_to_final.call_args.kwargs["refill"] == ["name"]
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED
+    assert run.schema_changes == fake_dst.prepare_staging_table.return_value.changes
+    # With nothing read, the watermark is the full read's: none, not the one it read past.
+    assert run.checkpoint_data == {"cursor_column": "updated_at", "cursor_value": None}
+
+
+def test_a_column_leaving_the_source_is_recorded_once_and_kept_on_the_pipeline(session, tenant, mocker):
+    pipeline, first, sc, dc = _make_full_pipeline(session, tenant)
+    fake_dst = _make_fake_dst(WriteResult(records_written=1, records_skipped=0, bytes_written=0))
+    fake_dst.prepare_staging_table.return_value = SchemaChanges(not_in_source=["legacy"])
+    registry = MagicMock()
+    registry.get_destination.return_value = fake_dst
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+
+    def run_once():
+        run = PipelineRun(
+            id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
+            worker_id="batch-worker-0", claim_token=uuid.uuid4(),
+        )
+        session.add(run)
+        session.commit()
+        session.add(RunClaim(run_id=run.id, worker_id="batch-worker-0"))
+        session.commit()
+        registry.get_source.return_value = _make_fake_source()
+        executor.execute(run.id)
+        session.refresh(run)
+        session.refresh(pipeline)
+        return run
+
+    registry.get_source.return_value = _make_fake_source()
+    executor.execute(first.id)
+    session.refresh(first)
+    session.refresh(pipeline)
+    assert first.schema_changes == [{"column": "legacy", "change": "no_longer_in_source"}]
+    assert pipeline.columns_not_in_source == ["legacy"]
+
+    second = run_once()
+    assert second.schema_changes is None
+    assert pipeline.columns_not_in_source == ["legacy"]
+
+    fake_dst.prepare_staging_table.return_value = SchemaChanges()
+    run_once()
+    assert pipeline.columns_not_in_source is None
+
+
+def test_a_full_read_drops_the_watermark_or_the_cdc_position():
+    from dataroute.worker.executor import _full_read
+
+    cdc = Pipeline(read_strategy=ReadStrategy.CDC)
+    state = {"slot": "s", "lsn": "0/1", "table": "t", "checkpoint": {"lsn": "0/1"}}
+    assert _full_read(cdc, state) == {"slot": "s", "lsn": None, "table": "t", "checkpoint": None}
+    incremental = Pipeline(read_strategy=ReadStrategy.INCREMENTAL)
+    state = {"cursor_column": "c", "cursor_value": "v", "inclusive": True}
+    assert _full_read(incremental, state) == {"cursor_column": "c", "cursor_value": None, "inclusive": True}
+    assert _full_read(Pipeline(read_strategy=ReadStrategy.FULL_LOAD), None) is None

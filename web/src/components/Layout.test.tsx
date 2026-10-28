@@ -19,12 +19,12 @@ describe('navItemsFor', () => {
     expect(labels(['users:view'])).toEqual(['Overview', 'Users'])
     expect(labels(['roles:view'])).toEqual(['Overview', 'Roles'])
     expect(labels(['audit:view'])).toEqual(['Overview', 'Audit log'])
-    expect(labels(['organisation:update'])).toEqual(['Overview', 'Organisation'])
+    expect(labels(['organization:update'])).toEqual(['Overview', 'Organization'])
   })
 
-  it('offers the organisation to whoever may rename it or see its cloud credentials', () => {
-    expect(labels(['cloud_credentials:view'])).toEqual(['Overview', 'Organisation'])
-    expect(labels(['organisation:update'])).toEqual(['Overview', 'Organisation'])
+  it('offers the organization to whoever may rename it or see its cloud credentials', () => {
+    expect(labels(['cloud_credentials:view'])).toEqual(['Overview', 'Organization'])
+    expect(labels(['organization:update'])).toEqual(['Overview', 'Organization'])
   })
 
   it('shows only the overview to someone who may view nothing', () => {
@@ -50,7 +50,7 @@ describe('navItemsFor', () => {
       'Alerts',
       'API keys',
       'Audit log',
-      'Organisation',
+      'Organization',
     ])
   })
 })

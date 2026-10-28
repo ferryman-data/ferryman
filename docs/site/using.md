@@ -10,7 +10,7 @@ A connection is one database, as a **source** (read from) or a **destination** (
 
 Leave a connection's schema empty to choose one per pipeline in the wizard, or set it to fix every pipeline on that connection to it. DataRoute refuses to read from its own database, and to connect to link-local addresses (cloud metadata).
 
-**Access** limits who can use a connection's credentials. By default everyone who may use connections can; restrict it and only admins and the roles you tick can test it, browse its schemas and tables, edit or delete it, build a pipeline on it, change a pipeline's behaviour on it, or drop its destination table when deleting a pipeline. Everyone still sees it in the list, marked **Restricted**, and in the wizard it is shown but can't be picked. Existing pipelines on it can still be viewed, run, paused and restarted by whoever may operate pipelines: running a pipeline does only what was configured.
+**Access** limits who can use a connection's credentials. By default everyone who may use connections can; restrict it and only admins and the roles you tick can test it, browse its schemas and tables, edit or delete it, build a pipeline on it, change a pipeline's behavior on it, or drop its destination table when deleting a pipeline. Everyone still sees it in the list, marked **Restricted**, and in the wizard it is shown but can't be picked. Existing pipelines on it can still be viewed, run, paused and restarted by whoever may operate pipelines: running a pipeline does only what was configured.
 
 ![The Connections page: each connection with its role, connector, server and schema](./screenshots/connections.png)
 
@@ -26,7 +26,7 @@ Leave a connection's schema empty to choose one per pipeline in the wizard, or s
 
 1. **Route:** the source connection, schema and table, and where it lands: the destination schema (which you can create from here) and table. Tables that already have a pipeline are shown but can't be picked.
 2. **Columns & key:** the table's columns and the primary key. A source table's own primary key is picked for you and can't be changed.
-3. **Behavior:** read strategy, write mode, delete handling and, for `INCREMENTAL`, the cursor column. Only valid combinations are offered.
+3. **Behavior:** read strategy, write mode, delete handling, what happens if a column's type changes (see [when the source's columns change](./connectors.md#when-the-source-s-columns-change)) and, for `INCREMENTAL`, the cursor column. Only valid combinations are offered.
 4. **Schedule & review:** the schedule, a time limit for each run (24 hours unless you set one) and a summary. A pre-flight check connects to the source and runs the checks the first run would.
 
 ![Wizard step 1, Route: source connection and table, destination connection and table](./screenshots/wizard-route.png)
@@ -37,22 +37,22 @@ Leave a connection's schema empty to choose one per pipeline in the wizard, or s
 
 ![Wizard step 4, Schedule & review: the schedule, the summary and a passed pre-flight check](./screenshots/wizard-schedule.png)
 
-A pipeline's page shows where it reads and writes, its settings, row totals, when it runs next, charts of its last 30 successful runs and its run history. Its actions:
+A pipeline's page shows where it reads and writes, its settings, row totals, when it runs next, the destination columns no longer in the source, charts of its last 30 successful runs and its run history. Its actions:
 
 | Action | What it does |
 |---|---|
 | Run now | Queues a run at once, whatever the schedule. |
 | Pause / Resume | Stops or restarts the schedule. A paused pipeline can still be run by hand. |
-| Disable / Enable | A hard stop: no schedule, no manual runs, and a run already queued is cancelled when a worker picks it up. |
-| Restart from… | `INCREMENTAL` and `CDC` only. The next run reads from the beginning (a `CDC` pipeline takes a new snapshot), or, for `INCREMENTAL`, from the watermark a past successful run left, instead of where the last run stopped; optionally it runs at once. Shown on the page until a run succeeds, and can be cancelled until then. Rows already in the destination are matched on the primary key, so nothing is duplicated; nothing is emptied first. Not while a run is in progress. |
-| Edit | Name, description, behaviour, key, cursor, schedule and time limit. The source table and the destination can't be changed, behaviour can't change while a run is in progress, and the read strategy and cursor column can't change while a restart from a past run is pending. |
+| Disable / Enable | A hard stop: no schedule, no manual runs, and a run already queued is canceled when a worker picks it up. |
+| Restart from… | `INCREMENTAL` and `CDC` only. The next run reads from the beginning (a `CDC` pipeline takes a new snapshot), or, for `INCREMENTAL`, from the watermark a past successful run left, instead of where the last run stopped; optionally it runs at once. Shown on the page until a run succeeds, and can be canceled until then. Rows already in the destination are matched on the primary key, so nothing is duplicated; nothing is emptied first. Not while a run is in progress. |
+| Edit | Name, description, behavior (what happens if a column's type changes included), key, cursor, schedule and time limit. The source table and the destination can't be changed, behavior can't change while a run is in progress, and the read strategy and cursor column can't change while a restart from a past run is pending. |
 | Delete | Removes the pipeline and its history; optionally drops the destination table too. |
 
 ![A pipeline's page: its route and settings, row totals, next run, charts of recent runs and its run history](./screenshots/pipeline-detail.png)
 
 ## Runs
 
-**Runs** lists every run, newest first, filterable by pipeline and status. A run in progress shows its stage and a live count of rows read. A failed run leads with its error and says whether another attempt is coming; the full traceback is one click away. A run can be cancelled while it is queued or running (a merge already under way still commits). A `CONFIG_ERROR` means the pipeline or a connection needs fixing; it is never retried.
+**Runs** lists every run, newest first, filterable by pipeline and status. A run in progress shows its stage and a live count of rows read. A failed run leads with its error and says whether another attempt is coming; the full traceback is one click away. A run's details list what it changed in the destination table: columns added, widened, converted or kept, and columns no longer in the source. A run can be canceled while it is queued or running (a merge already under way still commits). A `CONFIG_ERROR` means the pipeline or a connection needs fixing; it is never retried.
 
 ![The Runs page, with a failed run opened to show its error](./screenshots/runs.png)
 
@@ -73,11 +73,11 @@ The scheduler sends alerts in order for each pipeline (a recovery waits behind i
 
 ![The Alerts page: a Slack webhook channel](./screenshots/alerts.png)
 
-## Organisation
+## Organization
 
-A deployment is one organisation: everyone who signs in works in it, and every connection, pipeline, role, alert channel and API key belongs to it. Its name shows in the sidebar; an admin renames it under **Organisation**. There is nothing to create or switch between: separate companies or teams that must not see each other's work run separate deployments.
+A deployment is one organization: everyone who signs in works in it, and every connection, pipeline, role, alert channel and API key belongs to it. Its name shows in the sidebar; an admin renames it under **Organization**. There is nothing to create or switch between: separate companies or teams that must not see each other's work run separate deployments.
 
-**Cloud credentials** are the organisation's sign-ins to Azure and AWS, set up once under **Organisation** for connections to sign in with instead of a database password. A Postgres, Azure SQL or Azure Blob Storage connection can sign in with one (**Sign in with: Cloud credential**): Azure Database for PostgreSQL, Azure SQL and Blob Storage through Microsoft Entra, and RDS or Aurora PostgreSQL through IAM database authentication. Setting up each cloud, and checking it end to end, is in [Cloud sign-in](./cloud-sign-in.md).
+**Cloud credentials** are the organization's sign-ins to Azure and AWS, set up once under **Organization** for connections to sign in with instead of a database password. A Postgres, Azure SQL or Azure Blob Storage connection can sign in with one (**Sign in with: Cloud credential**): Azure Database for PostgreSQL, Azure SQL and Blob Storage through Microsoft Entra, and RDS or Aurora PostgreSQL through IAM database authentication. Setting up each cloud, and checking it end to end, is in [Cloud sign-in](./cloud-sign-in.md).
 
 - **Azure:** a Microsoft Entra service principal, as its directory (tenant) ID or domain, the app registration's client ID, and a client secret.
 - **AWS:** an IAM access key ID and secret access key, a region, and optionally a role to assume.
@@ -89,7 +89,7 @@ A deployment is one organisation: everyone who signs in works in it, and every c
 - Giving a connection a credential, or changing the host, port, user or any other setting of a connection that has one, needs the right to use that credential. Renaming the connection doesn't. A credential a connection uses can't be deleted.
 - A cloud refusing the sign-in fails the run (Failed, retried), as an unreachable database does, rather than a configuration error: a secret renewed in the cloud fixes it.
 
-![The Organisation page: its name and the cloud credentials](./screenshots/organisation.png)
+![The Organization page: its name and the cloud credentials](./screenshots/organization.png)
 
 ![A new Azure cloud credential](./screenshots/cloud-credential-new.png)
 
@@ -99,7 +99,7 @@ Two roles are built in: **Admin** may do everything; **Member** may view, create
 
 Resetting a user's password signs them out everywhere. Deleting a user, or resetting a password, leaves the API keys they created working; both dialogs name those keys and link to them.
 
-The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, alert channels, API keys and the organisation's name. Updates record which fields changed, never their values. Reads and failed sign-ins are not recorded.
+The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, alert channels, API keys and the organization's name. Updates record which fields changed, never their values. Reads and failed sign-ins are not recorded.
 
 Sign-in is by email and password. After 5 failed attempts for one email from one address, further attempts are refused for 15 minutes.
 
@@ -115,7 +115,7 @@ Sign-in is by email and password. After 5 failed attempts for one email from one
 
 Scripts and CI call the API with an API key. Under **API keys**, choose a name, the permissions the key gets and when it expires (1 to 365 days, 90 by default). The key is shown once; DataRoute stores only its SHA-256.
 
-- **It belongs to the organisation**, not to the person who made it, so automation keeps working after they leave. The list shows who created each key and can be filtered by creator.
+- **It belongs to the organization**, not to the person who made it, so automation keeps working after they leave. The list shows who created each key and can be filtered by creator.
 - **Its permissions are its own**, fixed when it is created: never more than its creator holds, and never any to manage users, roles or other keys, so a leaked key can't leave access behind once revoked.
 - **Rotate** gives a key a new secret and a new expiry under the same name and permissions. The old secret stops working at once, so update everything that uses it.
 - **Revoke** deletes the key; it stops working at once.
