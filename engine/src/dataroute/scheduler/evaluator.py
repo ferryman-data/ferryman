@@ -40,7 +40,7 @@ def next_run_time(
         interval = (schedule_config or {}).get("interval_seconds", 3600)
         if last_run_queued_at is None:
             return first_run_at
-        # A run that ended without completed_at (cancelled while queued) anchors on its
+        # A run that ended without completed_at (canceled while queued) anchors on its
         # queue time; first_run_at would repeat the first run's slot, which the dedup index
         # then refuses on every tick.
         return (last_run_completed_at or last_run_queued_at) + timedelta(seconds=interval)

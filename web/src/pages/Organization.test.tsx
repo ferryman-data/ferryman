@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
-import Organisation from './Organisation'
+import Organization from './Organization'
 import { api, ApiError, type CloudCredential } from '../api/client'
 import * as auth from '../auth/AuthContext'
 import { signInAs } from '../test/signIn'
@@ -34,19 +34,19 @@ const renderPage = () =>
   render(
     <MemoryRouter>
       <ToastProvider>
-        <Organisation />
+        <Organization />
       </ToastProvider>
     </MemoryRouter>,
   )
 
-describe('Organisation page', () => {
+describe('Organization page', () => {
   it('shows the current name and saves a new one, then reads it back', async () => {
     signInAs('ADMIN', { tenant_name: 'default' })
     const reload = vi.fn().mockResolvedValue(undefined)
     vi.spyOn(auth, 'useAuth').mockReturnValue({ ...auth.useAuth(), reload })
-    const rename = vi.spyOn(api, 'renameOrganisation').mockResolvedValue({ id: 't1', name: 'Acme Data' })
+    const rename = vi.spyOn(api, 'renameOrganization').mockResolvedValue({ id: 't1', name: 'Acme Data' })
     renderPage()
-    expect(screen.getByRole('heading', { level: 1, name: 'Organisation' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Organization' })).toBeInTheDocument()
     const field = screen.getByLabelText('Name')
     expect(field).toHaveValue('default')
     const save = screen.getByRole('button', { name: 'Save name' })
@@ -56,7 +56,7 @@ describe('Organisation page', () => {
     fireEvent.submit(field.closest('form')!)
     await waitFor(() => expect(rename).toHaveBeenCalledWith('Acme Data'))
     await waitFor(() => expect(reload).toHaveBeenCalled())
-    expect(await screen.findByText('Organisation renamed to Acme Data')).toBeInTheDocument()
+    expect(await screen.findByText('Organization renamed to Acme Data')).toBeInTheDocument()
   })
 
   it('will not save a blank name', () => {
@@ -68,7 +68,7 @@ describe('Organisation page', () => {
 
   it('shows the server s reason and keeps what was typed', async () => {
     signInAs('ADMIN', { tenant_name: 'default' })
-    vi.spyOn(api, 'renameOrganisation').mockRejectedValue(new ApiError(403, 'Missing permission'))
+    vi.spyOn(api, 'renameOrganization').mockRejectedValue(new ApiError(403, 'Missing permission'))
     renderPage()
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Acme' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save name' }))
@@ -77,7 +77,7 @@ describe('Organisation page', () => {
   })
 })
 
-describe('Organisation cloud credentials', () => {
+describe('Organization cloud credentials', () => {
   it('lists each credential: its cloud, what it signs in as, and who may use it', async () => {
     signInAs('ADMIN', { tenant_name: 'default' })
     stubCredentials([
@@ -106,7 +106,7 @@ describe('Organisation cloud credentials', () => {
     ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '+ New cloud credential' })).toHaveAttribute(
       'href',
-      '/admin/organisation/cloud-credentials/new',
+      '/admin/organization/cloud-credentials/new',
     )
   })
 
@@ -181,7 +181,7 @@ describe('Organisation cloud credentials', () => {
   })
 
   it('shows only the name to someone who may rename but not see credentials', () => {
-    signInAs(['organisation:update'], { tenant_name: 'default' })
+    signInAs(['organization:update'], { tenant_name: 'default' })
     const list = vi.spyOn(api, 'listCloudCredentials')
     renderPage()
     expect(screen.getByRole('button', { name: 'Save name' })).toBeInTheDocument()

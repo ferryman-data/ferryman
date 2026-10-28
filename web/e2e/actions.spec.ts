@@ -15,7 +15,7 @@ test('pause and resume change the status shown under the title', async ({ page, 
   await expect(page.getByText('Active', { exact: true })).toBeVisible()
 })
 
-test('a restart from the beginning is shown until it is cancelled', async ({ page, baseURL }) => {
+test('a restart from the beginning is shown until it is canceled', async ({ page, baseURL }) => {
   const { id, name } = await createPipeline(await apiAs(baseURL!))
   await signIn(page)
   await page.goto(`/pipelines/${id}`)

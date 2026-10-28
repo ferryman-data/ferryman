@@ -730,7 +730,7 @@ def test_cancel_stops_a_read_between_chunks(storage):
     source = _source()
     source.discover("sales")
     source.cancel()
-    with pytest.raises(RuntimeError, match="cancelled"):
+    with pytest.raises(RuntimeError, match="canceled"):
         _rows(source)
 
 
@@ -1273,7 +1273,7 @@ def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_from_
 def test_cdc_from_a_delta_table_lands_in_postgres_with_its_deletes(delta, pg_config, session, tenant):
     # On local disk, not the emulator: Azurite ignores List Blobs' startFrom, which delta-rs
     # lists a table's log with from a version on, so it can't read changes there ("Invalid
-    # table version: 1"). Storage itself honours it (API version 2023-05-03 on).
+    # table version: 1"). Storage itself honors it (API version 2023-05-03 on).
     uri = str(delta("orders"))
     write_deltalake(uri, pa.table({"id": [1, 2, 3], "v": ["a", "b", "c"]}), configuration=FEED)
     dst = psycopg2.connect(**pg_config)

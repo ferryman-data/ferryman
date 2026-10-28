@@ -157,7 +157,7 @@ def test_update_applies_only_sent_fields(client, user):
     assert body["primary_key_columns"] == ["id"]
 
 
-def test_update_can_change_behaviour(client, user):
+def test_update_can_change_behavior(client, user):
     _login(client, user)
     p = _make(client)
     res = client.patch(
@@ -235,7 +235,7 @@ def _mark_running(api_engine, pipeline_id, tenant_id):
         s.commit()
 
 
-def test_behaviour_edit_blocked_during_active_run(client, user, api_engine):
+def test_behavior_edit_blocked_during_active_run(client, user, api_engine):
     _login(client, user)
     p = _make(client)
     _mark_running(api_engine, p["id"], user.tenant_id)
@@ -258,7 +258,7 @@ def test_name_and_schedule_edit_allowed_during_active_run(client, user, api_engi
     assert res.json()["name"] == "renamed mid-run"
 
 
-def test_noop_behaviour_patch_allowed_during_active_run(client, user, api_engine):
+def test_noop_behavior_patch_allowed_during_active_run(client, user, api_engine):
     _login(client, user)
     p = _make(client)
     _mark_running(api_engine, p["id"], user.tenant_id)

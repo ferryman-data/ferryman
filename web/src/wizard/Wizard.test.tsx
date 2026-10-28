@@ -143,7 +143,7 @@ beforeEach(() => {
   vi.spyOn(api, 'validatePipeline').mockResolvedValue({ valid: true, errors: [] })
 })
 
-// The Select is a custom listbox portalled to <body>. Target each one via its own label —
+// The Select is a custom listbox portaled to <body>. Target each one via its own label —
 // matching triggers by their placeholder text is ambiguous, since source and destination
 // share one — and wait for the options to arrive, because the trigger mounts before the
 // data behind it has loaded.
@@ -957,7 +957,7 @@ describe('Wizard source namespace', () => {
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('greys out a table that already has a pipeline and says which', async () => {
+  it('grays out a table that already has a pipeline and says which', async () => {
     vi.mocked(api.listStreams).mockResolvedValue({
       streams: ['items', 'orders'],
       pipelines: { orders: { id: 'p1', name: 'sales-orders' } },

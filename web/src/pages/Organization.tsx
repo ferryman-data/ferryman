@@ -12,33 +12,33 @@ import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 import { useToast } from '../toast/ToastContext'
 
-// A deployment is one organisation: every user, connection, pipeline and key belongs to it. Its
+// A deployment is one organization: every user, connection, pipeline and key belongs to it. Its
 // settings are its name, shown in the sidebar, and its cloud credentials, which connections can
 // sign in with. Each part shows to whoever may use it.
-export default function Organisation() {
+export default function Organization() {
   const can = useCan()
   return (
     <div>
       <div className="page-head">
         <div className="titles">
-          <h1>Organisation</h1>
+          <h1>Organization</h1>
           <span className="subtitle">
-            Everyone who signs in here works in this one organisation. Its name shows in the sidebar.
+            Everyone who signs in here works in this one organization. Its name shows in the sidebar.
           </span>
         </div>
         {can('cloud_credentials:create') && (
-          <Link to="/admin/organisation/cloud-credentials/new" className="btn">
+          <Link to="/admin/organization/cloud-credentials/new" className="btn">
             + New cloud credential
           </Link>
         )}
       </div>
-      {can('organisation:update') && <OrganisationName />}
+      {can('organization:update') && <OrganizationName />}
       {can('cloud_credentials:view') && <CloudCredentials />}
     </div>
   )
 }
 
-function OrganisationName() {
+function OrganizationName() {
   const { user, reload } = useAuth()
   const toast = useToast()
   const current = user?.tenant_name ?? ''
@@ -52,12 +52,12 @@ function OrganisationName() {
     setBusy(true)
     setError(null)
     try {
-      const out = await api.renameOrganisation(name.trim())
+      const out = await api.renameOrganization(name.trim())
       await reload()
       setNameEdit(null)
-      toast.success(`Organisation renamed to ${out.name}`)
+      toast.success(`Organization renamed to ${out.name}`)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not rename the organisation')
+      setError(e instanceof Error ? e.message : 'Could not rename the organization')
     } finally {
       setBusy(false)
     }
@@ -177,7 +177,7 @@ function CloudCredentials() {
                 <tr key={c.id}>
                   <FullText text={c.name}>
                     <td className="grow">
-                      <Link to={`/admin/organisation/cloud-credentials/${c.id}`} className="link">
+                      <Link to={`/admin/organization/cloud-credentials/${c.id}`} className="link">
                         {c.name}
                       </Link>
                     </td>

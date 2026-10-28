@@ -27,7 +27,7 @@ import { shortWhen } from '../lib/runs'
 
 const HEIGHT = 220
 const AXIS_TICK = { fill: 'var(--muted)', fontSize: 12 }
-// The right margin leaves room for the last tick's label, which centres on the last point.
+// The right margin leaves room for the last tick's label, which centers on the last point.
 const MARGIN = { top: 8, right: 24, bottom: 0, left: 0 }
 
 type Point = { id: string; at: string } & Record<string, number | string | null>
@@ -111,7 +111,7 @@ function ChartCard<K extends string>({
         {children}
       </div>
       {note && <p className="chart-note">{note}</p>}
-      {/* Three of the light theme's series colours are below 3:1 on white: the table carries
+      {/* Three of the light theme's series colors are below 3:1 on white: the table carries
           every value for anyone who can't tell them apart. */}
       <details className="chart-table">
         <summary>View as table</summary>
@@ -249,7 +249,7 @@ export function TimingChart({ runs }: { runs: Run[] }) {
               <ChartTooltip {...props} series={TIMING_SERIES} format={durationText} stacked />
             )}
           />
-          {/* The surface-coloured stroke is the 2px gap between stacked segments; only the top
+          {/* The surface-colored stroke is the 2px gap between stacked segments; only the top
               segment rounds its end. */}
           {TIMING_SERIES.map((s, i) => (
             <Bar

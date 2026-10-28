@@ -8,7 +8,7 @@ from dataroute.db.base import Base
 
 
 class CloudCredential(Base):
-    # An organisation's sign-in to a cloud (an Entra service principal, an AWS access key) that
+    # An organization's sign-in to a cloud (an Entra service principal, an AWS access key) that
     # connections can use instead of a database password, managed in one place.
     __tablename__ = "cloud_credentials"
     __table_args__ = (

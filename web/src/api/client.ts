@@ -305,7 +305,7 @@ export interface RunStats {
 
 export type CloudProvider = 'azure' | 'aws'
 
-// An organisation's sign-in to a cloud, which connections can use. Its secret (Azure's client
+// An organization's sign-in to a cloud, which connections can use. Its secret (Azure's client
 // secret, AWS's secret access key) is write-only: it is never sent back.
 export interface CloudCredential {
   id: string
@@ -353,7 +353,7 @@ export interface AlertDelivery {
 export interface ApiKey {
   id: string
   name: string
-  // The key's first characters, to recognise it; never enough to use it.
+  // The key's first characters, to recognize it; never enough to use it.
   prefix: string
   permissions: string[]
   // The restricted connections the key may use.
@@ -462,8 +462,8 @@ export const api = {
   login: (email: string, password: string) => request<User>('POST', '/auth/login', { email, password }),
   logout: () => request<void>('POST', '/auth/logout'),
   me: () => request<User>('GET', '/me'),
-  renameOrganisation: (name: string) =>
-    request<{ id: string; name: string }>('PATCH', '/organisation', { name }),
+  renameOrganization: (name: string) =>
+    request<{ id: string; name: string }>('PATCH', '/organization', { name }),
 
   listAudit: (params?: { action?: string; limit?: number; offset?: number }) => {
     const q = new URLSearchParams()

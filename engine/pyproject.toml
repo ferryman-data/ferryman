@@ -24,7 +24,7 @@ api = [
     "itsdangerous>=2.2.0",
     "uvicorn[standard]>=0.48.0",
 ]
-# AWS request signing and STS for organisation cloud credentials (dataroute.cloud), imported
+# AWS request signing and STS for organization cloud credentials (dataroute.cloud), imported
 # lazily so the engine loads without it.
 aws = [
     "botocore>=1.35",

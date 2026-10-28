@@ -8,10 +8,10 @@ export default function CloudCredentialNew() {
     <div>
       <div className="page-head">
         <Breadcrumb
-          trail={[{ label: 'Organisation', to: '/admin/organisation' }, { label: 'New cloud credential' }]}
+          trail={[{ label: 'Organization', to: '/admin/organization' }, { label: 'New cloud credential' }]}
         />
       </div>
-      <CloudCredentialForm onDone={() => navigate('/admin/organisation')} />
+      <CloudCredentialForm onDone={() => navigate('/admin/organization')} />
     </div>
   )
 }

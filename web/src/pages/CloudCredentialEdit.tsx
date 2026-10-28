@@ -30,10 +30,10 @@ function CloudCredentialEditPage({ id }: { id: string }) {
     <div>
       <div className="page-head">
         <Breadcrumb
-          trail={[{ label: 'Organisation', to: '/admin/organisation' }, { label: credential.name }]}
+          trail={[{ label: 'Organization', to: '/admin/organization' }, { label: credential.name }]}
         />
       </div>
-      <CloudCredentialForm existing={credential} onDone={() => navigate('/admin/organisation')} />
+      <CloudCredentialForm existing={credential} onDone={() => navigate('/admin/organization')} />
     </div>
   )
 }

@@ -18,4 +18,4 @@ The entries up to 2026-10-24 were moved here verbatim from the single CLAUDE.md,
 | [`testing-ci-branching.md`](testing-ci-branching.md) | Constraints, testing requirements and traps, commands, CI, branching and merging |
 | [`api.md`](api.md) | Auth, permissions, custom roles, audit log, principals, API keys, API conventions, sessions, CSRF |
 | [`web.md`](web.md) | Wizard, pages, data fetching, accessibility and layout decisions |
-| [`design-system.md`](design-system.md) | Tokens, scales, surfaces, fonts, colour |
+| [`design-system.md`](design-system.md) | Tokens, scales, surfaces, fonts, color |

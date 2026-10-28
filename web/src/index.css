@@ -1,4 +1,4 @@
-/* stylelint-disable color-no-hex, function-disallowed-list -- the token blocks are the one place colour literals live */
+/* stylelint-disable color-no-hex, function-disallowed-list -- the token blocks are the one place color literals live */
 :root {
   color-scheme: dark;
   /* ---- Scales (visual design review VD-01..03). Every spacing, size, radius and weight in
@@ -38,7 +38,7 @@
   --h-md: 32px;
   --h-lg: 36px;
   --row-h: 32px;
-  /* Rows carrying 28px action buttons: 6px above and below, so buttons in neighbouring rows
+  /* Rows carrying 28px action buttons: 6px above and below, so buttons in neighboring rows
      don't touch (at --row-h they sat 4px apart). */
   --row-h-actions: 40px;
   --icon-sm: 14px;
@@ -80,14 +80,14 @@
 
   --text: #f3f4f6;
   --text-2: #aab1bd;
-  /* ≥4.5:1 on --bg, --surface and --surface-2 (WCAG AA); the approved mockups' label colour. */
+  /* ≥4.5:1 on --bg, --surface and --surface-2 (WCAG AA); the approved mockups' label color. */
   --muted: #828a96;
 
   /* Chart series, from the data-viz reference palette, validated on --surface in each theme,
      every pair within a chart (lines cross, so any two can meet) and >= 3:1: 1-4 the row
      counts (blue, green, yellow, magenta), 5-7 the run timing (orange, aqua, violet), so no
-     colour means two things on one page. Green and yellow are the closest pair for protan
-     vision (ΔE ~7), so Updated also has square markers. Never text colours. */
+     color means two things on one page. Green and yellow are the closest pair for protan
+     vision (ΔE ~7), so Updated also has square markers. Never text colors. */
   --chart-1: #3987e5;
   --chart-2: #008300;
   --chart-3: #c98500;
@@ -108,7 +108,7 @@
   --primary-fg: var(--bg);
   --primary-bg-hover: color-mix(in srgb, var(--text) 86%, var(--bg));
 
-  /* Behaviour tag inks (.tag.tone-*): not status hues and not the lime, and not the chart
+  /* Behavior tag inks (.tag.tone-*): not status hues and not the lime, and not the chart
      series (those are never text). */
   --tag-blue: #7eaef0;
   --tag-violet: #b0a6f3;
@@ -326,7 +326,7 @@ button {
 .skip-link:focus {
   top: var(--space-3);
 }
-/* Buttons — one shape. The height comes from --h-*, and inline-flex centres the label and
+/* Buttons — one shape. The height comes from --h-*, and inline-flex centers the label and
    icon; vertical padding never sizes a control (that is how 41px, 30px and 21px controls
    ended up side by side). */
 .page-head button,
@@ -483,10 +483,10 @@ textarea:disabled {
    tiling origin — separately positioned hex layers would each start their tiling from
    their own corner and the grid would visibly jump at every seam.
 
-   This is deliberately the *only* lit thing behind the zones. `color` blend colours
-   whatever luminance it finds, so an ambient glow layer here would be colourised into a
+   This is deliberately the *only* lit thing behind the zones. `color` blend colors
+   whatever luminance it finds, so an ambient glow layer here would be colorized into a
    broad wash that drowns out the strokes; with the lattice alone, the honeycomb lines
-   themselves carry the colour. Opacity carries the whole effect now that nothing else
+   themselves carry the color. Opacity carries the whole effect now that nothing else
    lights the backdrop. */
 .login::before {
   content: '';
@@ -496,7 +496,7 @@ textarea:disabled {
   background-image: var(--hex-pattern-accent);
   background-size: 34px 60px;
   opacity: 0.5;
-  /* stylelint-disable color-no-hex -- a mask reads only alpha, so its colour is no token */
+  /* stylelint-disable color-no-hex -- a mask reads only alpha, so its color is no token */
   -webkit-mask-image: radial-gradient(720px 600px at 50% 50%, #000 38%, transparent 78%);
   mask-image: radial-gradient(720px 600px at 50% 50%, #000 38%, transparent 78%);
   /* stylelint-enable color-no-hex */
@@ -504,12 +504,12 @@ textarea:disabled {
 }
 /* The blend lives on the group, not on each zone, and that placement is the whole trick.
    `color` blend takes the backdrop's luminance and the source's hue, so the near-black
-   background stays black while the lit hex strokes take the zones' colours. Applied
+   background stays black while the lit hex strokes take the zones' colors. Applied
    per-zone, an overlap is two sequential blends and the topmost zone simply wins, so
    zones never mix and widening them to close the gaps just floods everything with one
    hue. Here `isolation` lets the zones composite normally against each other first —
    ordinary alpha compositing, which does interpolate — and the combined field then
-   colours the lattice in a single pass. Overlaps read as gradients between hues. */
+   colors the lattice in a single pass. Overlaps read as gradients between hues. */
 .hex-zones {
   position: absolute;
   inset: 0;
@@ -518,7 +518,7 @@ textarea:disabled {
   isolation: isolate;
   mix-blend-mode: color;
 }
-/* Radii deliberately exceed the spacing between centres: where neighbouring zones both
+/* Radii deliberately exceed the spacing between centers: where neighboring zones both
    fall to zero alpha, the untinted lattice shows through as a green seam. */
 .hex-zone {
   position: absolute;
@@ -545,7 +545,7 @@ textarea:disabled {
    enters the 180-270 band. `alternate` is what makes the return trip retrace the arc
    rather than snapping back through the hues this range exists to avoid.
 
-   The endpoints are where they are because the next step out is a colour we don't want:
+   The endpoints are where they are because the next step out is a color we don't want:
    -70 starts reading rust and -80 is hue 16, effectively red; 165 tips into violet at
    hue 251. -65 lands on a clean orange (hue 32) and 160 on blue (hue 230). */
 @keyframes hex-cycle {
@@ -558,7 +558,7 @@ textarea:disabled {
 }
 .login-card {
   position: relative;
-  /* Above both backdrop layers, lattice (1) and colour zones (2). It must out-rank the
+  /* Above both backdrop layers, lattice (1) and color zones (2). It must out-rank the
      zones specifically: mix-blend-mode composites against whatever is painted below it,
      so a card underneath would be tinted along with the hexagons. */
   z-index: 3;
@@ -620,7 +620,7 @@ textarea:disabled {
 }
 
 /* ---------- App shell ---------- */
-/* One flat canvas: the sidebar is the page colour, set off by a hairline, not a second
+/* One flat canvas: the sidebar is the page color, set off by a hairline, not a second
    surface. */
 .app {
   display: flex;
@@ -657,7 +657,7 @@ textarea:disabled {
   opacity: 0.2;
   background-image: var(--hex-pattern);
   background-size: 34px 60px;
-  /* stylelint-disable color-no-hex, function-disallowed-list -- a mask reads only alpha, so its colour is no token */
+  /* stylelint-disable color-no-hex, function-disallowed-list -- a mask reads only alpha, so its color is no token */
   -webkit-mask-image: radial-gradient(
     300px 360px at 0% 0%,
     #000 0%,
@@ -901,7 +901,7 @@ table.grid td.grow {
   flex-shrink: 0;
 }
 /* A connector's product icon (components/ConnectorIcon), before its name: in the app's line
-   style, not the vendor's colours. */
+   style, not the vendor's colors. */
 .icon-slot {
   display: inline-flex;
   flex-shrink: 0;
@@ -1362,7 +1362,7 @@ table.grid td.last-run {
   flex: 1;
 }
 /* A button beside an input (the wizard's "Create schema") lines up with the input, not with
-   the label above it: stretched, it was a grey block as tall as label and input together. */
+   the label above it: stretched, it was a gray block as tall as label and input together. */
 .field-pair > button {
   align-self: flex-end;
   height: var(--h-md);
@@ -1416,7 +1416,7 @@ table.grid td.last-run {
   cursor: pointer;
 }
 
-/* Aligned on the text's baseline, the dot centred on its own: aligned on centre, the line's
+/* Aligned on the text's baseline, the dot centered on its own: aligned on center, the line's
    baseline fell on the dot and the label sat 2px below the words beside it. */
 .pill {
   display: inline-flex;
@@ -1449,7 +1449,7 @@ table.grid td.last-run {
   background: var(--info);
   animation: pulse 1.4s ease-in-out infinite;
 }
-.pill.cancelled {
+.pill.canceled {
   color: var(--muted);
 }
 
@@ -1473,8 +1473,8 @@ table.grid td.last-run {
   background: var(--info);
   animation: pulse 1.4s ease-in-out infinite;
 }
-/* Paused is a deliberate state, not an absent one — warn-coloured like the other
-   live statuses rather than muted grey. */
+/* Paused is a deliberate state, not an absent one — warn-colored like the other
+   live statuses rather than muted gray. */
 .pill.paused::before {
   background: var(--warn);
 }
@@ -1527,14 +1527,14 @@ table.grid td.last-run {
   content: '';
   width: 6px;
   height: 6px;
-  /* centred on the first line of text, derived from the line-height token */
+  /* centered on the first line of text, derived from the line-height token */
   /* stylelint-disable-next-line declaration-property-unit-disallowed-list -- 6px is the dot's own height */
   margin-top: calc((var(--lh-base) - 6px) / 2);
   border-radius: var(--radius-full);
   flex-shrink: 0;
   background: var(--muted);
 }
-/* Flat like every other surface (toast spec; no glows): the status dot carries the colour. */
+/* Flat like every other surface (toast spec; no glows): the status dot carries the color. */
 .toast.ok::before {
   background: var(--ok);
 }
@@ -1985,7 +1985,7 @@ table.grid td.last-run {
     visibility var(--t);
 }
 /* The narrow right-hand field of a pair (Port, Schema) opens its tip leftwards, over its
-   neighbour, at the full width. */
+   neighbor, at the full width. */
 .field-pair > :last-child .tip-text {
   left: auto;
   right: 0;
@@ -2220,7 +2220,7 @@ table.grid td.last-run {
   color: var(--accent);
   background: var(--accent-soft);
 }
-/* Behaviour tags (lib/behaviorTags.ts): the tone's ink on a 14% wash of it, mixed with
+/* Behavior tags (lib/behaviorTags.ts): the tone's ink on a 14% wash of it, mixed with
    transparent so it sits on whatever is behind (a hovered row too). Text >= 4.5:1 on the wash
    over --surface and --surface-2 in both themes. */
 .tag.tone-blue {
@@ -2328,10 +2328,10 @@ table.grid td.actions-cell .row-actions {
     color var(--t),
     box-shadow var(--t);
 }
-/* On hover an icon button takes the colour of what it does: run, resume and enable the state
+/* On hover an icon button takes the color of what it does: run, resume and enable the state
    they lead to (--ok), pause the paused amber, disable a hard-stop magenta kept apart from
    delete's red, restart and test cyan, edit blue. Anything unmarked stays the accent. The glyph
-   takes the colour, the border a mix of it; the full colour when pressed. No halo: a 3px ring
+   takes the color, the border a mix of it; the full color when pressed. No halo: a 3px ring
    on hover read as a second, heavier focus ring. */
 .btn-icon {
   --act: var(--accent);
@@ -2368,7 +2368,7 @@ table.grid td.actions-cell .row-actions {
   border-color: var(--act);
 }
 /* Busy overrides the disabled dimming: the button stays disabled to block a second
-   submit, but a greyed-out spinner reads as broken rather than working. */
+   submit, but a grayed-out spinner reads as broken rather than working. */
 .btn-icon.busy:disabled {
   opacity: 1;
   color: var(--act);
@@ -2600,7 +2600,7 @@ td.empty .empty-t {
   border-radius: var(--radius-full);
   flex: none;
 }
-/* Matches the series' square markers: its second cue beside colour. */
+/* Matches the series' square markers: its second cue beside color. */
 .chart-legend .swatch.square,
 .chart-tooltip .swatch.square {
   border-radius: 0;

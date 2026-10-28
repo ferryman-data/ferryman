@@ -41,7 +41,7 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
 }
 
 describe('ScheduleStep summary', () => {
-  it('summarises the route and every behaviour choice', () => {
+  it('summarizes the route and every behavior choice', () => {
     setup()
     const ends = [...document.querySelectorAll('.summary .route-end')].map((e) => e.textContent)
     expect(ends).toEqual(['pg-src·orders', 'pg-dst'])

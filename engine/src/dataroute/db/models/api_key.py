@@ -18,7 +18,7 @@ class ApiKey(Base):
         sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False
     )
     name: Mapped[str] = mapped_column(sa.String(100), nullable=False)
-    # The key's first characters, to recognise it in a list; never enough to use it.
+    # The key's first characters, to recognize it in a list; never enough to use it.
     prefix: Mapped[str] = mapped_column(sa.String(12), nullable=False)
     # sha256 of the whole key: it is 256 random bits, so a slow hash would add only request time.
     secret_hash: Mapped[str] = mapped_column(sa.String(64), nullable=False, unique=True)

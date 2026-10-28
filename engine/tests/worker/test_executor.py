@@ -208,7 +208,7 @@ def test_a_claim_that_cannot_be_released_is_logged(session, tenant, mocker):
     assert any("claim" in w for w in warnings)
 
 
-def test_a_run_for_a_disabled_pipeline_is_cancelled_without_touching_anything(session, tenant):
+def test_a_run_for_a_disabled_pipeline_is_canceled_without_touching_anything(session, tenant):
     # DISABLED is a hard stop and delete relies on it ("close the door first"), but the worker
     # never looked at the pipeline's status: a run queued before the disable still executed
     # and recreated the staging and final tables.
@@ -220,7 +220,7 @@ def test_a_run_for_a_disabled_pipeline_is_cancelled_without_touching_anything(se
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
 
     session.refresh(run)
-    assert run.status == RunStatus.CANCELLED
+    assert run.status == RunStatus.CANCELED
     assert "disabled" in run.error_message.lower()
     assert run.completed_at is not None
     registry.get_source.assert_not_called()
@@ -451,9 +451,9 @@ def test_executor_stops_before_merge_when_claim_lost_during_extraction(session, 
     assert session.get(RunClaim, run.id).worker_id == "worker-B"
 
 
-def test_executor_stops_without_writing_when_its_run_is_cancelled(session, tenant):
+def test_executor_stops_without_writing_when_its_run_is_canceled(session, tenant):
     # A cancel revokes the claim token; the executor's next fenced write fails, so it stops
-    # before the merge and leaves the CANCELLED status alone.
+    # before the merge and leaves the CANCELED status alone.
     from types import SimpleNamespace
 
     from dataroute.api.runs import cancel_run
@@ -473,7 +473,7 @@ def test_executor_stops_without_writing_when_its_run_is_cancelled(session, tenan
 
     fake_dst.merge_to_final.assert_not_called()
     session.expire_all()
-    assert session.get(PipelineRun, run.id).status == RunStatus.CANCELLED
+    assert session.get(PipelineRun, run.id).status == RunStatus.CANCELED
 
 
 def test_a_failing_cleanup_does_not_fail_the_run(session, tenant):
@@ -562,13 +562,13 @@ def test_shutdown_during_extraction_hands_the_run_back(session, tenant):
 
 def test_a_run_whose_token_was_cleared_before_execute_is_left_alone(session, tenant):
     # Cancel and the stale-claim sweep clear claim_token. `claim_token = NULL` matches a NULL
-    # token, so without a guard the late worker's fenced writes all matched and a CANCELLED
+    # token, so without a guard the late worker's fenced writes all matched and a CANCELED
     # run was resurrected to RUNNING and executed.
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     session.execute(sa.delete(RunClaim).where(RunClaim.run_id == run.id))
     session.execute(
         sa.update(PipelineRun).where(PipelineRun.id == run.id)
-        .values(status=RunStatus.CANCELLED, claim_token=None, worker_id=None)
+        .values(status=RunStatus.CANCELED, claim_token=None, worker_id=None)
     )
     session.commit()
     registry = MagicMock()
@@ -576,7 +576,7 @@ def test_a_run_whose_token_was_cleared_before_execute_is_left_alone(session, ten
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
 
     session.expire_all()
-    assert session.get(PipelineRun, run.id).status == RunStatus.CANCELLED
+    assert session.get(PipelineRun, run.id).status == RunStatus.CANCELED
     registry.get_source.assert_not_called()
 
 
@@ -1770,7 +1770,7 @@ def test_a_config_error_logs_its_message_without_a_traceback(session, tenant, mo
     log.exception.assert_not_called()
 
 
-def _blocked_until_cancelled(session, tenant, *, pipeline_limit=None, worker_limit=None):
+def _blocked_until_canceled(session, tenant, *, pipeline_limit=None, worker_limit=None):
     # A merge that never returns on its own, as on a destination lock or a dead network path,
     # until the destination's cancel() interrupts it the way a driver's cancel does.
     import threading
@@ -1781,16 +1781,16 @@ def _blocked_until_cancelled(session, tenant, *, pipeline_limit=None, worker_lim
             sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(run_timeout_seconds=pipeline_limit)
         )
         session.commit()
-    cancelled = threading.Event()
+    canceled = threading.Event()
 
     def merge(**kw):
-        if not cancelled.wait(10):
-            raise AssertionError("never cancelled")
+        if not canceled.wait(10):
+            raise AssertionError("never canceled")
         raise RuntimeError("canceling statement due to user request")
 
     fake_dst = _make_fake_dst()
     fake_dst.merge_to_final.side_effect = merge
-    fake_dst.cancel.side_effect = cancelled.set
+    fake_dst.cancel.side_effect = canceled.set
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()
     registry.get_destination.return_value = fake_dst
@@ -1802,13 +1802,13 @@ def _blocked_until_cancelled(session, tenant, *, pipeline_limit=None, worker_lim
     return session.get(PipelineRun, run.id), fake_dst
 
 
-def test_a_run_past_its_pipelines_time_limit_is_failed_and_its_blocked_call_cancelled(file_session, mocker):
+def test_a_run_past_its_pipelines_time_limit_is_failed_and_its_blocked_call_canceled(file_session, mocker):
     session, tenant = file_session
     log = mocker.patch("dataroute.worker.executor.log")
     mocker.patch("dataroute.worker.heartbeat.log")
     timed_out = _metric("dataroute_runs_finished_total", outcome="timed_out")
 
-    run, fake_dst = _blocked_until_cancelled(session, tenant, pipeline_limit=1, worker_limit=3600)
+    run, fake_dst = _blocked_until_canceled(session, tenant, pipeline_limit=1, worker_limit=3600)
 
     assert run.status == RunStatus.FAILED
     assert run.error_message == "The run exceeded its time limit of 1s and was stopped."
@@ -1816,7 +1816,7 @@ def test_a_run_past_its_pipelines_time_limit_is_failed_and_its_blocked_call_canc
     assert session.get(RunClaim, run.id) is None
     fake_dst.cancel.assert_called_once()
     assert _metric("dataroute_runs_finished_total", outcome="timed_out") == timed_out + 1
-    # Not reported as a failure of its own: the cancelled call's error is the stop, not a cause.
+    # Not reported as a failure of its own: the canceled call's error is the stop, not a cause.
     log.exception.assert_not_called()
 
 
@@ -1824,7 +1824,7 @@ def test_the_deployment_limit_applies_to_a_pipeline_without_its_own(file_session
     session, tenant = file_session
     mocker.patch("dataroute.worker.executor.log")
     mocker.patch("dataroute.worker.heartbeat.log")
-    run, _ = _blocked_until_cancelled(session, tenant, worker_limit=1)
+    run, _ = _blocked_until_canceled(session, tenant, worker_limit=1)
     assert run.error_message == "The run exceeded its time limit of 1s and was stopped."
 
 

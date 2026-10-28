@@ -18,7 +18,7 @@ describe('getTheme', () => {
     expect(getTheme()).toBe('light')
   })
 
-  it('falls back to dark for an unrecognised stored value', () => {
+  it('falls back to dark for an unrecognized stored value', () => {
     localStorage.setItem('dr-theme', 'chartreuse')
     expect(getTheme()).toBe('dark')
   })

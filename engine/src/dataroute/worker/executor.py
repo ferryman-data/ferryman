@@ -53,8 +53,8 @@ _FINISH_RETRY_DELAY = 2.0
 RUNS_FINISHED = Counter(
     "dataroute_runs_finished",
     "Runs this worker stopped executing, by how they ended: succeeded, failed, config_error, "
-    "cancelled, timed_out (past its time limit), handed_back (a graceful stop) or claim_lost "
-    "(cancelled or re-queued under it).",
+    "canceled, timed_out (past its time limit), handed_back (a graceful stop) or claim_lost "
+    "(canceled or re-queued under it).",
     ["outcome"],
 )
 RUN_SECONDS = Histogram(
@@ -168,7 +168,7 @@ class RunExecutor:
         outcome = None
         started = time_module.monotonic()
         heartbeat = None
-        # The connectors a timed-out run's calls are cancelled on, once they exist.
+        # The connectors a timed-out run's calls are canceled on, once they exist.
         connectors: list = []
         limit = (pipeline.run_timeout_seconds if pipeline is not None else None) or self._run_timeout
         if self._heartbeat_interval:
@@ -382,9 +382,9 @@ class RunExecutor:
             self._hand_back(run_id, token)
 
         except _PipelineDisabled:
-            outcome = "cancelled"
+            outcome = "canceled"
             finished = self._finish(
-                run_id, token, RunStatus.CANCELLED, "The pipeline was disabled before this run started."
+                run_id, token, RunStatus.CANCELED, "The pipeline was disabled before this run started."
             )
 
         except PipelineConfigError as exc:
@@ -394,7 +394,7 @@ class RunExecutor:
 
         except Exception:
             if heartbeat is not None and heartbeat.timed_out:
-                # The cancelled call raising: the run is already recorded FAILED, and this
+                # The canceled call raising: the run is already recorded FAILED, and this
                 # finish only finds its claim revoked.
                 outcome = "timed_out"
                 self._session.rollback()

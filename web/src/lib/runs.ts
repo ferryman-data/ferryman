@@ -9,8 +9,8 @@ export function statusClass(status: string): string {
       return 'pill fail'
     case 'CONFIG_ERROR':
       return 'pill config'
-    case 'CANCELLED':
-      return 'pill cancelled'
+    case 'CANCELED':
+      return 'pill canceled'
     default:
       return 'pill running' // QUEUED / CLAIMED / RUNNING / STAGED / MERGING
   }
@@ -113,12 +113,12 @@ export function formatDuration(run: Run): string {
 }
 
 // Pipeline status (distinct from run status): PAUSED is a deliberate state, so it
-// reads warn-orange rather than the muted grey used for inert states.
+// reads warn-orange rather than the muted gray used for inert states.
 export function pipelineStatusClass(status: string): string {
   const u = status.toUpperCase()
   if (u === 'ACTIVE' || u === 'ENABLED') return 'pill ok'
   if (u.includes('ERROR') || u === 'FAILED') return 'pill fail'
   if (u === 'PAUSED') return 'pill paused'
   if (u === 'DISABLED') return 'pill disabled'
-  return 'pill cancelled'
+  return 'pill canceled'
 }

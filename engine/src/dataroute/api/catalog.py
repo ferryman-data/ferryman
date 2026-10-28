@@ -34,7 +34,7 @@ _DESCRIPTIONS = {
         "MERGING": "Applying staged rows to the final table.",
         "SUCCEEDED": "Completed successfully.",
         "FAILED": "Failed; will be retried up to max_retries.",
-        "CANCELLED": "Stopped before completing.",
+        "CANCELED": "Stopped before completing.",
         "CONFIG_ERROR": "Misconfigured — terminal, never retried.",
     },
 }

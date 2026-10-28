@@ -79,7 +79,7 @@ _BACKOFF_SECONDS = 1
 _RETRY_STATUSES = (408, 429, 500, 502, 503, 504)
 
 
-class _Cancelled(Exception):
+class _Canceled(Exception):
     pass
 
 
@@ -261,18 +261,18 @@ class _BlobService:
 
 
 class _Body(io.RawIOBase):
-    # A blob's bytes as a stream, stopping when the run is cancelled.
-    def __init__(self, response, cancelled):
+    # A blob's bytes as a stream, stopping when the run is canceled.
+    def __init__(self, response, canceled):
         self._response = response
-        self._cancelled = cancelled
+        self._canceled = canceled
         self._ended = False
 
     def readable(self) -> bool:
         return True
 
     def readinto(self, buffer) -> int:
-        if self._cancelled():
-            raise _Cancelled()
+        if self._canceled():
+            raise _Canceled()
         with _reaching():
             count = self._response.readinto(buffer)
         self._ended = count == 0
@@ -291,9 +291,9 @@ class _Body(io.RawIOBase):
 
 class _RangeFile(io.RawIOBase):
     # A blob as a seekable file of ranged reads, for Parquet, whose footer is read first.
-    def __init__(self, service: _BlobService, container: str, blob: _Blob, cancelled):
+    def __init__(self, service: _BlobService, container: str, blob: _Blob, canceled):
         self._service, self._container, self._blob = service, container, blob
-        self._cancelled = cancelled
+        self._canceled = canceled
         self._pos = 0
 
     def readable(self) -> bool:
@@ -311,8 +311,8 @@ class _RangeFile(io.RawIOBase):
         return self._pos
 
     def readinto(self, buffer) -> int:
-        if self._cancelled():
-            raise _Cancelled()
+        if self._canceled():
+            raise _Canceled()
         want = min(len(buffer), self._blob.size - self._pos)
         if want <= 0:
             return 0
@@ -624,7 +624,7 @@ class AzureBlobSource(BaseSource):
         self._sas: str | None = None
         self._container: str | None = None
         self._schemas: dict[str, SourceSchema] = {}
-        self._cancelled = False
+        self._canceled = False
         self._full_snapshot = False
         self._version: int | None = None
 
@@ -849,7 +849,7 @@ class AzureBlobSource(BaseSource):
                 f"{blob.name} is {blob.size >> 20} MiB; a .json file is read as one object, up to "
                 f"{_JSON_FILE_BYTES >> 20} MiB"
             )
-        body = _Body(self._service.get(container, blob), lambda: self._cancelled)
+        body = _Body(self._service.get(container, blob), lambda: self._canceled)
         try:
             if fmt == "csv":
                 yield from self._csv_rows(blob, body, options, header_only)
@@ -857,8 +857,8 @@ class AzureBlobSource(BaseSource):
                 yield self._json_object(blob, body)
             else:
                 yield from self._jsonl_rows(blob, body)
-        except _Cancelled:
-            raise RuntimeError("The read was cancelled") from None
+        except _Canceled:
+            raise RuntimeError("The read was canceled") from None
         finally:
             body.close()
 
@@ -927,11 +927,11 @@ class AzureBlobSource(BaseSource):
             import pyarrow as pa
         except ImportError as exc:
             raise PipelineConfigError("Parquet support isn't installed: the engine needs its azureblob extra (pyarrow)") from exc
-        with io.BufferedReader(_RangeFile(self._service, container, blob, lambda: self._cancelled), _CHUNK_BYTES) as f:
+        with io.BufferedReader(_RangeFile(self._service, container, blob, lambda: self._canceled), _CHUNK_BYTES) as f:
             try:
                 yield from read(f)
-            except _Cancelled:
-                raise RuntimeError("The read was cancelled") from None
+            except _Canceled:
+                raise RuntimeError("The read was canceled") from None
             except pa.ArrowInvalid as exc:
                 raise PipelineConfigError(f"{blob.name} isn't readable as Parquet: {exc}") from exc
 
@@ -1028,8 +1028,8 @@ class AzureBlobSource(BaseSource):
             if batches is None:
                 batches = _delta_batches(folder, table, None if cdc else state)
             for batch in batches:
-                if self._cancelled:
-                    raise _Cancelled()
+                if self._canceled:
+                    raise _Canceled()
                 for row in _microseconds(batch).to_pylist():
                     operation = Operation.INSERT if cdc else None
                     row_version = version
@@ -1075,7 +1075,7 @@ class AzureBlobSource(BaseSource):
 
     def cancel(self) -> None:
         # Seen between chunks of a read, each bounded by the request timeout.
-        self._cancelled = True
+        self._canceled = True
 
     def close(self) -> None:
         self._service = None
@@ -1247,7 +1247,7 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def _delta_reason(exc: Exception) -> str:
-    # delta-rs's message is a chain of causes, one per coloured "↳" line, ending with Storage's
+    # delta-rs's message is a chain of causes, one per colored "↳" line, ending with Storage's
     # XML when Storage refused; its Code and Message say it best, else the chain on one line. A
     # URL's query string (a SAS) is dropped, though delta-rs already redacts a signed URL.
     text = _ANSI.sub("", str(exc))
@@ -1269,8 +1269,8 @@ def _delta_errors(folder: str):
 
     try:
         yield
-    except _Cancelled:
-        raise RuntimeError("The read was cancelled") from None
+    except _Canceled:
+        raise RuntimeError("The read was canceled") from None
     except DeltaError as exc:
         raise PipelineConfigError(f"{folder} isn't readable as a Delta table: {_delta_reason(exc)}") from exc
     except OSError as exc:

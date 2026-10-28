@@ -233,9 +233,9 @@ describe('RunsTable cancel', () => {
   const open = () => fireEvent.click(screen.getByText('Running'))
 
   it('offers Cancel on an active run, behind a confirm', async () => {
-    const cancel = vi.spyOn(api, 'cancelRun').mockResolvedValue(run({ status: 'CANCELLED' }))
+    const cancel = vi.spyOn(api, 'cancelRun').mockResolvedValue(run({ status: 'CANCELED' }))
     const done = vi.fn()
-    render(<RunsTable runs={[run({ status: 'RUNNING', completed_at: null })]} onCancelled={done} />)
+    render(<RunsTable runs={[run({ status: 'RUNNING', completed_at: null })]} onCanceled={done} />)
     open()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel run' }))
     expect(cancel).not.toHaveBeenCalled()
@@ -246,7 +246,7 @@ describe('RunsTable cancel', () => {
 
   it('shows why a cancel was refused', async () => {
     vi.spyOn(api, 'cancelRun').mockRejectedValue(new ApiError(409, 'The run has already finished'))
-    render(<RunsTable runs={[run({ status: 'RUNNING', completed_at: null })]} onCancelled={() => {}} />)
+    render(<RunsTable runs={[run({ status: 'RUNNING', completed_at: null })]} onCanceled={() => {}} />)
     open()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel run' }))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel this run' }))
@@ -257,7 +257,7 @@ describe('RunsTable cancel', () => {
     const { rerender } = render(<RunsTable runs={[run({ status: 'RUNNING' })]} />)
     open()
     expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
-    rerender(<RunsTable runs={[run({ status: 'SUCCEEDED' })]} onCancelled={() => {}} />)
+    rerender(<RunsTable runs={[run({ status: 'SUCCEEDED' })]} onCanceled={() => {}} />)
     fireEvent.click(screen.getByText('Succeeded'))
     expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
   })

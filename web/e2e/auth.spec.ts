@@ -1,6 +1,6 @@
 import { ADMIN, MEMBER, expect, signIn, test } from './fixtures'
 
-const ADMIN_ONLY = ['Users', 'Roles', 'Alerts', 'API keys', 'Audit log', 'Organisation']
+const ADMIN_ONLY = ['Users', 'Roles', 'Alerts', 'API keys', 'Audit log', 'Organization']
 
 test('an admin signs in, sees every section and signs out', async ({ page }) => {
   await signIn(page, ADMIN)

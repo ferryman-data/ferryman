@@ -67,10 +67,10 @@ const NAV = [
   },
   // Its name and its cloud credentials: offered to whoever may rename it or see them.
   {
-    to: '/admin/organisation',
-    label: 'Organisation',
+    to: '/admin/organization',
+    label: 'Organization',
     end: false,
-    needs: ['organisation:update', 'cloud_credentials:view'],
+    needs: ['organization:update', 'cloud_credentials:view'],
     d: 'M4.5 20.5v-14l7.5-3 7.5 3v14M4.5 20.5h15M9 9.5h1.5M13.5 9.5H15M9 13.5h1.5M13.5 13.5H15M10.5 20.5v-3h3v3',
   },
 ]

@@ -284,7 +284,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
           </button>
         )}
         <button type="button" className="link" onClick={onDone}>
-          {editable ? 'Cancel' : 'Back to organisation'}
+          {editable ? 'Cancel' : 'Back to organization'}
         </button>
       </div>
     </form>

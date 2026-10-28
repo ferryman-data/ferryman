@@ -171,7 +171,7 @@ def test_a_member_cannot_build_a_pipeline_on_a_connection_they_cannot_use(admin,
 
 
 def test_a_member_runs_and_renames_but_cannot_rebehave_a_pipeline_on_a_restricted_connection(admin, as_member):
-    # Operating a pipeline does only what was configured; a behaviour edit re-reads the source.
+    # Operating a pipeline does only what was configured; a behavior edit re-reads the source.
     src = _connection(admin, access_roles=[])
     dst = _connection(admin, role="destination")
     p = _pipeline(admin, src["id"], dst["id"])

@@ -506,7 +506,7 @@ def get_pipeline(session, tenant_id, pipeline_id) -> dict:
     return _one(session, row)
 
 
-_BEHAVIOUR_FIELDS = (
+_BEHAVIOR_FIELDS = (
     "read_strategy",
     "write_mode",
     "delete_strategy",
@@ -522,7 +522,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         raise HTTPException(status_code=404, detail="Pipeline not found")
 
     patch = payload.model_dump(exclude_unset=True)
-    merged = {f: patch.get(f, getattr(row, f)) for f in _BEHAVIOUR_FIELDS}
+    merged = {f: patch.get(f, getattr(row, f)) for f in _BEHAVIOR_FIELDS}
     merged["read_config"] = _kept_namespace(row.read_config, merged["read_config"])
 
     read_strategy, write_mode, delete_strategy, schedule_type = _enums(
@@ -532,18 +532,18 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         patch.get("schedule_type", row.schedule_type),
     )
 
-    # The executor has already read config for an in-flight run, so a behaviour change
+    # The executor has already read config for an in-flight run, so a behavior change
     # would only surface on the next one. Compare merged-vs-current so a no-op patch
     # (or a name/schedule edit) is never blocked.
-    changed_behaviour = (
+    changed_behavior = (
         read_strategy != row.read_strategy
         or write_mode != row.write_mode
         or delete_strategy != row.delete_strategy
         or merged["primary_key_columns"] != row.primary_key_columns
         or merged["read_config"] != row.read_config
     )
-    if changed_behaviour:
-        # A behaviour edit re-reads the source through its connection (the wizard's checks), so
+    if changed_behavior:
+        # A behavior edit re-reads the source through its connection (the wizard's checks), so
         # it needs access to both; a rename or a schedule change doesn't.
         require_use(session, actor, row.source_config_id)
         require_use(session, actor, row.destination_config_id)
@@ -556,10 +556,10 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         if active is not None:
             raise HTTPException(
                 status_code=409,
-                detail="Cannot change pipeline behaviour while a run is in progress",
+                detail="Cannot change pipeline behavior while a run is in progress",
             )
     # A pending restart from a past run is a watermark on one cursor column of an incremental
-    # read; under another, every run would end CONFIG_ERROR until the restart was cancelled.
+    # read; under another, every run would end CONFIG_ERROR until the restart was canceled.
     restart = row.restart_from
     if restart is not None and restart.get("from") == "run" and (
         read_strategy != ReadStrategy.INCREMENTAL
@@ -599,7 +599,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         row.description = patch["description"]
     if "schedule_config" in patch:
         row.schedule_config = patch["schedule_config"]
-    # Like the schedule, not a behaviour change: a run already under way keeps the limit it
+    # Like the schedule, not a behavior change: a run already under way keeps the limit it
     # started with, so it needs no "run in progress" check.
     if "run_timeout_seconds" in patch:
         row.run_timeout_seconds = patch["run_timeout_seconds"]

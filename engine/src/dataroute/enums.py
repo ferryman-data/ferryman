@@ -52,14 +52,14 @@ class RunStatus(str, enum.Enum):
     MERGING = "MERGING"
     SUCCEEDED = "SUCCEEDED"
     FAILED = "FAILED"
-    CANCELLED = "CANCELLED"
+    CANCELED = "CANCELED"
     CONFIG_ERROR = "CONFIG_ERROR"
 
 
 TERMINAL_RUN_STATUSES = frozenset({
     RunStatus.SUCCEEDED,
     RunStatus.FAILED,
-    RunStatus.CANCELLED,
+    RunStatus.CANCELED,
     RunStatus.CONFIG_ERROR,
 })
 

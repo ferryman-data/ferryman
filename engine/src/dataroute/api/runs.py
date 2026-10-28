@@ -212,19 +212,19 @@ def cancel_run(session, tenant_id, run_id, actor) -> dict:
     # Revoking the claim token is what stops a worker that is executing the run: its next
     # fenced write (or heartbeat) no longer matches, so it stops without writing. Best
     # effort: a merge already in flight on the destination still commits.
-    cancelled = session.execute(
+    canceled = session.execute(
         update(PipelineRun)
         .where(PipelineRun.id == run_id, PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)))
         .values(
-            status=RunStatus.CANCELLED,
+            status=RunStatus.CANCELED,
             completed_at=datetime.now(timezone.utc),
-            error_message=f"Cancelled by {actor.label}",
+            error_message=f"Canceled by {actor.label}",
             claim_token=None,
             worker_id=None,
         )
         .execution_options(synchronize_session=False)
     )
-    if cancelled.rowcount != 1:
+    if canceled.rowcount != 1:
         session.rollback()
         raise HTTPException(status_code=409, detail="The run has already finished")
     session.execute(delete(RunClaim).where(RunClaim.run_id == run_id))

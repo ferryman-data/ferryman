@@ -9,9 +9,9 @@ from dataroute.db.models.tenant import Tenant
 from tests.api.test_api_keys import _bearer, _key, _login, bare_client  # noqa: F401  (a fixture)
 
 
-def test_an_admin_renames_the_organisation_and_everyone_sees_the_new_name(client, new_client, user, member):
+def test_an_admin_renames_the_organization_and_everyone_sees_the_new_name(client, new_client, user, member):
     _login(client, user)
-    r = client.patch("/organisation", json={"name": "  Acme Data  "})
+    r = client.patch("/organization", json={"name": "  Acme Data  "})
     assert (r.status_code, r.json()["name"]) == (200, "Acme Data")
     other = new_client()
     _login(other, member)
@@ -20,31 +20,31 @@ def test_an_admin_renames_the_organisation_and_everyone_sees_the_new_name(client
 
 def test_renaming_is_audited_by_field_name(client, user, api_engine):
     _login(client, user)
-    client.patch("/organisation", json={"name": "Acme"})
+    client.patch("/organization", json={"name": "Acme"})
     with Session(api_engine) as s:
-        event = s.scalars(select(AuditEvent).where(AuditEvent.action == "organisation.update")).one()
+        event = s.scalars(select(AuditEvent).where(AuditEvent.action == "organization.update")).one()
     assert (event.detail, event.target_name) == ({"fields": ["name"]}, "Acme")
 
 
 def test_a_blank_name_is_refused(client, user):
     _login(client, user)
-    assert client.patch("/organisation", json={"name": "   "}).status_code == 400
-    assert client.patch("/organisation", json={"name": ""}).status_code == 422
+    assert client.patch("/organization", json={"name": "   "}).status_code == 400
+    assert client.patch("/organization", json={"name": ""}).status_code == 422
 
 
 def test_a_member_cannot_rename_it(client, member):
     _login(client, member)
-    assert client.patch("/organisation", json={"name": "Mine"}).status_code == 403
+    assert client.patch("/organization", json={"name": "Mine"}).status_code == 403
 
 
-def test_it_renames_only_the_caller_s_organisation(client, user, api_engine):
+def test_it_renames_only_the_caller_s_organization(client, user, api_engine):
     with Session(api_engine) as s:
         other = Tenant(id=uuid.uuid4(), name="other")
         s.add(other)
         s.commit()
         other_id = other.id
     _login(client, user)
-    client.patch("/organisation", json={"name": "Acme"})
+    client.patch("/organization", json={"name": "Acme"})
     with Session(api_engine) as s:
         assert s.get(Tenant, other_id).name == "other"
         assert s.get(Tenant, user.tenant_id).name == "Acme"
@@ -54,4 +54,4 @@ def test_a_key_can_never_rename_it(client, bare_client, user):
     from dataroute.permissions import KEY_GRANTABLE
 
     key = _key(client, user, permissions=sorted(KEY_GRANTABLE))
-    assert bare_client.patch("/organisation", json={"name": "x"}, headers=_bearer(key["token"])).status_code == 403
+    assert bare_client.patch("/organization", json={"name": "x"}, headers=_bearer(key["token"])).status_code == 403

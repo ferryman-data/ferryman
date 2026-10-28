@@ -85,7 +85,7 @@ export default function Select({
     [options, onChange, close],
   )
 
-  // The list is portalled to <body> so `.content`'s overflow:auto can't clip it, which
+  // The list is portaled to <body> so `.content`'s overflow:auto can't clip it, which
   // means it must be positioned from the trigger's viewport rect.
   useLayoutEffect(() => {
     if (!open) return

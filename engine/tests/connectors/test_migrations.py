@@ -104,7 +104,7 @@ def _alembic(pg_config, monkeypatch):
 
 def test_0008_keeps_one_active_run_per_pipeline(pg_config, monkeypatch):
     # The one-active-run index can't be created over existing duplicates. Surplus QUEUED
-    # runs are cancelled: a started run wins, otherwise the earliest queued.
+    # runs are canceled: a started run wins, otherwise the earliest queued.
     cfg = _alembic(pg_config, monkeypatch)
     command.upgrade(cfg, "0007")
     conn = psycopg2.connect(**pg_config)
@@ -150,10 +150,10 @@ def test_0008_keeps_one_active_run_per_pipeline(pg_config, monkeypatch):
         status = {str(i): s for i, s in cur.fetchall()}
     conn.close()
     assert status[str(ids["a_first"])] == "QUEUED"
-    assert status[str(ids["a_second"])] == "CANCELLED"
+    assert status[str(ids["a_second"])] == "CANCELED"
     assert status[str(ids["a_done"])] == "SUCCEEDED"
     assert status[str(ids["b_running"])] == "RUNNING"
-    assert status[str(ids["b_queued"])] == "CANCELLED"
+    assert status[str(ids["b_queued"])] == "CANCELED"
 
 
 def test_0026_moves_a_blob_connections_delimiter_to_its_pipelines(pg_config, monkeypatch):
@@ -212,3 +212,74 @@ def test_0026_moves_a_blob_connections_delimiter_to_its_pipelines(pg_config, mon
     }
     assert read_configs["on-blob-bare"] == {"options": {"csv_delimiter": "semicolon"}}
     assert read_configs["on-plain"] is None
+
+
+def test_0027_renames_the_stored_names_to_us_spelling_and_back(pg_config, monkeypatch):
+    # RunStatus can no longer read CANCELLED, a custom role holding organisation:update would
+    # lose the right to rename the organization, and the log would stop naming its renames.
+    import json
+
+    cfg = _alembic(pg_config, monkeypatch)
+    command.upgrade(cfg, "0026")
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM tenants WHERE name = 'default'")
+        (tenant,) = cur.fetchone()
+        cur.execute("INSERT INTO source_configs (id, tenant_id, name, connector, config) "
+                    "VALUES (gen_random_uuid(), %s, 's', 'postgres', '{}') RETURNING id", (tenant,))
+        (sc,) = cur.fetchone()
+        cur.execute("INSERT INTO destination_configs (id, tenant_id, name, connector, config) "
+                    "VALUES (gen_random_uuid(), %s, 'd', 'postgres', '{}') RETURNING id", (tenant,))
+        (dc,) = cur.fetchone()
+        cur.execute(
+            "INSERT INTO pipelines (id, tenant_id, name, source_config_id, destination_config_id, "
+            "stream, read_strategy, primary_key_columns, write_mode, delete_strategy, "
+            "schedule_type, status) VALUES (gen_random_uuid(), %s, 'p', %s, %s, 'sales', "
+            "'FULL_LOAD', '[\"id\"]', 'MERGE', 'IGNORE', 'MANUAL', 'ACTIVE') RETURNING id",
+            (tenant, sc, dc),
+        )
+        (pid,) = cur.fetchone()
+        runs = {}
+        for status in ("CANCELLED", "SUCCEEDED"):
+            cur.execute("INSERT INTO pipeline_runs (id, tenant_id, pipeline_id, status, queued_at) "
+                        "VALUES (gen_random_uuid(), %s, %s, %s, now()) RETURNING id",
+                        (tenant, pid, status))
+            runs[status] = cur.fetchone()[0]
+        roles = {}
+        for name, permissions in (
+            ("Renamer", ["runs:view", "organisation:update"]),
+            ("Viewer", ["runs:view"]),
+        ):
+            cur.execute("INSERT INTO roles (id, tenant_id, name, permissions) "
+                        "VALUES (gen_random_uuid(), %s, %s, %s) RETURNING id",
+                        (tenant, name, json.dumps(permissions)))
+            roles[name] = cur.fetchone()[0]
+        for action, target_type in (("organisation.update", "organisation"), ("role.update", "role")):
+            cur.execute("INSERT INTO audit_events (id, tenant_id, actor_name, action, target_type) "
+                        "VALUES (gen_random_uuid(), %s, 'a@example.com', %s, %s)",
+                        (tenant, action, target_type))
+
+    def stored():
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, status FROM pipeline_runs")
+            status = {i: s for i, s in cur.fetchall()}
+            cur.execute("SELECT name, permissions FROM roles")
+            permissions = dict(cur.fetchall())
+            cur.execute("SELECT action, target_type FROM audit_events ORDER BY action")
+            events = cur.fetchall()
+        return status, permissions, events
+
+    command.upgrade(cfg, "head")
+    status, permissions, events = stored()
+    assert status[runs["CANCELLED"]] == "CANCELED"
+    assert status[runs["SUCCEEDED"]] == "SUCCEEDED"
+    assert permissions == {"Renamer": ["runs:view", "organization:update"], "Viewer": ["runs:view"]}
+    assert events == [("organization.update", "organization"), ("role.update", "role")]
+
+    command.downgrade(cfg, "0026")
+    status, permissions, events = stored()
+    conn.close()
+    assert status[runs["CANCELLED"]] == "CANCELLED"
+    assert permissions == {"Renamer": ["runs:view", "organisation:update"], "Viewer": ["runs:view"]}
+    assert events == [("organisation.update", "organisation"), ("role.update", "role")]

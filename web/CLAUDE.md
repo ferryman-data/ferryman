@@ -100,20 +100,20 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Tooltips:** a field's help is an ⓘ tip, `components/FieldTip` beside the `<label>`, a `button.tip` with a `role="tooltip"` `.tip-text` the field references by `aria-describedby`. Never put it, or any hint, inside the label: its text becomes part of the field's name.
 - **Enums in words:**
   - Run statuses and roles are shown in words (`statusLabel`, `ROLES`).
-  - The tenant is "organisation" on screen (`/me`'s `tenant_name`); never show the word "tenant".
+  - The tenant is "organization" on screen (`/me`'s `tenant_name`); never show the word "tenant".
   - Read, write and delete strategies keep their enum names, with a tone per value (`lib/behaviorTags.ts`).
 
 ## Structure and accessibility
 
 - **Headings:** every page has exactly one `h1`, its title or `Breadcrumb`. Card and dialog titles are `h2`.
 - Detail, edit and new pages head themselves with `components/Breadcrumb`, and related objects link to each other.
-- A page whose sections need different permissions (Organisation) takes the list in its route guard and nav `needs`, and opens for any of them; each section shows only to whoever holds its own.
+- A page whose sections need different permissions (Organization) takes the list in its route guard and nav `needs`, and opens for any of them; each section shows only to whoever holds its own.
 - **Focus:**
   - The only focus indicator is the global `:focus-visible` outline, `--focus-ring` wide at `--focus-offset`. No per-component ring, no accent halo (`box-shadow`) on hover or an open control, and never `outline: none`.
   - The shell starts with a skip link to `main#main`.
 - **Icon buttons:**
   - A repeated icon button names its object in its `aria-label` ("Delete orders"). Its short label, or the reason it is disabled, is a `components/Tooltip` around it, shown on hover and keyboard focus. Never `title`.
-  - Its hover colour is an `act-*` class: run, resume and enable `--ok`; pause `--warn`; disable `--tag-magenta`; restart and test `--info`; edit `--tag-blue`; delete (`.danger`) `--danger`; anything else `--accent`.
+  - Its hover color is an `act-*` class: run, resume and enable `--ok`; pause `--warn`; disable `--tag-magenta`; restart and test `--info`; edit `--tag-blue`; delete (`.danger`) `--danger`; anything else `--accent`.
   - The Tooltip bubble never takes pointer events (it covers part of the button above); it stays open on hover by position (`useBubble`).
   - Row deletes use `components/DeleteButton`.
   - Icons are inline SVG at `--icon-sm`/`--icon-md`, stroke 1.5. Never a Unicode glyph. `--icon-lg` is only for an icon with text in it (`FileIcon`).
@@ -137,13 +137,13 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Up to 640px a list table is cards: every cell but the first, the actions and `card-hide` cells carries a `data-label` equal to its header (`test/cards.ts:expectCardLabels`). The primary-key picker (`col-table`) stays a table.
 - **Drawer:** up to 1023px the sidebar is a drawer. `DRAWER_QUERY` in `Layout.tsx` and the CSS media query must agree.
 - **Rail:** from 1024 to 1279px the sidebar is a 56px rail of icons, each link named by a `Tooltip` beside it (`side="right"`, `names`); its labels are visually hidden, never removed. `RAIL_QUERY` and its media query must agree.
-- **Charts:** use Recharts, lazy-loaded, with `--chart-1…7`. Every chart has a text legend and a "View as table". Never colour alone.
+- **Charts:** use Recharts, lazy-loaded, with `--chart-1…7`. Every chart has a text legend and a "View as table". Never color alone.
 - Mockups render in the app's real fonts: start with the Google Fonts `<link>` from `index.html`, use token values, and check with CDP `CSS.getPlatformFontsForNode`.
 
 ## Design system (`src/index.css`; why: `docs/decisions/design-system.md`)
 
 - **Tokens:** every value comes from the token scales in the `:root` and `:root[data-theme='light']` blocks at the top of `index.css`. A literal is a bug, and Stylelint (`.stylelintrc.json`) fails on these:
-  - a colour literal (hex, named or a colour function) outside the token blocks;
+  - a color literal (hex, named or a color function) outside the token blocks;
   - a length on padding, margin or gap;
   - a length on `font-size`, `line-height` or `border-radius`;
   - a `font-weight` or `font-family` that isn't a token.
@@ -157,17 +157,17 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - radii `--radius-sm/md/lg/full`;
   - widths `--w-form` 460 and `--w-form-wide` 960. A page has no width cap. A settings form on its own page (`.form-page`: connection, cloud credential) fills the page in columns of at least 320px, at most three, and is one column on a phone; a radio row in it, or in the wizard's card, keeps `--w-form`, a field for a character or two (`input.short`) is as wide as what it holds, and the role boxes (`.access-roles`) flow into as many columns of at least 220px as fit;
   - `--gap-actions` 12 between every group of buttons.
-- **Controls:** buttons, inputs and selects take a height token and centre their content with inline-flex, never vertical padding. Icon buttons are outlined.
+- **Controls:** buttons, inputs and selects take a height token and center their content with inline-flex, never vertical padding. Icon buttons are outlined.
 - **Surfaces:**
   - in-page surfaces take `--shadow-sm` and overlays `--shadow-overlay`, both outlined in `--border-container`;
   - `--border` is for dividers and nested panels;
   - inputs and Select triggers are outlined in `--border-control`; a disabled text field drops its fill and takes `--border`, so it never looks editable.
 - **Form labels:** `.form label` stacks a label above its control. A label that lays out its own contents (`.radio-block`, `.perm`, `.opt` …) must be in that rule's `:not()` list, or its radio lands above its text.
-- **Colour roles:**
+- **Color roles:**
   - Lime (`--accent`) is signal only: focus, active nav, selection, brand, the PK tag, switches, and the hover of an icon button with no `act-*` class.
   - Primary buttons are neutral (`--primary-bg`/`--primary-fg`).
 - **Contrast:**
   - Text tokens keep at least 4.5:1 on `--bg`, `--surface` and `--surface-2` in both themes, and controls at least 3:1. Measure a new or changed token against all three.
   - Each theme block sets `color-scheme`.
 - **Fonts:** IBM Plex Sans for the interface and IBM Plex Mono for identifiers and figures. Only the numbers in a table are mono.
-- **Motion:** no decorative motion (no table-row wipe), and honour `prefers-reduced-motion`.
+- **Motion:** no decorative motion (no table-row wipe), and honor `prefers-reduced-motion`.

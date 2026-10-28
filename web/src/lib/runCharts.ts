@@ -4,7 +4,7 @@ export interface Series<K extends string> {
   key: K
   label: string
   color: string
-  // Square markers and swatches: a second cue for a series whose colour sits close to another's.
+  // Square markers and swatches: a second cue for a series whose color sits close to another's.
   square?: boolean
 }
 

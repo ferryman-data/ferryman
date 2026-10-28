@@ -26,7 +26,7 @@ def test_run_status_is_string():
 
 def test_terminal_statuses():
     assert TERMINAL_RUN_STATUSES == frozenset({
-        RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.CONFIG_ERROR,
+        RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELED, RunStatus.CONFIG_ERROR,
     })
     assert RunStatus.QUEUED not in TERMINAL_RUN_STATUSES
 

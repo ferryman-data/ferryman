@@ -1099,7 +1099,7 @@ class PostgresDestination(BaseDestination):
         self._conn.commit()
 
     def cancel(self) -> None:
-        # As PostgresSource.cancel. The cancelled statement's transaction rolls back, so a
+        # As PostgresSource.cancel. The canceled statement's transaction rolls back, so a
         # merge stopped here leaves the final table as it was.
         conn = self._conn
         if conn is not None:

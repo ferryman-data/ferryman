@@ -265,7 +265,7 @@ def test_cancel_requires_auth(client, user, api_engine):
 
 
 def test_cancel_a_running_run_revokes_its_claim(client, user, api_engine):
-    # CANCELLED was never written: a stuck or unwanted run could only be waited out.
+    # CANCELED was never written: a stuck or unwanted run could only be waited out.
     from dataroute.db.models.run_claim import RunClaim
 
     run_id = _active_run(api_engine, user, status="RUNNING", claimed=True)
@@ -273,7 +273,7 @@ def test_cancel_a_running_run_revokes_its_claim(client, user, api_engine):
     r = client.post(f"/runs/{run_id}/cancel")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["status"] == "CANCELLED"
+    assert body["status"] == "CANCELED"
     assert body["completed_at"] is not None
     assert user.email in body["error_message"]
     with Session(api_engine) as s:

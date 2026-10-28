@@ -1,8 +1,8 @@
 # Signing in to a database with a cloud credential
 
-A Postgres, Azure SQL or Azure Blob Storage connection can sign in with one of the organisation's
+A Postgres, Azure SQL or Azure Blob Storage connection can sign in with one of the organization's
 cloud credentials instead of a password (or SAS token): for each connection it opens, DataRoute asks the cloud for a token and
-signs in with it. Set the credential up once under **Organisation**, then pick **Sign in with:
+signs in with it. Set the credential up once under **Organization**, then pick **Sign in with:
 Cloud credential** on the connection.
 
 Every cloud sign-in needs:
@@ -20,7 +20,7 @@ Every cloud sign-in needs:
 1. **App registration.** In Microsoft Entra ID, register an app (or reuse one) and add a client
    secret. Note the directory (tenant) ID, the application (client) ID, the secret and the app's
    display name.
-2. **Cloud credential.** Under **Organisation → New cloud credential**, choose Microsoft Azure and
+2. **Cloud credential.** Under **Organization → New cloud credential**, choose Microsoft Azure and
    enter the directory ID, client ID and secret. **Test sign-in** should answer "signed in as App
    … in directory …".
 3. **Entra on the server.** On the server's **Authentication** page, allow Microsoft Entra
@@ -56,7 +56,7 @@ Every cloud sign-in needs:
    Then grant it what the connection needs, as for any role.
 3. **IAM permission.** Give the IAM user (or the role the credential assumes) `rds-db:connect` on
    `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId or cluster resource id>/dataroute`.
-4. **Cloud credential.** Under **Organisation → New cloud credential**, choose Amazon Web Services
+4. **Cloud credential.** Under **Organization → New cloud credential**, choose Amazon Web Services
    with the access key ID and secret, a region, and the role ARN if it should assume one. **Test
    sign-in** should answer with the ARN.
 5. **Connection.** Host the instance or cluster endpoint (`….<region>.rds.amazonaws.com`; the token

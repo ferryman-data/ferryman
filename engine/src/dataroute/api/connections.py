@@ -134,7 +134,7 @@ def _with_credential(session, row, role: str) -> dict:
 
 
 def _cloud_sign_in(session, actor: Principal, connector, config: dict, credential_id, *, changed: bool):
-    # The credential a connection is to sign in with, checked: one of this organisation's, of a
+    # The credential a connection is to sign in with, checked: one of this organization's, of a
     # cloud the connector can sign in to, and allowed to send its token where the config points.
     # Giving it to a connection, or repointing a connection that has it, sends a token wherever
     # the config says, so it takes the right to use the credential (changed), as a password's

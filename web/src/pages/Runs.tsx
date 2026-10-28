@@ -93,7 +93,7 @@ export default function Runs() {
         runs={runs}
         error={error}
         pipelineName={(id) => names[id] ?? id.slice(0, 8)}
-        onCancelled={can('pipelines:operate') ? () => setRefresh((n) => n + 1) : undefined}
+        onCanceled={can('pipelines:operate') ? () => setRefresh((n) => n + 1) : undefined}
         onClearFilters={
           status || pipelineId
             ? () => {

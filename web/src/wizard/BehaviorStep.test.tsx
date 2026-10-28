@@ -57,7 +57,7 @@ describe('BehaviorStep option filtering', () => {
     expect(offered('write')).toEqual(['MERGE'])
   })
 
-  it('never renders a disabled card — invalid options are absent, not greyed', () => {
+  it('never renders a disabled card — invalid options are absent, not grayed', () => {
     setup({ deleteReason: (v: string) => (v === 'HARD_DELETE' ? 'needs FULL_LOAD' : null) })
     expect(screen.queryByText('needs FULL_LOAD')).toBeNull()
     expect(document.querySelectorAll('.option-card input[disabled]').length).toBe(0)

@@ -364,7 +364,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       <RunsTable
         runs={runs}
         error={errors.runs ?? null}
-        onCancelled={can('pipelines:operate') ? refresh : undefined}
+        onCanceled={can('pipelines:operate') ? refresh : undefined}
         onClearFilters={
           status
             ? () => {

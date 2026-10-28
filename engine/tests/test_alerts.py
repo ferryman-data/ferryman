@@ -187,10 +187,10 @@ def test_a_failure_on_a_paused_pipeline_alerts_because_nothing_will_retry_it(ses
     assert len(_deliveries(session, RUN_FAILED)) == 1
 
 
-def test_a_cancelled_run_does_not_alert(session, tenant):
+def test_a_canceled_run_does_not_alert(session, tenant):
     p = _pipeline(session, tenant, max_retries=0)
     _channel(session, tenant)
-    _finish(session, p, RunStatus.CANCELLED)
+    _finish(session, p, RunStatus.CANCELED)
     assert _deliveries(session) == []
 
 
