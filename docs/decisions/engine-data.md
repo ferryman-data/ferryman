@@ -367,12 +367,12 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 
 ## Blob Storage renews a cloud credential's token (2026-10-28)
 
-- **What happened:** an uncapped `INCREMENTAL` run over a folder of small files failed after 55 minutes, close to an Entra token's life. The token was made once, at connect, and sent with every request: the "not done" of 2026-10-27. The run's error wasn't available, so the token is the likely cause, not a confirmed one.
+- **What happened:** an uncapped `INCREMENTAL` run over a folder of small files failed after 55 minutes, close to an Entra token's life. The token was made once, at connect, and sent with every request: the "not done" of 2026-10-27. The run's error was `InvalidAuthenticationInfo: Server failed to authenticate the request. Please refer to the information in the www-authenticate header.`, Storage's answer to a missing or invalid bearer token, on a file GET partway through the read.
 - **The token is renewed** (`_BlobService._bearer`):
   - `secrets.resolve_connection` sets `renew_cloud_token` beside `cloud_token`. It is a closure over the credential's provider, a copy of its settings and its secret, so a renewal later in the run never reads through the run's session, which has moved on by then.
   - The client renews five minutes before the token's `exp` (`cloud.token_expiry`, read without verifying: only the time is used), or every 45 minutes when no expiry can be read.
   - It also renews once more on a 401, for a token that ended early or a clock that's behind. A second 401 fails the run, which is retried.
-  - The status Storage answers for an expired bearer token wasn't confirmed against a real account. That's why renewal leads on the clock, and the 401 retry is only the fallback.
+  - Microsoft's table of common REST API error codes lists that code with that message as 401 Unauthorized; the same code with "not provided in the correct format" is a 400, a malformed header, which renewing wouldn't fix. The run's error didn't print the status, so the 401 is the documented mapping, not one seen on the wire. Renewal leads on the clock either way; the 401 retry is the fallback.
   - The renewal runs under a lock, and only replaces the token that was refused, so requests made at once don't each sign in again.
 - **Not done:** delta-rs takes a token when a table is opened, so a Delta read or write longer than a token's life still fails (`docs/site/limits.md`).
 
