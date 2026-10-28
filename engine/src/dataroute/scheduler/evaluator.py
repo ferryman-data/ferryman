@@ -89,6 +89,20 @@ def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
             at=failed_at + timedelta(seconds=delay), attempt=last_run.attempt + 1, kind="retry"
         )
 
+    # A capped run that stopped at its cap left where it stopped in its checkpoint: the next one
+    # carries on at once, whatever the schedule, MANUAL included, until a run reads to the end.
+    # Anchored on that run's end, so every scheduler computes the same slot. Not with a restart
+    # pending: that run reads from elsewhere, and was asked for at once or on the schedule.
+    if (
+        last_run is not None
+        and pipeline.restart_id is None
+        and last_run.status == RunStatus.SUCCEEDED
+        and (last_run.checkpoint_data or {}).get("resume") is not None
+    ):
+        return UpcomingRun(
+            at=_as_utc(last_run.completed_at or last_run.queued_at), attempt=1, kind="continue"
+        )
+
     if pipeline.schedule_type == ScheduleType.MANUAL:
         return None
 

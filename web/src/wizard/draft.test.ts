@@ -20,6 +20,7 @@ const draft: WizardDraft = {
   slaSeconds: 3600,
   minIntervalSeconds: 60,
   runTimeoutSeconds: 7200,
+  maxRowsPerRun: 1000000,
   name: 'orders',
   nameTouched: true,
 }
@@ -46,6 +47,13 @@ describe('wizard draft', () => {
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ runTimeoutSeconds: null }))
     expect(loadDraft()).toEqual({ runTimeoutSeconds: null })
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ runTimeoutSeconds: '3600' }))
+    expect(loadDraft()).toEqual({})
+  })
+
+  it('keeps an unset row cap as null, and drops one of the wrong type', () => {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ maxRowsPerRun: null }))
+    expect(loadDraft()).toEqual({ maxRowsPerRun: null })
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ maxRowsPerRun: '1000' }))
     expect(loadDraft()).toEqual({})
   })
 

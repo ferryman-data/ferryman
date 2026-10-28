@@ -88,6 +88,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [slaSeconds, setSlaSeconds] = useState(draft.slaSeconds ?? 3600)
   const [minIntervalSeconds, setMinIntervalSeconds] = useState(draft.minIntervalSeconds ?? 60)
   const [runTimeoutSeconds, setRunTimeoutSeconds] = useState<number | null>(draft.runTimeoutSeconds ?? null)
+  const [maxRowsPerRun, setMaxRowsPerRun] = useState<number | null>(draft.maxRowsPerRun ?? null)
+  // Only an INCREMENTAL read is capped; a cap left from before a change of strategy isn't sent.
+  const rowCap = readStrategy === 'INCREMENTAL' ? maxRowsPerRun : null
   // What the user typed. The suggestion below is derived from the route, so it follows it.
   const [nameEdit, setNameEdit] = useState(draft.name ?? '')
   const [nameTouched, setNameTouched] = useState(draft.nameTouched ?? false)
@@ -112,6 +115,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       slaSeconds,
       minIntervalSeconds,
       runTimeoutSeconds,
+      maxRowsPerRun,
       name: nameEdit,
       nameTouched,
     })
@@ -134,6 +138,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     slaSeconds,
     minIntervalSeconds,
     runTimeoutSeconds,
+    maxRowsPerRun,
     nameEdit,
     nameTouched,
   ])
@@ -178,13 +183,18 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     : ''
   const writtenBy = (ns: string, table: string) =>
     targets.find((t) => (t.namespace ?? '') === ns && t.table === table)
+  // A connection that is both can be both ends; there the default target is the table read.
+  const isSourceTable = (ns: string, table: string) =>
+    Boolean(destConnId) && destConnId === sourceConnId && ns === sourceNamespace && table === stream
+  const occupied = (ns: string, table: string) => Boolean(writtenBy(ns, table)) || isSourceTable(ns, table)
   const baseTable = destTableEdit || defaultOf('table') || stream
-  // A default that another pipeline already writes gets the source's namespace in front of it,
-  // if that is free; a typed name is the user's call and is only reported.
+  // A default that another pipeline already writes, or that is the source table itself, gets the
+  // source's namespace in front of it, if that is free; a typed name is the user's call and is
+  // only reported.
   const suggestion = sourceNamespace ? `${sourceNamespace}_${baseTable}` : ''
   const targetTable =
     destTableEdit ||
-    (writtenBy(targetNamespace, baseTable) && suggestion && !writtenBy(targetNamespace, suggestion)
+    (occupied(targetNamespace, baseTable) && suggestion && !occupied(targetNamespace, suggestion)
       ? suggestion
       : baseTable)
   const takenBy = hasTarget ? (writtenBy(targetNamespace, targetTable)?.pipeline.name ?? null) : null
@@ -208,6 +218,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       return `The table name is ${limit.size(targetTable)} ${limit.unit}; the destination allows ${limit.max}. Name the destination table.`
     if (takenBy)
       return `${takenBy} already writes ${placeText(targetNamespace, targetTable, destNsInfo?.separator)}.`
+    if (isSourceTable(targetNamespace, targetTable))
+      return `${placeText(targetNamespace, targetTable, destNsInfo?.separator)} is the table this pipeline reads. Name another destination table${destNoun ? ` or ${destNoun}` : ''}.`
     return null
   }
   const targetConfig = (): Record<string, string> | undefined =>
@@ -277,8 +289,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [connectionsLoaded, setConnectionsLoaded] = useState(false)
   const [connectorsLoaded, setConnectorsLoaded] = useState(false)
 
-  const sourceConns = connections.filter((c) => c.role === 'source')
-  const destConns = connections.filter((c) => c.role === 'destination')
+  // A connection that is both is offered on each side.
+  const sourceConns = connections.filter((c) => c.roles.includes('source'))
+  const destConns = connections.filter((c) => c.roles.includes('destination'))
   // Stable without a memo: the catalog entry's own array, or the one empty array.
   const supportedRead = sourceConnector?.supported_strategies ?? NO_STRATEGIES
 
@@ -367,6 +380,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         stream,
         read_config: readConfig(),
         target_config: targetConfig(),
+        ...(rowCap !== null && { max_rows_per_run: rowCap }),
       })
       .then((v) => {
         if (isCurrent()) setValidation(v)
@@ -445,7 +459,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     // choice: listing them would only be a request that can fail.
     if (ns && (ns.creatable || !configuredValue(conn, ns.key)))
       loads.push(
-        api.listNamespaces(conn.id).then(({ namespaces }) => {
+        api.listNamespaces(conn.id, 'destination').then(({ namespaces }) => {
           if (isCurrent()) setDestNamespaces(namespaces)
         }),
       )
@@ -525,7 +539,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const isCurrent = beginNamespacesRequest()
     if (!id) return
     try {
-      const { namespaces } = await api.listNamespaces(id)
+      const { namespaces } = await api.listNamespaces(id, 'source')
       if (isCurrent()) setNamespaces(namespaces)
     } catch (e) {
       if (isCurrent()) setError(String(e))
@@ -690,6 +704,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           minIntervalSeconds,
         }),
         ...(runTimeoutSeconds !== null && { run_timeout_seconds: runTimeoutSeconds }),
+        ...(rowCap !== null && { max_rows_per_run: rowCap }),
       })
       clearDraft()
       onDone()
@@ -792,6 +807,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onDelete={setDeleteStrategy}
           onTypeChange={setTypeChange}
           onCursor={setCursorColumn}
+          maxRowsPerRun={maxRowsPerRun}
+          onMaxRowsPerRun={setMaxRowsPerRun}
           cdcPrerequisites={sourceConnector?.cdc_prerequisites}
         />
       )}
@@ -803,6 +820,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           slaSeconds={slaSeconds}
           minIntervalSeconds={minIntervalSeconds}
           runTimeoutSeconds={runTimeoutSeconds}
+          maxRowsPerRun={rowCap}
           name={name}
           from={fromEnd}
           to={toEnd}

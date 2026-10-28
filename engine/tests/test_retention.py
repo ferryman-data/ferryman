@@ -5,10 +5,9 @@ from unittest.mock import MagicMock
 import sqlalchemy as sa
 
 from dataroute.db.models.audit import AuditEvent
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.source_config import SourceConfig
 from dataroute.enums import (
     DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
 )
@@ -20,8 +19,8 @@ CUTOFF = NOW - timedelta(days=90)
 
 
 def _pipeline(session, tenant, name="p"):
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name=f"s-{name}", connector="f", config={})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name=f"d-{name}", connector="f", config={})
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"s-{name}", connector="f", config={})
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"d-{name}", connector="f", config={})
     session.add_all([sc, dc])
     session.flush()
     p = Pipeline(

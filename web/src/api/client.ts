@@ -101,7 +101,9 @@ export interface ConnectorCatalogEntry {
   // pick it by ("PostgreSQL"), the key when a connector declares none.
   name: string
   display_name: string
-  role: 'source' | 'destination'
+  // 'both': the settings of a connection that is both, for a connector that is both; it carries
+  // only the connection's settings and sign-in, never a role's capabilities.
+  role: ConnectionRole | 'both'
   config_schema: JsonSchema
   // Sources offering CDC: what the source database must provide.
   cdc_prerequisites?: string[]
@@ -127,10 +129,13 @@ export interface ConnectorCatalogEntry {
   cloud_needs?: Partial<Record<CloudProvider, string>>
 }
 
+export type ConnectionRole = 'source' | 'destination'
+
 export interface Connection {
   id: string
   name: string
-  role: string
+  // What pipelines may do with it: read from it, write to it, or both, in that order.
+  roles: ConnectionRole[]
   connector: string
   config: Record<string, unknown>
   // The roles, besides Admin, that may use it; null is everyone who can use connections.
@@ -205,7 +210,14 @@ export interface RunPage {
 export interface NextRun {
   at: string
   attempt: number
-  kind: 'scheduled' | 'retry'
+  // continue: the next part of a capped read, queued as soon as the last part succeeded.
+  kind: 'scheduled' | 'retry' | 'continue'
+}
+
+// A capped read under way: the rows its runs have read so far, and when its first run was queued.
+export interface Backfill {
+  rows: number
+  since: string | null
 }
 
 export interface Pipeline {
@@ -228,6 +240,10 @@ export interface Pipeline {
   schedule_config: Record<string, unknown> | null
   // null: the deployment's default limit.
   run_timeout_seconds?: number | null
+  // The most rows one run of an INCREMENTAL pipeline reads; null: no cap.
+  max_rows_per_run?: number | null
+  // Set while a capped read hasn't reached the end yet; null otherwise.
+  backfill?: Backfill | null
   // STOP or REBUILD; absent from a server before the setting existed.
   type_change?: string
   // The destination's columns the source no longer has, as the latest run found them.
@@ -277,6 +293,7 @@ export interface PipelineCreate {
   schedule_type: string
   schedule_config?: Record<string, unknown> | null
   run_timeout_seconds?: number | null
+  max_rows_per_run?: number | null
 }
 
 export interface ValidateResult {
@@ -579,7 +596,7 @@ export const api = {
   // an update keeps what the connection has.
   createConnection: (body: {
     name: string
-    role: string
+    roles: ConnectionRole[]
     connector: string
     config: Record<string, unknown>
     access_roles: string[] | null
@@ -589,6 +606,8 @@ export const api = {
     id: string,
     body: {
       name: string
+      // Omitted keeps them; a role pipelines use can't be taken away (409).
+      roles?: ConnectionRole[]
       config: Record<string, unknown>
       access_roles: string[] | null
       cloud_credential_id?: string | null
@@ -609,8 +628,12 @@ export const api = {
     request<{
       targets: { namespace: string | null; table: string; pipeline: { id: string; name: string } }[]
     }>('GET', `/connections/${connId}/targets`),
-  listNamespaces: (connId: string) =>
-    request<{ namespaces: string[] }>('GET', `/connections/${connId}/namespaces`),
+  // role: which side's, as a connection that is both lists them for either.
+  listNamespaces: (connId: string, role: ConnectionRole) =>
+    request<{ namespaces: string[] }>(
+      'GET',
+      `/connections/${connId}/namespaces?role=${encodeURIComponent(role)}`,
+    ),
   // `pipelines` names the streams that already have a pipeline in this namespace.
   listStreams: (connId: string, namespace?: string) =>
     request<{ streams: string[]; pipelines?: Record<string, { id: string; name: string }> }>(

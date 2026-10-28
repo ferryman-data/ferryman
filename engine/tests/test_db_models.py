@@ -4,11 +4,10 @@ from datetime import datetime, timezone
 import pytest
 import sqlalchemy as sa
 
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
-from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.tenant import Tenant
 from dataroute.enums import (
     DeleteStrategy,
@@ -45,7 +44,8 @@ def test_tenant_fixture(tenant):
 
 
 def test_source_config_create(session, tenant):
-    sc = SourceConfig(
+    sc = Connection(
+        is_source=True,
         id=uuid.uuid4(),
         tenant_id=tenant.id,
         name="Production Postgres",
@@ -61,7 +61,8 @@ def test_source_config_create(session, tenant):
 
 
 def test_destination_config_create(session, tenant):
-    dc = DestinationConfig(
+    dc = Connection(
+        is_destination=True,
         id=uuid.uuid4(),
         tenant_id=tenant.id,
         name="Snowflake DW",

@@ -362,3 +362,97 @@ def test_cdc_prerequisites_report_a_server_without_logical_decoding(pg_config):
     finally:
         src.close()
     assert any("wal_level" in p and "logical" in p for p in problems)
+
+
+def _read_capped(pg_config, state):
+    # One capped run: the rows it read and where it stopped, round-tripped through the
+    # checkpoint as the executor stores it.
+    from dataroute.worker.executor import _serialize_cursor
+
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        rows = [r.data["id"] for r in src.extract("events", state)]
+        resume = src.resume_position()
+    finally:
+        src.close()
+    if resume is not None:
+        resume = {"cursor": _serialize_cursor(resume["cursor"]),
+                  "key": [_serialize_cursor(v) for v in resume["key"]]}
+    return rows, resume
+
+
+def _capped_state(cursor_value=None, inclusive=True, resume=None, limit=3):
+    state = {"cursor_column": "t", "cursor_value": cursor_value, "inclusive": inclusive,
+             "row_limit": limit, "key_columns": ["id"]}
+    if resume is not None:
+        state["resume"] = resume
+    return state
+
+
+def test_a_capped_read_goes_in_cursor_then_key_order_with_nulls_last(pg_config):
+    # Ties on the cursor straddle the cap: the key orders them, so none is read twice or lost.
+    _exec(pg_config, "CREATE TABLE events (id int PRIMARY KEY, t timestamptz)")
+    _exec(pg_config, """INSERT INTO events VALUES
+        (5, '2026-01-01'), (2, '2026-01-01'), (9, '2026-01-01'), (1, '2026-01-01'),
+        (4, '2026-01-02'), (3, NULL), (7, '2026-01-03'), (8, NULL), (6, '2026-01-02')""")
+    chunks, resume = [], None
+    for _ in range(20):  # a position that doesn't move would read the same rows forever
+        rows, resume = _read_capped(pg_config, _capped_state(resume=resume))
+        chunks.append(rows)
+        if resume is None:
+            break
+    else:
+        pytest.fail(f"never reached the end: {chunks[:3]}")
+    assert chunks == [[1, 2, 5], [9, 4, 6], [7, 3, 8], []]
+
+
+def test_a_capped_read_stops_short_of_the_cap_at_the_end(pg_config):
+    _exec(pg_config, "CREATE TABLE events (id int PRIMARY KEY, t int)")
+    _exec(pg_config, "INSERT INTO events VALUES (1, 10), (2, 20)")
+    assert _read_capped(pg_config, _capped_state()) == ([1, 2], None)
+
+
+def test_a_capped_read_carries_on_inside_the_null_cursors(pg_config):
+    _exec(pg_config, "CREATE TABLE events (id int PRIMARY KEY, t int)")
+    _exec(pg_config, "INSERT INTO events VALUES (1, 10), (2, NULL), (3, NULL), (4, NULL)")
+    rows, resume = _read_capped(pg_config, _capped_state(limit=2))
+    assert (rows, resume) == ([1, 2], {"cursor": None, "key": [2]})
+    assert _read_capped(pg_config, _capped_state(limit=2, resume=resume)) == ([3, 4], {"cursor": None, "key": [4]})
+    assert _read_capped(pg_config, _capped_state(limit=2, resume={"cursor": None, "key": [4]})) == ([], None)
+
+
+@pytest.mark.parametrize("inclusive, expected", [(True, [2, 3]), (False, [3, 4])])
+def test_a_capped_read_without_a_position_starts_at_the_watermark(pg_config, inclusive, expected):
+    _exec(pg_config, "CREATE TABLE events (id int PRIMARY KEY, t int)")
+    _exec(pg_config, "INSERT INTO events VALUES (1, 10), (2, 20), (3, 30), (4, NULL)")
+    rows, _ = _read_capped(pg_config, _capped_state(cursor_value=20, inclusive=inclusive, limit=2))
+    assert rows == expected
+
+
+def test_a_row_updated_after_its_chunk_is_read_again_later_in_the_pass(pg_config):
+    # Why the order is the cursor's: in key order, row 1 moved past the pass's final watermark
+    # would never be read again.
+    _exec(pg_config, "CREATE TABLE events (id int PRIMARY KEY, t int)")
+    _exec(pg_config, "INSERT INTO events VALUES (1, 10), (2, 20), (3, 30), (4, 40)")
+    rows, resume = _read_capped(pg_config, _capped_state(limit=2))
+    assert rows == [1, 2]
+    _exec(pg_config, "UPDATE events SET t = 50 WHERE id = 1")
+    rows, resume = _read_capped(pg_config, _capped_state(limit=2, resume=resume))
+    assert rows == [3, 4]
+    assert _read_capped(pg_config, _capped_state(limit=2, resume=resume)) == ([1], None)
+
+
+def test_a_capped_read_orders_a_composite_key_after_the_cursor(pg_config):
+    _exec(pg_config, "CREATE TABLE events (a int, id int, t int, PRIMARY KEY (a, id))")
+    _exec(pg_config, "INSERT INTO events VALUES (2, 1, 10), (1, 2, 10), (1, 1, 10), (1, 3, 20)")
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        state = {**_capped_state(limit=2), "key_columns": ["a", "id"]}
+        first = [(r.data["a"], r.data["id"]) for r in src.extract("events", state)]
+        resume = src.resume_position()
+        second = [(r.data["a"], r.data["id"]) for r in src.extract("events", {**state, "resume": resume})]
+    finally:
+        src.close()
+    assert (first, resume, second) == ([(1, 1), (1, 2)], {"cursor": 10, "key": [1, 2]}, [(2, 1), (1, 3)])

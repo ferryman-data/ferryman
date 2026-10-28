@@ -8,11 +8,10 @@ import sqlalchemy as sa
 from dataroute.connectors.destinations.postgres import PostgresDestination
 from dataroute.connectors.registry import ConnectorRegistry
 from dataroute.connectors.sources.postgres import PostgresSource
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
-from dataroute.db.models.source_config import SourceConfig
 from dataroute.enums import (
     DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
 )
@@ -28,11 +27,13 @@ def test_full_load_merge_end_to_end(pg_config, session, tenant):
         cur.execute("INSERT INTO src.users VALUES (1, 'Alice'), (2, 'Bob')")
     src.close()
 
-    sc = SourceConfig(
+    sc = Connection(
+        is_source=True,
         id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
         config={**pg_config, "schema": "src"},
     )
-    dc = DestinationConfig(
+    dc = Connection(
+        is_destination=True,
         id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
         config={**pg_config, "schema": "dst"},
     )
@@ -86,9 +87,9 @@ def test_a_successful_run_leaves_no_staging_table_end_to_end(pg_config, session,
         cur.execute("CREATE TABLE src.users (id int PRIMARY KEY, name text)")
         cur.execute("INSERT INTO src.users VALUES (1, 'Alice')")
     src.close()
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
                       config={**pg_config, "schema": "src"})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
                            config={**pg_config, "schema": "dst"})
     session.add_all([sc, dc])
     session.flush()
@@ -134,9 +135,9 @@ def test_incremental_two_run_merge_end_to_end(pg_config, session, tenant):
         cur.execute("INSERT INTO src.items VALUES "
                     "(1, 'a', '2026-01-01T00:00:00+00'), (2, 'b', '2026-01-02T00:00:00+00')")
 
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
                       config={**pg_config, "schema": "src"})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
                            config={**pg_config, "schema": "dst"})
     session.add_all([sc, dc])
     session.flush()
@@ -199,9 +200,9 @@ def test_cdc_end_to_end(cdc_pg_config, session, tenant):
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
         cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
 
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
                       config={**cdc_pg_config, "schema": "src"})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
                            config={**cdc_pg_config, "schema": "dst"})
     session.add_all([sc, dc])
     session.flush()
@@ -276,11 +277,13 @@ def test_array_types_through_discover_end_to_end(pg_config, session, tenant):
         )
     src.close()
 
-    sc = SourceConfig(
+    sc = Connection(
+        is_source=True,
         id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
         config={**pg_config, "schema": "src"},
     )
-    dc = DestinationConfig(
+    dc = Connection(
+        is_destination=True,
         id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
         config={**pg_config, "schema": "dst"},
     )
@@ -350,9 +353,9 @@ def test_cdc_bootstrap_backfills_existing_rows_end_to_end(cdc_pg_config, session
         cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
         cur.execute("INSERT INTO src.items VALUES (1, 'a'), (2, 'b')")  # pre-existing
 
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
                       config={**cdc_pg_config, "schema": "src"})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
                            config={**cdc_pg_config, "schema": "dst"})
     session.add_all([sc, dc])
     session.flush()
@@ -413,9 +416,9 @@ def test_cdc_recovers_from_a_lost_slot_end_to_end(cdc_pg_config, session, tenant
         cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
         cur.execute("INSERT INTO src.items VALUES (1, 'a'), (2, 'b')")
 
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
                       config={**cdc_pg_config, "schema": "src"})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
                            config={**cdc_pg_config, "schema": "dst"})
     session.add_all([sc, dc])
     session.flush()
@@ -480,9 +483,9 @@ def test_cdc_update_keeps_unchanged_toasted_columns_end_to_end(cdc_pg_config, se
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
         cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, big text, flag int)")
 
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
                       config={**cdc_pg_config, "schema": "src"})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
                            config={**cdc_pg_config, "schema": "dst"})
     session.add_all([sc, dc])
     session.flush()
@@ -538,9 +541,9 @@ def test_cdc_update_keeps_unchanged_toasted_columns_end_to_end(cdc_pg_config, se
 
 def _pipeline(session, tenant, config, read_strategy, name, stream="docs",
                    delete_strategy=DeleteStrategy.IGNORE):
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name=f"src-{name}", connector="postgres",
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"src-{name}", connector="postgres",
                       config={**config, "schema": "src"})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name=f"dst-{name}", connector="postgres",
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"dst-{name}", connector="postgres",
                            config={**config, "schema": "dst"})
     session.add_all([sc, dc])
     session.flush()
@@ -638,9 +641,9 @@ def test_cdc_numeric_values_keep_their_precision_end_to_end(cdc_pg_config, sessi
             "CREATE TABLE src.nums (id int PRIMARY KEY, n numeric(38,10), d double precision, "
             "r real, b bigint)"
         )
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
                       config={**cdc_pg_config, "schema": "src"})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
                            config={**cdc_pg_config, "schema": "dst"})
     session.add_all([sc, dc])
     session.flush()
@@ -1048,9 +1051,9 @@ def test_incremental_watermark_round_trips_end_to_end(
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
         cur.execute(f"CREATE TABLE src.items (id int PRIMARY KEY, c {column_type})")
         cur.execute(f"INSERT INTO src.items VALUES (1, {values[0]}), (2, {values[1]})")
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
                       config={**pg_config, "schema": "src"})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
                            config={**pg_config, "schema": "dst"})
     session.add_all([sc, dc])
     session.flush()
@@ -1101,11 +1104,13 @@ def test_incremental_watermark_round_trips_end_to_end(
 
 def _run_pipeline(session, tenant, source_config, dest_config, *, stream, read_config=None,
                   target_config=None, name="target-e2e"):
-    sc = SourceConfig(
+    sc = Connection(
+        is_source=True,
         id=uuid.uuid4(), tenant_id=tenant.id, name=f"{name}-src", connector="postgres",
         config=source_config,
     )
-    dc = DestinationConfig(
+    dc = Connection(
+        is_destination=True,
         id=uuid.uuid4(), tenant_id=tenant.id, name=f"{name}-dst", connector="postgres",
         config=dest_config,
     )
@@ -1269,3 +1274,36 @@ def test_a_rebuilt_column_is_refilled_past_the_watermark_end_to_end(pg_config, s
     assert third.schema_changes is None
     assert third.records_extracted == 0
     conn.close()
+
+
+def test_a_capped_backfill_runs_in_chunks_until_it_reaches_the_end_end_to_end(pg_config, session, tenant):
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text, c int)")
+        cur.execute("INSERT INTO src.items SELECT g, 'n' || g, g / 3 FROM generate_series(1, 10) g")
+        cur.execute("UPDATE src.items SET c = NULL WHERE id IN (4, 9)")
+    run = _pipeline(session, tenant, pg_config, ReadStrategy.INCREMENTAL, "capped", stream="items")
+    pipeline = session.scalars(sa.select(Pipeline).where(Pipeline.name == "capped")).one()
+    pipeline.read_config = {"cursor_column": "c"}
+    pipeline.max_rows_per_run = 4
+    session.commit()
+
+    first = run()
+    assert first.records_extracted == 4
+    assert first.checkpoint_data["resume"] == {"cursor": 1, "key": [5]}
+    session.refresh(pipeline)
+    assert pipeline.backfill["rows"] == 4
+    second = run()
+    assert second.checkpoint_data["resume"] == {"cursor": 3, "key": [10]}
+    session.refresh(pipeline)
+    assert pipeline.backfill["rows"] == 8
+    last = run()
+    assert last.records_extracted == 2
+    assert "resume" not in last.checkpoint_data
+    assert last.checkpoint_data["cursor_value"] == 3
+    session.refresh(pipeline)
+    assert pipeline.backfill is None
+    src.close()
+    assert _ids(pg_config, "dst") == _ids(pg_config, "src")

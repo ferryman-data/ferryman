@@ -120,6 +120,19 @@ class BaseSource(ABC):
         # re-bootstrap), so the destination may treat keys absent from it as deleted.
         return False
 
+    def row_cap_problem(self, read_options: dict) -> str | None:
+        # Why an INCREMENTAL read of this source can't be capped (a pipeline's
+        # max_rows_per_run), or None. A source that can takes, in its state, "row_limit",
+        # "key_columns" (the pipeline's key) and, carrying on, "resume": it reads in (cursor,
+        # key) order, NULL cursors where its index puts them, from strictly after "resume", and
+        # stops at the limit.
+        return f"{self.display_name or self.name} can't stop a read at a number of rows"
+
+    def resume_position(self) -> dict | None:
+        # Where the last capped extract() stopped ({"cursor": value, "key": [values]}, raw: the
+        # executor serializes them as it does a watermark), or None when it read to the end.
+        return None
+
     def list_namespaces(self) -> list[str]:
         # The values the namespace can take, for the UI selector. Default empty.
         return []

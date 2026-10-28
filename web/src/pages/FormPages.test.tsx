@@ -30,7 +30,7 @@ const wrap = (ui: React.ReactElement) =>
 const conn: Connection = {
   id: 'x1',
   name: 'localhost',
-  role: 'source',
+  roles: ['source'],
   connector: 'postgres',
   access_roles: null,
   cloud_credential: null,

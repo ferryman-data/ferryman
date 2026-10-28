@@ -102,6 +102,10 @@
   --accent-contrast: #0a0b0d;
   --accent-soft: rgba(182, 245, 61, 0.12);
   --accent-line: rgba(182, 245, 61, 0.28);
+  /* The highlighted row or option (a table row under the pointer, the Select's active option):
+     opaque, so a sticky cell matches its row, and light enough that every text token keeps
+     4.5:1 on it (--muted 4.52:1). --accent-soft (12%) left --muted at 3.95:1. */
+  --highlight: color-mix(in srgb, var(--accent) 7%, var(--surface));
   /* Primary actions are the highest-contrast neutral, not the accent: lime is reserved for
      signal — focus, the active nav item, selection, the brand mark. */
   --primary-bg: var(--text);
@@ -189,6 +193,8 @@
   --accent-contrast: #ffffff;
   --accent-soft: rgba(75, 121, 15, 0.1);
   --accent-line: rgba(75, 121, 15, 0.3);
+  /* --ok and --warn 4.52:1 on it; at --accent-soft's 10% they were 4.41:1. */
+  --highlight: color-mix(in srgb, var(--accent) 8%, var(--surface));
 
   --tag-blue: #1d5ba8;
   --tag-violet: #5240c0;
@@ -959,7 +965,7 @@ table.grid tbody tr:last-child td {
   border-bottom: 0;
 }
 table.grid tbody tr:hover {
-  background: var(--surface-2);
+  background: var(--highlight);
 }
 .num {
   font-family: var(--font-mono);
@@ -1103,7 +1109,7 @@ table.grid.col-table input[type='checkbox'] {
   text-overflow: ellipsis;
 }
 .select-option.active {
-  background: var(--accent-soft);
+  background: var(--highlight);
   color: var(--text);
 }
 .select-option.selected {
@@ -2216,6 +2222,11 @@ table.grid td.last-run {
   background: var(--surface-2);
   white-space: nowrap;
 }
+/* A connection's roles, side by side: source, destination or both. */
+.role-tags {
+  display: inline-flex;
+  gap: var(--space-1);
+}
 /* Beside a connection's name in the list. */
 .restricted-tag {
   margin-left: var(--space-2);
@@ -2286,7 +2297,7 @@ table.grid th.actions-cell {
   background: var(--surface-2);
 }
 table.grid tbody tr:hover td.actions-cell {
-  background: linear-gradient(to right, transparent, var(--surface-2) var(--space-4));
+  background: linear-gradient(to right, transparent, var(--highlight) var(--space-4));
 }
 
 /* A wide table pans inside its own box, not the whole content pane (UX-17). The wrapper

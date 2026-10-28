@@ -150,13 +150,14 @@ def _pipeline(schedule_type=ScheduleType.FIXED_INTERVAL, config=None, status=Pip
     return SimpleNamespace(
         schedule_type=schedule_type, schedule_config=config, status=status,
         max_retries=max_retries, retry_delay_seconds=retry_delay_seconds, created_at=_FIRST,
+        restart_id=None,
     )
 
 
-def _run(status, attempt=1, queued_at=None, started_at=None, completed_at=None):
+def _run(status, attempt=1, queued_at=None, started_at=None, completed_at=None, checkpoint_data=None):
     return SimpleNamespace(
         status=status, attempt=attempt, queued_at=queued_at or _FIRST,
-        started_at=started_at, completed_at=completed_at,
+        started_at=started_at, completed_at=completed_at, checkpoint_data=checkpoint_data,
     )
 
 

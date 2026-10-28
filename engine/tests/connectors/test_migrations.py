@@ -1,6 +1,9 @@
+import uuid
 from pathlib import Path
 
 import psycopg2
+import psycopg2.errors
+import pytest
 from alembic import command
 from alembic.config import Config
 
@@ -42,9 +45,9 @@ def test_migrations_apply_to_real_postgres(pg_config, monkeypatch):
     command.upgrade(cfg, "head")
 
     assert {
-        "tenants", "source_configs", "destination_configs",
-        "pipelines", "pipeline_runs", "run_claims",
+        "tenants", "connections", "pipelines", "pipeline_runs", "run_claims",
     } <= _tables(pg_config)
+    assert not {"source_configs", "destination_configs"} & _tables(pg_config)
     # Both migrations applied (0002 adds read_config).
     assert "read_config" in _cols(pg_config, "pipelines")
     assert "claim_token" in _cols(pg_config, "pipeline_runs")
@@ -196,7 +199,7 @@ def test_0026_moves_a_blob_connections_delimiter_to_its_pipelines(pg_config, mon
             )
             pipelines[name] = cur.fetchone()[0]
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0026")
 
     with conn.cursor() as cur:
         cur.execute("SELECT name, config FROM source_configs")
@@ -283,3 +286,56 @@ def test_0027_renames_the_stored_names_to_us_spelling_and_back(pg_config, monkey
     assert status[runs["CANCELLED"]] == "CANCELLED"
     assert permissions == {"Renamer": ["runs:view", "organisation:update"], "Viewer": ["runs:view"]}
     assert events == [("organisation.update", "organisation"), ("role.update", "role")]
+
+
+def test_0029_makes_one_connections_table_and_back(pg_config, monkeypatch):
+    # Every connection keeps its id and its one role, so pipelines still point at it; going
+    # back, a connection that became both is a source and a destination under that id.
+    cfg = _alembic(pg_config, monkeypatch)
+    command.upgrade(cfg, "0028")
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM tenants WHERE name = 'default'")
+        (tenant,) = cur.fetchone()
+        cur.execute("INSERT INTO source_configs (id, tenant_id, name, connector, config, access_roles) "
+                    "VALUES (gen_random_uuid(), %s, 's', 'postgres', '{\"host\": \"a\"}', '[]') "
+                    "RETURNING id", (tenant,))
+        (sc,) = cur.fetchone()
+        cur.execute("INSERT INTO destination_configs (id, tenant_id, name, connector, config) "
+                    "VALUES (gen_random_uuid(), %s, 'd', 'postgres', '{\"host\": \"b\"}') RETURNING id",
+                    (tenant,))
+        (dc,) = cur.fetchone()
+        pipeline = (
+            "INSERT INTO pipelines (id, tenant_id, name, source_config_id, destination_config_id, "
+            "stream, read_strategy, primary_key_columns, write_mode, delete_strategy, "
+            "schedule_type, status) VALUES (gen_random_uuid(), %s, %s, %s, %s, 'sales', "
+            "'FULL_LOAD', '[\"id\"]', 'MERGE', 'IGNORE', 'MANUAL', 'ACTIVE')"
+        )
+        cur.execute(pipeline, (tenant, "p", sc, dc))
+
+    command.upgrade(cfg, "0029")
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, name, is_source, is_destination, config, access_roles FROM connections")
+        rows = {r[0]: r[1:] for r in cur.fetchall()}
+        assert rows == {
+            sc: ("s", True, False, {"host": "a"}, []),
+            dc: ("d", False, True, {"host": "b"}, None),
+        }
+        # A connection has a role; and a pipeline may read from and write to the same one.
+        with pytest.raises(psycopg2.errors.CheckViolation):
+            cur.execute("UPDATE connections SET is_source = false WHERE id = %s", (sc,))
+        cur.execute("UPDATE connections SET is_destination = true WHERE id = %s", (sc,))
+        cur.execute(pipeline, (tenant, "loop", sc, sc))
+        with pytest.raises(psycopg2.errors.ForeignKeyViolation):
+            cur.execute(pipeline, (tenant, "dangling", sc, uuid.uuid4().hex))
+
+    command.downgrade(cfg, "0028")
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, name FROM source_configs")
+        assert dict(cur.fetchall()) == {sc: "s"}
+        cur.execute("SELECT id, name FROM destination_configs")
+        assert dict(cur.fetchall()) == {sc: "s", dc: "d"}
+        cur.execute("SELECT name FROM pipelines ORDER BY name")
+        assert [r[0] for r in cur.fetchall()] == ["loop", "p"]
+    conn.close()

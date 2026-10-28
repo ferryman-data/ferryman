@@ -1,6 +1,12 @@
 # Known limits
 
 - **Incremental reads see only committed rows past the watermark.** A row committed after a run with a cursor value below that run's watermark (a long transaction, or `updated_at` set when the transaction started) is never read; under `APPEND`, neither is a later row with exactly the watermark's value. Use a cursor set at commit, `FULL_LOAD` or `CDC` when that matters; **Restart from…** a run before the gap reads such rows once they are found.
+- **Rows per run:**
+  - Each part reads the rows past where the last one stopped in cursor, then key, order. Without an index on the cursor column then the key, each part scans and sorts the rest of the table: a 100-million-row backfill in parts of one million reads the table about 50 times in all. SQL Server logs a warning when it finds no such index.
+  - Rows with a NULL cursor come last on PostgreSQL and first on SQL Server, where each one's index puts them. They are read on every run, as without a cap, so many of them make every run a backfill of their own.
+  - A Blob Storage folder stops at the end of the file that reaches the cap, so a run reads past it by up to one file. A Delta table can't be read in parts.
+  - A table with exactly a multiple of the cap left ends its backfill with a run that reads nothing.
+  - A run that must fill a rebuilt column ([when the source's columns change](./connectors.md#when-the-source-s-columns-change)) reads the whole table, uncapped.
 - **Blob Storage folders:** columns and types come from a folder's 20 newest files, so an older file with a column they don't have, or a value that doesn't fit its column's type, fails the run as a configuration error naming the file and row; rewrite or move that file. Listing a container for the folder picker stops at 50,000 blobs. A Parquet file is read a row group at a time, so the worker holds its largest row group in memory. Nothing deletes from a folder: a rewritten file that drops rows leaves them in the destination, and a deleted file's rows stay, except under `FULL_LOAD` with `HARD_DELETE`, `SOFT_DELETE` or `REPLACE`.
 - **Delta tables:** a worker or API whose environment sets `AZURE_STORAGE_ACCOUNT_KEY` (or `_ACCESS_KEY`, `_MASTER_KEY`) refuses Delta reads and writes signed with a SAS: delta-rs would sign with that key instead.
 - **SQL Server destination:**

@@ -6,10 +6,9 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dataroute.db.models.audit import AuditEvent
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.tenant import Tenant
 from dataroute.enums import (
     DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
@@ -24,9 +23,9 @@ def _login(client, who):
 
 def _pipeline(api_engine, tenant_id, read=ReadStrategy.INCREMENTAL, cursor="updated_at"):
     with Session(api_engine) as s:
-        sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant_id, name=f"s-{uuid.uuid4().hex[:6]}",
+        sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant_id, name=f"s-{uuid.uuid4().hex[:6]}",
                           connector="postgres", config={})
-        dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant_id, name=f"d-{uuid.uuid4().hex[:6]}",
+        dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name=f"d-{uuid.uuid4().hex[:6]}",
                                connector="postgres", config={})
         s.add_all([sc, dc])
         s.flush()

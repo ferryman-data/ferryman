@@ -8,8 +8,7 @@ from sqlalchemy.orm import Session
 
 from dataroute.db.base import Base
 from dataroute.db.models.tenant import Tenant
-from dataroute.db.models.source_config import SourceConfig
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
@@ -76,8 +75,9 @@ def tenant(session) -> Tenant:
 
 
 @pytest.fixture
-def source_config(session, tenant) -> SourceConfig:
-    sc = SourceConfig(
+def source_config(session, tenant) -> Connection:
+    sc = Connection(
+        is_source=True,
         id=uuid.uuid4(),
         tenant_id=tenant.id,
         name="Test Source",
@@ -91,8 +91,9 @@ def source_config(session, tenant) -> SourceConfig:
 
 
 @pytest.fixture
-def dest_config(session, tenant) -> DestinationConfig:
-    dc = DestinationConfig(
+def dest_config(session, tenant) -> Connection:
+    dc = Connection(
+        is_destination=True,
         id=uuid.uuid4(),
         tenant_id=tenant.id,
         name="Test Dest",

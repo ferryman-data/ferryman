@@ -20,6 +20,8 @@ export type WizardDraft = {
   minIntervalSeconds: number
   // null: the deployment's default.
   runTimeoutSeconds: number | null
+  // null: no cap.
+  maxRowsPerRun: number | null
   name: string
   nameTouched: boolean
 }
@@ -46,6 +48,7 @@ const KINDS: Record<keyof WizardDraft, 'string' | 'number' | 'number?' | 'boolea
     slaSeconds: 'number',
     minIntervalSeconds: 'number',
     runTimeoutSeconds: 'number?',
+    maxRowsPerRun: 'number?',
     name: 'string',
     nameTouched: 'boolean',
   }

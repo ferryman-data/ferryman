@@ -4,10 +4,9 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.source_config import SourceConfig
 from dataroute.db.models.tenant import Tenant
 from dataroute.enums import (
     DeleteStrategy,
@@ -26,8 +25,8 @@ def _login(client, user):
 def _seed(api_engine, tenant_id):
     now = datetime.now(timezone.utc)
     with Session(api_engine) as s:
-        sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant_id, name="s", connector="postgres", config={})
-        dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant_id, name="d", connector="postgres", config={})
+        sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant_id, name="s", connector="postgres", config={})
+        dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name="d", connector="postgres", config={})
         s.add_all([sc, dc])
         s.flush()
         p = Pipeline(
@@ -84,8 +83,8 @@ def test_pipeline_runs(client, user, api_engine):
 
 def _seed_pipeline_only(api_engine, tenant_id, status=PipelineStatus.ACTIVE):
     with Session(api_engine) as s:
-        sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant_id, name="s2", connector="postgres", config={})
-        dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant_id, name="d2", connector="postgres", config={})
+        sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant_id, name="s2", connector="postgres", config={})
+        dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name="d2", connector="postgres", config={})
         s.add_all([sc, dc])
         s.flush()
         p = Pipeline(
@@ -306,8 +305,8 @@ def test_cancel_another_tenants_run_is_404(client, user, api_engine):
 def _retry_fixture(api_engine, tenant_id, runs, pipeline_status=PipelineStatus.ACTIVE, max_retries=2):
     now = datetime.now(timezone.utc)
     with Session(api_engine) as s:
-        sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant_id, name="s", connector="postgres", config={})
-        dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant_id, name="d", connector="postgres", config={})
+        sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant_id, name="s", connector="postgres", config={})
+        dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name="d", connector="postgres", config={})
         s.add_all([sc, dc])
         s.flush()
         p = Pipeline(

@@ -17,6 +17,7 @@ from dataroute.connectors.validation import (
     apply_namespace,
     apply_read_options,
     validate_capabilities,
+    validate_row_cap,
     validate_connector_config,
     validate_source_stream,
     validate_target_config,
@@ -25,8 +26,7 @@ from dataroute.errors import PipelineConfigError
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
-from dataroute.db.models.source_config import SourceConfig
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.alerts import record_run_finished
 from dataroute.enums import (
     ACTIVE_RUN_STATUSES, TERMINAL_RUN_STATUSES, PipelineStatus, ReadStrategy, RunStatus, WriteMode,
@@ -113,12 +113,31 @@ def _serialize_cursor(value: object) -> object:
 
 def _full_read(pipeline: Pipeline, state: dict | None) -> dict | None:
     # The read state of a restart from the beginning: no watermark, no CDC position (a new
-    # snapshot). A full load reads in full already.
+    # snapshot). A full load reads in full already. Uncapped: the refill it serves is cleared by
+    # the merge, which must have every row.
     if pipeline.read_strategy == ReadStrategy.CDC:
         return {**state, "lsn": None, "checkpoint": None}
     if pipeline.read_strategy == ReadStrategy.INCREMENTAL:
-        return {**state, "cursor_value": None}
+        return {k: v for k, v in state.items() if k not in _CAPPED} | {"cursor_value": None}
     return state
+
+
+def _backfill(pipeline: Pipeline, run, state: dict | None, resume, rows: int) -> dict | None:
+    # The pass a capped run is part of, as the pipeline shows it: rows read so far and when it
+    # began. A run that carried on adds to it; one that didn't (a first run, a restart, a new
+    # cursor or key) starts it; one that read to the end ends it.
+    if resume is None:
+        return None
+    prior = pipeline.backfill if state and "resume" in state else None
+    if prior:
+        return {"rows": prior.get("rows", 0) + rows, "since": prior.get("since")}
+    started = run.queued_at or datetime.now(timezone.utc)
+    return {"rows": rows, "since": started.isoformat()}
+
+
+# The read state of a capped run (Pipeline.max_rows_per_run): the cap, the key the read is
+# ordered by after the cursor, and where the last run stopped.
+_CAPPED = ("row_limit", "key_columns", "resume")
 
 
 class RunExecutor:
@@ -207,17 +226,21 @@ class RunExecutor:
             # queued before the disable is still claimed. Paused only stops the schedule.
             if pipeline.status == PipelineStatus.DISABLED:
                 raise _PipelineDisabled()
-            source_cfg = self._session.get(SourceConfig, pipeline.source_config_id)
-            dest_cfg = self._session.get(DestinationConfig, pipeline.destination_config_id)
+            source_cfg = self._session.get(Connection, pipeline.source_config_id)
+            dest_cfg = self._session.get(Connection, pipeline.destination_config_id)
             if source_cfg is None or dest_cfg is None:
                 raise PipelineConfigError(
                     f"Source or destination config missing for pipeline {pipeline.id}"
                 )
+            for cfg, role in ((source_cfg, "source"), (dest_cfg, "destination")):
+                if role not in cfg.roles:
+                    raise PipelineConfigError(f"Connection '{cfg.name}' is no longer a {role}")
 
             source = self._registry.get_source(source_cfg.connector)
             destination = self._registry.get_destination(dest_cfg.connector)
             connectors.extend([source, destination])
             validate_capabilities(pipeline, source, destination)
+            validate_row_cap(pipeline, source)
             validate_target_config(destination, pipeline.target_config)
             apply_read_options(source, pipeline.read_config)
             target = pipeline.target_config or {}
@@ -316,6 +339,8 @@ class RunExecutor:
 
             if batch:
                 destination.write_staging(staging_table, iter(batch))
+            # A capped read that stopped at its cap says where; the next run carries on there.
+            resume = source.resume_position() if state and state.get("row_limit") else None
 
             self._set_run(
                 run_id, token, status=RunStatus.STAGED,
@@ -330,6 +355,12 @@ class RunExecutor:
                         else prior_cursor_value
                     ),
                 }
+                if resume is not None:
+                    watermark["resume"] = {
+                        "cursor": _serialize_cursor(resume["cursor"]),
+                        "key": [_serialize_cursor(v) for v in resume["key"]],
+                    }
+                    watermark["key_columns"] = state["key_columns"]
                 # Checked before the merge: failing at the SUCCEEDED commit left the data
                 # written but no watermark, so every retry reloaded the table and failed.
                 try:
@@ -380,6 +411,15 @@ class RunExecutor:
                     succeeded["checkpoint_data"] = cp
             elif watermark is not None:
                 succeeded["checkpoint_data"] = watermark
+            backfill = _backfill(pipeline, run, state, resume, records_extracted)
+            if backfill != pipeline.backfill:
+                # Committed with SUCCEEDED, as the checkpoint holding the position is.
+                self._session.execute(
+                    sa.update(Pipeline)
+                    .where(Pipeline.id == pipeline.id)
+                    .values(backfill=backfill)
+                    .execution_options(synchronize_session=False)
+                )
             if pipeline.restart_id is not None:
                 # Committed with SUCCEEDED by _set_run, and rolled back with it if the claim was
                 # lost; guarded on the id, so a restart set again during this run stays.
@@ -585,6 +625,7 @@ class RunExecutor:
                 "read_config.cursor_column is required for INCREMENTAL pipelines"
             )
 
+        checkpoint = self._load_checkpoint(pipeline.id, run_id) if restart is None else None
         if restart is None:
             prior_value = self._load_cursor_value(pipeline.id, run_id, cursor_column)
         elif not rewind:
@@ -602,6 +643,19 @@ class RunExecutor:
             "cursor_value": prior_value,
             "inclusive": pipeline.write_mode != WriteMode.APPEND,
         }
+        if pipeline.max_rows_per_run:
+            state["row_limit"] = pipeline.max_rows_per_run
+            state["key_columns"] = list(pipeline.primary_key_columns)
+            # Carries on only where the last run stopped on this cursor and key: a position on
+            # another is no position at all, and the watermark alone re-reads, never skips. A
+            # restart starts a new pass.
+            if (
+                checkpoint
+                and checkpoint.get("resume") is not None
+                and checkpoint.get("cursor_column") == cursor_column
+                and checkpoint.get("key_columns") == state["key_columns"]
+            ):
+                state["resume"] = checkpoint["resume"]
         return state, cursor_column, prior_value
 
     def _load_checkpoint(self, pipeline_id: uuid.UUID, run_id: uuid.UUID) -> dict | None:

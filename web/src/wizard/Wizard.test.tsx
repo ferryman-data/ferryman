@@ -78,7 +78,7 @@ const connections: Connection[] = [
   {
     id: 's1',
     name: 'pg-src',
-    role: 'source',
+    roles: ['source'],
     connector: 'postgres',
     config: {},
     access_roles: null,
@@ -88,7 +88,7 @@ const connections: Connection[] = [
   {
     id: 's2',
     name: 'sql-src',
-    role: 'source',
+    roles: ['source'],
     connector: 'azuresql',
     config: {},
     access_roles: null,
@@ -98,7 +98,7 @@ const connections: Connection[] = [
   {
     id: 'd1',
     name: 'pg-dst',
-    role: 'destination',
+    roles: ['destination'],
     connector: 'postgres',
     config: {},
     access_roles: null,
@@ -515,6 +515,37 @@ describe('Wizard cursor column', () => {
     expect(create.mock.calls[0][0].read_config).toEqual({ cursor_column: '_file_modified_at' })
   })
 
+  it('checks and sends the rows per run of an INCREMENTAL read, and drops it for another', async () => {
+    vi.mocked(api.streamSchema).mockResolvedValue({
+      stream: 'orders',
+      columns: { id: 'text', updated_at: 'timestamp with time zone' },
+      not_null: [],
+      cursor_columns: ['updated_at'],
+    })
+    const validate = vi.spyOn(api, 'validatePipeline').mockResolvedValue({ valid: true, errors: [] })
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await toBehaviorStep('sql-src')
+    await waitFor(() => expect(offered('read')).toContain('INCREMENTAL'))
+    pick('read', 'INCREMENTAL')
+    fireEvent.change(await screen.findByRole('spinbutton', { name: 'Rows per run' }), {
+      target: { value: '1000000' },
+    })
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    await waitFor(() => expect(validate).toHaveBeenCalled())
+    expect(validate.mock.calls.at(-1)?.[0]).toMatchObject({ max_rows_per_run: 1000000 })
+    fireEvent.click(await screen.findByText('Create pipeline'))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0]).toMatchObject({ read_strategy: 'INCREMENTAL', max_rows_per_run: 1000000 })
+
+    fireEvent.click(screen.getByText('Back'))
+    pick('read', 'FULL_LOAD')
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    await waitFor(() => expect(validate).toHaveBeenCalledTimes(2))
+    expect(validate.mock.calls[1][0]).not.toHaveProperty('max_rows_per_run')
+  })
+
   // A table with no cursor columns can't be followed (a Delta table with no
   // column that orders).
   it('does not offer INCREMENTAL for a table that has no cursor column', async () => {
@@ -537,7 +568,7 @@ describe('Wizard file settings', () => {
   const blob: Connection = {
     id: 's3',
     name: 'blob-src',
-    role: 'source',
+    roles: ['source'],
     connector: 'azureblob',
     config: { container: 'data' },
     access_roles: null,
@@ -878,7 +909,7 @@ describe('Wizard source namespace', () => {
   it('asks for the schema before it lists any table', async () => {
     await sourceChosen()
 
-    await waitFor(() => expect(api.listNamespaces).toHaveBeenCalledWith('s1'))
+    await waitFor(() => expect(api.listNamespaces).toHaveBeenCalledWith('s1', 'source'))
     expect(api.listStreams).not.toHaveBeenCalled()
     expect(trigger('Table / stream')).toBeNull()
     expect(trigger('Schema')?.disabled).toBe(false)
@@ -1065,7 +1096,7 @@ describe('Wizard source namespace', () => {
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ sourceConnId: 's1' }))
     renderWizard()
 
-    await waitFor(() => expect(api.listNamespaces).toHaveBeenCalledWith('s1'))
+    await waitFor(() => expect(api.listNamespaces).toHaveBeenCalledWith('s1', 'source'))
     expect(api.listStreams).not.toHaveBeenCalled()
   })
 
@@ -1235,6 +1266,34 @@ describe('Wizard destination target', () => {
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
   })
 
+  it('never defaults a connection that is both ends onto the table it reads, and blocks a typed one', async () => {
+    const both: Connection = {
+      ...connections[0],
+      id: 'b1',
+      name: 'pg-both',
+      roles: ['source', 'destination'],
+    }
+    vi.spyOn(api, 'listConnections').mockResolvedValue([...connections, both])
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-both (postgres)')
+    await choose('Schema', 'sales')
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'pg-both (postgres)')
+
+    await waitFor(() => expect(tableInput().value).toBe('sales_orders'))
+    expect(api.listNamespaces).toHaveBeenCalledWith('b1', 'source')
+    expect(api.listNamespaces).toHaveBeenCalledWith('b1', 'destination')
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.change(tableInput(), { target: { value: 'orders' } })
+    expect(
+      await screen.findByText(
+        'sales.orders is the table this pipeline reads. Name another destination table or schema.',
+      ),
+    ).toBeInTheDocument()
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('still finds the pipelines writing a table when the destination cannot be reached', async () => {
     // The list of writers comes from the control plane; a failed namespace listing hid it.
     vi.mocked(api.listNamespaces).mockImplementation(async (id: string) => {
@@ -1371,7 +1430,7 @@ describe('Wizard destination target', () => {
       {
         id: 'd2',
         name: 'other-dst',
-        role: 'destination',
+        roles: ['destination'],
         connector: 'postgres',
         config: {},
         access_roles: null,

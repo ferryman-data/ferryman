@@ -244,7 +244,7 @@ export function TimingChart({ runs }: { runs: Run[] }) {
           />
           <YAxis tickFormatter={axisDuration} tick={AXIS_TICK} tickLine={false} axisLine={false} width={52} />
           <Tooltip
-            cursor={{ fill: 'var(--surface-2)' }}
+            cursor={{ fill: 'var(--highlight)' }}
             content={(props) => (
               <ChartTooltip {...props} series={TIMING_SERIES} format={durationText} stacked />
             )}

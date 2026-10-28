@@ -136,7 +136,7 @@ def test_the_log_outlives_the_actor_and_the_target(client, user, new_client):
     client.post("/users", json={"email": "gone@b.com", "password": "s3cret-pass", "role": "ADMIN"})
     leaver = new_client()
     leaver.post("/auth/login", json={"email": "gone@b.com", "password": "s3cret-pass"})
-    leaver.post("/connections", json={"name": "made-by-leaver", "role": "source",
+    leaver.post("/connections", json={"name": "made-by-leaver", "roles": ["source"],
                 "connector": "postgres", "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"}})
     gone_id = next(u["id"] for u in client.get("/users").json() if u["email"] == "gone@b.com")
 
@@ -149,7 +149,7 @@ def test_the_log_outlives_the_actor_and_the_target(client, user, new_client):
 def test_the_newest_event_comes_first_and_paging_works(client, user):
     _login(client, user)
     for i in range(5):
-        client.post("/connections", json={"name": f"c{i}", "role": "source",
+        client.post("/connections", json={"name": f"c{i}", "roles": ["source"],
                     "connector": "postgres", "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"}})
 
     names = [e["target_name"] for e in _events(client) if e["action"] == "connection.create"]
@@ -172,7 +172,7 @@ def test_the_action_filter_matches_a_prefix(client, user):
 def test_the_page_says_how_many_events_there_are_in_all(client, user):
     _login(client, user)
     for i in range(4):
-        client.post("/connections", json={"name": f"c{i}", "role": "source",
+        client.post("/connections", json={"name": f"c{i}", "roles": ["source"],
                     "connector": "postgres", "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"}})
 
     page = client.get("/audit", params={"limit": 2, "action": "connection."}).json()
@@ -200,7 +200,7 @@ def test_one_tenant_never_sees_anothers_events(client, user, api_engine, new_cli
         s.commit()
     outsider = new_client()
     outsider.post("/auth/login", json={"email": "elsewhere@x.com", "password": "pw"})
-    outsider.post("/connections", json={"name": "secret-conn", "role": "source",
+    outsider.post("/connections", json={"name": "secret-conn", "roles": ["source"],
                   "connector": "postgres", "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"}})
 
     _login(client, user)

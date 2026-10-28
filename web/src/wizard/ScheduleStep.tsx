@@ -2,7 +2,7 @@ import type { CatalogOptions, ValidateResult } from '../api/client'
 import RouteLabel from '../components/RouteLabel'
 import ScheduleFields, { RunTimeoutField } from '../components/ScheduleFields'
 import type { RouteEnd } from '../lib/target'
-import { buildScheduleConfig, runTimeoutText, scheduleText } from '../lib/schedule'
+import { buildScheduleConfig, rowCapText, runTimeoutText, scheduleText } from '../lib/schedule'
 
 interface Props {
   options: CatalogOptions
@@ -11,6 +11,8 @@ interface Props {
   slaSeconds: number
   minIntervalSeconds: number
   runTimeoutSeconds: number | null
+  // Shown for INCREMENTAL only, the one read it caps.
+  maxRowsPerRun: number | null
   name: string
   // Where the data comes from and where it goes: connection, then namespace and table.
   from: RouteEnd
@@ -70,6 +72,12 @@ export default function ScheduleStep(p: Props) {
             <dt className="muted">Type changes</dt>
             <dd className="mono">{p.typeChange}</dd>
           </div>
+          {p.readStrategy === 'INCREMENTAL' && (
+            <div>
+              <dt className="muted">Rows per run</dt>
+              <dd>{rowCapText(p.maxRowsPerRun)}</dd>
+            </div>
+          )}
           <div>
             <dt className="muted">Primary key</dt>
             <dd className="mono">{p.primaryKey.join(', ')}</dd>

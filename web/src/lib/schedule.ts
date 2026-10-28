@@ -80,9 +80,21 @@ export function scheduleText(scheduleType: string, config: Record<string, unknow
   return scheduleType
 }
 
+// api/schemas.py:RowCap's bounds: a whole number from 1 to the largest 32-bit integer.
+export const MAX_ROWS_PER_RUN = 2 ** 31 - 1
+
+export function rowCapText(rows: number | null | undefined): string {
+  return rows ? rows.toLocaleString() : 'No cap'
+}
+
 export function nextRunText(next: NextRun, now: Date): string {
   const seconds = Math.round((new Date(next.at).getTime() - now.getTime()) / 1000)
-  const prefix = next.kind === 'retry' ? `Retry, attempt ${next.attempt}, ` : ''
+  const prefix =
+    next.kind === 'retry'
+      ? `Retry, attempt ${next.attempt}, `
+      : next.kind === 'continue'
+        ? 'Next part of the backfill, '
+        : ''
   if (seconds <= 0) return `${prefix}due now`
   let when: string
   if (seconds < 60) when = 'in under a minute'

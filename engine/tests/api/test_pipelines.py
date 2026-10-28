@@ -9,11 +9,11 @@ def _connections(client):
     cfg = {"host": "h", "dbname": "d", "user": "u", "password": "p"}
     s = client.post(
         "/connections",
-        json={"name": "s", "role": "source", "connector": "postgres", "config": cfg},
+        json={"name": "s", "roles": ["source"], "connector": "postgres", "config": cfg},
     ).json()
     d = client.post(
         "/connections",
-        json={"name": "d", "role": "destination", "connector": "postgres", "config": cfg},
+        json={"name": "d", "roles": ["destination"], "connector": "postgres", "config": cfg},
     ).json()
     return s["id"], d["id"]
 
@@ -560,15 +560,14 @@ def test_cdc_delete_keeps_other_tenants_slots(client, user, mocker, api_engine):
     # other tenant's (inactive, between-runs) slot on the same source database.
     from sqlalchemy.orm import Session
 
-    from dataroute.db.models.destination_config import DestinationConfig
+    from dataroute.db.models.connection import Connection
     from dataroute.db.models.pipeline import Pipeline
-    from dataroute.db.models.source_config import SourceConfig
     from dataroute.db.models.tenant import Tenant
 
     with Session(api_engine) as s:
         other = Tenant(id=uuid.uuid4(), name="other")
-        sc = SourceConfig(id=uuid.uuid4(), tenant_id=other.id, name="s", connector="postgres", config={})
-        dc = DestinationConfig(id=uuid.uuid4(), tenant_id=other.id, name="d", connector="postgres", config={})
+        sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=other.id, name="s", connector="postgres", config={})
+        dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=other.id, name="d", connector="postgres", config={})
         theirs = Pipeline(
             id=uuid.uuid4(), tenant_id=other.id, name="theirs", source_config_id=sc.id,
             destination_config_id=dc.id, stream="t", read_strategy="CDC",
@@ -917,10 +916,10 @@ def _live_pair(client, live_pg, table_sql):
     conn.close()
     cfg = dict(live_pg)
     src = client.post("/connections", json={
-        "name": "live-src", "role": "source", "connector": "postgres", "config": cfg,
+        "name": "live-src", "roles": ["source"], "connector": "postgres", "config": cfg,
     }).json()["id"]
     dst = client.post("/connections", json={
-        "name": "live-dst", "role": "destination", "connector": "postgres", "config": cfg,
+        "name": "live-dst", "roles": ["destination"], "connector": "postgres", "config": cfg,
     }).json()["id"]
     return src, dst
 
@@ -968,9 +967,9 @@ def test_preflight_reports_an_unreachable_source(client, user):
     _login(client, user)
     cfg = {"host": "127.0.0.1", "port": 1, "dbname": "d", "user": "u", "password": "p"}
     src = client.post("/connections", json={
-        "name": "down", "role": "source", "connector": "postgres", "config": cfg}).json()["id"]
+        "name": "down", "roles": ["source"], "connector": "postgres", "config": cfg}).json()["id"]
     dst = client.post("/connections", json={
-        "name": "down-dst", "role": "destination", "connector": "postgres", "config": cfg}).json()["id"]
+        "name": "down-dst", "roles": ["destination"], "connector": "postgres", "config": cfg}).json()["id"]
     bad = _validate(client, src, dst)
     assert bad["valid"] is False
     assert bad["errors"][0].startswith("Could not check the source:")
@@ -1004,7 +1003,8 @@ def test_pipelines_carry_their_latest_run(client, user, api_engine):
     assert client.get(f"/pipelines/{busy['id']}").json()["last_run"]["status"] == "FAILED"
 
 
-def _add_run(api_engine, user, pipeline_id, status, queued_at, completed_at=None, attempt=1):
+def _add_run(api_engine, user, pipeline_id, status, queued_at, completed_at=None, attempt=1,
+             checkpoint_data=None):
     from sqlalchemy.orm import Session
 
     from dataroute.db.models.pipeline_run import PipelineRun
@@ -1014,7 +1014,7 @@ def _add_run(api_engine, user, pipeline_id, status, queued_at, completed_at=None
         session.add(PipelineRun(
             id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(pipeline_id),
             status=RunStatus(status), attempt=attempt, queued_at=queued_at,
-            completed_at=completed_at,
+            completed_at=completed_at, checkpoint_data=checkpoint_data,
         ))
         session.commit()
 
@@ -1087,7 +1087,7 @@ def _source_with(client, name, **config):
     cfg = {"host": "h", "dbname": "d", "user": "u", "password": "p", **config}
     return client.post(
         "/connections",
-        json={"name": name, "role": "source", "connector": "postgres", "config": cfg},
+        json={"name": name, "roles": ["source"], "connector": "postgres", "config": cfg},
     ).json()["id"]
 
 
@@ -1191,11 +1191,11 @@ def test_preflight_looks_for_the_table_in_the_chosen_namespace(client, user, liv
 def test_preflight_refuses_a_namespace_that_differs_from_the_connections(client, user, live_pg):
     _login(client, user)
     src = client.post("/connections", json={
-        "name": "pinned", "role": "source", "connector": "postgres",
+        "name": "pinned", "roles": ["source"], "connector": "postgres",
         "config": {**live_pg, "schema": "public"},
     }).json()["id"]
     dst = client.post("/connections", json={
-        "name": "wh", "role": "destination", "connector": "postgres", "config": dict(live_pg),
+        "name": "wh", "roles": ["destination"], "connector": "postgres", "config": dict(live_pg),
     }).json()["id"]
 
     got = _validate(client, src, dst, read_config={"namespace": "sales"})
@@ -1208,7 +1208,7 @@ def _dest_with(client, name, **config):
     cfg = {"host": "h", "dbname": "d", "user": "u", "password": "p", **config}
     return client.post(
         "/connections",
-        json={"name": name, "role": "destination", "connector": "postgres", "config": cfg},
+        json={"name": name, "roles": ["destination"], "connector": "postgres", "config": cfg},
     ).json()["id"]
 
 
@@ -1393,10 +1393,10 @@ def test_delete_may_drop_a_table_another_pipeline_shares_the_stream_name_of(clie
 def _unregister_destination(api_engine, connection_id):
     from sqlalchemy.orm import Session
 
-    from dataroute.db.models.destination_config import DestinationConfig
+    from dataroute.db.models.connection import Connection
 
     with Session(api_engine) as session:
-        session.get(DestinationConfig, uuid.UUID(connection_id)).connector = "no-longer-installed"
+        session.get(Connection, uuid.UUID(connection_id)).connector = "no-longer-installed"
         session.commit()
 
 
@@ -1559,7 +1559,7 @@ def test_a_delta_folder_the_destination_cant_take_is_refused_on_create(client, u
     _login(client, user)
     s, _ = _connections(client)
     lake = client.post("/connections", json={
-        "name": "lake", "role": "destination", "connector": "azureblob",
+        "name": "lake", "roles": ["destination"], "connector": "azureblob",
         "config": {"account": "acct", "container": "lake", "sas_token": "sv=1&sig=x"},
     }).json()["id"]
 
@@ -1693,7 +1693,7 @@ def test_a_time_limit_edit_is_allowed_during_an_active_run(client, user, api_eng
 def _blob_connections(client):
     s = client.post(
         "/connections",
-        json={"name": "files", "role": "source", "connector": "azureblob",
+        json={"name": "files", "roles": ["source"], "connector": "azureblob",
               "config": {"account": "acct", "container": "data"}},
     ).json()
     _, d = _connections(client)
@@ -1813,3 +1813,136 @@ def test_the_catalog_describes_each_type_change_policy(client, user):
     options = client.get("/catalog/options").json()
     assert [o["value"] for o in options["type_change_policies"]] == ["STOP", "REBUILD"]
     assert all(o["description"] for o in options["type_change_policies"])
+
+
+# --- a connection that is both a source and a destination ---
+
+
+def _both(client):
+    cfg = {"host": "h", "dbname": "d", "user": "u", "password": "p"}
+    return client.post("/connections", json={
+        "name": "both", "roles": ["source", "destination"], "connector": "postgres", "config": cfg,
+    }).json()["id"]
+
+
+def test_a_connection_is_used_only_in_the_roles_it_has(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    r = client.post("/pipelines", json=_payload(d, s))
+    assert r.status_code == 400
+    assert r.json()["detail"] == "Connection 'd' is not a source"
+    r = client.post("/pipelines", json=_payload(s, s))
+    assert r.json()["detail"] == "Connection 's' is not a destination"
+
+
+def test_a_both_connection_can_be_both_ends_of_a_pipeline(client, user):
+    _login(client, user)
+    both = _both(client)
+    r = client.post("/pipelines", json=_payload(both, both, target_config={"namespace": "warehouse"}))
+    assert r.status_code == 201, r.text
+    assert r.json()["reads_from"]["namespace"] == "public"
+    assert r.json()["writes_to"]["namespace"] == "warehouse"
+
+
+@pytest.mark.parametrize("target", [None, {"namespace": "public", "table": "orders"}])
+def test_a_pipeline_never_writes_onto_the_table_it_reads(client, user, target):
+    # By default the target is the source's namespace and the stream's name: on one connection,
+    # the very table the pipeline reads.
+    _login(client, user)
+    both = _both(client)
+    r = client.post("/pipelines", json=_payload(both, both, target_config=target))
+    assert r.status_code == 400
+    assert r.json()["detail"] == (
+        "public.orders is the table this pipeline reads. Choose another table or schema."
+    )
+    r = client.post("/pipelines/validate", json={
+        "source_connection_id": both, "destination_connection_id": both, "stream": "orders",
+        "read_strategy": "FULL_LOAD", "write_mode": "REPLACE", "delete_strategy": "IGNORE",
+        "primary_key_columns": ["id"], "target_config": target,
+    })
+    assert r.json() == {"valid": False, "errors": [
+        "public.orders is the table this pipeline reads. Choose another table or schema.",
+    ]}
+
+
+def test_a_pipeline_without_a_row_cap_returns_none_and_no_backfill(client, user):
+    _login(client, user)
+    body = _make(client)
+    assert body["max_rows_per_run"] is None
+    assert body["backfill"] is None
+
+
+def test_an_incremental_pipeline_can_cap_its_rows_per_run(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    r = client.post("/pipelines", json=_payload(s, d, max_rows_per_run=1_000_000))
+    assert r.status_code == 201, r.text
+    assert client.get(f"/pipelines/{r.json()['id']}").json()["max_rows_per_run"] == 1_000_000
+
+
+@pytest.mark.parametrize("value", [0, -1, 2**31, "1000", 10.5, True])
+def test_a_row_cap_below_one_or_not_an_integer_is_refused(client, user, value):
+    _login(client, user)
+    s, d = _connections(client)
+    assert client.post("/pipelines", json=_payload(s, d, max_rows_per_run=value)).status_code == 422
+
+
+def test_a_row_cap_is_refused_on_a_full_load_on_create_update_and_in_pre_flight(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    body = _payload(s, d, read_strategy="FULL_LOAD", read_config=None, max_rows_per_run=1000)
+    res = client.post("/pipelines", json=body)
+    assert res.status_code == 400
+    assert "INCREMENTAL" in res.json()["detail"]
+    check = client.post("/pipelines/validate", json=body).json()
+    assert check["valid"] is False and "INCREMENTAL" in check["errors"][0]
+    capped = client.post("/pipelines", json=_payload(s, d, max_rows_per_run=1000)).json()
+    changed = client.patch(f"/pipelines/{capped['id']}", json={"read_strategy": "FULL_LOAD", "read_config": None})
+    assert changed.status_code == 400
+
+
+def test_a_row_cap_can_be_set_kept_and_cleared(client, user, api_engine):
+    # Not a behavior change, as a time limit isn't: allowed during a run, and the next run reads
+    # with whatever cap is set then.
+    _login(client, user)
+    p = _make(client)
+    url = f"/pipelines/{p['id']}"
+    _mark_running(api_engine, p["id"], user.tenant_id)
+    assert client.patch(url, json={"max_rows_per_run": 500}).json()["max_rows_per_run"] == 500
+    assert client.patch(url, json={"name": "renamed"}).json()["max_rows_per_run"] == 500
+    assert client.patch(url, json={"max_rows_per_run": None}).json()["max_rows_per_run"] is None
+
+
+def test_a_delta_table_cant_be_read_in_capped_runs(client, user):
+    _login(client, user)
+    s, d = _blob_connections(client)
+    body = _payload(s, d, read_config={"cursor_column": "_file_modified_at", "options": {"file_format": "delta"}},
+                    max_rows_per_run=1000)
+    res = client.post("/pipelines", json=body)
+    assert res.status_code == 400
+    assert "Delta" in res.json()["detail"]
+
+
+def test_a_pipeline_mid_backfill_reports_it_and_its_next_chunk(client, user, api_engine):
+    from datetime import datetime, timezone
+
+    from sqlalchemy.orm import Session
+
+    from dataroute.db.models.pipeline import Pipeline
+
+    _login(client, user)
+    s, d = _connections(client)
+    p = client.post("/pipelines", json=_payload(s, d, max_rows_per_run=1000)).json()
+    done = datetime(2030, 1, 1, 12, 0, tzinfo=timezone.utc)
+    _add_run(api_engine, user, p["id"], "SUCCEEDED", done, done, checkpoint_data={
+        "cursor_column": "updated_at", "cursor_value": "2029-12-31T00:00:00+00:00",
+        "resume": {"cursor": "2029-12-31T00:00:00+00:00", "key": [1000]}, "key_columns": ["id"],
+    })
+    with Session(api_engine) as session:
+        session.get(Pipeline, uuid.UUID(p["id"])).backfill = {"rows": 1000, "since": "2030-01-01T11:00:00+00:00"}
+        session.commit()
+
+    got = client.get(f"/pipelines/{p['id']}").json()
+
+    assert got["backfill"] == {"rows": 1000, "since": "2030-01-01T11:00:00+00:00"}
+    assert got["next_run"] == {"at": "2030-01-01T12:00:00+00:00", "attempt": 1, "kind": "continue"}

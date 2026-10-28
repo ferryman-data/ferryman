@@ -10,8 +10,7 @@ from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.enums import RunStatus, ReadStrategy, WriteMode, DeleteStrategy, ScheduleType, PipelineStatus
-from dataroute.db.models.source_config import SourceConfig
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 
 
 class _OneShotFlag:
@@ -28,8 +27,8 @@ class _OneShotFlag:
 
 
 def _seed_queued_run(session, tenant):
-    sc = SourceConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="s", connector="fake", config={})
-    dc = DestinationConfig(id=uuid.uuid4(), tenant_id=tenant.id, name="d", connector="fake", config={})
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="s", connector="fake", config={})
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="d", connector="fake", config={})
     session.add_all([sc, dc])
     session.flush()
     p = Pipeline(

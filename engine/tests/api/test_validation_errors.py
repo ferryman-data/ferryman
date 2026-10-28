@@ -7,7 +7,7 @@ def test_a_validation_error_does_not_echo_the_request(client, user):
     # create sent the plaintext password back (into proxy and APM logs).
     _login(client, user)
     r = client.post("/connections", json={
-        "name": ["not a string"], "role": "source", "connector": "postgres",
+        "name": ["not a string"], "roles": ["source"], "connector": "postgres",
         "config": {"host": "h", "password": "PLAINTEXT-SECRET"},
     })
     assert r.status_code == 422

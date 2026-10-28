@@ -60,6 +60,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [slaSeconds, setSlaSeconds] = useState(cfg?.sla_seconds ?? 3600)
   const [minIntervalSeconds, setMinIntervalSeconds] = useState(cfg?.min_interval_seconds ?? 60)
   const [runTimeoutSeconds, setRunTimeoutSeconds] = useState(pipeline.run_timeout_seconds ?? null)
+  const [maxRowsPerRun, setMaxRowsPerRun] = useState(pipeline.max_rows_per_run ?? null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -214,6 +215,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         }),
         // null puts the pipeline back on the deployment's default.
         run_timeout_seconds: runTimeoutSeconds,
+        // Cleared with a change to a strategy it doesn't apply to, which the server refuses it on.
+        max_rows_per_run: readStrategy === 'INCREMENTAL' ? maxRowsPerRun : null,
       })
       toast.success(`${name}: pipeline updated`)
       onSaved()
@@ -274,6 +277,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             onDelete={setDeleteStrategy}
             onTypeChange={setTypeChange}
             onCursor={setCursorColumn}
+            maxRowsPerRun={maxRowsPerRun}
+            onMaxRowsPerRun={setMaxRowsPerRun}
             cdcPrerequisites={sourceConnector?.cdc_prerequisites}
           />
           <KeyStep

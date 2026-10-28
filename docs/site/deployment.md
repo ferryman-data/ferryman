@@ -82,7 +82,7 @@ No metric carries a pipeline or organization label: series would grow with every
 | `dataroute_heartbeat_failures_total` | counter | worker | Claim heartbeats that could not reach the database. Enough in a row and the sweep re-queues a live run. |
 | `dataroute_runs_active{status}` | gauge | scheduler | Runs in each active status (`QUEUED` … `MERGING`), across the deployment, as of the last tick. |
 | `dataroute_oldest_queued_run_age_seconds` | gauge | scheduler | How long the oldest run a worker could claim has waited; a retry still in its backoff doesn't count. |
-| `dataroute_runs_enqueued_total{kind}` | counter | scheduler | Runs queued, `scheduled` or `retry`. |
+| `dataroute_runs_enqueued_total{kind}` | counter | scheduler | Runs queued: `scheduled`, `retry`, or `continue` (the next part of a capped read). |
 | `dataroute_stale_claims_reclaimed_total` | counter | scheduler | Runs taken back from a worker that stopped heartbeating. |
 | `dataroute_scheduler_tick_duration_seconds` | histogram | scheduler | Time per tick. |
 | `dataroute_scheduler_tick_errors_total` | counter | scheduler | Ticks that raised. |

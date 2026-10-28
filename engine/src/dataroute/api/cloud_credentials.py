@@ -9,9 +9,8 @@ from dataroute import cloud
 from dataroute.api.connection_access import check_access_roles, role_options
 from dataroute.api.principal import API_KEY, Principal
 from dataroute.db.models.cloud_credential import CloudCredential
-from dataroute.db.models.destination_config import DestinationConfig
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.secret import Secret
-from dataroute.db.models.source_config import SourceConfig
 from dataroute.enums import UserRole
 
 
@@ -65,10 +64,7 @@ def usable_credentials(db, actor: Principal) -> list[CloudCredential]:
 
 
 def _connections_using(db, credential_id) -> list[str]:
-    names = []
-    for model in (SourceConfig, DestinationConfig):
-        names += db.scalars(select(model.name).where(model.cloud_credential_id == credential_id))
-    return sorted(names)
+    return sorted(db.scalars(select(Connection.name).where(Connection.cloud_credential_id == credential_id)))
 
 
 def list_credentials(db, tenant_id) -> list[CloudCredential]:

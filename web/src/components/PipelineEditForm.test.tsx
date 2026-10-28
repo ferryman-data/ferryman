@@ -64,7 +64,7 @@ function stubCatalog() {
     {
       id: 's1',
       name: 'src-db',
-      role: 'source',
+      roles: ['source'],
       connector: 'postgres',
       config: {},
       access_roles: null,
@@ -74,7 +74,7 @@ function stubCatalog() {
     {
       id: 'd1',
       name: 'warehouse',
-      role: 'destination',
+      roles: ['destination'],
       connector: 'postgres',
       config: {},
       access_roles: null,
@@ -362,6 +362,28 @@ describe('PipelineEditForm', () => {
       fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
       await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
       expect(update.mock.calls[1][1]).toMatchObject({ run_timeout_seconds: null })
+    })
+  })
+
+  describe('rows per run', () => {
+    const field = () => screen.getByRole('spinbutton', { name: 'Rows per run' }) as HTMLInputElement
+
+    it('shows the cap, sends the one typed, and clears it with a change of strategy', async () => {
+      stubCatalog()
+      const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+      renderForm(pipeline({ max_rows_per_run: 5000 }))
+      await waitFor(() => expect(screen.getByDisplayValue('Demo')).toBeTruthy())
+      expect(field().value).toBe('5000')
+      fireEvent.change(field(), { target: { value: '250000' } })
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+      expect(update.mock.calls[0][1]).toMatchObject({ max_rows_per_run: 250000 })
+
+      fireEvent.click(screen.getByRole('radio', { name: /FULL_LOAD/ }))
+      expect(screen.queryByRole('spinbutton', { name: 'Rows per run' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
+      expect(update.mock.calls[1][1]).toMatchObject({ read_strategy: 'FULL_LOAD', max_rows_per_run: null })
     })
   })
 

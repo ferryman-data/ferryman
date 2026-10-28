@@ -303,7 +303,7 @@ describe('API keys and restricted connections', () => {
     const conn = (over: Partial<Connection>): Connection => ({
       id: 'x',
       name: 'x',
-      role: 'source',
+      roles: ['source'],
       connector: 'postgres',
       config: {},
       access_roles: null,

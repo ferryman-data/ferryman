@@ -102,3 +102,12 @@ Columns are flexible past 1440px through the caps, not the table layout. Each `.
   - **Named, unlike the connector icons** (`role="img"`, "CSV files"): the format appears nowhere else in the row.
   - **The label is Plex Mono Medium** (`--fw-medium`): the app loads Plex Mono at 400 and 500 only, so semibold fell back to Medium anyway (checked with CDP `CSS.getPlatformFontsForNode`). It is `--surface` on a `--text-2` band, the same pair as body text in both themes.
 
+
+## One lime highlight for rows, options and chart bands (2026-10-28)
+
+- **Asked for:** a table row under the pointer was the gray `--surface-2`, while the Select list's active option was lime (`--accent-soft`). The user asked for the row to match the option, and for any other highlight that differed to match too.
+- **Where highlights were:** the table row hover (and its sticky actions cell's fade), the Select's active option, and the hover band behind a bar in the run-timing chart (Recharts' `cursor`, `--surface-2`). Selected states (`.option-card.on`, `.preset.on`, the switch) were already lime and are a different state, so they keep `--accent-soft` and its accent border. Button hovers (ghost, icon) are a control's own feedback, not a highlight, and stay neutral.
+- **Not `--accent-soft` itself.** Measured on `--accent-soft` over `--surface`, a hovered row's text failed AA: dark `--muted` 3.95:1, light `--ok` and `--warn` 4.41:1, `--danger` 4.48:1. The Select already had the problem: on `--accent-soft` over its `--surface-2` list, dark `--muted` was 3.68:1.
+- **`--highlight`** is one opaque lime, `color-mix` of `--accent` into `--surface`: 7% dark (`#1e251c`), 8% light (`#f1f4ec`), the strongest that keeps every text token at 4.5:1 (dark `--muted` 4.52:1, light `--ok`/`--warn` 4.52:1). Opaque, it is the same color on the Select's `--surface-2` list as on a `--surface` table, and a sticky actions cell's fade matches its row without layering. The user chose it over the exact `--accent-soft`, which reads stronger but fails.
+- **Not fixed here:** the accent tag (`.tag.accent`: the PK tag, a source connection's role tag) is `--accent` on translucent `--accent-soft`, so on any hovered row in the light theme it measures 4.12:1. It did on the old gray hover too.
+- The timing bars on the band measure as they did on `--surface-2` (light orange and aqua 2.88:1 and 2.76:1 on both, under the 3:1 the series meet on `--surface`).

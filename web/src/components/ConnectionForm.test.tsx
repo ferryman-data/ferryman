@@ -173,7 +173,8 @@ describe('ConnectionForm single page', () => {
   })
 
   it('marks Name required and names the roles in sentence case', () => {
-    render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
+    const roles: ConnectorCatalogEntry[] = [...catalog, { ...catalog[0], role: 'destination' }]
+    render(<ConnectionForm catalog={roles} onCreated={() => {}} onCancel={() => {}} />)
     expect(screen.getByRole('radio', { name: /^Source/ })).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /^Destination/ })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /postgres/ }))
@@ -361,7 +362,7 @@ describe('ConnectionForm single page', () => {
     const existing: Connection = {
       id: 'c1',
       name: 'prod-pg',
-      role: 'source',
+      roles: ['source'],
       connector: 'postgres',
       access_roles: null,
       cloud_credential: null,
@@ -386,7 +387,7 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
   const existing: Connection = {
     id: 'c1',
     name: 'prod-pg',
-    role: 'source',
+    roles: ['source'],
     connector: 'postgres',
     access_roles: null,
     cloud_credential: null,
@@ -486,7 +487,7 @@ describe('ConnectionForm access', () => {
     const existing: Connection = {
       id: 'c1',
       name: 'finance',
-      role: 'source',
+      roles: ['source'],
       connector: 'postgres',
       access_roles: ['MEMBER'],
       cloud_credential: null,
@@ -555,7 +556,7 @@ describe('ConnectionForm sign-in', () => {
     const existing: Connection = {
       id: 'x',
       name: 'orders',
-      role: 'source',
+      roles: ['source'],
       connector: 'postgres',
       access_roles: null,
       cloud_credential: { id: 'c9', name: 'finance-azure', provider: 'azure' },
@@ -687,5 +688,99 @@ describe('ConnectionForm sign-in', () => {
     expect(screen.getByLabelText('SAS token')).toHaveAttribute('type', 'password')
     fireEvent.click(screen.getByRole('radio', { name: /^Cloud credential/ }))
     expect(screen.queryByLabelText('SAS token')).toBeNull()
+  })
+})
+
+describe('ConnectionForm roles', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  // A connector that is both a source and a destination has a third entry, its settings as a
+  // connection that is both (the server merges the two schemas).
+  const pgBoth: ConnectorCatalogEntry[] = [
+    ...catalog,
+    { ...catalog[0], role: 'destination', supported_strategies: undefined },
+    { ...catalog[0], role: 'both', supported_strategies: undefined },
+  ]
+
+  it('offers Both only when some connector is both', () => {
+    const { unmount } = render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
+    expect(screen.queryByRole('radio', { name: /^Both/ })).toBeNull()
+    unmount()
+    render(<ConnectionForm catalog={pgBoth} onCreated={() => {}} onCancel={() => {}} />)
+    fireEvent.click(screen.getByRole('radio', { name: /^Both/ }))
+    expect(screen.getByRole('radio', { name: /^Both/ })).toBeChecked()
+    expect(screen.getByText('Pipelines read from it and write to it.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /PostgreSQL/ })).toBeInTheDocument()
+  })
+
+  it('creates a connection that is both with both roles', async () => {
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    render(<ConnectionForm catalog={pgBoth} onCreated={() => {}} onCancel={() => {}} />)
+    fireEvent.click(screen.getByRole('radio', { name: /^Both/ }))
+    fireEvent.click(screen.getByRole('button', { name: /PostgreSQL/ }))
+    expect(screen.getByText('Both ·')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'pg' } })
+    fireEvent.change(screen.getByLabelText(/^Host/), { target: { value: 'h' } })
+    fireEvent.change(screen.getByLabelText(/^Database/), { target: { value: 'd' } })
+    fireEvent.change(screen.getByLabelText(/^User/), { target: { value: 'u' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create connection' }))
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create.mock.calls[0][0]).toMatchObject({ roles: ['source', 'destination'], connector: 'postgres' })
+  })
+
+  const existing: Connection = {
+    id: 'c1',
+    name: 'prod-pg',
+    roles: ['source'],
+    connector: 'postgres',
+    access_roles: null,
+    cloud_credential: null,
+    usable: true,
+    config: { host: 'h', dbname: 'd', user: 'u', password: 'kv:abc123' },
+  }
+
+  it('changes the role of a connection, among the ones its connector has, keeping its password', async () => {
+    const update = vi.spyOn(api, 'updateConnection').mockResolvedValue(existing)
+    render(<ConnectionForm catalog={pgBoth} existing={existing} onCreated={() => {}} onCancel={() => {}} />)
+    const role = screen.getByRole('group', { name: 'Role' })
+    expect(within(role).getByRole('radio', { name: 'Source' })).toBeChecked()
+    fireEvent.click(within(role).getByRole('radio', { name: 'Both' }))
+    // A role is not a setting: the stored password is kept.
+    expect(screen.getByLabelText('Password')).toHaveAttribute('placeholder')
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1]).toMatchObject({
+      roles: ['source', 'destination'],
+      config: { password: 'kv:abc123' },
+    })
+  })
+
+  it('offers only the roles the connector has', () => {
+    render(<ConnectionForm catalog={catalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />)
+    const role = screen.getByRole('group', { name: 'Role' })
+    expect(
+      within(role)
+        .getAllByRole('radio')
+        .map((r) => r.closest('label')?.textContent),
+    ).toEqual(['Source'])
+  })
+
+  it("shows the server's reason when a role pipelines use is taken away", async () => {
+    vi.spyOn(api, 'updateConnection').mockRejectedValue(
+      new Error('Used as a source by pipelines: orders. Delete them first, or keep it a source.'),
+    )
+    render(
+      <ConnectionForm
+        catalog={pgBoth}
+        existing={{ ...existing, roles: ['source', 'destination'] }}
+        onCreated={() => {}}
+        onCancel={() => {}}
+      />,
+    )
+    const role = screen.getByRole('group', { name: 'Role' })
+    expect(within(role).getByRole('radio', { name: 'Both' })).toBeChecked()
+    fireEvent.click(within(role).getByRole('radio', { name: 'Destination' }))
+    fireEvent.click(screen.getByText('Save changes'))
+    expect(await screen.findByText(/Used as a source by pipelines: orders/)).toBeInTheDocument()
   })
 })

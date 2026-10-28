@@ -9,6 +9,7 @@ from dataroute.api.schemas import (
     ConnectionCreate,
     ConnectionCredentialOut,
     ConnectionOut,
+    ConnectionRole,
     ConnectionTestOut,
     ConnectionUpdate,
     StreamSchemaOut,
@@ -111,15 +112,18 @@ def streams(
     return svc.list_streams_for(db, fernet, actor.tenant_id, conn_id, namespace)
 
 
+# role: which side's namespaces, for a connection that is both; a destination lists them without
+# its write guards (connect_for_namespaces).
 @router.get("/connections/{conn_id}/namespaces", response_model=NamespacesOut)
 def namespaces(
     conn_id: uuid.UUID,
+    role: ConnectionRole | None = None,
     actor=Depends(require("connections:use")),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
     access.require_use(db, actor, conn_id)
-    return {"namespaces": svc.list_namespaces_for(db, fernet, actor.tenant_id, conn_id)}
+    return {"namespaces": svc.list_namespaces_for(db, fernet, actor.tenant_id, conn_id, role)}
 
 
 @router.get("/connections/{conn_id}/targets", response_model=TargetsOut)

@@ -33,7 +33,7 @@ LAST_TICK = Gauge(
 )
 RUNS_ENQUEUED = Counter(
     "dataroute_runs_enqueued",
-    "Runs this scheduler queued: scheduled, or a retry of a failed run.",
+    "Runs this scheduler queued: scheduled, a retry of a failed run, or the next part of a capped read.",
     ["kind"],
 )
 STALE_CLAIMS_RECLAIMED = Counter(
@@ -222,13 +222,13 @@ class SchedulerService:
 
     def _enqueue_if_due(self, pipeline: Pipeline) -> None:
         plan = upcoming_run(pipeline, self._latest_run(pipeline.id))
-        if plan is None or plan.kind != "scheduled":
+        if plan is None or plan.kind not in ("scheduled", "continue"):
             return
         if plan.at > datetime.now(timezone.utc):
             return
 
         if self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt):
-            RUNS_ENQUEUED.labels("scheduled").inc()
+            RUNS_ENQUEUED.labels(plan.kind).inc()
 
     def _sweep_stale_claims(self) -> None:
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=self._stale_threshold)
