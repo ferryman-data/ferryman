@@ -1307,3 +1307,26 @@ def test_a_capped_backfill_runs_in_chunks_until_it_reaches_the_end_end_to_end(pg
     assert pipeline.backfill is None
     src.close()
     assert _ids(pg_config, "dst") == _ids(pg_config, "src")
+
+
+def test_removing_the_cap_inside_a_tie_skips_no_row_under_append_end_to_end(pg_config, session, tenant):
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text, c int NOT NULL)")
+        cur.execute("INSERT INTO src.items SELECT g, 'n' || g, g / 3 FROM generate_series(1, 10) g")
+    run = _pipeline(session, tenant, pg_config, ReadStrategy.INCREMENTAL, "uncapped", stream="items")
+    pipeline = session.scalars(sa.select(Pipeline).where(Pipeline.name == "uncapped")).one()
+    pipeline.read_config = {"cursor_column": "c"}
+    pipeline.write_mode = WriteMode.APPEND
+    pipeline.max_rows_per_run = 4
+    session.commit()
+
+    # Ids 3, 4 and 5 share c = 1; the cap stops after 4.
+    assert run().checkpoint_data["resume"] == {"cursor": 1, "key": [4]}
+    pipeline.max_rows_per_run = None
+    session.commit()
+    run()
+    src.close()
+    assert _ids(pg_config, "dst") == _ids(pg_config, "src")

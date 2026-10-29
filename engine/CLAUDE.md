@@ -91,7 +91,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - A stream is a folder, subfolders included, or `*` (`WHOLE_CONTAINER`), every folder and the container's top. The pipeline's `file_format` picks its files by extension, else the format most of them have, and `file_name_contains` by name. A `.json` file is one object, one row (`_json_object`). JSON and JSON Lines read with `json_columns: payload` are one `jsonb` column, `payload`, never sampled or typed. A folder with a `_delta_log/` is a Delta table, read only as `delta` (`_is_delta`), and a folder inside one is refused. A folder above one skips the table's files (`_tables`, `_in_table`); a container that is one isn't read whole. Only the folder picker's listing (`_LIST_LIMIT`) and setting a pipeline up (`_SETUP_NAMES`) are bounded, never a read's. CSV's delimiter, header row, quote and encoding are read options too, never connection settings. CSV is parsed with `strict=True` (`_dialect`): malformed quoting is `CONFIG_ERROR`, never rows read past it.
   - Every row gets `_file`, `_file_row` and `_file_modified_at`. Columns come from the newest `_SAMPLE_FILES`; a file that doesn't fit them is `CONFIG_ERROR` naming it.
   - `INCREMENTAL` follows only `_file_modified_at` (`SourceSchema.cursor_columns`), skips files changed within `_SETTLE` of the listing, and reads with `If-Match`.
-  - Its boundary is strictly after the watermark under every write mode, the one exception to the `>=` rule below: the settle window already guarantees the files at the watermark were read.
+  - Its boundary is strictly after the watermark under every write mode, the one exception to the `>=` rule below: the settle window already guarantees the files at the watermark were read. Under `partial_watermark` (capped runs, below) it is `>=`.
   - A Delta table is read through deltalake: a full read with `DeltaTable.scan()`, which handles deletion vectors and column mapping. Its rows carry `_delta_version`, the version read, which is never a cursor. `INCREMENTAL` follows one of the table's own orderable columns (`_orderable`) with `scan(predicate=...)`: the engine's `>=`/`>` rule plus `IS NULL`, the name quoted and the watermark re-rendered as a literal of the column's type (`_cursor_predicate`), never pasted in. Never read a table's files ourselves. `CDC` reads the change data feed (below). A DeltaError is `CONFIG_ERROR`, an OSError a retried `ConnectionError`; neither message may carry a SAS (`_delta_reason`).
   - A read fetches up to `DATAROUTE_BLOB_READ_CONCURRENCY` files ahead on threads of their own, each whole up to `_PREFETCH_FILE_BYTES` (a larger one streams), and hands their rows on in listing order, never in the order fetches finish (`_fetched`). A capped read checks its cap before waiting on a file's fetch, and no fetching thread outlives the read.
   - The read takes the listing its `discover` made (`_listings`), never a second one.
@@ -188,13 +188,14 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - TRUNCATE is a keyless record.
   - Unchanged TOASTed columns are filled at parse time.
 - **INCREMENTAL:**
-  - The boundary is `>=` for MERGE/REPLACE and `>` for APPEND, reading `(c <op> :w OR c IS NULL)`. Blob Storage is always `>` (above).
+  - The boundary is `>=` for MERGE/REPLACE and `>` for APPEND, reading `(c <op> :w OR c IS NULL)`. Blob Storage is `>` except under `partial_watermark` (above).
   - The watermark is serialized and checked before the merge, and saved only on success.
   - A `ServerText` value never becomes a watermark.
 - **Capped runs** (`Pipeline.max_rows_per_run`, INCREMENTAL only, `validate_row_cap`):
   - every capped read is in (cursor, key) order, first run included, and resumes strictly after the last row's (cursor, key), never at the watermark alone;
   - the source gets `row_limit`, `key_columns` and `resume` in its state and returns `resume_position()`; a source that can't stop at a row count says so in `row_cap_problem`;
   - `resume` is used only on the same cursor and key and with no restart pending; a refill read (`_full_read`) is uncapped;
+  - a read that doesn't carry on from a checkpoint's `resume`, or restarts from a run that had one (`restart_from.partial_watermark`), reads at the watermark again whatever the write mode (`inclusive`, `partial_watermark`);
   - `Pipeline.backfill` commits with the run's SUCCEEDED, and the run that reads to the end clears it.
 - **Restart** (`Pipeline.restart_from`, `restart_id`) replaces the checkpoint until a run succeeds:
   - it is cleared in the SUCCEEDED transaction, guarded on `restart_id`;

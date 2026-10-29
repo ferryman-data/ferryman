@@ -96,6 +96,20 @@ def test_restart_from_a_run_copies_its_watermark(client, user, api_engine):
     assert _stored(api_engine, pid)[0]["cursor_value"] == "2026-10-19T08:00:00+00:00"
 
 
+def test_restart_from_a_capped_part_that_stopped_inside_a_tie_says_so(client, user, api_engine):
+    pid = _pipeline(api_engine, user.tenant_id)
+    stopped = _run(api_engine, user.tenant_id, pid, checkpoint={
+        **_wm("2026-10-19T08:00:00+00:00"), "resume": {"cursor": "2026-10-19T08:00:00+00:00", "key": [3]},
+        "key_columns": ["id"],
+    })
+    finished = _run(api_engine, user.tenant_id, pid, checkpoint=_wm("2026-10-19T09:00:00+00:00"), hours_ago=2)
+    _login(client, user)
+    assert client.put(f"/pipelines/{pid}/restart", json={"from": "run", "run_id": str(stopped)}).status_code == 200
+    assert _stored(api_engine, pid)[0]["partial_watermark"] is True
+    assert client.put(f"/pipelines/{pid}/restart", json={"from": "run", "run_id": str(finished)}).status_code == 200
+    assert _stored(api_engine, pid)[0]["partial_watermark"] is False
+
+
 def test_an_integer_watermark_stays_a_number(client, user, api_engine):
     pid = _pipeline(api_engine, user.tenant_id, cursor="seq")
     run_id = _run(api_engine, user.tenant_id, pid, checkpoint=_wm(41, "seq"))

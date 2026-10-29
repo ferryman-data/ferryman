@@ -92,6 +92,8 @@ def set_restart(db, tenant_id, pipeline_id, payload) -> dict:
             "run_id": str(run.id),
             "cursor_column": cursor_column,
             "cursor_value": value,
+            # A capped part that stopped inside a tie: the restart reads at its watermark again.
+            "partial_watermark": (run.checkpoint_data or {}).get("resume") is not None,
             "completed_at": run.completed_at.isoformat() if run.completed_at else None,
             "set_at": now,
         }
