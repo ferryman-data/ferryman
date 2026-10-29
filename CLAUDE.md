@@ -121,6 +121,7 @@ DataRoute moves tables between databases on a schedule, through a database-backe
   - a new metric, in the Metrics table in `docs/site/deployment.md`;
   - a new route, in `tests/api/test_route_permissions.py`.
 - **Deployment settings** read by both the API and the workers (`DATAROUTE_RUN_TIMEOUT_SECONDS`, `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION`) are set on both.
+- **Review instructions:** `.github/copilot-instructions.md` points Copilot's reviews at the invariants and pairs above. Change it when they change.
 - **The guide:** `docs/site/` is the one place behavior is described for users and operators. Keep it accurate when behavior changes. `README.md` is the repository's front door: what DataRoute is, links into the guide, and how to contribute; never a second copy of a page.
 
 ### Verify, commit, merge
@@ -135,6 +136,7 @@ DataRoute moves tables between databases on a schedule, through a database-backe
   - A pull request may carry several changes, one commit per change with its own type and message: release-please lists each commit, so the changelog stays per change. Its branch is named for its largest change's type (`feat/…`, `fix/…`, `chore/…`, `docs/…`).
   - Its title is a plain sentence, never a conventional commit (`feat: …`): the merge commit's body is the title, and release-please counts a typed one as a second commit.
   - Merge with a merge commit, never a squash, and delete the branch afterwards.
+  - Copilot reviews every pull request. Answer each of its findings: fix it, or reply on its thread with why not.
 - **Releases** (`.github/workflows/release.yml`, release-please):
   - One version for the whole product, SemVer, tagged `vX.Y.Z`; pre-1.0, a breaking change bumps the minor.
   - The version lives in `engine/pyproject.toml` (and its copy in `uv.lock`), bumped only by the release PR; the API reads it as `dataroute.VERSION`. Never write it anywhere else.
