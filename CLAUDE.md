@@ -130,7 +130,7 @@ DataRoute moves tables between databases on a schedule, through a database-backe
   - in `web/`: `npm run lint` (ESLint and Stylelint), `npm run format:check`, `npm test` and `npm run build`;
   - for a change to a flow `web/e2e/` covers, `npm run e2e` against a running stack;
   - for a change to `docs/site/`, `npm run build` there: a dead link fails it.
-- **CI** (`.github/workflows/ci.yml`) has six jobs: `engine`, `azure-sql`, `images`, `web`, `docs` (the guide builds) and `e2e` (Playwright against the compose stack). It sets `DATAROUTE_REQUIRE_DOCKER` and `DATAROUTE_REQUIRE_MSSQL`, so a missing dependency fails instead of skipping. Merge only when all six jobs are green.
+- **CI** (`.github/workflows/ci.yml`) has six jobs: `engine`, `azure-sql`, `images`, `web`, `docs` (the guide builds) and `e2e` (Playwright against the compose stack). It sets `DATAROUTE_REQUIRE_DOCKER` and `DATAROUTE_REQUIRE_MSSQL`, so a missing dependency fails instead of skipping. On a pull request, its `changes` job skips a job whose paths it doesn't touch; a push to `master` runs all six. Merge only when all six jobs are green or skipped.
 - **Pull requests and merging:**
   - A pull request may carry several changes, one commit per change with its own type and message: release-please lists each commit, so the changelog stays per change. Its branch is named for its largest change's type (`feat/…`, `fix/…`, `chore/…`, `docs/…`).
   - Its title is a plain sentence, never a conventional commit (`feat: …`): the merge commit's body is the title, and release-please counts a typed one as a second commit.

@@ -137,7 +137,7 @@ def _backfill(pipeline: Pipeline, run, state: dict | None, resume, rows: int) ->
 
 # The read state of a capped run (Pipeline.max_rows_per_run): the cap, the key the read is
 # ordered by after the cursor, and where the last run stopped.
-_CAPPED = ("row_limit", "key_columns", "resume")
+_CAPPED = ("row_limit", "key_columns", "resume", "partial_watermark")
 
 
 class RunExecutor:
@@ -543,12 +543,13 @@ class RunExecutor:
 
     def _housekeep(self, what: str, cleanup) -> None:
         # Cleanup of leftovers, this run's or other pipelines'; its failure (a table another
-        # role owns, a lock timeout) is not this run's failure.
+        # role owns, a lock timeout) is not this run's failure. A savepoint, so the run's pending
+        # writes (columns_not_in_source) survive it.
         try:
-            cleanup()
+            with self._session.begin_nested():
+                cleanup()
         except Exception:
             log.warning("Could not clean up %s", what, exc_info=True)
-            self._session.rollback()
 
     @staticmethod
     def _require_namespace(destination, resolved: dict) -> None:
@@ -654,8 +655,7 @@ class RunExecutor:
             state["row_limit"] = pipeline.max_rows_per_run
             state["key_columns"] = list(pipeline.primary_key_columns)
             # Carries on only where the last run stopped on this cursor and key: a position on
-            # another is no position at all, and the watermark alone re-reads, never skips. A
-            # restart starts a new pass.
+            # another is no position at all. A restart starts a new pass.
             if (
                 checkpoint
                 and checkpoint.get("resume") is not None
@@ -663,6 +663,21 @@ class RunExecutor:
                 and checkpoint.get("key_columns") == state["key_columns"]
             ):
                 state["resume"] = checkpoint["resume"]
+        # A capped pass that stopped inside a tie left rows at its watermark unread. A read that
+        # doesn't carry on from its position (the cap gone, a new key, a restart from that part)
+        # reads at the watermark again, whatever the write mode: APPEND's DO NOTHING absorbs the
+        # rows read twice.
+        if rewind:
+            partial = bool(restart.get("partial_watermark"))
+        else:
+            partial = bool(
+                checkpoint
+                and checkpoint.get("resume") is not None
+                and checkpoint.get("cursor_column") == cursor_column
+            )
+        if partial and "resume" not in state:
+            state["inclusive"] = True
+            state["partial_watermark"] = True
         # Kept only with the watermark it was measured with; a restart starts without one, and the
         # source finds its files as on a first run (a folder is listed).
         if checkpoint and checkpoint.get("discovery") is not None and checkpoint.get("cursor_column") == cursor_column:

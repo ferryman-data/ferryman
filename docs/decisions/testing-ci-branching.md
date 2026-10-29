@@ -222,3 +222,14 @@ The merge of the release setup (#113) ran the workflow for the first time. It co
 - **Now:** a pull request may carry several changes, one commit per change. The user's reason: with releases cut by release-please, a release gathers several changes anyway, and pull requests grow to match.
 - **What keeps the changelog right:** pull requests merge with a merge commit, never a squash, so every commit on the branch reaches `master` and release-please reads each one's type and message. A squash would collapse them into one entry under the title's type, which is why the merge rule stays.
 - **The cost, accepted:** a larger review, and changes that can no longer be reverted or held back one by one (a problem in one blocks the others on the branch).
+
+## CI runs only the jobs a pull request can affect (2026-10-29)
+
+- **Was:** every job on every pull request, so a docs-only or `web/`-only change waited on the engine suite (about 8 minutes) and the e2e stack. Issue #111.
+- **Now:** a `changes` job diffs the pull request's merge commit against its first parent (the base) and sets one output per job; each job runs with `needs: changes` and `if: !cancelled() && <its output> != 'false'`. Settled with the user:
+  - a `git diff` in the workflow, not `dorny/paths-filter`: no third-party action;
+  - a push to `master` runs every job, so `master`'s status covers everything a release is cut from.
+- **The paths:** `engine` runs for `engine/**`, the SPA's `*.contract.json` and release-please's two files (its tests read them); `azure-sql` and `images` for `engine/**`; `web` for `web/**`; `docs` for `docs/site/**`; `e2e` for `engine/**` and `web/**`. `ci.yml`, `.github/rulesets/**` and `docker-compose*.yml` run every job. The decision records, the root files and `README.md` run none.
+- **It fails open:** a failed or broken `changes` job leaves its outputs empty, which isn't `'false'`, so every job runs.
+- **Required checks:** a job skipped by its `if:` is meant to count as passing a required check. Not confirmed from GitHub's documentation (docs.github.com was out of the session's network); to check on the first pull request that skips a job. The ruleset now lists `docs` too, which it had missed since the job was added.
+

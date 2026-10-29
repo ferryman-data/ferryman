@@ -1185,6 +1185,18 @@ def test_a_capped_read_carries_on_past_files_that_share_a_modified_time(storage)
     assert _read_capped(_source(), 1) == [["a"], ["b"], ["c"]]
 
 
+def test_a_read_after_a_part_that_stopped_between_files_of_one_time_reads_at_that_time_again(storage):
+    # The cap gone, a new key or a restart from that part: no position, and b and c are still to
+    # read at the watermark's time, whatever the write mode.
+    t = NOW - timedelta(hours=1)
+    for name in ("a", "b", "c"):
+        storage.put(f"sales/{name}.csv", f"id\n{name}\n".encode(), t)
+    state = {**_incremental(t.isoformat(), inclusive=False), "partial_watermark": True}
+    assert [r["id"] for r in _rows(_source(), state=state)] == ["a", "b", "c"]
+    capped = {**state, "row_limit": 5, "key_columns": ["_file_path", "_row_number"]}
+    assert [r["id"] for r in _rows(_source(), state=capped)] == ["a", "b", "c"]
+
+
 def test_a_capped_read_without_a_position_starts_after_the_watermark(storage):
     t1, t2 = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
     storage.put("sales/a.csv", b"id\n1\n", t1)

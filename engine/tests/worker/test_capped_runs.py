@@ -30,7 +30,8 @@ T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 class _OrderedSource(BaseSource):
     # A source that reads as a capped read must: (cursor, key) order, strictly after "resume",
-    # at most "row_limit" rows. It keeps every state it was given.
+    # at most "row_limit" rows, and at the watermark only when "inclusive". It keeps every state
+    # it was given.
     name = "fake"
     display_name = "Fake"
     supported_strategies = [ReadStrategy.INCREMENTAL, ReadStrategy.FULL_LOAD]
@@ -65,7 +66,9 @@ class _OrderedSource(BaseSource):
             rows = [r for r in rows if (r["updated_at"], r["id"]) > after]
         elif (state or {}).get("cursor_value") is not None:
             w = datetime.fromisoformat(state["cursor_value"])
-            rows = [r for r in rows if r["updated_at"] >= w]
+            rows = [r for r in rows if r["updated_at"] >= w] if state.get("inclusive") else [
+                r for r in rows if r["updated_at"] > w
+            ]
         limit = (state or {}).get("row_limit")
         if limit:
             rows = rows[:limit]
@@ -102,7 +105,7 @@ def _rows(n):
     return [{"id": i, "updated_at": T0 + timedelta(minutes=i // 2)} for i in range(n)]
 
 
-def _pipeline(session, tenant, cap=4, schedule=ScheduleType.MANUAL):
+def _pipeline(session, tenant, cap=4, schedule=ScheduleType.MANUAL, write_mode=WriteMode.MERGE):
     sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="s", connector="fake", config={})
     dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="d", connector="fake", config={})
     session.add_all([sc, dc])
@@ -110,7 +113,7 @@ def _pipeline(session, tenant, cap=4, schedule=ScheduleType.MANUAL):
     p = Pipeline(
         id=uuid.uuid4(), tenant_id=tenant.id, name="capped", source_config_id=sc.id, destination_config_id=dc.id,
         stream="users", read_strategy=ReadStrategy.INCREMENTAL, primary_key_columns=["id"],
-        write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
+        write_mode=write_mode, delete_strategy=DeleteStrategy.IGNORE,
         read_config={"cursor_column": "updated_at"}, schedule_type=schedule, status=PipelineStatus.ACTIVE,
         max_rows_per_run=cap,
     )
@@ -222,6 +225,81 @@ def test_a_restart_starts_a_new_pass(session, tenant):
     assert "resume" not in source.states[2] and source.states[2]["cursor_value"] is None
     assert run.checkpoint_data["resume"]["key"] == [3]
     assert pipeline.backfill["rows"] == 4
+
+
+def _reading(source):
+    seen = []
+    original = source.extract
+
+    def recording(stream, state):
+        for record in original(stream, state):
+            seen.append(record.data["id"])
+            yield record
+
+    source.extract = recording
+    return seen
+
+
+def _run_to_the_end(session, pipeline, source):
+    for _ in range(10):
+        if "resume" not in _run_once(session, pipeline, source).checkpoint_data:
+            return
+    pytest.fail("the pass never reached the end")
+
+
+# Under APPEND a watermark is read strictly past. A cap of 3 stops after id 2, inside the tie of
+# ids 2 and 3 at minute 1: a run that doesn't carry on from that position must read at the
+# watermark again, or id 3 is never read.
+
+
+def test_removing_the_cap_mid_pass_reads_at_the_watermark_again_under_append(session, tenant):
+    pipeline = _pipeline(session, tenant, cap=3, write_mode=WriteMode.APPEND)
+    source = _OrderedSource(_rows(10))
+    seen = _reading(source)
+    _run_once(session, pipeline, source)
+    session.execute(sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(max_rows_per_run=None))
+    session.commit()
+    _run_once(session, pipeline, source)
+    assert set(seen) == set(range(10))
+    assert source.states[1]["inclusive"] is True
+
+
+def test_a_new_key_mid_pass_reads_at_the_watermark_again_under_append(session, tenant):
+    pipeline = _pipeline(session, tenant, cap=3, write_mode=WriteMode.APPEND)
+    source = _OrderedSource(_rows(10))
+    seen = _reading(source)
+    _run_once(session, pipeline, source)
+    session.execute(sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(primary_key_columns=["id", "updated_at"]))
+    session.commit()
+    _run_to_the_end(session, pipeline, source)
+    assert set(seen) == set(range(10))
+    assert "resume" not in source.states[1] and source.states[1]["inclusive"] is True
+
+
+def test_a_restart_from_a_part_that_stopped_inside_a_tie_reads_at_its_watermark_again(session, tenant):
+    pipeline = _pipeline(session, tenant, cap=3, write_mode=WriteMode.APPEND)
+    source = _OrderedSource(_rows(10))
+    first = _run_once(session, pipeline, source)
+    seen = _reading(source)
+    restart = {
+        "from": "run", "run_id": str(first.id), "cursor_column": "updated_at",
+        "cursor_value": first.checkpoint_data["cursor_value"], "partial_watermark": True,
+    }
+    session.execute(sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(restart_from=restart, restart_id=uuid.uuid4()))
+    session.commit()
+    _run_to_the_end(session, pipeline, source)
+    assert set(seen) == set(range(2, 10))
+    assert "resume" not in source.states[1] and source.states[1]["inclusive"] is True
+
+
+def test_a_watermark_a_pass_read_to_the_end_is_still_read_strictly_past_under_append(session, tenant):
+    pipeline = _pipeline(session, tenant, cap=3, write_mode=WriteMode.APPEND)
+    source = _OrderedSource(_rows(4))
+    _run_to_the_end(session, pipeline, source)
+    session.execute(sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(max_rows_per_run=None))
+    session.commit()
+    run = _run_once(session, pipeline, source)
+    assert source.states[-1]["inclusive"] is False and run.records_extracted == 0
 
 
 def test_a_refill_reads_in_full_uncapped(session, tenant):

@@ -652,6 +652,8 @@ class AzureBlobSource(BaseSource):
             # Strictly after, whatever the write mode: the watermark is older than the settle
             # cut-off of the run that set it, so every file at exactly that time was listed and
             # read then. The engine's inclusive boundary re-read the newest file on every run.
+            # The exception is a capped part that stopped between files of one time, when the
+            # read doesn't carry on from its position.
             resume = state.get("resume") if limit else None
             if resume is not None:
                 # Carrying on a capped read: past the last file it read, in listing order. Files
@@ -660,7 +662,10 @@ class AzureBlobSource(BaseSource):
                 files = [f for f in files if (f.modified, f.name) > after]
             elif state.get("cursor_value") is not None:
                 watermark = datetime.fromisoformat(state["cursor_value"])
-                files = [f for f in files if f.modified > watermark]
+                if state.get("partial_watermark"):
+                    files = [f for f in files if f.modified >= watermark]
+                else:
+                    files = [f for f in files if f.modified > watermark]
         data_columns = {c: t for c, t in schema.columns.items() if c not in _PROVENANCE}
         payload = options.get("json_columns") == "payload"
         count = 0

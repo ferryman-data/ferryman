@@ -59,6 +59,7 @@ An `INCREMENTAL` pipeline reads everything past its watermark in one run, so its
 - The pipeline's page says **Backfilling** with the rows read so far, and its next run is **Next part of the backfill**. A run that reads fewer rows than the cap ends the backfill, and the schedule takes over again.
 - Every run is capped, not only the first: catching up after a long pause is read in parts too.
 - Pause the pipeline to stop between parts. Each part's rows are in the destination as soon as it succeeds, so the table fills while the backfill runs.
+- Clearing **Rows per run** or changing the key during a backfill, or **Restart from…** one of its parts, skips no rows: the next run reads again from the cursor value the part stopped at.
 
 A capped read goes in cursor order, then primary key order. Add an index on the cursor column then the key (`(updated_at, id)`), or each part sorts the rest of the table; see [known limits](./limits.md).
 

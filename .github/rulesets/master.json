@@ -46,6 +46,9 @@
             "context": "web"
           },
           {
+            "context": "docs"
+          },
+          {
             "context": "e2e"
           }
         ]
