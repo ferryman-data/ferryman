@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.1](https://github.com/nathan-sauer/DataRoute/compare/v0.5.0...v0.5.1) (2026-10-29)
+
+
+### Bug fixes
+
+* keep a run's pending pipeline update when a cleanup fails ([815ff5d](https://github.com/nathan-sauer/DataRoute/commit/815ff5d069c89bdd06e180cef66a084df7f46bb4)), closes [#123](https://github.com/nathan-sauer/DataRoute/issues/123)
+* read a capped part's watermark again when its position can't be used ([d65af99](https://github.com/nathan-sauer/DataRoute/commit/d65af99efc3b17a14b0e4bcd719d5c68d5f1fcc5)), closes [#124](https://github.com/nathan-sauer/DataRoute/issues/124)
+
 ## [0.5.0](https://github.com/nathan-sauer/DataRoute/compare/v0.4.0...v0.5.0) (2026-10-29)
 
 
