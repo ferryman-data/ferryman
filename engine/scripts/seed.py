@@ -5,9 +5,11 @@
 import os
 import uuid
 
+from pydantic import TypeAdapter
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
+from dataroute.api.schemas import Email
 from dataroute.api.security import hash_password
 from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User
@@ -28,6 +30,7 @@ def ensure_user(session, tenant_id, email: str, password: str, role: UserRole) -
     # Role is passed explicitly. The model defaults to MEMBER, so omitting it here seeded an
     # "admin" with no admin rights — and because /users requires an admin, a fresh database
     # then had nobody who could promote anyone.
+    email = TypeAdapter(Email).validate_python(email)
     if session.scalar(select(User).where(User.email == email)):
         return False
     session.add(

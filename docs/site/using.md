@@ -114,7 +114,7 @@ Resetting a user's password signs them out everywhere. Deleting a user, or reset
 
 The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, alert channels, API keys and the organization's name. Updates record which fields changed, never their values. Reads and failed sign-ins are not recorded.
 
-Sign-in is by email and password. After 5 failed attempts for one email from one address, further attempts are refused for 15 minutes.
+Sign-in is by email and password. An email's case and surrounding spaces don't matter: `Ann@Example.com` and `ann@example.com` are one user. After 5 failed attempts for one email from one address, further attempts are refused for 15 minutes.
 
 ![The Users page](./screenshots/users.png)
 

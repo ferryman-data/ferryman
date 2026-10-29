@@ -3,18 +3,26 @@ import uuid
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
-
-class LoginRequest(BaseModel):
-    email: str
-    password: str
-
-
+# An email is stored and looked up trimmed and lowercase, so Bob@Example.com and
+# bob@example.com are one user (users.email is unique only exactly).
+SignInEmail = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True)]
 # A shape check, not full validation (that needs email-validator): it stops empty and
 # obviously unusable addresses. Logins are by email alone, so a user can't be created
 # without one that works.
-Email = Annotated[str, Field(min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+$")]
+Email = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, to_lower=True, min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+$"
+    ),
+]
+
+
+class LoginRequest(BaseModel):
+    email: SignInEmail
+    password: str
+
 NewPassword = Annotated[str, Field(min_length=8, max_length=1024)]
 # A run's time limit: at least a minute (it is checked once per heartbeat, every 30 s by
 # default) and at most 30 days. Strict, so "3600" is refused rather than coerced.

@@ -70,6 +70,21 @@ def test_create_duplicate_email_conflicts(client, user):
     ).status_code == 409
 
 
+def test_an_email_is_stored_trimmed_and_lowercase_so_case_makes_no_second_user(client, user):
+    _login(client, user)
+    created = client.post(
+        "/users", json={"email": " New.Person@B.com ", "password": "password-1", "role": "MEMBER"}
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["email"] == "new.person@b.com"
+    assert client.post(
+        "/users", json={"email": "new.person@b.com", "password": "password-1", "role": "MEMBER"}
+    ).status_code == 409
+    assert client.post(
+        "/users", json={"email": "A@B.COM", "password": "password-1", "role": "MEMBER"}
+    ).status_code == 409
+
+
 def test_an_admin_resets_a_password_and_sets_a_role(client, user, member):
     _login(client, user)
     res = client.patch(f"/users/{member.id}", json={"password": "new-password"})

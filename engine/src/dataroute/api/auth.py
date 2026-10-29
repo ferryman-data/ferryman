@@ -8,7 +8,7 @@ from dataroute.db.models.user import User
 
 
 def authenticate(session, throttle, client_host: str, payload) -> User:
-    key = (client_host, payload.email.lower())
+    key = (client_host, payload.email)
     retry_after = throttle.retry_after(key)
     if retry_after is not None:
         raise HTTPException(

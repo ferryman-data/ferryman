@@ -33,6 +33,11 @@ def _login(client, email, password):
     return client.cookies.get("session")
 
 
+def test_sign_in_ignores_the_email_s_case_and_surrounding_spaces(client, user):
+    _login(client, " A@B.COM ", user.password)
+    assert client.get("/me").json()["email"] == user.email
+
+
 def test_logout_revokes_a_captured_cookie(client, user):
     # M-01: sessions were stateless signed cookies, so one copied before logout kept
     # working for its whole 14-day life.
@@ -100,3 +105,4 @@ def test_logout_without_a_session_is_a_204_not_a_401(client):
     # The SPA treats any 401 (except login's) as a session lost mid-use and shows "Your
     # session ended". Signing out with an expired or missing session must not trigger that.
     assert client.post("/auth/logout").status_code == 204
+

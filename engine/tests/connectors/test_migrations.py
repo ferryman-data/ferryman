@@ -339,3 +339,34 @@ def test_0029_makes_one_connections_table_and_back(pg_config, monkeypatch):
         cur.execute("SELECT name FROM pipelines ORDER BY name")
         assert [r[0] for r in cur.fetchall()] == ["loop", "p"]
     conn.close()
+
+
+def test_0031_lowercases_emails_and_stops_on_two_that_would_become_one(pg_config, monkeypatch):
+    # Sign-in now trims and lowercases what it looks up, so a stored "Bob@Example.com" could
+    # never sign in again; two emails differing only in case can't both become lowercase.
+    cfg = _alembic(pg_config, monkeypatch)
+    command.upgrade(cfg, "0030")
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    user = (
+        "INSERT INTO users (id, tenant_id, email, password_hash) "
+        "VALUES (gen_random_uuid(), (SELECT id FROM tenants WHERE name = 'default'), %s, 'h')"
+    )
+    with conn.cursor() as cur:
+        cur.execute(user, (" Bob@Example.com",))
+        cur.execute(user, ("\tCy@Example.com\n",))
+        cur.execute(user, ("ann@example.com",))
+        cur.execute(user, ("ANN@example.com",))
+        cur.execute(user, ("dee@example.com",))
+        cur.execute(user, ("\tDee@example.com\n",))
+
+    with pytest.raises(RuntimeError, match="ann@example.com, dee@example.com. Delete or rename"):
+        command.upgrade(cfg, "0031")
+
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM users WHERE email IN ('ANN@example.com', 'dee@example.com')")
+    command.upgrade(cfg, "0031")
+    with conn.cursor() as cur:
+        cur.execute("SELECT email FROM users ORDER BY email")
+        assert [r[0] for r in cur.fetchall()] == ["ann@example.com", "bob@example.com", "cy@example.com", "dee@example.com"]
+    conn.close()

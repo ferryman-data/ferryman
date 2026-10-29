@@ -50,6 +50,15 @@ def test_seed_is_idempotent(api_engine):
         assert len(s.scalars(select(Tenant)).all()) == 1
 
 
+def test_seed_stores_emails_as_sign_in_compares_them(api_engine):
+    with Session(api_engine) as s:
+        seed_users(s, (" Admin@DataRoute.dev ", ADMIN[1]), MEMBER)
+    with Session(api_engine) as s:
+        created = seed_users(s, ADMIN, MEMBER)
+    assert created == {ADMIN[0]: False, MEMBER[0]: False}
+    assert ADMIN[0] in _roles(api_engine)
+
+
 def test_both_users_share_one_tenant(api_engine):
     # Tenant isolation means a member in a different tenant could not see anything the
     # admin created, which would make the fixture useless for checking the role gate.
