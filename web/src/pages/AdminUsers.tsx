@@ -12,9 +12,7 @@ import { FullText } from '../components/Tooltip'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
-
-// Mirrors NewPassword in engine/src/dataroute/api/schemas.py.
-const MIN_PASSWORD = 8
+import { MIN_PASSWORD, newPasswordNote, newPasswordReady } from '../lib/password'
 
 export default function AdminUsers() {
   const { user: me } = useAuth()
@@ -134,7 +132,6 @@ export default function AdminUsers() {
       setBusy(false)
     }
   }
-  const mismatch = confirmPassword !== '' && confirmPassword !== newPassword
 
   // Open until it's done, and a refusal (someone more powerful) stays in it, as a pipeline
   // delete's does.
@@ -212,7 +209,8 @@ export default function AdminUsers() {
                   </td>
                   <td className="actions-cell">
                     <div className="row-actions">
-                      {can('users:update') && !beyond && (
+                      {/* Your own goes through Change password, which asks for the current one. */}
+                      {can('users:update') && !beyond && !isSelf && (
                         <button className="btn-ghost" disabled={busy} onClick={() => openReset(u)}>
                           Reset password
                         </button>
@@ -298,7 +296,7 @@ export default function AdminUsers() {
           confirmLabel="Reset password"
           danger={false}
           busy={busy}
-          canConfirm={newPassword.length >= MIN_PASSWORD && newPassword === confirmPassword}
+          canConfirm={newPasswordReady(newPassword, confirmPassword)}
           error={resetError}
           onConfirm={() => void resetPassword(resetting)}
           onCancel={() => setResetting(null)}
@@ -321,9 +319,7 @@ export default function AdminUsers() {
               onChange={(e) => setConfirmPassword(e.target.value)}
             />
           </label>
-          <p className="muted small">
-            {mismatch ? "The passwords don't match." : `At least ${MIN_PASSWORD} characters.`}
-          </p>
+          <p className="muted small">{newPasswordNote(newPassword, confirmPassword)}</p>
           <KeysMadeBy userId={resetting.id} />
         </ConfirmDialog>
       )}

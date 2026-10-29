@@ -68,11 +68,13 @@ describe('AdminUsers self-protection', () => {
     expect(screen.getByText('· you')).toBeInTheDocument()
   })
 
-  it('keeps your own row s actions in line with the rows that can be deleted', async () => {
+  it('offers no reset of your own password, which Change password does with the current one', async () => {
     renderPage()
     const mine = (await screen.findByText('admin@x.dev')).closest('tr')!
     const theirs = screen.getByText('member@x.dev').closest('tr')!
-    expect(mine.querySelector('.row-actions')!.children).toHaveLength(2)
+    expect(within(mine).queryByRole('button', { name: 'Reset password' })).toBeNull()
+    expect(within(theirs).getByRole('button', { name: 'Reset password' })).toBeInTheDocument()
+    expect(mine.querySelector('.row-actions')!.children).toHaveLength(1)
     expect(mine.querySelector('.action-slot')).toHaveAttribute('aria-hidden', 'true')
     expect(theirs.querySelector('.action-slot')).toBeNull()
   })
@@ -263,8 +265,7 @@ describe('AdminUsers password reset', () => {
   // locked the user out.
   const open = async () => {
     renderPage()
-    await waitFor(() => expect(screen.getAllByText('Reset password').length).toBeGreaterThan(0))
-    fireEvent.click(screen.getAllByText('Reset password')[1])
+    fireEvent.click(await screen.findByRole('button', { name: 'Reset password' }))
   }
 
   it('asks twice, masked, and only accepts a matching password the API would take', async () => {
@@ -416,8 +417,7 @@ describe('AdminUsers and the API keys a user made', () => {
   it('names them when resetting the password', async () => {
     renderPage()
     vi.spyOn(api, 'listApiKeys').mockResolvedValue([theirKey])
-    await waitFor(() => expect(screen.getAllByText('Reset password').length).toBeGreaterThan(0))
-    fireEvent.click(screen.getAllByText('Reset password')[1])
+    fireEvent.click(await screen.findByRole('button', { name: 'Reset password' }))
     const dialog = screen.getByRole('dialog', { name: 'Reset password' })
     expect(await within(dialog).findByText('ci-deploy')).toBeInTheDocument()
   })

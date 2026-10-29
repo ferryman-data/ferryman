@@ -10,7 +10,7 @@ from dataroute.api.app import create_app
 _ROUTES = Path(__file__).resolve().parents[2] / "src/dataroute/api/routes"
 # Routes that answer with a bare Response (204, or 200 + warnings) instead of a body model.
 _NO_BODY = {
-    ("POST", "/auth/logout"), ("DELETE", "/connections/{conn_id}"),
+    ("POST", "/auth/logout"), ("PUT", "/me/password"), ("DELETE", "/connections/{conn_id}"),
     ("DELETE", "/pipelines/{pipeline_id}"), ("DELETE", "/users/{user_id}"),
     ("DELETE", "/roles/{role_id}"), ("DELETE", "/alerts/channels/{channel_id}"),
     ("DELETE", "/api-keys/{key_id}"), ("DELETE", "/cloud-credentials/{credential_id}"),

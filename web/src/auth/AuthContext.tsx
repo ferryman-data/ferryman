@@ -20,6 +20,8 @@ interface AuthState {
   logout: () => Promise<void>
   // Reads /me again, after a change it carries (the organization's name).
   reload: () => Promise<void>
+  // After PUT /me/password, which ends every session, this one included.
+  passwordChanged: () => void
 }
 
 const AuthCtx = createContext<AuthState | null>(null)
@@ -73,9 +75,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const reload = async () => {
     setUser(await api.me())
   }
+  const passwordChanged = () => {
+    // Before the render: a poll answered 401 meanwhile must not replace this reason.
+    signedIn.current = false
+    setSignedOutReason('Your password was changed. Sign in with the new one.')
+    setUser(null)
+  }
 
   return (
-    <AuthCtx.Provider value={{ user, loading, signedOutReason, login, logout, reload }}>
+    <AuthCtx.Provider value={{ user, loading, signedOutReason, login, logout, reload, passwordChanged }}>
       {children}
     </AuthCtx.Provider>
   )

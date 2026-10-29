@@ -165,4 +165,32 @@ describe('AuthProvider session loss', () => {
     await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
     expect(screen.getByTestId('reason').textContent).toBe('')
   })
+
+  it('says why after a password change, and a late 401 from a poll keeps that reason', async () => {
+    // The change ends every session, this one included.
+    vi.spyOn(api, 'me').mockResolvedValue(admin)
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('a@b.com'))
+    act(() => ctx.passwordChanged())
+    expect(screen.getByTestId('user').textContent).toBe('anonymous')
+    expect(screen.getByTestId('reason').textContent).toBe(
+      'Your password was changed. Sign in with the new one.',
+    )
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+        statusText: 'Unauthorized',
+        json: async () => ({ detail: 'Not authenticated' }),
+      } as Response),
+    )
+    await act(async () => {
+      await api.listPipelines().catch(() => {})
+    })
+    expect(screen.getByTestId('reason').textContent).toBe(
+      'Your password was changed. Sign in with the new one.',
+    )
+    vi.unstubAllGlobals()
+  })
 })

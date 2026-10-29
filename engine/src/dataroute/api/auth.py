@@ -1,8 +1,8 @@
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from dataroute.api import roles
-from dataroute.api.security import DUMMY_HASH, verify_password
+from dataroute.api.security import DUMMY_HASH, hash_password, verify_password
 from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User
 
@@ -24,6 +24,35 @@ def authenticate(session, throttle, client_host: str, payload) -> User:
         raise HTTPException(status_code=401, detail="Invalid email or password")
     throttle.reset(key)
     return user
+
+
+def change_password(session, throttle, client_host: str, user: User, payload) -> None:
+    # The sign-in limit's own key: a wrong current password is a password guess too.
+    key = (client_host, user.email)
+    retry_after = throttle.retry_after(key)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed attempts. Try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    # 400, not 401: the session is fine, and the SPA signs out on any 401 but sign-in's.
+    if not verify_password(user.password_hash, payload.current_password):
+        throttle.record_failure(key)
+        raise HTTPException(status_code=400, detail="Your current password is incorrect")
+    throttle.reset(key)
+    # Guarded on the hash and version just checked: a reset landing meanwhile (an admin locking
+    # out a leaked password) must not be overwritten by whoever knew the old one.
+    changed = session.execute(
+        update(User)
+        .where(User.id == user.id, User.password_hash == user.password_hash, User.session_version == user.session_version)
+        .values(password_hash=hash_password(payload.new_password), session_version=user.session_version + 1)
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    if changed != 1:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="Your password was changed meanwhile; sign in again")
+    session.commit()
 
 
 def end_sessions(session, user: User) -> None:

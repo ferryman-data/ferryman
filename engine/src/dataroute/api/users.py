@@ -67,9 +67,16 @@ def get_user(session, tenant_id, user_id) -> dict:
 
 def reset_password(session, actor: User, user_id, payload) -> dict:
     row = _get_in_tenant(session, actor.tenant_id, user_id)
+    # A reset asks for no current password: one's own goes through PUT /me/password, which does.
+    if row.id == actor.id:
+        raise HTTPException(
+            status_code=409, detail="Change your own password with Change password, which asks for the current one"
+        )
     _not_more_powerful(session, actor, row)
     row.password_hash = hash_password(payload.password)
-    row.session_version += 1  # a reset must also lock out whoever held the old one
+    # A reset must also lock out whoever held the old one: counted up in the database, so a
+    # password change committed meanwhile can't land on the same version and keep its session.
+    row.session_version = User.session_version + 1
     session.commit()
     session.refresh(row)
     return _serialize(session, row)

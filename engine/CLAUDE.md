@@ -278,7 +278,8 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Routes act on a `Principal` (parameter `actor`) from `deps.require("resource:action", ...)`. They never check a role.
   - The tenant comes from the principal.
   - A deployment is one organization, the one tenant. Keep every query tenant-scoped, but never add a way to create, switch or delete tenants; `PATCH /organization` only renames it. The UI and user-facing docs say "organization"; "tenant" is the code's and the database's word.
-  - `current_user` serves only `/me` and logout; an API key gets 403 there.
+  - `current_user` serves only `/me`, `/me/password` and logout; an API key gets 403 there.
+  - Your own password changes only through `PUT /me/password`, which asks for the current one, shares the sign-in limit and ends every session, this one included (never rotate a session's cookie); the admin reset refuses your own account (409).
   - Every route is listed in `tests/api/test_route_permissions.py`.
 - **Permissions:**
   - They live in `permissions.py` (catalog, `DESCRIPTIONS`, `IMPLIES`, built-in roles) and are read from the database on every request.

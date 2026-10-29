@@ -3,6 +3,7 @@ import { NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useTheme } from '../theme'
 import { useToast } from '../toast/ToastContext'
+import ChangePasswordDialog from './ChangePasswordDialog'
 import Tooltip from './Tooltip'
 
 // Each section is offered to someone who may view it. There is no separate "navigate"
@@ -104,6 +105,7 @@ function useMatches(query: string) {
 }
 
 const SIGN_OUT_ICON = 'M10 4.5H5.5v15H10M14 8l4 4-4 4M18 12H9'
+const PASSWORD_ICON = 'M8 11V8a4 4 0 1 1 8 0v3M5.5 11h13v9.5h-13zM12 15v2'
 const LIGHT_ICON =
   'M12 2.5V4M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.1 1.1M17.6 17.6l1.1 1.1M5.3 18.7l1.1-1.1M17.6 6.4l1.1-1.1M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0'
 const DARK_ICON = 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z'
@@ -114,6 +116,7 @@ export default function Layout() {
   const toast = useToast()
   // The sidebar is a drawer only below DRAWER_QUERY (CSS); the state means nothing elsewhere.
   const [open, setOpen] = useState(false)
+  const [changingPassword, setChangingPassword] = useState(false)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const firstLink = useRef<HTMLAnchorElement>(null)
   const sidebarRef = useRef<HTMLElement>(null)
@@ -169,6 +172,16 @@ export default function Layout() {
     query.addEventListener('change', onChange)
     return () => query.removeEventListener('change', onChange)
   }, [])
+
+  // From the drawer, close it first: its Tab trap would pull focus out of the dialog. The dialog
+  // then hands focus back to the menu button, which stays on screen.
+  const changePassword = () => {
+    if (open) {
+      setOpen(false)
+      toggleRef.current?.focus()
+    }
+    setChangingPassword(true)
+  }
 
   // The session stays valid if the request failed, so say so rather than fail silently.
   const signOut = () =>
@@ -239,6 +252,18 @@ export default function Layout() {
                   </svg>
                 </button>
               </Tooltip>
+              <Tooltip text="Change password" side="right" names>
+                <button
+                  type="button"
+                  className="btn-icon"
+                  aria-label="Change password"
+                  onClick={changePassword}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d={PASSWORD_ICON} />
+                  </svg>
+                </button>
+              </Tooltip>
               <Tooltip text="Sign out" side="right" names>
                 <button
                   type="button"
@@ -257,6 +282,9 @@ export default function Layout() {
               <button className="link" onClick={toggle}>
                 {themeLabel}
               </button>
+              <button className="link" onClick={changePassword}>
+                Change password
+              </button>
               <button className="link" onClick={() => void signOut()}>
                 Sign out
               </button>
@@ -267,6 +295,7 @@ export default function Layout() {
       <main className="content" id="main" tabIndex={-1} inert={open}>
         <Outlet />
       </main>
+      {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
     </div>
   )
 }

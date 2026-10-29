@@ -41,6 +41,11 @@ class PasswordReset(BaseModel):
     password: NewPassword
 
 
+class OwnPasswordChange(BaseModel):
+    current_password: str
+    new_password: NewPassword
+
+
 class RoleChange(BaseModel):
     role: str
 
