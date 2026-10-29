@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.6.0](https://github.com/nathan-sauer/DataRoute/compare/v0.5.1...v0.6.0) (2026-10-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0031 lowercases every stored user email. If two users' emails differ only in case or surrounding spaces, the upgrade stops and names them; delete or rename all but one user of each, then upgrade again.
+
+### Features
+
+* let every user change their own password ([acd31e7](https://github.com/nathan-sauer/DataRoute/commit/acd31e7f08af979d23579cd73342dbde872f2bcb)), closes [#136](https://github.com/nathan-sauer/DataRoute/issues/136)
+
+
+### Bug fixes
+
+* treat an email's case and surrounding spaces as the same user ([e076460](https://github.com/nathan-sauer/DataRoute/commit/e0764602970e115781e72afe63b194511528bf7e))
+
 ## [0.5.1](https://github.com/nathan-sauer/DataRoute/compare/v0.5.0...v0.5.1) (2026-10-29)
 
 
