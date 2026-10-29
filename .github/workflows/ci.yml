@@ -14,7 +14,48 @@ permissions:
   contents: read
 
 jobs:
+  # What a pull request changes, as each job's paths, so a job it can't affect is skipped (shared
+  # files run every job). A push to master runs every job. It fails open: a job runs unless its
+  # output here is "false", so a failure of this job skips nothing.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      engine: ${{ steps.paths.outputs.engine }}
+      azure_sql: ${{ steps.paths.outputs.azure_sql }}
+      images: ${{ steps.paths.outputs.images }}
+      web: ${{ steps.paths.outputs.web }}
+      docs: ${{ steps.paths.outputs.docs }}
+      e2e: ${{ steps.paths.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - id: paths
+        run: |
+          jobs="engine azure_sql images web docs e2e"
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            for job in $jobs; do echo "$job=true" >> "$GITHUB_OUTPUT"; done
+            exit 0
+          fi
+          # A pull request is checked out as its merge commit, whose first parent is the base.
+          files=$(git diff --name-only HEAD^1 HEAD)
+          printf '%s\n' "$files"
+          shared='^\.github/workflows/ci\.yml$|^\.github/rulesets/|^docker-compose[^/]*\.yml$'
+          matches() { grep -qE "$shared|$1" <<<"$files" && echo true || echo false; }
+          {
+            # The engine's tests also read the SPA's contracts and release-please's files.
+            echo "engine=$(matches '^engine/|^web/src/.*\.contract\.json$|^\.release-please-manifest\.json$|^release-please-config\.json$')"
+            echo "azure_sql=$(matches '^engine/')"
+            echo "images=$(matches '^engine/')"
+            echo "web=$(matches '^web/')"
+            echo "docs=$(matches '^docs/site/')"
+            echo "e2e=$(matches '^engine/|^web/')"
+          } | tee -a "$GITHUB_OUTPUT"
+
   engine:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -38,6 +79,8 @@ jobs:
   # pyodbc and the Microsoft ODBC driver are only in the worker image, so the SQL Server
   # suites (source and destination) run there, against a SQL Server container started next to it.
   azure-sql:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.azure_sql != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -58,6 +101,8 @@ jobs:
           tests/connectors/test_azure_sql_destination.py tests/connectors/test_sqlserver.py -q -rs
 
   images:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.images != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -69,6 +114,8 @@ jobs:
       - run: docker build -f Dockerfile.api -t dataroute-api:ci .
 
   web:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.web != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -90,6 +137,8 @@ jobs:
 
   # The documentation site builds: a dead link fails it here rather than in a release's publish.
   docs:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -109,6 +158,8 @@ jobs:
   # API, worker and scheduler, on Postgres with the seeded users and demo table (docker-compose.yml
   # plus docker-compose.e2e.yml). No retries: a spec that needs one has a cause to fix.
   e2e:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

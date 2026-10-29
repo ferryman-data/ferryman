@@ -36,10 +36,11 @@ your own pull request, so requiring one approval on a repo with a single collabo
 every merge impossible. Zero still forces changes through a PR; it just does not demand a
 reviewer who does not exist. Raise it when there is a second maintainer.
 
-**`required_status_checks` names the five jobs in `.github/workflows/ci.yml`** (`engine`,
-`azure-sql`, `images`, `web`, `e2e`). The contexts must match the job ids: a required check that
-never reports blocks the merge button permanently, so rename both together. `strict` means a
-branch must be up to date with `master` before it can merge.
+**`required_status_checks` names the six jobs in `.github/workflows/ci.yml`** (`engine`,
+`azure-sql`, `images`, `web`, `docs`, `e2e`). The contexts must match the job ids: a required check
+that never reports blocks the merge button permanently, so rename both together. A job the
+`changes` job skips still reports, as skipped. `strict` means a branch must be up to date with
+`master` before it can merge.
 
 **`bypass_actors` is empty**, so nobody circumvents the rules, including the owner. An
 emergency direct push means flipping `enforcement` to `"disabled"` and back, which is
