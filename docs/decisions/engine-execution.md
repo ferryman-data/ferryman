@@ -115,3 +115,8 @@ There is no row hashing — dedup is by the business primary key in SQL (`ON CON
 **Type hints:** Use `X | None` not `Optional[X]`. Use `uuid.UUID | None` not `Optional[uuid.UUID]`.
 
 **Comments:** Write no comments unless explaining a non-obvious invariant. No docstrings.
+
+## A failed cleanup rolls back only itself (2026-10-29)
+
+- **What happened:** issue #123, from the 2026-10-28 review, reproduced by `test_a_failing_cleanup_keeps_the_columns_no_longer_in_the_source`. The run's `columns_not_in_source` update is pending until the RUNNING commit, and `_housekeep` runs between the two. A failed cleanup called `session.rollback()`, which discarded the update: the pipeline kept a stale list, and every later run recorded the same `no_longer_in_source` change again, for as long as the cleanup kept failing (a schema shared with another role's tables).
+- **The fix:** `_housekeep` runs each cleanup inside `session.begin_nested()`, so a failure rolls back only the cleanup's own session work (the pipeline-id query) and leaves the run's pending writes. Reordering the calls was rejected: any later write placed before a cleanup would bring the bug back.

@@ -2101,6 +2101,27 @@ def test_a_column_leaving_the_source_is_recorded_once_and_kept_on_the_pipeline(s
     assert pipeline.columns_not_in_source is None
 
 
+@pytest.mark.parametrize("failing", ["cleanup_stale_staging_tables", "cleanup_stale_slots"])
+def test_a_failing_cleanup_keeps_the_columns_no_longer_in_the_source(session, tenant, failing):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    fake_dst = _make_fake_dst(WriteResult(records_written=1, records_skipped=0, bytes_written=0))
+    fake_dst.prepare_staging_table.return_value = SchemaChanges(not_in_source=["legacy"])
+    fake_src = _make_fake_source()
+    getattr(fake_dst if failing == "cleanup_stale_staging_tables" else fake_src, failing).side_effect = (
+        RuntimeError("must be owner of table")
+    )
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.refresh(run)
+    session.refresh(pipeline)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert pipeline.columns_not_in_source == ["legacy"]
+
+
 def test_a_full_read_drops_the_watermark_or_the_cdc_position():
     from dataroute.worker.executor import _full_read
 

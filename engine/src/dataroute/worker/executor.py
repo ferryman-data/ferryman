@@ -543,12 +543,13 @@ class RunExecutor:
 
     def _housekeep(self, what: str, cleanup) -> None:
         # Cleanup of leftovers, this run's or other pipelines'; its failure (a table another
-        # role owns, a lock timeout) is not this run's failure.
+        # role owns, a lock timeout) is not this run's failure. A savepoint, so the run's pending
+        # writes (columns_not_in_source) survive it.
         try:
-            cleanup()
+            with self._session.begin_nested():
+                cleanup()
         except Exception:
             log.warning("Could not clean up %s", what, exc_info=True)
-            self._session.rollback()
 
     @staticmethod
     def _require_namespace(destination, resolved: dict) -> None:
