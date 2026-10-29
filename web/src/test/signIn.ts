@@ -25,6 +25,7 @@ export function signInAs(who: Role | string[], over: Partial<User> = {}): User {
     login: vi.fn(),
     logout: vi.fn(),
     reload: vi.fn(),
+    passwordChanged: vi.fn(),
   })
   return user
 }

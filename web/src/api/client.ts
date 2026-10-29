@@ -522,6 +522,8 @@ export const api = {
   login: (email: string, password: string) => request<User>('POST', '/auth/login', { email, password }),
   logout: () => request<void>('POST', '/auth/logout'),
   me: () => request<User>('GET', '/me'),
+  changeOwnPassword: (current_password: string, new_password: string) =>
+    request<void>('PUT', '/me/password', { current_password, new_password }),
   renameOrganization: (name: string) =>
     request<{ id: string; name: string }>('PATCH', '/organization', { name }),
 

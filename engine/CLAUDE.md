@@ -37,7 +37,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Every new model is imported in `db/models/__init__.py`, `alembic/env.py` and `tests/conftest.py`.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0031` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0032` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets it.
@@ -278,7 +278,8 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Routes act on a `Principal` (parameter `actor`) from `deps.require("resource:action", ...)`. They never check a role.
   - The tenant comes from the principal.
   - A deployment is one organization, the one tenant. Keep every query tenant-scoped, but never add a way to create, switch or delete tenants; `PATCH /organization` only renames it. The UI and user-facing docs say "organization"; "tenant" is the code's and the database's word.
-  - `current_user` serves only `/me` and logout; an API key gets 403 there.
+  - `current_user` serves only `/me`, `/me/password` and logout; an API key gets 403 there.
+  - Your own password changes only through `PUT /me/password`, which asks for the current one, shares the sign-in limit and ends every session, this one included (never rotate a session's cookie); the admin reset refuses your own account (409).
   - Every route is listed in `tests/api/test_route_permissions.py`.
 - **Permissions:**
   - They live in `permissions.py` (catalog, `DESCRIPTIONS`, `IMPLIES`, built-in roles) and are read from the database on every request.
@@ -309,6 +310,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Sessions:**
   - The signed cookie has no default secret.
   - Revocation is `users.session_version`.
+  - An email is stored and looked up trimmed and lowercase, only through `schemas.Email` and `SignInEmail` (the seed script included).
   - CSRF: `X-Requested-With` on every non-GET request.
 - **Responses and limits:**
   - 422s return only `loc`/`msg`/`type`.

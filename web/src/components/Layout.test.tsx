@@ -349,3 +349,60 @@ describe('Layout rail', () => {
     expect(screen.getByRole('button', { name: 'Sign out' }).querySelector('svg')).not.toBeNull()
   })
 })
+
+describe('Layout change password', () => {
+  it('opens the dialog from the sidebar footer', () => {
+    vi.spyOn(auth, 'useAuth').mockReturnValue({
+      user: {
+        id: 'u1',
+        email: 'a@b.com',
+        tenant_id: 't',
+        role: 'MEMBER',
+        permissions: contract.roles.MEMBER,
+      },
+      loading: false,
+      login: vi.fn(),
+      logout: vi.fn(),
+      reload: vi.fn(),
+    } as never)
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <Layout />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
+    expect(screen.getByRole('dialog', { name: 'Change password' })).toBeInTheDocument()
+  })
+
+  it('closes the drawer first, and hands focus back to the menu button', () => {
+    vi.spyOn(auth, 'useAuth').mockReturnValue({
+      user: {
+        id: 'u1',
+        email: 'a@b.com',
+        tenant_id: 't',
+        role: 'MEMBER',
+        permissions: contract.roles.MEMBER,
+      },
+      loading: false,
+      login: vi.fn(),
+      logout: vi.fn(),
+      reload: vi.fn(),
+    } as never)
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <Layout />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Open menu' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
+    const toggle = screen.getByRole('button', { name: 'Open menu' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('dialog', { name: 'Change password' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(toggle).toHaveFocus()
+  })
+})

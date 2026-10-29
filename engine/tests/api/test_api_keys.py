@@ -165,6 +165,10 @@ def test_a_key_has_no_profile(client, bare_client, user):
     r = bare_client.get("/me", headers=_bearer(token))
     assert r.status_code == 403
     assert "no profile" in r.json()["detail"]
+    r = bare_client.put(
+        "/me/password", headers=_bearer(token), json={"current_password": "pw", "new_password": "a-new-password"}
+    )
+    assert r.status_code == 403
 
 
 @pytest.mark.parametrize("never", ["users:view", "roles:view", "api_keys:view"])

@@ -110,11 +110,13 @@ A deployment is one organization: everyone who signs in works in it, and every c
 
 Two roles are built in: **Admin** may do everything; **Member** may view, create, edit and operate pipelines, view and use connections, and view runs. Admins can define **custom roles** from individual permissions (each shown in plain words in the role editor) and give them to users. Nobody can grant a permission they don't hold, or reset the password of, change the role of or delete a user whose role allows more than theirs.
 
+Anyone signed in can change their own password with **Change password**, under their email at the foot of the sidebar: it asks for the current password, and signs them out everywhere, this session included, to sign in again with the new password. Wrong current passwords count toward the sign-in limit below. An admin can't reset their own password from the Users page, which doesn't ask for the current one.
+
 Resetting a user's password signs them out everywhere. Deleting a user, or resetting a password, leaves the API keys they created working; both dialogs name those keys and link to them.
 
 The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, alert channels, API keys and the organization's name. Updates record which fields changed, never their values. Reads and failed sign-ins are not recorded.
 
-Sign-in is by email and password. After 5 failed attempts for one email from one address, further attempts are refused for 15 minutes.
+Sign-in is by email and password. An email's case and surrounding spaces don't matter: `Ann@Example.com` and `ann@example.com` are one user. After 5 failed attempts for one email from one address, further attempts are refused for 15 minutes.
 
 ![The Users page](./screenshots/users.png)
 

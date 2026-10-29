@@ -114,7 +114,7 @@ DataRoute moves tables between databases on a schedule, through a database-backe
   - `retention.purge_runs`'s kept runs and `executor._load_checkpoint`;
   - `alerts.KEY_EXPIRY_WARNING` and the SPA's `EXPIRY_WARNING_DAYS`;
   - `BaseSource.cdc_prerequisites` and `cdc_prerequisite_problems()`;
-  - `schemas.NewPassword` and `AdminUsers.tsx:MIN_PASSWORD`.
+  - `schemas.NewPassword` and `web/src/lib/password.ts:MIN_PASSWORD`.
 - **Tables and lists to update:**
   - a new `Settings` field gets a row in `docs/site/configuration.md`;
   - a new connector, in `docs/site/connectors.md`;

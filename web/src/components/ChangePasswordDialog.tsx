@@ -1,0 +1,77 @@
+import { useState } from 'react'
+import { api } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
+import { newPasswordNote, newPasswordReady } from '../lib/password'
+import ConfirmDialog from './ConfirmDialog'
+
+interface Props {
+  onClose: () => void
+}
+
+// The signed-in user's own password, asked for the current one; a refusal (a wrong current
+// password, too many tries) stays in the dialog with what was typed. A change ends every
+// session, this one included, so success goes to the sign-in page with the reason.
+export default function ChangePasswordDialog({ onClose }: Props) {
+  const { passwordChanged } = useAuth()
+  const [current, setCurrent] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const save = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await api.changeOwnPassword(current, password)
+      passwordChanged()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not change the password')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <ConfirmDialog
+      title="Change password"
+      body="You'll be signed out everywhere, here included, and sign in again with the new password."
+      confirmLabel="Change password"
+      danger={false}
+      asForm
+      busy={busy}
+      canConfirm={current !== '' && newPasswordReady(password, confirm)}
+      error={error}
+      onConfirm={() => void save()}
+      onCancel={onClose}
+    >
+      <label className="modal-typed">
+        <span>Current password</span>
+        <input
+          type="password"
+          autoComplete="current-password"
+          value={current}
+          onChange={(e) => setCurrent(e.target.value)}
+        />
+      </label>
+      <label className="modal-typed">
+        <span>New password</span>
+        <input
+          type="password"
+          autoComplete="new-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+      </label>
+      <label className="modal-typed">
+        <span>Confirm new password</span>
+        <input
+          type="password"
+          autoComplete="new-password"
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+        />
+      </label>
+      <p className="muted small">{newPasswordNote(password, confirm)}</p>
+    </ConfirmDialog>
+  )
+}

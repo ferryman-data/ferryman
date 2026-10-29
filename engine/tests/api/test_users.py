@@ -70,6 +70,21 @@ def test_create_duplicate_email_conflicts(client, user):
     ).status_code == 409
 
 
+def test_an_email_is_stored_trimmed_and_lowercase_so_case_makes_no_second_user(client, user):
+    _login(client, user)
+    created = client.post(
+        "/users", json={"email": " New.Person@B.com ", "password": "password-1", "role": "MEMBER"}
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["email"] == "new.person@b.com"
+    assert client.post(
+        "/users", json={"email": "new.person@b.com", "password": "password-1", "role": "MEMBER"}
+    ).status_code == 409
+    assert client.post(
+        "/users", json={"email": "A@B.COM", "password": "password-1", "role": "MEMBER"}
+    ).status_code == 409
+
+
 def test_an_admin_resets_a_password_and_sets_a_role(client, user, member):
     _login(client, user)
     res = client.patch(f"/users/{member.id}", json={"password": "new-password"})
@@ -97,6 +112,13 @@ def test_cannot_change_your_own_role(client, user, member):
     res = client.put(f"/users/{user.id}/role", json={"role": "MEMBER"})
     assert res.status_code == 409
     assert "own role" in res.json()["detail"].lower()
+
+
+def test_an_admin_cannot_reset_their_own_password_without_the_current_one(client, user):
+    _login(client, user)
+    r = client.patch(f"/users/{user.id}", json={"password": "a-new-password"})
+    assert r.status_code == 409
+    assert "Change password" in r.json()["detail"]
 
 
 def test_cannot_delete_yourself(client, user, member):
@@ -161,3 +183,24 @@ def test_password_reset_rejects_an_unusable_password(client, user, member, passw
     # L-10: "" was silently ignored with a 200, so the admin believed it was reset.
     _login(client, user)
     assert client.patch(f"/users/{member.id}", json={"password": password}).status_code == 422
+
+
+def test_an_admin_reset_ends_a_session_a_password_change_made_meanwhile(client, user, member, api_engine, mocker):
+    # The reset counts the version up in the database, so a change that committed between its
+    # read and its write can't land on the same version and keep its session.
+    import sqlalchemy as sa
+
+    import dataroute.api.users as users_svc
+    from dataroute.api.security import hash_password as real_hash
+
+    def change_meanwhile(password):
+        with Session(api_engine) as s:
+            s.execute(sa.update(User).where(User.id == member.id).values(session_version=User.session_version + 1))
+            s.commit()
+        return real_hash(password)
+
+    _login(client, user)
+    mocker.patch.object(users_svc, "hash_password", side_effect=change_meanwhile)
+    assert client.patch(f"/users/{member.id}", json={"password": "a-new-password"}).status_code == 200
+    with Session(api_engine) as s:
+        assert s.get(User, member.id).session_version == 2

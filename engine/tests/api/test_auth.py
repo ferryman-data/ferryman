@@ -33,6 +33,11 @@ def _login(client, email, password):
     return client.cookies.get("session")
 
 
+def test_sign_in_ignores_the_email_s_case_and_surrounding_spaces(client, user):
+    _login(client, " A@B.COM ", user.password)
+    assert client.get("/me").json()["email"] == user.email
+
+
 def test_logout_revokes_a_captured_cookie(client, user):
     # M-01: sessions were stateless signed cookies, so one copied before logout kept
     # working for its whole 14-day life.
@@ -100,3 +105,84 @@ def test_logout_without_a_session_is_a_204_not_a_401(client):
     # The SPA treats any 401 (except login's) as a session lost mid-use and shows "Your
     # session ended". Signing out with an expired or missing session must not trigger that.
     assert client.post("/auth/logout").status_code == 204
+
+
+def _change(client, current, new):
+    return client.put("/me/password", json={"current_password": current, "new_password": new})
+
+
+def test_a_user_changes_their_own_password_and_is_signed_out_everywhere(client, member, new_client):
+    # This session too: keeping it would mean a new cookie while other requests still carry the
+    # old one, and a late answer to one of them could put the old cookie back.
+    other = new_client()
+    _login(other, member.email, member.password)
+    _login(client, member.email, member.password)
+
+    r = _change(client, member.password, "a-new-password")
+    assert r.status_code == 204
+    assert "session=null" in r.headers["set-cookie"]
+    assert client.get("/me").status_code == 401
+    assert other.get("/me").status_code == 401
+
+    fresh = new_client()
+    assert fresh.post("/auth/login", json={"email": member.email, "password": member.password}).status_code == 401
+    _login(fresh, member.email, "a-new-password")
+
+
+def test_changing_your_password_needs_the_current_one_and_counts_toward_the_sign_in_limit(client, member):
+    _login(client, member.email, member.password)
+    for _ in range(5):
+        r = _change(client, "wrong", "a-new-password")
+        assert (r.status_code, r.json()["detail"]) == (400, "Your current password is incorrect")
+    assert _change(client, member.password, "a-new-password").status_code == 429
+    client.post("/auth/logout")
+    assert client.post("/auth/login", json={"email": member.email, "password": member.password}).status_code == 429
+
+
+def test_a_new_password_must_be_usable(client, member):
+    _login(client, member.email, member.password)
+    assert _change(client, member.password, "short").status_code == 422
+
+
+def test_changing_your_password_needs_a_session(client):
+    assert _change(client, "pw", "a-new-password").status_code == 401
+
+
+def test_a_password_change_is_audited_by_field_name_only(client, user):
+    _login(client, user.email, user.password)
+    assert _change(client, user.password, "a-new-password").status_code == 204
+    _login(client, user.email, "a-new-password")
+    [event] = [e for e in client.get("/audit").json()["items"] if e["action"] == "user.update"]
+    assert (event["target_name"], event["detail"]) == (user.email, {"fields": ["password"]})
+    assert "a-new-password" not in client.get("/audit").text
+
+
+def test_a_password_change_that_an_admin_reset_overtook_writes_nothing(client, member, api_engine, mocker, new_client):
+    # The reset lands between the check of the current password and the write: the write must
+    # not put back a password chosen by someone who only knew the old one.
+    import sqlalchemy as sa
+    from sqlalchemy.orm import Session
+
+    import dataroute.api.auth as auth_svc
+    from dataroute.api.security import hash_password
+    from dataroute.db.models.user import User
+
+    _login(client, member.email, member.password)
+    checked = auth_svc.verify_password
+
+    def reset_meanwhile(stored, given):
+        ok = checked(stored, given)
+        with Session(api_engine) as s:
+            s.execute(
+                sa.update(User).where(User.id == member.id)
+                .values(password_hash=hash_password("set-by-admin"), session_version=User.session_version + 1)
+            )
+            s.commit()
+        return ok
+
+    mocker.patch.object(auth_svc, "verify_password", side_effect=reset_meanwhile)
+    r = _change(client, member.password, "a-new-password")
+    assert (r.status_code, r.json()["detail"]) == (409, "Your password was changed meanwhile; sign in again")
+    mocker.stopall()
+    assert client.get("/me").status_code == 401
+    _login(new_client(), member.email, "set-by-admin")
