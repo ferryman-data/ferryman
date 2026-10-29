@@ -1982,3 +1982,67 @@ def test_a_pipeline_mid_backfill_reports_it_and_its_next_chunk(client, user, api
 
     assert got["backfill"] == {"rows": 1000, "since": "2030-01-01T11:00:00+00:00"}
     assert got["next_run"] == {"at": "2030-01-01T12:00:00+00:00", "attempt": 1, "kind": "continue"}
+
+
+def test_the_schema_is_sampled_to_set_up_and_saved_to_edit(client, user, api_engine, mocker):
+    # The wizard's schema and its create check may answer from a sample; the edit form names the
+    # pipeline, and gets the columns its last run saved (a folder read from the change feed).
+    from datetime import datetime, timezone
+
+    from sqlalchemy.orm import Session
+
+    from dataroute.connectors.base import SourceSchema
+    from dataroute.db.models.pipeline_run import PipelineRun
+    from dataroute.enums import DiscoveryMode
+
+    seen = []
+    fake_src = mocker.Mock()
+
+    def discover(stream):
+        seen.append((fake_src.discovery_mode, fake_src.discovery_position))
+        return SourceSchema(stream=stream, columns={"id": "integer"}, sampled=True)
+
+    fake_src.discover = discover
+    mocker.patch("dataroute.api.connections._connected_source", return_value=fake_src)
+    _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    discovery = {"from": "2026-10-29T10:00:00+00:00", "columns": {"id": "integer"}}
+    with Session(api_engine) as session:
+        session.add(PipelineRun(
+            id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(created["id"]), status="SUCCEEDED",
+            queued_at=datetime.now(timezone.utc), attempt=1,
+            checkpoint_data={"cursor_column": "updated_at", "cursor_value": "x", "discovery": discovery},
+        ))
+        session.commit()
+
+    wizard = client.get(f"/connections/{s}/streams/orders/schema")
+    edit = client.get(f"/connections/{s}/streams/orders/schema", params={"pipeline_id": created["id"]})
+    other = client.get(f"/connections/{s}/streams/items/schema", params={"pipeline_id": created["id"]})
+
+    assert wizard.status_code == 200 and wizard.json()["sampled"] is True
+    assert edit.status_code == 200
+    assert seen == [(DiscoveryMode.SAMPLE, None), (DiscoveryMode.SAVED, discovery)]
+    assert other.status_code == 400 and "doesn't read this stream" in other.json()["detail"]
+
+
+def test_the_create_check_reads_the_source_from_a_sample_as_the_wizard_did(client, user, mocker):
+    from dataroute.connectors.base import SourceSchema
+    from dataroute.enums import DiscoveryMode
+
+    seen = []
+    fake_src = mocker.Mock()
+
+    def discover(stream):
+        seen.append(fake_src.discovery_mode)
+        return SourceSchema(stream=stream, columns={"id": "integer"})
+
+    fake_src.discover = discover
+    mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
+    mocker.patch("dataroute.api.pipelines.validate_source_stream")
+    _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    _validate(client, s, d)
+    assert seen == [DiscoveryMode.SAMPLE]

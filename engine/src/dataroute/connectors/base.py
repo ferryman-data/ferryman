@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Callable, Iterator
 
-from dataroute.enums import DeleteStrategy, TypeChangePolicy, WriteMode
+from dataroute.enums import DeleteStrategy, DiscoveryMode, TypeChangePolicy, WriteMode
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 
@@ -36,6 +36,8 @@ class SourceSchema:
     # The read settings this schema was read with (base.read_schema), defaults and anything the
     # source worked out filled in; None for a source that takes none.
     read_options: dict | None = None
+    # The columns came from part of the stream (DiscoveryMode.SAMPLE): a run may find more.
+    sampled: bool = False
 
 
 @dataclass
@@ -105,6 +107,8 @@ class BaseSource(ABC):
     # The last run's discovery_checkpoint(), set by the executor on this instance before
     # discover(), as read_options is; None for a first run, after a restart, or a refill.
     discovery_position: dict | None = None
+    # How discover() may find the columns, set by the API before it (DiscoveryMode); a run's is RUN.
+    discovery_mode: DiscoveryMode = DiscoveryMode.RUN
     # Those settings, checked, set by validation.apply_read_options on this instance before
     # connect(), as cloud_token is. Empty when the pipeline gives none.
     read_options: dict = {}

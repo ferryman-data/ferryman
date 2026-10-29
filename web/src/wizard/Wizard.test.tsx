@@ -663,6 +663,23 @@ describe('Wizard file settings', () => {
     expect(keyBox().checked).toBe(false)
   })
 
+  // A large folder is set up from a sample of its files, and the key step says so.
+  it('says the columns come from a sample when the server sampled them', async () => {
+    const sampled = vi.mocked(api.streamSchema).getMockImplementation()
+    vi.mocked(api.streamSchema).mockImplementation(async (...args) => ({
+      ...(await sampled!(...args)),
+      sampled: true,
+    }))
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'blob-src (azureblob)')
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'pg-dst (postgres)')
+    fireEvent.click(nextButton())
+    await screen.findByText('Columns & key')
+    expect(await screen.findByText(/come from a sample of the folder's files/)).toBeInTheDocument()
+  })
+
   // How new files are found decides no columns: the key stays, and the columns aren't read again.
   it('keeps the key when only how new files are found changes', async () => {
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)

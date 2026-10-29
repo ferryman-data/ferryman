@@ -23,7 +23,9 @@ from dataroute.connectors.validation import (
 from dataroute.db.models.cloud_credential import CloudCredential
 from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
+from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.secret import Secret
+from dataroute.enums import DiscoveryMode
 from dataroute.errors import PipelineConfigError
 from dataroute.secrets import check_sign_in, db_then_env_resolver, resolve_connection, secret_fields
 
@@ -470,9 +472,15 @@ def list_streams_for(session, fernet, tenant_id, conn_id, namespace=None) -> dic
                 pass
 
 
-def get_stream_schema(session, fernet, tenant_id, conn_id, stream, namespace=None, options=None) -> dict:
+def get_stream_schema(
+    session, fernet, tenant_id, conn_id, stream, namespace=None, options=None, pipeline_id=None,
+) -> dict:
     # options: the read settings a pipeline would give the source, as JSON text from the query.
+    # pipeline_id: the pipeline being edited, whose last run saved the columns it found (a folder
+    # read from the change feed); without one the wizard is setting a pipeline up, and a source
+    # may answer from a sample.
     info = get_connection(session, tenant_id, conn_id)
+    saved = _saved_discovery(session, tenant_id, conn_id, stream, pipeline_id) if pipeline_id else None
     read_options = None
     if options is not None:
         try:
@@ -482,6 +490,8 @@ def get_stream_schema(session, fernet, tenant_id, conn_id, stream, namespace=Non
     src = None
     try:
         src = _connected_source(session, fernet, tenant_id, info, namespace, read_options)
+        src.discovery_mode = DiscoveryMode.SAVED if pipeline_id else DiscoveryMode.SAMPLE
+        src.discovery_position = saved
         schema = src.discover(stream)
     except HTTPException:
         raise
@@ -500,4 +510,20 @@ def get_stream_schema(session, fernet, tenant_id, conn_id, stream, namespace=Non
         "primary_key": schema.primary_key,
         "cursor_columns": schema.cursor_columns,
         "read_options": schema.read_options,
+        "sampled": schema.sampled,
     }
+
+
+def _saved_discovery(session, tenant_id, conn_id, stream, pipeline_id) -> dict | None:
+    # The discovery position of the pipeline's latest checkpoint, as executor._load_checkpoint
+    # finds it; the pipeline must be this tenant's and read this stream of this connection.
+    pipeline = session.scalar(select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.tenant_id == tenant_id))
+    if pipeline is None or pipeline.source_config_id != conn_id or pipeline.stream != stream:
+        raise HTTPException(status_code=400, detail="That pipeline doesn't read this stream")
+    checkpoint = session.scalar(
+        select(PipelineRun.checkpoint_data)
+        .where(PipelineRun.pipeline_id == pipeline_id, PipelineRun.checkpoint_data.is_not(None))
+        .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
+        .limit(1)
+    )
+    return (checkpoint or {}).get("discovery")

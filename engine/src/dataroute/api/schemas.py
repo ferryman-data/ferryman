@@ -409,6 +409,8 @@ class StreamSchemaOut(BaseModel):
     primary_key: list[str] = []
     cursor_columns: list[str] | None = None
     read_options: dict | None = None
+    # The columns came from a sample of the stream: the first run may find more.
+    sampled: bool = False
 
 
 class ValidationOut(BaseModel):

@@ -99,14 +99,18 @@ describe('PipelineEditForm', () => {
     stubCatalog()
     renderForm(pipeline({ read_config: { cursor_column: 'updated_at', namespace: 'sales' } }))
 
-    await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', 'sales', undefined))
+    await waitFor(() =>
+      expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', 'sales', undefined, 'p1'),
+    )
   })
 
   it('asks for no namespace when the pipeline has none', async () => {
     stubCatalog()
     renderForm(pipeline())
 
-    await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', undefined, undefined))
+    await waitFor(() =>
+      expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', undefined, undefined, 'p1'),
+    )
   })
 
   it('shows the locked route as read-only context', async () => {
@@ -223,7 +227,7 @@ describe('PipelineEditForm', () => {
         'File format: CSV · Delimiter: Semicolon (;) · First row names the columns: no',
       ),
     ).toBeInTheDocument()
-    expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', undefined, options)
+    expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', undefined, options, 'p1')
     const save = screen.getByText('Save changes') as HTMLButtonElement
     await waitFor(() => expect(save.disabled).toBe(false))
     fireEvent.click(save)

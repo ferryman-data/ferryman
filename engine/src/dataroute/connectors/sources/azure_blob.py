@@ -31,7 +31,7 @@ from dataroute.connectors.blob import (
     parse_sas,
 )
 from dataroute.connectors.endpoints import check_endpoint
-from dataroute.enums import Operation, ReadStrategy
+from dataroute.enums import DiscoveryMode, Operation, ReadStrategy
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 
@@ -87,6 +87,9 @@ _SETTLE = timedelta(seconds=60)
 # 15 more of margin, before the newest consumable segment are taken. The feed is read from two
 # hours before the last run's place: the hour before a record's time, and those 15 minutes.
 _FEED_SETTLE = timedelta(minutes=30)
+# Setting a pipeline up samples the first page of a folder's names (by name, not the newest):
+# listing a folder of 465,000 files took 4.5 minutes, and the wizard asked for it on every change.
+_SETUP_NAMES = 5000
 _FEED_LOOKBACK = timedelta(hours=2)
 _INT_RANGES = {"smallint": 1 << 15, "integer": 1 << 31, "bigint": 1 << 63}
 
@@ -107,6 +110,8 @@ class _Found:
     cutoff: datetime | None
     fmt: str | None
     by_feed: bool = False
+    # Only the first _SETUP_NAMES names were listed (DiscoveryMode.SAMPLE).
+    sampled: bool = False
 
 
 class _Body(io.RawIOBase):
@@ -549,10 +554,15 @@ class AzureBlobSource(BaseSource):
 
     def discover(self, stream: str) -> SourceSchema:
         container = self._require_container()
-        found = self._find(container, stream)
-        # A listing is a request per 5,000 files, minutes for a large folder: the read that
-        # follows takes this one rather than listing again.
-        self._listings[stream] = found
+        known = self._known(container, stream)
+        if known is not None:
+            self._schemas[stream] = known
+            return known
+        found = self._find(container, stream, sample=self.discovery_mode == DiscoveryMode.SAMPLE)
+        if self.discovery_mode == DiscoveryMode.RUN:
+            # A listing is a request per 5,000 files, minutes for a large folder: the read that
+            # follows takes this one rather than listing again.
+            self._listings[stream] = found
         files, fmt = found.files, found.fmt
         if fmt == "delta":
             schema = self._discover_delta(container, stream)
@@ -573,16 +583,44 @@ class AzureBlobSource(BaseSource):
                             f"{blob.name} has a column named {name}, which DataRoute adds to every row from a file"
                         )
                     columns[name] = _wider(columns.get(name), pg_type)
+        schema = self._schema_of(stream, columns, options, sampled=found.sampled)
+        self._schemas[stream] = schema
+        return schema
+
+    @staticmethod
+    def _schema_of(stream: str, columns: dict, options: dict, sampled: bool = False) -> SourceSchema:
         data = {name: t or "text" for name, t in columns.items()}
-        schema = SourceSchema(
+        return SourceSchema(
             stream=stream,
             columns={**data, **_PROVENANCE} if data else {},
             not_null=set(_PROVENANCE) if data else set(),
             cursor_columns=[MODIFIED_COLUMN],
             read_options=options,
+            sampled=sampled,
         )
-        self._schemas[stream] = schema
-        return schema
+
+    def _known(self, container: str, stream: str) -> SourceSchema | None:
+        # The columns, for setting up or editing a pipeline, without listing the folder: the
+        # whole object is one column whatever the files hold, and the edit form takes those the
+        # last run saved. A run always finds its files. The folder and the feed are checked as a
+        # read checks them.
+        if self.discovery_mode == DiscoveryMode.RUN:
+            return None
+        chosen = self.read_options.get("file_format")
+        if chosen is None or chosen == "delta":
+            return None
+        options = self._settings(chosen)
+        saved = (self.discovery_position or {}).get("columns") if self.discovery_mode == DiscoveryMode.SAVED else None
+        if options.get("json_columns") == "payload":
+            columns = {PAYLOAD_COLUMN: "jsonb"}
+        elif saved is not None:
+            columns = dict(saved)
+        else:
+            return None
+        self._folder(container, stream)
+        if options.get("file_discovery") == "change_feed":
+            self._feed_ready()
+        return self._schema_of(stream, columns, options)
 
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
         container = self._require_container()
@@ -731,17 +769,19 @@ class AzureBlobSource(BaseSource):
             raise PipelineConfigError("Choose a container: the connection doesn't name one")
         return self._container
 
-    def _files(self, container: str, stream: str) -> tuple[list[_Blob], datetime | None, str | None]:
+    def _files(
+        self, container: str, stream: str, limit: int | None = None,
+    ) -> tuple[list[_Blob], datetime | None, str | None, bool]:
         # The folder's files of the pipeline's format, oldest first (when two rows share a key,
         # the newer file's wins), and that format. With none set, the format most of its files
         # have: what the wizard offers first, and how a pipeline made before formats were a
         # pipeline setting reads.
         prefix, delta = self._folder(container, stream)
         if delta:
-            return [], None, "delta"
+            return [], None, "delta", True
         chosen = self.read_options.get("file_format")
         contains = self.read_options.get("file_name_contains") or None
-        blobs, started = self._service.blobs(container, prefix, ranges=self._concurrency)
+        blobs, started = self._service.blobs(container, prefix, limit=limit, ranges=self._concurrency)
         # The files of a Delta table below are the table's, and include rows it has deleted.
         tables = _tables(blob.name[len(prefix):] for blob in blobs)
         found: dict[str, list[_Blob]] = {}
@@ -757,7 +797,8 @@ class AzureBlobSource(BaseSource):
             iter(sorted(found, key=lambda f: (-len(found[f]), _FORMAT_ORDER.index(f)))), None
         )
         files = sorted(found.get(fmt, []), key=lambda b: (b.modified, b.name))
-        return files, started, fmt
+        # Whether every name was listed, or only the first `limit`.
+        return files, started, fmt, limit is None or len(blobs) < limit
 
     def _folder(self, container: str, stream: str) -> tuple[str, bool]:
         # The stream's prefix in the container, and whether it is a Delta table; refused when it
@@ -783,26 +824,30 @@ class AzureBlobSource(BaseSource):
             raise PipelineConfigError(f"{where} isn't a Delta table: it has no {_DELTA_LOG.rstrip('/')} folder")
         return (folder + "/" if folder else ""), False
 
-    def _find(self, container: str, stream: str) -> _Found:
+    def _find(self, container: str, stream: str, sample: bool = False) -> _Found:
         # The stream's files as this run finds them: from the change feed when the pipeline reads
         # it and has a place in it, else by listing the folder.
         if self.read_options.get("file_discovery") == "change_feed":
-            found = self._from_feed(container, stream)
-            if found is not None:
+            if self.discovery_mode != DiscoveryMode.RUN:
+                # Setting up or editing: the feed is checked, never read.
+                self._feed_ready()
+            elif (found := self._from_feed(container, stream)) is not None:
                 return found
-        files, started, fmt = self._files(container, stream)
+        if sample:
+            # Setting a pipeline up: one page of names, not the folder's every file.
+            files, _, fmt, whole = self._files(container, stream, limit=_SETUP_NAMES)
+            return _Found(files, None, fmt, sampled=not whole)
+        files, started, fmt, _ = self._files(container, stream)
         return _Found(files, started - _SETTLE if started else None, fmt)
 
     def _from_feed(self, container: str, stream: str) -> _Found | None:
         # The files the change feed says changed since the last run's place in it, with their
         # properties now, as a listing would give them; None when a listing must stand in (no
         # place yet, or the feed no longer reaches back to it). Every run checks the feed is on.
-        chosen = self.read_options.get("file_format")
-        if chosen is None:
-            raise PipelineConfigError("Finding new files from the change feed needs the pipeline's file format: choose one")
-        if chosen == "delta":
+        state = self._feed_ready()
+        if state is None:
             return None
-        state = changefeed.feed_state(self._service)
+        chosen = self.read_options["file_format"]
         position = self.discovery_position or {}
         if not position.get("from") or position.get("columns") is None:
             return None
@@ -824,6 +869,16 @@ class AzureBlobSource(BaseSource):
         if state.server_time is not None:
             cutoff = min(cutoff, state.server_time - _SETTLE)
         return _Found(sorted(found, key=lambda b: (b.modified, b.name)), cutoff, chosen, by_feed=True)
+
+    def _feed_ready(self) -> changefeed.FeedState | None:
+        # The feed's state, once the pipeline can read it: its format chosen and the feed on.
+        # None for a Delta table, which has its own log.
+        chosen = self.read_options.get("file_format")
+        if chosen is None:
+            raise PipelineConfigError("Finding new files from the change feed needs the pipeline's file format: choose one")
+        if chosen == "delta":
+            return None
+        return changefeed.feed_state(self._service)
 
     def _outside_tables(self, container: str, prefix: str, names: list[str]) -> list[str]:
         # The names not inside a Delta table below the folder, whose files hold rows the table has

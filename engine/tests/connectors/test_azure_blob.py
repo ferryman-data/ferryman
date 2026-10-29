@@ -41,7 +41,7 @@ from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
-from dataroute.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
+from dataroute.enums import DeleteStrategy, DiscoveryMode, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
 from dataroute.errors import PipelineConfigError
 from dataroute.worker.executor import RunExecutor
 
@@ -1964,3 +1964,68 @@ def test_every_read_setting_choice_has_a_title_on_the_form():
         if "enum" in prop:
             assert set(prop["x-enum-titles"]) == set(prop["enum"]), name
 
+
+# Setting a pipeline up and editing it (DiscoveryMode): the wizard's schema and the create check
+# sample the folder, the edit form takes what the last run saved, and the whole object is known.
+
+def _setting_up(mode, options=None, position=None):
+    source = _source(options=options)
+    source.discovery_mode = mode
+    source.discovery_position = position
+    return source
+
+
+def test_setting_up_samples_the_first_page_of_names(storage, mocker):
+    mocker.patch.object(azure_blob, "_SETUP_NAMES", 4)
+    storage.page_size = 4
+    for i in range(10):
+        storage.put(f"sales/{i}.csv", f"id,n{i}\n{i},x\n".encode(), NOW - timedelta(hours=1, minutes=10 - i))
+    schema = _setting_up(DiscoveryMode.SAMPLE).discover("sales")
+    # The first four by name, not the folder's newest.
+    assert schema.sampled is True
+    assert {"n0", "n3"} <= set(schema.columns) and "n9" not in schema.columns
+    assert len(_folder_listings(storage)) == 1
+
+
+def test_a_folder_within_one_page_is_set_up_from_every_file(storage):
+    for i in range(3):
+        storage.put(f"sales/{i}.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    assert _setting_up(DiscoveryMode.SAMPLE).discover("sales").sampled is False
+
+
+def test_the_whole_object_is_set_up_and_edited_without_listing(storage):
+    storage.put("sales/a.json", b'{"id": 1}', NOW - timedelta(hours=1))
+    options = {"file_format": "json", "json_columns": "payload"}
+    for mode in (DiscoveryMode.SAMPLE, DiscoveryMode.SAVED):
+        schema = _setting_up(mode, options).discover("sales")
+        assert list(schema.columns) == ["payload", "_file", "_file_row", "_file_modified_at"]
+        assert schema.sampled is False
+    assert _folder_listings(storage) == []
+    # A run still finds its files.
+    assert len(_rows(_source(options=options))) == 1
+
+
+def test_setting_up_still_refuses_what_a_read_refuses(storage):
+    storage.put("sales/_delta_log/00000000000000000000.json", b"{}", NOW - timedelta(hours=1))
+    with pytest.raises(PipelineConfigError, match="is a Delta table"):
+        _setting_up(DiscoveryMode.SAMPLE, {"file_format": "json", "json_columns": "payload"}).discover("sales")
+    # A pipeline that reads the change feed is refused while the feed is off.
+    storage.put("orders/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    for mode in (DiscoveryMode.SAMPLE, DiscoveryMode.SAVED):
+        source = _setting_up(mode, {"file_format": "csv", "file_discovery": "change_feed"}, PLACE)
+        with pytest.raises(PipelineConfigError, match="Enable blob change feed"):
+            source.discover("orders")
+
+
+def test_editing_takes_the_columns_the_last_run_saved_without_listing(storage):
+    storage.feed([], CONSUMABLE)
+    storage.put("sales/a.csv", b"id,name\n1,x\n", NOW - timedelta(hours=1))
+    place = {**PLACE, "columns": {"id": "text", "name": "text", "added_later": "bigint"}}
+    source = _setting_up(DiscoveryMode.SAVED, {"file_format": "csv", "file_discovery": "change_feed"}, place)
+    schema = source.discover("sales")
+    assert list(schema.columns)[:3] == ["id", "name", "added_later"] and schema.columns["added_later"] == "bigint"
+    assert _folder_listings(storage) == []
+    # Without a saved place (a pipeline that lists, or no run yet), every file, as a run reads them.
+    schema = _setting_up(DiscoveryMode.SAVED, {"file_format": "csv"}).discover("sales")
+    assert schema.sampled is False and list(schema.columns)[:2] == ["id", "name"]
+    assert len(_folder_listings(storage)) == 1

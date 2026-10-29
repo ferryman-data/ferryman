@@ -30,6 +30,7 @@ from dataroute.db.models.run_claim import RunClaim
 from dataroute.enums import (
     ACTIVE_RUN_STATUSES,
     DeleteStrategy,
+    DiscoveryMode,
     PipelineStatus,
     ReadStrategy,
     ScheduleType,
@@ -464,6 +465,8 @@ def _source_stream_problem(session, fernet, tenant_id, payload, spec) -> str | N
         src = _connected_source(
             session, fernet, row, (payload.read_config or {}).get("namespace"), payload.read_config
         )
+        # The wizard's check, against the same sample its columns came from.
+        src.discovery_mode = DiscoveryMode.SAMPLE
         validate_source_stream(pipeline, src, src.discover(payload.stream))
     except PipelineConfigError as exc:
         return str(exc)

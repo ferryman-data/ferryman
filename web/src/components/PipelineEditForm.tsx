@@ -94,6 +94,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         pipeline.stream,
         (pipeline.read_config as { namespace?: string } | null)?.namespace,
         savedReadOptions,
+        pipeline.id,
       )
       .then((s) => {
         setColumns(s.columns)
