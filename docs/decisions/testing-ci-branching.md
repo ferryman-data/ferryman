@@ -233,3 +233,9 @@ The merge of the release setup (#113) ran the workflow for the first time. It co
 - **It fails open:** a failed or broken `changes` job leaves its outputs empty, which isn't `'false'`, so every job runs.
 - **Required checks:** a job skipped by its `if:` is meant to count as passing a required check. Not confirmed from GitHub's documentation (docs.github.com was out of the session's network); to check on the first pull request that skips a job. The ruleset now lists `docs` too, which it had missed since the job was added.
 
+## Copilot reviews every pull request (2026-10-29)
+
+- **Why:** the user wanted a second reviewer on the code Claude writes. GitHub Copilot code review is turned on for the repository by the user, in GitHub's settings. It is a reviewer that comments on a pull request, not a CI job, so nothing in `ci.yml` runs it and it is no merge gate.
+- **What it reads:** `.github/copilot-instructions.md`, a short list of what to flag first (data loss, security, drift), with the CLAUDE.md files named as the source. It summarizes; it doesn't copy them, so the root CLAUDE.md pairs it with the rules it summarizes.
+- **Not confirmed** (docs.github.com was out of the session's network): which custom instruction paths Copilot code review reads, how much of the file, whether it follows links to the CLAUDE.md files, and whether it only comments or can also approve. Check on the first pull requests it reviews.
+

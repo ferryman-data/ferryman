@@ -1,0 +1,31 @@
+# Reviewing DataRoute
+
+DataRoute moves tables between databases on a schedule, through a database-backed queue: `engine/` (Python: engine, worker, scheduler, FastAPI API), `web/` (React SPA), `docs/site/` (the user and operator guide).
+
+The rules are in `CLAUDE.md` (everywhere), `engine/CLAUDE.md` and `web/CLAUDE.md`, and their reasons in `docs/decisions/`. Those files are the source; this one only says what to look for first. Where they disagree, they win.
+
+## Flag first: data loss and security
+
+- **A write that can duplicate a row on retry.** Every write dedups on the pipeline's primary key (`ON CONFLICT (pk)`); delivery is at-least-once.
+- **A read that can skip rows.** An incremental boundary is `>=` for MERGE and REPLACE and `>` for APPEND; a capped read resumes after its last row's (cursor, key). Any new path that reads strictly past a watermark must show that every row at it was read.
+- **A run's write that isn't fenced on its `claim_token`**, or a terminal status written without `alerts.record_run_finished` in the same transaction.
+- **A failure misclassified.** `PipelineConfigError` is `CONFIG_ERROR`, never retried; anything else is FAILED and retried.
+- **The tenant taken from the client** instead of the user or API key; a route that checks a role instead of a permission; a new route missing from `engine/tests/api/test_route_permissions.py`.
+- **A secret stored, logged or returned**, or a `kv:` ref resolved outside an `x-secret` field. A traceback leaving DataRoute (alerts send `alerts.headline` only).
+- **A rollback that discards more than the failed step**: cleanups run in a savepoint.
+
+## Then: drift
+
+- Code changed on one side of a pair in `CLAUDE.md`'s "Change one, change the other" without the other (the strategy matrix, permissions, the paired functions).
+- A second way of doing something the project already does one way.
+- Behavior changed without `docs/site/` changing with it; a new `Settings` field without its row in `docs/site/configuration.md`.
+- A test skipped, retried or loosened to pass.
+
+## Conventions
+
+- Python: `X | None`, SQLAlchemy 2.0 `session.scalars(sa.select(...))`, no docstrings, comments only for a non-obvious invariant.
+- SPA: no `title` attributes, design tokens only (no literal colors or spacing), every API call through `api/client.ts`.
+- US English in code, UI, API messages and the guide.
+- Commits are conventional (`fix:`, `feat:` …), one per change; a pull request's title is a plain sentence.
+
+Comment on what is wrong and why, with the rule or the failure path. Skip style points the formatters (Prettier, ESLint, Stylelint) already enforce.
