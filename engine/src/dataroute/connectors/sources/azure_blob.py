@@ -3,6 +3,7 @@ import functools
 import io
 import itertools
 import json
+import logging
 import math
 import posixpath
 import re
@@ -10,12 +11,14 @@ import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Callable, Iterator
 
 from dataroute import cloud
 from dataroute.config import Settings
+from dataroute.connectors import changefeed
 from dataroute.connectors.base import BaseSource, JsonText, SourceSchema
 from dataroute.connectors.blob import (
     _Blob,
@@ -79,11 +82,31 @@ _JSON_FILE_BYTES = 64 << 20
 # is not a snapshot, and a blob committed while it ran can carry an older time than one it
 # returned, so following the newest time seen would skip it for good.
 _SETTLE = timedelta(seconds=60)
+# A change feed segment's time is approximate within 15 minutes (Microsoft): a file changed at T
+# has its record in a segment dated at most T + 15 minutes, so only files changed 15 minutes, and
+# 15 more of margin, before the newest consumable segment are taken. The feed is read from two
+# hours before the last run's place: the hour before a record's time, and those 15 minutes.
+_FEED_SETTLE = timedelta(minutes=30)
+_FEED_LOOKBACK = timedelta(hours=2)
 _INT_RANGES = {"smallint": 1 << 15, "integer": 1 << 31, "bigint": 1 << 63}
+
+
+log = logging.getLogger(__name__)
 
 
 class _Canceled(Exception):
     pass
+
+
+@dataclass
+class _Found:
+    # A stream's files as a run found them, oldest first: by listing the folder, or from the
+    # change feed (by_feed). An INCREMENTAL read leaves those changed at or after the cut-off for
+    # a later run.
+    files: list[_Blob]
+    cutoff: datetime | None
+    fmt: str | None
+    by_feed: bool = False
 
 
 class _Body(io.RawIOBase):
@@ -315,7 +338,10 @@ class AzureBlobSource(BaseSource):
     cloud_database = cloud.AZURE_BLOB
     cloud_replaces = ("sas_token",)
     cloud_needs = {
-        cloud.AZURE: "The app needs the Storage Blob Data Reader role on the storage account or the container.",
+        cloud.AZURE: (
+            "The app needs the Storage Blob Data Reader role on the storage account or the container; to find "
+            "new files from the change feed, on the account, or on its $blobchangefeed container too."
+        ),
     }
     config_schema = {
         "type": "object",
@@ -342,8 +368,9 @@ class AzureBlobSource(BaseSource):
                 "x-secret": True,
                 "description": (
                     "A shared access signature with Read and List permissions, from sv= to sig=; for a "
-                    "SAS on one container, set Container too. Leave blank for a container open to "
-                    "anonymous reads. Stored encrypted; never returned."
+                    "SAS on one container, set Container too. To find new files from the change feed it "
+                    "must also read the $blobchangefeed container: an account SAS. Leave blank for a "
+                    "container open to anonymous reads. Stored encrypted; never returned."
                 ),
             },
         },
@@ -377,6 +404,24 @@ class AzureBlobSource(BaseSource):
                 "description": (
                     "Only files whose names hold this text are read, matching case, as when a folder mixes "
                     "kinds of file. The name is the file's own, without its folders. Leave blank for every file."
+                ),
+            },
+            "file_discovery": {
+                "type": "string",
+                "title": "Find new files by",
+                "enum": ["listing", "change_feed"],
+                "x-enum-titles": {"listing": "Listing the folder", "change_feed": "The account's change feed"},
+                "default": "listing",
+                # How new files are found, not what they hold: it can change once the pipeline exists.
+                "x-editable": True,
+                "x-when": {"file_format": list(_FORMAT_ORDER)},
+                "description": (
+                    "How an INCREMENTAL run finds the files changed since the last one: by listing every "
+                    "file in the folder, or from the storage account's change feed, for a folder of many "
+                    "files. The change feed must be turned on (the account's Data protection, Enable blob "
+                    "change feed) and readable by the sign-in; a file is found an hour or two after it "
+                    "lands, and a first run, or one after a restart, lists the folder once. A FULL_LOAD "
+                    "always lists."
                 ),
             },
             "json_columns": {
@@ -455,9 +500,11 @@ class AzureBlobSource(BaseSource):
         self._full_snapshot = False
         self._version: int | None = None
         self._resume: dict | None = None
-        # The listing discover made, which the read that follows takes instead of listing again.
-        self._listings: dict[str, tuple[list[_Blob], datetime | None, str | None]] = {}
+        # The files discover found, which the read that follows takes instead of finding them again.
+        self._listings: dict[str, _Found] = {}
         self._concurrency = 1
+        # This run's place in the change feed, for discovery_checkpoint().
+        self._discovered: dict | None = None
 
     def connect(self, config: dict) -> None:
         # Checked here as well as in config_schema: /test connects a stored config without
@@ -502,19 +549,21 @@ class AzureBlobSource(BaseSource):
 
     def discover(self, stream: str) -> SourceSchema:
         container = self._require_container()
-        listing = self._files(container, stream)
+        found = self._find(container, stream)
         # A listing is a request per 5,000 files, minutes for a large folder: the read that
         # follows takes this one rather than listing again.
-        self._listings[stream] = listing
-        files, _, fmt = listing
+        self._listings[stream] = found
+        files, fmt = found.files, found.fmt
         if fmt == "delta":
             schema = self._discover_delta(container, stream)
             self._schemas[stream] = schema
             return schema
         options = self._settings(fmt)
-        columns: dict[str, str | None] = {}
-        if files and options.get("json_columns") == "payload":
-            columns[PAYLOAD_COLUMN] = "jsonb"
+        # From the change feed, the newest files are only those that changed: the folder's columns
+        # as the last run had them, widened by these.
+        columns: dict[str, str | None] = dict(self.discovery_position["columns"]) if found.by_feed else {}
+        if (files or columns) and options.get("json_columns") == "payload":
+            columns = {PAYLOAD_COLUMN: "jsonb"}
         elif files:
             # Oldest first, so a column keeps its place as the folder gains newer ones.
             for blob in files[-_SAMPLE_FILES:]:
@@ -538,8 +587,13 @@ class AzureBlobSource(BaseSource):
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
         container = self._require_container()
         schema = self._schemas.get(stream) or self.discover(stream)
-        files, started, fmt = self._listings.pop(stream, None) or self._files(container, stream)
+        found = self._listings.pop(stream, None)
+        if found is None or (found.by_feed and not self.discovery_position):
+            # A refill reads every file: the executor clears the place in the feed for it.
+            found = self._find(container, stream)
+        files, fmt = found.files, found.fmt
         self._resume = None
+        self._discovered = None
         limit = (state or {}).get("row_limit")
         if limit and fmt == "delta":
             raise PipelineConfigError(self.row_cap_problem({"file_format": "delta"}))
@@ -555,8 +609,8 @@ class AzureBlobSource(BaseSource):
                     f"A folder of files is read incrementally only by {MODIFIED_COLUMN}, "
                     f"not {state.get('cursor_column')!r}"
                 )
-            if started is not None:
-                files = [f for f in files if f.modified < started - _SETTLE]
+            if found.cutoff is not None:
+                files = [f for f in files if f.modified < found.cutoff]
             # Strictly after, whatever the write mode: the watermark is older than the settle
             # cut-off of the run that set it, so every file at exactly that time was listed and
             # read then. The engine's inclusive boundary re-read the newest file on every run.
@@ -581,6 +635,7 @@ class AzureBlobSource(BaseSource):
                     # cap can't fail the run.
                     previous = files[index - 1]
                     self._resume = {"cursor": previous.modified, "key": [previous.name]}
+                    self._discovered = self._place(found, data_columns, state)
                     return
                 for row_number, row in enumerate(self._rows(container, blob, fmt, options, data=fetch()), 1):
                     count += 1
@@ -605,6 +660,23 @@ class AzureBlobSource(BaseSource):
                     yield self._record(stream, blob, row_number, values)
         finally:
             fetched.close()
+        self._discovered = self._place(found, data_columns, state)
+
+    def _place(self, found: _Found, columns: dict, state: dict | None) -> dict | None:
+        # Where the next change-feed run reads from: before it, every file was read or was at or
+        # below the watermark. After a capped run's last file, since its pass carries on there;
+        # else after this run's cut-off, never before the last run's place. With the folder's
+        # columns, which the next run's discover starts from.
+        if self.read_options.get("file_discovery") != "change_feed" or state is None or found.cutoff is None:
+            return None
+        if self._resume is not None:
+            place = self._resume["cursor"]
+        else:
+            place = found.cutoff
+            before = (self.discovery_position or {}).get("from")
+            if found.by_feed and before:
+                place = max(place, datetime.fromisoformat(before))
+        return {"from": place.isoformat(), "columns": dict(columns)}
 
     def _fetched(self, container: str, files: list[_Blob]) -> Iterator[tuple[_Blob, Callable[[], bytes | None]]]:
         # Each file in the order given, with what waits for its bytes: fetched ahead, up to
@@ -664,27 +736,11 @@ class AzureBlobSource(BaseSource):
         # the newer file's wins), and that format. With none set, the format most of its files
         # have: what the wizard offers first, and how a pipeline made before formats were a
         # pipeline setting reads.
-        whole = stream == WHOLE_CONTAINER
-        folder = "" if whole else stream.strip("/")
-        if not folder and not whole:
-            raise PipelineConfigError(f"Choose a folder, or {WHOLE_CONTAINER} for the whole container")
-        prefix = folder + "/" if folder else ""
+        prefix, delta = self._folder(container, stream)
+        if delta:
+            return [], None, "delta"
         chosen = self.read_options.get("file_format")
         contains = self.read_options.get("file_name_contains") or None
-        if whole and self._service.has_blobs(container, _DELTA_LOG):
-            raise PipelineConfigError("The container is itself a Delta table: a Delta table is read from a folder")
-        if not whole and self._is_delta(container, folder):
-            if chosen not in (None, "delta"):
-                raise PipelineConfigError(
-                    f"{folder} is a Delta table: read as {chosen} files it would include rows the table "
-                    f"has deleted. Choose Delta table as its file format"
-                )
-            if contains:
-                raise PipelineConfigError(f"{folder} is a Delta table, read whole: leave File names containing blank")
-            return [], None, "delta"
-        if chosen == "delta":
-            where = "The container" if whole else folder
-            raise PipelineConfigError(f"{where} isn't a Delta table: it has no {_DELTA_LOG.rstrip('/')} folder")
         blobs, started = self._service.blobs(container, prefix)
         # The files of a Delta table below are the table's, and include rows it has deleted.
         tables = _tables(blob.name[len(prefix):] for blob in blobs)
@@ -703,6 +759,90 @@ class AzureBlobSource(BaseSource):
         files = sorted(found.get(fmt, []), key=lambda b: (b.modified, b.name))
         return files, started, fmt
 
+    def _folder(self, container: str, stream: str) -> tuple[str, bool]:
+        # The stream's prefix in the container, and whether it is a Delta table; refused when it
+        # can't be read as the pipeline's format says.
+        whole = stream == WHOLE_CONTAINER
+        folder = "" if whole else stream.strip("/")
+        if not folder and not whole:
+            raise PipelineConfigError(f"Choose a folder, or {WHOLE_CONTAINER} for the whole container")
+        chosen = self.read_options.get("file_format")
+        if whole and self._service.has_blobs(container, _DELTA_LOG):
+            raise PipelineConfigError("The container is itself a Delta table: a Delta table is read from a folder")
+        if not whole and self._is_delta(container, folder):
+            if chosen not in (None, "delta"):
+                raise PipelineConfigError(
+                    f"{folder} is a Delta table: read as {chosen} files it would include rows the table "
+                    f"has deleted. Choose Delta table as its file format"
+                )
+            if self.read_options.get("file_name_contains"):
+                raise PipelineConfigError(f"{folder} is a Delta table, read whole: leave File names containing blank")
+            return folder + "/", True
+        if chosen == "delta":
+            where = "The container" if whole else folder
+            raise PipelineConfigError(f"{where} isn't a Delta table: it has no {_DELTA_LOG.rstrip('/')} folder")
+        return (folder + "/" if folder else ""), False
+
+    def _find(self, container: str, stream: str) -> _Found:
+        # The stream's files as this run finds them: from the change feed when the pipeline reads
+        # it and has a place in it, else by listing the folder.
+        if self.read_options.get("file_discovery") == "change_feed":
+            found = self._from_feed(container, stream)
+            if found is not None:
+                return found
+        files, started, fmt = self._files(container, stream)
+        return _Found(files, started - _SETTLE if started else None, fmt)
+
+    def _from_feed(self, container: str, stream: str) -> _Found | None:
+        # The files the change feed says changed since the last run's place in it, with their
+        # properties now, as a listing would give them; None when a listing must stand in (no
+        # place yet, or the feed no longer reaches back to it). Every run checks the feed is on.
+        chosen = self.read_options.get("file_format")
+        if chosen is None:
+            raise PipelineConfigError("Finding new files from the change feed needs the pipeline's file format: choose one")
+        if chosen == "delta":
+            return None
+        state = changefeed.feed_state(self._service)
+        position = self.discovery_position or {}
+        if not position.get("from") or position.get("columns") is None:
+            return None
+        since = datetime.fromisoformat(position["from"]) - _FEED_LOOKBACK
+        if state.last_consumable is None or state.earliest is None or state.earliest > since:
+            log.info("The change feed doesn't reach back to %s: listing the folder instead", since.isoformat())
+            return None
+        prefix, _ = self._folder(container, stream)
+        contains = self.read_options.get("file_name_contains") or None
+        names = [
+            name for name in changefeed.created(self._service, container, prefix, since, state.last_consumable)
+            if _format_of(name) == chosen and not _hidden(name[len(prefix):])
+            and (not contains or contains in posixpath.basename(name))
+        ]
+        names = self._outside_tables(container, prefix, names)
+        with ThreadPoolExecutor(self._concurrency, thread_name_prefix="blob-head") as pool:
+            found = [b for b in pool.map(lambda n: self._service.properties(container, n), names) if b is not None]
+        cutoff = state.last_consumable - _FEED_SETTLE
+        if state.server_time is not None:
+            cutoff = min(cutoff, state.server_time - _SETTLE)
+        return _Found(sorted(found, key=lambda b: (b.modified, b.name)), cutoff, chosen, by_feed=True)
+
+    def _outside_tables(self, container: str, prefix: str, names: list[str]) -> list[str]:
+        # The names not inside a Delta table below the folder, whose files hold rows the table has
+        # deleted. A listing sees each table's _delta_log among its names; the feed names only what
+        # changed, so each folder above a file is asked once.
+        tables: dict[str, bool] = {}
+
+        def is_table(folder: str) -> bool:
+            if folder not in tables:
+                tables[folder] = self._service.has_blobs(container, f"{prefix}{folder}/{_DELTA_LOG}")
+            return tables[folder]
+
+        out = []
+        for name in names:
+            parts = name[len(prefix):].split("/")[:-1]
+            if not any(is_table("/".join(parts[: i + 1])) for i in range(len(parts))):
+                out.append(name)
+        return out
+
     def _settings(self, fmt: str | None) -> dict:
         # The pipeline's settings as this read uses them: the format, the file name filter when
         # set, and every option of the format with its default filled in, so a pipeline made from
@@ -712,6 +852,8 @@ class AzureBlobSource(BaseSource):
         out = {"file_format": fmt}
         if self.read_options.get("file_name_contains"):
             out["file_name_contains"] = self.read_options["file_name_contains"]
+        if fmt != "delta":
+            out["file_discovery"] = self.read_options.get("file_discovery", "listing")
         if fmt == "csv":
             given = {k: v for k, v in self.read_options.items() if k.startswith("csv_")}
             out.update(_CSV_DEFAULTS, **given)
@@ -951,6 +1093,9 @@ class AzureBlobSource(BaseSource):
 
     def resume_position(self) -> dict | None:
         return self._resume
+
+    def discovery_checkpoint(self) -> dict | None:
+        return self._discovered
 
     def cdc_prerequisite_problems(self, stream: str) -> list[str]:
         container = self._require_container()

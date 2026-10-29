@@ -20,6 +20,15 @@ export const BLOB_READ_SCHEMA: ReadSchema = {
       title: 'File names containing',
       'x-when': { file_format: ['csv', 'parquet', 'jsonl', 'json'] },
     },
+    file_discovery: {
+      type: 'string',
+      title: 'Find new files by',
+      enum: ['listing', 'change_feed'],
+      default: 'listing',
+      'x-editable': true,
+      'x-when': { file_format: ['csv', 'parquet', 'jsonl', 'json'] },
+      'x-enum-titles': { listing: 'Listing the folder', change_feed: "The account's change feed" },
+    },
     json_columns: {
       type: 'string',
       title: 'Columns',

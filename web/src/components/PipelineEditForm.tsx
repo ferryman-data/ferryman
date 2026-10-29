@@ -10,7 +10,8 @@ import {
 import { deleteStrategyInvalidReason, writeModeInvalidReason } from '../wizard/matrix'
 import BehaviorStep from '../wizard/BehaviorStep'
 import KeyStep from '../wizard/KeyStep'
-import { describeReadOptions } from '../wizard/readOptions'
+import ReadOptionFields from '../wizard/ReadOptionFields'
+import { describeReadOptions, editableReadSchema, shownReadOptions } from '../wizard/readOptions'
 import RouteLabel from './RouteLabel'
 import { writesToText } from '../lib/target'
 import ScheduleFields, { RunTimeoutField } from './ScheduleFields'
@@ -61,6 +62,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [minIntervalSeconds, setMinIntervalSeconds] = useState(cfg?.min_interval_seconds ?? 60)
   const [runTimeoutSeconds, setRunTimeoutSeconds] = useState(pipeline.run_timeout_seconds ?? null)
   const [maxRowsPerRun, setMaxRowsPerRun] = useState(pipeline.max_rows_per_run ?? null)
+  // The read settings the user changed, of those an existing pipeline may change (x-editable).
+  const [readOptionsEdit, setReadOptionsEdit] = useState<ReadOptions>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -80,7 +83,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   }, [])
 
   // How the source reads the stream (a folder's file settings): fixed once the pipeline exists, like
-  // its route, and the columns are read with them.
+  // its route, and the columns are read with them; only an x-editable one (how new files are found)
+  // can change, and it decides no columns.
   const savedReadOptions = (pipeline.read_config as { options?: ReadOptions } | null)?.options
   // The route is locked, so the schema is fetched once for the PK picker and cursor list.
   useEffect(() => {
@@ -132,6 +136,11 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const destConnector = connectors.find((c) => c.role === 'destination' && c.name === destConn?.connector)
   // Stable without a memo: the catalog entry's own array, or the one empty array.
   const supportedRead = sourceConnector?.supported_strategies ?? NO_STRATEGIES
+  const readSchema = savedReadOptions ? sourceConnector?.read_schema : undefined
+  const editableRead = readSchema ? editableReadSchema(readSchema) : null
+  const readValues = readSchema
+    ? shownReadOptions(readSchema, { ...savedReadOptions, ...readOptionsEdit })
+    : {}
 
   // No cursor columns at all: the table can't be followed (a Delta table with no column
   // that orders).
@@ -194,6 +203,14 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     !deleteReason(deleteStrategy) &&
     (readStrategy !== 'INCREMENTAL' || Boolean(cursor))
 
+  // The server keeps the fixed settings and the namespace; only what changed is sent.
+  const readConfig = () => {
+    const config: Record<string, unknown> = {}
+    if (readStrategy === 'INCREMENTAL') config.cursor_column = cursor
+    if (Object.keys(readOptionsEdit).length > 0) config.options = readOptionsEdit
+    return Object.keys(config).length > 0 ? config : null
+  }
+
   const save = async () => {
     setError(null)
     setBusy(true)
@@ -202,7 +219,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         name: name.trim(),
         description: description.trim() ? description : null,
         read_strategy: readStrategy,
-        read_config: readStrategy === 'INCREMENTAL' ? { cursor_column: cursor } : null,
+        read_config: readConfig(),
         write_mode: writeMode,
         delete_strategy: deleteStrategy,
         type_change: typeChange,
@@ -241,12 +258,17 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             place: pipeline.writes_to ? writesToText(pipeline.writes_to) : null,
           }}
         />
-        {savedReadOptions && sourceConnector?.read_schema && (
-          <span className="muted small">
-            {describeReadOptions(sourceConnector.read_schema, savedReadOptions)}
-          </span>
+        {readSchema && savedReadOptions && (
+          <span className="muted small">{describeReadOptions(readSchema, savedReadOptions)}</span>
         )}
       </div>
+      {editableRead && (
+        <ReadOptionFields
+          schema={editableRead}
+          values={readValues}
+          onChange={(key, value) => setReadOptionsEdit((edits) => ({ ...edits, [key]: value }))}
+        />
+      )}
 
       {error && <p className="error">{error}</p>}
 

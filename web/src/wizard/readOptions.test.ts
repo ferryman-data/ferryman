@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { BLOB_READ_SCHEMA } from '../test/readSchema'
-import { describeReadOptions, readOptionFields, readOptionProblem, shownReadOptions } from './readOptions'
+import {
+  describeReadOptions,
+  editableReadSchema,
+  readOptionFields,
+  readOptionProblem,
+  shownReadOptions,
+} from './readOptions'
 
 describe('read options', () => {
   it('shows CSV settings, with their defaults, only for CSV', () => {
     expect(shownReadOptions(BLOB_READ_SCHEMA, { file_format: 'csv' })).toEqual({
       file_format: 'csv',
+      file_discovery: 'listing',
       csv_delimiter: 'comma',
       csv_header: true,
     })
@@ -14,6 +21,7 @@ describe('read options', () => {
       shownReadOptions(BLOB_READ_SCHEMA, { file_format: 'parquet', csv_delimiter: 'semicolon' }),
     ).toEqual({
       file_format: 'parquet',
+      file_discovery: 'listing',
     })
   })
 
@@ -27,10 +35,15 @@ describe('read options', () => {
   it('offers the file name filter for every file format but a Delta table, and sends it only when set', () => {
     const fields = (options: Record<string, string>) =>
       readOptionFields(BLOB_READ_SCHEMA, shownReadOptions(BLOB_READ_SCHEMA, options)).map(([k]) => k)
-    expect(fields({ file_format: 'parquet' })).toEqual(['file_format', 'file_name_contains'])
+    expect(fields({ file_format: 'parquet' })).toEqual([
+      'file_format',
+      'file_name_contains',
+      'file_discovery',
+    ])
     expect(fields({ file_format: 'delta' })).toEqual(['file_format'])
     expect(shownReadOptions(BLOB_READ_SCHEMA, { file_format: 'parquet', file_name_contains: '' })).toEqual({
       file_format: 'parquet',
+      file_discovery: 'listing',
     })
     expect(
       shownReadOptions(BLOB_READ_SCHEMA, { file_format: 'delta', file_name_contains: '_Added_' }),
@@ -43,10 +56,12 @@ describe('read options', () => {
   it('offers JSON read whole for JSON and JSON Lines, one column per field by default', () => {
     expect(shownReadOptions(BLOB_READ_SCHEMA, { file_format: 'jsonl' })).toEqual({
       file_format: 'jsonl',
+      file_discovery: 'listing',
       json_columns: 'fields',
     })
     expect(shownReadOptions(BLOB_READ_SCHEMA, { file_format: 'parquet', json_columns: 'payload' })).toEqual({
       file_format: 'parquet',
+      file_discovery: 'listing',
     })
     expect(describeReadOptions(BLOB_READ_SCHEMA, { file_format: 'json', json_columns: 'payload' })).toBe(
       'File format: JSON · Columns: The whole object, as payload',
@@ -67,5 +82,14 @@ describe('read options', () => {
         csv_header: false,
       }),
     ).toBe('File format: CSV · Delimiter: Semicolon (;) · First row names the columns: no')
+  })
+
+  // How new files are found decides no columns, so an existing pipeline may change it: the edit
+  // form offers it as a field, not in the fixed settings' words.
+  it('sets apart the settings an existing pipeline may change', () => {
+    expect(Object.keys(editableReadSchema(BLOB_READ_SCHEMA).properties ?? {})).toEqual(['file_discovery'])
+    expect(
+      describeReadOptions(BLOB_READ_SCHEMA, { file_format: 'parquet', file_discovery: 'change_feed' }),
+    ).toBe('File format: Parquet')
   })
 })

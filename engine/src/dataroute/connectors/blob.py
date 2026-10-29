@@ -70,7 +70,7 @@ def _connection_pool(host: str, address: str, connections: int = 1):
 
     retry = urllib3.Retry(
         total=_RETRIES, connect=_RETRIES, read=_RETRIES, status=_RETRIES, other=_RETRIES,
-        backoff_factor=_BACKOFF_SECONDS, status_forcelist=_RETRY_STATUSES, allowed_methods=frozenset({"GET", "DELETE"}),
+        backoff_factor=_BACKOFF_SECONDS, status_forcelist=_RETRY_STATUSES, allowed_methods=frozenset({"GET", "HEAD", "DELETE"}),
         respect_retry_after_header=True, raise_on_status=False, redirect=False,
     )
     pool_kw = {
@@ -158,7 +158,10 @@ class _BlobService:
         if response.status < 300:
             return response
         body = self._discard(response)
-        reason = _error_reason(body, response.status)
+        # A HEAD's refusal has no body: its code is only in x-ms-error-code.
+        reason = _error_reason(body, response.status) if body else (
+            response.headers.get("x-ms-error-code") or f"HTTP {response.status}"
+        )
         if response.status == 404 and reason.startswith("ContainerNotFound"):
             raise PipelineConfigError(f"Azure Storage has no container {path.split('/')[0]!r}")
         if response.status == 412:
@@ -239,6 +242,28 @@ class _BlobService:
 
     def get(self, container: str, blob: _Blob):
         return self.request(f"{container}/{blob.name}", {}, self._unchanged(blob))
+
+    def read(self, container: str, name: str) -> tuple[bytes, dict]:
+        # A whole blob by name, and the answer's headers: the change feed's own files.
+        return self._fetch(f"{container}/{name}", {})
+
+    def properties(self, container: str, name: str) -> _Blob | None:
+        # A blob as a listing gives it (Get Blob Properties): its Last-Modified, size and ETag
+        # now. None once it is gone.
+        try:
+            response = self.request(f"{container}/{name}", {}, method="HEAD")
+        except _Refused as exc:
+            if exc.status == 404:
+                return None
+            raise
+        headers = response.headers
+        self._discard(response)
+        return _Blob(
+            name=name,
+            modified=parsedate_to_datetime(headers["Last-Modified"]),
+            size=int(headers.get("Content-Length") or 0),
+            etag=headers.get("ETag") or "",
+        )
 
     def get_range(self, container: str, blob: _Blob, start: int, end: int) -> bytes:
         body, _ = self._fetch(f"{container}/{blob.name}", {}, {**self._unchanged(blob), "x-ms-range": f"bytes={start}-{end}"})

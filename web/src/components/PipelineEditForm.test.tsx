@@ -231,6 +231,38 @@ describe('PipelineEditForm', () => {
     expect(update.mock.calls[0][1].read_config).toBeNull()
   })
 
+  // How new files are found decides no columns, so it is the one file setting that can change.
+  it('offers how new files are found and sends only that change', async () => {
+    stubCatalog()
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([
+      {
+        name: 'postgres',
+        display_name: 'PostgreSQL',
+        role: 'source',
+        config_schema: {},
+        read_schema: BLOB_READ_SCHEMA,
+      },
+    ])
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+    renderForm(
+      pipeline({ read_config: { cursor_column: 'updated_at', options: { file_format: 'parquet' } } }),
+    )
+    // A pipeline saved before the setting existed lists its folder, the default.
+    expect(await screen.findByRole('radio', { name: 'Listing the folder' })).toBeChecked()
+    expect(screen.getByText('File format: Parquet')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: "The account's change feed" }))
+    expect(screen.getByRole('radio', { name: "The account's change feed" })).toBeChecked()
+    const save = screen.getByText('Save changes') as HTMLButtonElement
+    await waitFor(() => expect(save.disabled).toBe(false))
+    fireEvent.click(save)
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1].read_config).toEqual({
+      cursor_column: 'updated_at',
+      options: { file_discovery: 'change_feed' },
+    })
+    expect(api.streamSchema).toHaveBeenCalledTimes(1)
+  })
+
   it('still lets unrelated edits save when the source schema cannot be read', async () => {
     // Blocking on an unloaded schema would stop renaming a pipeline whose source is down.
     stubCatalog()

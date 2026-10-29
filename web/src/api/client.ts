@@ -68,6 +68,8 @@ export interface JsonSchemaProp {
   // values) of other settings this one is shown for.
   'x-enum-titles'?: Record<string, string>
   'x-when'?: Record<string, string | string[]>
+  // A read setting an existing pipeline may change, since it doesn't decide the columns.
+  'x-editable'?: boolean
 }
 
 // A table inside its namespace, as the server says to show it: sales.orders, lake/sales/orders.

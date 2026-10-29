@@ -34,10 +34,21 @@ export function readOptionProblem(schema: ReadSchema, shown: ReadOptions): strin
   return null
 }
 
-// A saved pipeline's settings in words, for the edit form, which shows them but can't change them.
+// The settings an existing pipeline may change (x-editable: how new files are found), which the
+// edit form offers; the rest decide its columns and are fixed.
+export function editableReadSchema(schema: ReadSchema): ReadSchema {
+  return {
+    properties: Object.fromEntries(
+      Object.entries(schema.properties ?? {}).filter(([, prop]) => prop['x-editable']),
+    ),
+  }
+}
+
+// A saved pipeline's fixed settings in words, for the edit form, which shows them but can't
+// change them.
 export function describeReadOptions(schema: ReadSchema, options: ReadOptions): string {
   return readOptionFields(schema, options)
-    .filter(([key]) => key in options)
+    .filter(([key, prop]) => key in options && !prop['x-editable'])
     .map(([key, prop]) => {
       const value = options[key]
       const text =

@@ -99,9 +99,12 @@ class BaseSource(ABC):
     # whose every request signs in (Blob Storage) and whose read can outlast one token.
     renew_cloud_token: Callable[[], str] | None = None
     # JSON Schema of the settings a pipeline gives this source on how to read its stream (a
-    # folder's file format), stored as read_config.options and fixed once the pipeline exists.
-    # Empty: the source takes none.
+    # folder's file format), stored as read_config.options and fixed once the pipeline exists,
+    # except a property marked x-editable, which doesn't decide the columns. Empty: none.
     read_schema: dict = {}
+    # The last run's discovery_checkpoint(), set by the executor on this instance before
+    # discover(), as read_options is; None for a first run, after a restart, or a refill.
+    discovery_position: dict | None = None
     # Those settings, checked, set by validation.apply_read_options on this instance before
     # connect(), as cloud_token is. Empty when the pipeline gives none.
     read_options: dict = {}
@@ -134,6 +137,12 @@ class BaseSource(ABC):
     def resume_position(self) -> dict | None:
         # Where the last capped extract() stopped ({"cursor": value, "key": [values]}, raw: the
         # executor serializes them as it does a watermark), or None when it read to the end.
+        return None
+
+    def discovery_checkpoint(self) -> dict | None:
+        # How an INCREMENTAL source found what changed, for its next run (a Blob Storage folder's
+        # place in the change feed), stored in the checkpoint beside the watermark as
+        # "discovery", JSON as it is. None: the source has none.
         return None
 
     def list_namespaces(self) -> list[str]:

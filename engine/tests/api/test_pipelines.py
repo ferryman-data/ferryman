@@ -1756,6 +1756,42 @@ def test_read_options_are_fixed_once_the_pipeline_exists(client, user):
     assert kept.json()["read_config"]["options"] == _CSV
 
 
+def test_a_read_option_marked_editable_changes_on_update_and_the_others_stay_fixed(client, user):
+    # How new files are found decides no column, and an existing pipeline must be able to turn
+    # the change feed on without being made again, which would read every file again.
+    _login(client, user)
+    s, d = _blob_connections(client)
+    p = client.post(
+        "/pipelines", json=_payload(s, d, read_config={"cursor_column": "_file_modified_at", "options": _CSV})
+    ).json()
+    # The edit form sends only what it may change.
+    alone = client.patch(
+        f"/pipelines/{p['id']}",
+        json={"read_config": {"cursor_column": "_file_modified_at", "options": {"file_discovery": "change_feed"}}},
+    )
+    assert alone.status_code == 200, alone.text
+    assert alone.json()["read_config"]["options"] == {**_CSV, "file_discovery": "change_feed"}
+    # The whole set, its fixed settings unchanged, is taken too.
+    whole = client.patch(
+        f"/pipelines/{p['id']}",
+        json={"read_config": {"cursor_column": "_file_modified_at", "options": {**_CSV, "file_discovery": "listing"}}},
+    )
+    assert whole.status_code == 200, whole.text
+    assert whole.json()["read_config"]["options"]["file_discovery"] == "listing"
+    with_fixed = client.patch(
+        f"/pipelines/{p['id']}",
+        json={"read_config": {"cursor_column": "_file_modified_at", "options": {"csv_delimiter": "tab", "file_discovery": "listing"}}},
+    )
+    assert with_fixed.status_code == 400
+    assert "file settings" in with_fixed.json()["detail"]
+    unknown = client.patch(
+        f"/pipelines/{p['id']}",
+        json={"read_config": {"cursor_column": "_file_modified_at", "options": {"file_discovery": "psychic"}}},
+    )
+    assert unknown.status_code == 400
+    assert "file_discovery" in unknown.json()["detail"]
+
+
 def test_a_pipeline_stops_on_a_type_change_unless_set_to_rebuild(client, user):
     _login(client, user)
     s, d = _connections(client)

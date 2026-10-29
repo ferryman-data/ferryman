@@ -518,11 +518,12 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setReadOptionsRead(null)
   }
   // The settings decide the columns, so the key and cursor picked under the old ones go, as
-  // they do when the table changes.
+  // they do when the table changes; an x-editable one (how new files are found) decides none.
   const changeReadOption = async (key: string, value: string | boolean) => {
     if (!readSchema) return
     const edits = { ...readOptionsEdit, [key]: value }
     setReadOptionsEdit(edits)
+    if (readSchema.properties?.[key]?.['x-editable']) return
     setColumns({})
     setPkEdit([])
     setSourceKey([])

@@ -118,7 +118,7 @@ def _full_read(pipeline: Pipeline, state: dict | None) -> dict | None:
     if pipeline.read_strategy == ReadStrategy.CDC:
         return {**state, "lsn": None, "checkpoint": None}
     if pipeline.read_strategy == ReadStrategy.INCREMENTAL:
-        return {k: v for k, v in state.items() if k not in _CAPPED} | {"cursor_value": None}
+        return {k: v for k, v in state.items() if k not in _CAPPED and k != "discovery"} | {"cursor_value": None}
     return state
 
 
@@ -268,6 +268,9 @@ class RunExecutor:
             destination.connect(resolved_dest)
             self._require_namespace(destination, resolved_dest)
 
+            # Where the last run found what changed (a folder's place in the change feed), which
+            # discover already needs.
+            source.discovery_position = (state or {}).get("discovery")
             schema = source.discover(pipeline.stream)
             validate_source_stream(pipeline, source, schema)
             prepared = destination.prepare_staging_table(
@@ -279,6 +282,7 @@ class RunExecutor:
                 # this run reads the source in full, as a restart from the beginning would,
                 # and the merge fills it. Nothing has been read yet.
                 state, prior_cursor_value = _full_read(pipeline, state), None
+                source.discovery_position = None
             known_missing = set(pipeline.columns_not_in_source or [])
             schema_changes = list(prepared.changes) + [
                 {"column": c, "change": "no_longer_in_source"}
@@ -361,6 +365,9 @@ class RunExecutor:
                         "key": [_serialize_cursor(v) for v in resume["key"]],
                     }
                     watermark["key_columns"] = state["key_columns"]
+                discovery = source.discovery_checkpoint()
+                if discovery is not None:
+                    watermark["discovery"] = discovery
                 # Checked before the merge: failing at the SUCCEEDED commit left the data
                 # written but no watermark, so every retry reloaded the table and failed.
                 try:
@@ -656,6 +663,10 @@ class RunExecutor:
                 and checkpoint.get("key_columns") == state["key_columns"]
             ):
                 state["resume"] = checkpoint["resume"]
+        # Kept only with the watermark it was measured with; a restart starts without one, and the
+        # source finds its files as on a first run (a folder is listed).
+        if checkpoint and checkpoint.get("discovery") is not None and checkpoint.get("cursor_column") == cursor_column:
+            state["discovery"] = checkpoint["discovery"]
         return state, cursor_column, prior_value
 
     def _load_checkpoint(self, pipeline_id: uuid.UUID, run_id: uuid.UUID) -> dict | None:
