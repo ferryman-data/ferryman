@@ -16,6 +16,7 @@ from decimal import Decimal
 from email.utils import format_datetime
 from pathlib import Path
 from types import SimpleNamespace
+from xml.sax.saxutils import escape as xml_escape
 
 import psycopg2
 import fastavro
@@ -89,6 +90,8 @@ class FakeStorage:
         self.containers: dict[str, dict[str, tuple[bytes, datetime, str]]] = {"data": {}}
         self.requests: list[tuple[str, dict]] = []
         self.page_size = 5000
+        # How Storage orders names, for a listing and its startFrom: ours unless a test says.
+        self.order = lambda name: name
         self.now = NOW
         self.refuse: dict[str, tuple[int, str]] = {}
         self.on_get = None
@@ -120,8 +123,14 @@ class FakeStorage:
             return self._fail(404, "ContainerNotFound")
         blobs = self.containers[container]
         if not blob:
-            names = sorted(n for n in blobs if n.startswith(query.get("prefix", "")))
-            start = int(query.get("marker", 0))
+            # A marker names where the next page starts, as Storage's do (opaque to the client).
+            start_from = query.get("marker", query.get("startFrom"))
+            names = sorted(
+                (n for n in blobs if n.startswith(query.get("prefix", ""))
+                 and (start_from is None or self.order(n) >= self.order(start_from))),
+                key=self.order,
+            )
+            start = 0
             size = min(self.page_size, int(query.get("maxresults", 5000)))
             page = names[start:start + size]
             items = "".join(
@@ -130,7 +139,9 @@ class FakeStorage:
                 f"</Properties></Blob>"
                 for n in page
             )
-            marker = f"<NextMarker>{start + size}</NextMarker>" if start + size < len(names) else "<NextMarker/>"
+            marker = (
+                f"<NextMarker>{xml_escape(names[start + size])}</NextMarker>" if start + size < len(names) else "<NextMarker/>"
+            )
             return _Response(f"<EnumerationResults><Blobs>{items}</Blobs>{marker}</EnumerationResults>".encode(), date_header)
         if blob not in blobs:
             return self._fail(404, "BlobNotFound", head=method == "HEAD")
@@ -903,9 +914,115 @@ def test_a_large_file_is_read_as_it_streams_among_files_fetched_ahead(storage, m
     assert [int(r["id"]) for r in _rows(source)] == list(range(1, 2001))
 
 
-def test_a_read_after_discover_lists_the_folder_once(storage):
+def _service(connections=8):
+    return blob._BlobService("acct", "192.0.2.10", sas=SAS, token=None, connections=connections)
+
+
+def _many(storage, count=2000):
+    # Names of the shapes folders have: dated, numbered, and a few of other characters.
+    names = [f"sales/2026/10/{i % 28 + 1:02}/order_{i:05}.json" for i in range(count)]
+    names += ["sales/README.md", "sales/Ünïcode.json", "sales/zz-last.json", "sales/_hidden/x.json"]
+    for n in names:
+        storage.put(n, b"{}", NOW - timedelta(hours=1))
+    return names
+
+
+def test_a_folder_is_listed_in_ranges_at_once_each_name_once(storage):
+    storage.page_size = 50
+    names = _many(storage)
+    found, started = _service().blobs("data", "sales/", ranges=8)
+    assert [b.name for b in found] == sorted(names)
+    assert started == NOW
+    listings = [u for u, _ in storage.requests if "comp=list" in u]
+    assert any("startFrom=" in u for u in listings)
+    # A range is split only once it has returned a full page: never more requests than twice the pages.
+    assert len(listings) <= 2 * (len(names) // 50 + 1)
+
+
+def test_a_read_lists_its_folder_in_ranges_on_its_threads(storage, monkeypatch):
+    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", "4")
+    storage.page_size = 10
+    for i in range(200):
+        storage.put(f"sales/{i:04}.csv", f"id\n{i}\n".encode(), NOW - timedelta(hours=1))
+    assert len(_rows(_source())) == 200
+    assert any("startFrom=" in u for u, _ in storage.requests)
+
+
+def test_ranges_list_every_name_whatever_order_storage_keeps(storage):
+    # A split point is our guess, compared as Python compares; Storage's order may differ. A range
+    # ends only at the next one's first name, matched exactly, so no name falls between.
+    storage.page_size = 30
+    names = _many(storage, 600)
+    storage.order = lambda name: name[::-1]
+    found, _ = _service().blobs("data", "sales/", ranges=8)
+    assert sorted(b.name for b in found) == sorted(names)
+    assert len(found) == len(names)
+
+
+def test_a_range_whose_end_is_deleted_meanwhile_reads_on(storage, mocker):
+    storage.page_size = 20
+    names = _many(storage, 400)
+    answer, deleted = storage.urlopen, []
+
+    def deleting(method, url, headers=None, **kwargs):
+        response = answer(method, url, headers, **kwargs)
+        if "startFrom=" in url and not deleted:
+            # The new range's first name goes before the range before it reaches it.
+            body = response.read()
+            first = body.split(b"<Name>")[1].split(b"</Name>")[0].decode()
+            del storage.containers["data"][first]
+            deleted.append(first)
+            response = type(response)(body, {"Date": format_datetime(NOW, usegmt=True)})
+        return response
+
+    mocker.patch.object(storage, "urlopen", side_effect=deleting)
+    found, _ = _service().blobs("data", "sales/", ranges=4)
+    assert deleted
+    assert {b.name for b in found} >= set(names) - set(deleted)
+    assert len(found) == len({b.name for b in found})
+
+
+def test_a_refused_range_fails_the_listing_and_leaves_no_thread(storage, mocker):
+    storage.page_size = 20
+    _many(storage, 400)
+    answer = storage.urlopen
+
+    def refusing(method, url, headers=None, **kwargs):
+        if "startFrom=" in url:
+            return storage._fail(403, "AuthorizationPermissionMismatch")
+        return answer(method, url, headers, **kwargs)
+
+    mocker.patch.object(storage, "urlopen", side_effect=refusing)
+    with pytest.raises(ConnectionError, match="AuthorizationPermissionMismatch"):
+        _service().blobs("data", "sales/", ranges=4)
+    assert not [t for t in threading.enumerate() if t.name.startswith("blob-list")]
+
+
+def test_one_range_or_a_limit_lists_page_after_page(storage):
+    storage.page_size = 50
+    names = _many(storage, 300)
+    assert [b.name for b in _service().blobs("data", "sales/")[0]] == sorted(names)
+    assert [b.name for b in _service().blobs("data", "sales/", limit=60, ranges=8)[0]] == sorted(names)[:60]
+    assert not any("startFrom=" in u for u, _ in storage.requests)
+
+
+@pytest.mark.parametrize(("low", "high", "expected"), [
+    ("p/a", None, "p/n"),            # the middle of the letters that follow
+    ("p/a5", "p/a9", "p/a7"),        # between two digits, a digit
+    ("p/a", "p/c", "p/b"),           # between the two
+    ("p/ab", "p/ac", "p/abc"),       # nothing between: a name after the lower one
+    ("p/z", None, "p/zc"),           # past the last character: deeper
+    ("p/a", "p/a0", None),           # nothing at all between
+])
+def test_a_split_point_lies_between_its_bounds(low, high, expected):
+    alphabet = sorted("0abcmyz")
+    assert blob._between(low, high, "p/", alphabet) == expected
+
+
+def test_a_read_after_discover_lists_the_folder_once(storage, monkeypatch):
     # A listing is a request per page of 5,000 names, minutes for a large folder: the run's read
     # takes the one its discover made. Another read lists again.
+    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", "1")
     storage.page_size = 2
     for i in range(5):
         storage.put(f"sales/{i}.csv", f"id\n{i}\n".encode(), NOW - timedelta(hours=1) + timedelta(minutes=i))
@@ -1846,3 +1963,4 @@ def test_every_read_setting_choice_has_a_title_on_the_form():
         assert prop.get("title"), name
         if "enum" in prop:
             assert set(prop["x-enum-titles"]) == set(prop["enum"]), name
+

@@ -410,3 +410,14 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
   - The latency is the feed's, 1.5 to 2.5 hours from the documented segment lag, not measured; storage events are for sooner.
   - The feed is the account's: a run reads every container's records for its window. Not measured against a busy account.
   - fastavro reads the chunks whole; no chunk is resumed partway.
+
+## Blob Storage lists a folder in ranges at once (2026-10-29)
+
+- **What happened:** the user found that listing a large folder or container takes a very long time. A folder of 465,000 files was about 93 pages of 5,000 names, one after another, about 4.5 minutes. The first estimate of 2.9 s a page came from the user's run timings, not a measurement.
+- **Ranges** (`blob._RangeListing`): List Blobs' `startFrom` (version 2023-05-03, beside our 2023-11-03) starts a listing at any name. A range that has returned a page is split at a name between its last and where the names after it begin, and the new range is listed on another thread, up to `DATAROUTE_BLOB_READ_CONCURRENCY` at once.
+  - **Gap-free whatever Storage's order:** a range stops at the exact first name the next range returned, never at a boundary compared in Python's order, so each range covers up to where the next begins. A range that never meets that name, because it was deleted meanwhile, runs to its own end, and the duplicates are kept once. Tested with a fake whose order is the names reversed.
+  - **A marker is sent without `startFrom`.** The marker carries on where the page before ended. I'm not certain how Storage treats the two together, so they are never combined, and a marker handed back unchanged fails the listing rather than repeating a page forever.
+  - **Split points are guesses:** between two digits a digit, between two letters a letter, otherwise a character the names have shown. A guess that finds no names lets the range be split again at once, nearer. Each thread makes at most 8 ranges with names and 32 empty ones, which bounds the extra requests.
+  - **Not measured against Storage.** Simulated, with an empty page as slow as a full one, 200 pages over 8 threads went 2.2 to 5× faster: random ids about 5×, dated folders and event-type names 2.3 to 2.7×, sequentially numbered names about 2.2×. Earlier heuristics (extrapolating from a page's spread, ladders of jumps) measured worse and were dropped.
+- **Not done:** listing by subfolder with a delimiter, which tools such as AzCopy do, costs a request per folder: a folder of many small subfolders would cost more than it saves. The Arrow listing format and `endBefore` (2026-06-06) are left until they leave preview.
+

@@ -741,7 +741,7 @@ class AzureBlobSource(BaseSource):
             return [], None, "delta"
         chosen = self.read_options.get("file_format")
         contains = self.read_options.get("file_name_contains") or None
-        blobs, started = self._service.blobs(container, prefix)
+        blobs, started = self._service.blobs(container, prefix, ranges=self._concurrency)
         # The files of a Delta table below are the table's, and include rows it has deleted.
         tables = _tables(blob.name[len(prefix):] for blob in blobs)
         found: dict[str, list[_Blob]] = {}

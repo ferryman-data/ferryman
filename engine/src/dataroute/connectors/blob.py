@@ -4,8 +4,9 @@ import threading
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Callable, Iterator
@@ -31,6 +32,8 @@ _RETRY_STATUSES = (408, 429, 500, 502, 503, 504)
 # one about to run out; one whose expiry can't be read is renewed once it is this old.
 _RENEW_BEFORE = timedelta(minutes=5)
 _RENEW_UNREADABLE_AFTER = timedelta(minutes=45)
+_RANGES_EACH = 8
+_EMPTY_EACH = 32
 
 
 class _Refused(ConnectionError):
@@ -214,25 +217,29 @@ class _BlobService:
         query = {"restype": "container", "comp": "list", "maxresults": "1"} if container else {"comp": "list", "maxresults": "1"}
         self._fetch(container or "", query)
 
-    def blobs(self, container: str, prefix: str, limit: int | None = None) -> tuple[list[_Blob], datetime | None]:
-        # Every blob under the prefix, or the first `limit` of them, and the server's time when the
-        # listing began.
+    def blobs(
+        self, container: str, prefix: str, limit: int | None = None, ranges: int = 1,
+    ) -> tuple[list[_Blob], datetime | None]:
+        # Every blob under the prefix by name, or the first `limit` of them, and the server's time
+        # when the listing began. With ranges, up to that many parts of the names are listed at
+        # once (_RangeListing): one after another, a folder of 465,000 files took 4.5 minutes.
+        query = {"restype": "container", "comp": "list", "prefix": prefix, "maxresults": "5000"}
+        if ranges > 1 and limit is None:
+            return _RangeListing(self, container, query, ranges).run()
         out, started = [], None
-        for element, date_header in self._pages(
-            container, {"restype": "container", "comp": "list", "prefix": prefix, "maxresults": "5000"}, "Blob"
-        ):
+        for element, date_header in self._pages(container, query, "Blob"):
             if started is None and date_header:
                 started = parsedate_to_datetime(date_header)
-            props = element.find("Properties")
-            out.append(_Blob(
-                name=element.findtext("Name"),
-                modified=parsedate_to_datetime(props.findtext("Last-Modified")),
-                size=int(props.findtext("Content-Length") or 0),
-                etag=props.findtext("Etag") or "",
-            ))
+            out.append(_blob_of(element))
             if limit is not None and len(out) >= limit:
                 break
         return out, started
+
+    def page(self, container: str, query: dict) -> tuple[list[_Blob], str | None, str | None]:
+        # One page of a listing: its blobs, the marker for the next (None at the end), the Date.
+        body, headers = self._fetch(container, query)
+        root = ET.fromstring(body)
+        return [_blob_of(e) for e in root.iter("Blob")], root.findtext("NextMarker") or None, headers.get("Date")
 
     def has_blobs(self, container: str, prefix: str) -> bool:
         # One page of one blob: whether anything is under the prefix, without listing it.
@@ -286,6 +293,186 @@ class _BlobService:
         # If-Match: a file overwritten between the listing and the read fails, rather than
         # mixing two versions of it into one run.
         return {"If-Match": blob.etag if blob.etag.startswith('"') else f'"{blob.etag}"'} if blob.etag else {}
+
+
+def _blob_of(element: ET.Element) -> _Blob:
+    props = element.find("Properties")
+    return _Blob(
+        name=element.findtext("Name"),
+        modified=parsedate_to_datetime(props.findtext("Last-Modified")),
+        size=int(props.findtext("Content-Length") or 0),
+        etag=props.findtext("Etag") or "",
+    )
+
+
+@dataclass(eq=False)
+class _Range:
+    start: str | None
+    marker: str | None = None
+    first: str | None = None
+    last: str | None = None
+    started: bool = False
+    done: bool = False
+    pages_since_split: int = 0
+    child: "_Range | None" = None
+    names: set = field(default_factory=set)
+
+
+class _RangeListing:
+    # A listing in parts at once. Storage lists by name, a page of 5,000 at a time, each page's
+    # marker naming the next, so one listing is a request after a request. List Blobs' startFrom
+    # (version 2023-05-03) starts one anywhere: a range that has proved dense (it returned a full
+    # page) is split at a name between its last and where the next range starts, and the new
+    # range listed beside it.
+    #
+    # Gap-free whatever Storage's order: a range ends at the first name the next one returned,
+    # matched exactly, never at a name compared with ours. A range that never meets that name
+    # (deleted meanwhile) runs on to its own end, and the overlap is the same blobs twice, kept
+    # once. A split point is a guess for balance only, from the characters seen in names so far.
+    # At most _RANGES_EACH ranges with names per thread are made, and _EMPTY_EACH guesses that
+    # found none: were Storage's order not ours, every range could run to the end, and the work,
+    # bounded, would be that many listings.
+    def __init__(self, service: "_BlobService", container: str, query: dict, ranges: int):
+        self._service, self._container, self._query, self._ranges = service, container, query, ranges
+        self._prefix = query["prefix"]
+        self._parts = [_Range(start=None)]
+        self._found: dict[str, _Blob] = {}
+        self._alphabet: set[str] = set()
+        self._started: datetime | None = None
+        self._made = self._empty = 0
+
+    def run(self) -> tuple[list[_Blob], datetime | None]:
+        pool = ThreadPoolExecutor(self._ranges, thread_name_prefix="blob-list")
+        pending: dict = {}
+        try:
+            pending[pool.submit(self._next_page, self._parts[0])] = self._parts[0]
+            while pending:
+                ready, _ = wait(pending, return_when=FIRST_COMPLETED)
+                for future in ready:
+                    part = pending.pop(future)
+                    self._take(part, *future.result())
+                for part in self._parts:
+                    if not part.done and part.started and part not in pending.values():
+                        pending[pool.submit(self._next_page, part)] = part
+                while len(pending) < self._ranges and (new := self._split()) is not None:
+                    pending[pool.submit(self._next_page, new)] = new
+        finally:
+            for future in pending:
+                future.cancel()
+            pool.shutdown(wait=True)
+        return [self._found[name] for name in sorted(self._found)], self._started
+
+    def _next_page(self, part: _Range):
+        # A marker carries on from where the page before ended, so startFrom goes only with the
+        # first; a marker handed back unchanged would list the same page for ever.
+        query = dict(self._query)
+        if part.marker:
+            query["marker"] = part.marker
+        elif part.start is not None:
+            query["startFrom"] = part.start
+        page = self._service.page(self._container, query)
+        if part.marker and page[1] == part.marker:
+            raise ConnectionError("Azure Storage listed the same page twice")
+        return page
+
+    def _take(self, part: _Range, blobs: list[_Blob], marker: str | None, date: str | None) -> None:
+        if part is self._parts[0] and not part.started and date:
+            self._started = parsedate_to_datetime(date)
+        if not part.started:
+            part.started = True
+            part.first = blobs[0].name if blobs else None
+            if part.first is None:
+                self._empty += 1
+        stop = self._stop_of(part)
+        for blob in blobs:
+            if blob.name == stop:
+                part.done = True
+                break
+            part.names.add(blob.name)
+            part.last = blob.name
+            self._found.setdefault(blob.name, blob)
+            self._alphabet.update(blob.name[len(self._prefix):])
+        part.marker = marker
+        part.pages_since_split += 1
+        if marker is None:
+            part.done = True
+        # The range before this one may already have passed this one's first name.
+        for other in self._parts:
+            if not other.done and other.started:
+                stop = self._stop_of(other)
+                if stop is not None and stop in other.names:
+                    other.done = True
+
+    def _stop_of(self, part: _Range) -> str | None:
+        # The first name of the next range that has one; None while that is unknown or none has.
+        for other in self._parts[self._parts.index(part) + 1:]:
+            if not other.started:
+                return None
+            if other.first is not None:
+                return other.first
+        return None
+
+    def _upper_of(self, i: int) -> str | None:
+        # Where the names after range i begin, as far as is known: the next range's first name,
+        # or its start while that is unknown or when it came back empty. None: nothing after it.
+        if i + 1 >= len(self._parts):
+            return None
+        after = self._parts[i + 1]
+        return after.first if after.first is not None else after.start
+
+    def _split(self) -> _Range | None:
+        # A new range beside one that has proved dense (a page since its last split, or the range
+        # split off it came back empty, so the next guess is nearer), between its last name and
+        # where the names after it begin.
+        if self._made - self._empty >= self._ranges * _RANGES_EACH or self._empty >= self._ranges * _EMPTY_EACH:
+            return None
+        for i, part in enumerate(self._parts):
+            if part.done or part.marker is None or part.last is None:
+                continue
+            missed = part.child is not None and part.child.started and part.child.first is None
+            if part.pages_since_split < 1 and not missed:
+                continue
+            upper = self._upper_of(i)
+            if upper is not None and part.last >= upper:
+                # Already past where the next range starts: it is about to meet that one's first.
+                continue
+            point = _between(part.last, upper, self._prefix, sorted(self._alphabet))
+            if point is None:
+                continue
+            part.pages_since_split = 0
+            part.child = _Range(start=point)
+            self._parts.insert(i + 1, part.child)
+            self._made += 1
+            return part.child
+        return None
+
+
+_CLASSES = ("0123456789", "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+
+def _between(low: str, high: str | None, prefix: str, alphabet: list[str]) -> str | None:
+    # A name under the prefix after `low` and before `high` (or anywhere after, with none),
+    # from the characters names have: a guess at where the names between are split evenly.
+    if not alphabet:
+        return None
+    low, high = low[len(prefix):], (high[len(prefix):] if high is not None else None)
+    out = ""
+    for depth in range(len(low) + 1):
+        below = low[depth] if depth < len(low) else None
+        above = high[depth] if high is not None and depth < len(high) else None
+        if high is not None and depth >= len(high):
+            return None
+        # Between two digits, a digit; between two letters, a letter: the names' own kind of character.
+        kind = next((c for c in _CLASSES if below in c and (above is None or above in c)), None) if below else None
+        within = [c for c in (kind or alphabet) if (below is None or c > below) and (above is None or c < above)]
+        if within:
+            return prefix + out + within[len(within) // 2]
+        if below is None:
+            return None
+        if above is not None and below != above:
+            high = None
+        out += below
+    return None
 
 
 def parse_account(config: dict) -> str:
