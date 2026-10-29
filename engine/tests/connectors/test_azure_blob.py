@@ -16,8 +16,10 @@ from decimal import Decimal
 from email.utils import format_datetime
 from pathlib import Path
 from types import SimpleNamespace
+from xml.sax.saxutils import escape as xml_escape
 
 import psycopg2
+import fastavro
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -39,7 +41,7 @@ from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
-from dataroute.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
+from dataroute.enums import DeleteStrategy, DiscoveryMode, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
 from dataroute.errors import PipelineConfigError
 from dataroute.worker.executor import RunExecutor
 
@@ -62,6 +64,24 @@ class _Response(io.BytesIO):
         self.released = True
 
 
+FEED_CONTAINER = "$blobchangefeed"
+# A change feed record as far as the reader uses it.
+_FEED_SCHEMA = {
+    "type": "record", "name": "BlobChangeEvent",
+    "fields": [
+        {"name": "schemaVersion", "type": "int"},
+        {"name": "topic", "type": "string"},
+        {"name": "subject", "type": "string"},
+        {"name": "eventType", "type": "string"},
+        {"name": "eventTime", "type": "string"},
+        {"name": "id", "type": "string"},
+        {"name": "data", "type": {"type": "record", "name": "Data", "fields": [
+            {"name": "etag", "type": "string"}, {"name": "contentLength", "type": "long"},
+        ]}},
+    ],
+}
+
+
 class FakeStorage:
     # The Blob service as far as the connector uses it: list containers, list blobs (paged),
     # and get a blob (ranges, If-Match), answering urllib3's pool interface. Every request is
@@ -70,6 +90,8 @@ class FakeStorage:
         self.containers: dict[str, dict[str, tuple[bytes, datetime, str]]] = {"data": {}}
         self.requests: list[tuple[str, dict]] = []
         self.page_size = 5000
+        # How Storage orders names, for a listing and its startFrom: ours unless a test says.
+        self.order = lambda name: name
         self.now = NOW
         self.refuse: dict[str, tuple[int, str]] = {}
         self.on_get = None
@@ -81,7 +103,7 @@ class FakeStorage:
 
     def urlopen(self, method, url, headers=None, **kwargs):
         headers = {k.lower(): v for k, v in (headers or {}).items()}
-        assert method == "GET" and headers["host"] == HOST
+        assert method in ("GET", "HEAD") and headers["host"] == HOST
         full_url = f"https://{headers['host']}{url}"
         self.requests.append((full_url, headers))
         url = urllib.parse.urlsplit(full_url)
@@ -101,8 +123,14 @@ class FakeStorage:
             return self._fail(404, "ContainerNotFound")
         blobs = self.containers[container]
         if not blob:
-            names = sorted(n for n in blobs if n.startswith(query.get("prefix", "")))
-            start = int(query.get("marker", 0))
+            # A marker names where the next page starts, as Storage's do (opaque to the client).
+            start_from = query.get("marker", query.get("startFrom"))
+            names = sorted(
+                (n for n in blobs if n.startswith(query.get("prefix", ""))
+                 and (start_from is None or self.order(n) >= self.order(start_from))),
+                key=self.order,
+            )
+            start = 0
             size = min(self.page_size, int(query.get("maxresults", 5000)))
             page = names[start:start + size]
             items = "".join(
@@ -111,8 +139,18 @@ class FakeStorage:
                 f"</Properties></Blob>"
                 for n in page
             )
-            marker = f"<NextMarker>{start + size}</NextMarker>" if start + size < len(names) else "<NextMarker/>"
+            marker = (
+                f"<NextMarker>{xml_escape(names[start + size])}</NextMarker>" if start + size < len(names) else "<NextMarker/>"
+            )
             return _Response(f"<EnumerationResults><Blobs>{items}</Blobs>{marker}</EnumerationResults>".encode(), date_header)
+        if blob not in blobs:
+            return self._fail(404, "BlobNotFound", head=method == "HEAD")
+        if method == "HEAD":
+            body, modified, etag = blobs[blob]
+            return _Response(b"", {
+                **date_header, "Last-Modified": format_datetime(modified, usegmt=True),
+                "Content-Length": str(len(body)), "ETag": f'"{etag}"',
+            })
         if self.on_get:
             self.on_get(blob)
         body, _, etag = blobs[blob]
@@ -124,9 +162,47 @@ class FakeStorage:
         return _Response(body, date_header)
 
     @staticmethod
-    def _fail(status, code):
+    def _fail(status, code, head=False):
+        # A HEAD's refusal has no body; its code is in x-ms-error-code, as Storage sends it.
+        if head:
+            return _Response(b"", {"x-ms-error-code": code}, status=status)
         body = f"<Error><Code>{code}</Code><Message>No.\nRequestId:1\nTime:x</Message></Error>".encode()
         return _Response(body, status=status)
+
+    def feed(self, events, last_consumable, container="data", on_since=NOW - timedelta(days=30)):
+        # The account's change feed, laid out as Azure writes it: meta/segments.json, the empty
+        # 1601 marker, a manifest per hourly segment and its records in an Avro chunk. events are
+        # (time, eventType, name), of `container`; a fourth item names another container. The feed
+        # has held segments since on_since (None: only those of these events).
+        feed = self.containers.setdefault(FEED_CONTAINER, {})
+        if on_since is not None:
+            first = on_since.replace(minute=0, second=0, microsecond=0)
+            feed[f"idx/segments/{first:%Y/%m/%d/%H%M}/meta.json"] = (
+                json.dumps({"version": 0, "begin": first.isoformat(), "chunkFilePaths": []}).encode(), self.now, "0xM",
+            )
+        feed["meta/segments.json"] = (
+            json.dumps({"version": 0, "lastConsumable": last_consumable.isoformat().replace("+00:00", "Z")}).encode(),
+            self.now, "0xSEGMENTS",
+        )
+        feed["idx/segments/1601/01/01/0000/meta.json"] = (b"{}", self.now, "0xMARKER")
+        hours: dict[datetime, list] = {}
+        for when, kind, name, *other in events:
+            hours.setdefault(when.replace(minute=0, second=0, microsecond=0), []).append(
+                (when, kind, name, other[0] if other else container)
+            )
+        for begin, records in hours.items():
+            folder = f"log/00/{begin:%Y/%m/%d/%H%M}/"
+            manifest = {"version": 0, "begin": begin.isoformat(), "intervalSecs": 3600, "status": "Finalized",
+                        "chunkFilePaths": [f"{FEED_CONTAINER}/{folder}"]}
+            feed[f"idx/segments/{begin:%Y/%m/%d/%H%M}/meta.json"] = (json.dumps(manifest).encode(), self.now, "0xM")
+            out = io.BytesIO()
+            fastavro.writer(out, _FEED_SCHEMA, [
+                {"schemaVersion": 1, "topic": "/subscriptions/s", "eventType": kind, "eventTime": when.isoformat(),
+                 "subject": f"/blobServices/default/containers/{c}/blobs/{name}", "id": str(uuid.uuid4()),
+                 "data": {"etag": "0x1", "contentLength": 1}}
+                for when, kind, name, c in records
+            ])
+            feed[f"{folder}00000.avro"] = (out.getvalue(), self.now, "0xC")
 
 
 @pytest.fixture
@@ -399,7 +475,7 @@ def test_a_mixed_folder_is_read_one_format_at_a_time(storage):
     assert detected.discover("sales").read_options["file_format"] == "csv"
     assert [r["id"] for r in _rows(detected)] == ["1", "2"]
     chosen = _source(options={"file_format": "jsonl"})
-    assert chosen.discover("sales").read_options == {"file_format": "jsonl", "json_columns": "fields"}
+    assert chosen.discover("sales").read_options == {"file_format": "jsonl", "file_discovery": "listing", "json_columns": "fields"}
     assert [r["id"] for r in _rows(chosen)] == [3]
 
 
@@ -432,7 +508,9 @@ def test_file_names_containing_picks_a_folders_files_by_name(storage):
     storage.put("2026/UserAdded/d.json", b'{"other": 1}', NOW - timedelta(hours=1))
     source = _source(options={"file_name_contains": "_UserAdded_"})
     schema = source.discover("*")
-    assert schema.read_options == {"file_format": "json", "file_name_contains": "_UserAdded_", "json_columns": "fields"}
+    assert schema.read_options == {
+        "file_format": "json", "file_name_contains": "_UserAdded_", "file_discovery": "listing", "json_columns": "fields",
+    }
     assert {k for k in schema.columns if not k.startswith("_")} == {"user"}
     assert [(r["user"], r["_file"]) for r in _rows(source, "*")] == [
         (1, "2026/05/04/a_UserAdded_1.json"), (2, "2026/05/05/c_UserAdded_2.json"),
@@ -488,8 +566,8 @@ def test_csv_columns_are_text_with_the_file_columns_and_only_modified_time_as_cu
     assert schema.primary_key == []
     # What it was read with, so the wizard can show it and a pipeline can keep it.
     assert schema.read_options == {
-        "file_format": "csv", "csv_delimiter": "comma", "csv_header": True, "csv_quote": "double",
-        "csv_encoding": "utf-8",
+        "file_format": "csv", "file_discovery": "listing", "csv_delimiter": "comma", "csv_header": True,
+        "csv_quote": "double", "csv_encoding": "utf-8",
     }
 
 
@@ -618,7 +696,7 @@ def test_a_json_file_is_one_row_typed_like_json_lines(storage):
     storage.put("events/b.json", b'{"id": 2, "price": 3, "ok": true}', NOW - timedelta(hours=1))
     source = _source()
     schema = source.discover("events")
-    assert schema.read_options == {"file_format": "json", "json_columns": "fields"}
+    assert schema.read_options == {"file_format": "json", "file_discovery": "listing", "json_columns": "fields"}
     assert {k: v for k, v in schema.columns.items() if not k.startswith("_")} == {
         "id": "bigint", "price": "numeric", "tags": "jsonb", "ok": "boolean",
     }
@@ -638,7 +716,7 @@ def test_json_read_whole_is_one_payload_column_whatever_fields_each_object_has(s
     assert schema.columns == {
         "payload": "jsonb", "_file": "text", "_file_row": "bigint", "_file_modified_at": "timestamp with time zone",
     }
-    assert schema.read_options == {"file_format": "json", "json_columns": "payload"}
+    assert schema.read_options == {"file_format": "json", "file_discovery": "listing", "json_columns": "payload"}
     rows = _rows(source, "*")
     assert [(r["payload"], r["_file"], r["_file_row"]) for r in rows] == [
         ('{"user":1,"price":0.10}', "2026/05/a_UserAdded.json", 1),
@@ -836,9 +914,115 @@ def test_a_large_file_is_read_as_it_streams_among_files_fetched_ahead(storage, m
     assert [int(r["id"]) for r in _rows(source)] == list(range(1, 2001))
 
 
-def test_a_read_after_discover_lists_the_folder_once(storage):
+def _service(connections=8):
+    return blob._BlobService("acct", "192.0.2.10", sas=SAS, token=None, connections=connections)
+
+
+def _many(storage, count=2000):
+    # Names of the shapes folders have: dated, numbered, and a few of other characters.
+    names = [f"sales/2026/10/{i % 28 + 1:02}/order_{i:05}.json" for i in range(count)]
+    names += ["sales/README.md", "sales/Ünïcode.json", "sales/zz-last.json", "sales/_hidden/x.json"]
+    for n in names:
+        storage.put(n, b"{}", NOW - timedelta(hours=1))
+    return names
+
+
+def test_a_folder_is_listed_in_ranges_at_once_each_name_once(storage):
+    storage.page_size = 50
+    names = _many(storage)
+    found, started = _service().blobs("data", "sales/", ranges=8)
+    assert [b.name for b in found] == sorted(names)
+    assert started == NOW
+    listings = [u for u, _ in storage.requests if "comp=list" in u]
+    assert any("startFrom=" in u for u in listings)
+    # A range is split only once it has returned a full page: never more requests than twice the pages.
+    assert len(listings) <= 2 * (len(names) // 50 + 1)
+
+
+def test_a_read_lists_its_folder_in_ranges_on_its_threads(storage, monkeypatch):
+    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", "4")
+    storage.page_size = 10
+    for i in range(200):
+        storage.put(f"sales/{i:04}.csv", f"id\n{i}\n".encode(), NOW - timedelta(hours=1))
+    assert len(_rows(_source())) == 200
+    assert any("startFrom=" in u for u, _ in storage.requests)
+
+
+def test_ranges_list_every_name_whatever_order_storage_keeps(storage):
+    # A split point is our guess, compared as Python compares; Storage's order may differ. A range
+    # ends only at the next one's first name, matched exactly, so no name falls between.
+    storage.page_size = 30
+    names = _many(storage, 600)
+    storage.order = lambda name: name[::-1]
+    found, _ = _service().blobs("data", "sales/", ranges=8)
+    assert sorted(b.name for b in found) == sorted(names)
+    assert len(found) == len(names)
+
+
+def test_a_range_whose_end_is_deleted_meanwhile_reads_on(storage, mocker):
+    storage.page_size = 20
+    names = _many(storage, 400)
+    answer, deleted = storage.urlopen, []
+
+    def deleting(method, url, headers=None, **kwargs):
+        response = answer(method, url, headers, **kwargs)
+        if "startFrom=" in url and not deleted:
+            # The new range's first name goes before the range before it reaches it.
+            body = response.read()
+            first = body.split(b"<Name>")[1].split(b"</Name>")[0].decode()
+            del storage.containers["data"][first]
+            deleted.append(first)
+            response = type(response)(body, {"Date": format_datetime(NOW, usegmt=True)})
+        return response
+
+    mocker.patch.object(storage, "urlopen", side_effect=deleting)
+    found, _ = _service().blobs("data", "sales/", ranges=4)
+    assert deleted
+    assert {b.name for b in found} >= set(names) - set(deleted)
+    assert len(found) == len({b.name for b in found})
+
+
+def test_a_refused_range_fails_the_listing_and_leaves_no_thread(storage, mocker):
+    storage.page_size = 20
+    _many(storage, 400)
+    answer = storage.urlopen
+
+    def refusing(method, url, headers=None, **kwargs):
+        if "startFrom=" in url:
+            return storage._fail(403, "AuthorizationPermissionMismatch")
+        return answer(method, url, headers, **kwargs)
+
+    mocker.patch.object(storage, "urlopen", side_effect=refusing)
+    with pytest.raises(ConnectionError, match="AuthorizationPermissionMismatch"):
+        _service().blobs("data", "sales/", ranges=4)
+    assert not [t for t in threading.enumerate() if t.name.startswith("blob-list")]
+
+
+def test_one_range_or_a_limit_lists_page_after_page(storage):
+    storage.page_size = 50
+    names = _many(storage, 300)
+    assert [b.name for b in _service().blobs("data", "sales/")[0]] == sorted(names)
+    assert [b.name for b in _service().blobs("data", "sales/", limit=60, ranges=8)[0]] == sorted(names)[:60]
+    assert not any("startFrom=" in u for u, _ in storage.requests)
+
+
+@pytest.mark.parametrize(("low", "high", "expected"), [
+    ("p/a", None, "p/n"),            # the middle of the letters that follow
+    ("p/a5", "p/a9", "p/a7"),        # between two digits, a digit
+    ("p/a", "p/c", "p/b"),           # between the two
+    ("p/ab", "p/ac", "p/abc"),       # nothing between: a name after the lower one
+    ("p/z", None, "p/zc"),           # past the last character: deeper
+    ("p/a", "p/a0", None),           # nothing at all between
+])
+def test_a_split_point_lies_between_its_bounds(low, high, expected):
+    alphabet = sorted("0abcmyz")
+    assert blob._between(low, high, "p/", alphabet) == expected
+
+
+def test_a_read_after_discover_lists_the_folder_once(storage, monkeypatch):
     # A listing is a request per page of 5,000 names, minutes for a large folder: the run's read
     # takes the one its discover made. Another read lists again.
+    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", "1")
     storage.page_size = 2
     for i in range(5):
         storage.put(f"sales/{i}.csv", f"id\n{i}\n".encode(), NOW - timedelta(hours=1) + timedelta(minutes=i))
@@ -1009,6 +1193,198 @@ def test_a_capped_read_without_a_position_starts_after_the_watermark(storage):
     source = _source()
     assert [r["id"] for r in _rows(source, state=state)] == ["2"]
     assert source.resume_position() is None
+
+
+# --- finding new files from the change feed ----------------------------------------------------
+
+
+# The newest segment that may be read, ten minutes ago: files changed up to 40 minutes ago are
+# taken (30 minutes before it), and the rest wait.
+CONSUMABLE = NOW - timedelta(minutes=10)
+CUTOFF = CONSUMABLE - timedelta(minutes=30)
+PLACE = {"from": (NOW - timedelta(hours=3)).isoformat(), "columns": {"id": "text"}}
+
+
+def _by_feed(position=None, options=None):
+    source = _source(options={"file_format": "csv", "file_discovery": "change_feed", **(options or {})})
+    source.discovery_position = position
+    return source
+
+
+def _folder_listings(storage):
+    # Listings of the data container (not has_blobs's one-blob pages, nor the feed's own).
+    return [u for u, _ in storage.requests if "/data?" in u and "comp=list" in u and "maxresults=5000" in u]
+
+
+def test_the_feed_finds_the_folders_new_files_without_listing_it(storage):
+    t = NOW - timedelta(hours=1)
+    storage.put("sales/a.csv", b"id\n1\n", t)
+    storage.put("sales/b.csv", b"id\n2\n", t + timedelta(minutes=1))
+    storage.put("sales/old.csv", b"id\n0\n", NOW - timedelta(days=30))  # unchanged: no record
+    storage.put("other/c.csv", b"id\n3\n", t)
+    storage.put("sales/x.csv", b"id\n4\n", t, container="elsewhere")
+    storage.feed([
+        (t, "BlobCreated", "sales/a.csv"),
+        (t + timedelta(minutes=1), "BlobCreated", "sales/b.csv"),
+        (t, "BlobCreated", "other/c.csv"),
+        (t, "BlobCreated", "sales/x.csv", "elsewhere"),
+        (t, "BlobDeleted", "sales/gone.csv"),
+        (t, "Control", "sales/a.csv"),
+    ], CONSUMABLE)
+    source = _by_feed(PLACE)
+    assert [r["id"] for r in _rows(source, state=_incremental())] == ["1", "2"]
+    assert _folder_listings(storage) == []
+    assert source.discovery_checkpoint() == {"from": CUTOFF.isoformat(), "columns": {"id": "text"}}
+
+
+def test_a_file_changed_too_close_to_the_newest_consumable_segment_waits(storage):
+    # Its record might sit in a segment not yet consumable while a later file's didn't: taken, it
+    # would move the watermark past a file the feed hasn't shown yet, which would then be skipped.
+    early, late = CUTOFF - timedelta(minutes=1), CUTOFF + timedelta(minutes=5)
+    storage.put("sales/a.csv", b"id\n1\n", early)
+    storage.put("sales/b.csv", b"id\n2\n", late)
+    storage.feed([(early, "BlobCreated", "sales/a.csv"), (late, "BlobCreated", "sales/b.csv")], CONSUMABLE)
+    source = _by_feed(PLACE)
+    assert [r["id"] for r in _rows(source, state=_incremental())] == ["1"]
+    place = source.discovery_checkpoint()
+    # An hour on, the feed has caught up and the next run takes it.
+    storage.now = NOW + timedelta(hours=1)
+    storage.feed([(early, "BlobCreated", "sales/a.csv"), (late, "BlobCreated", "sales/b.csv")], NOW + timedelta(minutes=50))
+    later = _by_feed(place)
+    assert [r["id"] for r in _rows(later, state=_incremental(early.isoformat()))] == ["2"]
+    assert later.discovery_checkpoint()["from"] == (NOW + timedelta(minutes=20)).isoformat()
+
+
+def test_a_file_changed_within_the_settle_window_waits_too(storage):
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(seconds=30))
+    storage.feed([(NOW - timedelta(seconds=30), "BlobCreated", "sales/a.csv")], NOW + timedelta(hours=1))
+    assert _rows(_by_feed(PLACE), state=_incremental()) == []
+
+
+def test_a_candidate_is_taken_as_it_is_now(storage):
+    # Gone since its record: dropped. Rewritten since: read at its new time, as a listing would.
+    t = NOW - timedelta(hours=1)
+    storage.put("sales/rewritten.csv", b"id\n2\n", t + timedelta(minutes=5))
+    storage.feed([(t, "BlobCreated", "sales/gone.csv"), (t, "BlobCreated", "sales/rewritten.csv")], CONSUMABLE)
+    rows = _rows(_by_feed(PLACE), state=_incremental())
+    assert [(r["id"], r["_file_modified_at"]) for r in rows] == [("2", t + timedelta(minutes=5))]
+
+
+def test_the_feed_s_files_are_filtered_as_a_listing_s_are(storage):
+    t = NOW - timedelta(hours=1)
+    names = ["sales/a.csv", "sales/_tmp/b.csv", "sales/c.json", "sales/table/d.csv", "sales/e_skip.csv"]
+    for name in names:
+        storage.put(name, b"id\n1\n", t)
+    storage.put("sales/table/_delta_log/00000.json", b"{}", NOW - timedelta(days=9))  # a table's log, unchanged
+    storage.feed([(t, "BlobCreated", name) for name in names], CONSUMABLE)
+    rows = _rows(_by_feed(PLACE, {"file_name_contains": "a"}), state=_incremental())
+    assert [r["_file"] for r in rows] == ["sales/a.csv"]
+
+
+def test_without_a_place_in_the_feed_the_folder_is_listed(storage):
+    # A first run, a restart or a refill: every file, as a listing finds them, and a place for next time.
+    storage.put("sales/old.csv", b"id\n0\n", NOW - timedelta(days=30))
+    storage.feed([], CONSUMABLE)
+    source = _by_feed()
+    assert [r["id"] for r in _rows(source, state=_incremental())] == ["0"]
+    assert _folder_listings(storage)
+    assert source.discovery_checkpoint() == {"from": (NOW - timedelta(seconds=60)).isoformat(), "columns": {"id": "text"}}
+
+
+def test_a_feed_that_no_longer_reaches_back_to_the_place_means_a_listing(storage, mocker):
+    # Retention removed the segments the window needs, or the feed was turned on after it.
+    log = mocker.patch.object(azure_blob, "log")
+    storage.put("sales/old.csv", b"id\n0\n", NOW - timedelta(days=30))
+    storage.feed([(NOW - timedelta(minutes=50), "BlobCreated", "sales/new.csv")], CONSUMABLE, on_since=None)
+    assert [r["id"] for r in _rows(_by_feed(PLACE), state=_incremental())] == ["0"]
+    assert _folder_listings(storage)
+    log.info.assert_called_once()
+
+
+def test_a_feed_that_is_off_is_a_config_error_saying_how_to_turn_it_on(storage):
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    with pytest.raises(PipelineConfigError, match="change feed is off.*Enable blob change feed"):
+        _by_feed(PLACE).discover("sales")
+    with pytest.raises(PipelineConfigError, match="change feed is off"):
+        _by_feed().discover("sales")
+
+
+def test_a_feed_the_sign_in_can_t_read_is_refused_and_retried(storage, mocker):
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    source = _by_feed(PLACE)
+    mocker.patch.object(source._service, "read", side_effect=blob._Refused("Azure Storage refused the request: No", 403))
+    with pytest.raises(ConnectionError, match=r"read and list on the \$blobchangefeed container") as exc:
+        source.discover("sales")
+    assert not isinstance(exc.value, PipelineConfigError)
+
+
+def test_the_feed_needs_the_pipelines_file_format(storage):
+    storage.feed([], CONSUMABLE)
+    source = _source(options={"file_discovery": "change_feed"})
+    with pytest.raises(PipelineConfigError, match="needs the pipeline's file format"):
+        source.discover("sales")
+
+
+def test_a_capped_pass_carries_on_after_its_last_file(storage):
+    # The rest of the pass lies after the file it stopped at, so that is where the next run's
+    # window starts, not at this run's cut-off.
+    t = NOW - timedelta(hours=2)
+    for i in range(3):
+        storage.put(f"sales/{i}.csv", f"id\n{i}\n".encode(), t + timedelta(minutes=i))
+    storage.feed([(t + timedelta(minutes=i), "BlobCreated", f"sales/{i}.csv") for i in range(3)], CONSUMABLE)
+    source = _by_feed(PLACE)
+    state = {**_incremental(), "row_limit": 1, "key_columns": ["_file"]}
+    assert [r["id"] for r in _rows(source, state=state)] == ["0"]
+    assert source.discovery_checkpoint()["from"] == t.isoformat()
+
+
+def test_a_place_never_moves_back(storage):
+    # The feed lags; a run whose cut-off is before the last run's place keeps that place.
+    later = {"from": (NOW + timedelta(hours=1)).isoformat(), "columns": {"id": "text"}}
+    storage.feed([], CONSUMABLE)
+    source = _by_feed(later)
+    assert _rows(source, state=_incremental()) == []
+    assert source.discovery_checkpoint()["from"] == later["from"]
+
+
+def test_the_feed_s_columns_are_the_last_runs_widened_by_the_new_files(storage):
+    # A listing samples the folder's newest files; the feed knows only those that changed, so the
+    # columns the last run had stay, and the new files add theirs.
+    t = NOW - timedelta(hours=1)
+    storage.put("sales/a.jsonl", b'{"id": 1, "extra": "x"}\n', t)
+    storage.feed([(t, "BlobCreated", "sales/a.jsonl")], CONSUMABLE)
+    position = {"from": PLACE["from"], "columns": {"id": "integer", "gone": "text"}}
+    source = _by_feed(position, {"file_format": "jsonl"})
+    schema = source.discover("sales")
+    assert {k: v for k, v in schema.columns.items() if not k.startswith("_")} == {
+        "id": "bigint", "gone": "text", "extra": "text",
+    }
+    (row,) = _rows(source, state=_incremental())
+    assert row["gone"] is None and row["extra"] == "x"
+    assert source.discovery_checkpoint()["columns"] == {"id": "bigint", "gone": "text", "extra": "text"}
+
+
+def test_a_refill_lists_the_folder_after_discover_took_the_feed(storage):
+    # The executor clears the place when the destination needs every row again.
+    t = NOW - timedelta(hours=1)
+    storage.put("sales/old.csv", b"id\n0\n", NOW - timedelta(days=30))
+    storage.put("sales/a.csv", b"id\n1\n", t)
+    storage.feed([(t, "BlobCreated", "sales/a.csv")], CONSUMABLE)
+    source = _by_feed(PLACE)
+    source.discover("sales")
+    source.discovery_position = None
+    assert [r["id"] for r in _rows(source, state=_incremental())] == ["0", "1"]
+
+
+def test_only_an_incremental_read_has_a_place(storage):
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    storage.feed([], CONSUMABLE)
+    full = _by_feed()
+    assert len(_rows(full)) == 1
+    assert full.discovery_checkpoint() is None
+    listed = _source(options={"file_format": "csv"})
+    _rows(listed, state=_incremental())
+    assert listed.discovery_checkpoint() is None
 
 
 # --- Delta tables ------------------------------------------------------------------------------
@@ -1587,3 +1963,69 @@ def test_every_read_setting_choice_has_a_title_on_the_form():
         assert prop.get("title"), name
         if "enum" in prop:
             assert set(prop["x-enum-titles"]) == set(prop["enum"]), name
+
+
+# Setting a pipeline up and editing it (DiscoveryMode): the wizard's schema and the create check
+# sample the folder, the edit form takes what the last run saved, and the whole object is known.
+
+def _setting_up(mode, options=None, position=None):
+    source = _source(options=options)
+    source.discovery_mode = mode
+    source.discovery_position = position
+    return source
+
+
+def test_setting_up_samples_the_first_page_of_names(storage, mocker):
+    mocker.patch.object(azure_blob, "_SETUP_NAMES", 4)
+    storage.page_size = 4
+    for i in range(10):
+        storage.put(f"sales/{i}.csv", f"id,n{i}\n{i},x\n".encode(), NOW - timedelta(hours=1, minutes=10 - i))
+    schema = _setting_up(DiscoveryMode.SAMPLE).discover("sales")
+    # The first four by name, not the folder's newest.
+    assert schema.sampled is True
+    assert {"n0", "n3"} <= set(schema.columns) and "n9" not in schema.columns
+    assert len(_folder_listings(storage)) == 1
+
+
+def test_a_folder_within_one_page_is_set_up_from_every_file(storage):
+    for i in range(3):
+        storage.put(f"sales/{i}.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    assert _setting_up(DiscoveryMode.SAMPLE).discover("sales").sampled is False
+
+
+def test_the_whole_object_is_set_up_and_edited_without_listing(storage):
+    storage.put("sales/a.json", b'{"id": 1}', NOW - timedelta(hours=1))
+    options = {"file_format": "json", "json_columns": "payload"}
+    for mode in (DiscoveryMode.SAMPLE, DiscoveryMode.SAVED):
+        schema = _setting_up(mode, options).discover("sales")
+        assert list(schema.columns) == ["payload", "_file", "_file_row", "_file_modified_at"]
+        assert schema.sampled is False
+    assert _folder_listings(storage) == []
+    # A run still finds its files.
+    assert len(_rows(_source(options=options))) == 1
+
+
+def test_setting_up_still_refuses_what_a_read_refuses(storage):
+    storage.put("sales/_delta_log/00000000000000000000.json", b"{}", NOW - timedelta(hours=1))
+    with pytest.raises(PipelineConfigError, match="is a Delta table"):
+        _setting_up(DiscoveryMode.SAMPLE, {"file_format": "json", "json_columns": "payload"}).discover("sales")
+    # A pipeline that reads the change feed is refused while the feed is off.
+    storage.put("orders/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    for mode in (DiscoveryMode.SAMPLE, DiscoveryMode.SAVED):
+        source = _setting_up(mode, {"file_format": "csv", "file_discovery": "change_feed"}, PLACE)
+        with pytest.raises(PipelineConfigError, match="Enable blob change feed"):
+            source.discover("orders")
+
+
+def test_editing_takes_the_columns_the_last_run_saved_without_listing(storage):
+    storage.feed([], CONSUMABLE)
+    storage.put("sales/a.csv", b"id,name\n1,x\n", NOW - timedelta(hours=1))
+    place = {**PLACE, "columns": {"id": "text", "name": "text", "added_later": "bigint"}}
+    source = _setting_up(DiscoveryMode.SAVED, {"file_format": "csv", "file_discovery": "change_feed"}, place)
+    schema = source.discover("sales")
+    assert list(schema.columns)[:3] == ["id", "name", "added_later"] and schema.columns["added_later"] == "bigint"
+    assert _folder_listings(storage) == []
+    # Without a saved place (a pipeline that lists, or no run yet), every file, as a run reads them.
+    schema = _setting_up(DiscoveryMode.SAVED, {"file_format": "csv"}).discover("sales")
+    assert schema.sampled is False and list(schema.columns)[:2] == ["id", "name"]
+    assert len(_folder_listings(storage)) == 1

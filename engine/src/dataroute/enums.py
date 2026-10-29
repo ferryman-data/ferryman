@@ -27,6 +27,15 @@ class DeleteStrategy(str, enum.Enum):
     IGNORE = "IGNORE"
 
 
+class DiscoveryMode(str, enum.Enum):
+    # How a source's discover() finds a stream's columns: as a run reads them; from a sample, for
+    # setting a pipeline up (the wizard's schema request and the create check); or from what the
+    # pipeline's last run saved (discovery_position), for the edit form.
+    RUN = "RUN"
+    SAMPLE = "SAMPLE"
+    SAVED = "SAVED"
+
+
 class TypeChangePolicy(str, enum.Enum):
     # What a run does when a source column's type changes in a way the destination column can't
     # take by widening: stop with a configuration error, or change the destination column.

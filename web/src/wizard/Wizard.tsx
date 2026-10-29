@@ -81,6 +81,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // The only columns the source can follow (a folder of files, by when each changed); null: any.
   // With just one, it is the cursor.
   const [cursorColumns, setCursorColumns] = useState<string[] | null>(null)
+  const [columnsSampled, setColumnsSampled] = useState(false)
   const cursorChoices = cursorColumns ?? Object.keys(columns)
   const cursor = cursorColumn || (cursorColumns?.length === 1 ? cursorColumns[0] : '')
   const [scheduleType, setScheduleType] = useState(draft.scheduleType ?? 'FIXED_INTERVAL')
@@ -518,11 +519,12 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setReadOptionsRead(null)
   }
   // The settings decide the columns, so the key and cursor picked under the old ones go, as
-  // they do when the table changes.
+  // they do when the table changes; an x-editable one (how new files are found) decides none.
   const changeReadOption = async (key: string, value: string | boolean) => {
     if (!readSchema) return
     const edits = { ...readOptionsEdit, [key]: value }
     setReadOptionsEdit(edits)
+    if (readSchema.properties?.[key]?.['x-editable']) return
     setColumns({})
     setPkEdit([])
     setSourceKey([])
@@ -563,7 +565,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const isCurrent = beginSchemaRequest()
     if (!id || !s) return
     try {
-      const { columns, primary_key, cursor_columns, read_options } = await api.streamSchema(
+      const { columns, primary_key, cursor_columns, read_options, sampled } = await api.streamSchema(
         id,
         s,
         ns,
@@ -574,6 +576,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         setSourceKey(primary_key ?? [])
         setCursorColumns(cursor_columns ?? null)
         setReadOptionsRead(read_options ?? null)
+        setColumnsSampled(sampled ?? false)
       }
     } catch (e) {
       if (isCurrent()) setError(String(e))
@@ -781,6 +784,12 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
               : null
           }
         />
+      )}
+      {step === 1 && columnsSampled && Object.keys(columns).length > 0 && (
+        <p className="muted small">
+          These columns come from a sample of the folder's files, the first by name rather than the newest.
+          The first run reads the newest and adds any column they have.
+        </p>
       )}
       {step === 1 && (
         <KeyStep

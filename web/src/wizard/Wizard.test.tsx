@@ -617,6 +617,7 @@ describe('Wizard file settings', () => {
     await waitFor(() =>
       expect(lastOptions()).toEqual({
         file_format: 'csv',
+        file_discovery: 'listing',
         csv_delimiter: 'custom',
         csv_custom_delimiter: '~',
         csv_header: true,
@@ -625,7 +626,7 @@ describe('Wizard file settings', () => {
 
     // Parquet has no CSV settings, and none are sent for it.
     fireEvent.click(screen.getByRole('radio', { name: 'Parquet' }))
-    await waitFor(() => expect(lastOptions()).toEqual({ file_format: 'parquet' }))
+    await waitFor(() => expect(lastOptions()).toEqual({ file_format: 'parquet', file_discovery: 'listing' }))
     expect(screen.queryByRole('radio', { name: 'Comma (,)' })).toBeNull()
 
     await choose('Destination connection', 'pg-dst (postgres)')
@@ -637,7 +638,9 @@ describe('Wizard file settings', () => {
     fireEvent.click(nextButton())
     fireEvent.click(await screen.findByText('Create pipeline'))
     await waitFor(() => expect(create).toHaveBeenCalled())
-    expect(create.mock.calls[0][0].read_config).toEqual({ options: { file_format: 'parquet' } })
+    expect(create.mock.calls[0][0].read_config).toEqual({
+      options: { file_format: 'parquet', file_discovery: 'listing' },
+    })
   })
 
   it('keeps the key from forming on columns read with other settings', async () => {
@@ -658,6 +661,53 @@ describe('Wizard file settings', () => {
     await screen.findByText('Columns & key')
     await waitFor(() => expect(keyBox()).toBeTruthy())
     expect(keyBox().checked).toBe(false)
+  })
+
+  // A large folder is set up from a sample of its files, and the key step says so.
+  it('says the columns come from a sample when the server sampled them', async () => {
+    const sampled = vi.mocked(api.streamSchema).getMockImplementation()
+    vi.mocked(api.streamSchema).mockImplementation(async (...args) => ({
+      ...(await sampled!(...args)),
+      sampled: true,
+    }))
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'blob-src (azureblob)')
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'pg-dst (postgres)')
+    fireEvent.click(nextButton())
+    await screen.findByText('Columns & key')
+    expect(await screen.findByText(/come from a sample of the folder's files/)).toBeInTheDocument()
+  })
+
+  // How new files are found decides no columns: the key stays, and the columns aren't read again.
+  it('keeps the key when only how new files are found changes', async () => {
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'blob-src (azureblob)')
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'pg-dst (postgres)')
+    fireEvent.click(nextButton())
+    await screen.findByText('Columns & key')
+    await waitFor(() => expect(keyBox()).toBeTruthy())
+    fireEvent.click(keyBox())
+    fireEvent.click(screen.getByText('Back'))
+    await screen.findByText('Route')
+    const reads = vi.mocked(api.streamSchema).mock.calls.length
+    fireEvent.click(screen.getByRole('radio', { name: "The account's change feed" }))
+    expect(screen.getByRole('radio', { name: "The account's change feed" })).toBeChecked()
+    expect(vi.mocked(api.streamSchema).mock.calls.length).toBe(reads)
+    fireEvent.click(nextButton())
+    await screen.findByText('Columns & key')
+    expect(keyBox().checked).toBe(true)
+    fireEvent.click(nextButton())
+    await screen.findByText('Behavior')
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.click(nextButton())
+    fireEvent.click(await screen.findByText('Create pipeline'))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].read_config?.options).toMatchObject({ file_discovery: 'change_feed' })
   })
 })
 

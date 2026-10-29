@@ -68,6 +68,8 @@ export interface JsonSchemaProp {
   // values) of other settings this one is shown for.
   'x-enum-titles'?: Record<string, string>
   'x-when'?: Record<string, string | string[]>
+  // A read setting an existing pipeline may change, since it doesn't decide the columns.
+  'x-editable'?: boolean
 }
 
 // A table inside its namespace, as the server says to show it: sales.orders, lake/sales/orders.
@@ -200,6 +202,8 @@ export interface StreamSchema {
   // The read settings the columns were read with, defaults and what the source worked out
   // filled in; absent or null for a source that takes none.
   read_options?: ReadOptions | null
+  // The columns came from a sample of the stream (setting a pipeline up): a run may find more.
+  sampled?: boolean
 }
 
 export interface RunPage {
@@ -505,10 +509,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 const namespaceQuery = (namespace?: string) =>
   namespace ? `?namespace=${encodeURIComponent(namespace)}` : ''
 
-const schemaQuery = (namespace?: string, options?: ReadOptions) => {
+const schemaQuery = (namespace?: string, options?: ReadOptions, pipelineId?: string) => {
   const params = new URLSearchParams()
   if (namespace) params.set('namespace', namespace)
   if (options) params.set('options', JSON.stringify(options))
+  if (pipelineId) params.set('pipeline_id', pipelineId)
   const query = params.toString()
   return query ? `?${query}` : ''
 }
@@ -640,10 +645,18 @@ export const api = {
       'GET',
       `/connections/${connId}/streams${namespaceQuery(namespace)}`,
     ),
-  streamSchema: (connId: string, stream: string, namespace?: string, options?: ReadOptions) =>
+  // pipelineId: the pipeline being edited, whose columns come from what its last run saved;
+  // without one the server may answer from a sample (`sampled`).
+  streamSchema: (
+    connId: string,
+    stream: string,
+    namespace?: string,
+    options?: ReadOptions,
+    pipelineId?: string,
+  ) =>
     request<StreamSchema>(
       'GET',
-      `/connections/${connId}/streams/${encodeURIComponent(stream)}/schema${schemaQuery(namespace, options)}`,
+      `/connections/${connId}/streams/${encodeURIComponent(stream)}/schema${schemaQuery(namespace, options, pipelineId)}`,
     ),
 
   listPipelines: () => request<Pipeline[]>('GET', '/pipelines'),

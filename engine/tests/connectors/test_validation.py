@@ -747,8 +747,9 @@ def test_a_both_connection_needs_what_each_role_s_cloud_sign_in_needs():
     both = role_connectors(get_registry(), "azureblob", ("source", "destination"))
     assert connection_cloud_needs(both) == {
         "azure": "As a source: The app needs the Storage Blob Data Reader role on the storage "
-                 "account or the container. As a destination: The app needs the Storage Blob Data "
-                 "Contributor role on the storage account or the container.",
+                 "account or the container; to find new files from the change feed, on the account, "
+                 "or on its $blobchangefeed container too. As a destination: The app needs the Storage "
+                 "Blob Data Contributor role on the storage account or the container.",
     }
     one = role_connectors(get_registry(), "azureblob", ("destination",))
     assert connection_cloud_needs(one) == one["destination"].cloud_needs

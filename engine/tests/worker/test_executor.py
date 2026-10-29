@@ -105,6 +105,7 @@ def _ts_rec(rid, name, ts):
 
 def _inc_registry(records, write_result=None):
     fake_src = MagicMock()
+    fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
     fake_src.discover.return_value = SourceSchema(
         stream="users",
@@ -129,6 +130,7 @@ def _make_fake_source(records=None):
     )
     src.replica_identity_columns.return_value = None
     src.extracted_full_snapshot.return_value = False
+    src.discovery_checkpoint.return_value = None
     src.extract.return_value = iter(records or [
         Record(
             stream="users", data={"id": 1, "name": "Alice"},
@@ -343,6 +345,7 @@ def test_executor_fails_on_source_error(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
 
     fake_src = MagicMock()
+    fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
     fake_src.discover.return_value = SourceSchema(
         stream="users", columns={"id": "integer"}
@@ -906,6 +909,7 @@ def test_executor_cdc_calls_apply_changes(session, tenant):
     session.commit()
 
     fake_src = MagicMock()
+    fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.CDC]
     fake_src.replica_identity_columns.return_value = {"id"}
     fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer"})
@@ -949,6 +953,7 @@ def test_executor_cdc_loads_and_persists_lsn_checkpoint(session, tenant):
     session.commit()
 
     fake_src = MagicMock()
+    fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.CDC]
     fake_src.replica_identity_columns.return_value = {"id"}
     fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer"})
@@ -980,6 +985,7 @@ def test_executor_cdc_loads_and_persists_lsn_checkpoint(session, tenant):
 def test_executor_handles_binary_column_values(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     fake_src = MagicMock()
+    fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
     fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer", "blob": "bytea"})
     fake_src.extract.return_value = iter([
@@ -1001,6 +1007,7 @@ def test_executor_handles_binary_column_values(session, tenant):
 def test_executor_fails_fast_on_unsupported_capability(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)  # delete_strategy=SOFT_DELETE
     fake_src = MagicMock()
+    fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.FULL_LOAD]
     fake_dst = MagicMock()
     fake_dst.supported_write_modes = [WriteMode.MERGE]
@@ -1979,6 +1986,7 @@ def _cdc_run(session, tenant):
     ))
     session.commit()
     fake_src = MagicMock()
+    fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.CDC]
     fake_src.replica_identity_columns.return_value = {"id"}
     fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer"})

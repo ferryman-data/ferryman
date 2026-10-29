@@ -393,3 +393,41 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Not done:**
   - Sampling a folder's newest 20 files stays one after another.
   - A listing still covers the whole folder each run: Storage lists by name, and the read goes in modified-time order.
+
+## Blob Storage finds new files from the change feed (2026-10-29)
+
+- **What happened:** with files fetched ahead, the user's 464,963-file folder read 200,000 files in 18 minutes, of which about 4.5 were the listing, the same for any run however few files were new. The account has neither the change feed nor a hierarchical namespace, which Blob Storage accounts don't offer; the user asked for the change feed, and next for storage events, as Databricks Auto Loader finds files (directory listing, file notifications). Folder naming conventions were ruled out by the user. The design, with the storage-events phase, is `docs/superpowers/specs/2026-10-29-blob-file-discovery-design.md`.
+- **The setting is a read option,** `file_discovery` (`listing`, the default, or `change_feed`), and the first one an existing pipeline can change: it decides no columns, and a new pipeline would read every file again. A `read_schema` property marked `x-editable` may change on update; `_kept_namespace` keeps the rest fixed and merges what changed over the saved options. The edit form offers it, and the wizard doesn't read the columns again for it. Changing it is a behavior edit (refused during a run, needs use of both connections).
+- **A feed run reads the files a listing would,** found another way:
+  - the window is `from − 2 hours` to `lastConsumable`: Microsoft gives a segment's time as approximate within 15 minutes, and says to read the hour before and after;
+  - `BlobCreated` records under the folder, filtered as a listing's files are (format, File names containing, hidden names, files inside a Delta table below the folder), then a HEAD of each for its properties now. The record's own etag and size are the change's, not the file's now;
+  - only files modified before `min(lastConsumable − 30 minutes, Storage's time − 60 s)`. A file at T has its record in a segment dated at most T + 15 minutes; without the 30 minutes, a file whose record was read could move the watermark past one whose segment wasn't consumable yet, which would then never be read. A test fails if the cut-off is removed.
+- **Its place** is the checkpoint's `discovery`: `from` (before it every file was read or at or below the watermark) and the folder's `columns`, since a run that finds three files can't sample the folder's 20 newest. The executor passes it as `discovery_position` and saves `discovery_checkpoint()`, a generic pair, None for every other source. It goes with a restart, a new cursor and a refill, and a failed run doesn't move it. `from` is a capped run's last file, else the cut-off, never before the last place.
+- **A listing stands in** when there is no place (the first run, after a restart, a refill, a pipeline just switched) or the feed's earliest segment is after the window (retention, or a feed turned on after `from`). A listing run records a place too, so switching costs one more listing.
+- **Not done:**
+  - Deletes in the feed aren't applied: a deleted file's rows stay, as with a listing (the user's choice).
+  - A file whose properties alone changed (`BlobPropertiesUpdated`) isn't read again, while a listing would read it: its rows didn't change.
+  - The latency is the feed's, 1.5 to 2.5 hours from the documented segment lag, not measured; storage events are for sooner.
+  - The feed is the account's: a run reads every container's records for its window. Not measured against a busy account.
+  - fastavro reads the chunks whole; no chunk is resumed partway.
+
+## Blob Storage lists a folder in ranges at once (2026-10-29)
+
+- **What happened:** the user found that listing a large folder or container takes a very long time. A folder of 465,000 files was about 93 pages of 5,000 names, one after another, about 4.5 minutes. The first estimate of 2.9 s a page came from the user's run timings, not a measurement.
+- **Ranges** (`blob._RangeListing`): List Blobs' `startFrom` (version 2023-05-03, beside our 2023-11-03) starts a listing at any name. A range that has returned a page is split at a name between its last and where the names after it begin, and the new range is listed on another thread, up to `DATAROUTE_BLOB_READ_CONCURRENCY` at once.
+  - **Gap-free whatever Storage's order:** a range stops at the exact first name the next range returned, never at a boundary compared in Python's order, so each range covers up to where the next begins. A range that never meets that name, because it was deleted meanwhile, runs to its own end, and the duplicates are kept once. Tested with a fake whose order is the names reversed.
+  - **A marker is sent without `startFrom`.** The marker carries on where the page before ended. I'm not certain how Storage treats the two together, so they are never combined, and a marker handed back unchanged fails the listing rather than repeating a page forever.
+  - **Split points are guesses:** between two digits a digit, between two letters a letter, otherwise a character the names have shown. A guess that finds no names lets the range be split again at once, nearer. Each thread makes at most 8 ranges with names and 32 empty ones, which bounds the extra requests.
+  - **Not measured against Storage.** Simulated, with an empty page as slow as a full one, 200 pages over 8 threads went 2.2 to 5× faster: random ids about 5×, dated folders and event-type names 2.3 to 2.7×, sequentially numbered names about 2.2×. Earlier heuristics (extrapolating from a page's spread, ladders of jumps) measured worse and were dropped.
+- **Not done:** listing by subfolder with a delimiter, which tools such as AzCopy do, costs a request per folder: a folder of many small subfolders would cost more than it saves. The Arrow listing format and `endBefore` (2026-06-06) are left until they leave preview.
+
+## Setting a pipeline up samples a folder (2026-10-29)
+
+- **What happened:** setting up a pipeline on a large folder listed it whole several times: the wizard's schema request, again for each file setting that decides the columns, and the check before Create, then the first run. With Columns: The whole object, discover also listed the folder, for columns that are fixed. The user asked for a sample at setup.
+- **`DiscoveryMode`** on the source, set by the API before `discover`, like `read_options`:
+  - `SAMPLE` for the wizard's schema and `/pipelines/validate`: the Blob source lists one page, 5,000 names (`_SETUP_NAMES`), and samples the 20 newest of those. `SourceSchema.sampled` (returned as `sampled`) says when the page didn't hold the whole folder, and the wizard says so. The create check samples the same page, so a key picked from it passes.
+  - `SAVED` for the edit form, chosen by the user over sampling it too. The edit form drops a saved key or cursor its columns lack and blocks Save, so a sample would refuse keys that only newer files have. The schema route takes `pipeline_id`. It must be the tenant's and read that connection and stream, or the answer is 400. The columns come from the latest checkpoint's `discovery`, found as `executor._load_checkpoint` finds it. A pipeline without one (it lists, or hasn't run) is read as a run reads.
+  - `RUN`, the default, for a run, which alone keeps its listing for the read.
+- **Whole object:** outside `RUN`, the columns are `payload` and the file columns, with no listing. An empty folder now shows them too.
+- **Every mode checks what a read checks:** the folder (a Delta table, a folder inside one) and, for the change feed, that the feed is on. Only `RUN` reads the feed.
+- **The cost, documented in `docs/site/limits.md`:** a name-ordered page isn't the newest files, so the format the wizard prefills, the columns, and the Delta tables it skips come from the sample. A column only newer files have appears at the first run, which adds it. A key the newest files lack fails the first run as a configuration error (`validate_source_primary_key`).

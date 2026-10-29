@@ -30,6 +30,7 @@ from dataroute.db.models.run_claim import RunClaim
 from dataroute.enums import (
     ACTIVE_RUN_STATUSES,
     DeleteStrategy,
+    DiscoveryMode,
     PipelineStatus,
     ReadStrategy,
     ScheduleType,
@@ -215,14 +216,29 @@ def _assert_not_its_source(src, src_row, dst, dst_row, read_config, target_confi
 _FIXED_READ = {"namespace": "namespace", "options": "file settings"}
 
 
-def _kept_namespace(current: dict | None, new: dict | None) -> dict | None:
+def _kept_namespace(current: dict | None, new: dict | None, read_schema: dict | None = None) -> dict | None:
     # The namespace is part of where the pipeline reads, like its stream, which is also not
     # editable; so are the source's read options (a folder's file format), which decide its
-    # columns. The edit form sends read_config without them, and replacing the config wholesale
-    # would drop them and point the pipeline at the connection's default.
+    # columns, except those its read_schema marks x-editable (how new files are found). The edit
+    # form sends read_config without the fixed ones, and replacing the config wholesale would drop
+    # them and point the pipeline at the connection's default.
+    editable = {
+        k for k, prop in ((read_schema or {}).get("properties") or {}).items() if prop.get("x-editable")
+    }
     kept = dict(new) if new is not None else None
     for key, what in _FIXED_READ.items():
         old = (current or {}).get(key)
+        if key == "options" and new is not None and key in new and editable:
+            old_fixed = {k: v for k, v in (old or {}).items() if k not in editable}
+            new_fixed = {k: v for k, v in (new[key] or {}).items() if k not in editable}
+            if new_fixed and new_fixed != old_fixed:
+                raise HTTPException(
+                    status_code=400, detail=f"The {what} of an existing pipeline cannot be changed"
+                )
+            changed = {k: v for k, v in (new[key] or {}).items() if k in editable}
+            options = {**(old or {}), **changed}
+            kept = {**(kept or {}), key: options} if options else {k: v for k, v in (kept or {}).items() if k != key}
+            continue
         if new is not None and key in new and new[key] != old:
             raise HTTPException(
                 status_code=400, detail=f"The {what} of an existing pipeline cannot be changed"
@@ -449,6 +465,8 @@ def _source_stream_problem(session, fernet, tenant_id, payload, spec) -> str | N
         src = _connected_source(
             session, fernet, row, (payload.read_config or {}).get("namespace"), payload.read_config
         )
+        # The wizard's check, against the same sample its columns came from.
+        src.discovery_mode = DiscoveryMode.SAMPLE
         validate_source_stream(pipeline, src, src.discover(payload.stream))
     except PipelineConfigError as exc:
         return str(exc)
@@ -560,7 +578,10 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
 
     patch = payload.model_dump(exclude_unset=True)
     merged = {f: patch.get(f, getattr(row, f)) for f in _BEHAVIOR_FIELDS}
-    merged["read_config"] = _kept_namespace(row.read_config, merged["read_config"])
+    src, dst = _connectors(session, tenant_id, row.source_config_id, row.destination_config_id)
+    merged["read_config"] = _kept_namespace(row.read_config, merged["read_config"], src.read_schema)
+    if (merged["read_config"] or {}).get("options") != (row.read_config or {}).get("options"):
+        _check_read_options(src, merged["read_config"])
 
     read_strategy, write_mode, delete_strategy, schedule_type = _enums(
         merged["read_strategy"],
@@ -610,7 +631,6 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
             "watermark. Cancel the restart before changing its read strategy or cursor column.",
         )
 
-    src, dst = _connectors(session, tenant_id, row.source_config_id, row.destination_config_id)
     spec = SimpleNamespace(
         read_strategy=read_strategy,
         write_mode=write_mode,
