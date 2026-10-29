@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/nathan-sauer/DataRoute/compare/v0.4.0...v0.5.0) (2026-10-29)
+
+
+### Features
+
+* find a Blob Storage folder's new files from the account's change feed ([f6e17a6](https://github.com/nathan-sauer/DataRoute/commit/f6e17a69702c0739d562c37b97add3bfbb7aece4))
+
+
+### Performance
+
+* list a Blob Storage folder in ranges at once ([67fa89e](https://github.com/nathan-sauer/DataRoute/commit/67fa89e100e197621a3cbefbc367efbab64b0121))
+* set a Blob Storage pipeline up from a sample of its folder ([28d8b0c](https://github.com/nathan-sauer/DataRoute/commit/28d8b0c540d6906b9b65091b674a3e608613b270))
+
 ## [0.4.0](https://github.com/nathan-sauer/DataRoute/compare/v0.3.0...v0.4.0) (2026-10-28)
 
 
