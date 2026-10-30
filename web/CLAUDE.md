@@ -21,7 +21,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Fixtures:** import `test` and `expect` from `e2e/fixtures.ts`, never from `@playwright/test`. Its auto fixture fails every spec on an uncaught page error or a 5xx from `/api`.
 - **Data:**
   - A spec creates what it uses under `uid(...)` names, set up through `apiAs`/`createConnection`/`createPipeline` unless the form itself is under test, and relies on nothing but the seeded users and the demo database.
-  - Every destination connection points at the same database, so each pipeline writes its own table: the duplicate-target check only compares pipelines on one connection.
+  - Every destination connection points at the same database, so each pipeline writes its own table: the duplicate-target check compares every pipeline writing that database, whichever connection it uses.
 - **Locators:**
   - Find elements by role and accessible name, as a user would. Never by CSS class.
   - A locator that can't find something by role is an accessibility finding: report it.

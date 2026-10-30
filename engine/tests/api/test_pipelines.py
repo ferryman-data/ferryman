@@ -13,7 +13,7 @@ def _connections(client):
     ).json()
     d = client.post(
         "/connections",
-        json={"name": "d", "roles": ["destination"], "connector": "postgres", "config": cfg},
+        json={"name": "d", "roles": ["destination"], "connector": "postgres", "config": {**cfg, "dbname": "dw"}},
     ).json()
     return s["id"], d["id"]
 
@@ -464,7 +464,7 @@ def test_delete_with_toggle_drops_the_table(client, user, mocker):
     dest.drop_final_table.assert_called_once_with("orders")
 
 
-def _insert_duplicate(api_engine, pipeline_id, name):
+def _insert_duplicate(api_engine, pipeline_id, name, **over):
     # The API no longer lets a second pipeline write the same table, but ones made before the
     # rule still exist, and the delete guard is for them.
     from sqlalchemy.orm import Session
@@ -474,7 +474,7 @@ def _insert_duplicate(api_engine, pipeline_id, name):
     with Session(api_engine) as session:
         src = session.get(Pipeline, uuid.UUID(pipeline_id))
         values = {c.name: getattr(src, c.name) for c in Pipeline.__table__.columns}
-        session.add(Pipeline(**{**values, "id": uuid.uuid4(), "name": name}))
+        session.add(Pipeline(**{**values, "id": uuid.uuid4(), "name": name, **over}))
         session.commit()
 
 
@@ -489,6 +489,22 @@ def test_delete_blocks_when_another_pipeline_shares_the_table(client, user, api_
     assert r.status_code == 409
     assert "p2" in r.text
     assert client.get(f"/pipelines/{first['id']}").status_code == 200
+
+
+def test_delete_blocks_when_a_pipeline_on_another_connection_to_the_database_shares_the_table(
+    client, user, api_engine, mocker
+):
+    # #129: dropping the table would take that pipeline's rows too.
+    _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    again = _dest_with(client, "dw-again")
+    first = client.post("/pipelines", json=_payload(s, d)).json()
+    _insert_duplicate(api_engine, first["id"], "p2", destination_config_id=uuid.UUID(again))
+
+    r = client.delete(f"/pipelines/{first['id']}?drop_destination_table=true")
+    assert r.status_code == 409
+    assert "p2 (through dw-again)" in r.text
 
 
 def test_shared_destination_with_a_different_stream_does_not_block(client, user, mocker):
@@ -947,7 +963,7 @@ def _validate(client, src, dst, **over):
     body = {
         "source_connection_id": src, "destination_connection_id": dst,
         "read_strategy": "FULL_LOAD", "write_mode": "MERGE", "delete_strategy": "IGNORE",
-        "primary_key_columns": ["id"], "stream": "people",
+        "primary_key_columns": ["id"], "stream": "people", "target_config": {"table": "people_copy"},
     } | over
     return client.post("/pipelines/validate", json=body).json()
 
@@ -988,7 +1004,8 @@ def test_preflight_reports_an_unreachable_source(client, user):
     src = client.post("/connections", json={
         "name": "down", "roles": ["source"], "connector": "postgres", "config": cfg}).json()["id"]
     dst = client.post("/connections", json={
-        "name": "down-dst", "roles": ["destination"], "connector": "postgres", "config": cfg}).json()["id"]
+        "name": "down-dst", "roles": ["destination"], "connector": "postgres",
+        "config": {**cfg, "dbname": "dw"}}).json()["id"]
     bad = _validate(client, src, dst)
     assert bad["valid"] is False
     assert bad["errors"][0].startswith("Could not check the source:")
@@ -1224,7 +1241,7 @@ def test_preflight_refuses_a_namespace_that_differs_from_the_connections(client,
 
 
 def _dest_with(client, name, **config):
-    cfg = {"host": "h", "dbname": "d", "user": "u", "password": "p", **config}
+    cfg = {"host": "h", "dbname": "dw", "user": "u", "password": "p", **config}
     return client.post(
         "/connections",
         json={"name": name, "roles": ["destination"], "connector": "postgres", "config": cfg},
@@ -1319,13 +1336,33 @@ def test_an_explicit_target_that_equals_an_earlier_pipelines_default_collides(cl
     assert "legacy" in r.json()["detail"]
 
 
-def test_a_different_destination_connection_is_a_different_place(client, user):
+def test_a_destination_connection_to_another_database_is_a_different_place(client, user):
     _login(client, user)
     s, d = _connections(client)
-    other = _dest_with(client, "other-dst")
+    other = _dest_with(client, "other-dst", dbname="elsewhere")
     client.post("/pipelines", json=_payload(s, d, name="a"))
 
     assert client.post("/pipelines", json=_payload(s, other, name="b")).status_code == 201
+
+
+def test_another_connection_to_the_same_database_is_the_same_place(client, user):
+    # #129: the check compared only pipelines on one connection, so a second connection to the
+    # same database (made per team, or again under another name) let two pipelines write one
+    # table. Host case and a port left at its default don't make it another database.
+    _login(client, user)
+    s, d = _connections(client)
+    again = _dest_with(client, "dw-again", host=" H ", port=5432)
+    assert client.post("/pipelines", json=_payload(s, d, name="a")).status_code == 201
+
+    r = client.post("/pipelines", json=_payload(s, again, name="b"))
+
+    assert (r.status_code, r.json()["detail"]) == (
+        409, "public.orders is already written by: a (through d). Choose another table or schema."
+    )
+    r = client.post("/pipelines/validate", json={
+        k: v for k, v in _payload(s, again, name="b").items() if k != "name"
+    })
+    assert r.json()["errors"] == ["public.orders is already written by: a (through d). Choose another table or schema."]
 
 
 def test_a_connection_fixed_namespace_counts_for_the_collision(client, user):
@@ -1345,7 +1382,7 @@ def test_preflight_reports_a_colliding_target(client, user):
     s, d = _connections(client)
     client.post("/pipelines", json=_payload(s, d, name="first", stream="people"))
 
-    got = _validate(client, s, d)
+    got = _validate(client, s, d, target_config=None)
 
     assert got["valid"] is False and "first" in got["errors"][0]
 
@@ -1354,8 +1391,8 @@ def test_preflight_reports_a_destination_namespace_that_does_not_exist(client, u
     _login(client, user)
     src, dst = _live_pair(client, live_pg, "CREATE TABLE people (id int PRIMARY KEY, name text)")
 
-    missing = _validate(client, src, dst, target_config={"namespace": "nope"})
-    present = _validate(client, src, dst, target_config={"namespace": "public"})
+    missing = _validate(client, src, dst, target_config={"namespace": "nope", "table": "people_copy"})
+    present = _validate(client, src, dst, target_config={"namespace": "public", "table": "people_copy"})
 
     assert missing["valid"] is False
     assert "nope" in missing["errors"][0] and "does not exist" in missing["errors"][0]
@@ -1643,7 +1680,7 @@ def test_preflight_reports_a_name_over_the_limit(client, user):
     _login(client, user)
     s, d = _connections(client)
 
-    got = _validate(client, s, d, stream="s" * 100)
+    got = _validate(client, s, d, stream="s" * 100, target_config=None)
 
     assert got["valid"] is False
     assert "63" in got["errors"][0]
@@ -1918,6 +1955,18 @@ def test_a_pipeline_never_writes_onto_the_table_it_reads(client, user, target):
     assert r.json() == {"valid": False, "errors": [
         "public.orders is the table this pipeline reads. Choose another table or schema.",
     ]}
+
+
+def test_a_pipeline_never_writes_onto_the_table_it_reads_through_another_connection(client, user):
+    # #129: the check ran only when one connection was both ends.
+    _login(client, user)
+    s, _ = _connections(client)
+    same = _dest_with(client, "same-db", dbname="d")
+    r = client.post("/pipelines", json=_payload(s, same))
+    assert (r.status_code, r.json()["detail"]) == (
+        400, "public.orders is the table this pipeline reads. Choose another table or schema."
+    )
+    assert client.post("/pipelines", json=_payload(s, same, target_config={"table": "orders_copy"})).status_code == 201
 
 
 def test_a_pipeline_without_a_row_cap_returns_none_and_no_backfill(client, user):

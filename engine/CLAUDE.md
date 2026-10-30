@@ -65,14 +65,14 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - A connection is one `connections` row that is a source, a destination or both (`is_source`, `is_destination`; the API's `roles`). Check a role with `"source" in roles`, never by table.
   - One that is both is validated against `validation.connection_schema`, and each connector gets only its own role's settings (`settings_for`, in `resolve_connection`).
   - A connector's source and destination may differ only in a property's wording (`_ROLE_WORDING`) and `cloud_needs`.
-  - A role pipelines use can't be taken away (409); a pipeline never writes the table it reads (`api/pipelines.py:_assert_not_its_source`).
+  - A role pipelines use can't be taken away (409); a pipeline never writes the table it reads, through one connection or two to one database (`api/pipelines.py:_assert_not_its_source`).
 - **Source contract:**
   - `connect(config)`, `discover(stream) -> SourceSchema`, `extract(stream, state)`, `close()`;
   - optional: `list_streams`, `list_namespaces`, `has_unique_key`, `replica_identity_columns`, `extracted_full_snapshot`, `checkpoint`, `cleanup_stale_slots`, `cdc_prerequisites`/`cdc_prerequisite_problems`, `cancel`.
 - **Destination contract:**
   - `prepare_staging_table(..., type_change=) -> SchemaChanges`, `write_staging`, `merge_to_final(..., refill=)`, `apply_changes(..., full_snapshot=, refill=)`, `drop_staging_table`, `cleanup_stale_staging_tables`, `close()`;
   - plus the namespace methods, `connect_for_namespaces`, `target_schema`, `max_name_bytes` (UTF-8 bytes, Postgres) or `max_name_chars` (UTF-16 units, SQL Server) and `cancel`.
-- Capabilities are declared (`supported_strategies`, `supported_write_modes`, `supported_delete_strategies`) and enforced by `validation.validate_capabilities`. Every connector sets `display_name`.
+- Capabilities are declared (`supported_strategies`, `supported_write_modes`, `supported_delete_strategies`) and enforced by `validation.validate_capabilities`. Every connector sets `display_name`, and `database_settings` (the settings that name the database it reaches, with their defaults), which `validation.database_of` alone reads.
 - **`config_schema`:**
   - `additionalProperties: false`, the `sslmode` enum and a `port` range;
   - every property has a `title`, and free-text ones have `examples`;
@@ -106,7 +106,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - A stream is a bare table name in the connection's namespace. A dot is part of the name; there is no `schema.table`.
   - Never name "schema" outside a connector: namespaces go through `namespace_key`/`namespace_label`/`default_namespace`, and `namespace_separator` joins one to a stream for display (`.`, or `/` for a container), published on the catalog's `namespace` and on `reads_from`/`writes_to`.
   - The pipeline's choice is `read_config.namespace`, applied with `validation.apply_namespace`.
-- `stream`, `target_config` and `read_config.namespace` can't change on update (400). Two pipelines writing the same effective `(namespace, table)` on one destination are refused on create and `/pipelines/validate` (409), never at run time. The same goes for `max_name_bytes` and `max_name_chars` (`validation.check_name_lengths`), and for a table name the destination's `target_schema` refuses (`validation.check_target_table`, its `pattern` explained by `x-pattern-hint`): older pipelines keep running.
+- `stream`, `target_config` and `read_config.namespace` can't change on update (400). Two pipelines writing the same effective `(namespace, table)` in one database, through one destination connection or several that reach it (`api/connections.same_database`), are refused on create and `/pipelines/validate` (409), never at run time; the wizard's taken tables (`/connections/{id}/targets`) and the drop-table guard count the same pipelines. The same goes for `max_name_bytes` and `max_name_chars` (`validation.check_name_lengths`), and for a table name the destination's `target_schema` refuses (`validation.check_target_table`, its `pattern` explained by `x-pattern-hint`): older pipelines keep running.
 - `validation.effective_target` is the only place that works out where a pipeline writes, and `effective_source`/`effective_namespace` where it reads. Don't re-derive either.
 - **Secrets:**
   - Only `x-secret` fields resolve `kv:` refs (`secrets.resolve_config`).

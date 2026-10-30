@@ -21,7 +21,7 @@ def victim(client, user, member):
         "name": "s", "roles": ["source"], "connector": "postgres", "config": _CFG,
     }).json()
     dst = client.post("/connections", json={
-        "name": "d", "roles": ["destination"], "connector": "postgres", "config": _CFG,
+        "name": "d", "roles": ["destination"], "connector": "postgres", "config": {**_CFG, "dbname": "dw"},
     }).json()
     pipeline = client.post("/pipelines", json={
         "name": "p", "source_connection_id": src["id"], "destination_connection_id": dst["id"],

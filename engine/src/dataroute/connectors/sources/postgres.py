@@ -112,6 +112,7 @@ class PostgresSource(BaseSource):
     name = "postgres"
     display_name = "PostgreSQL"
     supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL, ReadStrategy.CDC]
+    database_settings = {"host": None, "port": 5432, "dbname": None}
     namespace_key = "schema"
     namespace_label = "Schema"
     default_namespace = "public"

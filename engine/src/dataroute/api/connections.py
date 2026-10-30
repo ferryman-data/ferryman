@@ -17,6 +17,7 @@ from dataroute.connectors.validation import (
     apply_namespace,
     apply_read_options,
     connection_schema,
+    database_of,
     effective_namespace,
     effective_target,
     validate_connector_config,
@@ -441,23 +442,54 @@ def create_namespace_for(session, fernet, tenant_id, conn_id, name) -> list[str]
                 pass
 
 
-def list_targets_for(session, tenant_id, conn_id) -> list[dict]:
-    # What the pipelines on a destination connection write, as the executor would work it out,
-    # so the wizard never re-derives that rule: it only asks.
-    info = get_connection(session, tenant_id, conn_id)
-    if "destination" not in info["roles"]:
-        raise HTTPException(status_code=400, detail="Only destination connections have targets")
-    dst = _connector_for("destination", info["connector"])
+def same_database(session, dst, row) -> dict:
+    # The organization's destination connections that write to the database row reaches, by id,
+    # row included: matched by settings (validation.database_of), so a connection made per team,
+    # or made again under another name, is the same place.
+    here = database_of(dst, row.config)
+    found = {row.id: row}
+    if here is None:
+        return found
+    others = session.scalars(
+        select(Connection).where(
+            Connection.tenant_id == row.tenant_id,
+            Connection.connector == row.connector,
+            Connection.is_destination.is_(True),
+            Connection.id != row.id,
+        )
+    )
+    found.update((c.id, c) for c in others if database_of(dst, c.config) == here)
+    return found
+
+
+def targets_on(session, dst, row) -> list[tuple]:
+    # (pipeline id, name, connection, namespace, table) for every pipeline writing the database
+    # row reaches, each place worked out from its own connection, as the executor would.
+    connections = same_database(session, dst, row)
     rows = session.execute(
-        select(Pipeline.id, Pipeline.name, Pipeline.stream, Pipeline.target_config)
-        .where(Pipeline.tenant_id == tenant_id, Pipeline.destination_config_id == conn_id)
+        select(
+            Pipeline.id, Pipeline.name, Pipeline.destination_config_id, Pipeline.stream, Pipeline.target_config
+        )
+        .where(Pipeline.tenant_id == row.tenant_id, Pipeline.destination_config_id.in_(connections))
         .order_by(Pipeline.name)
     )
-    out = []
-    for pid, name, stream, target in rows:
-        namespace, table = effective_target(dst, info["config"], target, stream)
-        out.append({"namespace": namespace, "table": table, "pipeline": {"id": str(pid), "name": name}})
-    return out
+    return [
+        (pid, name, connections[cid], *effective_target(dst, connections[cid].config, target, stream))
+        for pid, name, cid, stream, target in rows
+    ]
+
+
+def list_targets_for(session, tenant_id, conn_id) -> list[dict]:
+    # What the pipelines on a destination's database write, so the wizard never re-derives that
+    # rule: it only asks.
+    row = _find_row(session, tenant_id, conn_id)
+    if "destination" not in row.roles:
+        raise HTTPException(status_code=400, detail="Only destination connections have targets")
+    dst = _connector_for("destination", row.connector)
+    return [
+        {"namespace": namespace, "table": table, "pipeline": {"id": str(pid), "name": name}}
+        for pid, name, _, namespace, table in targets_on(session, dst, row)
+    ]
 
 
 def _noun(src, info) -> str:

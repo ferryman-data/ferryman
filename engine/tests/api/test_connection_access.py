@@ -16,7 +16,9 @@ def _login(client, who):
 
 
 def _connection(client, role="source", access_roles=..., name=None):
-    body = {"name": name or f"{role}-{uuid.uuid4().hex[:6]}", "roles": [role], "connector": "postgres", "config": CFG}
+    # A destination in another database, so a pipeline never writes the table it reads.
+    config = CFG if role == "source" else {**CFG, "dbname": "dw"}
+    body = {"name": name or f"{role}-{uuid.uuid4().hex[:6]}", "roles": [role], "connector": "postgres", "config": config}
     if access_roles is not ...:
         body["access_roles"] = access_roles
     r = client.post("/connections", json=body)

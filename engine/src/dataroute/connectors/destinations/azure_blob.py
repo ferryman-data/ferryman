@@ -247,6 +247,7 @@ class AzureBlobDestination(BaseDestination):
     supported_delete_strategies = [
         DeleteStrategy.IGNORE, DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE,
     ]
+    database_settings = {"account": None}
     namespace_key = "container"
     namespace_label = "Container"
     namespace_separator = "/"

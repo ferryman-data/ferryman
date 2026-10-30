@@ -10,12 +10,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from dataroute.api.connection_access import require_use
+from dataroute.api.connections import targets_on
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import (
     apply_namespace,
     apply_read_options,
     check_name_lengths,
     check_target_table,
+    database_of,
     effective_source,
     effective_target,
     validate_capabilities,
@@ -164,22 +166,14 @@ def _target_label(namespace: str | None, table: str) -> str:
 
 
 def _others_writing(session, dst, dst_row, namespace, table, exclude_id=None) -> list[str]:
-    # Pipelines of this tenant on this destination connection that write the same place. A
-    # place is the effective namespace and table, so a pipeline with no target_config (the
-    # connection's namespace, the stream's name) is compared by what it actually writes.
-    rows = session.execute(
-        select(Pipeline.id, Pipeline.name, Pipeline.stream, Pipeline.target_config)
-        .where(
-            Pipeline.tenant_id == dst_row.tenant_id,
-            Pipeline.destination_config_id == dst_row.id,
-        )
-        .order_by(Pipeline.name)
-    )
+    # Pipelines of this tenant writing the same place in the database dst_row reaches, through
+    # it or another connection to that database (named, then). A place is the effective
+    # namespace and table, so a pipeline with no target_config (the connection's namespace, the
+    # stream's name) is compared by what it actually writes.
     return [
-        name
-        for pid, name, stream, target in rows
-        if pid != exclude_id
-        and effective_target(dst, dst_row.config, target, stream) == (namespace, table)
+        name if conn.id == dst_row.id else f"{name} (through {conn.name})"
+        for pid, name, conn, *place in targets_on(session, dst, dst_row)
+        if pid != exclude_id and tuple(place) == (namespace, table)
     ]
 
 
@@ -190,17 +184,21 @@ def _assert_target_free(session, dst, dst_row, target_config, stream) -> None:
         raise HTTPException(
             status_code=409,
             detail=(
-                f"{_target_label(namespace, table)} on this destination is already written by: "
+                f"{_target_label(namespace, table)} is already written by: "
                 f"{', '.join(others)}. Choose another table or {dst.namespace_label.lower() or 'namespace'}."
             ),
         )
 
 
 def _assert_not_its_source(src, src_row, dst, dst_row, read_config, target_config, stream) -> None:
-    # A connection that is both a source and a destination may be both ends of one pipeline,
-    # and by default the target is the source's namespace and the stream's name: the table it
-    # reads, which a run would alter and rewrite (under REPLACE, with only what it just read).
-    if src_row.id != dst_row.id:
+    # A pipeline may read and write one database, through one connection that is both or two
+    # that reach it, and by default the target is the source's namespace and the stream's name:
+    # the table it reads, which a run would alter and rewrite (under REPLACE, with only what it
+    # just read).
+    if src_row.id != dst_row.id and (
+        database_of(dst, dst_row.config) is None
+        or database_of(src, src_row.config) != database_of(dst, dst_row.config)
+    ):
         return
     place = effective_target(dst, dst_row.config, target_config, stream)
     if effective_source(src, src_row.config, read_config, stream) == place:
