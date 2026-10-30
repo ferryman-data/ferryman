@@ -83,6 +83,25 @@ def test_validate_endpoint(client, user):
     assert bad["errors"]
 
 
+def test_validate_refuses_what_create_refuses(client, user):
+    # It skipped create's cursor and schedule checks, so it could pass a body create answered with 400.
+    _login(client, user)
+    s, d = _connections(client)
+    base = {k: v for k, v in _payload(s, d).items() if k not in ("name", "stream")}
+    assert client.post("/pipelines/validate", json=base).json() == {"valid": True, "errors": []}
+    cases = [
+        ({"read_config": {}}, "read_config.cursor_column is required for INCREMENTAL pipelines"),
+        ({"schedule_config": {"interval_seconds": "900"}}, "Invalid schedule_config for FIXED_INTERVAL"),
+        ({"schedule_type": "MANUAL"}, "schedule_config must be empty for MANUAL pipelines"),
+        ({"schedule_type": None}, "schedule_config needs its schedule_type"),
+    ]
+    for over, error in cases:
+        body = {**base, **over}
+        r = client.post("/pipelines/validate", json=body).json()
+        assert r["valid"] is False and r["errors"][0].startswith(error), (over, r)
+        assert client.post("/pipelines", json={**_payload(s, d), **over}).status_code in (400, 422), over
+
+
 def test_delete_pipeline(client, user, mocker):
     _fake_dest(mocker)
     _login(client, user)

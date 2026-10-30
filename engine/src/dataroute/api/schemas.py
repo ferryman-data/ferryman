@@ -148,6 +148,9 @@ class PipelineValidateRequest(BaseModel):
     read_config: dict | None = None
     target_config: dict | None = None
     max_rows_per_run: RowCap | None = None
+    # Checked as create checks them when sent; the wizard asks before the schedule is chosen.
+    schedule_type: str | None = None
+    schedule_config: dict | None = None
 
 
 class PipelineCreate(BaseModel):
