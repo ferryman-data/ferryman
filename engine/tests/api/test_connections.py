@@ -871,3 +871,15 @@ def test_a_both_connection_is_tested_as_each_role(client, user, mocker):
     r = client.post(f"/connections/{both['id']}/test")
     assert r.json() == {"ok": False, "error": "As a destination: refused"}
     assert tried == ["source"]
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 256])
+def test_a_connection_name_is_1_to_255_characters_once_trimmed(client, user, name):
+    _login(client, user)
+    assert client.post("/connections", json={**_PG, "name": name}).status_code == 422
+    created = client.post("/connections", json={**_PG, "name": "  prod  "})
+    assert created.status_code == 201, created.text
+    assert created.json()["name"] == "prod"
+    r = client.patch(f"/connections/{created.json()['id']}", json={"name": name, "config": created.json()["config"]})
+    assert r.status_code == 422
+

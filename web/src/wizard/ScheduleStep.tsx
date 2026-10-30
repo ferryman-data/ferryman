@@ -50,7 +50,7 @@ export default function ScheduleStep(p: Props) {
 
       <label>
         Pipeline name
-        <input value={p.name} onChange={(e) => p.onName(e.target.value)} required />
+        <input value={p.name} maxLength={255} onChange={(e) => p.onName(e.target.value)} required />
       </label>
 
       <div className="summary">

@@ -2046,3 +2046,21 @@ def test_the_create_check_reads_the_source_from_a_sample_as_the_wizard_did(clien
     s, d = _connections(client)
     _validate(client, s, d)
     assert seen == [DiscoveryMode.SAMPLE]
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 256])
+def test_a_pipeline_name_is_1_to_255_characters_once_trimmed(client, user, name):
+    # A blank name was stored and listed as an empty link; one past 255 was a 500 on Postgres.
+    _login(client, user)
+    s, d = _connections(client)
+    assert client.post("/pipelines", json=_payload(s, d, name=name)).status_code == 422
+    created = client.post("/pipelines", json=_payload(s, d, name="  orders  "))
+    assert created.status_code == 201, created.text
+    assert created.json()["name"] == "orders"
+    assert client.patch(f"/pipelines/{created.json()['id']}", json={"name": name}).status_code == 422
+
+
+def test_a_stream_longer_than_its_column_is_refused(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    assert client.post("/pipelines", json=_payload(s, d, stream="x" * 256)).status_code == 422

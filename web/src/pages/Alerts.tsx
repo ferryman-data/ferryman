@@ -371,7 +371,12 @@ export default function Alerts() {
         >
           <label className="modal-typed">
             <span>Name</span>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. data-oncall" />
+            <input
+              value={name}
+              maxLength={100}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. data-oncall"
+            />
           </label>
           <label className="modal-typed">
             <span>Webhook URL</span>

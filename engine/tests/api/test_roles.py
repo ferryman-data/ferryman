@@ -275,3 +275,9 @@ def test_role_changes_are_recorded_by_name(client, user, api_engine):
     assert events["role.update"].target_name == "Ops"
     assert sorted(events["role.update"].detail["fields"]) == ["name", "permissions"]
     assert events["role.delete"].target_name == "Ops"
+
+
+def test_a_description_longer_than_its_column_is_refused(client, user):
+    # It was a 500 on Postgres, whose column holds 255 characters.
+    _login(client, user)
+    assert _role(client, description="x" * 256).status_code == 422
