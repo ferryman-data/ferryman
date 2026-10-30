@@ -80,6 +80,7 @@ const connections: Connection[] = [
     name: 'pg-src',
     roles: ['source'],
     connector: 'postgres',
+    database_key: 's1',
     config: {},
     access_roles: null,
     cloud_credential: null,
@@ -90,6 +91,7 @@ const connections: Connection[] = [
     name: 'sql-src',
     roles: ['source'],
     connector: 'azuresql',
+    database_key: 's2',
     config: {},
     access_roles: null,
     cloud_credential: null,
@@ -100,6 +102,7 @@ const connections: Connection[] = [
     name: 'pg-dst',
     roles: ['destination'],
     connector: 'postgres',
+    database_key: 'd1',
     config: {},
     access_roles: null,
     cloud_credential: null,
@@ -570,6 +573,7 @@ describe('Wizard file settings', () => {
     name: 'blob-src',
     roles: ['source'],
     connector: 'azureblob',
+    database_key: 's3',
     config: { container: 'data' },
     access_roles: null,
     cloud_credential: null,
@@ -1320,6 +1324,7 @@ describe('Wizard destination target', () => {
     const both: Connection = {
       ...connections[0],
       id: 'b1',
+      database_key: 'b1',
       name: 'pg-both',
       roles: ['source', 'destination'],
     }
@@ -1335,6 +1340,33 @@ describe('Wizard destination target', () => {
     expect(api.listNamespaces).toHaveBeenCalledWith('b1', 'source')
     expect(api.listNamespaces).toHaveBeenCalledWith('b1', 'destination')
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.change(tableInput(), { target: { value: 'orders' } })
+    expect(
+      await screen.findByText(
+        'sales.orders is the table this pipeline reads. Name another destination table or schema.',
+      ),
+    ).toBeInTheDocument()
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('treats two connections to one database as one, by their database_key', async () => {
+    // #129: only one connection that is both counted, so through two the default target was
+    // the table read, found only at pre-flight.
+    const same: Connection = {
+      ...connections[2],
+      id: 'd2',
+      database_key: connections[0].database_key,
+      name: 'pg-same',
+    }
+    vi.spyOn(api, 'listConnections').mockResolvedValue([...connections, same])
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Schema', 'sales')
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'pg-same (postgres)')
+
+    await waitFor(() => expect(tableInput().value).toBe('sales_orders'))
     fireEvent.change(tableInput(), { target: { value: 'orders' } })
     expect(
       await screen.findByText(
@@ -1371,6 +1403,7 @@ describe('Wizard destination target', () => {
     const lake: Connection = {
       ...connections[2],
       id: 'd2',
+      database_key: 'd2',
       name: 'lake',
       connector: 'azureblob',
       config: { container: 'lake' },
@@ -1482,6 +1515,7 @@ describe('Wizard destination target', () => {
         name: 'other-dst',
         roles: ['destination'],
         connector: 'postgres',
+        database_key: 'd2',
         config: {},
         access_roles: null,
         cloud_credential: null,

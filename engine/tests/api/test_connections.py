@@ -784,6 +784,17 @@ def test_targets_counts_every_connection_to_the_same_database(client, user, live
     ]}
 
 
+def test_connections_to_one_database_share_a_database_key(client, user):
+    # The wizard compares it to tell a pipeline's ends share a database (#129), without the rule.
+    _login(client, user)
+    pg = client.post("/connections", json=_PG).json()
+    again = client.post("/connections", json={**_WH, "name": "again", "config": {**_PG["config"], "host": " H "}}).json()
+    other = client.post("/connections", json=_WH).json()
+
+    assert pg["database_key"] == again["database_key"] != other["database_key"]
+    assert client.get(f"/connections/{pg['id']}").json()["database_key"] == pg["database_key"]
+
+
 def test_targets_is_destination_only(client, user, live_pg):
     _login(client, user)
     src = _live_conn(client, live_pg)

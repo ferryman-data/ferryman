@@ -140,6 +140,8 @@ export interface Connection {
   roles: ConnectionRole[]
   connector: string
   config: Record<string, unknown>
+  // Equal for connections that reach one database; compare it, never read it.
+  database_key: string
   // The roles, besides Admin, that may use it; null is everyone who can use connections.
   access_roles: string[] | null
   // The cloud credential it signs in with instead of a password; null when it uses a password.

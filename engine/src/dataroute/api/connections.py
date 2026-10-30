@@ -1,3 +1,4 @@
+import hashlib
 import json
 import uuid
 from contextlib import contextmanager
@@ -121,6 +122,19 @@ def _drop_unreferenced_secrets(session, tenant_id, candidates: set[uuid.UUID]) -
         )
 
 
+def _database_key(row) -> str:
+    # Equal for connections that reach one database (validation.database_of), so the wizard can
+    # tell a pipeline's ends share one without the rule; the connection's own id when its
+    # connector declares no database_settings or is no longer installed.
+    try:
+        here = database_of(_connector_for(row.roles[0], row.connector), row.config)
+    except HTTPException:
+        here = None
+    if here is None:
+        return str(row.id)
+    return hashlib.sha256(json.dumps(here).encode()).hexdigest()[:32]
+
+
 def _serialize(row, credential: CloudCredential | None = None) -> dict:
     return {
         "id": str(row.id),
@@ -128,6 +142,7 @@ def _serialize(row, credential: CloudCredential | None = None) -> dict:
         "roles": row.roles,
         "connector": row.connector,
         "config": row.config,
+        "database_key": _database_key(row),
         "access_roles": row.access_roles,
         "cloud_credential": (
             {"id": str(credential.id), "name": credential.name, "provider": credential.provider}

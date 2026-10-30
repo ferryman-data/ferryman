@@ -184,9 +184,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     : ''
   const writtenBy = (ns: string, table: string) =>
     targets.find((t) => (t.namespace ?? '') === ns && t.table === table)
-  // A connection that is both can be both ends; there the default target is the table read.
+  // Both ends can be one database (one connection that is both, or two that reach it, by the
+  // server's database_key); there the default target is the table read.
   const isSourceTable = (ns: string, table: string) =>
-    Boolean(destConnId) && destConnId === sourceConnId && ns === sourceNamespace && table === stream
+    Boolean(sourceConn && destConn) &&
+    sourceConn?.database_key === destConn?.database_key &&
+    ns === sourceNamespace &&
+    table === stream
   const occupied = (ns: string, table: string) => Boolean(writtenBy(ns, table)) || isSourceTable(ns, table)
   const baseTable = destTableEdit || defaultOf('table') || stream
   // A default that another pipeline already writes, or that is the source table itself, gets the

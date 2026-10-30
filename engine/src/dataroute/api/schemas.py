@@ -125,6 +125,8 @@ class ConnectionOut(BaseModel):
     roles: list[ConnectionRole]
     connector: str
     config: dict  # x-secret values are kv: references, never plaintext
+    # Opaque: equal for connections that reach one database. Compare it, never read it.
+    database_key: str
     access_roles: list[str] | None
     cloud_credential: ConnectionCredentialOut | None
     usable: bool  # whether the caller may use it (connection_access.can_use)
