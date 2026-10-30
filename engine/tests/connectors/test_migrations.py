@@ -370,3 +370,36 @@ def test_0031_lowercases_emails_and_stops_on_two_that_would_become_one(pg_config
         cur.execute("SELECT email FROM users ORDER BY email")
         assert [r[0] for r in cur.fetchall()] == ["ann@example.com", "bob@example.com", "cy@example.com", "dee@example.com"]
     conn.close()
+
+
+def test_0032_renames_connections_that_share_a_name_then_keeps_names_unique(pg_config, monkeypatch):
+    # The oldest keeps its name; the others take the next free "name (n)", so a name already
+    # taken (here "pg (2)") is skipped.
+    cfg = _alembic(pg_config, monkeypatch)
+    command.upgrade(cfg, "0031")
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    connection = (
+        "INSERT INTO connections (id, tenant_id, name, connector, is_source, is_destination, config, "
+        "created_at) VALUES (gen_random_uuid(), (SELECT id FROM tenants WHERE name = 'default'), %s, "
+        "'postgres', true, false, '{}', %s) RETURNING id"
+    )
+    with conn.cursor() as cur:
+        ids = {}
+        for key, name, at in [("first", "pg", "2026-01-01"), ("second", "pg", "2026-01-02"),
+                              ("third", "pg", "2026-01-03"), ("taken", "pg (2)", "2026-01-04")]:
+            cur.execute(connection, (name, at))
+            ids[key] = cur.fetchone()[0]
+
+    command.upgrade(cfg, "0032")
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, name FROM connections")
+        names = dict(cur.fetchall())
+        assert [names[ids[k]] for k in ("first", "second", "third", "taken")] == ["pg", "pg (3)", "pg (4)", "pg (2)"]
+        with pytest.raises(psycopg2.errors.UniqueViolation):
+            cur.execute(connection, ("pg", "2026-01-05"))
+
+    command.downgrade(cfg, "0031")
+    with conn.cursor() as cur:
+        cur.execute(connection, ("pg", "2026-01-05"))
+    conn.close()

@@ -11,6 +11,8 @@ class Connection(Base):
     __tablename__ = "connections"
     __table_args__ = (
         sa.CheckConstraint("is_source OR is_destination", name="ck_connections_has_role"),
+        # The wizard's pickers and the pipeline page tell connections apart by name alone.
+        sa.UniqueConstraint("tenant_id", "name", name="uix_connection_tenant_name"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
