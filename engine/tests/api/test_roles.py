@@ -86,10 +86,19 @@ def test_an_unknown_permission_is_refused(client, user):
     assert r.status_code == 400 and "pipelines:fly" in r.json()["detail"]
 
 
-@pytest.mark.parametrize("name", ["", "   ", "x" * 61, "admin", "Member", "ADMIN"])
-def test_a_bad_or_reserved_name_is_refused(client, user, name):
+@pytest.mark.parametrize("name", ["", "   ", "x" * 61])
+def test_a_name_is_1_to_60_characters_once_trimmed(client, user, name):
     _login(client, user)
-    assert _role(client, name).status_code in (400, 409, 422)
+    assert _role(client, name).status_code == 422
+    role = _role(client, "  Operators  ").json()
+    assert role["name"] == "Operators"
+    assert client.patch(f"/roles/{role['id']}", json={"name": name}).status_code == 422
+
+
+@pytest.mark.parametrize("name", ["admin", "Member", "ADMIN"])
+def test_a_built_in_role_s_name_is_refused(client, user, name):
+    _login(client, user)
+    assert _role(client, name).status_code == 409
 
 
 def test_a_name_is_unique_per_tenant_ignoring_case(client, user):

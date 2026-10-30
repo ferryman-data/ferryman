@@ -235,6 +235,13 @@ def test_expiry_defaults_to_ninety_days(client, user):
     assert expires - made == timedelta(days=90)
 
 
+@pytest.mark.parametrize("name", ["", "   ", "x" * 101])
+def test_a_name_is_1_to_100_characters_once_trimmed(client, user, name):
+    _login(client, user)
+    assert _create(client, name=name).status_code == 422
+    assert _key(client, user, name="  ci  ")["name"] == "ci"
+
+
 def test_a_name_is_used_once_per_tenant_and_the_refusal_points_at_rotation(client, user):
     _key(client, user)
     r = _create(client)

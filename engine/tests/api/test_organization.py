@@ -1,5 +1,6 @@
 import uuid
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -26,10 +27,12 @@ def test_renaming_is_audited_by_field_name(client, user, api_engine):
     assert (event.detail, event.target_name) == ({"fields": ["name"]}, "Acme")
 
 
-def test_a_blank_name_is_refused(client, user):
+@pytest.mark.parametrize("name", ["", "   ", "x" * 256])
+def test_a_name_is_1_to_255_characters_once_trimmed(client, user, name):
     _login(client, user)
-    assert client.patch("/organization", json={"name": "   "}).status_code == 400
-    assert client.patch("/organization", json={"name": ""}).status_code == 422
+    assert client.patch("/organization", json={"name": name}).status_code == 422
+    r = client.patch("/organization", json={"name": "  Acme  "})
+    assert (r.status_code, r.json()["name"]) == (200, "Acme")
 
 
 def test_a_member_cannot_rename_it(client, member):

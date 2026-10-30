@@ -23,6 +23,7 @@ Email = Annotated[
 # Postgres answered a name past its column with a 500, and SQLite, under the tests, with nothing.
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
 ShortName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+RoleName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 Stream = Annotated[str, Field(min_length=1, max_length=255)]
 RoleDescription = Annotated[str, Field(max_length=255)]
 
@@ -77,7 +78,7 @@ class MeOut(UserOut):
 
 
 class OrganizationUpdate(BaseModel):
-    name: Annotated[str, Field(min_length=1, max_length=255)]
+    name: Name
 
 
 class OrganizationOut(BaseModel):
@@ -459,13 +460,13 @@ class AuditPage(BaseModel):
 
 
 class RoleCreate(BaseModel):
-    name: str
+    name: RoleName
     description: RoleDescription | None = None
     permissions: list[str]
 
 
 class RoleUpdate(BaseModel):
-    name: str | None = None
+    name: RoleName | None = None
     description: RoleDescription | None = None
     permissions: list[str] | None = None
 
@@ -589,7 +590,7 @@ MAX_ALLOWED_IPS = 100
 
 
 class ApiKeyCreate(BaseModel):
-    name: Annotated[str, Field(min_length=1, max_length=100)]
+    name: ShortName
     permissions: list[str]
     expires_in_days: ExpiresInDays = 90
     # The restricted connections the key may use; unrestricted ones need no listing.
