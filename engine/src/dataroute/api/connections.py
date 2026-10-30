@@ -1,5 +1,6 @@
 import json
 import uuid
+from contextlib import contextmanager
 
 from fastapi import HTTPException
 from sqlalchemy import delete as sa_delete
@@ -185,9 +186,21 @@ def create_connection(session, fernet, actor: Principal, payload) -> dict:
         cloud_credential_id=credential.id if credential else None,
     )
     session.add(row)
-    session.commit()
+    with _named(session, row.name):
+        session.commit()
     session.refresh(row)
     return _serialize(row, credential)
+
+
+@contextmanager
+def _named(session, name: str):
+    # The name is the organization's to give once. Any flush in the block, not only the commit,
+    # can be the first to meet the constraint: a query autoflushes, and so do replaced secrets.
+    try:
+        yield
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=f"A connection named {name} already exists")
 
 
 def list_connections(session, tenant_id) -> list[dict]:
@@ -252,15 +265,16 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload) -> di
     credential = _cloud_sign_in(session, actor, connector, config, credential_id, changed=changed)
     stored = _store_secrets(config, schema, tenant_id, fernet, session, existing=row.config)
     replaced = _secret_refs(row.config) - _secret_refs(stored)
-    row.name = payload.name
-    row.is_source = "source" in connectors
-    row.is_destination = "destination" in connectors
-    row.config = stored
-    row.cloud_credential_id = credential.id if credential else None
-    if "access_roles" in payload.model_fields_set:
-        row.access_roles = check_access_roles(session, tenant_id, payload.access_roles)
-    _drop_unreferenced_secrets(session, tenant_id, replaced)
-    session.commit()
+    with _named(session, payload.name):
+        row.name = payload.name
+        row.is_source = "source" in connectors
+        row.is_destination = "destination" in connectors
+        row.config = stored
+        row.cloud_credential_id = credential.id if credential else None
+        if "access_roles" in payload.model_fields_set:
+            row.access_roles = check_access_roles(session, tenant_id, payload.access_roles)
+        _drop_unreferenced_secrets(session, tenant_id, replaced)
+        session.commit()
     session.refresh(row)
     return _serialize(row, credential)
 

@@ -390,8 +390,8 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
     src, dst = _connectors(
         session, tenant_id, payload.source_connection_id, payload.destination_connection_id
     )
-    read_strategy, write_mode, delete_strategy = _enums(
-        payload.read_strategy, payload.write_mode, payload.delete_strategy
+    read_strategy, write_mode, delete_strategy, *schedule_type = _enums(
+        payload.read_strategy, payload.write_mode, payload.delete_strategy, payload.schedule_type
     )
     spec = SimpleNamespace(
         read_strategy=read_strategy,
@@ -408,8 +408,14 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
         return {"valid": False, "errors": [str(exc)]}
     src_row = _config_row(session, tenant_id, payload.source_connection_id, "source")
     try:
+        # Every check create makes on what was sent, so pre-flight never passes a body create refuses.
+        _check_read_config(read_strategy, payload.read_config)
         _check_namespace(src, src_row, payload.read_config)
         _check_read_options(src, payload.read_config)
+        if schedule_type:
+            _check_schedule_config(schedule_type[0], payload.schedule_config)
+        elif payload.schedule_config:
+            raise HTTPException(status_code=400, detail="schedule_config needs its schedule_type")
     except HTTPException as exc:
         return {"valid": False, "errors": [exc.detail]}
     dst_row = _config_row(session, tenant_id, payload.destination_connection_id, "destination")

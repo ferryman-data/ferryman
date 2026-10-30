@@ -59,7 +59,7 @@ def create_channel(db, fernet, tenant_id, body) -> AlertChannel:
     host = _checked_host(body.url)
     secret = _store_url(db, fernet, tenant_id, body.name, body.url)
     channel = AlertChannel(
-        tenant_id=tenant_id, name=body.name.strip(), url_secret_id=secret.id, url_host=host,
+        tenant_id=tenant_id, name=body.name, url_secret_id=secret.id, url_host=host,
         format=body.format, enabled=body.enabled,
     )
     db.add(channel)
@@ -78,7 +78,7 @@ def update_channel(db, fernet, tenant_id, channel_id, body) -> AlertChannel:
         db.flush()
         db.delete(db.get(Secret, old))
     if patch.get("name") is not None:
-        channel.name = patch["name"].strip()
+        channel.name = patch["name"]
     if patch.get("format") is not None:
         channel.format = patch["format"]
     if patch.get("enabled") is not None:

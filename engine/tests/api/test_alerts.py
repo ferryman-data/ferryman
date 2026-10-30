@@ -200,3 +200,12 @@ def test_a_test_of_a_url_stored_under_another_key_says_so(client, user, api_engi
         "ok": False,
         "error": "The stored URL can't be decrypted with any key in DATAROUTE_SECRET_KEY; change the URL",
     }
+
+
+def test_a_channel_name_of_only_spaces_is_refused_and_one_with_spaces_is_trimmed(client, user):
+    _login(client, user)
+    assert _create(client, name="   ").status_code == 422
+    created = _create(client, name="  ops  ")
+    assert created.status_code == 201, created.text
+    assert created.json()["name"] == "ops"
+    assert client.patch(f"/alerts/channels/{created.json()['id']}", json={"name": "   "}).status_code == 422

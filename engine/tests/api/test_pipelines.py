@@ -83,6 +83,25 @@ def test_validate_endpoint(client, user):
     assert bad["errors"]
 
 
+def test_validate_refuses_what_create_refuses(client, user):
+    # It skipped create's cursor and schedule checks, so it could pass a body create answered with 400.
+    _login(client, user)
+    s, d = _connections(client)
+    base = {k: v for k, v in _payload(s, d).items() if k not in ("name", "stream")}
+    assert client.post("/pipelines/validate", json=base).json() == {"valid": True, "errors": []}
+    cases = [
+        ({"read_config": {}}, "read_config.cursor_column is required for INCREMENTAL pipelines"),
+        ({"schedule_config": {"interval_seconds": "900"}}, "Invalid schedule_config for FIXED_INTERVAL"),
+        ({"schedule_type": "MANUAL"}, "schedule_config must be empty for MANUAL pipelines"),
+        ({"schedule_type": None}, "schedule_config needs its schedule_type"),
+    ]
+    for over, error in cases:
+        body = {**base, **over}
+        r = client.post("/pipelines/validate", json=body).json()
+        assert r["valid"] is False and r["errors"][0].startswith(error), (over, r)
+        assert client.post("/pipelines", json={**_payload(s, d), **over}).status_code in (400, 422), over
+
+
 def test_delete_pipeline(client, user, mocker):
     _fake_dest(mocker)
     _login(client, user)
@@ -2046,3 +2065,21 @@ def test_the_create_check_reads_the_source_from_a_sample_as_the_wizard_did(clien
     s, d = _connections(client)
     _validate(client, s, d)
     assert seen == [DiscoveryMode.SAMPLE]
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 256])
+def test_a_pipeline_name_is_1_to_255_characters_once_trimmed(client, user, name):
+    # A blank name was stored and listed as an empty link; one past 255 was a 500 on Postgres.
+    _login(client, user)
+    s, d = _connections(client)
+    assert client.post("/pipelines", json=_payload(s, d, name=name)).status_code == 422
+    created = client.post("/pipelines", json=_payload(s, d, name="  orders  "))
+    assert created.status_code == 201, created.text
+    assert created.json()["name"] == "orders"
+    assert client.patch(f"/pipelines/{created.json()['id']}", json={"name": name}).status_code == 422
+
+
+def test_a_stream_longer_than_its_column_is_refused(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    assert client.post("/pipelines", json=_payload(s, d, stream="x" * 256)).status_code == 422

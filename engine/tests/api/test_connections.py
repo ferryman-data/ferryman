@@ -871,3 +871,29 @@ def test_a_both_connection_is_tested_as_each_role(client, user, mocker):
     r = client.post(f"/connections/{both['id']}/test")
     assert r.json() == {"ok": False, "error": "As a destination: refused"}
     assert tried == ["source"]
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 256])
+def test_a_connection_name_is_1_to_255_characters_once_trimmed(client, user, name):
+    _login(client, user)
+    assert client.post("/connections", json={**_PG, "name": name}).status_code == 422
+    created = client.post("/connections", json={**_PG, "name": "  prod  "})
+    assert created.status_code == 201, created.text
+    assert created.json()["name"] == "prod"
+    r = client.patch(f"/connections/{created.json()['id']}", json={"name": name, "config": created.json()["config"]})
+    assert r.status_code == 422
+
+
+def test_two_connections_cannot_share_a_name(client, user):
+    # The wizard's pickers and the pipeline page show connections by name alone.
+    _login(client, user)
+    assert client.post("/connections", json=_PG).status_code == 201
+    r = client.post("/connections", json=_PG)
+    assert (r.status_code, r.json()["detail"]) == (409, "A connection named prod-pg already exists")
+    other = client.post("/connections", json={**_PG, "name": "other"}).json()
+    r = client.patch(f"/connections/{other['id']}", json={"name": "prod-pg", "config": other["config"]})
+    assert (r.status_code, r.json()["detail"]) == (409, "A connection named prod-pg already exists")
+    # A new password and access roles both flush the session before the commit (Copilot, #155).
+    for extra in ({"config": {**other["config"], "password": "new"}}, {"access_roles": []}):
+        r = client.patch(f"/connections/{other['id']}", json={"name": "prod-pg", "config": other["config"], **extra})
+        assert (r.status_code, r.json()["detail"]) == (409, "A connection named prod-pg already exists"), extra

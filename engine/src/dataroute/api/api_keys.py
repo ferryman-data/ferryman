@@ -194,9 +194,7 @@ def _clean_ips(entries) -> list[str]:
 
 
 def create_key(db, actor: Principal, payload) -> dict:
-    name = payload.name.strip()
-    if not name:
-        raise HTTPException(status_code=400, detail="Name the key")
+    name = payload.name
     permissions = _clean_permissions(actor, payload.permissions)
     connection_ids = _clean_connections(db, actor, payload.connection_ids)
     allowed_ips = _clean_ips(payload.allowed_ips)

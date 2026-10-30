@@ -19,6 +19,15 @@ Email = Annotated[
 ]
 
 
+# A name is stored trimmed. Blank once trimmed, or longer than its column, it is refused here:
+# Postgres answered a name past its column with a 500, and SQLite, under the tests, with nothing.
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+ShortName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+RoleName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+Stream = Annotated[str, Field(min_length=1, max_length=255)]
+RoleDescription = Annotated[str, Field(max_length=255)]
+
+
 class LoginRequest(BaseModel):
     email: SignInEmail
     password: str
@@ -69,7 +78,7 @@ class MeOut(UserOut):
 
 
 class OrganizationUpdate(BaseModel):
-    name: Annotated[str, Field(min_length=1, max_length=255)]
+    name: Name
 
 
 class OrganizationOut(BaseModel):
@@ -81,7 +90,7 @@ ConnectionRole = Literal["source", "destination"]
 
 
 class ConnectionCreate(BaseModel):
-    name: str
+    name: Name
     # What pipelines may do with it: read from it, write to it, or both, as its connector allows.
     roles: list[ConnectionRole] = Field(min_length=1)
     connector: str
@@ -93,7 +102,7 @@ class ConnectionCreate(BaseModel):
 
 
 class ConnectionUpdate(BaseModel):
-    name: str
+    name: Name
     config: dict  # the connector is immutable; secret fields may be kv: refs (kept) or plaintext
     # Omitted keeps the stored roles; a role pipelines use can't be taken away.
     roles: list[ConnectionRole] | None = Field(default=None, min_length=1)
@@ -135,18 +144,21 @@ class PipelineValidateRequest(BaseModel):
     primary_key_columns: list[str]
     # With a stream, pre-flight also connects to the source and runs the worker's checks
     # (table exists, cursor column, unique key, CDC server settings).
-    stream: str | None = None
+    stream: Stream | None = None
     read_config: dict | None = None
     target_config: dict | None = None
     max_rows_per_run: RowCap | None = None
+    # Checked as create checks them when sent; the wizard asks before the schedule is chosen.
+    schedule_type: str | None = None
+    schedule_config: dict | None = None
 
 
 class PipelineCreate(BaseModel):
-    name: str
+    name: Name
     description: str | None = None
     source_connection_id: uuid.UUID
     destination_connection_id: uuid.UUID
-    stream: str
+    stream: Stream
     read_strategy: str
     write_mode: str
     delete_strategy: str
@@ -167,7 +179,7 @@ class PipelineUpdate(BaseModel):
     # Every field optional: the service uses exclude_unset so "not sent" differs from
     # "explicitly null". The route (connections, stream) and status are deliberately
     # absent — changing them would retarget the destination table.
-    name: str | None = None
+    name: Name | None = None
     description: str | None = None
     read_strategy: str | None = None
     write_mode: str | None = None
@@ -451,14 +463,14 @@ class AuditPage(BaseModel):
 
 
 class RoleCreate(BaseModel):
-    name: str
-    description: str | None = None
+    name: RoleName
+    description: RoleDescription | None = None
     permissions: list[str]
 
 
 class RoleUpdate(BaseModel):
-    name: str | None = None
-    description: str | None = None
+    name: RoleName | None = None
+    description: RoleDescription | None = None
     permissions: list[str] | None = None
 
 
@@ -477,12 +489,11 @@ class PermissionOut(BaseModel):
     implies: list[str]
 
 
-CloudCredentialName = Annotated[str, Field(min_length=1, max_length=100)]
 CloudSecret = Annotated[str, Field(min_length=1, max_length=4096)]
 
 
 class CloudCredentialCreate(BaseModel):
-    name: CloudCredentialName
+    name: ShortName
     provider: Literal["azure", "aws"]
     # Azure: directory_id, client_id. AWS: access_key_id, region, optionally role_arn.
     settings: dict
@@ -494,7 +505,7 @@ class CloudCredentialCreate(BaseModel):
 
 
 class CloudCredentialUpdate(BaseModel):
-    name: CloudCredentialName | None = None
+    name: ShortName | None = None
     settings: dict | None = None
     # Omitted keeps the stored secret; a changed client or access key id needs it again.
     secret: CloudSecret | None = None
@@ -521,19 +532,18 @@ class CloudCredentialTestOut(BaseModel):
     error: str | None
 
 
-AlertChannelName = Annotated[str, Field(min_length=1, max_length=100)]
 WebhookUrl = Annotated[str, Field(min_length=1, max_length=2048)]
 
 
 class AlertChannelCreate(BaseModel):
-    name: AlertChannelName
+    name: ShortName
     url: WebhookUrl
     format: Literal["slack", "json"] = "slack"
     enabled: bool = True
 
 
 class AlertChannelUpdate(BaseModel):
-    name: AlertChannelName | None = None
+    name: ShortName | None = None
     # Omitted keeps the stored URL, which is never sent back.
     url: WebhookUrl | None = None
     format: Literal["slack", "json"] | None = None
@@ -583,7 +593,7 @@ MAX_ALLOWED_IPS = 100
 
 
 class ApiKeyCreate(BaseModel):
-    name: Annotated[str, Field(min_length=1, max_length=100)]
+    name: ShortName
     permissions: list[str]
     expires_in_days: ExpiresInDays = 90
     # The restricted connections the key may use; unrestricted ones need no listing.

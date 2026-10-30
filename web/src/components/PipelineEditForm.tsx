@@ -275,7 +275,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
 
       <label>
         Name
-        <input value={name} onChange={(e) => setName(e.target.value)} required />
+        <input value={name} maxLength={255} onChange={(e) => setName(e.target.value)} required />
       </label>
       <label>
         Description

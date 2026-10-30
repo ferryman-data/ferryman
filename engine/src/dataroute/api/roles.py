@@ -19,7 +19,6 @@ _BUILTIN = {
     UserRole.ADMIN.value: ("Admin", "Everything, including users and roles."),
     UserRole.MEMBER.value: ("Member", "Builds and runs pipelines; cannot change connections or users."),
 }
-_NAME_MAX = 60
 
 
 @dataclass(frozen=True)
@@ -122,9 +121,6 @@ def permission_catalog() -> list[dict]:
 
 
 def _clean_name(db, tenant_id, name: str, ignore: uuid.UUID | None = None) -> str:
-    name = (name or "").strip()
-    if not name or len(name) > _NAME_MAX:
-        raise HTTPException(status_code=400, detail=f"A role name is 1 to {_NAME_MAX} characters")
     taken = {r.lower() for r in (n for (n, _) in _BUILTIN.values())}
     others = db.scalars(
         select(Role.name).where(Role.tenant_id == tenant_id, Role.id != (ignore or uuid.uuid4()))
@@ -175,7 +171,7 @@ def update_role(db, actor: User, key: str, payload) -> dict:
     if str(row.id) == str(actor.role):
         raise HTTPException(status_code=409, detail="You can't change the role you hold")
     patch = payload.model_dump(exclude_unset=True)
-    if "name" in patch:
+    if patch.get("name") is not None:
         row.name = _clean_name(db, actor.tenant_id, patch["name"], ignore=row.id)
     if "description" in patch:
         row.description = (patch["description"] or "").strip() or None

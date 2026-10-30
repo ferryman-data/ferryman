@@ -469,7 +469,13 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                 Name<span aria-hidden="true"> *</span>
               </label>
             </span>
-            <input id="cf-name" value={name} onChange={(e) => setName(e.target.value)} required />
+            <input
+              id="cf-name"
+              value={name}
+              maxLength={255}
+              onChange={(e) => setName(e.target.value)}
+              required
+            />
           </div>
           {editing && (
             // The connector stays; what pipelines may do with it can change. A role pipelines

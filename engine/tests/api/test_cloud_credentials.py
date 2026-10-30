@@ -233,3 +233,12 @@ def test_changes_are_audited_by_field_name_never_value(client, user, api_engine)
     assert details["cloud_credential.create"] == {"provider": "azure"}
     assert details["cloud_credential.update"] == {"fields": ["name", "secret"]}
     assert "rotated" not in str(details) and "s3cret" not in str(details)
+
+
+def test_a_name_of_only_spaces_is_refused_and_one_with_spaces_is_trimmed(client, user):
+    _login(client, user)
+    assert _create(client, name="   ").status_code == 422
+    created = _create(client, name="  prod  ")
+    assert created.status_code == 201, created.text
+    assert created.json()["name"] == "prod"
+    assert client.patch(f"/cloud-credentials/{created.json()['id']}", json={"name": "   "}).status_code == 422

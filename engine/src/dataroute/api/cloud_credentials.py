@@ -82,7 +82,7 @@ def access_role_options(db, tenant_id) -> list[dict]:
 
 
 def create_credential(db, fernet, tenant_id, body) -> CloudCredential:
-    name = body.name.strip()
+    name = body.name
     settings = _checked_settings(body.provider, body.settings)
     access_roles = check_access_roles(db, tenant_id, body.access_roles)
     secret = _store_secret(db, fernet, tenant_id, name, body.secret)
@@ -99,7 +99,7 @@ def update_credential(db, fernet, tenant_id, credential_id, body) -> CloudCreden
     row = _credential(db, tenant_id, credential_id)
     patch = body.model_dump(exclude_unset=True)
     if patch.get("name") is not None:
-        row.name = patch["name"].strip()
+        row.name = patch["name"]
     if patch.get("settings") is not None:
         settings = _checked_settings(row.provider, patch["settings"])
         # A secret is only the secret of its own client or key: sent with another id, it would
