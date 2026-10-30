@@ -32,6 +32,7 @@ const conn: Connection = {
   name: 'localhost',
   roles: ['source'],
   connector: 'postgres',
+  database_key: 'x1',
   access_roles: null,
   cloud_credential: null,
   usable: true,

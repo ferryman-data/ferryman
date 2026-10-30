@@ -7,6 +7,7 @@ from dataroute.connectors.validation import (
     apply_namespace,
     check_name_lengths,
     check_target_table,
+    database_of,
     effective_namespace,
     effective_source,
     effective_target,
@@ -795,3 +796,24 @@ def test_each_connector_gets_only_its_own_role_s_settings():
     assert settings_for(registry.get_destination("azuresql"), {"typo": 1}, registry) == {"typo": 1}
     double = SimpleNamespace(name="azuresql", config_schema={})
     assert settings_for(double, config, registry) == config
+
+
+def test_database_of_names_the_database_a_connection_reaches():
+    from dataroute.connectors.destinations.azure_blob import AzureBlobDestination
+    from dataroute.connectors.sources.postgres import PostgresSource
+
+    pg = {"host": "db.internal", "dbname": "app", "user": "u"}
+    assert database_of(PostgresSource, pg) == ("postgres", "db.internal", 5432, "app")
+    # Case, spaces and a port left at its default don't make another database.
+    assert database_of(PostgresDestination, {**pg, "host": " DB.Internal ", "port": 5432}) == database_of(
+        PostgresSource, pg
+    )
+    assert database_of(PostgresDestination, {**pg, "port": 6432}) != database_of(PostgresSource, pg)
+    assert database_of(AzureSqlSource, {"server": "s.database.windows.net", "database": "dw"}) == (
+        "azuresql", "s.database.windows.net", 1433, "dw"
+    )
+    assert database_of(AzureBlobDestination, {"account": "lake", "container": "a"}) == ("azureblob", "lake")
+
+
+def test_a_connector_without_database_settings_is_only_ever_itself():
+    assert database_of(SimpleNamespace(name="x", database_settings={}), {"host": "h"}) is None

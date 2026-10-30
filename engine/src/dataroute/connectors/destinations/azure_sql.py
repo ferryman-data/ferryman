@@ -230,6 +230,7 @@ class AzureSqlDestination(BaseDestination):
     supported_delete_strategies = [
         DeleteStrategy.IGNORE, DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE
     ]
+    database_settings = {"server": None, "port": 1433, "database": None}
     namespace_key = "schema"
     namespace_label = "Schema"
     default_namespace = "dbo"

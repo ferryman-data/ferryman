@@ -21,7 +21,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Fixtures:** import `test` and `expect` from `e2e/fixtures.ts`, never from `@playwright/test`. Its auto fixture fails every spec on an uncaught page error or a 5xx from `/api`.
 - **Data:**
   - A spec creates what it uses under `uid(...)` names, set up through `apiAs`/`createConnection`/`createPipeline` unless the form itself is under test, and relies on nothing but the seeded users and the demo database.
-  - Every destination connection points at the same database, so each pipeline writes its own table: the duplicate-target check only compares pipelines on one connection.
+  - Every destination connection points at the same database, so each pipeline writes its own table: the duplicate-target check compares every pipeline writing that database, whichever connection it uses.
 - **Locators:**
   - Find elements by role and accessible name, as a user would. Never by CSS class.
   - A locator that can't find something by role is an accessibility finding: report it.
@@ -77,7 +77,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Choices tied to the route reset in the handlers (`selectSource`, `selectStream`, the namespace change), not in effects.
   - The pipelines already writing a destination come from the control plane (`listTargets`), fetched apart from its namespaces, so a destination that can't be reached never hides them (`loadDestination`).
   - Next re-checks that the read strategy and the key and cursor columns still exist.
-  - On one connection that is both, the source table counts as taken (`isSourceTable`): the default target moves off it, and a typed one blocks Next.
+  - When both ends reach one database (equal `database_key`s, the server's answer: one connection that is both, or two to that database), the source table counts as taken (`isSourceTable`): the default target moves off it, and a typed one blocks Next. Never compare connections' settings yourself.
 - **State:**
   - Only what the user typed is state (`nameEdit`, `destNsEdit`, `destTableEdit`, `pkEdit`). Defaults are derived in render.
   - A disabled wizard button says why: `Wizard.tsx:blocker` is both the gate and the text.

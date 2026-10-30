@@ -337,6 +337,7 @@ class AzureBlobSource(BaseSource):
         "for delta-io/delta-rs#4946 and #4948.",
         "No column mapping: delta-rs can't read a column-mapped table's change data feed.",
     ]
+    database_settings = {"account": None}
     namespace_key = "container"
     namespace_label = "Container"
     namespace_separator = "/"

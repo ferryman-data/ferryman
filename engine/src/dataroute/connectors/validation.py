@@ -180,6 +180,17 @@ def effective_target(destination, config: dict, target_config: dict | None, stre
     )
 
 
+def database_of(connector, config: dict) -> tuple | None:
+    # Which database a connection reaches, as far as its settings say: two connections that give
+    # the same values (case and surrounding spaces aside, defaults filled in) reach the same tables.
+    # An address and a name for it, or two names for one server, are not matched. None when the
+    # connector declares no database_settings.
+    if not connector.database_settings:
+        return None
+    values = (config.get(key) or default for key, default in connector.database_settings.items())
+    return (connector.name, *(v.strip().lower() if isinstance(v, str) else v for v in values))
+
+
 def check_name_lengths(destination, namespace: str | None, table: str) -> None:
     # Postgres cuts an identifier at 63 bytes without saying so, so two long names that share
     # their first 63 would land in one table: checked in bytes, as it counts them. SQL Server

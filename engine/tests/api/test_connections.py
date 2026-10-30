@@ -18,6 +18,11 @@ _PG = {
 }
 
 
+# A destination in another database than _PG's, so a pipeline from one to the other writes
+# somewhere other than the table it reads.
+_WH = {**_PG, "name": "wh", "roles": ["destination"], "config": {**_PG["config"], "dbname": "dw"}}
+
+
 def _login(client, user):
     client.post("/auth/login", json={"email": user.email, "password": user.password})
 
@@ -566,7 +571,7 @@ def test_a_pipeline_without_a_namespace_counts_as_the_connections_default(client
     _login(client, user)
     open_src = _live_conn(client, live_pg, name="open")
     sales_src = _live_conn(client, live_pg, name="pinned", schema="sales")
-    dst = _live_conn(client, live_pg, role="destination", name="wh")
+    dst = _live_conn(client, live_pg, role="destination", name="wh", dbname="dw")
     _live_pipeline(client, open_src, dst, "people", "legacy-people")
     _live_pipeline(client, sales_src, dst, "orders", "legacy-orders")
 
@@ -582,7 +587,7 @@ def test_another_connections_pipelines_do_not_count(client, user, live_pg):
     _login(client, user)
     one = _live_conn(client, live_pg, name="one")
     two = _live_conn(client, live_pg, name="two")
-    dst = _live_conn(client, live_pg, role="destination", name="wh")
+    dst = _live_conn(client, live_pg, role="destination", name="wh", dbname="dw")
     _live_pipeline(client, one, dst, "people", "p-one")
 
     assert client.get(f"/connections/{two}/streams", params={"namespace": "public"}).json()["pipelines"] == {}
@@ -603,7 +608,7 @@ def test_delete_refuses_a_connection_pipelines_use(client, user):
     # merely "stop working".
     _login(client, user)
     src = client.post("/connections", json=_PG).json()
-    dst = client.post("/connections", json={**_PG, "name": "wh", "roles": ["destination"]}).json()
+    dst = client.post("/connections", json=_WH).json()
     _pipeline_using(client, src["id"], dst["id"])
 
     for conn in (src, dst):
@@ -625,7 +630,7 @@ def test_delete_maps_a_racing_reference_to_409(client, user, api_engine, mocker)
         conn.exec_driver_sql("PRAGMA foreign_keys=ON")
     _login(client, user)
     src = client.post("/connections", json=_PG).json()
-    dst = client.post("/connections", json={**_PG, "name": "wh", "roles": ["destination"]}).json()
+    dst = client.post("/connections", json=_WH).json()
     _pipeline_using(client, src["id"], dst["id"])
     mocker.patch("dataroute.api.connections._pipelines_using", return_value=[])
     r = client.delete(f"/connections/{src['id']}")
@@ -736,7 +741,7 @@ def test_update_without_a_secret_after_changing_a_setting_must_reenter_it(client
 def test_targets_lists_what_pipelines_write_on_a_destination(client, user, live_pg):
     _login(client, user)
     src = _live_conn(client, live_pg)
-    dst = _live_conn(client, live_pg, role="destination", name="wh")
+    dst = _live_conn(client, live_pg, role="destination", name="wh", dbname="dw")
     legacy = _live_pipeline(client, src, dst, "people", "legacy")
     explicit = client.post("/pipelines", json={
         "name": "explicit", "source_connection_id": src, "destination_connection_id": dst,
@@ -758,11 +763,36 @@ def test_targets_lists_what_pipelines_write_on_a_destination(client, user, live_
 def test_targets_leaves_out_other_destinations(client, user, live_pg):
     _login(client, user)
     src = _live_conn(client, live_pg)
-    one = _live_conn(client, live_pg, role="destination", name="one")
-    two = _live_conn(client, live_pg, role="destination", name="two")
+    one = _live_conn(client, live_pg, role="destination", name="one", dbname="dw")
+    two = _live_conn(client, live_pg, role="destination", name="two", dbname="other")
     _live_pipeline(client, src, one, "people", "p")
 
     assert client.get(f"/connections/{two}/targets").json() == {"targets": []}
+
+
+def test_targets_counts_every_connection_to_the_same_database(client, user, live_pg):
+    # A second connection to one database, made per team or again under another name, writes
+    # the same tables: the wizard marks them taken through either (#129).
+    _login(client, user)
+    src = _live_conn(client, live_pg)
+    one = _live_conn(client, live_pg, role="destination", name="one", dbname="dw")
+    two = _live_conn(client, live_pg, role="destination", name="two", dbname="dw", host=live_pg["host"].upper())
+    p = _live_pipeline(client, src, one, "people", "p")
+
+    assert client.get(f"/connections/{two}/targets").json() == {"targets": [
+        {"namespace": "public", "table": "people", "pipeline": {"id": p["id"], "name": "p"}},
+    ]}
+
+
+def test_connections_to_one_database_share_a_database_key(client, user):
+    # The wizard compares it to tell a pipeline's ends share a database (#129), without the rule.
+    _login(client, user)
+    pg = client.post("/connections", json=_PG).json()
+    again = client.post("/connections", json={**_WH, "name": "again", "config": {**_PG["config"], "host": " H "}}).json()
+    other = client.post("/connections", json=_WH).json()
+
+    assert pg["database_key"] == again["database_key"] != other["database_key"]
+    assert client.get(f"/connections/{pg['id']}").json()["database_key"] == pg["database_key"]
 
 
 def test_targets_is_destination_only(client, user, live_pg):
@@ -823,7 +853,7 @@ def test_a_role_can_be_added_without_re_entering_the_password(client, user):
 def test_a_role_pipelines_use_cannot_be_taken_away(client, user):
     _login(client, user)
     both = client.post("/connections", json={**_PG, "roles": ["source", "destination"]}).json()
-    dst = client.post("/connections", json={**_PG, "name": "wh", "roles": ["destination"]}).json()
+    dst = client.post("/connections", json=_WH).json()
     _pipeline_using(client, both["id"], dst["id"])
 
     r = client.patch(f"/connections/{both['id']}", json={

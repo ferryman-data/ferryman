@@ -277,6 +277,7 @@ class PostgresDestination(BaseDestination):
     supported_delete_strategies = [
         DeleteStrategy.IGNORE, DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE
     ]
+    database_settings = {"host": None, "port": 5432, "dbname": None}
     namespace_key = "schema"
     namespace_label = "Schema"
     default_namespace = "public"

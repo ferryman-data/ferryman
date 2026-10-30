@@ -238,6 +238,7 @@ class AzureSqlSource(BaseSource):
     name = "azuresql"
     display_name = "SQL Server / Azure SQL"
     supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
+    database_settings = {"server": None, "port": 1433, "database": None}
     namespace_key = "schema"
     namespace_label = "Schema"
     default_namespace = "dbo"
