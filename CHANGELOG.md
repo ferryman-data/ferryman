@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.7.0](https://github.com/nathan-sauer/DataRoute/compare/v0.6.0...v0.7.0) (2026-10-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** migration 0032 renames connections that share a name in one organization before adding the constraint: the oldest keeps the name and each later one takes the next free "name (n)". Run `alembic upgrade head` before starting the new API, and rename them as you like after.
+
+### Bug fixes
+
+* **api:** check organization, API key and role names as every other name ([196aa85](https://github.com/nathan-sauer/DataRoute/commit/196aa85bb46e2266f0e86a402333c7f4ef2d988d)), closes [#131](https://github.com/nathan-sauer/DataRoute/issues/131)
+* **api:** give every connection in an organization its own name ([03dfd67](https://github.com/nathan-sauer/DataRoute/commit/03dfd67cea002fcdbaf2bacd28f7d2ad482feef4)), closes [#131](https://github.com/nathan-sauer/DataRoute/issues/131)
+* **api:** make pre-flight refuse what create refuses ([156cc04](https://github.com/nathan-sauer/DataRoute/commit/156cc044676218278674a67994120d3a50aa10e0)), closes [#134](https://github.com/nathan-sauer/DataRoute/issues/134)
+* **api:** trim names and refuse one blank or past its column ([e6bbc67](https://github.com/nathan-sauer/DataRoute/commit/e6bbc670a4d4f9457cc93abef036d83e4212d302)), closes [#131](https://github.com/nathan-sauer/DataRoute/issues/131)
+
 ## [0.6.0](https://github.com/nathan-sauer/DataRoute/compare/v0.5.1...v0.6.0) (2026-10-29)
 
 
