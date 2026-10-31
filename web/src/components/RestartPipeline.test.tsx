@@ -145,6 +145,22 @@ describe('RestartNotice', () => {
     expect(cancel).toHaveBeenCalledWith('p1')
   })
 
+  it('offers no cancel for a restart set because the connection moved', () => {
+    signInAs('ADMIN')
+    const moved = pipeline({
+      restart: { from: 'start', set_at: '2026-10-31T10:00:00Z', because: 'connection' },
+    })
+    render(
+      <ToastProvider>
+        <RestartNotice pipeline={moved} onChanged={vi.fn()} />
+      </ToastProvider>,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'The next run starts from the beginning, since its connection now points somewhere else',
+    )
+    expect(screen.queryByRole('button', { name: 'Cancel restart' })).not.toBeInTheDocument()
+  })
+
   it('shows nothing without a pending restart, and no cancel to someone who may only look', () => {
     signInAs(['pipelines:view', 'runs:view'])
     const { container, rerender } = render(

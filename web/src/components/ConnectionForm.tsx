@@ -1,14 +1,18 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   api,
   type AccessRole,
   type Connection,
   type ConnectionCredential,
   type ConnectionRole,
+  type ConnectionChange,
+  type ConnectionUpdated,
+  type RestartedPipeline,
   type ConnectorCatalogEntry,
   type JsonSchemaProp,
 } from '../api/client'
 import { PROVIDER_NAMES } from '../lib/cloud'
+import ConfirmDialog from './ConfirmDialog'
 import ConnectorIcon from './ConnectorIcon'
 import FieldTip from './FieldTip'
 import Select from './Select'
@@ -44,7 +48,8 @@ const roleOf = (roles: ConnectionRole[]): Role => (roles.length > 1 ? 'both' : r
 
 interface Props {
   catalog: ConnectorCatalogEntry[]
-  onCreated: () => void
+  // An edit hands on what the server did besides saving: pipelines it restarted, warnings.
+  onCreated: (saved?: ConnectionUpdated) => void
   onCancel: () => void
   existing?: Connection
 }
@@ -62,6 +67,20 @@ function inputType(prop: JsonSchemaProp): string {
 
 export default function ConnectionForm({ catalog, onCreated, onCancel, existing }: Props) {
   const editing = Boolean(existing)
+  // False once the form is gone (Cancel navigates away): a dry run answering after that saves nothing.
+  // Set in the effect as well as cleared: StrictMode runs setup, cleanup, then setup again.
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  // What a dry run said this edit restarts, waiting for confirmation; null when nothing is asked.
+  const [moving, setMoving] = useState<{ restarted: RestartedPipeline[]; body: ConnectionChange } | null>(
+    null,
+  )
+  const [moveError, setMoveError] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(!existing)
   const [filter, setFilter] = useState('')
   const [role, setRole] = useState<Role>('source')
@@ -238,12 +257,44 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     const signInWith = offersCloud ? { cloud_credential_id: byCloud ? credentialId : null } : {}
     try {
       const roles = ROLES_OF[role]
-      if (editing && existing)
-        await api.updateConnection(existing.id, { name, roles, config: built, access_roles, ...signInWith })
-      else await api.createConnection({ name, roles, connector, config: built, access_roles, ...signInWith })
-      onCreated()
+      if (editing && existing) {
+        const body = { name, roles, config: built, access_roles, ...signInWith }
+        // A change that moves pipelines restarts them from the beginning: the server says which,
+        // and the save waits for a confirmation that names them. The save sends the pipelines
+        // confirmed (none, here), so one that would restart others is refused, not done.
+        const preview = await api.updateConnection(existing.id, body, { dryRun: true })
+        if (!mounted.current) return
+        if (preview.restarted.length > 0) {
+          setMoving({ restarted: preview.restarted, body })
+          return
+        }
+        onCreated(await api.updateConnection(existing.id, { ...body, confirmed_restarts: [] }))
+      } else {
+        await api.createConnection({ name, roles, connector, config: built, access_roles, ...signInWith })
+        onCreated()
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save connection')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Saves exactly what the dry run was asked about, whatever the fields say now, and only if it
+  // still restarts exactly the pipelines named.
+  const confirmMove = async () => {
+    if (!existing || !moving) return
+    setMoveError(null)
+    setBusy(true)
+    try {
+      const saved = await api.updateConnection(existing.id, {
+        ...moving.body,
+        confirmed_restarts: moving.restarted.map((p) => p.id),
+      })
+      setMoving(null)
+      onCreated(saved)
+    } catch (err) {
+      setMoveError(err instanceof Error ? err.message : 'Failed to save connection')
     } finally {
       setBusy(false)
     }
@@ -627,6 +678,13 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
               </div>
             )}
           </fieldset>
+          {editing && (
+            <p className="muted small">
+              Pointing it somewhere else (another server, database, schema or container) restarts the
+              pipelines it moves from the beginning, and drops a CDC pipeline's replication slot on the old
+              server.
+            </p>
+          )}
           <div className="actions">
             <button type="submit" disabled={busy || !canSubmit}>
               {busy ? 'Saving…' : editing ? 'Save changes' : 'Create connection'}
@@ -636,6 +694,30 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
             </button>
           </div>
         </>
+      )}
+      {moving && (
+        <ConfirmDialog
+          title="Restart pipelines"
+          body="This change points the connection somewhere else. These pipelines will read everything again from the beginning, since what they read so far came from the old place:"
+          confirmLabel="Save and restart"
+          busy={busy}
+          error={moveError}
+          onConfirm={() => void confirmMove()}
+          onCancel={() => {
+            setMoving(null)
+            setMoveError(null)
+          }}
+        >
+          <ul>
+            {moving.restarted.map((p) => (
+              <li key={p.id}>
+                <strong>{p.name}</strong>: its {p.ends.join(' and ')} moves
+                {p.drops_slot && '; its replication slot on the old server is dropped'}
+                {p.deletes_missing && "; rows the new source doesn't have are deleted from its destination"}
+              </li>
+            ))}
+          </ul>
+        </ConfirmDialog>
       )}
     </form>
   )

@@ -10,14 +10,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from dataroute.api.connection_access import require_use
-from dataroute.api.connections import targets_on
+from dataroute.api.places import assert_not_its_source, others_writing, target_label
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import (
     apply_namespace,
     apply_read_options,
     check_name_lengths,
     check_target_table,
-    database_of,
     effective_source,
     effective_target,
     validate_capabilities,
@@ -161,52 +160,15 @@ def _check_target_names(dst, dst_row, target_config: dict | None, stream: str) -
         raise HTTPException(status_code=400, detail=f"{exc}{hint}")
 
 
-def _target_label(namespace: str | None, table: str) -> str:
-    return table if namespace is None else f"{namespace}.{table}"
-
-
-def _others_writing(session, dst, dst_row, namespace, table, exclude_id=None) -> list[str]:
-    # Pipelines of this tenant writing the same place in the database dst_row reaches, through
-    # it or another connection to that database (named, then). A place is the effective
-    # namespace and table, so a pipeline with no target_config (the connection's namespace, the
-    # stream's name) is compared by what it actually writes.
-    return [
-        name if conn.id == dst_row.id else f"{name} (through {conn.name})"
-        for pid, name, conn, *place in targets_on(session, dst, dst_row)
-        if pid != exclude_id and tuple(place) == (namespace, table)
-    ]
-
-
 def _assert_target_free(session, dst, dst_row, target_config, stream) -> None:
     namespace, table = effective_target(dst, dst_row.config, target_config, stream)
-    others = _others_writing(session, dst, dst_row, namespace, table)
+    others = others_writing(session, dst, dst_row, namespace, table)
     if others:
         raise HTTPException(
             status_code=409,
             detail=(
-                f"{_target_label(namespace, table)} is already written by: "
+                f"{target_label(namespace, table)} is already written by: "
                 f"{', '.join(others)}. Choose another table or {dst.namespace_label.lower() or 'namespace'}."
-            ),
-        )
-
-
-def _assert_not_its_source(src, src_row, dst, dst_row, read_config, target_config, stream) -> None:
-    # A pipeline may read and write one database, through one connection that is both or two
-    # that reach it, and by default the target is the source's namespace and the stream's name:
-    # the table it reads, which a run would alter and rewrite (under REPLACE, with only what it
-    # just read).
-    if src_row.id != dst_row.id and (
-        database_of(dst, dst_row.config) is None
-        or database_of(src, src_row.config) != database_of(dst, dst_row.config)
-    ):
-        return
-    place = effective_target(dst, dst_row.config, target_config, stream)
-    if effective_source(src, src_row.config, read_config, stream) == place:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"{_target_label(*place)} is the table this pipeline reads. Choose another table "
-                f"or {dst.namespace_label.lower() or 'namespace'}."
             ),
         )
 
@@ -422,7 +384,7 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
         _check_target(dst, dst_row, target_config)
         if payload.stream:
             _check_target_names(dst, dst_row, target_config, payload.stream)
-            _assert_not_its_source(
+            assert_not_its_source(
                 src, src_row, dst, dst_row, payload.read_config, target_config, payload.stream
             )
             _assert_target_free(session, dst, dst_row, target_config, payload.stream)
@@ -485,6 +447,20 @@ def _source_stream_problem(session, fernet, tenant_id, payload, spec) -> str | N
     return None
 
 
+def lock_connections(session, ids) -> None:
+    # Locked and read afresh, in id order, before the route checks access to them and create
+    # reads them: a connection edit locks its row while it works out the pipelines it moves, so
+    # a pipeline made meanwhile waits, and is then either among them or made on the new
+    # settings, under the access they now have.
+    session.scalars(
+        select(Connection)
+        .where(Connection.id.in_(set(ids)))
+        .order_by(Connection.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+
+
 def create_pipeline(session, tenant_id, payload) -> dict:
     src, dst = _connectors(
         session, tenant_id, payload.source_connection_id, payload.destination_connection_id
@@ -516,7 +492,7 @@ def create_pipeline(session, tenant_id, payload) -> dict:
     target_config = payload.target_config or None
     _check_target(dst, dst_row, target_config)
     _check_target_names(dst, dst_row, target_config, payload.stream)
-    _assert_not_its_source(src, src_row, dst, dst_row, payload.read_config, target_config, payload.stream)
+    assert_not_its_source(src, src_row, dst, dst_row, payload.read_config, target_config, payload.stream)
     _assert_target_free(session, dst, dst_row, target_config, payload.stream)
 
     row = Pipeline(
@@ -750,12 +726,12 @@ def _assert_no_active_run(session, pipeline_id) -> None:
 def _assert_table_not_shared(session, row, dst, dst_row, namespace, table) -> None:
     # Tenant-scoped by necessity: another tenant's connection could point at the same
     # physical table and would be invisible here. The typed confirmation guards that.
-    others = _others_writing(session, dst, dst_row, namespace, table, exclude_id=row.id)
+    others = others_writing(session, dst, dst_row, namespace, table, exclude_id=row.id)
     if others:
         raise HTTPException(
             status_code=409,
             detail=(
-                f"Destination table {_target_label(namespace, table)} is also used by: "
+                f"Destination table {target_label(namespace, table)} is also used by: "
                 f"{', '.join(others)}. Delete or repoint them before dropping the table."
             ),
         )

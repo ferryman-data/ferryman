@@ -18,6 +18,7 @@ router = APIRouter()
 
 @router.post("/pipelines", response_model=PipelineOut, status_code=201)
 def create(body: PipelineCreate, actor=Depends(require("connections:use", "pipelines:create")), db=Depends(get_session)):
+    svc.lock_connections(db, [body.source_connection_id, body.destination_connection_id])
     access.require_use(db, actor, body.source_connection_id, referenced=True)
     access.require_use(db, actor, body.destination_connection_id, referenced=True)
     out = svc.create_pipeline(db, actor.tenant_id, body)

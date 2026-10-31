@@ -12,6 +12,7 @@ from dataroute.api.schemas import (
     ConnectionRole,
     ConnectionTestOut,
     ConnectionUpdate,
+    ConnectionUpdatedOut,
     StreamSchemaOut,
     NamespaceCreate,
     NamespacesOut,
@@ -64,19 +65,26 @@ def get_connection(conn_id: uuid.UUID, actor=Depends(require("connections:view")
     return _out(actor, svc.get_connection(db, actor.tenant_id, conn_id))
 
 
-@router.patch("/connections/{conn_id}", response_model=ConnectionOut)
+@router.patch("/connections/{conn_id}", response_model=ConnectionUpdatedOut)
 def update_connection(
     conn_id: uuid.UUID,
     body: ConnectionUpdate,
+    dry_run: bool = False,
     actor=Depends(require("connections:update")),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
     access.require_use(db, actor, conn_id)
-    out = svc.update_connection(db, fernet, actor, conn_id, body)
-    audit.record(
-        db, actor, "connection.update", "connection", out["id"], out["name"], audit.changed_fields(body)
-    )
+    out = svc.update_connection(db, fernet, actor, conn_id, body, dry_run=dry_run)
+    if dry_run:
+        return _out(actor, out)
+    changed = audit.changed_fields(body)
+    # The confirmation names pipelines, not a setting of the connection.
+    changed["fields"] = [f for f in changed["fields"] if f != "confirmed_restarts"]
+    audit.record(db, actor, "connection.update", "connection", out["id"], out["name"], changed)
+    for p in out["restarted"]:
+        detail = {"from": "start", "because": "connection.update", "connection_id": out["id"]}
+        audit.record(db, actor, "pipeline.restart", "pipeline", p["id"], p["name"], detail)
     return _out(actor, out)
 
 

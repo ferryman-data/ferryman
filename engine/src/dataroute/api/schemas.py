@@ -110,6 +110,9 @@ class ConnectionUpdate(BaseModel):
     access_roles: list[str] | None = None
     # Omitted keeps the stored credential; an explicit null signs in with a password again.
     cloud_credential_id: uuid.UUID | None = None
+    # The pipelines the user confirmed this change restarts, from its dry run: when sent, a save
+    # that would restart any others is refused, so nothing restarts unnamed. Never stored.
+    confirmed_restarts: list[uuid.UUID] | None = None
 
 
 class ConnectionCredentialOut(BaseModel):
@@ -130,6 +133,22 @@ class ConnectionOut(BaseModel):
     access_roles: list[str] | None
     cloud_credential: ConnectionCredentialOut | None
     usable: bool  # whether the caller may use it (connection_access.can_use)
+
+
+class RestartedPipelineOut(BaseModel):
+    id: str
+    name: str
+    ends: list[ConnectionRole]  # which of its ends the change moves
+    drops_slot: bool  # a CDC source: its replication slot on the old server is dropped
+    deletes_missing: bool  # CDC with HARD_DELETE: the destination loses rows the new source lacks
+
+
+class ConnectionUpdatedOut(ConnectionOut):
+    # The pipelines the change moved to another place, restarted from the beginning, and what
+    # couldn't be cleaned up after them (a replication slot on the old server). A dry run says
+    # what it would restart and saves nothing.
+    restarted: list[RestartedPipelineOut]
+    warnings: list[str]
 
 
 class AccessRoleOut(BaseModel):
@@ -251,6 +270,9 @@ class RestartOut(BaseModel):
     cursor_value: int | float | str | None = None
     completed_at: str | None = None
     set_at: str
+    # "connection": set because the pipeline's connection moved (#130), and kept until a run
+    # succeeds: neither cancelable nor replaceable by a run from the old place.
+    because: Literal["connection"] | None = None
 
     model_config = {"populate_by_name": True}
 

@@ -87,9 +87,9 @@ class BaseSource(ABC):
     # What joins a namespace to a stream when one is shown: sales.orders, or a container and its
     # folder, lake/sales/orders.
     namespace_separator: str = "."
-    # The settings that say which database a connection reaches, each with the default it takes
-    # when unset, so two connections to one database are known as one (validation.database_of).
-    # Empty: a connection is only ever the same as itself.
+    # The settings that say which database a connection reaches, host first, each with the default
+    # it takes when unset, so two connections to one database are known as one
+    # (validation.database_of). Empty: a connection is only ever the same as itself.
     database_settings: dict = {}
     # The database a cloud credential signs in to through this connector (cloud.DATABASES); None
     # when it can only sign in with its own password. The settings a credential's sign-in takes
