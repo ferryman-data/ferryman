@@ -398,10 +398,22 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
   }
 
   function edit() {
-    const update = vi.spyOn(api, 'updateConnection').mockResolvedValue(existing)
+    const update = vi
+      .spyOn(api, 'updateConnection')
+      .mockResolvedValue({ ...existing, restarted: [], warnings: [] })
     render(<ConnectionForm catalog={catalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />)
     return update
   }
+
+  it('says before saving that moving it restarts pipelines, and hands on what the save did', async () => {
+    const saved = { ...existing, restarted: [{ id: 'p1', name: 'orders' }], warnings: [] }
+    vi.spyOn(api, 'updateConnection').mockResolvedValue(saved)
+    const onCreated = vi.fn()
+    render(<ConnectionForm catalog={catalog} existing={existing} onCreated={onCreated} onCancel={() => {}} />)
+    expect(screen.getByText(/restarts the pipelines it moves/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(saved))
+  })
 
   it('re-sends the stored ref when only the name changes', async () => {
     const update = edit()
@@ -497,7 +509,9 @@ describe('ConnectionForm access', () => {
       usable: true,
       config: { host: 'h', dbname: 'd', user: 'u', password: 'kv:abc123' },
     }
-    const update = vi.spyOn(api, 'updateConnection').mockResolvedValue(existing)
+    const update = vi
+      .spyOn(api, 'updateConnection')
+      .mockResolvedValue({ ...existing, restarted: [], warnings: [] })
     render(<ConnectionForm catalog={catalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />)
     expect(screen.getByRole('radio', { name: /^Admins and the roles ticked/ })).toBeChecked()
     expect(await screen.findByRole('checkbox', { name: 'Member' })).toBeChecked()
@@ -572,7 +586,9 @@ describe('ConnectionForm sign-in', () => {
         sslmode: 'require',
       },
     }
-    const update = vi.spyOn(api, 'updateConnection').mockResolvedValue(existing)
+    const update = vi
+      .spyOn(api, 'updateConnection')
+      .mockResolvedValue({ ...existing, restarted: [], warnings: [] })
     render(
       <ConnectionForm catalog={cloudCatalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />,
     )
@@ -745,7 +761,9 @@ describe('ConnectionForm roles', () => {
   }
 
   it('changes the role of a connection, among the ones its connector has, keeping its password', async () => {
-    const update = vi.spyOn(api, 'updateConnection').mockResolvedValue(existing)
+    const update = vi
+      .spyOn(api, 'updateConnection')
+      .mockResolvedValue({ ...existing, restarted: [], warnings: [] })
     render(<ConnectionForm catalog={pgBoth} existing={existing} onCreated={() => {}} onCancel={() => {}} />)
     const role = screen.getByRole('group', { name: 'Role' })
     expect(within(role).getByRole('radio', { name: 'Source' })).toBeChecked()

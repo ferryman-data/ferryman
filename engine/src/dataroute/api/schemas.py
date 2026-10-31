@@ -132,6 +132,13 @@ class ConnectionOut(BaseModel):
     usable: bool  # whether the caller may use it (connection_access.can_use)
 
 
+class ConnectionUpdatedOut(ConnectionOut):
+    # The pipelines the change moved to another place, restarted from the beginning, and what
+    # couldn't be cleaned up after them (a replication slot on the old server).
+    restarted: list["TakenStreamOut"]
+    warnings: list[str]
+
+
 class AccessRoleOut(BaseModel):
     key: str
     name: str

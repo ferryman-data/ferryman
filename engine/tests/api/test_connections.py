@@ -927,3 +927,175 @@ def test_two_connections_cannot_share_a_name(client, user):
     for extra in ({"config": {**other["config"], "password": "new"}}, {"access_roles": []}):
         r = client.patch(f"/connections/{other['id']}", json={"name": "prod-pg", "config": other["config"], **extra})
         assert (r.status_code, r.json()["detail"]) == (409, "A connection named prod-pg already exists"), extra
+
+
+# --- #130: an edit that moves where pipelines read or write restarts them from the beginning ---
+
+
+def _pipeline_on(client, src, dst, name, stream="orders", strategy="INCREMENTAL", **extra):
+    body = {
+        "name": name, "source_connection_id": src, "destination_connection_id": dst, "stream": stream,
+        "read_strategy": strategy, "write_mode": "MERGE", "delete_strategy": "IGNORE",
+        "primary_key_columns": ["id"], "schedule_type": "MANUAL",
+        **({"read_config": {"cursor_column": "updated_at"}} if strategy == "INCREMENTAL" else {}),
+        **extra,
+    }
+    r = client.post("/pipelines", json=body)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _repoint(client, conn, **settings):
+    # Changing a setting needs the password again.
+    config = {**conn["config"], "password": "s3cret", **settings}
+    return client.patch(f"/connections/{conn['id']}", json={"name": conn["name"], "config": config})
+
+
+def test_moving_a_destination_restarts_its_pipelines_from_the_beginning(client, user, api_engine):
+    # Their watermarks describe the old database: the new one would get only rows past them.
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    inc = _pipeline_on(client, src["id"], wh["id"], "inc")
+    full = _pipeline_on(client, src["id"], wh["id"], "full", stream="people", strategy="FULL_LOAD")
+
+    r = _repoint(client, wh, host="elsewhere")
+
+    assert r.status_code == 200, r.text
+    assert (r.json()["restarted"], r.json()["warnings"]) == ([{"id": inc["id"], "name": "inc"}], [])
+    assert client.get(f"/pipelines/{inc['id']}").json()["restart"]["from"] == "start"
+    # A FULL_LOAD pipeline reads everything every run: nothing to restart.
+    assert client.get(f"/pipelines/{full['id']}").json()["restart"] is None
+    with Session(api_engine) as s:
+        from sqlalchemy import select
+
+        from dataroute.db.models.audit import AuditEvent
+
+        event = s.scalars(select(AuditEvent).where(AuditEvent.action == "pipeline.restart")).one()
+    assert (event.target_name, event.detail) == (
+        "inc", {"from": "start", "because": "connection.update", "connection_id": wh["id"]}
+    )
+
+
+def test_a_new_default_schema_moves_the_pipelines_that_follow_it(client, user):
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    inc = _pipeline_on(client, src["id"], wh["id"], "inc")
+
+    r = _repoint(client, src, schema="sales")
+
+    assert r.json()["restarted"] == [{"id": inc["id"], "name": "inc"}]
+
+
+def test_an_edit_that_moves_nothing_restarts_nothing(client, user):
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    inc = _pipeline_on(client, src["id"], wh["id"], "inc")
+
+    renamed = client.patch(f"/connections/{wh['id']}", json={"name": "renamed", "config": wh["config"]})
+    new_password = _repoint(client, wh, password="another")
+    # Case and a port left at its default name the same database.
+    same = _repoint(client, wh, host=" H ", port=5432)
+
+    for r in (renamed, new_password, same):
+        assert (r.status_code, r.json()["restarted"]) == (200, []), r.text
+    assert client.get(f"/pipelines/{inc['id']}").json()["restart"] is None
+
+
+def test_moving_onto_a_table_another_pipeline_writes_is_refused(client, user):
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    wh2 = client.post("/connections", json={**_WH, "name": "wh2", "config": {**_WH["config"], "dbname": "dw2"}}).json()
+    _pipeline_on(client, src["id"], wh["id"], "a")
+    _pipeline_on(client, src["id"], wh2["id"], "b")
+
+    r = _repoint(client, wh2, dbname="dw")
+
+    assert (r.status_code, r.json()["detail"]) == (
+        409, "After this change b would write public.orders, which is already written by: a (through wh)."
+    )
+    assert client.get(f"/connections/{wh2['id']}").json()["config"]["dbname"] == "dw2"
+
+
+def test_moving_a_destination_onto_the_table_its_pipeline_reads_is_refused(client, user):
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    _pipeline_on(client, src["id"], wh["id"], "inc")
+
+    r = _repoint(client, wh, dbname=_PG["config"]["dbname"])
+
+    assert (r.status_code, r.json()["detail"]) == (
+        409, "After this change inc would write public.orders, the table it reads."
+    )
+
+
+def test_a_move_waits_for_a_run_in_progress(client, user, api_engine):
+    from dataroute.db.models.pipeline_run import PipelineRun
+    from dataroute.enums import RunStatus
+
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    inc = _pipeline_on(client, src["id"], wh["id"], "inc")
+    with Session(api_engine) as s:
+        s.add(PipelineRun(
+            id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(inc["id"]), status=RunStatus.RUNNING,
+        ))
+        s.commit()
+
+    r = _repoint(client, wh, host="elsewhere")
+
+    assert r.status_code == 409
+    assert r.json()["detail"].startswith("This change moves pipelines with a run in progress: inc.")
+    assert client.get(f"/pipelines/{inc['id']}").json()["restart"] is None
+
+
+def test_moving_a_cdc_source_drops_its_slot_on_the_old_server(client, user, mocker):
+    # The slot would keep holding the old server's WAL: no cleanup on the new server reaches it.
+    from dataroute.connectors.sources.postgres import PostgresSource
+
+    connected = mocker.patch.object(PostgresSource, "connect")
+    cleanup = mocker.patch.object(PostgresSource, "cleanup_stale_slots", return_value=1)
+    mocker.patch.object(PostgresSource, "close")
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    cdc = _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC")
+    other = _pipeline_on(client, src["id"], wh["id"], "other-cdc", stream="people", strategy="CDC")
+
+    r = client.patch(f"/connections/{src['id']}", json={
+        "name": src["name"], "config": {**src["config"], "password": "s3cret", "host": "new-host"},
+        "roles": ["source"],
+    })
+
+    assert (r.status_code, r.json()["warnings"]) == (200, []), r.text
+    assert {p["name"] for p in r.json()["restarted"]} == {"cdc", "other-cdc"}
+    assert connected.call_args.args[0]["host"] == "h"
+    (keep,) = cleanup.call_args.args
+    assert uuid.UUID(cdc["id"]).hex not in keep and uuid.UUID(other["id"]).hex not in keep
+
+
+def test_an_old_server_that_cannot_be_reached_leaves_a_warning_and_the_change_saved(client, user, mocker):
+    from dataroute.connectors.sources.postgres import PostgresSource
+
+    mocker.patch.object(PostgresSource, "connect", side_effect=ConnectionError("could not connect to server"))
+    mocker.patch.object(PostgresSource, "close")
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    cdc = _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC")
+
+    r = _repoint(client, src, host="new-host")
+
+    assert r.status_code == 200, r.text
+    slot = f"dr_slot_{uuid.UUID(cdc['id']).hex}"
+    assert r.json()["warnings"] == [
+        f"The replication slots {slot} on the old server could not be dropped (could not connect to server). "
+        "Drop them there with pg_drop_replication_slot, or they keep holding its WAL."
+    ]
+    assert client.get(f"/connections/{src['id']}").json()["config"]["host"] == "new-host"
+    assert client.get(f"/pipelines/{cdc['id']}").json()["restart"]["from"] == "start"

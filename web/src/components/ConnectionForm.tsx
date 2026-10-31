@@ -5,6 +5,7 @@ import {
   type Connection,
   type ConnectionCredential,
   type ConnectionRole,
+  type ConnectionUpdated,
   type ConnectorCatalogEntry,
   type JsonSchemaProp,
 } from '../api/client'
@@ -44,7 +45,8 @@ const roleOf = (roles: ConnectionRole[]): Role => (roles.length > 1 ? 'both' : r
 
 interface Props {
   catalog: ConnectorCatalogEntry[]
-  onCreated: () => void
+  // An edit hands on what the server did besides saving: pipelines it restarted, warnings.
+  onCreated: (saved?: ConnectionUpdated) => void
   onCancel: () => void
   existing?: Connection
 }
@@ -238,10 +240,19 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     const signInWith = offersCloud ? { cloud_credential_id: byCloud ? credentialId : null } : {}
     try {
       const roles = ROLES_OF[role]
-      if (editing && existing)
-        await api.updateConnection(existing.id, { name, roles, config: built, access_roles, ...signInWith })
-      else await api.createConnection({ name, roles, connector, config: built, access_roles, ...signInWith })
-      onCreated()
+      if (editing && existing) {
+        const saved = await api.updateConnection(existing.id, {
+          name,
+          roles,
+          config: built,
+          access_roles,
+          ...signInWith,
+        })
+        onCreated(saved)
+      } else {
+        await api.createConnection({ name, roles, connector, config: built, access_roles, ...signInWith })
+        onCreated()
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save connection')
     } finally {
@@ -627,6 +638,13 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
               </div>
             )}
           </fieldset>
+          {editing && (
+            <p className="muted small">
+              Pointing it somewhere else (another server, database, schema or container) restarts the
+              pipelines it moves from the beginning, and drops a CDC pipeline's replication slot on the old
+              server.
+            </p>
+          )}
           <div className="actions">
             <button type="submit" disabled={busy || !canSubmit}>
               {busy ? 'Saving…' : editing ? 'Save changes' : 'Create connection'}

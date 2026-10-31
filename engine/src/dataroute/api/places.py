@@ -1,0 +1,115 @@
+from fastapi import HTTPException
+from sqlalchemy import or_, select
+
+from dataroute.connectors.validation import database_of, effective_source, effective_target
+from dataroute.db.models.connection import Connection
+from dataroute.db.models.pipeline import Pipeline
+
+
+def same_database(session, dst, row) -> dict:
+    # The organization's destination connections that write to the database row reaches, by id,
+    # row included: matched by settings (validation.database_of), so a connection made per team,
+    # or made again under another name, is the same place.
+    here = database_of(dst, row.config)
+    found = {row.id: row}
+    if here is None:
+        return found
+    others = session.scalars(
+        select(Connection).where(
+            Connection.tenant_id == row.tenant_id,
+            Connection.connector == row.connector,
+            Connection.is_destination.is_(True),
+            Connection.id != row.id,
+        )
+    )
+    found.update((c.id, c) for c in others if database_of(dst, c.config) == here)
+    return found
+
+
+def targets_on(session, dst, row) -> list[tuple]:
+    # (pipeline id, name, connection, namespace, table) for every pipeline writing the database
+    # row reaches, each place worked out from its own connection, as the executor would.
+    connections = same_database(session, dst, row)
+    rows = session.execute(
+        select(
+            Pipeline.id, Pipeline.name, Pipeline.destination_config_id, Pipeline.stream, Pipeline.target_config
+        )
+        .where(Pipeline.tenant_id == row.tenant_id, Pipeline.destination_config_id.in_(connections))
+        .order_by(Pipeline.name)
+    )
+    return [
+        (pid, name, connections[cid], *effective_target(dst, connections[cid].config, target, stream))
+        for pid, name, cid, stream, target in rows
+    ]
+
+
+def target_label(namespace: str | None, table: str) -> str:
+    return table if namespace is None else f"{namespace}.{table}"
+
+
+def others_writing(session, dst, dst_row, namespace, table, exclude_id=None) -> list[str]:
+    # Pipelines of this tenant writing the same place in the database dst_row reaches, through
+    # it or another connection to that database (named, then). A place is the effective
+    # namespace and table, so a pipeline with no target_config (the connection's namespace, the
+    # stream's name) is compared by what it actually writes.
+    return [
+        name if conn.id == dst_row.id else f"{name} (through {conn.name})"
+        for pid, name, conn, *place in targets_on(session, dst, dst_row)
+        if pid != exclude_id and tuple(place) == (namespace, table)
+    ]
+
+
+def assert_not_its_source(src, src_row, dst, dst_row, read_config, target_config, stream) -> None:
+    # A pipeline may read and write one database, through one connection that is both or two
+    # that reach it, and by default the target is the source's namespace and the stream's name:
+    # the table it reads, which a run would alter and rewrite (under REPLACE, with only what it
+    # just read).
+    if src_row.id != dst_row.id and (
+        database_of(dst, dst_row.config) is None
+        or database_of(src, src_row.config) != database_of(dst, dst_row.config)
+    ):
+        return
+    place = effective_target(dst, dst_row.config, target_config, stream)
+    if effective_source(src, src_row.config, read_config, stream) == place:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"{target_label(*place)} is the table this pipeline reads. Choose another table "
+                f"or {dst.namespace_label.lower() or 'namespace'}."
+            ),
+        )
+
+
+def moved(session, row, old_config: dict, new_config: dict, connectors: dict) -> list[tuple]:
+    # The pipelines on row that a change of its settings from old_config to new_config moves,
+    # each with the ends it moves ("source", "destination"): to another database, or by the
+    # connection's own default, to another namespace. A password changes no place.
+    out = []
+    pipelines = session.scalars(
+        select(Pipeline)
+        .where(
+            Pipeline.tenant_id == row.tenant_id,
+            or_(Pipeline.source_config_id == row.id, Pipeline.destination_config_id == row.id),
+        )
+        .order_by(Pipeline.name)
+    )
+    for p in pipelines:
+        ends = []
+        src, dst = connectors.get("source"), connectors.get("destination")
+        if p.source_config_id == row.id and src is not None:
+            reads = [
+                (database_of(src, config), effective_source(src, config, p.read_config, p.stream))
+                for config in (old_config, new_config)
+            ]
+            if reads[0] != reads[1]:
+                ends.append("source")
+        if p.destination_config_id == row.id and dst is not None:
+            writes = [
+                (database_of(dst, config), effective_target(dst, config, p.target_config, p.stream))
+                for config in (old_config, new_config)
+            ]
+            if writes[0] != writes[1]:
+                ends.append("destination")
+        if ends:
+            out.append((p, ends))
+    return out

@@ -249,3 +249,30 @@ def test_rotating_a_key_drops_a_connection_deleted_since(admin):
     assert admin.delete(f"/connections/{conn['id']}").status_code == 204
     rotated = admin.post(f"/api-keys/{key['id']}/rotate", json={})
     assert (rotated.status_code, rotated.json()["connection_ids"]) == (200, [])
+
+
+def test_a_change_that_restarts_pipelines_needs_pipelines_update(admin, new_client, api_engine, tenant):
+    # Moving a connection restarts its pipelines from the beginning (#130), a pipeline change.
+    role = admin.post("/roles", json={
+        "name": "Connection editors", "permissions": ["connections:view", "connections:use", "connections:update"],
+    }).json()
+    editor = new_client()
+    _login(editor, _user_with_role(api_engine, tenant.id, role["id"], "ed@x.com"))
+    src, dst = _connection(admin), _connection(admin, role="destination")
+    _pipeline(admin, src["id"], dst["id"])
+    r = admin.post("/pipelines", json={
+        "name": "inc", "source_connection_id": src["id"], "destination_connection_id": dst["id"],
+        "stream": "people", "read_strategy": "INCREMENTAL", "read_config": {"cursor_column": "updated_at"},
+        "write_mode": "MERGE", "delete_strategy": "IGNORE", "primary_key_columns": ["id"], "schedule_type": "MANUAL",
+    })
+    assert r.status_code == 201, r.text
+
+    moved = editor.patch(f"/connections/{dst['id']}", json={
+        "name": dst["name"], "config": {**dst["config"], "password": "p", "host": "elsewhere"},
+    })
+    renamed = editor.patch(f"/connections/{dst['id']}", json={"name": "renamed", "config": dst["config"]})
+
+    assert (moved.status_code, moved.json()["detail"]) == (
+        403, "Missing permission: pipelines:update. This change restarts pipelines from the beginning: inc"
+    )
+    assert renamed.status_code == 200, renamed.text

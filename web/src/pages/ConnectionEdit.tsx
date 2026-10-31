@@ -4,6 +4,7 @@ import { api, type Connection, type ConnectorCatalogEntry } from '../api/client'
 import ConnectionForm from '../components/ConnectionForm'
 import Breadcrumb from '../components/Breadcrumb'
 import { loadFailed } from '../lib/errors'
+import { useToast } from '../toast/ToastContext'
 
 // Keyed on the id: a reused instance kept the previous connection (and its error) on screen.
 export default function ConnectionEdit() {
@@ -13,6 +14,7 @@ export default function ConnectionEdit() {
 
 function ConnectionEditPage({ id }: { id: string | undefined }) {
   const navigate = useNavigate()
+  const toast = useToast()
   const [catalog, setCatalog] = useState<ConnectorCatalogEntry[]>([])
   const [existing, setExisting] = useState<Connection | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -43,7 +45,14 @@ function ConnectionEditPage({ id }: { id: string | undefined }) {
       <ConnectionForm
         catalog={catalog}
         existing={existing}
-        onCreated={() => navigate('/connections')}
+        onCreated={(saved) => {
+          if (saved && saved.restarted.length > 0)
+            toast.success(
+              `Restarted from the beginning, since this change moves them: ${saved.restarted.map((p) => p.name).join(', ')}`,
+            )
+          if (saved && saved.warnings.length > 0) toast.error(saved.warnings.join(' '))
+          navigate('/connections')
+        }}
         onCancel={() => navigate('/connections')}
       />
     </div>

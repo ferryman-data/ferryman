@@ -150,6 +150,13 @@ export interface Connection {
   usable: boolean
 }
 
+// An edit that moves where pipelines read or write restarts them from the beginning; what the
+// server couldn't clean up after them (a replication slot on the old server) is in warnings.
+export interface ConnectionUpdated extends Connection {
+  restarted: { id: string; name: string }[]
+  warnings: string[]
+}
+
 // A cloud credential as a connection names it.
 export interface ConnectionCredential {
   id: string
@@ -621,7 +628,7 @@ export const api = {
       access_roles: string[] | null
       cloud_credential_id?: string | null
     },
-  ) => request<Connection>('PATCH', `/connections/${id}`, body),
+  ) => request<ConnectionUpdated>('PATCH', `/connections/${id}`, body),
   accessRoles: () => request<AccessRole[]>('GET', '/connections/access-roles'),
   // The cloud credentials the signed-in user may give a connection.
   connectionCloudCredentials: () => request<ConnectionCredential[]>('GET', '/connections/cloud-credentials'),

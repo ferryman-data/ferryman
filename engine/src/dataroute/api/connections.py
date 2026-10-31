@@ -2,6 +2,7 @@ import hashlib
 import json
 import uuid
 from contextlib import contextmanager
+from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import delete as sa_delete
@@ -11,7 +12,9 @@ from sqlalchemy.exc import IntegrityError
 from dataroute import cloud
 from dataroute.api.cloud_credentials import can_attach
 from dataroute.api.connection_access import check_access_roles
+from dataroute.api.places import assert_not_its_source, moved, others_writing, target_label, targets_on
 from dataroute.api.principal import Principal
+from dataroute.connectors.base import BaseSource
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import (
     CONNECTION_ROLES,
@@ -28,7 +31,7 @@ from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.secret import Secret
-from dataroute.enums import DiscoveryMode
+from dataroute.enums import ACTIVE_RUN_STATUSES, DiscoveryMode, ReadStrategy
 from dataroute.errors import PipelineConfigError
 from dataroute.secrets import check_sign_in, db_then_env_resolver, resolve_connection, secret_fields
 
@@ -281,6 +284,11 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload) -> di
     credential = _cloud_sign_in(session, actor, connector, config, credential_id, changed=changed)
     stored = _store_secrets(config, schema, tenant_id, fernet, session, existing=row.config)
     replaced = _secret_refs(row.config) - _secret_refs(stored)
+    moving = moved(session, row, row.config, stored, connectors)
+    restarting = [p for p, _ in moving if p.read_strategy != ReadStrategy.FULL_LOAD]
+    _check_repoint(session, actor, moving, restarting)
+    # Resolved now: the old password's secret is deleted with this commit.
+    old_slots = _old_slots(session, fernet, row, connectors, moving)
     with _named(session, payload.name):
         row.name = payload.name
         row.is_source = "source" in connectors
@@ -290,9 +298,120 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload) -> di
         if "access_roles" in payload.model_fields_set:
             row.access_roles = check_access_roles(session, tenant_id, payload.access_roles)
         _drop_unreferenced_secrets(session, tenant_id, replaced)
+        _check_new_places(session, row, connectors, moving)
+        now = datetime.now(timezone.utc).isoformat()
+        for p in restarting:
+            p.restart_from = {"from": "start", "set_at": now}
+            p.restart_id = uuid.uuid4()
         session.commit()
     session.refresh(row)
-    return _serialize(row, credential)
+    return {
+        **_serialize(row, credential),
+        "restarted": [{"id": str(p.id), "name": p.name} for p in restarting],
+        "warnings": _drop_old_slots(session, old_slots),
+    }
+
+
+def _check_repoint(session, actor: Principal, moving, restarting) -> None:
+    # Moving a pipeline's source or destination restarts it from the beginning (#130): its
+    # watermark and checkpoint describe the old place. That is a pipeline change, so it needs
+    # pipelines:update, and like a restart it waits for a run in progress.
+    if restarting and "pipelines:update" not in actor.permissions:
+        raise HTTPException(
+            status_code=403,
+            detail="Missing permission: pipelines:update. This change restarts pipelines from the "
+            f"beginning: {', '.join(p.name for p in restarting)}",
+        )
+    if not moving:
+        return
+    busy = session.scalars(
+        select(Pipeline.name)
+        .join(PipelineRun, PipelineRun.pipeline_id == Pipeline.id)
+        .where(Pipeline.id.in_([p.id for p, _ in moving]), PipelineRun.status.in_(ACTIVE_RUN_STATUSES))
+        .order_by(Pipeline.name)
+    ).all()
+    if busy:
+        raise HTTPException(
+            status_code=409,
+            detail=f"This change moves pipelines with a run in progress: {', '.join(busy)}. "
+            "Wait for those runs or cancel them, then save again.",
+        )
+
+
+def _check_new_places(session, row, connectors, moving) -> None:
+    # Where the moved pipelines will read and write, under the rules create checks: never a
+    # table another pipeline writes in that database, never the table a pipeline reads.
+    for p, ends in moving:
+        if "destination" in ends:
+            dst = connectors["destination"]
+            namespace, table = effective_target(dst, row.config, p.target_config, p.stream)
+            others = others_writing(session, dst, row, namespace, table, exclude_id=p.id)
+            if others:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"After this change {p.name} would write {target_label(namespace, table)}, "
+                    f"which is already written by: {', '.join(others)}.",
+                )
+        src_row = row if p.source_config_id == row.id else session.get(Connection, p.source_config_id)
+        dst_row = row if p.destination_config_id == row.id else session.get(Connection, p.destination_config_id)
+        src = connectors["source"] if src_row is row else _connector_for("source", src_row.connector)
+        dst = connectors["destination"] if dst_row is row else _connector_for("destination", dst_row.connector)
+        try:
+            assert_not_its_source(src, src_row, dst, dst_row, p.read_config, p.target_config, p.stream)
+        except HTTPException:
+            place = target_label(*effective_target(dst, dst_row.config, p.target_config, p.stream))
+            raise HTTPException(
+                status_code=409, detail=f"After this change {p.name} would write {place}, the table it reads."
+            )
+
+
+def _old_slots(session, fernet, row, connectors, moving):
+    # The CDC pipelines whose source moves keep a replication slot on the old server, holding
+    # its WAL, which no cleanup on the new one reaches: (connector, old resolved config, slots).
+    hexes = [p.id.hex for p, ends in moving if "source" in ends and p.read_strategy == ReadStrategy.CDC]
+    if not hexes:
+        return None
+    src = _connector_for("source", row.connector)
+    if type(src).cleanup_stale_slots is BaseSource.cleanup_stale_slots:
+        return None
+    try:
+        resolved = resolve_connection(
+            row.config, row.cloud_credential_id, db_then_env_resolver(session, fernet), session,
+            connector=src, tenant_id=row.tenant_id,
+        )
+    except Exception as exc:
+        return src, None, hexes, exc
+    return src, resolved, hexes, None
+
+
+def _drop_old_slots(session, old) -> list[str]:
+    # As a pipeline delete does: every other CDC pipeline's slot is kept, of every tenant, since
+    # tenants share source databases. Best effort: the old server may be gone.
+    if old is None:
+        return []
+    src, resolved, hexes, failure = old
+    slots = ", ".join(f"dr_slot_{h}" for h in hexes)
+    if failure is None:
+        keep = [
+            pid.hex
+            for pid in session.scalars(select(Pipeline.id).where(Pipeline.read_strategy == ReadStrategy.CDC))
+            if pid.hex not in hexes
+        ]
+        try:
+            src.connect(resolved)
+            src.cleanup_stale_slots(keep)
+            return []
+        except Exception as exc:
+            failure = exc
+        finally:
+            try:
+                src.close()
+            except Exception:
+                pass
+    return [
+        f"The replication slots {slots} on the old server could not be dropped ({failure}). "
+        "Drop them there with pg_drop_replication_slot, or they keep holding its WAL."
+    ]
 
 
 def _pipelines_using(session, role: str, conn_id) -> list[str]:
@@ -455,43 +574,6 @@ def create_namespace_for(session, fernet, tenant_id, conn_id, name) -> list[str]
                 dst.close()
             except Exception:
                 pass
-
-
-def same_database(session, dst, row) -> dict:
-    # The organization's destination connections that write to the database row reaches, by id,
-    # row included: matched by settings (validation.database_of), so a connection made per team,
-    # or made again under another name, is the same place.
-    here = database_of(dst, row.config)
-    found = {row.id: row}
-    if here is None:
-        return found
-    others = session.scalars(
-        select(Connection).where(
-            Connection.tenant_id == row.tenant_id,
-            Connection.connector == row.connector,
-            Connection.is_destination.is_(True),
-            Connection.id != row.id,
-        )
-    )
-    found.update((c.id, c) for c in others if database_of(dst, c.config) == here)
-    return found
-
-
-def targets_on(session, dst, row) -> list[tuple]:
-    # (pipeline id, name, connection, namespace, table) for every pipeline writing the database
-    # row reaches, each place worked out from its own connection, as the executor would.
-    connections = same_database(session, dst, row)
-    rows = session.execute(
-        select(
-            Pipeline.id, Pipeline.name, Pipeline.destination_config_id, Pipeline.stream, Pipeline.target_config
-        )
-        .where(Pipeline.tenant_id == row.tenant_id, Pipeline.destination_config_id.in_(connections))
-        .order_by(Pipeline.name)
-    )
-    return [
-        (pid, name, connections[cid], *effective_target(dst, connections[cid].config, target, stream))
-        for pid, name, cid, stream, target in rows
-    ]
 
 
 def list_targets_for(session, tenant_id, conn_id) -> list[dict]:
