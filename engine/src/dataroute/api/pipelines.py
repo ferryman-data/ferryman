@@ -740,6 +740,10 @@ def _assert_table_not_shared(session, row, dst, dst_row, namespace, table) -> No
         )
 
 
+def _slot_left(name, reason) -> str:
+    return f"Replication slot for {name} could not be dropped: {reason}"
+
+
 def _cleanup_slots(session, fernet, row) -> list[str]:
     # Runs after the row is deleted, so this pipeline's own slot is reclaimed, with any other this
     # deployment no longer reads.
@@ -747,10 +751,12 @@ def _cleanup_slots(session, fernet, row) -> list[str]:
     try:
         src_row = session.get(Connection, row.source_config_id)
         src = _connected_source(session, fernet, src_row)
-        src.drop_slots(unused_slots(session, also=[row.id.hex]))
+        left = src.drop_slots(unused_slots(session, also=[row.id.hex]))
+        if row.id.hex in left:
+            return [_slot_left(row.name, left[row.id.hex])]
         return []
     except Exception as exc:
-        return [f"Replication slot for {row.name} could not be dropped: {exc}"]
+        return [_slot_left(row.name, exc)]
     finally:
         if src is not None:
             try:

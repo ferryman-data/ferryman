@@ -124,3 +124,8 @@ Not built: emptying the destination first, rewinding CDC to an earlier LSN (the 
   - a deployment id in the slot name. Postgres can't rename a slot, so every existing CDC pipeline would re-snapshot once on upgrade.
   - recording the database a slot is on. A slot is named for a pipeline id, which is unique to one deployment, so the name alone says whose it is, on any database.
 - **Not done:** slots of pipelines deleted before the upgrade aren't recorded, so nothing drops them now; `docs/site/operations.md` says how to find them. The rows are never deleted: a pipeline moved between databases can leave a slot on each, and nothing says when every one is gone.
+
+## Slot cleanup says which slots it left (2026-10-31)
+
+- **What happened:** issue #160, from Copilot's review of #159. `cleanup_stale_slots` skipped active slots and swallowed a failed `pg_drop_replication_slot`, returning a count. A pipeline delete and a connection move warned only when the call raised, so a slot whose drop was refused (a role that lost REPLICATION) stayed, holding the source's WAL, with nobody told.
+- **The fix:** `drop_slots` returns the named slots still there, by pipeline id hex, with why: "it is in use", or the first line of the server's error. A delete warns for its own pipeline's slot, a move for each moved CDC pipeline's slot, worded as when the call raises. The worker's housekeeping ignores it: a later run tries again.

@@ -574,7 +574,7 @@ def test_non_cdc_delete_does_not_touch_the_source(client, user, mocker):
 def test_cdc_delete_reclaims_the_replication_slot(client, user, mocker):
     _fake_dest(mocker)
     fake_src = mocker.Mock()
-    fake_src.drop_slots = mocker.Mock(return_value=1)
+    fake_src.drop_slots = mocker.Mock(return_value={})
     fake_src.close = mocker.Mock()
     mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
     _login(client, user)
@@ -613,6 +613,29 @@ def test_create_records_the_pipeline_and_delete_keeps_it(client, user, mocker, a
         assert db.get(PipelineSlot, pid) is not None
 
 
+def test_a_slot_the_source_would_not_drop_is_a_warning(client, user, mocker):
+    # The drop failed without raising: the slot stays, holding the source's WAL (#160).
+    _fake_dest(mocker)
+    fake_src = mocker.Mock()
+    mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post(
+        "/pipelines", json=_payload(s, d, read_strategy="CDC", write_mode="MERGE", read_config=None),
+    ).json()
+    fake_src.drop_slots = mocker.Mock(return_value={
+        uuid.UUID(created["id"]).hex: "permission denied to use replication slots", "f" * 32: "it is in use",
+    })
+
+    r = client.delete(f"/pipelines/{created['id']}")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["warnings"] == [
+        f"Replication slot for {created['name']} could not be dropped: permission denied to use replication slots"
+    ]
+    assert client.get(f"/pipelines/{created['id']}").status_code == 404
+
+
 def test_cdc_delete_keeps_other_tenants_slots(client, user, mocker, api_engine):
     # H-05: only this tenant's CDC pipelines were passed as "keep", so cleanup dropped every
     # other tenant's (inactive, between-runs) slot on the same source database. Another tenant's
@@ -643,7 +666,7 @@ def test_cdc_delete_keeps_other_tenants_slots(client, user, mocker, api_engine):
 
     _fake_dest(mocker)
     fake_src = mocker.Mock()
-    fake_src.drop_slots = mocker.Mock(return_value=0)
+    fake_src.drop_slots = mocker.Mock(return_value={})
     mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
     _login(client, user)
     src, dst = _connections(client)
@@ -851,7 +874,7 @@ def test_delete_aborts_if_the_pipeline_was_enabled_during_cleanup(client, user, 
 def test_a_failing_source_close_does_not_fail_a_completed_delete(client, user, mocker):
     _fake_dest(mocker)
     fake_src = mocker.Mock()
-    fake_src.drop_slots = mocker.Mock(return_value=0)
+    fake_src.drop_slots = mocker.Mock(return_value={})
     fake_src.close = mocker.Mock(side_effect=RuntimeError("connection dropped"))
     mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
     _login(client, user)

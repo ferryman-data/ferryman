@@ -456,3 +456,51 @@ def test_a_capped_read_orders_a_composite_key_after_the_cursor(pg_config):
     finally:
         src.close()
     assert (first, resume, second) == ([(1, 1), (1, 2)], {"cursor": 10, "key": [1, 2]}, [(2, 1), (1, 3)])
+
+
+def _slots(config):
+    conn = psycopg2.connect(**config)
+    with conn.cursor() as cur:
+        cur.execute("SELECT slot_name FROM pg_replication_slots ORDER BY 1")
+        names = [s for (s,) in cur.fetchall()]
+    conn.close()
+    return names
+
+
+def _drop_all_slots(config):
+    for slot in _slots(config):
+        _exec(config, f"SELECT pg_drop_replication_slot('{slot}')")
+
+
+# Physical slots, on the plain server: drop_slots reads and drops them by name, whatever their kind.
+def test_drop_slots_drops_only_the_slots_named(pg_config):
+    # Another deployment's slots on the same database look the same: only the ones named go (#125).
+    _exec(pg_config, "SELECT pg_create_physical_replication_slot('dr_slot_keepme')")
+    _exec(pg_config, "SELECT pg_create_physical_replication_slot('dr_slot_dropme')")
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        assert src.drop_slots(["dropme", "nosuchslot"]) == {}
+        assert src.drop_slots([]) == {}
+        assert _slots(pg_config) == ["dr_slot_keepme"]
+    finally:
+        src.close()
+        _drop_all_slots(pg_config)
+
+
+def test_drop_slots_says_which_it_could_not_drop_and_why(pg_config):
+    # A role without REPLICATION sees the slots but can't drop them: the slot stays, holding WAL,
+    # and the caller must be told (#160).
+    _exec(pg_config, "DROP ROLE IF EXISTS dr_no_replication")
+    _exec(pg_config, "CREATE ROLE dr_no_replication LOGIN PASSWORD 'pw'")
+    _exec(pg_config, "SELECT pg_create_physical_replication_slot('dr_slot_mine')")
+    src = PostgresSource()
+    src.connect({**pg_config, "user": "dr_no_replication", "password": "pw"})
+    try:
+        left = src.drop_slots(["mine"])
+    finally:
+        src.close()
+        _drop_all_slots(pg_config)
+        _exec(pg_config, "DROP ROLE dr_no_replication")
+    assert list(left) == ["mine"]
+    assert left["mine"].startswith("permission denied"), left

@@ -1061,7 +1061,7 @@ def test_moving_a_cdc_source_drops_its_slot_on_the_old_server(client, user, mock
     from dataroute.connectors.sources.postgres import PostgresSource
 
     connected = mocker.patch.object(PostgresSource, "connect")
-    cleanup = mocker.patch.object(PostgresSource, "drop_slots", return_value=1)
+    cleanup = mocker.patch.object(PostgresSource, "drop_slots", return_value={})
     mocker.patch.object(PostgresSource, "close")
     _login(client, user)
     src = client.post("/connections", json=_PG).json()
@@ -1079,6 +1079,33 @@ def test_moving_a_cdc_source_drops_its_slot_on_the_old_server(client, user, mock
     assert connected.call_args.args[0]["host"] == "h"
     (dropped,) = cleanup.call_args.args
     assert dropped == sorted([uuid.UUID(cdc["id"]).hex, uuid.UUID(other["id"]).hex])
+
+
+def test_a_slot_the_old_server_would_not_drop_is_a_warning(client, user, mocker):
+    # The drop failed without raising (#160). Only CDC pipelines' slots are reported: one that left
+    # CDC may have had its slot dropped by a run already.
+    from dataroute.connectors.sources.postgres import PostgresSource
+
+    mocker.patch.object(PostgresSource, "connect")
+    mocker.patch.object(PostgresSource, "close")
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    cdc = _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC")
+    busy = _pipeline_on(client, src["id"], wh["id"], "busy", stream="people", strategy="CDC")
+    inc = _pipeline_on(client, src["id"], wh["id"], "inc", stream="items")
+    left = {uuid.UUID(p["id"]).hex: why for p, why in [(cdc, "permission denied"), (busy, "it is in use"),
+                                                       (inc, "permission denied")]}
+    mocker.patch.object(PostgresSource, "drop_slots", return_value=left)
+
+    r = _repoint(client, src, host="new-host")
+
+    assert r.status_code == 200, r.text
+    assert sorted(r.json()["warnings"]) == sorted(
+        f"The replication slots dr_slot_{uuid.UUID(p['id']).hex} on the old server could not be dropped ({why}). "
+        "Drop them there with pg_drop_replication_slot, or they keep holding its WAL."
+        for p, why in [(cdc, "permission denied"), (busy, "it is in use")]
+    )
 
 
 def test_an_old_server_that_cannot_be_reached_leaves_a_warning_and_the_change_saved(client, user, mocker):

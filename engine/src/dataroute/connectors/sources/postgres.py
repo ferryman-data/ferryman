@@ -640,26 +640,30 @@ class PostgresSource(BaseSource):
         self._conn.rollback()
         return columns
 
-    def drop_slots(self, pipeline_id_hexes: list[str]) -> int:
+    def drop_slots(self, pipeline_id_hexes: list[str]) -> dict[str, str]:
         with self._conn.cursor() as cur:
-            # Only inactive slots are droppable (an active slot has a live consumer).
             cur.execute(
-                "SELECT slot_name FROM pg_replication_slots WHERE slot_name = ANY(%s) AND NOT active",
+                "SELECT slot_name, active FROM pg_replication_slots WHERE slot_name = ANY(%s)",
                 ([f"dr_slot_{h}" for h in pipeline_id_hexes],),
             )
-            stale = [s for (s,) in cur.fetchall()]
+            found = cur.fetchall()
         self._conn.rollback()
-        dropped = 0
-        for slot in stale:
+        left = {}
+        for slot, active in found:
+            pid = slot[len("dr_slot_"):]
+            if active:
+                # A live consumer: dropping it would fail, and cut off whatever is reading it.
+                left[pid] = "it is in use"
+                continue
             try:
                 with self._conn.cursor() as cur:
                     cur.execute("SELECT pg_drop_replication_slot(%s)", (slot,))
                 self._conn.commit()
-                dropped += 1
-            except Exception:
-                # Raced to active, or insufficient privilege — skip; retried next run.
+            except Exception as exc:
+                # Raced to active, or insufficient privilege; a later run's cleanup tries again.
                 self._conn.rollback()
-        return dropped
+                left[pid] = (str(exc).strip() or type(exc).__name__).splitlines()[0]
+        return left
 
     def extracted_full_snapshot(self) -> bool:
         return self._full_snapshot

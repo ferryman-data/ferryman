@@ -467,11 +467,11 @@ def _drop_old_slots(session, old) -> list[str]:
     if old is None:
         return []
     src, resolved, hexes, cdc, failure = old
+    left = {}
     if failure is None:
         try:
             src.connect(resolved)
-            src.drop_slots(unused_slots(session, also=hexes))
-            return []
+            left = src.drop_slots(unused_slots(session, also=hexes))
         except Exception as exc:
             failure = exc
         finally:
@@ -479,13 +479,17 @@ def _drop_old_slots(session, old) -> list[str]:
                 src.close()
             except Exception:
                 pass
+    if failure is not None:
+        left = dict.fromkeys(cdc, str(failure))
     # A pipeline no longer CDC may have no slot left to drop: only the CDC ones are reported.
-    if not cdc:
-        return []
-    slots = ", ".join(f"dr_slot_{h}" for h in cdc)
+    by_reason: dict[str, list[str]] = {}
+    for h in cdc:
+        if h in left:
+            by_reason.setdefault(left[h], []).append(f"dr_slot_{h}")
     return [
-        f"The replication slots {slots} on the old server could not be dropped ({failure}). "
+        f"The replication slots {', '.join(slots)} on the old server could not be dropped ({reason}). "
         "Drop them there with pg_drop_replication_slot, or they keep holding its WAL."
+        for reason, slots in by_reason.items()
     ]
 
 
