@@ -815,5 +815,15 @@ def test_database_of_names_the_database_a_connection_reaches():
     assert database_of(AzureBlobDestination, {"account": "lake", "container": "a"}) == ("azureblob", "lake")
 
 
+def test_an_exact_database_of_keeps_the_database_name_as_given():
+    # Telling whether an edit moves a pipeline: Postgres's database names are case- and
+    # space-sensitive, and only the host is folded.
+    pg = {"host": " DB.Internal ", "dbname": "Sales"}
+    assert database_of(PostgresDestination, pg, exact=True) == ("postgres", "db.internal", 5432, "Sales")
+    assert database_of(PostgresDestination, {**pg, "dbname": "Sales "}, exact=True) != database_of(
+        PostgresDestination, pg, exact=True
+    )
+
+
 def test_a_connector_without_database_settings_is_only_ever_itself():
     assert database_of(SimpleNamespace(name="x", database_settings={}), {"host": "h"}) is None

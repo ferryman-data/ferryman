@@ -1251,3 +1251,56 @@ def test_a_move_s_restart_cannot_be_canceled_or_swapped_for_a_past_run(client, u
     assert from_run.status_code == 409 and "connection moved" in from_run.json()["detail"]
     assert from_start.status_code == 200
     assert client.get(f"/pipelines/{inc['id']}").json()["restart"]["because"] == "connection"
+
+
+def test_a_move_cleans_up_after_every_source_pipeline_but_warns_only_for_cdc(client, user, mocker):
+    # One switched off CDC may not have had the run that drops its slot (Copilot on #159): it is
+    # cleaned up too, and a failure there, where there may be nothing to drop, isn't reported.
+    from dataroute.connectors.sources.postgres import PostgresSource
+
+    connected = mocker.patch.object(PostgresSource, "connect", side_effect=ConnectionError("gone"))
+    mocker.patch.object(PostgresSource, "close")
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    inc = _pipeline_on(client, src["id"], wh["id"], "inc")
+
+    r = _repoint(client, src, host="new-host")
+
+    assert (r.json()["restarted"][0]["id"], r.json()["restarted"][0]["drops_slot"]) == (inc["id"], False)
+    assert r.json()["warnings"] == []
+    connected.assert_called_once()
+
+
+def test_a_source_without_replication_slots_never_says_it_drops_one(client, user):
+    # Blob Storage's CDC reads Delta's change feed.
+    _login(client, user)
+    lake = client.post("/connections", json={
+        "name": "lake", "roles": ["source"], "connector": "azureblob",
+        "config": {"account": "lakeacct", "container": "raw", "sas_token": "sv=1&sig=x"},
+    }).json()
+    wh = client.post("/connections", json=_WH).json()
+    p = _pipeline_on(client, lake["id"], wh["id"], "delta-cdc", stream="orders", strategy="CDC",
+                     read_config={"options": {"file_format": "delta"}})
+    config = {**lake["config"], "sas_token": "sv=2&sig=y", "account": "otheracct"}
+
+    r = client.patch(f"/connections/{lake['id']}?dry_run=true", json={"name": "lake", "config": config})
+
+    assert r.json()["restarted"] == [{"id": p["id"], "name": "delta-cdc", "ends": ["source"], "drops_slot": False}]
+
+
+def test_a_move_forgets_a_capped_pass_in_progress(client, user, api_engine):
+    from dataroute.db.models.pipeline import Pipeline
+
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    inc = _pipeline_on(client, src["id"], wh["id"], "inc")
+    with Session(api_engine) as s:
+        s.get(Pipeline, uuid.UUID(inc["id"])).backfill = {"rows": 1000}
+        s.commit()
+
+    _repoint(client, wh, host="elsewhere")
+
+    with Session(api_engine) as s:
+        assert s.get(Pipeline, uuid.UUID(inc["id"])).backfill is None

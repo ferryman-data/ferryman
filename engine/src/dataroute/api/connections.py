@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from dataroute import cloud
 from dataroute.api.cloud_credentials import can_attach
-from dataroute.api.connection_access import check_access_roles
+from dataroute.api.connection_access import check_access_roles, require_use
 from dataroute.api.places import assert_not_its_source, moved, others_writing, target_label, targets_on
 from dataroute.api.principal import Principal
 from dataroute.connectors.base import BaseSource
@@ -251,6 +251,8 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
     # Roles are not settings: adding or dropping one sends the credentials nowhere new.
     tenant_id = actor.tenant_id
     row = _find_row(session, tenant_id, conn_id, lock=True)
+    # Again, on the row as locked: the route checked it before an edit restricting it committed.
+    require_use(session, actor, conn_id)
     roles = payload.roles if payload.roles is not None else row.roles
     for role in set(row.roles) - set(roles):
         in_use = _pipelines_using(session, role, row.id)
@@ -297,20 +299,28 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
         )
     # Only a slot on another database is left behind: on the same one (another schema) the
     # pipeline's next run takes its own slot back.
+    # Only a source that keeps slots (Postgres) leaves one behind, and only on another database:
+    # on the same one (another schema) the pipeline's next run takes its slot back. Every moved
+    # source pipeline is cleaned up after, not only the CDC ones: one switched off CDC may not have
+    # had the run that drops its slot yet.
+    src = connectors.get("source")
     slots_left = (
-        {p.id for p, ends in moving if "source" in ends and p.read_strategy == ReadStrategy.CDC}
-        if "source" in connectors
-        and database_of(connectors["source"], row.config, exact=True)
-        != database_of(connectors["source"], stored, exact=True)
+        {p.id for p, ends in moving if "source" in ends}
+        if src is not None
+        and type(src).cleanup_stale_slots is not BaseSource.cleanup_stale_slots
+        and database_of(src, row.config, exact=True) != database_of(src, stored, exact=True)
         else set()
     )
     restarted = [
-        {"id": str(p.id), "name": p.name, "ends": ends, "drops_slot": p.id in slots_left}
+        {
+            "id": str(p.id), "name": p.name, "ends": ends,
+            "drops_slot": p.id in slots_left and p.read_strategy == ReadStrategy.CDC,
+        }
         for p, ends in moving
         if p in restarting
     ]
     # Resolved now: the old password's secret is deleted with this commit.
-    old_slots = None if dry_run else _old_slots(session, fernet, row, slots_left)
+    old_slots = None if dry_run else _old_slots(session, fernet, row, slots_left, restarted)
     with _named(session, payload.name):
         row.name = payload.name
         row.is_source = "source" in connectors
@@ -327,8 +337,9 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
             p.restart_from = {"from": "start", "set_at": now, "because": "connection"}
             p.restart_id = uuid.uuid4()
         for p, _ in moving:
-            # The columns it found missing were the old place's.
+            # The columns it found missing, and a capped pass's progress, were the old place's.
             p.columns_not_in_source = None
+            p.backfill = None
         if dry_run:
             # Every check above has run, a name clash included; what it would do is all that's
             # kept, so the form can ask before a change that restarts pipelines.
@@ -420,24 +431,23 @@ def _check_new_places(session, row, connectors, moving) -> None:
             )
 
 
-def _old_slots(session, fernet, row, slots_left):
-    # The CDC pipelines whose source moves to another database keep a replication slot on the
+def _old_slots(session, fernet, row, slots_left, restarted):
+    # The pipelines whose source moves to another database may keep a replication slot on the
     # old one, holding its WAL, which no cleanup on the new one reaches: (connector, old resolved
-    # config, slots).
+    # config, their slots, the CDC ones' slots, which a failure is reported for).
     hexes = [pid.hex for pid in slots_left]
     if not hexes:
         return None
+    cdc = [uuid.UUID(p["id"]).hex for p in restarted if p["drops_slot"]]
     src = _connector_for("source", row.connector)
-    if type(src).cleanup_stale_slots is BaseSource.cleanup_stale_slots:
-        return None
     try:
         resolved = resolve_connection(
             row.config, row.cloud_credential_id, db_then_env_resolver(session, fernet), session,
             connector=src, tenant_id=row.tenant_id,
         )
     except Exception as exc:
-        return src, None, hexes, exc
-    return src, resolved, hexes, None
+        return src, None, hexes, cdc, exc
+    return src, resolved, hexes, cdc, None
 
 
 def _drop_old_slots(session, old) -> list[str]:
@@ -445,8 +455,7 @@ def _drop_old_slots(session, old) -> list[str]:
     # tenants share source databases. Best effort: the old server may be gone.
     if old is None:
         return []
-    src, resolved, hexes, failure = old
-    slots = ", ".join(f"dr_slot_{h}" for h in hexes)
+    src, resolved, hexes, cdc, failure = old
     if failure is None:
         keep = [
             pid.hex
@@ -464,6 +473,10 @@ def _drop_old_slots(session, old) -> list[str]:
                 src.close()
             except Exception:
                 pass
+    # A pipeline no longer CDC may have no slot left to drop: only the CDC ones are reported.
+    if not cdc:
+        return []
+    slots = ", ".join(f"dr_slot_{h}" for h in cdc)
     return [
         f"The replication slots {slots} on the old server could not be dropped ({failure}). "
         "Drop them there with pg_drop_replication_slot, or they keep holding its WAL."
