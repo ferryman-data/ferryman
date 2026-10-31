@@ -68,13 +68,14 @@ function inputType(prop: JsonSchemaProp): string {
 export default function ConnectionForm({ catalog, onCreated, onCancel, existing }: Props) {
   const editing = Boolean(existing)
   // False once the form is gone (Cancel navigates away): a dry run answering after that saves nothing.
+  // Set in the effect as well as cleared: StrictMode runs setup, cleanup, then setup again.
   const mounted = useRef(true)
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true
+    return () => {
       mounted.current = false
-    },
-    [],
-  )
+    }
+  }, [])
   // What a dry run said this edit restarts, waiting for confirmation; null when nothing is asked.
   const [moving, setMoving] = useState<{ restarted: RestartedPipeline[]; body: ConnectionChange } | null>(
     null,

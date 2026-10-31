@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ConnectionForm from './ConnectionForm'
@@ -448,6 +449,20 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
     await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
     expect(update.mock.calls[1][1].name).toBe(update.mock.calls[0][1].name)
+  })
+
+  it('saves under StrictMode, which runs its effects twice', async () => {
+    // Copilot on #159: the guard was cleared by StrictMode's extra cleanup and never set again.
+    const update = edit()
+    const onCreated = vi.fn()
+    render(
+      <StrictMode>
+        <ConnectionForm catalog={catalog} existing={existing} onCreated={onCreated} onCancel={() => {}} />
+      </StrictMode>,
+    )
+    fireEvent.click(screen.getAllByText('Save changes').at(-1)!)
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(update).toHaveBeenCalledTimes(2)
   })
 
   it('saves nothing when the form is left before its dry run answers', async () => {
