@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.8.0](https://github.com/nathan-sauer/DataRoute/compare/v0.7.0...v0.8.0) (2026-10-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** editing a connection's server, database, default schema or container now restarts the pipelines it moves from the beginning (a full re-read), requires pipelines:update when it does, and is refused while one of them has a run in progress. PATCH /connections/{id} answers with restarted and warnings.
+
+### Features
+
+* **web:** confirm a connection edit that restarts pipelines ([0a35d57](https://github.com/nathan-sauer/DataRoute/commit/0a35d578ee88d88e44fa12df31f07819d5e3fa7e)), closes [#130](https://github.com/nathan-sauer/DataRoute/issues/130)
+
+
+### Bug fixes
+
+* **api:** check a move's names, say when its restart deletes rows ([1161af9](https://github.com/nathan-sauer/DataRoute/commit/1161af910b162303e00479c3b1bdff30aaf9fd93)), closes [#130](https://github.com/nathan-sauer/DataRoute/issues/130)
+* **api:** close the gaps Copilot found in restarting moved pipelines ([e59d4a3](https://github.com/nathan-sauer/DataRoute/commit/e59d4a303552d00e1144c0c12345ebee695c4494)), closes [#130](https://github.com/nathan-sauer/DataRoute/issues/130)
+* **api:** close the gaps Copilot's second review found in moves ([dd8cc02](https://github.com/nathan-sauer/DataRoute/commit/dd8cc02b65a65d0aa0961dd5d30ed87e51e8a361)), closes [#130](https://github.com/nathan-sauer/DataRoute/issues/130)
+* **api:** restart the pipelines a connection edit moves ([a6bf429](https://github.com/nathan-sauer/DataRoute/commit/a6bf429c4dfb73c272f8af077a1551263f9631d7)), closes [#130](https://github.com/nathan-sauer/DataRoute/issues/130)
+* **web:** keep the connection form saving under StrictMode ([4b15af1](https://github.com/nathan-sauer/DataRoute/commit/4b15af10a8cb8eb4500d3ede8832a3bd7f74b244)), closes [#130](https://github.com/nathan-sauer/DataRoute/issues/130)
+
 ## [0.7.0](https://github.com/nathan-sauer/DataRoute/compare/v0.6.0...v0.7.0) (2026-10-30)
 
 
