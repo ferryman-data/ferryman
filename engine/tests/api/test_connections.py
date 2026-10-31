@@ -963,7 +963,7 @@ def test_moving_a_destination_restarts_its_pipelines_from_the_beginning(client, 
 
     assert r.status_code == 200, r.text
     assert (r.json()["restarted"], r.json()["warnings"]) == (
-        [{"id": inc["id"], "name": "inc", "ends": ["destination"], "drops_slot": False}], []
+        [{"id": inc["id"], "name": "inc", "ends": ["destination"], "drops_slot": False, "deletes_missing": False}], []
     )
     assert client.get(f"/pipelines/{inc['id']}").json()["restart"]["from"] == "start"
     # A FULL_LOAD pipeline reads everything every run: nothing to restart.
@@ -987,7 +987,7 @@ def test_a_new_default_schema_moves_the_pipelines_that_follow_it(client, user):
 
     r = _repoint(client, src, schema="sales")
 
-    assert r.json()["restarted"] == [{"id": inc["id"], "name": "inc", "ends": ["source"], "drops_slot": False}]
+    assert r.json()["restarted"] == [{"id": inc["id"], "name": "inc", "ends": ["source"], "drops_slot": False, "deletes_missing": False}]
 
 
 def test_an_edit_that_moves_nothing_restarts_nothing(client, user):
@@ -1117,7 +1117,7 @@ def test_a_dry_run_says_what_a_change_would_restart_and_saves_nothing(client, us
     r = client.patch(f"/connections/{src['id']}?dry_run=true", json={"name": "renamed", "config": config})
 
     assert r.status_code == 200, r.text
-    assert r.json()["restarted"] == [{"id": cdc["id"], "name": "cdc", "ends": ["source"], "drops_slot": True}]
+    assert r.json()["restarted"] == [{"id": cdc["id"], "name": "cdc", "ends": ["source"], "drops_slot": True, "deletes_missing": False}]
     assert (r.json()["name"], r.json()["config"]["host"]) == ("prod-pg", "h")
     assert client.get(f"/connections/{src['id']}").json()["config"] == src["config"]
     assert client.get(f"/pipelines/{cdc['id']}").json()["restart"] is None
@@ -1215,7 +1215,7 @@ def test_a_cdc_source_moved_to_another_schema_keeps_its_slot(client, user, mocke
 
     r = _repoint(client, src, schema="sales")
 
-    assert r.json()["restarted"] == [{"id": cdc["id"], "name": "cdc", "ends": ["source"], "drops_slot": False}]
+    assert r.json()["restarted"] == [{"id": cdc["id"], "name": "cdc", "ends": ["source"], "drops_slot": False, "deletes_missing": False}]
     connected.assert_not_called()
 
 
@@ -1286,7 +1286,7 @@ def test_a_source_without_replication_slots_never_says_it_drops_one(client, user
 
     r = client.patch(f"/connections/{lake['id']}?dry_run=true", json={"name": "lake", "config": config})
 
-    assert r.json()["restarted"] == [{"id": p["id"], "name": "delta-cdc", "ends": ["source"], "drops_slot": False}]
+    assert r.json()["restarted"] == [{"id": p["id"], "name": "delta-cdc", "ends": ["source"], "drops_slot": False, "deletes_missing": False}]
 
 
 def test_a_move_forgets_a_capped_pass_in_progress(client, user, api_engine):
@@ -1304,3 +1304,31 @@ def test_a_move_forgets_a_capped_pass_in_progress(client, user, api_engine):
 
     with Session(api_engine) as s:
         assert s.get(Pipeline, uuid.UUID(inc["id"])).backfill is None
+
+
+def test_a_move_says_when_a_restart_deletes_rows_the_new_source_lacks(client, user):
+    # CDC with HARD_DELETE: its restart snapshots the new source whole (Copilot on #159).
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC", delete_strategy="HARD_DELETE")
+
+    r = client.patch(f"/connections/{src['id']}?dry_run=true", json={
+        "name": src["name"], "config": {**src["config"], "password": "s3cret", "schema": "sales"},
+    })
+
+    assert r.json()["restarted"][0]["deletes_missing"] is True
+
+
+def test_a_move_onto_a_name_the_destination_would_cut_is_refused(client, user):
+    # Postgres cuts names at 63 bytes, so the collision check would compare the wrong name.
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    _pipeline_on(client, src["id"], wh["id"], "inc")
+
+    r = _repoint(client, wh, schema="s" * 64)
+
+    assert r.status_code == 409
+    assert r.json()["detail"].startswith("After this change inc could not run:")
+    assert "63" in r.json()["detail"]

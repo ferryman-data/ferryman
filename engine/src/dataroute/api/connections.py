@@ -20,6 +20,8 @@ from dataroute.connectors.validation import (
     CONNECTION_ROLES,
     apply_namespace,
     apply_read_options,
+    check_name_lengths,
+    check_target_table,
     connection_schema,
     database_of,
     effective_namespace,
@@ -31,7 +33,7 @@ from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.secret import Secret
-from dataroute.enums import ACTIVE_RUN_STATUSES, DiscoveryMode, ReadStrategy
+from dataroute.enums import ACTIVE_RUN_STATUSES, DeleteStrategy, DiscoveryMode, ReadStrategy
 from dataroute.errors import PipelineConfigError
 from dataroute.secrets import check_sign_in, db_then_env_resolver, resolve_connection, secret_fields
 
@@ -315,6 +317,9 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
         {
             "id": str(p.id), "name": p.name, "ends": ends,
             "drops_slot": p.id in slots_left and p.read_strategy == ReadStrategy.CDC,
+            # Its restart snapshots the new source whole, and HARD_DELETE then deletes the rows
+            # the destination has that it doesn't.
+            "deletes_missing": p.read_strategy == ReadStrategy.CDC and p.delete_strategy == DeleteStrategy.HARD_DELETE,
         }
         for p, ends in moving
         if p in restarting
@@ -411,6 +416,13 @@ def _check_new_places(session, row, connectors, moving) -> None:
         if "destination" in ends:
             dst = connectors["destination"]
             namespace, table = effective_target(dst, row.config, p.target_config, p.stream)
+            try:
+                # Before the collision check: Postgres cuts a longer name at 63 bytes, onto
+                # whatever table shares its start.
+                check_name_lengths(dst, namespace, table)
+                check_target_table(dst, table)
+            except PipelineConfigError as exc:
+                raise HTTPException(status_code=409, detail=f"After this change {p.name} could not run: {exc}")
             others = others_writing(session, dst, row, namespace, table, exclude_id=p.id)
             if others:
                 raise HTTPException(

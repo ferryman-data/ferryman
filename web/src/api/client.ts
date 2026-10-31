@@ -169,6 +169,7 @@ export interface RestartedPipeline {
   name: string
   ends: ConnectionRole[] // which of its ends the change moves
   drops_slot: boolean // a CDC source: its replication slot on the old server is dropped
+  deletes_missing: boolean // CDC with HARD_DELETE: the destination loses rows the new source lacks
 }
 
 export interface ConnectionUpdated extends Connection {

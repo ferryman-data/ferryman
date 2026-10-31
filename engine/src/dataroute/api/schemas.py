@@ -140,6 +140,7 @@ class RestartedPipelineOut(BaseModel):
     name: str
     ends: list[ConnectionRole]  # which of its ends the change moves
     drops_slot: bool  # a CDC source: its replication slot on the old server is dropped
+    deletes_missing: bool  # CDC with HARD_DELETE: the destination loses rows the new source lacks
 
 
 class ConnectionUpdatedOut(ConnectionOut):

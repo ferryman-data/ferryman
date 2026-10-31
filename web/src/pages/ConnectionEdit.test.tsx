@@ -53,7 +53,9 @@ describe('ConnectionEdit', () => {
     vi.spyOn(api, 'getConnection').mockResolvedValue(conn)
     saved = {
       ...conn,
-      restarted: [{ id: 'p1', name: 'orders', ends: ['destination'], drops_slot: false }],
+      restarted: [
+        { id: 'p1', name: 'orders', ends: ['destination'], drops_slot: false, deletes_missing: false },
+      ],
       warnings: ['Drop dr_slot_x by hand.'],
     }
     show()

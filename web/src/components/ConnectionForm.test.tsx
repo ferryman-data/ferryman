@@ -407,7 +407,9 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
 
   // A change that moves pipelines restarts them from the beginning (#130): the server's dry run
   // names them, and nothing is saved until the dialog is confirmed.
-  const restarted = [{ id: 'p1', name: 'orders', ends: ['source' as const], drops_slot: true }]
+  const restarted = [
+    { id: 'p1', name: 'orders', ends: ['source' as const], drops_slot: true, deletes_missing: true },
+  ]
   const moving = (saved = { ...existing, restarted, warnings: [] }) =>
     vi
       .spyOn(api, 'updateConnection')
@@ -424,7 +426,7 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     fireEvent.click(screen.getByText('Save changes'))
     const dialog = await screen.findByRole('dialog', { name: 'Restart pipelines' })
     expect(dialog).toHaveTextContent(
-      'orders: its source moves; its replication slot on the old server is dropped',
+      "orders: its source moves; its replication slot on the old server is dropped; rows the new source doesn't have are deleted from its destination",
     )
     expect(update).toHaveBeenCalledTimes(1)
     expect(update.mock.calls[0][2]).toEqual({ dryRun: true })
@@ -446,6 +448,25 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
     await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
     expect(update.mock.calls[1][1].name).toBe(update.mock.calls[0][1].name)
+  })
+
+  it('saves nothing when the form is left before its dry run answers', async () => {
+    // Copilot on #159: Cancel stays enabled while the dry run is out.
+    let answer: (v: Awaited<ReturnType<typeof api.updateConnection>>) => void = () => {}
+    const update = vi
+      .spyOn(api, 'updateConnection')
+      .mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    const onCreated = vi.fn()
+    const { unmount } = render(
+      <ConnectionForm catalog={catalog} existing={existing} onCreated={onCreated} onCancel={() => {}} />,
+    )
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+    unmount()
+    answer({ ...existing, restarted: [], warnings: [] })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(onCreated).not.toHaveBeenCalled()
   })
 
   it('saves nothing when the confirmation is canceled', async () => {

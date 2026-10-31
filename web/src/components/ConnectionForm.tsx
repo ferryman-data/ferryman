@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   api,
   type AccessRole,
@@ -67,6 +67,14 @@ function inputType(prop: JsonSchemaProp): string {
 
 export default function ConnectionForm({ catalog, onCreated, onCancel, existing }: Props) {
   const editing = Boolean(existing)
+  // False once the form is gone (Cancel navigates away): a dry run answering after that saves nothing.
+  const mounted = useRef(true)
+  useEffect(
+    () => () => {
+      mounted.current = false
+    },
+    [],
+  )
   // What a dry run said this edit restarts, waiting for confirmation; null when nothing is asked.
   const [moving, setMoving] = useState<{ restarted: RestartedPipeline[]; body: ConnectionChange } | null>(
     null,
@@ -254,6 +262,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
         // and the save waits for a confirmation that names them. The save sends the pipelines
         // confirmed (none, here), so one that would restart others is refused, not done.
         const preview = await api.updateConnection(existing.id, body, { dryRun: true })
+        if (!mounted.current) return
         if (preview.restarted.length > 0) {
           setMoving({ restarted: preview.restarted, body })
           return
@@ -703,6 +712,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
               <li key={p.id}>
                 <strong>{p.name}</strong>: its {p.ends.join(' and ')} moves
                 {p.drops_slot && '; its replication slot on the old server is dropped'}
+                {p.deletes_missing && "; rows the new source doesn't have are deleted from its destination"}
               </li>
             ))}
           </ul>
