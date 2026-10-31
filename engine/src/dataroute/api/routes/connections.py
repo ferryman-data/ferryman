@@ -78,9 +78,10 @@ def update_connection(
     out = svc.update_connection(db, fernet, actor, conn_id, body, dry_run=dry_run)
     if dry_run:
         return _out(actor, out)
-    audit.record(
-        db, actor, "connection.update", "connection", out["id"], out["name"], audit.changed_fields(body)
-    )
+    changed = audit.changed_fields(body)
+    # The confirmation names pipelines, not a setting of the connection.
+    changed["fields"] = [f for f in changed["fields"] if f != "confirmed_restarts"]
+    audit.record(db, actor, "connection.update", "connection", out["id"], out["name"], changed)
     for p in out["restarted"]:
         detail = {"from": "start", "because": "connection.update", "connection_id": out["id"]}
         audit.record(db, actor, "pipeline.restart", "pipeline", p["id"], p["name"], detail)

@@ -433,6 +433,19 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(saved))
     expect(update).toHaveBeenCalledTimes(2)
     expect(update.mock.calls[1][2]).toBeUndefined()
+    expect(update.mock.calls[1][1].confirmed_restarts).toEqual(['p1'])
+  })
+
+  it('saves what the dialog was asked about, not what the fields say since', async () => {
+    // Copilot on #159: the fields stay editable while the dry run is out.
+    const update = moving()
+    render(<ConnectionForm catalog={catalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />)
+    fireEvent.click(screen.getByText('Save changes'))
+    await screen.findByRole('dialog', { name: 'Restart pipelines' })
+    fireEvent.change(screen.getByDisplayValue('prod-pg'), { target: { value: 'typed-after' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
+    expect(update.mock.calls[1][1].name).toBe(update.mock.calls[0][1].name)
   })
 
   it('saves nothing when the confirmation is canceled', async () => {
@@ -468,6 +481,8 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     fireEvent.click(screen.getAllByText('Save changes').at(-1)!)
     await waitFor(() => expect(onCreated).toHaveBeenCalled())
     expect(update.mock.calls.map((c) => c[2])).toEqual([{ dryRun: true }, undefined])
+    // Confirming none: the server refuses a save that would restart one after all.
+    expect(update.mock.calls[1][1].confirmed_restarts).toEqual([])
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 

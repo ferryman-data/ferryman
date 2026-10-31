@@ -5,6 +5,7 @@ import {
   type Connection,
   type ConnectionCredential,
   type ConnectionRole,
+  type ConnectionChange,
   type ConnectionUpdated,
   type RestartedPipeline,
   type ConnectorCatalogEntry,
@@ -67,7 +68,9 @@ function inputType(prop: JsonSchemaProp): string {
 export default function ConnectionForm({ catalog, onCreated, onCancel, existing }: Props) {
   const editing = Boolean(existing)
   // What a dry run said this edit restarts, waiting for confirmation; null when nothing is asked.
-  const [moving, setMoving] = useState<RestartedPipeline[] | null>(null)
+  const [moving, setMoving] = useState<{ restarted: RestartedPipeline[]; body: ConnectionChange } | null>(
+    null,
+  )
   const [moveError, setMoveError] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(!existing)
   const [filter, setFilter] = useState('')
@@ -224,9 +227,8 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     missingRequired.length === 0 &&
     (!byCloud || Boolean(credentialId))
 
-  const save = async (confirmed = false) => {
+  const save = async () => {
     setError(null)
-    setMoveError(null)
     setBusy(true)
     // Coerce numerics; drop empty optionals. Secret fields: send a new plaintext value if typed,
     // otherwise re-send the existing kv: ref so it is preserved.
@@ -249,25 +251,40 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
       if (editing && existing) {
         const body = { name, roles, config: built, access_roles, ...signInWith }
         // A change that moves pipelines restarts them from the beginning: the server says which,
-        // and the save waits for a confirmation that names them.
-        if (!confirmed) {
-          const preview = await api.updateConnection(existing.id, body, { dryRun: true })
-          if (preview.restarted.length > 0) {
-            setMoving(preview.restarted)
-            return
-          }
+        // and the save waits for a confirmation that names them. The save sends the pipelines
+        // confirmed (none, here), so one that would restart others is refused, not done.
+        const preview = await api.updateConnection(existing.id, body, { dryRun: true })
+        if (preview.restarted.length > 0) {
+          setMoving({ restarted: preview.restarted, body })
+          return
         }
-        const saved = await api.updateConnection(existing.id, body)
-        setMoving(null)
-        onCreated(saved)
+        onCreated(await api.updateConnection(existing.id, { ...body, confirmed_restarts: [] }))
       } else {
         await api.createConnection({ name, roles, connector, config: built, access_roles, ...signInWith })
         onCreated()
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to save connection'
-      if (confirmed) setMoveError(message)
-      else setError(message)
+      setError(err instanceof Error ? err.message : 'Failed to save connection')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Saves exactly what the dry run was asked about, whatever the fields say now, and only if it
+  // still restarts exactly the pipelines named.
+  const confirmMove = async () => {
+    if (!existing || !moving) return
+    setMoveError(null)
+    setBusy(true)
+    try {
+      const saved = await api.updateConnection(existing.id, {
+        ...moving.body,
+        confirmed_restarts: moving.restarted.map((p) => p.id),
+      })
+      setMoving(null)
+      onCreated(saved)
+    } catch (err) {
+      setMoveError(err instanceof Error ? err.message : 'Failed to save connection')
     } finally {
       setBusy(false)
     }
@@ -675,14 +692,14 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           confirmLabel="Save and restart"
           busy={busy}
           error={moveError}
-          onConfirm={() => void save(true)}
+          onConfirm={() => void confirmMove()}
           onCancel={() => {
             setMoving(null)
             setMoveError(null)
           }}
         >
           <ul>
-            {moving.map((p) => (
+            {moving.restarted.map((p) => (
               <li key={p.id}>
                 <strong>{p.name}</strong>: its {p.ends.join(' and ')} moves
                 {p.drops_slot && '; its replication slot on the old server is dropped'}

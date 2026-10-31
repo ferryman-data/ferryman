@@ -1145,3 +1145,109 @@ def test_a_dry_run_refuses_what_saving_would(client, user):
 
     assert (clash.status_code, clash.json()["detail"]) == (409, "A connection named wh already exists")
     assert (own.status_code, own.json()["detail"]) == (409, "After this change inc would write public.orders, the table it reads.")
+
+
+def test_an_edit_that_would_stop_a_pipeline_naming_its_own_schema_is_refused(client, user):
+    # Copilot on #159: the pipeline names sales, so setting the connection to archive moved
+    # nothing, and every run would have ended CONFIG_ERROR.
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    _pipeline_on(client, src["id"], wh["id"], "inc", read_config={"cursor_column": "updated_at", "namespace": "sales"})
+
+    refused = _repoint(client, src, schema="archive")
+    same = _repoint(client, src, schema="sales")
+
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409,
+        "After this change inc could not run: The connection is set to schema 'archive' but the pipeline asks for 'sales'.",
+    )
+    assert (same.status_code, same.json()["restarted"]) == (200, [])
+
+
+def test_a_save_must_restart_exactly_the_pipelines_confirmed(client, user, api_engine):
+    from sqlalchemy import select
+
+    from dataroute.db.models.audit import AuditEvent
+
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    inc = _pipeline_on(client, src["id"], wh["id"], "inc")
+    config = {**wh["config"], "password": "s3cret", "host": "elsewhere"}
+
+    unconfirmed = client.patch(f"/connections/{wh['id']}", json={"name": "wh", "config": config, "confirmed_restarts": []})
+    confirmed = client.patch(
+        f"/connections/{wh['id']}", json={"name": "wh", "config": config, "confirmed_restarts": [inc["id"]]}
+    )
+
+    assert (unconfirmed.status_code, unconfirmed.json()["detail"]) == (
+        409, "The pipelines this change restarts are not the ones confirmed: look at the change again."
+    )
+    assert confirmed.json()["restarted"][0]["id"] == inc["id"]
+    with Session(api_engine) as s:
+        event = s.scalars(select(AuditEvent).where(AuditEvent.action == "connection.update")).one()
+    assert event.detail == {"fields": ["config", "name"]}
+
+
+def test_a_database_name_that_differs_only_in_case_is_another_database(client, user):
+    # Postgres's database names are case-sensitive: Copilot on #159.
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    inc = _pipeline_on(client, src["id"], wh["id"], "inc")
+
+    r = _repoint(client, wh, dbname="DW")
+
+    assert [p["id"] for p in r.json()["restarted"]] == [inc["id"]]
+
+
+def test_a_cdc_source_moved_to_another_schema_keeps_its_slot(client, user, mocker):
+    # Same server, same database: the next run takes the slot back, so dropping it would only
+    # force another snapshot.
+    from dataroute.connectors.sources.postgres import PostgresSource
+
+    connected = mocker.patch.object(PostgresSource, "connect")
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    cdc = _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC")
+
+    r = _repoint(client, src, schema="sales")
+
+    assert r.json()["restarted"] == [{"id": cdc["id"], "name": "cdc", "ends": ["source"], "drops_slot": False}]
+    connected.assert_not_called()
+
+
+def test_a_move_forgets_the_columns_the_old_place_was_missing(client, user, api_engine):
+    from dataroute.db.models.pipeline import Pipeline
+
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    full = _pipeline_on(client, src["id"], wh["id"], "full", strategy="FULL_LOAD")
+    with Session(api_engine) as s:
+        s.get(Pipeline, uuid.UUID(full["id"])).columns_not_in_source = ["legacy"]
+        s.commit()
+
+    _repoint(client, wh, host="elsewhere")
+
+    with Session(api_engine) as s:
+        assert s.get(Pipeline, uuid.UUID(full["id"])).columns_not_in_source is None
+
+
+def test_a_move_s_restart_cannot_be_canceled_or_swapped_for_a_past_run(client, user):
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    inc = _pipeline_on(client, src["id"], wh["id"], "inc")
+    _repoint(client, wh, host="elsewhere")
+
+    cancel = client.delete(f"/pipelines/{inc['id']}/restart")
+    from_run = client.put(f"/pipelines/{inc['id']}/restart", json={"from": "run", "run_id": str(uuid.uuid4())})
+    from_start = client.put(f"/pipelines/{inc['id']}/restart", json={"from": "start"})
+
+    assert cancel.status_code == 409 and "connection moved" in cancel.json()["detail"]
+    assert from_run.status_code == 409 and "connection moved" in from_run.json()["detail"]
+    assert from_start.status_code == 200
+    assert client.get(f"/pipelines/{inc['id']}").json()["restart"]["because"] == "connection"

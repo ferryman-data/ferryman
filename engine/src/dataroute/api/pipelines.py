@@ -448,6 +448,16 @@ def _source_stream_problem(session, fernet, tenant_id, payload, spec) -> str | N
 
 
 def create_pipeline(session, tenant_id, payload) -> dict:
+    # Both connections locked and read afresh, in id order: a connection edit locks its row
+    # while it works out the pipelines it moves, so a pipeline made meanwhile waits and is
+    # either among them or made on the new settings.
+    session.scalars(
+        select(Connection)
+        .where(Connection.id.in_({payload.source_connection_id, payload.destination_connection_id}))
+        .order_by(Connection.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
     src, dst = _connectors(
         session, tenant_id, payload.source_connection_id, payload.destination_connection_id
     )

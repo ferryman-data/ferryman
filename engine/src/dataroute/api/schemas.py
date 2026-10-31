@@ -110,6 +110,9 @@ class ConnectionUpdate(BaseModel):
     access_roles: list[str] | None = None
     # Omitted keeps the stored credential; an explicit null signs in with a password again.
     cloud_credential_id: uuid.UUID | None = None
+    # The pipelines the user confirmed this change restarts, from its dry run: when sent, a save
+    # that would restart any others is refused, so nothing restarts unnamed. Never stored.
+    confirmed_restarts: list[uuid.UUID] | None = None
 
 
 class ConnectionCredentialOut(BaseModel):
@@ -266,6 +269,9 @@ class RestartOut(BaseModel):
     cursor_value: int | float | str | None = None
     completed_at: str | None = None
     set_at: str
+    # "connection": set because the pipeline's connection moved (#130), and kept until a run
+    # succeeds: neither cancelable nor replaceable by a run from the old place.
+    because: Literal["connection"] | None = None
 
     model_config = {"populate_by_name": True}
 

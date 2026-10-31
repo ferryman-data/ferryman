@@ -212,7 +212,8 @@ export function RestartNotice({ pipeline, onChanged }: Props) {
   return (
     <div className="restart-note" role="status">
       <span>{restartText(pipeline.restart, pipeline.read_strategy)}</span>
-      {can('pipelines:update') && (
+      {/* A move's restart stays: the checkpoint it replaces describes the old place. */}
+      {can('pipelines:update') && pipeline.restart.because !== 'connection' && (
         <button type="button" className="btn-ghost" disabled={busy} onClick={() => void cancel()}>
           Cancel restart
         </button>

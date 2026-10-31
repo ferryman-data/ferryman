@@ -152,6 +152,18 @@ export interface Connection {
 
 // An edit that moves where pipelines read or write restarts them from the beginning; what the
 // server couldn't clean up after them (a replication slot on the old server) is in warnings.
+export interface ConnectionChange {
+  name: string
+  // Omitted keeps them; a role pipelines use can't be taken away (409).
+  roles?: ConnectionRole[]
+  config: Record<string, unknown>
+  access_roles: string[] | null
+  cloud_credential_id?: string | null
+  // The pipelines the user confirmed this change restarts: the save is refused if it would
+  // restart any others.
+  confirmed_restarts?: string[]
+}
+
 export interface RestartedPipeline {
   id: string
   name: string
@@ -290,6 +302,9 @@ export interface Restart {
   cursor_value?: string | number | null
   completed_at?: string | null
   set_at: string
+  // 'connection': set because its connection moved; it can't be canceled, the old checkpoint
+  // describing the old place.
+  because?: 'connection' | null
 }
 
 export interface RestartPoint {
@@ -627,14 +642,7 @@ export const api = {
   }) => request<Connection>('POST', '/connections', body),
   updateConnection: (
     id: string,
-    body: {
-      name: string
-      // Omitted keeps them; a role pipelines use can't be taken away (409).
-      roles?: ConnectionRole[]
-      config: Record<string, unknown>
-      access_roles: string[] | null
-      cloud_credential_id?: string | null
-    },
+    body: ConnectionChange,
     // A dry run runs every check and says what the change would restart, saving nothing.
     opts: { dryRun?: boolean } = {},
   ) => request<ConnectionUpdated>('PATCH', `/connections/${id}${opts.dryRun ? '?dry_run=true' : ''}`, body),

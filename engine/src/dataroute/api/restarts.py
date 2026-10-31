@@ -54,9 +54,23 @@ def restart_points(db, tenant_id, pipeline_id) -> list[dict]:
     return points[:_POINTS]
 
 
+def _moved(row: Pipeline) -> bool:
+    # A restart from the beginning set because the pipeline's connection moved (#130): its
+    # checkpoint, and every run before it, describe the old place.
+    return (row.restart_from or {}).get("because") == "connection"
+
+
 def set_restart(db, tenant_id, pipeline_id, payload) -> dict:
     # Locked like the status changes, so a delete in progress isn't given a restart.
     row = _pipeline(db, tenant_id, pipeline_id, lock=True)
+    if _moved(row):
+        if payload.from_ == "start":
+            return _one(db, row)
+        raise HTTPException(
+            status_code=409,
+            detail="Its connection moved, so it restarts from the beginning: no run before that read "
+            "from where it reads now",
+        )
     if row.read_strategy == ReadStrategy.FULL_LOAD:
         raise HTTPException(
             status_code=400,
@@ -108,6 +122,12 @@ def cancel_restart(db, tenant_id, pipeline_id) -> dict:
     row = _pipeline(db, tenant_id, pipeline_id, lock=True)
     if row.restart_from is None:
         raise HTTPException(status_code=404, detail="No restart is pending")
+    if _moved(row):
+        raise HTTPException(
+            status_code=409,
+            detail="Its connection moved, so it restarts from the beginning: its checkpoint describes the "
+            "old place and can't be kept",
+        )
     # A run already under way keeps the start it read; clearing restart_id means its success
     # can't clear a restart set after this one.
     row.restart_from = None

@@ -98,14 +98,14 @@ def moved(session, row, old_config: dict, new_config: dict, connectors: dict) ->
         src, dst = connectors.get("source"), connectors.get("destination")
         if p.source_config_id == row.id and src is not None:
             reads = [
-                (database_of(src, config), effective_source(src, config, p.read_config, p.stream))
+                (database_of(src, config, exact=True), effective_source(src, config, p.read_config, p.stream))
                 for config in (old_config, new_config)
             ]
             if reads[0] != reads[1]:
                 ends.append("source")
         if p.destination_config_id == row.id and dst is not None:
             writes = [
-                (database_of(dst, config), effective_target(dst, config, p.target_config, p.stream))
+                (database_of(dst, config, exact=True), effective_target(dst, config, p.target_config, p.stream))
                 for config in (old_config, new_config)
             ]
             if writes[0] != writes[1]:
