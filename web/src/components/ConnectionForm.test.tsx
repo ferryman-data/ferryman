@@ -405,14 +405,70 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     return update
   }
 
-  it('says before saving that moving it restarts pipelines, and hands on what the save did', async () => {
-    const saved = { ...existing, restarted: [{ id: 'p1', name: 'orders' }], warnings: [] }
-    vi.spyOn(api, 'updateConnection').mockResolvedValue(saved)
+  // A change that moves pipelines restarts them from the beginning (#130): the server's dry run
+  // names them, and nothing is saved until the dialog is confirmed.
+  const restarted = [{ id: 'p1', name: 'orders', ends: ['source' as const], drops_slot: true }]
+  const moving = (saved = { ...existing, restarted, warnings: [] }) =>
+    vi
+      .spyOn(api, 'updateConnection')
+      .mockImplementation(async (_id, _body, opts) =>
+        opts?.dryRun ? { ...existing, restarted, warnings: [] } : saved,
+      )
+
+  it('asks before a change that restarts pipelines, naming each, and saves only once confirmed', async () => {
+    const saved = { ...existing, restarted, warnings: [] }
+    const update = moving(saved)
     const onCreated = vi.fn()
     render(<ConnectionForm catalog={catalog} existing={existing} onCreated={onCreated} onCancel={() => {}} />)
     expect(screen.getByText(/restarts the pipelines it moves/)).toBeInTheDocument()
     fireEvent.click(screen.getByText('Save changes'))
+    const dialog = await screen.findByRole('dialog', { name: 'Restart pipelines' })
+    expect(dialog).toHaveTextContent(
+      'orders: its source moves; its replication slot on the old server is dropped',
+    )
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(update.mock.calls[0][2]).toEqual({ dryRun: true })
+    expect(onCreated).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(saved))
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(update.mock.calls[1][2]).toBeUndefined()
+  })
+
+  it('saves nothing when the confirmation is canceled', async () => {
+    const update = moving()
+    const onCreated = vi.fn()
+    render(<ConnectionForm catalog={catalog} existing={existing} onCreated={onCreated} onCancel={() => {}} />)
+    fireEvent.click(screen.getByText('Save changes'))
+    await screen.findByRole('dialog', { name: 'Restart pipelines' })
+    const dialog = screen.getByRole('dialog', { name: 'Restart pipelines' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(onCreated).not.toHaveBeenCalled()
+  })
+
+  it('keeps a refusal of the confirmed save in the dialog', async () => {
+    vi.spyOn(api, 'updateConnection').mockImplementation(async (_id, _body, opts) => {
+      if (opts?.dryRun) return { ...existing, restarted, warnings: [] }
+      throw new Error('This change moves pipelines with a run in progress: orders.')
+    })
+    render(<ConnectionForm catalog={catalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />)
+    fireEvent.click(screen.getByText('Save changes'))
+    await screen.findByRole('dialog', { name: 'Restart pipelines' })
+    fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('run in progress: orders')
+    expect(screen.getByRole('dialog', { name: 'Restart pipelines' })).toBeInTheDocument()
+  })
+
+  it('saves at once a change that moves nothing, after its dry run', async () => {
+    const update = edit()
+    const onCreated = vi.fn()
+    render(<ConnectionForm catalog={catalog} existing={existing} onCreated={onCreated} onCancel={() => {}} />)
+    fireEvent.click(screen.getAllByText('Save changes').at(-1)!)
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(update.mock.calls.map((c) => c[2])).toEqual([{ dryRun: true }, undefined])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('re-sends the stored ref when only the name changes', async () => {
@@ -597,15 +653,17 @@ describe('ConnectionForm sign-in', () => {
     )
     expect(screen.getByRole('radio', { name: /^Cloud credential/ })).toBeChecked()
     fireEvent.click(screen.getByText('Save changes'))
-    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
-    expect(update.mock.calls[0][1].cloud_credential_id).toBe('c9')
+    // Each save asks for a dry run first: count the saves.
+    const saves = () => update.mock.calls.filter((c) => !c[2]?.dryRun)
+    await waitFor(() => expect(saves()).toHaveLength(1))
+    expect(saves()[0][1].cloud_credential_id).toBe('c9')
 
     fireEvent.click(screen.getByRole('radio', { name: /^Password/ }))
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw' } })
     fireEvent.click(screen.getByText('Save changes'))
-    await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
-    expect(update.mock.calls[1][1].cloud_credential_id).toBeNull()
-    expect(update.mock.calls[1][1].config.password).toBe('pw')
+    await waitFor(() => expect(saves()).toHaveLength(2))
+    expect(saves()[1][1].cloud_credential_id).toBeNull()
+    expect(saves()[1][1].config.password).toBe('pw')
   })
 
   it('says so when there is no credential to use', async () => {

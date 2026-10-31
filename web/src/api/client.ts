@@ -152,8 +152,15 @@ export interface Connection {
 
 // An edit that moves where pipelines read or write restarts them from the beginning; what the
 // server couldn't clean up after them (a replication slot on the old server) is in warnings.
+export interface RestartedPipeline {
+  id: string
+  name: string
+  ends: ConnectionRole[] // which of its ends the change moves
+  drops_slot: boolean // a CDC source: its replication slot on the old server is dropped
+}
+
 export interface ConnectionUpdated extends Connection {
-  restarted: { id: string; name: string }[]
+  restarted: RestartedPipeline[]
   warnings: string[]
 }
 
@@ -628,7 +635,9 @@ export const api = {
       access_roles: string[] | null
       cloud_credential_id?: string | null
     },
-  ) => request<ConnectionUpdated>('PATCH', `/connections/${id}`, body),
+    // A dry run runs every check and says what the change would restart, saving nothing.
+    opts: { dryRun?: boolean } = {},
+  ) => request<ConnectionUpdated>('PATCH', `/connections/${id}${opts.dryRun ? '?dry_run=true' : ''}`, body),
   accessRoles: () => request<AccessRole[]>('GET', '/connections/access-roles'),
   // The cloud credentials the signed-in user may give a connection.
   connectionCloudCredentials: () => request<ConnectionCredential[]>('GET', '/connections/cloud-credentials'),

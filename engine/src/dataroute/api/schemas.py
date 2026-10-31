@@ -132,10 +132,18 @@ class ConnectionOut(BaseModel):
     usable: bool  # whether the caller may use it (connection_access.can_use)
 
 
+class RestartedPipelineOut(BaseModel):
+    id: str
+    name: str
+    ends: list[ConnectionRole]  # which of its ends the change moves
+    drops_slot: bool  # a CDC source: its replication slot on the old server is dropped
+
+
 class ConnectionUpdatedOut(ConnectionOut):
     # The pipelines the change moved to another place, restarted from the beginning, and what
-    # couldn't be cleaned up after them (a replication slot on the old server).
-    restarted: list["TakenStreamOut"]
+    # couldn't be cleaned up after them (a replication slot on the old server). A dry run says
+    # what it would restart and saves nothing.
+    restarted: list[RestartedPipelineOut]
     warnings: list[str]
 
 

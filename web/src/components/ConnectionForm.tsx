@@ -6,10 +6,12 @@ import {
   type ConnectionCredential,
   type ConnectionRole,
   type ConnectionUpdated,
+  type RestartedPipeline,
   type ConnectorCatalogEntry,
   type JsonSchemaProp,
 } from '../api/client'
 import { PROVIDER_NAMES } from '../lib/cloud'
+import ConfirmDialog from './ConfirmDialog'
 import ConnectorIcon from './ConnectorIcon'
 import FieldTip from './FieldTip'
 import Select from './Select'
@@ -64,6 +66,9 @@ function inputType(prop: JsonSchemaProp): string {
 
 export default function ConnectionForm({ catalog, onCreated, onCancel, existing }: Props) {
   const editing = Boolean(existing)
+  // What a dry run said this edit restarts, waiting for confirmation; null when nothing is asked.
+  const [moving, setMoving] = useState<RestartedPipeline[] | null>(null)
+  const [moveError, setMoveError] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(!existing)
   const [filter, setFilter] = useState('')
   const [role, setRole] = useState<Role>('source')
@@ -219,8 +224,9 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     missingRequired.length === 0 &&
     (!byCloud || Boolean(credentialId))
 
-  const save = async () => {
+  const save = async (confirmed = false) => {
     setError(null)
+    setMoveError(null)
     setBusy(true)
     // Coerce numerics; drop empty optionals. Secret fields: send a new plaintext value if typed,
     // otherwise re-send the existing kv: ref so it is preserved.
@@ -241,20 +247,27 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     try {
       const roles = ROLES_OF[role]
       if (editing && existing) {
-        const saved = await api.updateConnection(existing.id, {
-          name,
-          roles,
-          config: built,
-          access_roles,
-          ...signInWith,
-        })
+        const body = { name, roles, config: built, access_roles, ...signInWith }
+        // A change that moves pipelines restarts them from the beginning: the server says which,
+        // and the save waits for a confirmation that names them.
+        if (!confirmed) {
+          const preview = await api.updateConnection(existing.id, body, { dryRun: true })
+          if (preview.restarted.length > 0) {
+            setMoving(preview.restarted)
+            return
+          }
+        }
+        const saved = await api.updateConnection(existing.id, body)
+        setMoving(null)
         onCreated(saved)
       } else {
         await api.createConnection({ name, roles, connector, config: built, access_roles, ...signInWith })
         onCreated()
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save connection')
+      const message = err instanceof Error ? err.message : 'Failed to save connection'
+      if (confirmed) setMoveError(message)
+      else setError(message)
     } finally {
       setBusy(false)
     }
@@ -654,6 +667,29 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
             </button>
           </div>
         </>
+      )}
+      {moving && (
+        <ConfirmDialog
+          title="Restart pipelines"
+          body="This change points the connection somewhere else. These pipelines will read everything again from the beginning, since what they read so far came from the old place:"
+          confirmLabel="Save and restart"
+          busy={busy}
+          error={moveError}
+          onConfirm={() => void save(true)}
+          onCancel={() => {
+            setMoving(null)
+            setMoveError(null)
+          }}
+        >
+          <ul>
+            {moving.map((p) => (
+              <li key={p.id}>
+                <strong>{p.name}</strong>: its {p.ends.join(' and ')} moves
+                {p.drops_slot && '; its replication slot on the old server is dropped'}
+              </li>
+            ))}
+          </ul>
+        </ConfirmDialog>
       )}
     </form>
   )

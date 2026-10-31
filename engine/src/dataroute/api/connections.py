@@ -243,7 +243,7 @@ def get_connection(session, tenant_id, conn_id) -> dict:
     return _with_credential(session, _find_row(session, tenant_id, conn_id))
 
 
-def update_connection(session, fernet, actor: Principal, conn_id, payload) -> dict:
+def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_run: bool = False) -> dict:
     # The connector is immutable; name, roles and config change. Secret fields kept as their
     # existing kv: ref pass straight through _store_secrets; a new plaintext value is re-encrypted.
     # Roles are not settings: adding or dropping one sends the credentials nowhere new.
@@ -287,8 +287,16 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload) -> di
     moving = moved(session, row, row.config, stored, connectors)
     restarting = [p for p, _ in moving if p.read_strategy != ReadStrategy.FULL_LOAD]
     _check_repoint(session, actor, moving, restarting)
+    restarted = [
+        {
+            "id": str(p.id), "name": p.name, "ends": ends,
+            "drops_slot": "source" in ends and p.read_strategy == ReadStrategy.CDC,
+        }
+        for p, ends in moving
+        if p in restarting
+    ]
     # Resolved now: the old password's secret is deleted with this commit.
-    old_slots = _old_slots(session, fernet, row, connectors, moving)
+    old_slots = None if dry_run else _old_slots(session, fernet, row, connectors, moving)
     with _named(session, payload.name):
         row.name = payload.name
         row.is_source = "source" in connectors
@@ -303,13 +311,16 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload) -> di
         for p in restarting:
             p.restart_from = {"from": "start", "set_at": now}
             p.restart_id = uuid.uuid4()
+        if dry_run:
+            # Every check above has run, a name clash included; what it would do is all that's
+            # kept, so the form can ask before a change that restarts pipelines.
+            session.flush()
+            session.rollback()
+            unchanged = _with_credential(session, _find_row(session, tenant_id, conn_id))
+            return {**unchanged, "restarted": restarted, "warnings": []}
         session.commit()
     session.refresh(row)
-    return {
-        **_serialize(row, credential),
-        "restarted": [{"id": str(p.id), "name": p.name} for p in restarting],
-        "warnings": _drop_old_slots(session, old_slots),
-    }
+    return {**_serialize(row, credential), "restarted": restarted, "warnings": _drop_old_slots(session, old_slots)}
 
 
 def _check_repoint(session, actor: Principal, moving, restarting) -> None:

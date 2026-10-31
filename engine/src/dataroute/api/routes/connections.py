@@ -69,12 +69,15 @@ def get_connection(conn_id: uuid.UUID, actor=Depends(require("connections:view")
 def update_connection(
     conn_id: uuid.UUID,
     body: ConnectionUpdate,
+    dry_run: bool = False,
     actor=Depends(require("connections:update")),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
     access.require_use(db, actor, conn_id)
-    out = svc.update_connection(db, fernet, actor, conn_id, body)
+    out = svc.update_connection(db, fernet, actor, conn_id, body, dry_run=dry_run)
+    if dry_run:
+        return _out(actor, out)
     audit.record(
         db, actor, "connection.update", "connection", out["id"], out["name"], audit.changed_fields(body)
     )

@@ -962,7 +962,9 @@ def test_moving_a_destination_restarts_its_pipelines_from_the_beginning(client, 
     r = _repoint(client, wh, host="elsewhere")
 
     assert r.status_code == 200, r.text
-    assert (r.json()["restarted"], r.json()["warnings"]) == ([{"id": inc["id"], "name": "inc"}], [])
+    assert (r.json()["restarted"], r.json()["warnings"]) == (
+        [{"id": inc["id"], "name": "inc", "ends": ["destination"], "drops_slot": False}], []
+    )
     assert client.get(f"/pipelines/{inc['id']}").json()["restart"]["from"] == "start"
     # A FULL_LOAD pipeline reads everything every run: nothing to restart.
     assert client.get(f"/pipelines/{full['id']}").json()["restart"] is None
@@ -985,7 +987,7 @@ def test_a_new_default_schema_moves_the_pipelines_that_follow_it(client, user):
 
     r = _repoint(client, src, schema="sales")
 
-    assert r.json()["restarted"] == [{"id": inc["id"], "name": "inc"}]
+    assert r.json()["restarted"] == [{"id": inc["id"], "name": "inc", "ends": ["source"], "drops_slot": False}]
 
 
 def test_an_edit_that_moves_nothing_restarts_nothing(client, user):
@@ -1073,7 +1075,7 @@ def test_moving_a_cdc_source_drops_its_slot_on_the_old_server(client, user, mock
     })
 
     assert (r.status_code, r.json()["warnings"]) == (200, []), r.text
-    assert {p["name"] for p in r.json()["restarted"]} == {"cdc", "other-cdc"}
+    assert {(p["name"], p["drops_slot"]) for p in r.json()["restarted"]} == {("cdc", True), ("other-cdc", True)}
     assert connected.call_args.args[0]["host"] == "h"
     (keep,) = cleanup.call_args.args
     assert uuid.UUID(cdc["id"]).hex not in keep and uuid.UUID(other["id"]).hex not in keep
@@ -1099,3 +1101,47 @@ def test_an_old_server_that_cannot_be_reached_leaves_a_warning_and_the_change_sa
     ]
     assert client.get(f"/connections/{src['id']}").json()["config"]["host"] == "new-host"
     assert client.get(f"/pipelines/{cdc['id']}").json()["restart"]["from"] == "start"
+
+
+def test_a_dry_run_says_what_a_change_would_restart_and_saves_nothing(client, user, api_engine, mocker):
+    # The edit form asks with it first, and confirms a change that restarts pipelines.
+    from dataroute.connectors.sources.postgres import PostgresSource
+
+    connected = mocker.patch.object(PostgresSource, "connect")
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    cdc = _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC")
+    config = {**src["config"], "password": "s3cret", "host": "new-host"}
+
+    r = client.patch(f"/connections/{src['id']}?dry_run=true", json={"name": "renamed", "config": config})
+
+    assert r.status_code == 200, r.text
+    assert r.json()["restarted"] == [{"id": cdc["id"], "name": "cdc", "ends": ["source"], "drops_slot": True}]
+    assert (r.json()["name"], r.json()["config"]["host"]) == ("prod-pg", "h")
+    assert client.get(f"/connections/{src['id']}").json()["config"] == src["config"]
+    assert client.get(f"/pipelines/{cdc['id']}").json()["restart"] is None
+    connected.assert_not_called()
+    with Session(api_engine) as s:
+        from sqlalchemy import func, select
+
+        from dataroute.db.models.audit import AuditEvent
+
+        actions = select(func.count()).where(AuditEvent.action.in_(["connection.update", "pipeline.restart"]))
+        assert s.scalar(actions) == 0
+
+
+def test_a_dry_run_refuses_what_saving_would(client, user):
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    _pipeline_on(client, src["id"], wh["id"], "inc")
+    other = client.post("/connections", json={**_WH, "name": "other", "config": {**_WH["config"], "dbname": "x"}}).json()
+
+    clash = client.patch(f"/connections/{other['id']}?dry_run=true", json={"name": "wh", "config": other["config"]})
+    own = client.patch(f"/connections/{wh['id']}?dry_run=true", json={
+        "name": "wh", "config": {**wh["config"], "password": "s3cret", "dbname": _PG["config"]["dbname"]},
+    })
+
+    assert (clash.status_code, clash.json()["detail"]) == (409, "A connection named wh already exists")
+    assert (own.status_code, own.json()["detail"]) == (409, "After this change inc would write public.orders, the table it reads.")

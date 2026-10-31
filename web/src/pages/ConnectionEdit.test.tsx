@@ -51,7 +51,11 @@ describe('ConnectionEdit', () => {
   it('says which pipelines a save restarted, and keeps what it could not clean up on screen', async () => {
     vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
     vi.spyOn(api, 'getConnection').mockResolvedValue(conn)
-    saved = { ...conn, restarted: [{ id: 'p1', name: 'orders' }], warnings: ['Drop dr_slot_x by hand.'] }
+    saved = {
+      ...conn,
+      restarted: [{ id: 'p1', name: 'orders', ends: ['destination'], drops_slot: false }],
+      warnings: ['Drop dr_slot_x by hand.'],
+    }
     show()
     fireEvent.click(await screen.findByText('Save changes'))
     expect(
