@@ -149,6 +149,23 @@ describe('PipelineActions — delete', () => {
     await waitFor(() => expect(onDeleted).toHaveBeenCalled())
   })
 
+  it('says a delete succeeded even when it left something behind, and keeps that on screen', async () => {
+    vi.spyOn(api, 'deletePipeline').mockResolvedValue({
+      warnings: ['Replication slot for Demo could not be dropped: it is in use'],
+    })
+    const onDeleted = vi.fn()
+    render(withToasts(<PipelineActions pipeline={pipeline()} onChanged={() => {}} onDeleted={onDeleted} />))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Demo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Demo: deleted')
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Demo: Replication slot for Demo could not be dropped: it is in use',
+    )
+    expect(onDeleted).toHaveBeenCalled()
+  })
+
   it('passes the toggle through and requires the destination table typed exactly', async () => {
     const del = vi.spyOn(api, 'deletePipeline').mockResolvedValue(undefined)
     // A name that is hard to type, and a destination that differs from the source stream.
