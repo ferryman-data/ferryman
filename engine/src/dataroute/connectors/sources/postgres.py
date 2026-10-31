@@ -661,8 +661,14 @@ class PostgresSource(BaseSource):
                 self._conn.commit()
             except Exception as exc:
                 # Raced to active, or insufficient privilege; a later run's cleanup tries again.
+                # Or another cleanup dropped it first, which is no leftover.
                 self._conn.rollback()
-                left[pid] = (str(exc).strip() or type(exc).__name__).splitlines()[0]
+                with self._conn.cursor() as cur:
+                    cur.execute("SELECT 1 FROM pg_replication_slots WHERE slot_name = %s", (slot,))
+                    still_there = cur.fetchone() is not None
+                self._conn.rollback()
+                if still_there:
+                    left[pid] = (str(exc).strip() or type(exc).__name__).splitlines()[0]
         return left
 
     def extracted_full_snapshot(self) -> bool:

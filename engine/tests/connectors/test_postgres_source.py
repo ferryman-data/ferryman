@@ -504,3 +504,32 @@ def test_drop_slots_says_which_it_could_not_drop_and_why(pg_config):
         _exec(pg_config, "DROP ROLE dr_no_replication")
     assert list(left) == ["mine"]
     assert left["mine"].startswith("permission denied"), left
+
+
+class _DroppedByAnotherCleanup:
+    # The source's connection, but another cleanup drops the slots between drop_slots' listing
+    # and its own drop: the listing's transaction ends with a rollback.
+    def __init__(self, conn, config):
+        self._real, self._config = conn, config
+
+    def rollback(self):
+        self._real.rollback()
+        if self._config is not None:
+            _drop_all_slots(self._config)
+            self._config = None
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+def test_drop_slots_counts_a_slot_another_cleanup_dropped_first_as_dropped(pg_config):
+    _exec(pg_config, "SELECT pg_create_physical_replication_slot('dr_slot_mine')")
+    src = PostgresSource()
+    src.connect(pg_config)
+    src._conn = _DroppedByAnotherCleanup(src._conn, pg_config)
+    try:
+        assert src.drop_slots(["mine"]) == {}
+    finally:
+        src.close()
+        _drop_all_slots(pg_config)
+
