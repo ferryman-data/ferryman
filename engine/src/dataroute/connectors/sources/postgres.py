@@ -640,20 +640,14 @@ class PostgresSource(BaseSource):
         self._conn.rollback()
         return columns
 
-    def cleanup_stale_slots(self, valid_pipeline_id_hexes: list[str]) -> int:
-        valid = set(valid_pipeline_id_hexes)
+    def drop_slots(self, pipeline_id_hexes: list[str]) -> int:
         with self._conn.cursor() as cur:
-            # LIKE '_' is a wildcard, so this is a coarse prefilter; startswith is exact.
             # Only inactive slots are droppable (an active slot has a live consumer).
             cur.execute(
-                "SELECT slot_name FROM pg_replication_slots "
-                "WHERE slot_name LIKE 'dr_slot_%' AND NOT active"
+                "SELECT slot_name FROM pg_replication_slots WHERE slot_name = ANY(%s) AND NOT active",
+                ([f"dr_slot_{h}" for h in pipeline_id_hexes],),
             )
-            stale = [
-                s
-                for (s,) in cur.fetchall()
-                if s.startswith("dr_slot_") and s[len("dr_slot_"):] not in valid
-            ]
+            stale = [s for (s,) in cur.fetchall()]
         self._conn.rollback()
         dropped = 0
         for slot in stale:

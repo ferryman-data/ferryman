@@ -159,7 +159,8 @@ def _slot_names(config):
     return names
 
 
-def test_cleanup_stale_slots_drops_only_unknown(cdc_pg_config):
+def test_drop_slots_drops_only_the_slots_named(cdc_pg_config):
+    # Another deployment's slots on the same database look the same: only the ones named go (#125).
     _exec(
         cdc_pg_config,
         "SELECT pg_create_logical_replication_slot('dr_slot_keepme', 'wal2json')",
@@ -168,7 +169,7 @@ def test_cleanup_stale_slots_drops_only_unknown(cdc_pg_config):
     src = PostgresSource()
     src.connect(cdc_pg_config)
     try:
-        dropped = src.cleanup_stale_slots(["keepme"])
+        dropped = src.drop_slots(["dropme", "nosuchslot"])
     finally:
         src.close()
     assert dropped == 1

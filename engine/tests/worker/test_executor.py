@@ -17,6 +17,7 @@ from dataroute.enums import (
 from dataroute.records import Record
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.pipeline import Pipeline
+from dataroute.db.models.pipeline_slot import PipelineSlot
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.connection import Connection
 
@@ -490,7 +491,7 @@ def test_a_failing_cleanup_does_not_fail_the_run(session, tenant):
     fake_dst = _make_fake_dst(WriteResult(1, 0, 0))
     fake_dst.cleanup_stale_staging_tables.side_effect = RuntimeError("must be owner of table")
     fake_src = _make_fake_source()
-    fake_src.cleanup_stale_slots.side_effect = RuntimeError("permission denied")
+    fake_src.drop_slots.side_effect = RuntimeError("permission denied")
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -1556,8 +1557,11 @@ def test_executor_config_error_when_source_table_missing(session, tenant):
     fake_dst.prepare_staging_table.assert_not_called()
 
 
-def test_executor_cleans_stale_slots(session, tenant):
+def test_executor_drops_the_slots_this_deployment_no_longer_reads(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    gone = uuid.uuid4()
+    session.add(PipelineSlot(pipeline_id=gone))
+    session.commit()
     fake_src = _make_fake_source()
     fake_dst = _make_fake_dst(WriteResult(1, 0, 100))
     registry = MagicMock()
@@ -1569,7 +1573,7 @@ def test_executor_cleans_stale_slots(session, tenant):
 
     session.refresh(run)
     assert run.status == RunStatus.SUCCEEDED, run.error_message
-    fake_src.cleanup_stale_slots.assert_called_once()
+    fake_src.drop_slots.assert_called_once_with([gone.hex])
 
 
 def test_incremental_ignores_checkpoint_from_a_different_cursor_column(session, tenant):
@@ -2101,7 +2105,7 @@ def test_a_column_leaving_the_source_is_recorded_once_and_kept_on_the_pipeline(s
     assert pipeline.columns_not_in_source is None
 
 
-@pytest.mark.parametrize("failing", ["cleanup_stale_staging_tables", "cleanup_stale_slots"])
+@pytest.mark.parametrize("failing", ["cleanup_stale_staging_tables", "drop_slots"])
 def test_a_failing_cleanup_keeps_the_columns_no_longer_in_the_source(session, tenant, failing):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     fake_dst = _make_fake_dst(WriteResult(records_written=1, records_skipped=0, bytes_written=0))

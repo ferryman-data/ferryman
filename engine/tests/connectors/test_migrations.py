@@ -403,3 +403,36 @@ def test_0032_renames_connections_that_share_a_name_then_keeps_names_unique(pg_c
     with conn.cursor() as cur:
         cur.execute(connection, ("pg", "2026-01-05"))
     conn.close()
+
+
+def test_0033_records_every_existing_pipeline_for_slot_cleanup(pg_config, monkeypatch):
+    # Of any read strategy: one that left CDC may still hold its slot, which cleanup may drop.
+    cfg = _alembic(pg_config, monkeypatch)
+    command.upgrade(cfg, "0032")
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM tenants WHERE name = 'default'")
+        (tenant,) = cur.fetchone()
+        cur.execute("INSERT INTO connections (id, tenant_id, name, connector, is_source, is_destination, config) "
+                    "VALUES (gen_random_uuid(), %s, 'pg', 'postgres', true, true, '{}') RETURNING id", (tenant,))
+        (c,) = cur.fetchone()
+        ids = []
+        for name, strategy in [("cdc", "CDC"), ("full", "FULL_LOAD")]:
+            cur.execute(
+                "INSERT INTO pipelines (id, tenant_id, name, source_config_id, destination_config_id, "
+                "stream, read_strategy, primary_key_columns, write_mode, delete_strategy, "
+                "schedule_type, status) VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, "
+                "%s, '[\"id\"]', 'MERGE', 'IGNORE', 'MANUAL', 'ACTIVE') RETURNING id",
+                (tenant, name, c, c, name, strategy),
+            )
+            ids.append(cur.fetchone()[0])
+
+    command.upgrade(cfg, "0033")
+    with conn.cursor() as cur:
+        cur.execute("SELECT pipeline_id FROM pipeline_slots")
+        assert sorted(r[0] for r in cur.fetchall()) == sorted(ids)
+
+    command.downgrade(cfg, "0032")
+    assert "pipeline_slots" not in _tables(pg_config)
+    conn.close()

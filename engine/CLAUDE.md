@@ -37,7 +37,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Every new model is imported in `db/models/__init__.py`, `alembic/env.py` and `tests/conftest.py`.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0033` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0034` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets it.
@@ -68,7 +68,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - A role pipelines use can't be taken away (409); a pipeline never writes the table it reads, through one connection or two to one database (`api/places.assert_not_its_source`).
 - **Source contract:**
   - `connect(config)`, `discover(stream) -> SourceSchema`, `extract(stream, state)`, `close()`;
-  - optional: `list_streams`, `list_namespaces`, `has_unique_key`, `replica_identity_columns`, `extracted_full_snapshot`, `checkpoint`, `cleanup_stale_slots`, `cdc_prerequisites`/`cdc_prerequisite_problems`, `cancel`.
+  - optional: `list_streams`, `list_namespaces`, `has_unique_key`, `replica_identity_columns`, `extracted_full_snapshot`, `checkpoint`, `drop_slots`, `cdc_prerequisites`/`cdc_prerequisite_problems`, `cancel`.
 - **Destination contract:**
   - `prepare_staging_table(..., type_change=) -> SchemaChanges`, `write_staging`, `merge_to_final(..., refill=)`, `apply_changes(..., full_snapshot=, refill=)`, `drop_staging_table`, `cleanup_stale_staging_tables`, `close()`;
   - plus the namespace methods, `connect_for_namespaces`, `target_schema`, `max_name_bytes` (UTF-8 bytes, Postgres) or `max_name_chars` (UTF-16 units, SQL Server) and `cancel`.
@@ -122,7 +122,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - `Settings` keeps `hide_input_in_errors`: without it a bad setting logged every `DATAROUTE_*` value, secrets included. Its `ValidationError.errors()` still holds the input, so never log that.
   - `dataroute-rotate-secrets` rewrites a row only with a guarded update on the ciphertext it read, so a secret re-entered mid-run keeps its new value.
   - A cloud credential's secret lives in `secrets` and is never returned. It goes only to the fixed Microsoft Entra host or to AWS, never to a host anyone sets, so only a changed client or access key id needs it again (`cloud.identity_changed`), not every setting as on a connection.
-- **CDC slot cleanup** passes every tenant's CDC pipelines, never a tenant-scoped list: slots live per source database, and tenants share databases.
+- **CDC slot cleanup** names the slots it drops (`drop_slots`), never sweeps by prefix: only those of pipelines in `pipeline_slots` (every pipeline this deployment made, written by create, kept after delete) that no CDC pipeline of any tenant reads (`slots.unused_slots`). Another deployment's slots on the same database look the same, and tenants share databases.
 
 ## Writes (why: `docs/decisions/engine-data.md`)
 

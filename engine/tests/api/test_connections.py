@@ -1061,7 +1061,7 @@ def test_moving_a_cdc_source_drops_its_slot_on_the_old_server(client, user, mock
     from dataroute.connectors.sources.postgres import PostgresSource
 
     connected = mocker.patch.object(PostgresSource, "connect")
-    cleanup = mocker.patch.object(PostgresSource, "cleanup_stale_slots", return_value=1)
+    cleanup = mocker.patch.object(PostgresSource, "drop_slots", return_value=1)
     mocker.patch.object(PostgresSource, "close")
     _login(client, user)
     src = client.post("/connections", json=_PG).json()
@@ -1077,8 +1077,8 @@ def test_moving_a_cdc_source_drops_its_slot_on_the_old_server(client, user, mock
     assert (r.status_code, r.json()["warnings"]) == (200, []), r.text
     assert {(p["name"], p["drops_slot"]) for p in r.json()["restarted"]} == {("cdc", True), ("other-cdc", True)}
     assert connected.call_args.args[0]["host"] == "h"
-    (keep,) = cleanup.call_args.args
-    assert uuid.UUID(cdc["id"]).hex not in keep and uuid.UUID(other["id"]).hex not in keep
+    (dropped,) = cleanup.call_args.args
+    assert dropped == sorted([uuid.UUID(cdc["id"]).hex, uuid.UUID(other["id"]).hex])
 
 
 def test_an_old_server_that_cannot_be_reached_leaves_a_warning_and_the_change_saved(client, user, mocker):
