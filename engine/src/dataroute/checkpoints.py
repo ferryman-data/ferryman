@@ -1,8 +1,12 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 import sqlalchemy as sa
 
 from dataroute.db.models.pipeline_run import PipelineRun
+
+# Before any run: a pipeline never moved bounds its runs from here, so the condition stays one
+# indexed range on queued_at rather than an OR the planner can't bound.
+_NEVER = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def since_move(moved_at):
@@ -14,4 +18,4 @@ def since_move(moved_at):
         return sa.true()
     if isinstance(moved_at, datetime):
         return PipelineRun.queued_at >= moved_at
-    return sa.or_(moved_at.is_(None), PipelineRun.queued_at >= moved_at)
+    return PipelineRun.queued_at >= sa.func.coalesce(moved_at, _NEVER)

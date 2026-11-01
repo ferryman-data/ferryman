@@ -294,6 +294,7 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
     replaced = _secret_refs(row.config) - _secret_refs(stored)
     _check_namespaces(session, row, stored, connectors)
     moving = moved(session, row, row.config, stored, connectors)
+    _lock_pipelines(session, [p for p, _ in moving])
     restarting = [p for p, _ in moving if p.read_strategy != ReadStrategy.FULL_LOAD]
     _check_repoint(session, actor, moving, restarting)
     if payload.confirmed_restarts is not None and set(payload.confirmed_restarts) != {p.id for p in restarting}:
@@ -358,6 +359,24 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
         session.commit()
     session.refresh(row)
     return {**_serialize(row, credential), "restarted": restarted, "warnings": _drop_old_slots(session, old_slots)}
+
+
+def _lock_pipelines(session, pipelines) -> None:
+    # Which ones restart, and whether a restart from a past run is pending, are read from rows
+    # locked and read afresh: a behavior edit or a restart request takes the same lock, so one
+    # landing meanwhile either commits first and is seen, or waits for this one and finds
+    # moved_at set. Read unlocked, a FULL_LOAD to INCREMENTAL edit made mid-move left the
+    # pipeline unrestarted, with a restart from an old-place run it was given meanwhile (#165).
+    # What moved is fixed by the pipeline's stream and places, which can't be edited.
+    ids = sorted(p.id for p in pipelines)
+    if ids:
+        session.scalars(
+            select(Pipeline)
+            .where(Pipeline.id.in_(ids))
+            .order_by(Pipeline.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).all()
 
 
 def _check_repoint(session, actor: Principal, moving, restarting) -> None:
