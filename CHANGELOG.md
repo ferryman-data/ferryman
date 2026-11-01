@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/nathan-sauer/DataRoute/compare/v0.9.0...v0.9.1) (2026-11-01)
+
+
+### Bug fixes
+
+* let a run be queued while a move holds its pipeline ([a88ca45](https://github.com/nathan-sauer/DataRoute/commit/a88ca452deb5700c08e88ecbdcf6d79f4ec34a0e)), closes [#161](https://github.com/nathan-sauer/DataRoute/issues/161)
+
 ## [0.9.0](https://github.com/nathan-sauer/DataRoute/compare/v0.8.0...v0.9.0) (2026-11-01)
 
 
