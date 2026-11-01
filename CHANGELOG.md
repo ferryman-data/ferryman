@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.9.0](https://github.com/nathan-sauer/DataRoute/compare/v0.8.0...v0.9.0) (2026-11-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0033 adds the pipeline_slots table and records every existing pipeline in it. A replication slot left by a pipeline deleted before this upgrade is no longer dropped by DataRoute; drop it by hand with pg_drop_replication_slot.
+
+### Bug fixes
+
+* don't report a slot another cleanup dropped first ([a69fa43](https://github.com/nathan-sauer/DataRoute/commit/a69fa4394b76635186cf505d8bd909fcd7695a1d))
+* drop only the replication slots this deployment made ([f40142c](https://github.com/nathan-sauer/DataRoute/commit/f40142cb20a194abfd3738baa3cb5a19c4952266))
+* report a replication slot a delete or move couldn't drop ([724e9a1](https://github.com/nathan-sauer/DataRoute/commit/724e9a171a878bda8e4b97a0edce53821d45b757)), closes [#160](https://github.com/nathan-sauer/DataRoute/issues/160)
+* **web:** show a pipeline delete that left something behind as done ([76f157b](https://github.com/nathan-sauer/DataRoute/commit/76f157bd89579aea91e175cc06ea3808be0aa6a7)), closes [#137](https://github.com/nathan-sauer/DataRoute/issues/137)
+
 ## [0.8.0](https://github.com/nathan-sauer/DataRoute/compare/v0.7.0...v0.8.0) (2026-10-31)
 
 
