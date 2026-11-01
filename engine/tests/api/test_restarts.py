@@ -207,6 +207,30 @@ def test_restart_points_are_the_latest_successful_watermarks_on_the_current_curs
     ]
 
 
+def _moved(api_engine, pipeline_id, hours_ago):
+    with Session(api_engine) as s:
+        s.get(Pipeline, pipeline_id).moved_at = T0 - timedelta(hours=hours_ago)
+        s.commit()
+
+
+def test_no_run_from_before_a_move_is_a_restart_point(client, user, api_engine):
+    # #161: its watermark is the old place's, so restarting from it would skip rows of the new one.
+    pid = _pipeline(api_engine, user.tenant_id)
+    since = _run(api_engine, user.tenant_id, pid, checkpoint=_wm("2026-10-20T10:00:00+00:00"), hours_ago=1)
+    before = _run(api_engine, user.tenant_id, pid, checkpoint=_wm("2026-10-20T09:00:00+00:00"), hours_ago=3)
+    _moved(api_engine, pid, hours_ago=2)
+    _login(client, user)
+
+    points = client.get(f"/pipelines/{pid}/restart-points").json()
+    r = client.put(f"/pipelines/{pid}/restart", json={"from": "run", "run_id": str(before)})
+
+    assert [p["run_id"] for p in points] == [str(since)]
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"] == "That run is from before the pipeline's connection moved: it read from the old place"
+    assert _stored(api_engine, pid) == (None, None)
+    assert client.put(f"/pipelines/{pid}/restart", json={"from": "run", "run_id": str(since)}).status_code == 200
+
+
 def test_restarts_are_audited_without_the_watermark(client, user, api_engine):
     pid = _pipeline(api_engine, user.tenant_id)
     run_id = _run(api_engine, user.tenant_id, pid, checkpoint=_wm("secret-ish-value"))

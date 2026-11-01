@@ -36,6 +36,7 @@ from dataroute.db.models.secret import Secret
 from dataroute.enums import ACTIVE_RUN_STATUSES, DeleteStrategy, DiscoveryMode, ReadStrategy
 from dataroute.errors import PipelineConfigError
 from dataroute.secrets import check_sign_in, db_then_env_resolver, resolve_connection, secret_fields
+from dataroute.checkpoints import since_move
 from dataroute.slots import unused_slots
 
 
@@ -335,15 +336,18 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
             row.access_roles = check_access_roles(session, tenant_id, payload.access_roles)
         _drop_unreferenced_secrets(session, tenant_id, replaced)
         _check_new_places(session, row, connectors, moving)
-        now = datetime.now(timezone.utc).isoformat()
+        moved_at = datetime.now(timezone.utc)
+        now = moved_at.isoformat()
         for p in restarting:
             # Marked, so the restart API won't cancel it or swap in a run from the old place.
             p.restart_from = {"from": "start", "set_at": now, "because": "connection"}
             p.restart_id = uuid.uuid4()
         for p, _ in moving:
-            # The columns it found missing, and a capped pass's progress, were the old place's.
+            # The columns it found missing, and a capped pass's progress, were the old place's,
+            # as is every checkpoint before now, whichever strategy reads it later.
             p.columns_not_in_source = None
             p.backfill = None
+            p.moved_at = moved_at
         if dry_run:
             # Every check above has run, a name clash included; what it would do is all that's
             # kept, so the form can ask before a change that restarts pipelines.
@@ -744,7 +748,11 @@ def _saved_discovery(session, tenant_id, conn_id, stream, pipeline_id) -> dict |
         raise HTTPException(status_code=400, detail="That pipeline doesn't read this stream")
     checkpoint = session.scalar(
         select(PipelineRun.checkpoint_data)
-        .where(PipelineRun.pipeline_id == pipeline_id, PipelineRun.checkpoint_data.is_not(None))
+        .where(
+            PipelineRun.pipeline_id == pipeline_id,
+            PipelineRun.checkpoint_data.is_not(None),
+            since_move(pipeline.moved_at),
+        )
         .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
         .limit(1)
     )

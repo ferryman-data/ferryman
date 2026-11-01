@@ -2143,6 +2143,46 @@ def test_the_schema_is_sampled_to_set_up_and_saved_to_edit(client, user, api_eng
     assert other.status_code == 400 and "doesn't read this stream" in other.json()["detail"]
 
 
+def test_the_edit_form_gets_no_saved_columns_from_before_a_move(client, user, api_engine, mocker):
+    # They were the old place's (#161): the edit form then reads the folder as a run would.
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy.orm import Session
+
+    from dataroute.connectors.base import SourceSchema
+    from dataroute.db.models.pipeline import Pipeline
+    from dataroute.db.models.pipeline_run import PipelineRun
+
+    seen = []
+    fake_src = mocker.Mock()
+
+    def discover(stream):
+        seen.append(fake_src.discovery_position)
+        return SourceSchema(stream=stream, columns={"id": "integer"})
+
+    fake_src.discover = discover
+    mocker.patch("dataroute.api.connections._connected_source", return_value=fake_src)
+    _fake_dest(mocker)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    now = datetime.now(timezone.utc)
+    with Session(api_engine) as session:
+        session.add(PipelineRun(
+            id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(created["id"]), status="SUCCEEDED",
+            queued_at=now - timedelta(hours=2), attempt=1,
+            checkpoint_data={"cursor_column": "updated_at", "cursor_value": "x",
+                             "discovery": {"from": "2026-10-29T10:00:00+00:00", "columns": {"id": "integer"}}},
+        ))
+        session.get(Pipeline, uuid.UUID(created["id"])).moved_at = now - timedelta(hours=1)
+        session.commit()
+
+    r = client.get(f"/connections/{s}/streams/orders/schema", params={"pipeline_id": created["id"]})
+
+    assert r.status_code == 200, r.text
+    assert seen == [None]
+
+
 def test_the_create_check_reads_the_source_from_a_sample_as_the_wizard_did(client, user, mocker):
     from dataroute.connectors.base import SourceSchema
     from dataroute.enums import DiscoveryMode

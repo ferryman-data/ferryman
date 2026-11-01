@@ -1035,6 +1035,37 @@ def test_moving_a_destination_onto_the_table_its_pipeline_reads_is_refused(clien
     )
 
 
+def test_a_move_marks_every_pipeline_it_moves_and_a_dry_run_marks_none(client, user, api_engine):
+    # FULL_LOAD included: it isn't restarted, but a later switch to INCREMENTAL mustn't read a
+    # checkpoint from before the move (#161).
+    from sqlalchemy import select
+
+    from dataroute.db.models.pipeline import Pipeline
+
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    other_wh = client.post("/connections", json={**_WH, "name": "other-wh"}).json()
+    inc = _pipeline_on(client, src["id"], wh["id"], "inc")
+    full = _pipeline_on(client, src["id"], wh["id"], "full", stream="people", strategy="FULL_LOAD")
+    stays = _pipeline_on(client, src["id"], other_wh["id"], "stays", stream="items")
+
+    def moved_at():
+        with Session(api_engine) as s:
+            return {p.name: p.moved_at for p in s.scalars(select(Pipeline))}
+
+    assert client.patch(
+        f"/connections/{wh['id']}?dry_run=true",
+        json={"name": wh["name"], "config": {**wh["config"], "password": "s3cret", "host": "elsewhere"}},
+    ).status_code == 200
+    assert moved_at() == {"inc": None, "full": None, "stays": None}
+
+    assert _repoint(client, wh, host="elsewhere").status_code == 200
+
+    marked = moved_at()
+    assert marked["inc"] is not None and marked["inc"] == marked["full"] and marked["stays"] is None
+
+
 def test_a_move_waits_for_a_run_in_progress(client, user, api_engine):
     from dataroute.db.models.pipeline_run import PipelineRun
     from dataroute.enums import RunStatus

@@ -1600,6 +1600,25 @@ def test_incremental_ignores_checkpoint_from_a_different_cursor_column(session, 
     assert state["cursor_value"] is None
 
 
+def test_incremental_reads_no_watermark_from_before_its_connection_moved(session, tenant):
+    # #161: switched to FULL_LOAD, moved (no restart for FULL_LOAD), then back to INCREMENTAL on
+    # the same cursor: the old place's watermark would skip every row of the new place below it.
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=2),
+        checkpoint_data={"cursor_column": "updated_at", "cursor_value": "2026-01-05T00:00:00+00:00"},
+    ))
+    pipeline.moved_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    session.commit()
+
+    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0, 0))
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+
+    state = fake_src.extract.call_args.args[1]
+    assert (state["cursor_column"], state["cursor_value"]) == ("updated_at", None)
+
+
 def _failing_commits(session, monkeypatch, failures):
     # The next `failures` commits after arm() raise like a dropped connection.
     from sqlalchemy.exc import OperationalError

@@ -11,6 +11,7 @@ from prometheus_client import Counter, Histogram
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from dataroute.checkpoints import since_move
 from dataroute.connectors.base import ServerText
 from dataroute.connectors.registry import ConnectorRegistry
 from dataroute.connectors.validation import (
@@ -616,7 +617,7 @@ class RunExecutor:
             # No position: the source re-snapshots, then streams from its slot, as on a first run.
             # The whole checkpoint goes too, for a source whose position isn't an LSN (a Delta
             # table's version).
-            prior = None if restart is not None else self._load_checkpoint(pipeline.id, run_id)
+            prior = None if restart is not None else self._load_checkpoint(pipeline, run_id)
             state = {
                 "slot": f"dr_slot_{pipeline.id.hex}",
                 "lsn": prior.get("lsn") if prior else None,
@@ -634,9 +635,9 @@ class RunExecutor:
                 "read_config.cursor_column is required for INCREMENTAL pipelines"
             )
 
-        checkpoint = self._load_checkpoint(pipeline.id, run_id) if restart is None else None
+        checkpoint = self._load_checkpoint(pipeline, run_id) if restart is None else None
         if restart is None:
-            prior_value = self._load_cursor_value(pipeline.id, run_id, cursor_column)
+            prior_value = self._load_cursor_value(pipeline, run_id, cursor_column)
         elif not rewind:
             prior_value = None
         elif restart.get("cursor_column") != cursor_column:
@@ -685,20 +686,21 @@ class RunExecutor:
             state["discovery"] = checkpoint["discovery"]
         return state, cursor_column, prior_value
 
-    def _load_checkpoint(self, pipeline_id: uuid.UUID, run_id: uuid.UUID) -> dict | None:
+    def _load_checkpoint(self, pipeline: Pipeline, run_id: uuid.UUID) -> dict | None:
         return self._session.scalar(
             sa.select(PipelineRun.checkpoint_data)
             .where(
-                PipelineRun.pipeline_id == pipeline_id,
+                PipelineRun.pipeline_id == pipeline.id,
                 PipelineRun.id != run_id,
                 PipelineRun.checkpoint_data.is_not(None),
+                since_move(pipeline.moved_at),
             )
             .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
             .limit(1)
         )
 
-    def _load_cursor_value(self, pipeline_id: uuid.UUID, run_id: uuid.UUID, cursor_column: str):
-        checkpoint = self._load_checkpoint(pipeline_id, run_id)
+    def _load_cursor_value(self, pipeline: Pipeline, run_id: uuid.UUID, cursor_column: str):
+        checkpoint = self._load_checkpoint(pipeline, run_id)
         if checkpoint is None:
             return None
         # A watermark only means something for the column it was measured on. If the

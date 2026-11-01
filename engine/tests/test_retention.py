@@ -94,14 +94,30 @@ def test_keeps_the_run_holding_the_checkpoint_the_next_run_reads(session, tenant
     latest = _run(session, p, 100, RunStatus.FAILED)
     session.commit()
     executor = RunExecutor(session=session, registry=MagicMock(), worker_id="w")
-    before = executor._load_checkpoint(p.id, uuid.uuid4())
+    before = executor._load_checkpoint(p, uuid.uuid4())
 
     purge_runs(session, CUTOFF)
 
     assert _left(session, p) == {holder, latest}
-    assert executor._load_checkpoint(p.id, uuid.uuid4()) == before == {
+    assert executor._load_checkpoint(p, uuid.uuid4()) == before == {
         "cursor_column": "u", "cursor_value": "2",
     }
+
+
+def test_a_checkpoint_from_before_a_move_is_not_kept(session, tenant):
+    # The next run doesn't read it (#161), as executor._load_checkpoint finds it, so it is purged
+    # like any old run.
+    p = _pipeline(session, tenant)
+    _run(session, p, 300, checkpoint={"cursor_column": "u", "cursor_value": "1"})
+    latest = _run(session, p, 200, RunStatus.FAILED)
+    p.moved_at = NOW - timedelta(days=250)
+    session.commit()
+    executor = RunExecutor(session=session, registry=MagicMock(), worker_id="w")
+    assert executor._load_checkpoint(p, uuid.uuid4()) is None
+
+    purge_runs(session, CUTOFF)
+
+    assert _left(session, p) == {latest}
 
 
 def test_never_purges_an_active_run(session, tenant):
