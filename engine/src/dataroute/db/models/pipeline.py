@@ -93,6 +93,10 @@ class Pipeline(Base):
     # which IS NOT NULL.
     restart_from: Mapped[dict | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     restart_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)
+    # When a connection edit last moved where it reads or writes (#161): runs queued before it read
+    # from or wrote to the old place, so no checkpoint of theirs is read again
+    # (checkpoints.since_move).
+    moved_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     status: Mapped[PipelineStatus] = mapped_column(
         sa.Enum(PipelineStatus, name="pipeline_status", native_enum=False, length=50),
         nullable=False,

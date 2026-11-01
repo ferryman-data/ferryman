@@ -555,7 +555,9 @@ _BEHAVIOR_FIELDS = (
 
 def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     tenant_id = actor.tenant_id
-    row = session.get(Pipeline, pipeline_id)
+    # Locked, like a restart request: a connection edit moving this pipeline locks it to decide
+    # whether it restarts, so a strategy edit can't change that between its read and its commit.
+    row = session.get(Pipeline, pipeline_id, with_for_update=True)
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
 

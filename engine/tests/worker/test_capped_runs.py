@@ -317,7 +317,7 @@ def test_a_refill_reads_in_full_uncapped(session, tenant):
 def test_continue_is_queued_only_after_a_run_that_stopped_at_its_cap():
     pipeline = SimpleNamespace(
         status=PipelineStatus.ACTIVE, schedule_type=ScheduleType.FIXED_INTERVAL, schedule_config={"interval_seconds": 3600},
-        max_retries=2, retry_delay_seconds=60, created_at=T0, restart_id=None,
+        max_retries=2, retry_delay_seconds=60, created_at=T0, restart_id=None, moved_at=None,
     )
     done = T0 + timedelta(hours=1)
     stopped = SimpleNamespace(status=RunStatus.SUCCEEDED, attempt=1, queued_at=T0, started_at=T0, completed_at=done,
@@ -336,6 +336,12 @@ def test_continue_is_queued_only_after_a_run_that_stopped_at_its_cap():
     # A restart saved without "run now" waits for the schedule, as it does without a cap.
     restarting = SimpleNamespace(**{**vars(pipeline), "restart_id": uuid.uuid4()})
     assert upcoming_run(restarting, stopped).kind == "scheduled"
+    # Nor a part from before the pipeline last moved (#161): the next run won't read its checkpoint,
+    # so it waits for the schedule. A part queued since still carries on.
+    moved = SimpleNamespace(**{**vars(pipeline), "moved_at": T0 + timedelta(minutes=30)})
+    assert upcoming_run(moved, stopped).kind == "scheduled"
+    moved_before = SimpleNamespace(**{**vars(pipeline), "moved_at": T0 - timedelta(minutes=30)})
+    assert upcoming_run(moved_before, stopped).kind == "continue"
 
 
 @pytest.mark.parametrize("strategy", [ReadStrategy.FULL_LOAD, ReadStrategy.CDC])

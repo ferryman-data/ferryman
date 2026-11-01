@@ -36,6 +36,7 @@ from dataroute.db.models.secret import Secret
 from dataroute.enums import ACTIVE_RUN_STATUSES, DeleteStrategy, DiscoveryMode, ReadStrategy
 from dataroute.errors import PipelineConfigError
 from dataroute.secrets import check_sign_in, db_then_env_resolver, resolve_connection, secret_fields
+from dataroute.checkpoints import since_move
 from dataroute.slots import unused_slots
 
 
@@ -293,6 +294,7 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
     replaced = _secret_refs(row.config) - _secret_refs(stored)
     _check_namespaces(session, row, stored, connectors)
     moving = moved(session, row, row.config, stored, connectors)
+    _lock_pipelines(session, [p for p, _ in moving])
     restarting = [p for p, _ in moving if p.read_strategy != ReadStrategy.FULL_LOAD]
     _check_repoint(session, actor, moving, restarting)
     if payload.confirmed_restarts is not None and set(payload.confirmed_restarts) != {p.id for p in restarting}:
@@ -335,15 +337,18 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
             row.access_roles = check_access_roles(session, tenant_id, payload.access_roles)
         _drop_unreferenced_secrets(session, tenant_id, replaced)
         _check_new_places(session, row, connectors, moving)
-        now = datetime.now(timezone.utc).isoformat()
+        moved_at = datetime.now(timezone.utc)
+        now = moved_at.isoformat()
         for p in restarting:
             # Marked, so the restart API won't cancel it or swap in a run from the old place.
             p.restart_from = {"from": "start", "set_at": now, "because": "connection"}
             p.restart_id = uuid.uuid4()
         for p, _ in moving:
-            # The columns it found missing, and a capped pass's progress, were the old place's.
+            # The columns it found missing, and a capped pass's progress, were the old place's,
+            # as is every checkpoint before now, whichever strategy reads it later.
             p.columns_not_in_source = None
             p.backfill = None
+            p.moved_at = moved_at
         if dry_run:
             # Every check above has run, a name clash included; what it would do is all that's
             # kept, so the form can ask before a change that restarts pipelines.
@@ -354,6 +359,27 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
         session.commit()
     session.refresh(row)
     return {**_serialize(row, credential), "restarted": restarted, "warnings": _drop_old_slots(session, old_slots)}
+
+
+def _lock_pipelines(session, pipelines) -> None:
+    # Which ones restart, and whether a restart from a past run is pending, are read from rows
+    # locked and read afresh: a behavior edit or a restart request takes the same lock, so one
+    # landing meanwhile either commits first and is seen, or waits for this one and finds
+    # moved_at set. Read unlocked, a FULL_LOAD to INCREMENTAL edit made mid-move left the
+    # pipeline unrestarted, with a restart from an old-place run it was given meanwhile (#165).
+    # What moved is fixed by the pipeline's stream and places, which can't be edited. NO KEY
+    # UPDATE, which those FOR UPDATE locks still wait on, but a run's insert doesn't: its foreign
+    # key check takes KEY SHARE, and a scheduler insert held up behind the move kept a queued_at
+    # from before moved_at for a run that read the new place, whose checkpoint was then discarded.
+    ids = sorted(p.id for p in pipelines)
+    if ids:
+        session.scalars(
+            select(Pipeline)
+            .where(Pipeline.id.in_(ids))
+            .order_by(Pipeline.id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        ).all()
 
 
 def _check_repoint(session, actor: Principal, moving, restarting) -> None:
@@ -744,7 +770,11 @@ def _saved_discovery(session, tenant_id, conn_id, stream, pipeline_id) -> dict |
         raise HTTPException(status_code=400, detail="That pipeline doesn't read this stream")
     checkpoint = session.scalar(
         select(PipelineRun.checkpoint_data)
-        .where(PipelineRun.pipeline_id == pipeline_id, PipelineRun.checkpoint_data.is_not(None))
+        .where(
+            PipelineRun.pipeline_id == pipeline_id,
+            PipelineRun.checkpoint_data.is_not(None),
+            since_move(pipeline.moved_at),
+        )
         .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
         .limit(1)
     )

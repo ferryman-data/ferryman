@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from dataroute.api.pipelines import _assert_no_active_run, _one
+from dataroute.checkpoints import since_move
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.enums import ReadStrategy, RunStatus
@@ -42,6 +43,7 @@ def restart_points(db, tenant_id, pipeline_id) -> list[dict]:
             PipelineRun.pipeline_id == row.id,
             PipelineRun.status == RunStatus.SUCCEEDED,
             PipelineRun.checkpoint_data.is_not(None),
+            since_move(row.moved_at),
         )
         .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
         .limit(_POINTS * 3)
@@ -91,6 +93,13 @@ def set_restart(db, tenant_id, pipeline_id, payload) -> dict:
         if payload.run_id is None:
             raise HTTPException(status_code=400, detail="Choose the run to restart from")
         run = db.get(PipelineRun, payload.run_id)
+        if run is not None and run.pipeline_id == row.id and db.scalar(
+            select(PipelineRun.id).where(PipelineRun.id == run.id, since_move(row.moved_at))
+        ) is None:
+            raise HTTPException(
+                status_code=400,
+                detail="That run is from before the pipeline's connection moved: it read from the old place",
+            )
         cursor_column = _cursor_column(row)
         value = None
         if run is not None and run.pipeline_id == row.id and run.status == RunStatus.SUCCEEDED:
