@@ -1186,7 +1186,9 @@ describe('Wizard destination target', () => {
       },
     },
   }
-  const catalog = (over: { destNs?: boolean; withTarget?: boolean } = {}): ConnectorCatalogEntry[] =>
+  const catalog = (
+    over: { destNs?: boolean; withTarget?: boolean; ignoreCase?: boolean } = {},
+  ): ConnectorCatalogEntry[] =>
     connectors.map((c) => {
       if (c.role === 'source' && c.name === 'postgres') return { ...c, namespace: sourceNs }
       if (c.role === 'destination' && over.withTarget !== false)
@@ -1195,6 +1197,7 @@ describe('Wizard destination target', () => {
           namespace: { key: 'schema', label: 'Schema', default: 'public', creatable: true },
           target_schema: targetSchema,
           max_name_bytes: 63,
+          ...(over.ignoreCase ? { names_ignore_case: true } : {}),
         }
       return c
     })
@@ -1302,6 +1305,31 @@ describe('Wizard destination target', () => {
     await toDestination()
 
     await waitFor(() => expect(tableInput().value).toBe('sales_orders'))
+    expect(screen.queryByText(/already writes this table/)).toBeNull()
+  })
+
+  it('compares taken tables as the destination does: in any case where it ignores case', async () => {
+    // #158: SQL Server takes SALES.Orders and sales.orders for one table, so the server refuses
+    // the second; the wizard moves its default off it and names the pipeline for a typed one.
+    vi.mocked(api.catalogConnectors).mockResolvedValue(catalog({ ignoreCase: true }))
+    vi.mocked(api.listTargets).mockResolvedValue({
+      targets: [{ namespace: 'SALES', table: 'Orders', pipeline: { id: 'p1', name: 'sales-orders' } }],
+    })
+    await toDestination()
+
+    await waitFor(() => expect(tableInput().value).toBe('sales_orders'))
+    fireEvent.change(tableInput(), { target: { value: 'ORDERS' } })
+    await screen.findByText(/sales-orders already writes this table/)
+    expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('keeps tables differing in case apart where the destination does', async () => {
+    vi.mocked(api.listTargets).mockResolvedValue({
+      targets: [{ namespace: 'SALES', table: 'Orders', pipeline: { id: 'p1', name: 'sales-orders' } }],
+    })
+    await toDestination()
+
+    await waitFor(() => expect(tableInput().value).toBe('orders'))
     expect(screen.queryByText(/already writes this table/)).toBeNull()
   })
 

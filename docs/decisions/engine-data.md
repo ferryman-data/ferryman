@@ -490,3 +490,15 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **The scheduler too:** `evaluator.upcoming_run` follows a capped run at once (`continue`) only when the run was queued since `moved_at`. After a strategy switch around a move, a part from the old place would otherwise start a run at once that reads from the beginning, ahead of its schedule.
 - **Not done:** moves before the upgrade aren't recorded.
 
+## Places are compared as their database compares names (2026-11-01)
+
+- **What happened:** issue #158, from Copilot's review of #157. Every check that two pipelines don't write one table, or a pipeline the table it reads, compared `(namespace, table)` exactly:
+  - SQL Server's default collation ignores case, so `dbo.Orders` and `dbo.orders` are one table there. Two pipelines could write it, a pipeline could write the table it reads, and the drop-table guard missed the other writer.
+  - A Blob Storage source reads its stream with the slashes stripped (`_folder`), but `effective_source` kept them, so a stream sent as `/orders/` through the API didn't match the folder `orders`.
+- **The fix:**
+  - A connector declares `names_ignore_case` (SQL Server's source and destination). `places.same_place` compares places with case folded where it is set, and `others_writing` (create, `/pipelines/validate`, the drop-table guard, a move's checks) and `assert_not_its_source` use it.
+  - The catalog publishes the flag, and the wizard compares taken tables, the source table and the destination's existing schemas the same way.
+  - A source says how a stream names its table (`stream_place`), and `effective_source` uses it: Blob Storage strips the slashes, as its read does. No migration: stored streams are compared through it.
+- **Folding is lowercase,** in Python and JavaScript alike. A SQL Server database set to a case-sensitive collation is folded too: that only refuses a place, never lets one through.
+- **Not done:** `places.moved` still compares a connection's old and new places exactly, so a change of a SQL Server schema setting only in case counts as a move and restarts its pipelines. That restarts more than needed, never less.
+

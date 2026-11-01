@@ -114,6 +114,9 @@ export interface ConnectorCatalogEntry {
   // leave unset: the config key it lives under, the connector's word for it, its default.
   // separator: what joins a namespace to a table when one is shown ('.', or '/' for a container).
   namespace?: { key: string; label: string; default: string | null; creatable?: boolean; separator?: string }
+  // Whether its database takes names differing only in case for one namespace or table (SQL
+  // Server): places on it are compared that way, as the server compares them.
+  names_ignore_case?: boolean
   // Destinations: what a pipeline can set about where it writes (namespace, table).
   target_schema?: TargetSchema
   read_schema?: ReadSchema | null

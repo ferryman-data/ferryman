@@ -624,7 +624,7 @@ def test_a_connector_without_a_namespace_has_no_effective_one():
 
 
 def _ns_source(**over):
-    base = dict(name="pg", namespace_key="schema", default_namespace="public")
+    base = dict(name="pg", namespace_key="schema", default_namespace="public", stream_place=lambda stream: stream)
     return SimpleNamespace(**{**base, **over})
 
 

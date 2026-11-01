@@ -102,6 +102,7 @@ def build_connectors(registry) -> list[dict]:
                 if src.namespace_key
                 else None
             ),
+            "names_ignore_case": src.names_ignore_case,
             "cdc_prerequisites": list(src.cdc_prerequisites) if offers_cdc and src.cdc_prerequisites else None,
             "read_schema": src.read_schema or None,
             "cloud_sign_in": _cloud_sign_in(src),
@@ -128,6 +129,7 @@ def build_connectors(registry) -> list[dict]:
                 if dst.namespace_key
                 else None
             ),
+            "names_ignore_case": dst.names_ignore_case,
             "target_schema": dst.target_schema or None,
             "max_name_bytes": dst.max_name_bytes,
             "max_name_chars": dst.max_name_chars,

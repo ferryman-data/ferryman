@@ -43,6 +43,14 @@ def targets_on(session, dst, row) -> list[tuple]:
     ]
 
 
+def same_place(connector, a: tuple, b: tuple) -> bool:
+    # Two (namespace, table) places in one database, compared as that database compares names
+    # (names_ignore_case). Folding where the database wouldn't only refuses a place.
+    if connector.names_ignore_case:
+        a, b = (tuple(v.lower() if isinstance(v, str) else v for v in p) for p in (a, b))
+    return tuple(a) == tuple(b)
+
+
 def target_label(namespace: str | None, table: str) -> str:
     return table if namespace is None else f"{namespace}.{table}"
 
@@ -55,7 +63,7 @@ def others_writing(session, dst, dst_row, namespace, table, exclude_id=None) -> 
     return [
         name if conn.id == dst_row.id else f"{name} (through {conn.name})"
         for pid, name, conn, *place in targets_on(session, dst, dst_row)
-        if pid != exclude_id and tuple(place) == (namespace, table)
+        if pid != exclude_id and same_place(dst, place, (namespace, table))
     ]
 
 
@@ -70,7 +78,7 @@ def assert_not_its_source(src, src_row, dst, dst_row, read_config, target_config
     ):
         return
     place = effective_target(dst, dst_row.config, target_config, stream)
-    if effective_source(src, src_row.config, read_config, stream) == place:
+    if same_place(dst, effective_source(src, src_row.config, read_config, stream), place):
         raise HTTPException(
             status_code=400,
             detail=(
