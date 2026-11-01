@@ -35,6 +35,7 @@ from dataroute.logs import bind_log_context, log_context
 from dataroute.ops import Progress
 from dataroute.records import Record
 from dataroute.secrets import EnvSecretResolver, SecretResolver, resolve_connection
+from dataroute.slots import unused_slots
 from dataroute.worker.heartbeat import ClaimHeartbeat, owns_run
 from dataroute.worker.signals import ShutdownFlag
 
@@ -303,7 +304,7 @@ class RunExecutor:
             )
             self._housekeep(
                 "stale replication slots",
-                lambda: source.cleanup_stale_slots(self._get_cdc_pipeline_id_hexes()),
+                lambda: source.drop_slots(unused_slots(self._session)),
             )
 
             self._set_run(
@@ -730,11 +731,3 @@ class RunExecutor:
             ).distinct()
         ).all()
         return [str(pid) for pid in rows]
-
-    def _get_cdc_pipeline_id_hexes(self) -> list[str]:
-        # Slots are named dr_slot_<pipeline.id.hex>; a slot is kept only while its
-        # pipeline still exists and is CDC (a paused CDC pipeline keeps its slot).
-        rows = self._session.scalars(
-            sa.select(Pipeline.id).where(Pipeline.read_strategy == ReadStrategy.CDC)
-        ).all()
-        return [pid.hex for pid in rows]

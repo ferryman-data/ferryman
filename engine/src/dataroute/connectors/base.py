@@ -179,10 +179,12 @@ class BaseSource(ABC):
         # Default: nothing to check.
         return []
 
-    def cleanup_stale_slots(self, valid_pipeline_id_hexes: list[str]) -> int:
-        # Drop CDC replication slots no longer owned by an existing CDC pipeline so they
-        # stop retaining WAL. Default no-op (most sources have no slots).
-        return 0
+    def drop_slots(self, pipeline_id_hexes: list[str]) -> dict[str, str]:
+        # Drop these pipelines' CDC replication slots where nothing reads them, so they stop
+        # retaining WAL. Only the slots named, never others: another deployment may read the same
+        # database. Returns the ones still there, by pipeline id hex, with why: a caller that
+        # dropped a slot of its own says so. Default: nothing (most sources have no slots).
+        return {}
 
     def cancel(self) -> None:
         # Called from another thread when the run is past its time limit, to abort the call

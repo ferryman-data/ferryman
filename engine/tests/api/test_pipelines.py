@@ -574,7 +574,7 @@ def test_non_cdc_delete_does_not_touch_the_source(client, user, mocker):
 def test_cdc_delete_reclaims_the_replication_slot(client, user, mocker):
     _fake_dest(mocker)
     fake_src = mocker.Mock()
-    fake_src.cleanup_stale_slots = mocker.Mock(return_value=1)
+    fake_src.drop_slots = mocker.Mock(return_value={})
     fake_src.close = mocker.Mock()
     mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
     _login(client, user)
@@ -585,18 +585,66 @@ def test_cdc_delete_reclaims_the_replication_slot(client, user, mocker):
     ).json()
 
     assert client.delete(f"/pipelines/{created['id']}").status_code == 204
-    (hexes,) = fake_src.cleanup_stale_slots.call_args.args
-    assert uuid.UUID(created["id"]).hex not in hexes
+    # Only its own slot is named: every other was made by another pipeline, or another deployment.
+    fake_src.drop_slots.assert_called_once_with([uuid.UUID(created["id"]).hex])
     fake_src.close.assert_called_once()
+
+
+def test_create_records_the_pipeline_and_delete_keeps_it(client, user, mocker, api_engine):
+    # Its slot is this deployment's to drop, during the delete or by a later run's cleanup when
+    # the source was out of reach (#125).
+    from sqlalchemy.orm import Session
+
+    from dataroute.db.models.pipeline_slot import PipelineSlot
+
+    _fake_dest(mocker)
+    mocker.patch("dataroute.api.pipelines._connected_source", side_effect=RuntimeError("unreachable"))
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post(
+        "/pipelines", json=_payload(s, d, read_strategy="CDC", write_mode="MERGE", read_config=None),
+    ).json()
+    pid = uuid.UUID(created["id"])
+    with Session(api_engine) as db:
+        assert db.get(PipelineSlot, pid) is not None
+
+    assert client.delete(f"/pipelines/{created['id']}").status_code == 200
+    with Session(api_engine) as db:
+        assert db.get(PipelineSlot, pid) is not None
+
+
+def test_a_slot_the_source_would_not_drop_is_a_warning(client, user, mocker):
+    # The drop failed without raising: the slot stays, holding the source's WAL (#160).
+    _fake_dest(mocker)
+    fake_src = mocker.Mock()
+    mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
+    _login(client, user)
+    s, d = _connections(client)
+    created = client.post(
+        "/pipelines", json=_payload(s, d, read_strategy="CDC", write_mode="MERGE", read_config=None),
+    ).json()
+    fake_src.drop_slots = mocker.Mock(return_value={
+        uuid.UUID(created["id"]).hex: "permission denied to use replication slots", "f" * 32: "it is in use",
+    })
+
+    r = client.delete(f"/pipelines/{created['id']}")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["warnings"] == [
+        f"Replication slot for {created['name']} could not be dropped: permission denied to use replication slots"
+    ]
+    assert client.get(f"/pipelines/{created['id']}").status_code == 404
 
 
 def test_cdc_delete_keeps_other_tenants_slots(client, user, mocker, api_engine):
     # H-05: only this tenant's CDC pipelines were passed as "keep", so cleanup dropped every
-    # other tenant's (inactive, between-runs) slot on the same source database.
+    # other tenant's (inactive, between-runs) slot on the same source database. Another tenant's
+    # pipeline is recorded too, so it must still be left out while it reads its slot.
     from sqlalchemy.orm import Session
 
     from dataroute.db.models.connection import Connection
     from dataroute.db.models.pipeline import Pipeline
+    from dataroute.db.models.pipeline_slot import PipelineSlot
     from dataroute.db.models.tenant import Tenant
 
     with Session(api_engine) as s:
@@ -610,7 +658,7 @@ def test_cdc_delete_keeps_other_tenants_slots(client, user, mocker, api_engine):
             schedule_type="MANUAL", status="ACTIVE",
         )
         # In FK order: with no relationship() declared, add_all doesn't order the inserts.
-        for row in (other, sc, dc, theirs):
+        for row in (other, sc, dc, theirs, PipelineSlot(pipeline_id=theirs.id)):
             s.add(row)
             s.flush()
         s.commit()
@@ -618,7 +666,7 @@ def test_cdc_delete_keeps_other_tenants_slots(client, user, mocker, api_engine):
 
     _fake_dest(mocker)
     fake_src = mocker.Mock()
-    fake_src.cleanup_stale_slots = mocker.Mock(return_value=0)
+    fake_src.drop_slots = mocker.Mock(return_value={})
     mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
     _login(client, user)
     src, dst = _connections(client)
@@ -628,8 +676,8 @@ def test_cdc_delete_keeps_other_tenants_slots(client, user, mocker, api_engine):
     ).json()
 
     assert client.delete(f"/pipelines/{created['id']}").status_code == 204
-    (hexes,) = fake_src.cleanup_stale_slots.call_args.args
-    assert their_hex in hexes
+    (hexes,) = fake_src.drop_slots.call_args.args
+    assert their_hex not in hexes
 
 
 def test_slot_cleanup_failure_is_only_a_warning(client, user, mocker):
@@ -826,7 +874,7 @@ def test_delete_aborts_if_the_pipeline_was_enabled_during_cleanup(client, user, 
 def test_a_failing_source_close_does_not_fail_a_completed_delete(client, user, mocker):
     _fake_dest(mocker)
     fake_src = mocker.Mock()
-    fake_src.cleanup_stale_slots = mocker.Mock(return_value=0)
+    fake_src.drop_slots = mocker.Mock(return_value={})
     fake_src.close = mocker.Mock(side_effect=RuntimeError("connection dropped"))
     mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
     _login(client, user)

@@ -5,6 +5,7 @@ from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
+from dataroute.db.models.pipeline_slot import PipelineSlot
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.secret import Secret
 from dataroute.db.models.audit import AuditEvent
@@ -25,6 +26,7 @@ __all__ = [
     "Connection",
     "Pipeline",
     "PipelineRun",
+    "PipelineSlot",
     "RunClaim",
     "Secret",
     "User",

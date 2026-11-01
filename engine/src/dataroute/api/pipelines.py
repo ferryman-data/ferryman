@@ -27,6 +27,7 @@ from dataroute.connectors.validation import (
 from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
+from dataroute.db.models.pipeline_slot import PipelineSlot
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.enums import (
     ACTIVE_RUN_STATUSES,
@@ -41,6 +42,7 @@ from dataroute.enums import (
 from dataroute.errors import PipelineConfigError
 from dataroute.scheduler.evaluator import upcoming_run
 from dataroute.secrets import db_then_env_resolver, resolve_connection
+from dataroute.slots import unused_slots
 from dataroute.worker.executor import staging_table_name
 
 
@@ -517,6 +519,7 @@ def create_pipeline(session, tenant_id, payload) -> dict:
         status=PipelineStatus.ACTIVE,
     )
     session.add(row)
+    session.add(PipelineSlot(pipeline_id=row.id))
     try:
         session.commit()
     except IntegrityError:
@@ -737,25 +740,23 @@ def _assert_table_not_shared(session, row, dst, dst_row, namespace, table) -> No
         )
 
 
+def _slot_left(name, reason) -> str:
+    return f"Replication slot for {name} could not be dropped: {reason}"
+
+
 def _cleanup_slots(session, fernet, row) -> list[str]:
-    # Runs after the row is deleted, so the surviving CDC pipelines are exactly the slots
-    # worth keeping and this pipeline's own slot is reclaimed. Every tenant's pipelines,
-    # like the worker's cleanup: slots live per source database, which tenants can share,
-    # and a tenant-scoped list dropped the others' slots between their runs.
+    # Runs after the row is deleted, so this pipeline's own slot is reclaimed, with any other this
+    # deployment no longer reads.
     src = None
     try:
         src_row = session.get(Connection, row.source_config_id)
         src = _connected_source(session, fernet, src_row)
-        hexes = [
-            pid.hex
-            for pid in session.scalars(
-                select(Pipeline.id).where(Pipeline.read_strategy == ReadStrategy.CDC)
-            ).all()
-        ]
-        src.cleanup_stale_slots(hexes)
+        left = src.drop_slots(unused_slots(session, also=[row.id.hex]))
+        if row.id.hex in left:
+            return [_slot_left(row.name, left[row.id.hex])]
         return []
     except Exception as exc:
-        return [f"Replication slot for {row.name} could not be dropped: {exc}"]
+        return [_slot_left(row.name, exc)]
     finally:
         if src is not None:
             try:

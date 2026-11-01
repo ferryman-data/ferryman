@@ -36,6 +36,7 @@ from dataroute.db.models.secret import Secret
 from dataroute.enums import ACTIVE_RUN_STATUSES, DeleteStrategy, DiscoveryMode, ReadStrategy
 from dataroute.errors import PipelineConfigError
 from dataroute.secrets import check_sign_in, db_then_env_resolver, resolve_connection, secret_fields
+from dataroute.slots import unused_slots
 
 
 def _connector_for(role: str, connector: str):
@@ -299,8 +300,6 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
             status_code=409,
             detail="The pipelines this change restarts are not the ones confirmed: look at the change again.",
         )
-    # Only a slot on another database is left behind: on the same one (another schema) the
-    # pipeline's next run takes its own slot back.
     # Only a source that keeps slots (Postgres) leaves one behind, and only on another database:
     # on the same one (another schema) the pipeline's next run takes its slot back. Every moved
     # source pipeline is cleaned up after, not only the CDC ones: one switched off CDC may not have
@@ -309,7 +308,7 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
     slots_left = (
         {p.id for p, ends in moving if "source" in ends}
         if src is not None
-        and type(src).cleanup_stale_slots is not BaseSource.cleanup_stale_slots
+        and type(src).drop_slots is not BaseSource.drop_slots
         and database_of(src, row.config, exact=True) != database_of(src, stored, exact=True)
         else set()
     )
@@ -463,21 +462,16 @@ def _old_slots(session, fernet, row, slots_left, restarted):
 
 
 def _drop_old_slots(session, old) -> list[str]:
-    # As a pipeline delete does: every other CDC pipeline's slot is kept, of every tenant, since
-    # tenants share source databases. Best effort: the old server may be gone.
+    # As a pipeline delete does, with the moved pipelines' slots, which nothing reads there now.
+    # Best effort: the old server may be gone.
     if old is None:
         return []
     src, resolved, hexes, cdc, failure = old
+    left = {}
     if failure is None:
-        keep = [
-            pid.hex
-            for pid in session.scalars(select(Pipeline.id).where(Pipeline.read_strategy == ReadStrategy.CDC))
-            if pid.hex not in hexes
-        ]
         try:
             src.connect(resolved)
-            src.cleanup_stale_slots(keep)
-            return []
+            left = src.drop_slots(unused_slots(session, also=hexes))
         except Exception as exc:
             failure = exc
         finally:
@@ -485,13 +479,17 @@ def _drop_old_slots(session, old) -> list[str]:
                 src.close()
             except Exception:
                 pass
+    if failure is not None:
+        left = dict.fromkeys(cdc, str(failure))
     # A pipeline no longer CDC may have no slot left to drop: only the CDC ones are reported.
-    if not cdc:
-        return []
-    slots = ", ".join(f"dr_slot_{h}" for h in cdc)
+    by_reason: dict[str, list[str]] = {}
+    for h in cdc:
+        if h in left:
+            by_reason.setdefault(left[h], []).append(f"dr_slot_{h}")
     return [
-        f"The replication slots {slots} on the old server could not be dropped ({failure}). "
+        f"The replication slots {', '.join(slots)} on the old server could not be dropped ({reason}). "
         "Drop them there with pg_drop_replication_slot, or they keep holding its WAL."
+        for reason, slots in by_reason.items()
     ]
 
 

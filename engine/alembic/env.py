@@ -11,6 +11,7 @@ import dataroute.db.models.tenant  # noqa: F401
 import dataroute.db.models.connection  # noqa: F401
 import dataroute.db.models.pipeline  # noqa: F401
 import dataroute.db.models.pipeline_run  # noqa: F401
+import dataroute.db.models.pipeline_slot  # noqa: F401
 import dataroute.db.models.run_claim  # noqa: F401
 import dataroute.db.models.secret  # noqa: F401
 import dataroute.db.models.audit  # noqa: F401

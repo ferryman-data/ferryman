@@ -46,7 +46,7 @@ A pipeline's page shows where it reads and writes, its settings, row totals, whe
 | Disable / Enable | A hard stop: no schedule, no manual runs, and a run already queued is canceled when a worker picks it up. |
 | Restart from… | `INCREMENTAL` and `CDC` only. The next run reads from the beginning (a `CDC` pipeline takes a new snapshot), or, for `INCREMENTAL`, from the watermark a past successful run left, instead of where the last run stopped; optionally it runs at once. Shown on the page until a run succeeds, and can be canceled until then. Rows already in the destination are matched on the primary key, so nothing is duplicated; nothing is emptied first. Not while a run is in progress. |
 | Edit | Name, description, behavior (what happens if a column's type changes included), key, cursor, rows per run, schedule and time limit. The source table and the destination can't be changed, behavior can't change while a run is in progress, and the read strategy and cursor column can't change while a restart from a past run is pending. |
-| Delete | Removes the pipeline and its history; optionally drops the destination table too. |
+| Delete | Removes the pipeline and its history; optionally drops the destination table too. Anything it couldn't clean up after it (its CDC replication slot, its staging table) is named in a message that stays until you close it. |
 
 ![A pipeline's page: its route and settings, row totals, next run, charts of recent runs and its run history](./screenshots/pipeline-detail.png)
 

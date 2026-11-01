@@ -85,9 +85,10 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
     setModalError(null)
     try {
       const res = await api.deletePipeline(pipeline.id, dropTable)
+      // Deleted either way: what it couldn't clean up after it stays on screen, as a save's does.
+      toast.success(`${pipeline.name}: deleted`)
       const warnings = res?.warnings ?? []
       if (warnings.length > 0) toast.error(`${pipeline.name}: ${warnings.join(' ')}`)
-      else toast.success(`${pipeline.name}: deleted`)
       setConfirming(false)
       ;(onDeleted ?? onChanged)()
     } catch (err) {
