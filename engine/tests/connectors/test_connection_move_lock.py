@@ -74,11 +74,15 @@ def test_a_move_waits_for_a_strategy_edit_and_restarts_what_it_made_incremental(
 
     mover = threading.Thread(target=move)
     mover.start()
-    mover.join(1.5)
-    assert mover.is_alive(), f"the move didn't wait for the edit's lock: {outcome}"
-    edit.commit()
-    edit.close()
-    mover.join(15)
+    try:
+        mover.join(1.5)
+        waited = mover.is_alive()
+        edit.commit()
+    finally:
+        # Always, so a failure here leaves no transaction holding the row for the next test's reset.
+        edit.close()
+        mover.join(15)
+    assert waited, f"the move didn't wait for the edit's lock: {outcome}"
 
     assert "error" not in outcome, outcome.get("error")
     assert [p["name"] for p in outcome["result"]["restarted"]] == ["p"]
