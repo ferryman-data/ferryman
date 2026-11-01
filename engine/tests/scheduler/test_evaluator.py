@@ -150,7 +150,7 @@ def _pipeline(schedule_type=ScheduleType.FIXED_INTERVAL, config=None, status=Pip
     return SimpleNamespace(
         schedule_type=schedule_type, schedule_config=config, status=status,
         max_retries=max_retries, retry_delay_seconds=retry_delay_seconds, created_at=_FIRST,
-        restart_id=None,
+        restart_id=None, moved_at=None,
     )
 
 

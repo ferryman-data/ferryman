@@ -485,7 +485,6 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **The fix:** `pipelines.moved_at` (migration 0034), set in the move's transaction for every pipeline it moves, FULL_LOAD included. Every read of a past run's checkpoint takes only runs queued since (`checkpoints.since_move`): the executor's `_load_checkpoint`, retention's kept checkpoint run (they stay paired), the restart points and a `from: run` restart, and the edit form's saved discovery columns.
 - **The race needs no lock:** the edit that commits mid-move leaves the pipeline with no restart, but `moved_at` is set whatever its strategy, so its first INCREMENTAL or CDC run finds no checkpoint and reads from the beginning, as the restart would have.
 - **Clocks:** `moved_at` is the API's clock and `queued_at` that of whoever queued the run, the scheduler's or the API's. A move is refused while the pipeline has a run queued or in progress, so every earlier run finished before it; only a run queued and finished within the clocks' difference of the move could be misread. Run order already relies on `queued_at` across processes.
-- **Not done:**
-  - moves before the upgrade aren't recorded;
-  - the scheduler's `continue` rule still follows a capped run from before a move after a strategy switch; that run reads from the beginning, capped, so it only comes early.
+- **The scheduler too:** `evaluator.upcoming_run` follows a capped run at once (`continue`) only when the run was queued since `moved_at`. After a strategy switch around a move, a part from the old place would otherwise start a run at once that reads from the beginning, ahead of its schedule.
+- **Not done:** moves before the upgrade aren't recorded.
 

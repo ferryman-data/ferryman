@@ -240,7 +240,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Derive a run's slot from state every scheduler sees, never from `now`.
   - Treat only a unique violation as a lost race.
   - Retries own a failed pipeline until `attempt > max_retries`.
-  - `evaluator.upcoming_run` is the one rule for what runs next. A SUCCEEDED run whose checkpoint has a `resume` is followed at once (`continue`), whatever the schedule, while the pipeline is ACTIVE and no restart is pending.
+  - `evaluator.upcoming_run` is the one rule for what runs next. A SUCCEEDED run whose checkpoint has a `resume` is followed at once (`continue`), whatever the schedule, while the pipeline is ACTIVE, no restart is pending and the run was queued since the pipeline's `moved_at`.
 - **Database guards:** the database enforces one active run per pipeline (`uix_pipeline_runs_one_active`) and one run per slot. The API and scheduler checks only give the friendly answer.
 - **Per-tick cost:** keep it to one indexed latest-run query per pipeline. Never a scan of run history.
 
@@ -262,7 +262,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - The executor logs each run's start and end, and a FAILED run's traceback.
 - **Control-plane connections** are bounded by `POSTGRES_CONNECT_ARGS` (connect timeout, `tcp_user_timeout`, keepalives).
 - **Retention** (`retention.py`): `purge_runs` never deletes an active run, a pipeline's latest run, or its latest checkpoint run, the same rule as `executor._load_checkpoint`. Change one, change the other.
-- **A move's boundary:** every read of a past run's checkpoint (`executor._load_checkpoint`, retention's kept run, `restarts.restart_points` and `set_restart`, the edit form's saved discovery) takes only runs queued since the pipeline's `moved_at` (`checkpoints.since_move`). Never read one without it.
+- **A move's boundary:** every read of a past run's checkpoint (`executor._load_checkpoint`, retention's kept run, `restarts.restart_points` and `set_restart`, the edit form's saved discovery, the scheduler's `continue`) takes only runs queued since the pipeline's `moved_at` (`checkpoints.since_move`). Never read one without it.
 - **Alerts** (`alerts.py`):
   - One alert per incident, through guarded updates of `alert_failure_at` / `alert_sla_at`.
   - The dispatcher leases deliveries and sends in order per channel and pipeline.
