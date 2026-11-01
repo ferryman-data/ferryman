@@ -91,3 +91,50 @@ def test_a_move_waits_for_a_strategy_edit_and_restarts_what_it_made_incremental(
         assert (p.read_strategy, (p.restart_from or {}).get("because")) == (ReadStrategy.INCREMENTAL, "connection")
         assert p.moved_at is not None
     engine.dispose()
+
+
+def test_a_move_s_lock_does_not_hold_up_a_run_being_queued(pg_config):
+    # A run's insert checks its pipeline's foreign key with KEY SHARE. Under FOR UPDATE the
+    # scheduler's insert waited for the move, then kept the queued_at it took before waiting,
+    # earlier than moved_at, for a run that read the new place: its checkpoint was discarded and a
+    # MANUAL capped pipeline lost its continuation (Copilot's review of #165).
+    from datetime import datetime, timezone
+
+    from dataroute.db.models.pipeline_run import PipelineRun
+    from dataroute.enums import RunStatus
+
+    engine = sa.create_engine(
+        f"postgresql+psycopg2://{pg_config['user']}:{pg_config['password']}"
+        f"@{pg_config['host']}:{pg_config['port']}/{pg_config['dbname']}"
+    )
+    Base.metadata.create_all(engine)
+    tenant_id, _, pipeline_id = _seed(engine)
+
+    move = Session(engine)
+    outcome: dict = {}
+
+    def queue():
+        try:
+            with Session(engine) as s:
+                s.add(PipelineRun(id=uuid.uuid4(), tenant_id=tenant_id, pipeline_id=pipeline_id,
+                                  status=RunStatus.QUEUED, queued_at=datetime.now(timezone.utc)))
+                s.commit()
+                outcome["queued"] = True
+        except BaseException as exc:  # reported through the assertion below
+            outcome["error"] = exc
+
+    queuer = threading.Thread(target=queue)
+    try:
+        connections_service._lock_pipelines(move, [move.get(Pipeline, pipeline_id)])
+        queuer.start()
+        queuer.join(5)
+        queued = outcome.get("queued", False)
+    finally:
+        # Always, so a failure here leaves no transaction holding the row for the next test's reset.
+        move.rollback()
+        move.close()
+        if queuer.is_alive():
+            queuer.join(15)
+    assert queued, f"the run's insert waited for the move's lock: {outcome}"
+    engine.dispose()
+

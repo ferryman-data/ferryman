@@ -367,14 +367,17 @@ def _lock_pipelines(session, pipelines) -> None:
     # landing meanwhile either commits first and is seen, or waits for this one and finds
     # moved_at set. Read unlocked, a FULL_LOAD to INCREMENTAL edit made mid-move left the
     # pipeline unrestarted, with a restart from an old-place run it was given meanwhile (#165).
-    # What moved is fixed by the pipeline's stream and places, which can't be edited.
+    # What moved is fixed by the pipeline's stream and places, which can't be edited. NO KEY
+    # UPDATE, which those FOR UPDATE locks still wait on, but a run's insert doesn't: its foreign
+    # key check takes KEY SHARE, and a scheduler insert held up behind the move kept a queued_at
+    # from before moved_at for a run that read the new place, whose checkpoint was then discarded.
     ids = sorted(p.id for p in pipelines)
     if ids:
         session.scalars(
             select(Pipeline)
             .where(Pipeline.id.in_(ids))
             .order_by(Pipeline.id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         ).all()
 
