@@ -606,6 +606,7 @@ class PostgresDestination(BaseDestination):
         replaced = self._replace_conflicting_key(cur, schema, table, pk_cols, source_schema)
         if replaced:
             changes.append(replaced)
+        self._drop_stale_key_index(cur, schema, table, pk_cols)
 
         # Reconcile columns first, so a PK column the existing table lacks is added
         # before the unique index below references it.
@@ -764,6 +765,65 @@ class PostgresDestination(BaseDestination):
             "column": ", ".join(pk_cols), "change": "key_replaced",
             "from": ", ".join(old_cols), "to": ", ".join(pk_cols),
         }
+
+    def _drop_stale_key_index(self, cur, schema, table, pk_cols) -> None:
+        # DataRoute's unique index from an earlier key keeps enforcing that key: with the key
+        # changed from (id, region) to (id) and back, the old primary key covered the key again,
+        # nothing was made, and the (id) index went on refusing rows sharing an id. Below, the
+        # index on the key is made again if nothing else holds it.
+        if not pk_cols:
+            return
+        index = _unique_index_name(table)
+        cur.execute(
+            "SELECT array_agg(a.attname) FROM pg_index i "
+            "JOIN pg_class ic ON ic.oid = i.indexrelid "
+            "JOIN pg_namespace n ON n.oid = ic.relnamespace "
+            "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey::int2[]) "
+            "WHERE n.nspname = %s AND ic.relname = %s "
+            "AND i.indrelid = to_regclass(format('%%I.%%I', %s::text, %s::text))",
+            (schema, index, schema, table),
+        )
+        cols = cur.fetchone()[0]
+        if cols is None or sorted(cols) == sorted(pk_cols):
+            return
+        cur.execute("SAVEPOINT dr_key_index")
+        try:
+            cur.execute(sql.SQL("DROP INDEX {}").format(sql.Identifier(schema, index)))
+        except errors.DependentObjectsStillExist:
+            cur.execute("ROLLBACK TO SAVEPOINT dr_key_index")
+            raise PipelineConfigError(
+                f"{schema}.{index}, DataRoute's unique index on an earlier key ({', '.join(cols)}), rejects "
+                f"rows the pipeline's key ({', '.join(pk_cols)}) allows, and something depends on it (a "
+                f"foreign key), so DataRoute won't drop it. Drop or change it yourself, then run the "
+                f"pipeline again."
+            )
+        cur.execute("RELEASE SAVEPOINT dr_key_index")
+
+    def _refuse_null_keys(self, cur, schema, table, staging_ident, pk_cols) -> None:
+        # A key column of a table made here is NOT NULL, its primary key's, so a row without a
+        # key fails. Once an edited key replaced that primary key, the unique index on the new key
+        # takes any number of NULLs and ON CONFLICT never matches them: a row with no key (from a
+        # view, whose key pre-flight can only trust) was inserted again on every run. Rows already
+        # in the table, as in a key column added to it, are left alone.
+        not_null = self._final_not_null(cur, schema, table)
+        nullable = [c for c in pk_cols if c not in not_null]
+        if not nullable:
+            return
+        cur.execute(
+            sql.SQL("SELECT {} FROM {} WHERE ({}) AND _dr_operation IS DISTINCT FROM 'TRUNCATE' LIMIT 1").format(
+                sql.SQL(", ").join(sql.SQL("{} IS NULL").format(sql.Identifier(c)) for c in nullable),
+                staging_ident,
+                sql.SQL(" OR ").join(sql.SQL("{} IS NULL").format(sql.Identifier(c)) for c in nullable),
+            )
+        )
+        row = cur.fetchone()
+        if row is not None:
+            empty = [c for c, is_null in zip(nullable, row) if is_null]
+            raise PipelineConfigError(
+                f"A row has no value in {', '.join(empty)}, part of the pipeline's key, so it can't be told "
+                f"apart from other rows in {schema}.{table}. Fill the key at the source, or choose other "
+                f"key columns, then run the pipeline again."
+            )
 
     def _rebuild_column(self, cur, schema, table, name, existing, target, pk_cols, type_change):
         current = existing[name]
@@ -979,6 +1039,7 @@ class PostgresDestination(BaseDestination):
         with self._conn.cursor() as cur:
             data_cols = self._data_columns(cur, self._schema, staging_table)
             col_list = sql.SQL(", ").join(sql.Identifier(c) for c in data_cols)
+            self._refuse_null_keys(cur, final_schema, final_table, staging_ident, pk)
 
             cur.execute(sql.SQL("SELECT count(*) FROM {}").format(staging_ident))
             staged = cur.fetchone()[0]
@@ -1096,6 +1157,7 @@ class PostgresDestination(BaseDestination):
         with self._conn.cursor() as cur:
             data_cols = self._data_columns(cur, self._schema, staging_table)
             col_list = sql.SQL(", ").join(sql.Identifier(c) for c in data_cols)
+            self._refuse_null_keys(cur, final_schema, final_table, staging_ident, pk)
 
             ts_col = sql.Identifier(_CURATED_TS)
             insert_cols = sql.SQL("{}, {}").format(col_list, ts_col)

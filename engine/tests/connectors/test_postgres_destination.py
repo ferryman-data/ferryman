@@ -1976,6 +1976,35 @@ def test_a_column_that_leaves_the_key_and_takes_null_replaces_the_old_primary_ke
     assert _rows(pg_config, "SELECT id, region FROM users ORDER BY id") == [(1, "eu"), (2, None)]
 
 
+def test_a_key_changed_and_back_drops_the_unique_index_of_the_key_between(pg_config):
+    # (id, region) to (id) kept the primary key and added a unique index on (id); back to
+    # (id, region), the primary key covered the key again, and that index went on refusing rows
+    # sharing an id.
+    both = {"id", "region"}
+    _key_merge(pg_config, ["id", "region"], [{"id": 1, "region": "eu", "name": "a"}], not_null=both)
+    _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null=both)
+
+    _key_merge(
+        pg_config, ["id", "region"],
+        [{"id": 1, "region": "eu", "name": "a"}, {"id": 1, "region": "us", "name": "b"}], not_null=both,
+    )
+
+    assert _primary_key(pg_config, "users") == "PRIMARY KEY (id, region)"
+    assert not [d for _, d in _unique_indexes(pg_config, "users") if "(id)" in d]
+    assert _rows(pg_config, "SELECT id, region FROM users ORDER BY region") == [(1, "eu"), (1, "us")]
+
+
+def test_a_row_without_a_value_in_a_replaced_key_is_a_config_error(pg_config):
+    # The unique index on the new key takes any number of NULLs, and ON CONFLICT never matches
+    # them: the row was inserted again on every run. A table made here refuses it through its
+    # primary key's NOT NULL.
+    _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id"})
+
+    with pytest.raises(PipelineConfigError, match=r"no value in region, part of the pipeline's key"):
+        _key_merge(pg_config, ["id", "region"], [{"id": 2, "region": None, "name": "b"}], not_null={"id"})
+    assert _rows(pg_config, "SELECT id, region FROM users") == [(1, "eu")]
+
+
 def test_an_old_primary_key_something_depends_on_is_a_config_error(pg_config):
     _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id", "region"})
     _exec(pg_config, "CREATE TABLE orders (user_id int REFERENCES users (id))")

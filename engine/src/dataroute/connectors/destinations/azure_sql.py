@@ -663,6 +663,7 @@ class AzureSqlDestination(BaseDestination):
         replaced = self._replace_conflicting_key(schema, table, pk, source_schema)
         if replaced:
             changes.append(replaced)
+        self._drop_stale_key_index(schema, table, pk)
         if not pk or self._has_unique_on(schema, table, pk):
             return changes
         final = self._ident(schema, table)
@@ -678,10 +679,6 @@ class AzureSqlDestination(BaseDestination):
             if keyed:
                 changes.append(keyed)
         index = _unique_index_name(table)
-        # Index names are per table in SQL Server: one already here under this name is
-        # DataRoute's, from an earlier key.
-        if self._rows("SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(?) AND name = ?", final, index):
-            self._run(f"DROP INDEX {_qi(index)} ON {final}")
         try:
             self._run(f"CREATE UNIQUE INDEX {_qi(index)} ON {final} ({', '.join(_qi(c) for c in pk)})")
         except self._pyodbc().IntegrityError:
@@ -699,40 +696,78 @@ class AzureSqlDestination(BaseDestination):
         # a key column is made with, and the source's type when that widens it, which it can't
         # once indexed. Unbounded text takes the widest key form, never the source's type: a
         # narrower one keeps the wider column, as anywhere, and nchar(n) would pad every value.
-        # None: nothing changed; {}: only the collation.
+        # Any other change is refused here, as a rebuild refuses a key column, before the index
+        # is made on a column that can't hold it. None: nothing changed; {}: only the collation.
         current = info["type"]
-        text = _base(target) in _TEXT
-        if text:
-            if _base(current) not in _TEXT:
-                return None
-            if _length(current) is None:
-                new_type = _KEY_TEXT
-            elif _is_widening(current, target) and _keeps_values(current, target):
-                new_type = target
-            else:
-                new_type = current
-            if new_type == current and info["collation"] == _KEY_COLLATION:
-                return None
+        text = _base(target) in _TEXT and _base(current) in _TEXT
+        widens = _is_widening(current, target) and _keeps_values(current, target)
+        if text and _length(current) is None:
+            new_type = _KEY_TEXT
         elif target == _KEY_BINARY and current == "varbinary(max)":
             new_type = target
+        elif current == target or _is_widening(target, current) or (text and not widens):
+            new_type = current
+        elif widens:
+            new_type = target
         else:
+            raise PipelineConfigError(
+                f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target}. "
+                f"It is part of the primary key, which a rebuild never changes: change the "
+                f"destination column yourself."
+            )
+        if new_type == current and (not text or info["collation"] == _KEY_COLLATION):
             return None
-        limit = _length(new_type)
-        if new_type != current:
-            # Bytes: two per UTF-16 unit for nvarchar, as its length counts them.
-            most = limit * 2 if _base(target) in ("nvarchar", "nchar") else limit
+        if _length(current) is None and _base(current) in (*_TEXT, "varbinary"):
+            # Narrowed to the key's length. DATALENGTH counts the stored bytes: two per UTF-16 unit
+            # in nvarchar, one per character in varchar.
+            limit = _length(new_type)
+            most = limit * 2 if _base(current) in ("nvarchar", "nchar") else limit
             if self._rows(f"SELECT TOP 1 1 FROM {self._ident(schema, table)} WHERE DATALENGTH({_qi(name)}) > {most}"):
                 raise PipelineConfigError(
                     f"{schema}.{table}.{name} is now part of the key, and a key column holds at most {limit} "
                     f"{'characters' if text else 'bytes'}, but the table already has longer values in it. "
                     f"Shorten them, or choose another key, then run the pipeline again."
                 )
+            change = "converted"
+        else:
+            change = "widened"
         self._alter(
             schema, table, name,
-            self._column_def(name, new_type, info["nullable"], _KEY_COLLATION if text else None),
+            self._column_def(name, new_type, info["nullable"], _KEY_COLLATION if text else info["collation"]),
             f"a key column ({new_type})",
         )
-        return {"column": name, "change": "converted", "from": current, "to": new_type} if new_type != current else {}
+        return {"column": name, "change": change, "from": current, "to": new_type} if new_type != current else {}
+
+    def _drop_stale_key_index(self, schema, table, pk) -> None:
+        # As on Postgres: DataRoute's unique index from an earlier key keeps enforcing it, so one
+        # on other columns than the key goes, and _take_key makes it again on the key unless
+        # something else holds it. Index names are per table in SQL Server: one here under this
+        # name is DataRoute's. A foreign key on it is checked first, as for the primary key.
+        if not pk:
+            return
+        final = self._ident(schema, table)
+        index = _unique_index_name(table)
+        rows = self._rows(
+            "SELECT i.index_id, c.name FROM sys.indexes i "
+            "JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id "
+            "JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id "
+            "WHERE i.object_id = OBJECT_ID(?) AND i.name = ? AND ic.is_included_column = 0",
+            final, index,
+        )
+        cols = [r[1] for r in rows]
+        if not rows or sorted(cols) == sorted(pk):
+            return
+        if self._rows(
+            "SELECT TOP 1 1 FROM sys.foreign_keys WHERE referenced_object_id = OBJECT_ID(?) AND key_index_id = ?",
+            final, rows[0][0],
+        ):
+            raise PipelineConfigError(
+                f"{schema}.{table}'s index {index}, DataRoute's unique index on an earlier key "
+                f"({', '.join(cols)}), rejects rows the pipeline's key ({', '.join(pk)}) allows, and "
+                f"something depends on it (a foreign key), so DataRoute won't drop it. Drop or change it "
+                f"yourself, then run the pipeline again."
+            )
+        self._run(f"DROP INDEX {_qi(index)} ON {final}")
 
     def _replace_conflicting_key(self, schema, table, pk, source_schema) -> dict | None:
         # As on Postgres (#133): a PRIMARY KEY from the pipeline's earlier key that can reject rows

@@ -768,7 +768,7 @@ def test_a_bounded_column_that_joins_the_key_takes_the_source_s_wider_type(cfg):
 
     assert _type(cfg, "users", "code") == "nvarchar(20)"
     assert _collation(cfg, "users", "code") == "Latin1_General_100_BIN2"
-    assert {"column": "code", "change": "converted", "from": "nvarchar(10)", "to": "nvarchar(20)"} in changes.changes
+    assert {"column": "code", "change": "widened", "from": "nvarchar(10)", "to": "nvarchar(20)"} in changes.changes
     assert again.changes == []
     assert len(_sql(cfg, "SELECT 1 FROM {s}.users")) == 3
 
@@ -785,4 +785,26 @@ def test_unbounded_text_that_joins_the_key_never_takes_a_padded_type(cfg):
     assert _type(cfg, "users", "code") == "nvarchar(450)"
     assert {"column": "code", "change": "converted", "from": "nvarchar(max)", "to": "nvarchar(450)"} in changes.changes
     assert sorted(_sql(cfg, "SELECT id, code FROM {s}.users")) == [(1, "a"), (2, "b")]
+
+
+def test_a_key_changed_and_back_drops_the_unique_index_of_the_key_between(cfg):
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id", "n"])
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id"])
+
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"}), _rec({"id": 1, "n": 2, "name": "b"})], schema=KEYED, pk=["id", "n"])
+
+    assert _primary_key(cfg) == ["id", "n"]
+    assert sorted(_sql(cfg, "SELECT id, n FROM {s}.users")) == [(1, 1), (1, 2)]
+
+
+def test_a_column_that_joins_the_key_with_another_type_is_a_config_error(cfg):
+    # nvarchar(max) can't be indexed: making the index on it failed, a plain error retried until
+    # retries ran out, where a key column's type change is refused as a rebuild refuses it.
+    _load(cfg, [_rec({"id": 1, "code": "a", "name": "x"})], schema=CODED, pk=["id"])
+    retyped = SourceSchema(stream="users", columns={**CODED.columns, "code": "integer"}, not_null=CODED.not_null)
+
+    with pytest.raises(PipelineConfigError, match=r"users\.code: nvarchar\(max\) -> int\. It is part of the primary key"):
+        _load(cfg, [_rec({"id": 2, "code": 7, "name": "y"})], schema=retyped, pk=["id", "code"])
+    assert _primary_key(cfg) == ["id"]
+    assert _type(cfg, "users", "code") == "nvarchar(max)"
 
