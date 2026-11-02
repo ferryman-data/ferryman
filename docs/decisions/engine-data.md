@@ -503,3 +503,13 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Folding is lowercase,** in Python and JavaScript alike. A SQL Server database set to a case-sensitive collation is folded too: that only refuses a place, never lets one through.
 - **Not done:** `places.moved` still compares a connection's old and new places exactly, so a change of a SQL Server schema setting only in case counts as a move and restarts its pipelines. That restarts more than needed, never less.
 
+## An edited key replaces the table's old primary key (2026-11-02)
+
+- **What happened:** issue #133, from the 2026-10-28 review, reproduced on Postgres. `primary_key_columns` is editable, and Postgres and SQL Server create a table with `PRIMARY KEY (<key>)`. After an edit, reconciling only added a unique index on the new key, and the old PRIMARY KEY stayed. With the key changed from `(id)` to `(id, region)`, a merge of two rows sharing `id` failed on `users_pkey`, a plain error, so the run was FAILED and retried until retries ran out.
+- **The decision (2026-11-02):** replace it rather than stop with instructions. The final table is DataRoute's: it already adds, widens and rebuilds columns and manages the key's index.
+- **The fix:** in the prepare transaction, before the columns are reconciled, a PRIMARY KEY whose columns don't include all the new key's is dropped (`_replace_conflicting_key`). The unique index on the new key is made as before, and the run records `key_replaced`. One whose columns include all the new key's is kept: uniqueness on the key implies it.
+  - **Order:** the drop comes before the columns, since neither database will drop NOT NULL from, or alter, a column a primary key holds.
+  - **A key something depends on:** a foreign key on it makes the run a `CONFIG_ERROR` naming the manual step. Postgres tries the drop in a savepoint; SQL Server checks `sys.foreign_keys` first, since a failed `ALTER` there rolls back the whole transaction.
+- **Delta:** has no constraints; a merge on the new key just works. Its key columns are declared not nullable, so a column that leaves the key and then receives NULL fails the write; not addressed here.
+- **Not done:** on SQL Server a non-key column of unbounded text (`text`, or `varchar` with no length) is `nvarchar(max)`, which can't be indexed, so a key edit that adds such a column fails creating the new unique index. That predates this fix and isn't changed by it.
+

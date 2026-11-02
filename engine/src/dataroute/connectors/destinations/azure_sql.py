@@ -554,6 +554,10 @@ class AzureSqlDestination(BaseDestination):
             self._run(f"ALTER TABLE {final} ADD {_qi(_CURATED_TS)} datetimeoffset(6) NULL")
         if _CURATED_DELETED not in existing:
             self._run(f"ALTER TABLE {final} ADD {_qi(_CURATED_DELETED)} datetimeoffset(6) NULL")
+        # Before the columns: SQL Server won't alter a column the old key still holds.
+        replaced = self._replace_conflicting_key(schema, table, pk)
+        if replaced:
+            changes.append(replaced)
 
         for name, src_type in source_schema.columns.items():
             target = _target_type(src_type, key=name in pk)
@@ -661,6 +665,40 @@ class AzureSqlDestination(BaseDestination):
         import pyodbc
 
         return pyodbc
+
+    def _replace_conflicting_key(self, schema: str, table: str, pk: list[str]) -> dict | None:
+        # As on Postgres (#133): a PRIMARY KEY from the pipeline's earlier key that can reject rows
+        # the new key allows goes, and the unique index on the new key is made below. A foreign key
+        # on it is checked first, never left to a failed ALTER mid-transaction.
+        if not pk:
+            return None
+        final = self._ident(schema, table)
+        rows = self._rows(
+            "SELECT kc.name, c.name FROM sys.key_constraints kc "
+            "JOIN sys.index_columns ic ON ic.object_id = kc.parent_object_id AND ic.index_id = kc.unique_index_id "
+            "JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id "
+            "WHERE kc.parent_object_id = OBJECT_ID(?) AND kc.type = 'PK' ORDER BY ic.key_ordinal",
+            final,
+        )
+        if not rows:
+            return None
+        name = rows[0][0]
+        old_cols = [r[1] for r in rows]
+        if set(pk) <= set(old_cols):
+            return None
+        if self._rows(
+            "SELECT TOP 1 1 FROM sys.foreign_keys fk JOIN sys.key_constraints kc "
+            "ON kc.parent_object_id = fk.referenced_object_id AND kc.unique_index_id = fk.key_index_id "
+            "WHERE kc.parent_object_id = OBJECT_ID(?) AND kc.type = 'PK'",
+            final,
+        ):
+            raise PipelineConfigError(
+                f"{schema}.{table}'s primary key ({', '.join(old_cols)}) rejects rows the pipeline's key "
+                f"({', '.join(pk)}) allows, and something depends on it (a foreign key), so DataRoute "
+                f"won't drop it. Drop or change that primary key yourself, then run the pipeline again."
+            )
+        self._run(f"ALTER TABLE {final} DROP CONSTRAINT {_qi(name)}")
+        return {"column": ", ".join(pk), "change": "key_replaced", "from": ", ".join(old_cols), "to": ", ".join(pk)}
 
     def _has_unique_on(self, schema: str, table: str, pk: list[str]) -> bool:
         rows = self._rows(

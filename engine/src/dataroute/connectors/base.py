@@ -44,7 +44,8 @@ class SourceSchema:
 class SchemaChanges:
     # What preparing the destination changed in its table, each as {"column", "change", "from",
     # "to"}: change is added, widened, converted (in place, values kept), kept_as (the old column
-    # renamed to "to", its values kept there), not_null_set or not_null_dropped. The executor adds
+    # renamed to "to", its values kept there), not_null_set, not_null_dropped, or key_replaced (the
+    # table's primary key, "from", dropped for a unique key on the pipeline's, "to"). The executor adds
     # no_longer_in_source for a column that has just left the source.
     changes: list[dict] = field(default_factory=list)
     # Columns that a rebuild added and whose existing rows are still NULL: this run must read the

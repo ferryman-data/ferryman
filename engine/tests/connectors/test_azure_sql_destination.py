@@ -641,3 +641,51 @@ def test_a_postgres_table_reaches_sql_server_through_a_run(cfg, pg_config, sessi
     ]
     assert _type(cfg, "users", "seen") == "datetimeoffset(6)"
     assert _sql(cfg, "SELECT OBJECT_ID(?)", f"{cfg['schema']}.{staging_table_name(pipeline.id)}") == [(None,)]
+
+
+KEYED = SourceSchema(stream="users", columns={"id": "integer", "n": "integer", "name": "text"}, not_null={"id", "n"})
+
+
+def _primary_key(cfg, table="users"):
+    rows = _sql(
+        cfg,
+        "SELECT c.name FROM sys.key_constraints kc "
+        "JOIN sys.index_columns ic ON ic.object_id = kc.parent_object_id AND ic.index_id = kc.unique_index_id "
+        "JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id "
+        "WHERE kc.parent_object_id = OBJECT_ID(?) AND kc.type = 'PK' ORDER BY ic.key_ordinal",
+        f"{cfg['schema']}.{table}",
+    )
+    return [r[0] for r in rows]
+
+
+def test_an_edited_key_replaces_the_primary_key_the_old_one_made(cfg):
+    # #133: the table made with PRIMARY KEY (id) kept it after the key became (id, n), and every
+    # merge then failed on it and was retried until retries ran out.
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id"])
+    assert _primary_key(cfg) == ["id"]
+
+    _, changes = _load(
+        cfg, [_rec({"id": 1, "n": 1, "name": "a"}), _rec({"id": 1, "n": 2, "name": "b"})], schema=KEYED, pk=["id", "n"],
+    )
+
+    assert _primary_key(cfg) == []
+    assert {"column": "id, n", "change": "key_replaced", "from": "id", "to": "id, n"} in changes.changes
+    assert sorted(_sql(cfg, "SELECT id, n, name FROM {s}.users")) == [(1, 1, "a"), (1, 2, "b")]
+
+
+def test_a_key_within_the_old_primary_key_keeps_it(cfg):
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id", "n"])
+
+    _, changes = _load(cfg, [_rec({"id": 2, "n": 1, "name": "b"})], schema=KEYED, pk=["id"])
+
+    assert _primary_key(cfg) == ["id", "n"]
+    assert not [c for c in changes.changes if c["change"] == "key_replaced"]
+
+
+def test_an_old_primary_key_something_depends_on_is_a_config_error(cfg):
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id"])
+    _sql(cfg, "CREATE TABLE {s}.orders (user_id int REFERENCES {s}.users (id))")
+
+    with pytest.raises(PipelineConfigError, match=r"users's primary key \(id\).*foreign key"):
+        _load(cfg, [_rec({"id": 1, "n": 2, "name": "b"})], schema=KEYED, pk=["id", "n"])
+    assert _primary_key(cfg) == ["id"]

@@ -602,6 +602,11 @@ class PostgresDestination(BaseDestination):
                 )
             )
 
+        # Before the columns: NOT NULL can't be dropped from a column the old key still holds.
+        replaced = self._replace_conflicting_key(cur, schema, table, pk_cols)
+        if replaced:
+            changes.append(replaced)
+
         # Reconcile columns first, so a PK column the existing table lacks is added
         # before the unique index below references it.
         for name, src_type in source_schema.columns.items():
@@ -708,6 +713,51 @@ class PostgresDestination(BaseDestination):
                     f"cannot create the unique index required for MERGE/CDC"
                 )
         return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source)
+
+    def _replace_conflicting_key(self, cur, schema, table, pk_cols) -> dict | None:
+        # A table made with the pipeline's earlier key keeps its PRIMARY KEY after the key is
+        # edited, and that one rejects rows the new key allows: every merge then failed on it and
+        # was retried (#133). It goes when it can reject such rows, that is unless its columns
+        # include all the new key's; the unique index on the new key is made below, in the same
+        # transaction. The final table is DataRoute's, but something else may depend on its key.
+        if not pk_cols:
+            return None
+        cur.execute(
+            "SELECT con.conname, array_agg(a.attname ORDER BY k.ord) "
+            "FROM pg_constraint con "
+            "JOIN pg_class c ON c.oid = con.conrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "CROSS JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord) "
+            "JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum "
+            "WHERE n.nspname = %s AND c.relname = %s AND con.contype = 'p' "
+            "GROUP BY con.conname",
+            (schema, table),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return None
+        name, old_cols = row
+        if set(pk_cols) <= set(old_cols):
+            return None
+        cur.execute("SAVEPOINT dr_key")
+        try:
+            cur.execute(
+                sql.SQL("ALTER TABLE {} DROP CONSTRAINT {}").format(
+                    sql.Identifier(schema, table), sql.Identifier(name)
+                )
+            )
+        except errors.DependentObjectsStillExist:
+            cur.execute("ROLLBACK TO SAVEPOINT dr_key")
+            raise PipelineConfigError(
+                f"{schema}.{table}'s primary key ({', '.join(old_cols)}) rejects rows the pipeline's key "
+                f"({', '.join(pk_cols)}) allows, and something depends on it (a foreign key), so DataRoute "
+                f"won't drop it. Drop or change that primary key yourself, then run the pipeline again."
+            )
+        cur.execute("RELEASE SAVEPOINT dr_key")
+        return {
+            "column": ", ".join(pk_cols), "change": "key_replaced",
+            "from": ", ".join(old_cols), "to": ", ".join(pk_cols),
+        }
 
     def _rebuild_column(self, cur, schema, table, name, existing, target, pk_cols, type_change):
         current = existing[name]

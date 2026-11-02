@@ -378,6 +378,7 @@ export interface SchemaChange {
     | 'no_longer_in_source'
     | 'not_null_set'
     | 'not_null_dropped'
+    | 'key_replaced'
   from?: string
   to?: string
   // kept_as: where the column's earlier values are.

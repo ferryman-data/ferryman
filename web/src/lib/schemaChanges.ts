@@ -18,6 +18,8 @@ export function schemaChangeText(c: SchemaChange): string {
       return `${c.column} no longer accepts empty values, as at the source`
     case 'not_null_dropped':
       return `${c.column} accepts empty values, as at the source`
+    case 'key_replaced':
+      return `Replaced the table's primary key (${c.from}) with a unique key on (${c.to}), the pipeline's key`
     default:
       return `${c.column}: ${c.change}`
   }

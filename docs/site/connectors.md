@@ -60,6 +60,7 @@ Some combinations assume a complete snapshot that a partial read can't give, so 
 - `SOFT_DELETE` requires `FULL_LOAD` with `MERGE`.
 - `CDC` requires `MERGE`.
 - Every pipeline needs a primary key: writes are deduplicated on it. The source table's own primary key is used when it has one.
+- When a pipeline's key is changed, the next run gives the PostgreSQL or SQL Server destination table a unique key on the new key columns. It drops the table's old primary key if that could refuse rows the new key allows, and the run's history says so. If something depends on the old primary key (a foreign key), the run stops with a configuration error instead, and the key has to be changed by hand. A Delta table has no keys to change.
 
 Destination tables carry two columns added by DataRoute: `_extracted_at` (when the row was read) and `_deleted_at` (set by `SOFT_DELETE`; `NULL` for live rows, so filter on `_deleted_at IS NULL` downstream). A source column with either name, or starting with `_dr_`, is refused.
 

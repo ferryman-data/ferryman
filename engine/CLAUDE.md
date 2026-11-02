@@ -147,6 +147,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Never rebuild a primary-key column, nor on Postgres one a view reads.
   - `prepare_staging_table` returns `SchemaChanges`; the run records them (`schema_changes`, plus `no_longer_in_source` for a column that just left) and the pipeline its `columns_not_in_source`.
   - Never drop a column or mirror defaults or CHECKs.
+  - A PRIMARY KEY from an earlier key that could refuse rows the pipeline's key allows (its columns don't include all the key's) is dropped in the prepare transaction, before the columns are reconciled, and recorded as `key_replaced`; one a foreign key depends on is a `CONFIG_ERROR` (Postgres and SQL Server `_replace_conflicting_key`; SQL Server checks first, never a failed `ALTER` mid-transaction).
   - NOT NULL follows the source, except on added columns and primary-key columns.
 - **SQL Server destination** (`destinations/azure_sql.py`):
   - Staging is all `nvarchar(max)`, written with `fast_executemany` and every parameter sized unbounded; the merge converts each column with `CONVERT` and an explicit style (`_style`), never typed staging.
