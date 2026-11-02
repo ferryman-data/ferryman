@@ -689,3 +689,41 @@ def test_an_old_primary_key_something_depends_on_is_a_config_error(cfg):
     with pytest.raises(PipelineConfigError, match=r"users's primary key \(id\).*foreign key"):
         _load(cfg, [_rec({"id": 1, "n": 2, "name": "b"})], schema=KEYED, pk=["id", "n"])
     assert _primary_key(cfg) == ["id"]
+
+
+CODED = SourceSchema(stream="users", columns={"id": "integer", "code": "text", "name": "text"}, not_null={"id", "code"})
+
+
+def _collation(cfg, table, column):
+    (row,) = _sql(
+        cfg, "SELECT collation_name FROM sys.columns WHERE object_id = OBJECT_ID(?) AND name = ?",
+        f"{cfg['schema']}.{table}", column,
+    )
+    return row[0]
+
+
+def test_a_text_column_that_joins_the_key_takes_a_key_column_s_form(cfg):
+    # It was nvarchar(max), which can't be indexed: making the unique index on the new key failed,
+    # a plain error retried until retries ran out. It becomes nvarchar(450) under the binary
+    # collation, as a key column is made, so keys differing only in case are two rows.
+    _load(cfg, [_rec({"id": 1, "code": "a", "name": "x"})], schema=CODED, pk=["id"])
+    assert _type(cfg, "users", "code") == "nvarchar(max)"
+
+    _, changes = _load(
+        cfg, [_rec({"id": 1, "code": "a", "name": "x"}), _rec({"id": 1, "code": "A", "name": "y"})],
+        schema=CODED, pk=["id", "code"],
+    )
+
+    assert _type(cfg, "users", "code") == "nvarchar(450)"
+    assert _collation(cfg, "users", "code") == "Latin1_General_100_BIN2"
+    assert {"column": "code", "change": "converted", "from": "nvarchar(max)", "to": "nvarchar(450)"} in changes.changes
+    assert sorted(_sql(cfg, "SELECT id, code, name FROM {s}.users")) == [(1, "A", "y"), (1, "a", "x")]
+
+
+def test_a_column_too_long_to_join_the_key_is_a_config_error(cfg):
+    _load(cfg, [_rec({"id": 1, "code": "c" * 500, "name": "x"})], schema=CODED, pk=["id"])
+
+    with pytest.raises(PipelineConfigError, match=r"users\.code is now part of the key.*450 characters"):
+        _load(cfg, [_rec({"id": 1, "code": "short", "name": "x"})], schema=CODED, pk=["id", "code"])
+    assert _type(cfg, "users", "code") == "nvarchar(max)"
+

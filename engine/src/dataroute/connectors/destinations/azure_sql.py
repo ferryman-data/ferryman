@@ -567,6 +567,12 @@ class AzureSqlDestination(BaseDestination):
                 changes.append({"column": name, "change": "added", "to": target})
                 added.add(name)
                 continue
+            if name in pk:
+                keyed = self._make_key_column(schema, table, name, existing[name], target)
+                if keyed is not None:
+                    if keyed:
+                        changes.append(keyed)
+                    continue
             current = existing[name]["type"]
             if current == target:
                 continue
@@ -665,6 +671,44 @@ class AzureSqlDestination(BaseDestination):
         import pyodbc
 
         return pyodbc
+
+    def _make_key_column(self, schema, table, name, info, target) -> dict | None:
+        # A column that joins the key after the table was made has a key column's form only by
+        # chance: unbounded text or binary (nvarchar(max), varbinary(max)) can't be indexed, so
+        # making the unique index on the key failed, a plain error retried until retries ran out,
+        # and text compared ignoring case, where a key must not (_KEY_COLLATION). It takes the form
+        # a key column is made with. None: not this case, for the usual type rules; {}: only the
+        # collation changed.
+        current = info["type"]
+        text = _base(target) in _TEXT
+        if text:
+            if _base(current) not in _TEXT:
+                return None
+            unbounded = _length(current) is None
+            if not unbounded and info["collation"] == _KEY_COLLATION:
+                return None
+            # A bounded column keeps its type, a widening of it being the usual rules' to refuse.
+            new_type = target if unbounded else current
+        elif target == _KEY_BINARY and current == "varbinary(max)":
+            new_type = target
+        else:
+            return None
+        limit = _length(new_type)
+        if new_type != current:
+            # Bytes: two per UTF-16 unit for nvarchar, as its length counts them.
+            most = limit * 2 if _base(target) in ("nvarchar", "nchar") else limit
+            if self._rows(f"SELECT TOP 1 1 FROM {self._ident(schema, table)} WHERE DATALENGTH({_qi(name)}) > {most}"):
+                raise PipelineConfigError(
+                    f"{schema}.{table}.{name} is now part of the key, and a key column holds at most {limit} "
+                    f"{'characters' if text else 'bytes'}, but the table already has longer values in it. "
+                    f"Shorten them, or choose another key, then run the pipeline again."
+                )
+        self._alter(
+            schema, table, name,
+            self._column_def(name, new_type, info["nullable"], _KEY_COLLATION if text else None),
+            f"a key column ({new_type})",
+        )
+        return {"column": name, "change": "converted", "from": current, "to": new_type} if new_type != current else {}
 
     def _replace_conflicting_key(self, schema: str, table: str, pk: list[str]) -> dict | None:
         # As on Postgres (#133): a PRIMARY KEY from the pipeline's earlier key that can reject rows
