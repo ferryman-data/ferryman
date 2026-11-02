@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
+from dataroute.api.queued import cancel_queued
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
@@ -173,6 +174,8 @@ def trigger_run(session, tenant_id, pipeline_id) -> dict:
     if pipeline.status == PipelineStatus.DISABLED:
         raise HTTPException(status_code=409, detail="Pipeline is disabled")
 
+    # A retry waiting out its backoff is replaced by the run asked for now (#126).
+    cancel_queued(session, [pipeline_id], "Canceled: replaced by Run now", waiting_only=True)
     # Staging tables are keyed by pipeline, not run, so two concurrent runs of one
     # pipeline would corrupt each other. This check gives the friendly answer; the
     # one-active-run index is what makes it hold against the scheduler's insert.

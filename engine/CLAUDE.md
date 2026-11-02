@@ -218,7 +218,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Terminal status:**
   - Delete the claim only after a terminal status is committed (`_finish` retries the write).
   - Every writer of a terminal status calls `alerts.record_run_finished` in the same transaction, inside a savepoint.
-  - Writers today: `_set_run`, `ClaimHeartbeat.expire`, `reclaim_run`.
+  - Writers today: `_set_run`, `ClaimHeartbeat.expire`, `reclaim_run`, `api/queued.cancel_queued`.
 - **Failure classification:**
   - `PipelineConfigError` means `CONFIG_ERROR`, terminal.
   - Config checks run before `connect()`. The exceptions are the live-source checks in `validation.validate_source_stream` and the destination's `prepare_staging_table`.
@@ -234,8 +234,9 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - A successful run drops its own staging table.
 - **Pipeline status:**
   - Transitions are explicit (`api/pipelines.py:_TRANSITIONS`).
-  - DISABLED is a hard stop; the worker cancels a run claimed for a disabled pipeline.
+  - DISABLED is a hard stop; the worker cancels a run claimed for a disabled pipeline, and one the scheduler queued (`scheduled_for` set) for a paused pipeline.
   - Delete disables and commits before any destination I/O, then rechecks under `FOR UPDATE`.
+  - A run the scheduler queued (`scheduled_for` set) that no worker has claimed is canceled by pause, and, while not yet due (a retry waiting out its backoff), by delete, a behavior edit, a restart, a connection move and Run now, in their own transaction, before their "run in progress" check (`api/queued.cancel_queued`), always after locking the pipeline row: pipeline, then runs. Delete cancels in its last step (`_lock_and_recheck`), every one the scheduler queued, due or not: the pipeline is DISABLED by then. A manual run (`scheduled_for` NULL) never is.
 - **Scheduler:**
   - Isolate each pipeline and each tick.
   - Derive a run's slot from state every scheduler sees, never from `now`.

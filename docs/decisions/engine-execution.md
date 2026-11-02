@@ -120,3 +120,19 @@ There is no row hashing — dedup is by the business primary key in SQL (`ON CON
 
 - **What happened:** issue #123, from the 2026-10-28 review, reproduced by `test_a_failing_cleanup_keeps_the_columns_no_longer_in_the_source`. The run's `columns_not_in_source` update is pending until the RUNNING commit, and `_housekeep` runs between the two. A failed cleanup called `session.rollback()`, which discarded the update: the pipeline kept a stale list, and every later run recorded the same `no_longer_in_source` change again, for as long as the cleanup kept failing (a schema shared with another role's tables).
 - **The fix:** `_housekeep` runs each cleanup inside `session.begin_nested()`, so a failure rolls back only the cleanup's own session work (the pipeline-id query) and leaves the run's pending writes. Reordering the calls was rejected: any later write placed before a cleanup would bring the bug back.
+
+## A queued retry is replaced, and a pause cancels it (2026-11-02)
+
+- **What happened:** issues #126 and #127, from the 2026-10-28 review.
+  - The scheduler's retry pass inserts a retry at once, QUEUED with `scheduled_for` at the end of its backoff, and a worker claims it only once due. QUEUED is an active status, so until then delete, a behavior edit, "Restart from…", Run now and a connection move all answered "run in progress": up to minutes at the defaults, exponentially more with later attempts.
+  - A pause changed only the pipeline's status. The worker claims a paused pipeline's runs, so that manual runs work, and the queued retry or capped continuation ran anyway.
+- **The decision (#127, 2026-11-02):** a pause cancels every run the scheduler queued that no worker has claimed (`scheduled_for` set); a manual run (`scheduled_for` NULL) still runs.
+- **The fix:** `api/queued.cancel_queued`, in the caller's transaction:
+  - a pause cancels them all;
+  - delete, a behavior edit, a restart, a connection move and Run now cancel only those not yet due, which is what they replace, then make their usual "run in progress" check. A due run can be claimed at any moment, so it still blocks.
+  - The update is guarded on QUEUED, so a run claimed meanwhile is left alone and the caller's check refuses. Each canceled run goes through `alerts.record_run_finished`, like every writer of a terminal status.
+- **A run queued just after the pause** (Copilot's review of #170): a scheduler that read the pipeline as ACTIVE before the pause committed can still insert a run after it, which the pause's cancel never saw. The worker cancels a run the scheduler queued for a paused pipeline when it claims one, as it does any run of a disabled pipeline. Locking the scheduler's insert would have closed the same window at a cost on every tick.
+- **Lock order** (Copilot's review of #170): every caller locks the pipeline row before canceling its runs. Delete first canceled the retry before its destination work and locked the pipeline only in its last step, the reverse order; a restart meanwhile deadlocked with it, and an aborted delete restored a pipeline whose table it may have dropped. Its early check now passes over a waiting retry (`_assert_no_active_run(waiting_allowed=True)`), and the cancel happens in `_lock_and_recheck`, under the pipeline's lock (`tests/connectors/test_queued_locks.py`). There it cancels every run the scheduler queued, due or not (Copilot's next review): a retry the early check passed as waiting can fall due during the destination work, and refusing then restored a pipeline whose table may already be dropped. The pipeline is DISABLED by then, so a worker would cancel such a run anyway.
+- **After a cancel:** the latest run is the canceled one, so the scheduler's retry rule no longer applies and the pipeline follows its schedule again.
+- **Not done:** `api/runs.cancel_run` still writes CANCELED without `record_run_finished` (#135, item 1).
+

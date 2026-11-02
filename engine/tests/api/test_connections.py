@@ -1066,6 +1066,33 @@ def test_a_move_marks_every_pipeline_it_moves_and_a_dry_run_marks_none(client, u
     assert marked["inc"] is not None and marked["inc"] == marked["full"] and marked["stays"] is None
 
 
+def test_a_move_replaces_a_retry_waiting_out_its_backoff(client, user, api_engine):
+    # #126: the waiting retry read as a run in progress; it would have read the old place.
+    from datetime import datetime, timedelta, timezone
+
+    from dataroute.db.models.pipeline_run import PipelineRun
+    from dataroute.enums import RunStatus
+
+    _login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    inc = _pipeline_on(client, src["id"], wh["id"], "inc")
+    retry = uuid.uuid4()
+    with Session(api_engine) as s:
+        s.add(PipelineRun(
+            id=retry, tenant_id=user.tenant_id, pipeline_id=uuid.UUID(inc["id"]), status=RunStatus.QUEUED,
+            attempt=2, scheduled_for=datetime.now(timezone.utc) + timedelta(hours=1),
+        ))
+        s.commit()
+
+    r = _repoint(client, wh, host="elsewhere")
+
+    assert r.status_code == 200, r.text
+    with Session(api_engine) as s:
+        run = s.get(PipelineRun, retry)
+        assert (run.status, run.error_message) == (RunStatus.CANCELED, "Canceled: the pipeline's connection was changed")
+
+
 def test_a_move_waits_for_a_run_in_progress(client, user, api_engine):
     from dataroute.db.models.pipeline_run import PipelineRun
     from dataroute.enums import RunStatus

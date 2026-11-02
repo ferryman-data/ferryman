@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -11,6 +12,7 @@ from sqlalchemy.orm import aliased
 
 from dataroute.api.connection_access import require_use
 from dataroute.api.places import assert_not_its_source, others_writing, target_label
+from dataroute.api.queued import cancel_queued
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import (
     apply_namespace,
@@ -35,6 +37,7 @@ from dataroute.enums import (
     DiscoveryMode,
     PipelineStatus,
     ReadStrategy,
+    RunStatus,
     ScheduleType,
     TypeChangePolicy,
     WriteMode,
@@ -595,6 +598,8 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         # it needs access to both; a rename or a schedule change doesn't.
         require_use(session, actor, row.source_config_id)
         require_use(session, actor, row.destination_config_id)
+        # A retry waiting out its backoff would run under the old behavior: the edit replaces it.
+        cancel_queued(session, [pipeline_id], "Canceled: the pipeline's behavior was changed", waiting_only=True)
         active = session.scalar(
             select(PipelineRun.id).where(
                 PipelineRun.pipeline_id == pipeline_id,
@@ -694,6 +699,10 @@ def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
             status_code=409, detail=f"Cannot {action} a {row.status.value.lower()} pipeline"
         )
     row.status = status
+    if action == "pause":
+        # Pausing stops what the scheduler queued too (a retry, the next part of a capped read);
+        # a manual run still runs while paused (#127).
+        cancel_queued(session, [row.id], "Canceled: the pipeline was paused", waiting_only=False)
     session.commit()
     session.refresh(row)
     return _one(session, row)
@@ -720,13 +729,23 @@ def _connected_source(session, fernet, src_row, namespace=None, read_config=None
     return src
 
 
-def _assert_no_active_run(session, pipeline_id) -> None:
-    active = session.scalars(
+def _assert_no_active_run(session, pipeline_id, *, waiting_allowed: bool = False) -> None:
+    # waiting_allowed: a retry waiting out its backoff doesn't count, for a caller that cancels it
+    # later, under the pipeline's lock (delete).
+    query = (
         select(PipelineRun.id)
         .where(PipelineRun.pipeline_id == pipeline_id)
         .where(PipelineRun.status.in_(ACTIVE_RUN_STATUSES))
-        .limit(1)
-    ).first()
+    )
+    if waiting_allowed:
+        query = query.where(
+            ~(
+                (PipelineRun.status == RunStatus.QUEUED)
+                & PipelineRun.scheduled_for.is_not(None)
+                & (PipelineRun.scheduled_for > datetime.now(timezone.utc))
+            )
+        )
+    active = session.scalars(query.limit(1)).first()
     if active is not None:
         raise HTTPException(status_code=409, detail="Pipeline has a run in progress")
 
@@ -796,7 +815,11 @@ def _lock_and_recheck(session, pipeline_id) -> None:
             status_code=409, detail="The pipeline was changed while it was being deleted."
         )
     # A run claimed just before the disable can still be starting; deleting its rows under a
-    # live worker would let it recreate what was just dropped.
+    # live worker would let it recreate what was just dropped. Every run the scheduler queued and
+    # no worker took goes with it, not only one still waiting: a retry the early check passed can
+    # have fallen due during the destination work, and refusing now would restore a pipeline
+    # whose table may be dropped. The pipeline is DISABLED, so a worker would cancel it anyway.
+    cancel_queued(session, [pipeline_id], "Canceled: the pipeline was deleted", waiting_only=False)
     _assert_no_active_run(session, pipeline_id)
 
 
@@ -820,7 +843,10 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
     dest = None
     warnings: list[str] = []
     try:
-        _assert_no_active_run(session, row.id)
+        # A retry waiting out its backoff goes with the pipeline, canceled in the last step under
+        # the pipeline's lock: locking its run row here, across the destination work, took the
+        # locks in the reverse of the pipeline-then-run order everything else uses.
+        _assert_no_active_run(session, row.id, waiting_allowed=True)
         dest_row = session.get(Connection, row.destination_config_id)
         try:
             dst_cls = get_registry().get_destination(dest_row.connector)

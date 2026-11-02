@@ -36,6 +36,7 @@ from dataroute.db.models.secret import Secret
 from dataroute.enums import ACTIVE_RUN_STATUSES, DeleteStrategy, DiscoveryMode, ReadStrategy
 from dataroute.errors import PipelineConfigError
 from dataroute.secrets import check_sign_in, db_then_env_resolver, resolve_connection, secret_fields
+from dataroute.api.queued import cancel_queued
 from dataroute.checkpoints import since_move
 from dataroute.slots import unused_slots
 
@@ -394,6 +395,10 @@ def _check_repoint(session, actor: Principal, moving, restarting) -> None:
         )
     if not moving:
         return
+    # A retry waiting out its backoff would read or write the old place: the move replaces it.
+    cancel_queued(
+        session, [p.id for p, _ in moving], "Canceled: the pipeline's connection was changed", waiting_only=True
+    )
     busy = session.scalars(
         select(Pipeline.name)
         .join(PipelineRun, PipelineRun.pipeline_id == Pipeline.id)

@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from dataroute.api.pipelines import _assert_no_active_run, _one
+from dataroute.api.queued import cancel_queued
 from dataroute.checkpoints import since_move
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
@@ -78,7 +79,9 @@ def set_restart(db, tenant_id, pipeline_id, payload) -> dict:
             status_code=400,
             detail="A FULL_LOAD pipeline reads the whole table on every run; there is nothing to restart",
         )
-    # Like a behavior edit: the run in progress has already read where it starts from.
+    # Like a behavior edit: the run in progress has already read where it starts from. A retry
+    # waiting out its backoff is replaced by the restart.
+    cancel_queued(db, [row.id], "Canceled: the pipeline was set to restart", waiting_only=True)
     _assert_no_active_run(db, row.id)
     now = datetime.now(timezone.utc).isoformat()
     if payload.from_ == "start":
