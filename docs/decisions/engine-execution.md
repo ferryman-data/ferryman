@@ -131,6 +131,7 @@ There is no row hashing — dedup is by the business primary key in SQL (`ON CON
   - a pause cancels them all;
   - delete, a behavior edit, a restart, a connection move and Run now cancel only those not yet due, which is what they replace, then make their usual "run in progress" check. A due run can be claimed at any moment, so it still blocks.
   - The update is guarded on QUEUED, so a run claimed meanwhile is left alone and the caller's check refuses. Each canceled run goes through `alerts.record_run_finished`, like every writer of a terminal status.
+- **Lock order** (Copilot's review of #170): every caller locks the pipeline row before canceling its runs. Delete first canceled the retry before its destination work and locked the pipeline only in its last step, the reverse order; a restart meanwhile deadlocked with it, and an aborted delete restored a pipeline whose table it may have dropped. Its early check now passes over a waiting retry (`_assert_no_active_run(waiting_allowed=True)`), and the cancel happens in `_lock_and_recheck`, under the pipeline's lock (`tests/connectors/test_queued_locks.py`).
 - **After a cancel:** the latest run is the canceled one, so the scheduler's retry rule no longer applies and the pipeline follows its schedule again.
 - **Not done:** `api/runs.cancel_run` still writes CANCELED without `record_run_finished` (#135, item 1).
 

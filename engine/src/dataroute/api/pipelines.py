@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -36,6 +37,7 @@ from dataroute.enums import (
     DiscoveryMode,
     PipelineStatus,
     ReadStrategy,
+    RunStatus,
     ScheduleType,
     TypeChangePolicy,
     WriteMode,
@@ -727,13 +729,23 @@ def _connected_source(session, fernet, src_row, namespace=None, read_config=None
     return src
 
 
-def _assert_no_active_run(session, pipeline_id) -> None:
-    active = session.scalars(
+def _assert_no_active_run(session, pipeline_id, *, waiting_allowed: bool = False) -> None:
+    # waiting_allowed: a retry waiting out its backoff doesn't count, for a caller that cancels it
+    # later, under the pipeline's lock (delete).
+    query = (
         select(PipelineRun.id)
         .where(PipelineRun.pipeline_id == pipeline_id)
         .where(PipelineRun.status.in_(ACTIVE_RUN_STATUSES))
-        .limit(1)
-    ).first()
+    )
+    if waiting_allowed:
+        query = query.where(
+            ~(
+                (PipelineRun.status == RunStatus.QUEUED)
+                & PipelineRun.scheduled_for.is_not(None)
+                & (PipelineRun.scheduled_for > datetime.now(timezone.utc))
+            )
+        )
+    active = session.scalars(query.limit(1)).first()
     if active is not None:
         raise HTTPException(status_code=409, detail="Pipeline has a run in progress")
 
@@ -803,7 +815,8 @@ def _lock_and_recheck(session, pipeline_id) -> None:
             status_code=409, detail="The pipeline was changed while it was being deleted."
         )
     # A run claimed just before the disable can still be starting; deleting its rows under a
-    # live worker would let it recreate what was just dropped.
+    # live worker would let it recreate what was just dropped. A retry still waiting goes with it.
+    cancel_queued(session, [pipeline_id], "Canceled: the pipeline was deleted", waiting_only=True)
     _assert_no_active_run(session, pipeline_id)
 
 
@@ -827,10 +840,10 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
     dest = None
     warnings: list[str] = []
     try:
-        # A retry waiting out its backoff goes with the pipeline; rolled back with the rest if the
-        # delete fails.
-        cancel_queued(session, [row.id], "Canceled: the pipeline was deleted", waiting_only=True)
-        _assert_no_active_run(session, row.id)
+        # A retry waiting out its backoff goes with the pipeline, canceled in the last step under
+        # the pipeline's lock: locking its run row here, across the destination work, took the
+        # locks in the reverse of the pipeline-then-run order everything else uses.
+        _assert_no_active_run(session, row.id, waiting_allowed=True)
         dest_row = session.get(Connection, row.destination_config_id)
         try:
             dst_cls = get_registry().get_destination(dest_row.connector)
