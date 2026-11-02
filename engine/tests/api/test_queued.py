@@ -81,6 +81,26 @@ def test_only_runs_the_scheduler_queued_and_no_worker_claimed_are_canceled(api_e
         RunStatus.QUEUED, RunStatus.QUEUED, RunStatus.CLAIMED,
     ]
 
+    # Not only those waiting: every one the scheduler queued, never a manual or a claimed one.
+    with Session(api_engine) as s:
+        assert cancel_queued(s, pids, "Canceled: test", waiting_only=False) == [runs["due"][1]]
+        s.commit()
+    assert [_status(api_engine, runs[c][1])[0] for c in ("manual", "claimed")] == [RunStatus.QUEUED, RunStatus.CLAIMED]
+
+
+def test_pausing_cancels_what_the_scheduler_queued_but_not_a_manual_run(client, user, api_engine):
+    # #127: a paused pipeline kept its queued retry, which then ran.
+    pid = _pipeline(api_engine, user.tenant_id)
+    retry = _retry(api_engine, user.tenant_id, pid)
+    _login(client, user)
+
+    assert client.post(f"/pipelines/{pid}/pause").status_code == 200
+
+    assert _status(api_engine, retry) == (RunStatus.CANCELED, "Canceled: the pipeline was paused")
+    # A manual run is still taken while paused.
+    run = client.post(f"/pipelines/{pid}/runs")
+    assert run.status_code in (200, 201, 202), run.text
+
 
 def test_a_waiting_retry_no_longer_blocks_a_restart_and_is_replaced(client, user, api_engine):
     # #126: a retry waiting out its backoff read as "a run in progress".

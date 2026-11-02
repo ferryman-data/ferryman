@@ -236,7 +236,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Transitions are explicit (`api/pipelines.py:_TRANSITIONS`).
   - DISABLED is a hard stop; the worker cancels a run claimed for a disabled pipeline.
   - Delete disables and commits before any destination I/O, then rechecks under `FOR UPDATE`.
-  - A run the scheduler queued (`scheduled_for` set) that no worker has claimed is canceled, while not yet due (a retry waiting out its backoff), by delete, a behavior edit, a restart, a connection move and Run now, in their own transaction, before their "run in progress" check (`api/queued.cancel_queued`). A manual run (`scheduled_for` NULL) never is.
+  - A run the scheduler queued (`scheduled_for` set) that no worker has claimed is canceled by pause, and, while not yet due (a retry waiting out its backoff), by delete, a behavior edit, a restart, a connection move and Run now, in their own transaction, before their "run in progress" check (`api/queued.cancel_queued`). A manual run (`scheduled_for` NULL) never is.
 - **Scheduler:**
   - Isolate each pipeline and each tick.
   - Derive a run's slot from state every scheduler sees, never from `now`.

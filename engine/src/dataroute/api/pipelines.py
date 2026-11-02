@@ -697,6 +697,10 @@ def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
             status_code=409, detail=f"Cannot {action} a {row.status.value.lower()} pipeline"
         )
     row.status = status
+    if action == "pause":
+        # Pausing stops what the scheduler queued too (a retry, the next part of a capped read);
+        # a manual run still runs while paused (#127).
+        cancel_queued(session, [row.id], "Canceled: the pipeline was paused", waiting_only=False)
     session.commit()
     session.refresh(row)
     return _one(session, row)
