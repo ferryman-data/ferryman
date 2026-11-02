@@ -815,8 +815,11 @@ def _lock_and_recheck(session, pipeline_id) -> None:
             status_code=409, detail="The pipeline was changed while it was being deleted."
         )
     # A run claimed just before the disable can still be starting; deleting its rows under a
-    # live worker would let it recreate what was just dropped. A retry still waiting goes with it.
-    cancel_queued(session, [pipeline_id], "Canceled: the pipeline was deleted", waiting_only=True)
+    # live worker would let it recreate what was just dropped. Every run the scheduler queued and
+    # no worker took goes with it, not only one still waiting: a retry the early check passed can
+    # have fallen due during the destination work, and refusing now would restore a pipeline
+    # whose table may be dropped. The pipeline is DISABLED, so a worker would cancel it anyway.
+    cancel_queued(session, [pipeline_id], "Canceled: the pipeline was deleted", waiting_only=False)
     _assert_no_active_run(session, pipeline_id)
 
 

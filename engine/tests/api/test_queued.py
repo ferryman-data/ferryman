@@ -148,6 +148,28 @@ def test_a_waiting_retry_no_longer_blocks_a_delete(client, user, api_engine, moc
     assert client.get(f"/pipelines/{pid}").status_code == 404
 
 
+def test_a_retry_that_falls_due_while_a_delete_cleans_up_goes_with_the_pipeline(client, user, api_engine, mocker):
+    # Copilot's review of #170: the early check passed it as waiting, and by the last step it was
+    # due, so the delete refused and restored a pipeline whose table it may have dropped.
+    pid = _pipeline(api_engine, user.tenant_id)
+    retry = _retry(api_engine, user.tenant_id, pid)
+
+    def destination_work(*_args, **_kwargs):
+        # The retry's backoff ends during the destination work.
+        later = mocker.patch("dataroute.api.queued.datetime")
+        later.now.return_value = NOW + timedelta(hours=2)
+        return mocker.Mock()
+
+    mocker.patch("dataroute.api.pipelines._connected_destination", side_effect=destination_work)
+    _login(client, user)
+
+    r = client.delete(f"/pipelines/{pid}")
+
+    assert r.status_code in (200, 204), r.text
+    assert _status(api_engine, retry) is None
+    assert client.get(f"/pipelines/{pid}").status_code == 404
+
+
 def test_a_run_a_worker_may_take_now_still_blocks(client, user, api_engine):
     # Due, so a worker can claim it at any moment: still a run in progress.
     pid = _pipeline(api_engine, user.tenant_id)
