@@ -409,6 +409,9 @@ def _destination_problem(session, fernet, dst, dst_row, target_config, stream) -
     conn = None
     try:
         conn = _connected_destination(session, fernet, dst_row, namespace=(target_config or {}).get("namespace"))
+        # Exactly, as the run checks it (executor._require_namespace), not folded like the
+        # collision checks: folding only ever refuses there, but here it would pass a schema a
+        # SQL Server database with a case-sensitive collation doesn't have.
         if namespace not in conn.list_namespaces():
             return (
                 f"{dst.namespace_label} '{namespace}' does not exist on the destination (or the "

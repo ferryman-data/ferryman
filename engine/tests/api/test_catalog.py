@@ -276,3 +276,14 @@ def test_a_connector_that_is_both_has_an_entry_for_a_connection_that_is_both(cli
     for name in names:
         has_both_roles = (name, "source") in by and (name, "destination") in by
         assert ((name, "both") in by) == has_both_roles
+
+
+def test_catalog_says_which_databases_take_names_in_any_case(client, user):
+    # #158: the wizard compares a typed table with the ones taken, and with the one it reads, as
+    # the database does; SQL Server's default collation folds case.
+    _login(client, user)
+    by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
+    assert by[("azuresql", "source")]["names_ignore_case"] is True
+    assert by[("azuresql", "destination")]["names_ignore_case"] is True
+    assert by[("postgres", "source")]["names_ignore_case"] is False
+    assert by[("postgres", "destination")]["names_ignore_case"] is False

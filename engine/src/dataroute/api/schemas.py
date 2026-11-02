@@ -401,6 +401,9 @@ class CatalogConnectorOut(BaseModel):
     config_schema: dict
     supported_strategies: list[str] | None = None
     namespace: NamespaceOut | None = None
+    # Whether its database takes names differing only in case for one table (SQL Server): the
+    # wizard compares places that way.
+    names_ignore_case: bool = False
     cdc_prerequisites: list[str] | None = None
     supported_write_modes: list[str] | None = None
     supported_delete_strategies: list[str] | None = None

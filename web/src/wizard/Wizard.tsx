@@ -182,15 +182,19 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const targetNamespace = destNsInfo
     ? destFixedNs || destNsEdit || defaultOf('namespace') || destNsInfo.default || ''
     : ''
+  // Names compared as the destination's database compares them: SQL Server takes dbo.Orders and
+  // DBO.orders for one table (the catalog's names_ignore_case), so the server refuses both.
+  const sameName = (a: string, b: string) =>
+    destConnector?.names_ignore_case ? a.toLowerCase() === b.toLowerCase() : a === b
   const writtenBy = (ns: string, table: string) =>
-    targets.find((t) => (t.namespace ?? '') === ns && t.table === table)
+    targets.find((t) => sameName(t.namespace ?? '', ns) && sameName(t.table, table))
   // Both ends can be one database (one connection that is both, or two that reach it, by the
   // server's database_key); there the default target is the table read.
   const isSourceTable = (ns: string, table: string) =>
     Boolean(sourceConn && destConn) &&
     sourceConn?.database_key === destConn?.database_key &&
-    ns === sourceNamespace &&
-    table === stream
+    sameName(ns, sourceNamespace) &&
+    sameName(table, stream)
   const occupied = (ns: string, table: string) => Boolean(writtenBy(ns, table)) || isSourceTable(ns, table)
   const baseTable = destTableEdit || defaultOf('table') || stream
   // A default that another pipeline already writes, or that is the source table itself, gets the
@@ -203,6 +207,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       ? suggestion
       : baseTable)
   const takenBy = hasTarget ? (writtenBy(targetNamespace, targetTable)?.pipeline.name ?? null) : null
+  // Exactly, as pre-flight and the run check it: only the collision checks fold case, where
+  // folding can only refuse a place, never pass a schema the database doesn't have.
   const nsMissing = Boolean(
     destNsInfo?.creatable && destNamespaces && targetNamespace && !destNamespaces.includes(targetNamespace),
   )

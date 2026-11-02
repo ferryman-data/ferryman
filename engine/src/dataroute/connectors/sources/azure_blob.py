@@ -806,6 +806,11 @@ class AzureBlobSource(BaseSource):
         # Whether every name was listed, or only the first `limit`.
         return files, started, fmt, limit is None or len(blobs) < limit
 
+    @classmethod
+    def stream_place(cls, stream: str) -> str:
+        # The folder, as _folder reads it: "/orders/" and "orders" are one folder.
+        return stream if stream == WHOLE_CONTAINER else stream.strip("/")
+
     def _folder(self, container: str, stream: str) -> tuple[str, bool]:
         # The stream's prefix in the container, and whether it is a Delta table; refused when it
         # can't be read as the pipeline's format says.

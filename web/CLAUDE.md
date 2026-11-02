@@ -77,7 +77,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Choices tied to the route reset in the handlers (`selectSource`, `selectStream`, the namespace change), not in effects.
   - The pipelines already writing a destination come from the control plane (`listTargets`), fetched apart from its namespaces, so a destination that can't be reached never hides them (`loadDestination`).
   - Next re-checks that the read strategy and the key and cursor columns still exist.
-  - When both ends reach one database (equal `database_key`s, the server's answer: one connection that is both, or two to that database), the source table counts as taken (`isSourceTable`): the default target moves off it, and a typed one blocks Next. Never compare connections' settings yourself.
+  - When both ends reach one database (equal `database_key`s, the server's answer: one connection that is both, or two to that database), the source table counts as taken (`isSourceTable`): the default target moves off it, and a typed one blocks Next. Never compare connections' settings yourself. Names are compared as the destination's database compares them, by the catalog's `names_ignore_case` (`sameName`).
 - **State:**
   - Only what the user typed is state (`nameEdit`, `destNsEdit`, `destTableEdit`, `pkEdit`). Defaults are derived in render.
   - A disabled wizard button says why: `Wizard.tsx:blocker` is both the gate and the text.

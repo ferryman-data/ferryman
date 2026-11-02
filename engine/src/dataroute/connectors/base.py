@@ -91,6 +91,10 @@ class BaseSource(ABC):
     # it takes when unset, so two connections to one database are known as one
     # (validation.database_of). Empty: a connection is only ever the same as itself.
     database_settings: dict = {}
+    # Whether the database takes two names differing only in case for one namespace or table
+    # (SQL Server under its default collation): places are then compared with case folded
+    # (api/places.same_place), and the catalog says so to the wizard.
+    names_ignore_case: bool = False
     # The database a cloud credential signs in to through this connector (cloud.DATABASES); None
     # when it can only sign in with its own password. The settings a credential's sign-in takes
     # the place of: left out with a credential, and those that aren't secrets required without.
@@ -179,6 +183,12 @@ class BaseSource(ABC):
         # Default: nothing to check.
         return []
 
+    @classmethod
+    def stream_place(cls, stream: str) -> str:
+        # The table a stream names, as a read finds it: what effective_source compares. Default:
+        # the stream itself.
+        return stream
+
     def drop_slots(self, pipeline_id_hexes: list[str]) -> dict[str, str]:
         # Drop these pipelines' CDC replication slots where nothing reads them, so they stop
         # retaining WAL. Only the slots named, never others: another deployment may read the same
@@ -212,6 +222,7 @@ class BaseDestination(ABC):
     namespace_separator: str = "."
     # As on BaseSource.
     database_settings: dict = {}
+    names_ignore_case: bool = False
     cloud_database: str | None = None
     cloud_replaces: tuple[str, ...] = ("password",)
     cloud_needs: dict[str, str] = {}

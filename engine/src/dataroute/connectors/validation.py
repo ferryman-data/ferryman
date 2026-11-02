@@ -239,8 +239,8 @@ def check_target_table(destination, table: str) -> None:
 
 
 def effective_source(source, config: dict, read_config: dict | None, stream: str):
-    # (namespace, table) a pipeline reads from.
-    return effective_namespace(source, config, (read_config or {}).get("namespace")), stream
+    # (namespace, table) a pipeline reads from, the table as the source reads it (stream_place).
+    return effective_namespace(source, config, (read_config or {}).get("namespace")), source.stream_place(stream)
 
 
 def validate_row_cap(pipeline, source: BaseSource) -> None:
