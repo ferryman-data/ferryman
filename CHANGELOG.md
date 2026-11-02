@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.3](https://github.com/nathan-sauer/DataRoute/compare/v0.9.2...v0.9.3) (2026-11-02)
+
+
+### Bug fixes
+
+* cancel a deleted pipeline's waiting retry under its lock ([4da9614](https://github.com/nathan-sauer/DataRoute/commit/4da9614b69b5cd1ce8da3ddd020cc045cf872de2)), closes [#126](https://github.com/nathan-sauer/DataRoute/issues/126)
+* cancel a retry that falls due while a delete cleans up ([6aaf76e](https://github.com/nathan-sauer/DataRoute/commit/6aaf76ef9d0b8242f097d5558527254333ec2a4b)), closes [#126](https://github.com/nathan-sauer/DataRoute/issues/126)
+* cancel a scheduled run a worker claims for a paused pipeline ([dd6121b](https://github.com/nathan-sauer/DataRoute/commit/dd6121b9bf377213c9af2ca10e1db3d3961b0459)), closes [#127](https://github.com/nathan-sauer/DataRoute/issues/127)
+* cancel what the scheduler queued when a pipeline is paused ([518fd63](https://github.com/nathan-sauer/DataRoute/commit/518fd63a8fd1c0fb39d6309570ff52ca01bad0c4)), closes [#127](https://github.com/nathan-sauer/DataRoute/issues/127)
+* replace a retry waiting out its backoff instead of refusing ([1a39239](https://github.com/nathan-sauer/DataRoute/commit/1a39239a27d0b6675e37de4908932b2fd51b169c)), closes [#126](https://github.com/nathan-sauer/DataRoute/issues/126)
+
 ## [0.9.2](https://github.com/nathan-sauer/DataRoute/compare/v0.9.1...v0.9.2) (2026-11-02)
 
 
