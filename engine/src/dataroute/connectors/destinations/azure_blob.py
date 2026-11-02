@@ -479,12 +479,20 @@ class AzureBlobDestination(BaseDestination):
             added += new
             rewrite = True
 
+        # Key columns are made NOT NULL and the rest nullable: one that left the key with an edit
+        # takes empty values again, or a row without it fails the write (#133). A rewrite carries it
+        # in its schema; otherwise only the table's metadata changes.
+        loosen = {f.name for f, _ in plan if not f.nullable and f.name not in pk and f.name not in _CURATED}
+        plan = [(f.with_nullable(True), src) if f.name in loosen else (f, src) for f, src in plan]
         if rewrite:
             self._rewrite(folder, table, [*plan, *((f, None) for f in added)])
-        elif added:
-            from deltalake import Field
+        else:
+            for name in sorted(loosen):
+                table.alter.drop_column_not_null(name)
+            if added:
+                from deltalake import Field
 
-            table.alter.add_columns([Field.from_arrow(f) for f in added])
+                table.alter.add_columns([Field.from_arrow(f) for f in added])
 
         fields = [f for f, _ in plan] + added
         marks = {f.name: (f.metadata or {}).get(_MARK.encode(), b"").decode() for f in fields}

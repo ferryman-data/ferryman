@@ -152,7 +152,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **SQL Server destination** (`destinations/azure_sql.py`):
   - Staging is all `nvarchar(max)`, written with `fast_executemany` and every parameter sized unbounded; the merge converts each column with `CONVERT` and an explicit style (`_style`), never typed staging.
   - No T-SQL `MERGE`: an `UPDATE` from the deduped rows (`#dr_latest`), then `INSERT … WHERE NOT EXISTS`, in one transaction.
-  - A text key column is `nvarchar(450) COLLATE Latin1_General_100_BIN2` (`_KEY_COLLATION`); a value past a column's length is refused (`_check_lengths`), never cut, and a key past its index (error 1946) is a `CONFIG_ERROR`.
+  - A text key column is `nvarchar(450) COLLATE Latin1_General_100_BIN2` (`_KEY_COLLATION`); a value past a column's length is refused (`_check_lengths`), never cut, and a key past its index (error 1946) is a `CONFIG_ERROR`. A column that joins the key after the table was made takes that form (`_make_key_column`: unbounded text or binary to the key's length, any text to the key collation); one already holding longer values is a `CONFIG_ERROR`.
   - A value that doesn't convert names its column (`TRY_CONVERT`), never SQL Server's message, which carries the value.
   - The staging lock is `sp_getapplock` with `@LockOwner = 'Session'`, released in `close()`.
   - A failed `ALTER COLUMN` rolls back the whole transaction, savepoints included. Never catch one mid-transaction and carry on: commit first and attempt it alone (`_rebuild`), or raise (`_alter`).
@@ -165,7 +165,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - An exception raised inside batches delta-rs consumes comes back as a `DeltaError` with a traceback: feed batches through `_Feed`, which raises the original.
   - Parenthesize every DataFusion condition: it reads `a IS DISTINCT FROM 'x' AND b` as `a IS DISTINCT FROM ('x' AND b)`.
   - A marker is cleared by setting its key to `""` after the commit that filled the column (`set_column_metadata` merges, so `{}` clears nothing).
-  - NOT NULL isn't mirrored: key columns are NOT NULL, the rest nullable.
+  - NOT NULL isn't mirrored: key columns are NOT NULL, the rest nullable. One that leaves the key with an edit is made nullable (`drop_column_not_null`, or in a rewrite's schema).
 - `WriteResult` counts are `None` when unknown, never a guessed zero. "Updated" means rewritten.
 - **The strategy matrix** (`validate_capabilities`, mirrored in `api/catalog.py` and the web contract):
   - REPLACE requires FULL_LOAD;
