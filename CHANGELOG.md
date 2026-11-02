@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.2](https://github.com/nathan-sauer/DataRoute/compare/v0.9.1...v0.9.2) (2026-11-02)
+
+
+### Bug fixes
+
+* check a destination schema exists by its exact name again ([4cfd9ef](https://github.com/nathan-sauer/DataRoute/commit/4cfd9ef789ad8db6fe336e18005b27556b219068)), closes [#158](https://github.com/nathan-sauer/DataRoute/issues/158)
+* compare places as their database compares names ([703bbf3](https://github.com/nathan-sauer/DataRoute/commit/703bbf38770afb46125e6d0d26cbeab823820334)), closes [#158](https://github.com/nathan-sauer/DataRoute/issues/158)
+* find a SQL Server schema listed in another case at pre-flight ([4a24cd0](https://github.com/nathan-sauer/DataRoute/commit/4a24cd093a4ec18a457f6487059fc71e7961ef93)), closes [#158](https://github.com/nathan-sauer/DataRoute/issues/158)
+
 ## [0.9.1](https://github.com/nathan-sauer/DataRoute/compare/v0.9.0...v0.9.1) (2026-11-01)
 
 
