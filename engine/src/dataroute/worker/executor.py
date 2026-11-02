@@ -97,6 +97,8 @@ class _ShuttingDown(Exception):
 
 
 class _PipelineDisabled(Exception):
+    # The pipeline doesn't take this run any more (disabled, or paused for a scheduled one): its
+    # message says which.
     pass
 
 
@@ -225,9 +227,14 @@ class RunExecutor:
             if pipeline is None:
                 raise PipelineConfigError(f"Pipeline {run.pipeline_id} not found for run {run_id}")
             # DISABLED is a hard stop (a delete relies on it to keep new work out), but a run
-            # queued before the disable is still claimed. Paused only stops the schedule.
+            # queued before the disable is still claimed. Paused stops the schedule: a run the
+            # scheduler queued is canceled, as the pause cancels those already queued (#127), and
+            # this one was queued by a scheduler that read the pipeline before the pause
+            # committed. A manual run still runs while paused.
             if pipeline.status == PipelineStatus.DISABLED:
-                raise _PipelineDisabled()
+                raise _PipelineDisabled("The pipeline was disabled before this run started.")
+            if pipeline.status == PipelineStatus.PAUSED and run.scheduled_for is not None:
+                raise _PipelineDisabled("The pipeline was paused before this run started.")
             source_cfg = self._session.get(Connection, pipeline.source_config_id)
             dest_cfg = self._session.get(Connection, pipeline.destination_config_id)
             if source_cfg is None or dest_cfg is None:
@@ -462,11 +469,9 @@ class RunExecutor:
             outcome = "handed_back"
             self._hand_back(run_id, token)
 
-        except _PipelineDisabled:
+        except _PipelineDisabled as exc:
             outcome = "canceled"
-            finished = self._finish(
-                run_id, token, RunStatus.CANCELED, "The pipeline was disabled before this run started."
-            )
+            finished = self._finish(run_id, token, RunStatus.CANCELED, str(exc))
 
         except PipelineConfigError as exc:
             outcome = "config_error"

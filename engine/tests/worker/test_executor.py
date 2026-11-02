@@ -252,6 +252,24 @@ def test_a_run_for_a_paused_pipeline_still_executes(session, tenant):
     assert run.status == RunStatus.SUCCEEDED
 
 
+def test_a_run_the_scheduler_queued_for_a_paused_pipeline_is_canceled(session, tenant):
+    # #127: a pause cancels what the scheduler queued, but a scheduler that read the pipeline
+    # before the pause committed can still insert one after it (Copilot's review of #170). The run
+    # above (a manual one, scheduled_for NULL) still executes.
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    pipeline.status = PipelineStatus.PAUSED
+    run.scheduled_for = datetime.now(timezone.utc)
+    session.commit()
+    registry = MagicMock()
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.refresh(run)
+    assert (run.status, run.error_message) == (RunStatus.CANCELED, "The pipeline was paused before this run started.")
+    registry.get_source.assert_not_called()
+    assert session.get(RunClaim, run.id) is None
+
+
 def test_shutdown_is_noticed_between_records_not_only_when_a_batch_fills(session, tenant):
     # The shutdown and lost-claim checks ran only once `batch_size` records had arrived, so a
     # source that trickles rows kept the run going long after a stop was requested.
