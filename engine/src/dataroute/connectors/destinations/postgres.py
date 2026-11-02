@@ -603,7 +603,7 @@ class PostgresDestination(BaseDestination):
             )
 
         # Before the columns: NOT NULL can't be dropped from a column the old key still holds.
-        replaced = self._replace_conflicting_key(cur, schema, table, pk_cols)
+        replaced = self._replace_conflicting_key(cur, schema, table, pk_cols, source_schema)
         if replaced:
             changes.append(replaced)
 
@@ -714,12 +714,14 @@ class PostgresDestination(BaseDestination):
                 )
         return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source)
 
-    def _replace_conflicting_key(self, cur, schema, table, pk_cols) -> dict | None:
+    def _replace_conflicting_key(self, cur, schema, table, pk_cols, source_schema) -> dict | None:
         # A table made with the pipeline's earlier key keeps its PRIMARY KEY after the key is
         # edited, and that one rejects rows the new key allows: every merge then failed on it and
-        # was retried (#133). It goes when it can reject such rows, that is unless its columns
-        # include all the new key's; the unique index on the new key is made below, in the same
-        # transaction. The final table is DataRoute's, but something else may depend on its key.
+        # was retried (#133). It goes when it can reject such rows: when its columns don't include
+        # all the new key's, or when one of them left the key and must now take NULL (nullable at
+        # the source, or gone from it), which a PRIMARY KEY column never does. The unique index on
+        # the new key is made below, in the same transaction. The final table is DataRoute's, but
+        # something else may depend on its key.
         if not pk_cols:
             return None
         cur.execute(
@@ -737,7 +739,11 @@ class PostgresDestination(BaseDestination):
         if row is None:
             return None
         name, old_cols = row
-        if set(pk_cols) <= set(old_cols):
+        loosened = [
+            c for c in old_cols
+            if c not in pk_cols and (c not in source_schema.columns or c not in source_schema.not_null)
+        ]
+        if set(pk_cols) <= set(old_cols) and not loosened:
             return None
         cur.execute("SAVEPOINT dr_key")
         try:

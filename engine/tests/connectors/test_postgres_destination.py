@@ -1963,6 +1963,19 @@ def test_a_key_within_the_old_primary_key_keeps_it(pg_config):
     assert not [c for c in changes.changes if c["change"] == "key_replaced"]
 
 
+def test_a_column_that_leaves_the_key_and_takes_null_replaces_the_old_primary_key(pg_config):
+    # (id) is within (id, region), but region may now be NULL, which a PRIMARY KEY column never
+    # takes: kept, the key refused DROP NOT NULL and every run failed on it.
+    _key_merge(pg_config, ["id", "region"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id", "region"})
+
+    changes = _key_merge(pg_config, ["id"], [{"id": 2, "region": None, "name": "b"}], not_null={"id"})
+
+    assert _primary_key(pg_config, "users") is None
+    assert {"column": "id", "change": "key_replaced", "from": "id, region", "to": "id"} in changes.changes
+    assert {"column": "region", "change": "not_null_dropped"} in changes.changes
+    assert _rows(pg_config, "SELECT id, region FROM users ORDER BY id") == [(1, "eu"), (2, None)]
+
+
 def test_an_old_primary_key_something_depends_on_is_a_config_error(pg_config):
     _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id", "region"})
     _exec(pg_config, "CREATE TABLE orders (user_id int REFERENCES users (id))")

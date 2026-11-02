@@ -682,6 +682,32 @@ def test_a_key_within_the_old_primary_key_keeps_it(cfg):
     assert not [c for c in changes.changes if c["change"] == "key_replaced"]
 
 
+def test_a_column_that_leaves_the_key_and_takes_null_replaces_the_old_primary_key(cfg):
+    # (id) is within (id, n), but n may now be NULL, which a PRIMARY KEY column never takes.
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id", "n"])
+    loose = SourceSchema(stream="users", columns=KEYED.columns, not_null={"id"})
+
+    _, changes = _load(cfg, [_rec({"id": 2, "n": None, "name": "b"})], schema=loose, pk=["id"])
+
+    assert _primary_key(cfg) == []
+    assert {"column": "id", "change": "key_replaced", "from": "id, n", "to": "id"} in changes.changes
+    assert {"column": "n", "change": "not_null_dropped"} in changes.changes
+    assert sorted(_sql(cfg, "SELECT id, n FROM {s}.users")) == [(1, 1), (2, None)]
+
+
+def test_a_failed_key_change_keeps_the_old_primary_key_through_a_rebuild(cfg):
+    # A rebuild commits before it alters; one in the same run as a key change used to commit the
+    # old key's drop, and the new key's duplicates then left the table with no key at all.
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"}), _rec({"id": 2, "n": 1, "name": "b"})], schema=KEYED, pk=["id"])
+    retyped = SourceSchema(stream="users", columns={**KEYED.columns, "name": "integer"}, not_null=KEYED.not_null)
+
+    with pytest.raises(PipelineConfigError, match="duplicate primary keys"):
+        _load(cfg, [_rec({"id": 3, "n": 2, "name": 1})], schema=retyped, pk=["n"], policy=TypeChangePolicy.REBUILD)
+
+    assert _primary_key(cfg) == ["id"]
+    assert _type(cfg, "users", "name") == "nvarchar(max)"
+
+
 def test_an_old_primary_key_something_depends_on_is_a_config_error(cfg):
     _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id"])
     _sql(cfg, "CREATE TABLE {s}.orders (user_id int REFERENCES {s}.users (id))")
@@ -727,3 +753,21 @@ def test_a_column_too_long_to_join_the_key_is_a_config_error(cfg):
         _load(cfg, [_rec({"id": 1, "code": "short", "name": "x"})], schema=CODED, pk=["id", "code"])
     assert _type(cfg, "users", "code") == "nvarchar(max)"
 
+
+def test_a_bounded_column_that_joins_the_key_takes_the_source_s_wider_type(cfg):
+    # Not yet indexed, it can still widen: changed to the key collation alone, it stayed at 10
+    # characters, refused longer values, and the next run's widening then hit the index.
+    narrow = SourceSchema(stream="users", columns={**CODED.columns, "code": "character varying(10)"},
+                          not_null=CODED.not_null)
+    wide = SourceSchema(stream="users", columns={**CODED.columns, "code": "character varying(20)"},
+                        not_null=CODED.not_null)
+    _load(cfg, [_rec({"id": 1, "code": "a", "name": "x"})], schema=narrow, pk=["id"])
+
+    _, changes = _load(cfg, [_rec({"id": 1, "code": "c" * 15, "name": "y"})], schema=wide, pk=["id", "code"])
+    _, again = _load(cfg, [_rec({"id": 2, "code": "c" * 20, "name": "z"})], schema=wide, pk=["id", "code"])
+
+    assert _type(cfg, "users", "code") == "nvarchar(20)"
+    assert _collation(cfg, "users", "code") == "Latin1_General_100_BIN2"
+    assert {"column": "code", "change": "converted", "from": "nvarchar(10)", "to": "nvarchar(20)"} in changes.changes
+    assert again.changes == []
+    assert len(_sql(cfg, "SELECT 1 FROM {s}.users")) == 3

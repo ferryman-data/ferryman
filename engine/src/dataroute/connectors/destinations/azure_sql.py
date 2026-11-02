@@ -554,25 +554,22 @@ class AzureSqlDestination(BaseDestination):
             self._run(f"ALTER TABLE {final} ADD {_qi(_CURATED_TS)} datetimeoffset(6) NULL")
         if _CURATED_DELETED not in existing:
             self._run(f"ALTER TABLE {final} ADD {_qi(_CURATED_DELETED)} datetimeoffset(6) NULL")
-        # Before the columns: SQL Server won't alter a column the old key still holds.
-        replaced = self._replace_conflicting_key(schema, table, pk)
-        if replaced:
-            changes.append(replaced)
+        # Before the columns: SQL Server won't alter a column the old key still holds, and a
+        # rebuild below commits, which must never fall between dropping the old key and making the
+        # unique index on the new one.
+        keyed = self._take_key(schema, table, source_schema, existing, pk)
+        if keyed:
+            changes += keyed
+            added |= {c["column"] for c in keyed if c["change"] == "added"}
+            existing = self._columns(schema, table)
 
         for name, src_type in source_schema.columns.items():
             target = _target_type(src_type, key=name in pk)
             if name not in existing:
-                collation = _KEY_COLLATION if name in pk else None
-                self._run(f"ALTER TABLE {final} ADD {self._column_def(name, target, True, collation)}")
+                self._run(f"ALTER TABLE {final} ADD {self._column_def(name, target, True)}")
                 changes.append({"column": name, "change": "added", "to": target})
                 added.add(name)
                 continue
-            if name in pk:
-                keyed = self._make_key_column(schema, table, name, existing[name], target)
-                if keyed is not None:
-                    if keyed:
-                        changes.append(keyed)
-                    continue
             current = existing[name]["type"]
             if current == target:
                 continue
@@ -632,20 +629,6 @@ class AzureSqlDestination(BaseDestination):
                 "let it hold NULL now that the source no longer has it",
             )
 
-        if pk and not self._has_unique_on(schema, table, pk):
-            index = _unique_index_name(table)
-            # Index names are per table in SQL Server: one already here under this name is
-            # DataRoute's, from an earlier key.
-            if self._rows("SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(?) AND name = ?", final, index):
-                self._run(f"DROP INDEX {_qi(index)} ON {final}")
-            try:
-                self._run(f"CREATE UNIQUE INDEX {_qi(index)} ON {final} ({', '.join(_qi(c) for c in pk)})")
-            except self._pyodbc().IntegrityError:
-                raise PipelineConfigError(
-                    f"Final table {schema}.{table} has duplicate primary keys; "
-                    f"cannot create the unique index required for MERGE/CDC"
-                )
-
         marks = self._marks(schema, table)
         refill = [c for c in source_schema.columns if (marks.get(c) or "").startswith(_REFILLING)]
         not_in_source = [
@@ -672,23 +655,60 @@ class AzureSqlDestination(BaseDestination):
 
         return pyodbc
 
+    def _take_key(self, schema, table, source_schema, existing, pk) -> list[dict]:
+        # The key changes as one unit, with no commit inside it: the old PRIMARY KEY goes, the key
+        # columns take a key column's form, and the unique index on them is made. Done only while
+        # no unique index holds the key, since a column an index holds can't be altered.
+        changes: list[dict] = []
+        replaced = self._replace_conflicting_key(schema, table, pk, source_schema)
+        if replaced:
+            changes.append(replaced)
+        if not pk or self._has_unique_on(schema, table, pk):
+            return changes
+        final = self._ident(schema, table)
+        for name in pk:
+            if name not in source_schema.columns:
+                continue
+            target = _target_type(source_schema.columns[name], key=True)
+            if name not in existing:
+                self._run(f"ALTER TABLE {final} ADD {self._column_def(name, target, True, _KEY_COLLATION)}")
+                changes.append({"column": name, "change": "added", "to": target})
+                continue
+            keyed = self._make_key_column(schema, table, name, existing[name], target)
+            if keyed:
+                changes.append(keyed)
+        index = _unique_index_name(table)
+        # Index names are per table in SQL Server: one already here under this name is
+        # DataRoute's, from an earlier key.
+        if self._rows("SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(?) AND name = ?", final, index):
+            self._run(f"DROP INDEX {_qi(index)} ON {final}")
+        try:
+            self._run(f"CREATE UNIQUE INDEX {_qi(index)} ON {final} ({', '.join(_qi(c) for c in pk)})")
+        except self._pyodbc().IntegrityError:
+            raise PipelineConfigError(
+                f"Final table {schema}.{table} has duplicate primary keys; "
+                f"cannot create the unique index required for MERGE/CDC"
+            )
+        return changes
+
     def _make_key_column(self, schema, table, name, info, target) -> dict | None:
         # A column that joins the key after the table was made has a key column's form only by
         # chance: unbounded text or binary (nvarchar(max), varbinary(max)) can't be indexed, so
         # making the unique index on the key failed, a plain error retried until retries ran out,
         # and text compared ignoring case, where a key must not (_KEY_COLLATION). It takes the form
-        # a key column is made with. None: not this case, for the usual type rules; {}: only the
-        # collation changed.
+        # a key column is made with, and the source's type when that widens it, which it can't
+        # once indexed. None: nothing changed; {}: only the collation.
         current = info["type"]
         text = _base(target) in _TEXT
         if text:
             if _base(current) not in _TEXT:
                 return None
-            unbounded = _length(current) is None
-            if not unbounded and info["collation"] == _KEY_COLLATION:
+            if _length(current) is None or (_is_widening(current, target) and _keeps_values(current, target)):
+                new_type = target
+            else:
+                new_type = current
+            if new_type == current and info["collation"] == _KEY_COLLATION:
                 return None
-            # A bounded column keeps its type, a widening of it being the usual rules' to refuse.
-            new_type = target if unbounded else current
         elif target == _KEY_BINARY and current == "varbinary(max)":
             new_type = target
         else:
@@ -710,9 +730,10 @@ class AzureSqlDestination(BaseDestination):
         )
         return {"column": name, "change": "converted", "from": current, "to": new_type} if new_type != current else {}
 
-    def _replace_conflicting_key(self, schema: str, table: str, pk: list[str]) -> dict | None:
+    def _replace_conflicting_key(self, schema, table, pk, source_schema) -> dict | None:
         # As on Postgres (#133): a PRIMARY KEY from the pipeline's earlier key that can reject rows
-        # the new key allows goes, and the unique index on the new key is made below. A foreign key
+        # the new key allows goes (its columns don't include all the key's, or one that left the key
+        # must now take NULL), and _take_key makes the unique index on the new key. A foreign key
         # on it is checked first, never left to a failed ALTER mid-transaction.
         if not pk:
             return None
@@ -728,7 +749,11 @@ class AzureSqlDestination(BaseDestination):
             return None
         name = rows[0][0]
         old_cols = [r[1] for r in rows]
-        if set(pk) <= set(old_cols):
+        loosened = [
+            c for c in old_cols
+            if c not in pk and (c not in source_schema.columns or c not in source_schema.not_null)
+        ]
+        if set(pk) <= set(old_cols) and not loosened:
             return None
         if self._rows(
             "SELECT TOP 1 1 FROM sys.foreign_keys fk JOIN sys.key_constraints kc "
