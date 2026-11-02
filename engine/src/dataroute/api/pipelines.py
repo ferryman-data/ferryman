@@ -11,6 +11,7 @@ from sqlalchemy.orm import aliased
 
 from dataroute.api.connection_access import require_use
 from dataroute.api.places import assert_not_its_source, others_writing, target_label
+from dataroute.api.queued import cancel_queued
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import (
     apply_namespace,
@@ -595,6 +596,8 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         # it needs access to both; a rename or a schedule change doesn't.
         require_use(session, actor, row.source_config_id)
         require_use(session, actor, row.destination_config_id)
+        # A retry waiting out its backoff would run under the old behavior: the edit replaces it.
+        cancel_queued(session, [pipeline_id], "Canceled: the pipeline's behavior was changed", waiting_only=True)
         active = session.scalar(
             select(PipelineRun.id).where(
                 PipelineRun.pipeline_id == pipeline_id,
@@ -820,6 +823,9 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
     dest = None
     warnings: list[str] = []
     try:
+        # A retry waiting out its backoff goes with the pipeline; rolled back with the rest if the
+        # delete fails.
+        cancel_queued(session, [row.id], "Canceled: the pipeline was deleted", waiting_only=True)
         _assert_no_active_run(session, row.id)
         dest_row = session.get(Connection, row.destination_config_id)
         try:

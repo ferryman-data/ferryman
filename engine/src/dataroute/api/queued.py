@@ -1,0 +1,43 @@
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import delete, select, update
+
+from dataroute.alerts import record_run_finished
+from dataroute.db.models.pipeline_run import PipelineRun
+from dataroute.db.models.run_claim import RunClaim
+from dataroute.enums import RunStatus
+
+
+def cancel_queued(session, pipeline_ids, reason: str, *, waiting_only: bool) -> list[uuid.UUID]:
+    # Cancels, in the caller's transaction, the runs the scheduler queued for these pipelines that
+    # no worker has claimed: a retry waiting out its backoff, the next part of a capped read, a
+    # scheduled run. A manual run (scheduled_for NULL) is never one. waiting_only keeps it to those
+    # not yet due, which no worker can claim: what a delete, an edit, a restart, a move or Run now
+    # replaces (#126); a pause takes every one (#127). Guarded on QUEUED, so a run claimed
+    # meanwhile is left to the caller's "run in progress" check.
+    now = datetime.now(timezone.utc)
+    conditions = [
+        PipelineRun.pipeline_id.in_(list(pipeline_ids)),
+        PipelineRun.status == RunStatus.QUEUED,
+        PipelineRun.scheduled_for.is_not(None),
+    ]
+    if waiting_only:
+        conditions.append(PipelineRun.scheduled_for > now)
+    ids = list(session.scalars(select(PipelineRun.id).where(*conditions)))
+    if not ids:
+        return []
+    canceled = list(
+        session.scalars(
+            update(PipelineRun)
+            .where(PipelineRun.id.in_(ids), PipelineRun.status == RunStatus.QUEUED)
+            .values(status=RunStatus.CANCELED, completed_at=now, error_message=reason, claim_token=None, worker_id=None)
+            .returning(PipelineRun.id)
+            .execution_options(synchronize_session=False)
+        )
+    )
+    if canceled:
+        session.execute(delete(RunClaim).where(RunClaim.run_id.in_(canceled)))
+    for run_id in canceled:
+        record_run_finished(session, run_id)
+    return canceled

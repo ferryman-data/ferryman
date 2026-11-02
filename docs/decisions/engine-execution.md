@@ -120,3 +120,11 @@ There is no row hashing — dedup is by the business primary key in SQL (`ON CON
 
 - **What happened:** issue #123, from the 2026-10-28 review, reproduced by `test_a_failing_cleanup_keeps_the_columns_no_longer_in_the_source`. The run's `columns_not_in_source` update is pending until the RUNNING commit, and `_housekeep` runs between the two. A failed cleanup called `session.rollback()`, which discarded the update: the pipeline kept a stale list, and every later run recorded the same `no_longer_in_source` change again, for as long as the cleanup kept failing (a schema shared with another role's tables).
 - **The fix:** `_housekeep` runs each cleanup inside `session.begin_nested()`, so a failure rolls back only the cleanup's own session work (the pipeline-id query) and leaves the run's pending writes. Reordering the calls was rejected: any later write placed before a cleanup would bring the bug back.
+
+## A queued retry is replaced (2026-11-02)
+
+- **What happened:** issue #126, from the 2026-10-28 review. The scheduler's retry pass inserts a retry at once, QUEUED with `scheduled_for` at the end of its backoff, and a worker claims it only once due. QUEUED is an active status, so until then delete, a behavior edit, "Restart from…", Run now and a connection move all answered "run in progress": up to minutes at the defaults, exponentially more with later attempts.
+- **The fix:** `api/queued.cancel_queued`, in the caller's transaction: delete, a behavior edit, a restart, a connection move and Run now cancel the runs the scheduler queued that are not yet due, which is what they replace, then make their usual "run in progress" check. A due run can be claimed at any moment, so it still blocks.
+  - The update is guarded on QUEUED, so a run claimed meanwhile is left alone and the caller's check refuses. Each canceled run goes through `alerts.record_run_finished`, like every writer of a terminal status.
+- **After a cancel:** the latest run is the canceled one, so the scheduler's retry rule no longer applies and the pipeline follows its schedule again.
+- **Not done:** `api/runs.cancel_run` still writes CANCELED without `record_run_finished` (#135, item 1).
