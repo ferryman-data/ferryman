@@ -771,3 +771,18 @@ def test_a_bounded_column_that_joins_the_key_takes_the_source_s_wider_type(cfg):
     assert {"column": "code", "change": "converted", "from": "nvarchar(10)", "to": "nvarchar(20)"} in changes.changes
     assert again.changes == []
     assert len(_sql(cfg, "SELECT 1 FROM {s}.users")) == 3
+
+
+def test_unbounded_text_that_joins_the_key_never_takes_a_padded_type(cfg):
+    # With the source now character(10), the key type is nchar(10): converting into it padded every
+    # stored value with spaces, under any type_change. It takes the widest key form instead, which
+    # holds every value of the source's.
+    padded = SourceSchema(stream="users", columns={**CODED.columns, "code": "character(10)"}, not_null=CODED.not_null)
+    _load(cfg, [_rec({"id": 1, "code": "a", "name": "x"})], schema=CODED, pk=["id"])
+
+    _, changes = _load(cfg, [_rec({"id": 2, "code": "b", "name": "y"})], schema=padded, pk=["id", "code"])
+
+    assert _type(cfg, "users", "code") == "nvarchar(450)"
+    assert {"column": "code", "change": "converted", "from": "nvarchar(max)", "to": "nvarchar(450)"} in changes.changes
+    assert sorted(_sql(cfg, "SELECT id, code FROM {s}.users")) == [(1, "a"), (2, "b")]
+

@@ -697,13 +697,17 @@ class AzureSqlDestination(BaseDestination):
         # making the unique index on the key failed, a plain error retried until retries ran out,
         # and text compared ignoring case, where a key must not (_KEY_COLLATION). It takes the form
         # a key column is made with, and the source's type when that widens it, which it can't
-        # once indexed. None: nothing changed; {}: only the collation.
+        # once indexed. Unbounded text takes the widest key form, never the source's type: a
+        # narrower one keeps the wider column, as anywhere, and nchar(n) would pad every value.
+        # None: nothing changed; {}: only the collation.
         current = info["type"]
         text = _base(target) in _TEXT
         if text:
             if _base(current) not in _TEXT:
                 return None
-            if _length(current) is None or (_is_widening(current, target) and _keeps_values(current, target)):
+            if _length(current) is None:
+                new_type = _KEY_TEXT
+            elif _is_widening(current, target) and _keeps_values(current, target):
                 new_type = target
             else:
                 new_type = current
