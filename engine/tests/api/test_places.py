@@ -131,9 +131,11 @@ def test_a_blob_folder_sent_with_slashes_is_the_folder_it_names():
         )
 
 
-def test_preflight_finds_a_sqlserver_schema_listed_in_another_case(mocker):
-    # Copilot's review of #168: the wizard took sales for the listed SALES, and pre-flight then
-    # refused the pipeline, saying the schema doesn't exist. Postgres keeps them apart.
+def test_preflight_checks_a_schema_exists_by_its_exact_name_even_on_sqlserver(mocker):
+    # Folding case is safe only where it refuses (the collision checks). Here it would pass sales
+    # beside a listed SALES on a database whose collation is case-sensitive, and the run, which
+    # checks the exact name (executor._require_namespace), would then end CONFIG_ERROR (Copilot's
+    # reviews of #168).
     from dataroute.api.pipelines import _destination_problem
     from dataroute.connectors.destinations.azure_sql import AzureSqlDestination
 
@@ -141,8 +143,10 @@ def test_preflight_finds_a_sqlserver_schema_listed_in_another_case(mocker):
     listed.list_namespaces.return_value = ["SALES"]
     mocker.patch("dataroute.api.pipelines._connected_destination", return_value=listed)
     sql = Connection(id=uuid.uuid4(), name="sql", connector="azuresql", config={"server": "s", "database": "d"})
-    pg = Connection(id=uuid.uuid4(), name="pg", connector="postgres", config=_CFG)
-    target = {"namespace": "sales", "table": "orders"}
 
-    assert _destination_problem(None, None, AzureSqlDestination(), sql, target, "orders") is None
-    assert "does not exist" in _destination_problem(None, None, PostgresDestination(), pg, target, "orders")
+    assert "does not exist" in _destination_problem(
+        None, None, AzureSqlDestination(), sql, {"namespace": "sales", "table": "orders"}, "orders"
+    )
+    assert _destination_problem(
+        None, None, AzureSqlDestination(), sql, {"namespace": "SALES", "table": "orders"}, "orders"
+    ) is None

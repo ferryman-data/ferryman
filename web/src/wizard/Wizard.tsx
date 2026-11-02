@@ -207,11 +207,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       ? suggestion
       : baseTable)
   const takenBy = hasTarget ? (writtenBy(targetNamespace, targetTable)?.pipeline.name ?? null) : null
+  // Exactly, as pre-flight and the run check it: only the collision checks fold case, where
+  // folding can only refuse a place, never pass a schema the database doesn't have.
   const nsMissing = Boolean(
-    destNsInfo?.creatable &&
-      destNamespaces &&
-      targetNamespace &&
-      !destNamespaces.some((n) => sameName(n, targetNamespace)),
+    destNsInfo?.creatable && destNamespaces && targetNamespace && !destNamespaces.includes(targetNamespace),
   )
   const destNoun = (destNsInfo?.label ?? '').toLowerCase()
   const limit = nameLimit(destConnector)

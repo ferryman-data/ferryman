@@ -1323,6 +1323,16 @@ describe('Wizard destination target', () => {
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('checks a schema exists by its exact name, even where the destination ignores case', async () => {
+    // Only the collision checks fold case: pre-flight and the run check the listed schemas
+    // exactly, so a schema the wizard passed here would only fail there.
+    vi.mocked(api.catalogConnectors).mockResolvedValue(catalog({ ignoreCase: true }))
+    destNamespaces = ['public', 'SALES']
+    await toDestination()
+
+    await screen.findByText(/Schema 'sales' doesn't exist on the destination/)
+  })
+
   it('keeps tables differing in case apart where the destination does', async () => {
     vi.mocked(api.listTargets).mockResolvedValue({
       targets: [{ namespace: 'SALES', table: 'Orders', pipeline: { id: 'p1', name: 'sales-orders' } }],
