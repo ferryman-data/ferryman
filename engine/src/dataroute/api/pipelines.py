@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from dataroute.api.connection_access import require_use
-from dataroute.api.places import assert_not_its_source, others_writing, target_label
+from dataroute.api.places import assert_not_its_source, others_writing, same_name, target_label
 from dataroute.connectors.registry import get_registry
 from dataroute.connectors.validation import (
     apply_namespace,
@@ -409,7 +409,8 @@ def _destination_problem(session, fernet, dst, dst_row, target_config, stream) -
     conn = None
     try:
         conn = _connected_destination(session, fernet, dst_row, namespace=(target_config or {}).get("namespace"))
-        if namespace not in conn.list_namespaces():
+        # As the database compares names: SQL Server lists SALES for a schema written sales.
+        if not any(same_name(dst, namespace, n) for n in conn.list_namespaces()):
             return (
                 f"{dst.namespace_label} '{namespace}' does not exist on the destination (or the "
                 "login cannot see it). Create it in the destination step."

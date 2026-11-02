@@ -129,3 +129,20 @@ def test_a_blob_folder_sent_with_slashes_is_the_folder_it_names():
         assert_not_its_source(
             AzureBlobSource(), conn, AzureBlobDestination(), conn, None, {"namespace": "raw", "table": "orders"}, "/orders/",
         )
+
+
+def test_preflight_finds_a_sqlserver_schema_listed_in_another_case(mocker):
+    # Copilot's review of #168: the wizard took sales for the listed SALES, and pre-flight then
+    # refused the pipeline, saying the schema doesn't exist. Postgres keeps them apart.
+    from dataroute.api.pipelines import _destination_problem
+    from dataroute.connectors.destinations.azure_sql import AzureSqlDestination
+
+    listed = mocker.Mock()
+    listed.list_namespaces.return_value = ["SALES"]
+    mocker.patch("dataroute.api.pipelines._connected_destination", return_value=listed)
+    sql = Connection(id=uuid.uuid4(), name="sql", connector="azuresql", config={"server": "s", "database": "d"})
+    pg = Connection(id=uuid.uuid4(), name="pg", connector="postgres", config=_CFG)
+    target = {"namespace": "sales", "table": "orders"}
+
+    assert _destination_problem(None, None, AzureSqlDestination(), sql, target, "orders") is None
+    assert "does not exist" in _destination_problem(None, None, PostgresDestination(), pg, target, "orders")

@@ -43,12 +43,17 @@ def targets_on(session, dst, row) -> list[tuple]:
     ]
 
 
+def same_name(connector, a: str | None, b: str | None) -> bool:
+    # Two names in one database, compared as that database compares them (names_ignore_case).
+    # Folding where the database wouldn't only refuses a place.
+    if connector.names_ignore_case and a is not None and b is not None:
+        return a.lower() == b.lower()
+    return a == b
+
+
 def same_place(connector, a: tuple, b: tuple) -> bool:
-    # Two (namespace, table) places in one database, compared as that database compares names
-    # (names_ignore_case). Folding where the database wouldn't only refuses a place.
-    if connector.names_ignore_case:
-        a, b = (tuple(v.lower() if isinstance(v, str) else v for v in p) for p in (a, b))
-    return tuple(a) == tuple(b)
+    # Two (namespace, table) places in one database, each name compared as by same_name.
+    return len(a) == len(b) and all(same_name(connector, x, y) for x, y in zip(a, b))
 
 
 def target_label(namespace: str | None, table: str) -> str:
