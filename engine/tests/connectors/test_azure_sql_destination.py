@@ -12,6 +12,7 @@ from dataroute.connectors.destinations.azure_sql import (
     _kept_name,
     _target_type,
     _text,
+    _unique_index_name,
 )
 from dataroute.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
 from dataroute.errors import PipelineConfigError
@@ -807,4 +808,17 @@ def test_a_column_that_joins_the_key_with_another_type_is_a_config_error(cfg):
         _load(cfg, [_rec({"id": 2, "code": 7, "name": "y"})], schema=retyped, pk=["id", "code"])
     assert _primary_key(cfg) == ["id"]
     assert _type(cfg, "users", "code") == "nvarchar(max)"
+
+
+def test_an_index_under_the_key_index_s_name_that_can_t_hold_the_key_is_replaced(cfg):
+    # Not unique, on the key's columns: kept, making the key's index failed on its name, a plain
+    # error retried until retries ran out.
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id", "n"])
+    index = _unique_index_name("users")
+    _sql(cfg, f"CREATE INDEX {index} ON {{s}}.users (id)")
+
+    _load(cfg, [_rec({"id": 2, "n": 1, "name": "b"})], schema=KEYED, pk=["id"])
+
+    assert _sql(cfg, "SELECT is_unique FROM sys.indexes WHERE object_id = OBJECT_ID(?) AND name = ?",
+                f"{cfg['schema']}.users", index) == [(True,)]
 

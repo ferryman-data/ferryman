@@ -741,21 +741,23 @@ class AzureSqlDestination(BaseDestination):
     def _drop_stale_key_index(self, schema, table, pk) -> None:
         # As on Postgres: DataRoute's unique index from an earlier key keeps enforcing it, so one
         # on other columns than the key goes, and _take_key makes it again on the key unless
-        # something else holds it. Index names are per table in SQL Server: one here under this
-        # name is DataRoute's. A foreign key on it is checked first, as for the primary key.
+        # something else holds it. So does one under this name that can't hold the key (not
+        # unique, or filtered), or making the key's index would fail on its name every run.
+        # Index names are per table in SQL Server: one here under this name is DataRoute's. A
+        # foreign key on it is checked first, as for the primary key.
         if not pk:
             return
         final = self._ident(schema, table)
         index = _unique_index_name(table)
         rows = self._rows(
-            "SELECT i.index_id, c.name FROM sys.indexes i "
+            "SELECT i.index_id, c.name, i.is_unique, i.has_filter FROM sys.indexes i "
             "JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id "
             "JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id "
             "WHERE i.object_id = OBJECT_ID(?) AND i.name = ? AND ic.is_included_column = 0",
             final, index,
         )
         cols = [r[1] for r in rows]
-        if not rows or sorted(cols) == sorted(pk):
+        if not rows or (sorted(cols) == sorted(pk) and rows[0][2] and not rows[0][3]):
             return
         if self._rows(
             "SELECT TOP 1 1 FROM sys.foreign_keys WHERE referenced_object_id = OBJECT_ID(?) AND key_index_id = ?",

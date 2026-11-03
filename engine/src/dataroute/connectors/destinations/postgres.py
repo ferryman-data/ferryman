@@ -778,7 +778,8 @@ class PostgresDestination(BaseDestination):
             "SELECT array_agg(a.attname) FROM pg_index i "
             "JOIN pg_class ic ON ic.oid = i.indexrelid "
             "JOIN pg_namespace n ON n.oid = ic.relnamespace "
-            "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey::int2[]) "
+            "JOIN pg_attribute a ON a.attrelid = i.indrelid "
+            "AND a.attnum = ANY((i.indkey::int2[])[0:i.indnkeyatts - 1]) "
             "WHERE n.nspname = %s AND ic.relname = %s "
             "AND i.indrelid = to_regclass(format('%%I.%%I', %s::text, %s::text))",
             (schema, index, schema, table),

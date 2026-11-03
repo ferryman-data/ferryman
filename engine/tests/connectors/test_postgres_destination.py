@@ -1994,6 +1994,19 @@ def test_a_key_changed_and_back_drops_the_unique_index_of_the_key_between(pg_con
     assert _rows(pg_config, "SELECT id, region FROM users ORDER BY region") == [(1, "eu"), (1, "us")]
 
 
+def test_a_key_index_with_included_columns_is_kept(pg_config):
+    # INCLUDE columns aren't part of the index's key: one on (id) INCLUDE (name) is the key's.
+    both = {"id", "region"}
+    _key_merge(pg_config, ["id", "region"], [{"id": 1, "region": "eu", "name": "a"}], not_null=both)
+    _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null=both)
+    (index,) = [n for n, d in _unique_indexes(pg_config, "users") if d.endswith("(id)")]
+    _exec(pg_config, f"DROP INDEX {index}; CREATE UNIQUE INDEX {index} ON users (id) INCLUDE (name)")
+
+    _key_merge(pg_config, ["id"], [{"id": 2, "region": "eu", "name": "b"}], not_null=both)
+
+    assert [d for n, d in _unique_indexes(pg_config, "users") if n == index][0].endswith("(id) INCLUDE (name)")
+
+
 def test_a_row_without_a_value_in_a_replaced_key_is_a_config_error(pg_config):
     # The unique index on the new key takes any number of NULLs, and ON CONFLICT never matches
     # them: the row was inserted again on every run. A table made here refuses it through its
