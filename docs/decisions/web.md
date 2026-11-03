@@ -536,8 +536,10 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
   - **Key:** it shows as saved, read-only.
   - **Cursor:** the picker offers only the saved cursor.
   - **Said once:** one visible line says why.
-  - **Everything else** can change, as the server lets it. A switch to `INCREMENTAL` with no saved cursor can't be saved, since no cursor can be chosen.
+  - **Read strategy:** stays as saved too (Copilot's review of #179). Without the schema no other strategy can be checked: CDC needs a change feed (`cdc`), INCREMENTAL a cursor. A switch to CDC on a folder of files was offered and saved, and the next run failed.
+  - **Everything else** can change, as the server lets it: write mode, delete strategy, type change, name and schedule.
 - **Not chosen:**
   - Making a behavior edit need `connections:use`, which would take edits away from such roles.
   - Making `pipelines:update` imply `connections:use`, which would change what a custom role grants.
+- **A pick the schema rules out once it arrives (Copilot's review of #179):** CDC chosen before the schema came back stayed selected after `cdc: false` hid it, and Save sent it. Now an unsaved pick the schema rules out goes back to the saved strategy, as the wizard's correction does. A saved one stays, with its notice, and Save refuses any strategy `readReason` rules out.
 

@@ -221,6 +221,25 @@ describe('PipelineEditForm', () => {
     await waitFor(() => expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull())
   })
 
+  it('moves a CDC picked before the schema arrives back to the saved strategy when the schema rules it out', async () => {
+    // Left selected, it was hidden and still saved, and the next run failed.
+    stubCatalog()
+    vi.spyOn(api, 'catalogOptions').mockResolvedValue({
+      ...options,
+      read_strategies: [...options.read_strategies, { value: 'CDC', description: 'the change feed' }],
+    })
+    let answer: (v: unknown) => void = () => {}
+    vi.spyOn(api, 'streamSchema').mockImplementation(() => new Promise((r) => (answer = r)) as never)
+    renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
+    fireEvent.click(await screen.findByRole('radio', { name: /^CDC/ }))
+    expect(screen.getByRole('radio', { name: /^CDC/ })).toBeChecked()
+
+    await act(async () => answer({ columns: { id: 'integer' }, cdc: false }))
+
+    await waitFor(() => expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull())
+    expect(screen.getByRole('radio', { name: /^FULL_LOAD/ })).toBeChecked()
+  })
+
   // #177: pipelines:update doesn't imply connections:use, which reading the columns needs.
   describe('for a role that may update pipelines but not read their sources', () => {
     beforeEach(() => {
@@ -234,6 +253,19 @@ describe('PipelineEditForm', () => {
       expect(api.streamSchema).not.toHaveBeenCalled()
       expect(screen.getByText('id', { selector: 'p.mono' })).toBeTruthy()
       expect(screen.queryByText(/Couldn't load/)).toBeNull()
+    })
+
+    it('offers only the saved read strategy, since no other can be checked without the schema', async () => {
+      // CDC on a folder of files, or INCREMENTAL without a cursor, would be saved and fail the run.
+      stubCatalog()
+      vi.spyOn(api, 'catalogOptions').mockResolvedValue({
+        ...options,
+        read_strategies: [...options.read_strategies, { value: 'CDC', description: 'the change feed' }],
+      })
+      renderForm(pipeline())
+      expect(await screen.findByRole('radio', { name: /^INCREMENTAL/ })).toBeChecked()
+      expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull()
+      expect(screen.queryByRole('radio', { name: /^FULL_LOAD/ })).toBeNull()
     })
 
     it('saves a change to the rest with the key and cursor as they were', async () => {

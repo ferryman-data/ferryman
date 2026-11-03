@@ -33,7 +33,7 @@ interface Props {
 export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props) {
   const toast = useToast()
   // Reading the table's columns needs connections:use, which pipelines:update doesn't imply
-  // (#177). Without it the key and cursor stay as saved; the rest can change, as the server lets it.
+  // (#177). Without it the read strategy, key and cursor stay as saved; the rest can change.
   const canReadColumns = useCan()('connections:use')
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connectors, setConnectors] = useState<ConnectorCatalogEntry[]>([])
@@ -151,6 +151,9 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   // that orders).
   const noIncremental = cursorColumns?.length === 0
   const readReason = (rs: string) => {
+    // Without the table's schema no other strategy can be checked (CDC needs a change feed,
+    // INCREMENTAL a cursor), so the saved one stays.
+    if (!canReadColumns && rs !== pipeline.read_strategy) return "your role can't read this table"
     if (supportedRead.length && !supportedRead.includes(rs)) return `source doesn't support ${rs}`
     if (rs === 'CDC' && noCdc) return 'this table has no change feed to read'
     return rs === 'INCREMENTAL' && noIncremental ? "this table can't be read incrementally" : null
@@ -188,6 +191,20 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readStrategy, writeMode, options, destConnector])
 
+  // A strategy picked before the table's schema arrived, which it then rules out (CDC on a folder
+  // of files), goes back to the saved one, as the wizard's correction does; left selected, it was
+  // hidden and still saved, and the next run failed. A saved one it rules out stays, with its
+  // notice, and blocks Save.
+  useEffect(() => {
+    if (readStrategy !== pipeline.read_strategy && readReason(readStrategy)) {
+      // Deliberate: the schema it depends on arrives asynchronously.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setReadStrategy(pipeline.read_strategy)
+    }
+    // readReason is rebuilt each render from these.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readStrategy, noCdc, noIncremental, supportedRead])
+
   const togglePk = (col: string) =>
     setPrimaryKey((pk) => (pk.includes(col) ? pk.filter((c) => c !== col) : [...pk, col]))
 
@@ -209,6 +226,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const canSave =
     Boolean(name.trim()) &&
     primaryKey.length > 0 &&
+    !readReason(readStrategy) &&
     !writeReason(writeMode) &&
     !deleteReason(deleteStrategy) &&
     (readStrategy !== 'INCREMENTAL' || Boolean(cursor))
@@ -294,7 +312,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
       {!canReadColumns && (
         <p className="muted small" role="status">
           Your role can't read the columns of {pipeline.stream}: that needs “Browse tables and schemas through
-          a connection's credentials”. The key and the cursor stay as saved; everything else can change.
+          a connection's credentials”. The read strategy, the key and the cursor stay as saved; everything
+          else can change.
         </p>
       )}
 
