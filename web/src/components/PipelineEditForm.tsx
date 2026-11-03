@@ -17,6 +17,7 @@ import ScheduleFields, { RunTimeoutField } from './ScheduleFields'
 import { buildScheduleConfig } from '../lib/schedule'
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
+import { useCan } from '../auth/permissions'
 
 // No connector catalog yet: one array, as in Wizard.tsx.
 const NO_STRATEGIES: string[] = []
@@ -31,6 +32,9 @@ interface Props {
 // behaves identically to creating.
 export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props) {
   const toast = useToast()
+  // Reading the table's columns needs connections:use, which pipelines:update doesn't imply
+  // (#177). Without it the key and cursor stay as saved; the rest can change, as the server lets it.
+  const canReadColumns = useCan()('connections:use')
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connectors, setConnectors] = useState<ConnectorCatalogEntry[]>([])
   const [columns, setColumns] = useState<Record<string, string>>({})
@@ -82,8 +86,10 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   // its route, and the columns are read with them; only an x-editable one (how new files are found)
   // can change, and it decides no columns.
   const savedReadOptions = (pipeline.read_config as { options?: ReadOptions } | null)?.options
+  const savedCursor = (pipeline.read_config as { cursor_column?: string } | null)?.cursor_column
   // The route is locked, so the schema is fetched once for the PK picker and cursor list.
   useEffect(() => {
+    if (!canReadColumns) return
     void api
       .streamSchema(
         pipeline.source_connection_id,
@@ -108,7 +114,6 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             `Primary key column ${goneKey.join(', ')} no longer exists in ${pipeline.stream} and was deselected. Pick the new key.`,
           )
         }
-        const savedCursor = (pipeline.read_config as { cursor_column?: string } | null)?.cursor_column
         const followable = (c: string) =>
           Object.hasOwn(s.columns, c) && (s.cursor_columns == null || s.cursor_columns.includes(c))
         if (pipeline.read_strategy === 'INCREMENTAL' && savedCursor && !followable(savedCursor)) {
@@ -194,7 +199,11 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const keyLocked = sourceKey.length > 0 && sameKey(sourceKey, pipeline.primary_key_columns)
   const keyDiffers = sourceKey.length > 0 && !keyLocked
 
-  const cursorChoices = cursorColumns ?? Object.keys(columns)
+  const cursorChoices = canReadColumns
+    ? (cursorColumns ?? Object.keys(columns))
+    : savedCursor
+      ? [savedCursor]
+      : []
   const cursor = cursorColumn || (cursorColumns?.length === 1 ? cursorColumns[0] : '')
 
   const canSave =
@@ -282,6 +291,13 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         <input value={description} onChange={(e) => setDescription(e.target.value)} />
       </label>
 
+      {!canReadColumns && (
+        <p className="muted small" role="status">
+          Your role can't read the columns of {pipeline.stream}: that needs “Browse tables and schemas through
+          a connection's credentials”. The key and the cursor stay as saved; everything else can change.
+        </p>
+      )}
+
       {options && (
         <>
           <BehaviorStep
@@ -304,12 +320,19 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             onMaxRowsPerRun={setMaxRowsPerRun}
             cdcPrerequisites={sourceConnector?.cdc_prerequisites}
           />
-          <KeyStep
-            columns={columns}
-            primaryKey={primaryKey}
-            primaryKeyLocked={keyLocked}
-            onTogglePk={togglePk}
-          />
+          {canReadColumns ? (
+            <KeyStep
+              columns={columns}
+              primaryKey={primaryKey}
+              primaryKeyLocked={keyLocked}
+              onTogglePk={togglePk}
+            />
+          ) : (
+            <div className="key-field">
+              <div className="label">Primary key — the dedup key</div>
+              <p className="mono">{pipeline.primary_key_columns.join(', ')}</p>
+            </div>
+          )}
           {schemaNotices.map((n) => (
             <p key={n} className="error small" role="status">
               {n}

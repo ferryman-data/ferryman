@@ -1,11 +1,16 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PipelineEditForm from './PipelineEditForm'
 import { api, type CatalogOptions, type Pipeline } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 import { BLOB_READ_SCHEMA } from '../test/readSchema'
+import { signInAs } from '../test/signIn'
 
 afterEach(() => vi.restoreAllMocks())
+// Whether it reads the table's columns is the user's connections:use (useCan).
+beforeEach(() => {
+  signInAs('ADMIN')
+})
 
 const options: CatalogOptions = {
   read_strategies: [
@@ -214,6 +219,38 @@ describe('PipelineEditForm', () => {
     renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
     await waitFor(() => expect(screen.getByRole('radio', { name: /^FULL_LOAD/ })).toBeTruthy())
     await waitFor(() => expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull())
+  })
+
+  // #177: pipelines:update doesn't imply connections:use, which reading the columns needs.
+  describe('for a role that may update pipelines but not read their sources', () => {
+    beforeEach(() => {
+      signInAs(['pipelines:view', 'pipelines:update', 'runs:view'])
+    })
+
+    it('reads no columns, shows the saved key, and says why', async () => {
+      stubCatalog()
+      renderForm(pipeline())
+      expect(await screen.findByText(/Your role can't read the columns of orders/)).toBeTruthy()
+      expect(api.streamSchema).not.toHaveBeenCalled()
+      expect(screen.getByText('id', { selector: 'p.mono' })).toBeTruthy()
+      expect(screen.queryByText(/Couldn't load/)).toBeNull()
+    })
+
+    it('saves a change to the rest with the key and cursor as they were', async () => {
+      stubCatalog()
+      const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+      renderForm(pipeline())
+      fireEvent.change(await screen.findByDisplayValue('Demo'), { target: { value: 'Renamed' } })
+      const save = screen.getByText('Save changes') as HTMLButtonElement
+      await waitFor(() => expect(save.disabled).toBe(false))
+      fireEvent.click(save)
+      await waitFor(() => expect(update).toHaveBeenCalled())
+      expect(update.mock.calls[0][1]).toMatchObject({
+        name: 'Renamed',
+        primary_key_columns: ['id'],
+        read_config: { cursor_column: 'updated_at' },
+      })
+    })
   })
 
   // A folder's file settings are fixed once the pipeline exists: shown, read with, never sent.

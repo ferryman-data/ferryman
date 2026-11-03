@@ -90,6 +90,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - An empty `cursor_columns` means the table can't be read incrementally: `INCREMENTAL` isn't offered (`noIncremental` in `readReason`), and the edit form clears a saved cursor with a notice.
   - The schema answer's `cdc: false` means the table can't be read by CDC though its source can (a folder that isn't a Delta table): `CDC` isn't offered (`noCdc` in `readReason`). Never decide it from the file format yourself.
   - The edit form locks the key only when the saved key equals the source's (`keyLocked`).
+  - Without `connections:use` the edit form reads no columns (`canReadColumns`): the key shows as saved and the cursor offers only the saved one, said once in visible text; everything else can change, as the server lets it.
   - It deselects a saved key or cursor column the table no longer has, and blocks Save with a notice.
 - **Wizard persistence:**
   - The wizard is `/pipelines/new?step=N`. Only an integer names a step.
