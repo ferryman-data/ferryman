@@ -55,7 +55,9 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A filtered-to-nothing result offers to clear the filters.
 - Follow a run in flight with `lib/usePolling.ts`. Poll only while something on screen is active; stages and `isActive` are in `lib/runs.ts`.
 - Whether a connection may be used is the server's `usable`. An unusable one stays listed, tagged Restricted, with nothing that would use it; the wizard shows it disabled with "No access".
-- Where a pipeline reads, writes and runs next is the server's answer (`reads_from`, `writes_to`, `next_run`, `retry`). Display it; never re-derive it. A place is shown joined with its own `separator` (`lib/target.ts:placeText`: `sales.orders`, `lake/sales/orders`), never a literal `.`.
+- Where a pipeline reads, writes and runs next is the server's answer (`reads_from`, `writes_to`, `next_run`, `retry`). Display it; never re-derive it. So is a related object's name (`source_connection_name`, `destination_connection_name`, a run's `pipeline_name`): never looked up by listing another resource. A place is shown joined with its own `separator` (`lib/target.ts:placeText`: `sales.orders`, `lake/sales/orders`), never a literal `.`.
+- A page fetches only what its route's permission implies; anything more is fetched, and shown, only after `can(...)`. A role valid under `IMPLIES` never sees a load error.
+- A connector is named by the catalog's `display_name` (`lib/connectors.ts:connectorName`), never by the key a connection stores. Where a connection points is the server's `server` and `namespace`, never read from `config`; the namespace is headed in the connector's own word (`namespaceLabel`), the listed ones joined when they differ.
 - **Contracts:**
   - The wizard's option matrix is `wizard/matrix.ts`, tested against `wizard/matrix.contract.json`.
   - Permissions are read through `auth/permissions.ts` (`canDo`, `useCan`), tested against `auth/permissions.contract.json`.
@@ -103,7 +105,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **No `title` attributes.** A button's short label is a `Tooltip`, a cut value `FullText`; anything a row has no room for (exact times, full ids, lists) goes in a details dialog or an expanded row, and a meaning in visible text.
 - **Tooltips:** a field's help is an ⓘ tip, `components/FieldTip` beside the `<label>`, a `button.tip` with a `role="tooltip"` `.tip-text` the field references by `aria-describedby`. Never put it, or any hint, inside the label: its text becomes part of the field's name.
 - **Enums in words:**
-  - Run statuses and roles are shown in words (`statusLabel`, `ROLES`).
+  - Run statuses and roles are shown in words (`statusLabel`, `ROLES`), and so are a connection's roles (Source, Destination), in one neutral tag.
   - The tenant is "organization" on screen (`/me`'s `tenant_name`); never show the word "tenant".
   - Read, write and delete strategies keep their enum names, with a tone per value (`lib/behaviorTags.ts`).
 

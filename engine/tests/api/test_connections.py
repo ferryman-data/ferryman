@@ -795,6 +795,24 @@ def test_connections_to_one_database_share_a_database_key(client, user):
     assert client.get(f"/connections/{pg['id']}").json()["database_key"] == pg["database_key"]
 
 
+def test_a_connection_says_where_it_points_in_its_connectors_own_settings(client, user):
+    # A list showed host or server, and a schema, for every connector, so a Blob Storage
+    # connection (account, container) showed neither (#139).
+    _login(client, user)
+    pg = client.post("/connections", json={**_PG, "config": {**_PG["config"], "schema": "sales"}}).json()
+    plain = client.post("/connections", json=_WH).json()
+    lake = client.post("/connections", json={
+        "name": "lake", "roles": ["source"], "connector": "azureblob",
+        "config": {"account": "lakeacct", "container": "raw", "sas_token": "sv=1&sig=x"},
+    }).json()
+
+    assert (pg["server"], pg["namespace"]) == ("h", "sales")
+    assert (plain["server"], plain["namespace"]) == ("h", None)
+    assert (lake["server"], lake["namespace"]) == ("lakeacct", "raw")
+    listed = {c["name"]: (c["server"], c["namespace"]) for c in client.get("/connections").json()}
+    assert listed == {"prod-pg": ("h", "sales"), "wh": ("h", None), "lake": ("lakeacct", "raw")}
+
+
 def test_targets_is_destination_only(client, user, live_pg):
     _login(client, user)
     src = _live_conn(client, live_pg)

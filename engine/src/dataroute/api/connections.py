@@ -143,7 +143,26 @@ def _database_key(row) -> str:
     return hashlib.sha256(json.dumps(here).encode()).hexdigest()[:32]
 
 
+def _where(row) -> tuple[str | None, str | None]:
+    # Where a connection points, for lists: its first database setting (the host, as
+    # database_of takes it: host, server, account) and the namespace it sets, if any. The
+    # connector names the settings, so a list never hard-codes one connector's keys (#139).
+    try:
+        connector = _connector_for(row.roles[0], row.connector)
+    except HTTPException:
+        return None, None
+    server = next(iter(connector.database_settings), None)
+    namespace = connector.namespace_key
+
+    def value(key):
+        v = row.config.get(key) if key else None
+        return str(v) if v not in (None, "") else None
+
+    return value(server), value(namespace)
+
+
 def _serialize(row, credential: CloudCredential | None = None) -> dict:
+    server, namespace = _where(row)
     return {
         "id": str(row.id),
         "name": row.name,
@@ -151,6 +170,8 @@ def _serialize(row, credential: CloudCredential | None = None) -> dict:
         "connector": row.connector,
         "config": row.config,
         "database_key": _database_key(row),
+        "server": server,
+        "namespace": namespace,
         "access_roles": row.access_roles,
         "cloud_credential": (
             {"id": str(credential.id), "name": credential.name, "provider": credential.provider}

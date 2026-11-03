@@ -12,6 +12,11 @@ import { usePolling } from '../lib/usePolling'
 
 export default function Overview() {
   const can = useCan()
+  // Each section is fetched and shown only for what it needs (#138): the page has no guard of
+  // its own, and a role may hold none of these. pipelines:view implies runs:view.
+  const canRuns = can('runs:view')
+  const canPipelines = can('pipelines:view')
+  const canConnections = can('connections:view')
   const [fetchedRuns, setRuns] = useState<Run[] | null>(null)
   const runs = fetchedRuns ?? []
   const [fetchedPipelines, setPipelines] = useState<Pipeline[] | null>(null)
@@ -23,6 +28,7 @@ export default function Overview() {
   const beginStatsRequest = useLatestRequest()
 
   const loadRuns = useCallback(() => {
+    if (!canRuns) return
     // Latest wins, and a successful poll clears an earlier failure of its own.
     const isCurrent = beginRunsRequest()
     api
@@ -47,19 +53,21 @@ export default function Overview() {
       .catch((e) => {
         if (statsCurrent()) setErrorFor('stats', loadFailed('the totals', e))
       })
-  }, [beginRunsRequest, beginStatsRequest, setErrorFor])
+  }, [canRuns, beginRunsRequest, beginStatsRequest, setErrorFor])
 
   useEffect(() => {
     loadRuns()
-    api
-      .listPipelines()
-      .then(setPipelines)
-      .catch((e) => setErrorFor('pipelines', loadFailed('pipelines', e)))
-    api
-      .listConnections()
-      .then(setConnections)
-      .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
-  }, [loadRuns, setErrorFor])
+    if (canPipelines)
+      api
+        .listPipelines()
+        .then(setPipelines)
+        .catch((e) => setErrorFor('pipelines', loadFailed('pipelines', e)))
+    if (canConnections)
+      api
+        .listConnections()
+        .then(setConnections)
+        .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
+  }, [loadRuns, canPipelines, canConnections, setErrorFor])
 
   // Follow a queued or running run without a reload; stops once none is in flight.
   usePolling(
@@ -67,7 +75,6 @@ export default function Overview() {
     (fetchedRuns ?? []).some((r) => isActive(r.status)),
   )
 
-  const names = useMemo(() => Object.fromEntries(pipelines.map((p) => [p.id, p.name])), [pipelines])
   const succeeded = runs.filter((r) => r.status === 'SUCCEEDED').length
   const failed = runs.filter((r) => r.status === 'FAILED' || r.status === 'CONFIG_ERROR').length
   const active = runs.filter((r) =>
@@ -79,8 +86,13 @@ export default function Overview() {
     runs.length === 0 ? 'no runs yet' : `of the last ${runs.length} ${runs.length === 1 ? 'run' : 'runs'}`
 
   // Nothing configured and nothing run: zeros and an empty table would say nothing, and nothing
-  // on this page works until there is a connection, so point at the first step instead.
-  const fresh = fetchedRuns?.length === 0 && fetchedPipelines?.length === 0 && connections !== null
+  // on this page works until there is a connection, so point at the first step instead, as far
+  // as the user may see and take it.
+  const fresh =
+    fetchedRuns?.length === 0 &&
+    (!canPipelines || fetchedPipelines?.length === 0) &&
+    (!canConnections || connections !== null)
+  const noConnections = connections?.length === 0
 
   return (
     <div>
@@ -91,16 +103,25 @@ export default function Overview() {
       </div>
       {error && <p className="error">{error}</p>}
 
-      {fresh ? (
+      {!canRuns ? (
+        <div className="card first-step">
+          <h2>Nothing to monitor here</h2>
+          <p className="muted">
+            Your role doesn't include pipelines or their runs. The menu lists what it can open.
+          </p>
+        </div>
+      ) : fresh ? (
         <div className="card first-step">
           <h2>Nothing to monitor yet</h2>
           <p className="muted">
             A pipeline copies one table from a source connection to a destination.{' '}
-            {connections.length === 0
+            {noConnections
               ? 'Start by adding a source and a destination connection.'
-              : 'Your connections are in place — create the first pipeline.'}
+              : connections
+                ? 'Your connections are in place — create the first pipeline.'
+                : 'No pipeline has run yet.'}
           </p>
-          {connections.length === 0 ? (
+          {noConnections ? (
             can('connections:create') ? (
               <Link to="/connections/new" className="btn">
                 Add a connection
@@ -120,11 +141,13 @@ export default function Overview() {
         <>
           <div className="metric-strip">
             <RecordTotals stats={stats} />
-            <div className="cell">
-              <div className="k">Pipelines</div>
-              <div className="n">{pipelines.length}</div>
-              <div className="sub">configured</div>
-            </div>
+            {canPipelines && (
+              <div className="cell">
+                <div className="k">Pipelines</div>
+                <div className="n">{pipelines.length}</div>
+                <div className="sub">configured</div>
+              </div>
+            )}
             <div className="cell">
               <div className="k">Succeeded</div>
               <div className="n ok">{succeeded}</div>
@@ -141,7 +164,7 @@ export default function Overview() {
           <RunsTable
             runs={fetchedRuns && fetchedRuns.slice(0, 15)}
             error={errors.runs ?? null}
-            pipelineName={(id) => names[id] ?? id.slice(0, 8)}
+            showPipeline
           />
         </>
       )}

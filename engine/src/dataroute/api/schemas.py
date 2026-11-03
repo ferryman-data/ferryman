@@ -130,6 +130,10 @@ class ConnectionOut(BaseModel):
     config: dict  # x-secret values are kv: references, never plaintext
     # Opaque: equal for connections that reach one database. Compare it, never read it.
     database_key: str
+    # Where it points, from the settings its connector names: the first database setting (host,
+    # server, account) and the namespace it sets. None when unset or the connector says nothing.
+    server: str | None = None
+    namespace: str | None = None
     access_roles: list[str] | None
     cloud_credential: ConnectionCredentialOut | None
     usable: bool  # whether the caller may use it (connection_access.can_use)
@@ -297,6 +301,10 @@ class PipelineOut(BaseModel):
     # The connections' connector keys ("postgres"), for the UI's product icons.
     source_connector: str | None = None
     destination_connector: str | None = None
+    # Their names, so a page names the route without listing connections, which pipelines:view
+    # doesn't imply (#138).
+    source_connection_name: str | None = None
+    destination_connection_name: str | None = None
     stream: str
     read_strategy: str
     write_mode: str
@@ -329,6 +337,9 @@ class RunPage(BaseModel):
 class RunOut(BaseModel):
     id: str
     pipeline_id: str
+    # So a list of runs names each one's pipeline without listing pipelines, which runs:view
+    # doesn't imply (#138).
+    pipeline_name: str
     status: str
     attempt: int
     max_attempts: int

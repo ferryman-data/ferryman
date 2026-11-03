@@ -145,6 +145,10 @@ export interface Connection {
   config: Record<string, unknown>
   // Equal for connections that reach one database; compare it, never read it.
   database_key: string
+  // Where it points, in its connector's own settings: the first database setting (host, server,
+  // account) and the namespace it sets; null when unset. Display them, never read config for them.
+  server?: string | null
+  namespace?: string | null
   // The roles, besides Admin, that may use it; null is everyone who can use connections.
   access_roles: string[] | null
   // The cloud credential it signs in with instead of a password; null when it uses a password.
@@ -265,6 +269,9 @@ export interface Pipeline {
   // The connections' connector keys ("postgres"), for the product icons.
   source_connector?: string | null
   destination_connector?: string | null
+  // The connections' names: a page names the route without listing connections (#138).
+  source_connection_name?: string | null
+  destination_connection_name?: string | null
   stream: string
   read_strategy: string
   write_mode: string
@@ -343,6 +350,8 @@ export interface ValidateResult {
 export interface Run {
   id: string
   pipeline_id: string
+  // The server's name for it: runs:view doesn't imply listing pipelines (#138).
+  pipeline_name: string
   status: string
   attempt: number
   max_attempts: number

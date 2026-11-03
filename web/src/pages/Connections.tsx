@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { Link, useNavigate } from 'react-router-dom'
-import { api, type Connection } from '../api/client'
+import { api, type Connection, type ConnectorCatalogEntry } from '../api/client'
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
 import DeleteButton from '../components/DeleteButton'
@@ -10,22 +10,24 @@ import Tooltip, { FullText } from '../components/Tooltip'
 import ConfirmDialog from '../components/ConfirmDialog'
 import ConnectorIcon from '../components/ConnectorIcon'
 import { listStatus } from '../lib/listState'
+import { connectorName, namespaceLabel } from '../lib/connectors'
+import { useErrorSlots } from '../lib/errorSlots'
 
-// Postgres stores the host as `host`, Azure SQL as `server`.
-const serverOf = (config: Record<string, unknown>) => String(config.host ?? config.server ?? '—')
+const ROLE_WORDS = { source: 'Source', destination: 'Destination' } as const
 
-// The connector supplies a default schema (public / dbo) when unset, but that default
-// isn't stored on the connection — so show what's configured rather than inventing one.
-const schemaOf = (config: Record<string, unknown>) => String(config.schema ?? '—')
+// The level above the tables, in each listed connector's own word ("Schema", "Container"), joined
+// when they differ; a namespace left unset shows a dash, not the connector's default (#139).
+const NAMESPACE_FALLBACK = 'Namespace'
 
 export default function Connections() {
   const can = useCan()
   const canEdit = can('connections:update')
   const navigate = useNavigate()
   const [connections, setConnections] = useState<Connection[] | null>(null)
+  const [catalog, setCatalog] = useState<ConnectorCatalogEntry[]>([])
   // Only in-flight ids — the pass/fail outcome is reported as a toast.
   const [testing, setTesting] = useState<Set<string>>(new Set())
-  const [error, setError] = useState<string | null>(null)
+  const [error, setErrorFor, errors] = useErrorSlots()
   const [pendingDelete, setPendingDelete] = useState<Connection | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -44,11 +46,25 @@ export default function Connections() {
       .listConnections()
       .then((c) => {
         setConnections(c)
-        setError(null)
+        setErrorFor('connections', null)
       })
-      .catch((e) => setError(loadFailed('connections', e)))
+      .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
   }
-  useEffect(load, [])
+  useEffect(load, [setErrorFor])
+  useEffect(() => {
+    // Product names and namespace words: until it loads, a connector shows by its key.
+    api
+      .catalogConnectors()
+      .then(setCatalog)
+      .catch((e) => setErrorFor('catalog', loadFailed('the connector catalog', e)))
+  }, [setErrorFor])
+
+  const namespaceHeader = useMemo(() => {
+    const labels = [
+      ...new Set((connections ?? []).map((c) => namespaceLabel(catalog, c.connector)).filter((l) => l)),
+    ]
+    return labels.length ? labels.join(' / ') : NAMESPACE_FALLBACK
+  }, [connections, catalog])
 
   const runTest = async (id: string, name: string) => {
     setTestingFor(id, true)
@@ -102,7 +118,7 @@ export default function Connections() {
               <th>Role</th>
               <th>Connector</th>
               <th>Server</th>
-              <th>Schema</th>
+              <th>{namespaceHeader}</th>
               <th className="actions-cell" />
             </tr>
           </thead>
@@ -127,36 +143,42 @@ export default function Connections() {
                   <td className="grow">
                     <span className="name-cell">
                       <ConnectorIcon connector={c.connector} />
-                      {editable ? (
-                        <Link to={`/connections/${c.id}/edit`} className="link">
-                          {c.name}
-                        </Link>
-                      ) : (
-                        c.name
-                      )}
+                      <FullText text={c.name}>
+                        {editable ? (
+                          <Link to={`/connections/${c.id}/edit`} className="link">
+                            {c.name}
+                          </Link>
+                        ) : (
+                          <span className="name-text">{c.name}</span>
+                        )}
+                      </FullText>
                       {c.access_roles !== null && <span className="tag restricted-tag">Restricted</span>}
                     </span>
                   </td>
                   <td data-label="Role">
                     <span className="role-tags">
+                      {/* One neutral style: the two roles are equal, and lime is for signal only. */}
                       {c.roles.map((r) => (
-                        <span key={r} className={r === 'source' ? 'tag accent' : 'tag'}>
-                          {r}
+                        <span key={r} className="tag">
+                          {ROLE_WORDS[r]}
                         </span>
                       ))}
                     </span>
                   </td>
                   <td data-label="Connector">
-                    <span className="tag">{c.connector}</span>
+                    <span className="tag">{connectorName(catalog, c.connector)}</span>
                   </td>
                   <td className="mono" data-label="Server">
-                    <FullText text={serverOf(c.config)}>
-                      <span className="cap">{serverOf(c.config)}</span>
+                    <FullText text={c.server ?? '—'}>
+                      <span className="cap">{c.server ?? '—'}</span>
                     </FullText>
                   </td>
-                  <td className="mono" data-label="Schema">
-                    <FullText text={schemaOf(c.config)}>
-                      <span className="cap">{schemaOf(c.config)}</span>
+                  <td
+                    className="mono"
+                    data-label={namespaceLabel(catalog, c.connector) ?? NAMESPACE_FALLBACK}
+                  >
+                    <FullText text={c.namespace ?? '—'}>
+                      <span className="cap">{c.namespace ?? '—'}</span>
                     </FullText>
                   </td>
                   <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
@@ -189,14 +211,14 @@ export default function Connections() {
                 </tr>
               )
             })}
-            {listStatus(connections, error) === 'loading' && (
+            {listStatus(connections, errors.connections ?? null) === 'loading' && (
               <tr>
                 <td colSpan={6} className="muted">
                   Loading…
                 </td>
               </tr>
             )}
-            {listStatus(connections, error) === 'empty' && (
+            {listStatus(connections, errors.connections ?? null) === 'empty' && (
               <tr>
                 <td colSpan={6} className="empty">
                   <span className="empty-t">No connections yet</span>

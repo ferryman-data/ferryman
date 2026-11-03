@@ -8,6 +8,7 @@ function run(over: Partial<Run>): Run {
   return {
     id: 'r',
     pipeline_id: 'p',
+    pipeline_name: 'P',
     status: 'SUCCEEDED',
     attempt: 1,
     max_attempts: 4,

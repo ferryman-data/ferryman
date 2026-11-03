@@ -3,13 +3,35 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
 import { MemoryRouter } from 'react-router-dom'
 import Connections from './Connections'
-import { api, ApiError, type Connection } from '../api/client'
+import { api, ApiError, type Connection, type ConnectorCatalogEntry } from '../api/client'
 import { expectCardLabels } from '../test/cards'
 import { ToastProvider } from '../toast/ToastContext'
 
 afterEach(() => vi.restoreAllMocks())
+const catalog = [
+  {
+    name: 'postgres',
+    display_name: 'PostgreSQL',
+    role: 'source',
+    namespace: { key: 'schema', label: 'Schema' },
+  },
+  {
+    name: 'azuresql',
+    display_name: 'SQL Server / Azure SQL',
+    role: 'source',
+    namespace: { key: 'schema', label: 'Schema' },
+  },
+  {
+    name: 'azureblob',
+    display_name: 'Azure Blob Storage',
+    role: 'source',
+    namespace: { key: 'container', label: 'Container' },
+  },
+] as ConnectorCatalogEntry[]
+
 beforeEach(() => {
   signInAs('ADMIN')
+  vi.spyOn(api, 'catalogConnectors').mockResolvedValue(catalog)
 })
 
 const navigate = vi.fn()
@@ -28,6 +50,8 @@ const pg: Connection = {
   cloud_credential: null,
   usable: true,
   config: { host: 'db', schema: 'src' },
+  server: 'db',
+  namespace: 'src',
 }
 const azure: Connection = {
   id: 'c2',
@@ -39,6 +63,21 @@ const azure: Connection = {
   cloud_credential: null,
   usable: true,
   config: { server: 'sql.example.net', schema: 'dbo' },
+  server: 'sql.example.net',
+  namespace: 'dbo',
+}
+const blob: Connection = {
+  id: 'c4',
+  name: 'lake',
+  roles: ['source'],
+  connector: 'azureblob',
+  database_key: 'c4',
+  access_roles: null,
+  cloud_credential: null,
+  usable: true,
+  config: { account: 'lakeacct', container: 'raw' },
+  server: 'lakeacct',
+  namespace: 'raw',
 }
 
 const renderPage = () =>
@@ -51,12 +90,35 @@ const renderPage = () =>
   )
 
 describe('Connections page', () => {
-  it('reads the host from either connector shape', async () => {
-    vi.spyOn(api, 'listConnections').mockResolvedValue([pg, azure])
+  it('shows where each connection points, as the server reads it from its own settings', async () => {
+    // #139: host or server and a schema were read for every connector, so Blob Storage's account
+    // and container showed as dashes.
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg, azure, blob])
     renderPage()
-    // Postgres stores it as `host`, Azure SQL as `server`.
     await waitFor(() => expect(screen.getByText('db')).toBeInTheDocument())
     expect(screen.getByText('sql.example.net')).toBeInTheDocument()
+    expect(screen.getByText('lakeacct')).toBeInTheDocument()
+    expect(screen.getByText('raw')).toBeInTheDocument()
+  })
+
+  it("heads the namespace column in each listed connector's own word", async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg, azure])
+    const { unmount } = renderPage()
+    expect(await screen.findByRole('columnheader', { name: 'Schema' })).toBeInTheDocument()
+    unmount()
+
+    vi.mocked(api.listConnections).mockResolvedValue([pg, blob])
+    renderPage()
+    expect(await screen.findByRole('columnheader', { name: 'Schema / Container' })).toBeInTheDocument()
+  })
+
+  it("names each connector by its product name, not the key it's stored under", async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg, azure, blob])
+    renderPage()
+    expect(await screen.findByText('PostgreSQL')).toBeInTheDocument()
+    expect(screen.getByText('SQL Server / Azure SQL')).toBeInTheDocument()
+    expect(screen.getByText('Azure Blob Storage')).toBeInTheDocument()
+    expect(screen.queryByText('azureblob')).toBeNull()
   })
 
   it('tags each role a connection has', async () => {
@@ -64,8 +126,11 @@ describe('Connections page', () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([pg, both])
     renderPage()
     const row = (await screen.findByRole('link', { name: 'shared' })).closest('tr')!
-    const roles = within(row).getByText('source').closest('td')!
-    expect([...roles.querySelectorAll('.tag')].map((t) => t.textContent)).toEqual(['source', 'destination'])
+    const roles = within(row).getByText('Source').closest('td')!
+    const tags = [...roles.querySelectorAll('.tag')]
+    expect(tags.map((t) => t.textContent)).toEqual(['Source', 'Destination'])
+    // Two equal roles, one neutral style: lime is for signal only.
+    expect(tags.filter((t) => t.classList.contains('accent'))).toEqual([])
   })
 
   it("puts each connection's connector icon to the left of its name", async () => {
@@ -79,6 +144,14 @@ describe('Connections page', () => {
       'data-connector',
       'postgres',
     )
+  })
+
+  it('cuts a long name it does not link, as it cuts a linked one', async () => {
+    // #139: the name wrapped where other lists cut it.
+    signInAs('MEMBER')
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    renderPage()
+    expect(await screen.findByText('localhost')).toHaveClass('name-text')
   })
 
   it('scrolls the table inside its own wrapper', async () => {
@@ -96,9 +169,9 @@ describe('Connections page', () => {
     expectCardLabels(document.querySelector('table.grid')!)
   })
 
-  it('falls back to a dash when the config has neither', async () => {
+  it('falls back to a dash when the connection sets neither', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([
-      { ...pg, config: {}, access_roles: null, usable: true },
+      { ...pg, config: {}, server: null, namespace: null, access_roles: null, usable: true },
     ])
     renderPage()
     await waitFor(() => expect(screen.getAllByText('—').length).toBe(2))

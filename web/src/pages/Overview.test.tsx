@@ -30,6 +30,7 @@ const run = (over: Partial<Run> = {}): Run =>
   ({
     id: 'r1',
     pipeline_id: 'p1',
+    pipeline_name: 'Demo',
     status: 'SUCCEEDED',
     attempt: 1,
     worker_id: 'w1',
@@ -144,9 +145,9 @@ describe('Overview metrics', () => {
     await waitFor(() => expect(screen.getByText(/backend down/)).toBeInTheDocument())
   })
 
-  it('resolves pipeline names for the recent-runs table', async () => {
+  it("names each recent run's pipeline, as the run gives it", async () => {
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1 })
-    vi.spyOn(api, 'listPipelines').mockResolvedValue([{ id: 'p1', name: 'Demo' } as Pipeline])
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     render(<Overview />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
   })

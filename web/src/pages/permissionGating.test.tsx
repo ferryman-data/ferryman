@@ -27,6 +27,8 @@ const pipeline = {
   description: null,
   source_connection_id: 's1',
   destination_connection_id: 'd1',
+  source_connection_name: 'src',
+  destination_connection_name: 'dst',
   stream: 'orders',
   read_strategy: 'FULL_LOAD',
   write_mode: 'MERGE',
@@ -48,11 +50,14 @@ const connection: Connection = {
   cloud_credential: null,
   usable: true,
   config: { host: 'db', schema: 'src' },
+  server: 'db',
+  namespace: 'src',
 }
 
 const runningRun = {
   id: 'r1',
   pipeline_id: 'p1',
+  pipeline_name: 'Demo',
   status: 'RUNNING',
   attempt: 1,
   worker_id: 'w1',
@@ -184,7 +189,10 @@ describe('Pipeline detail', () => {
 })
 
 describe('Connections page', () => {
-  const stub = () => vi.spyOn(api, 'listConnections').mockResolvedValue([connection])
+  const stub = () => {
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
+    return vi.spyOn(api, 'listConnections').mockResolvedValue([connection])
+  }
 
   it('offers an admin create, test, delete and edit', async () => {
     signInAs('ADMIN')
@@ -264,5 +272,63 @@ describe('Overview first-run card', () => {
     await screen.findByText('Nothing to monitor yet')
     expect(screen.queryByRole('link', { name: 'Add a connection' })).toBeNull()
     expect(screen.getByText(/Ask an administrator to add one/)).toBeInTheDocument()
+  })
+})
+
+// #138: a page fetched what its route's permission doesn't imply, so a role valid under IMPLIES
+// saw "Couldn't load" banners and id prefixes where names belong.
+describe('pages fetch only what the role may see', () => {
+  const noLoadError = () => expect(screen.queryByText(/Couldn't load/)).toBeNull()
+
+  it('names a pipeline detail page route without listing connections', async () => {
+    signInAs(['pipelines:view', 'runs:view'])
+    stubPipelineApis()
+    inShell(<PipelineDetail />)
+    expect(await screen.findByText('src')).toBeInTheDocument()
+    expect(screen.getByText('dst')).toBeInTheDocument()
+    expect(api.listConnections).not.toHaveBeenCalled()
+    noLoadError()
+  })
+
+  it("names each run's pipeline, unlinked, without listing pipelines", async () => {
+    signInAs(['runs:view'])
+    stubPipelineApis()
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [runningRun], total: 1 })
+    inShell(<Runs />)
+    expect(await screen.findByText('Demo')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Demo' })).toBeNull()
+    expect(screen.queryByLabelText('Filter by pipeline')).toBeNull()
+    expect(api.listPipelines).not.toHaveBeenCalled()
+    noLoadError()
+  })
+
+  it('shows a viewer of pipelines the overview without listing connections', async () => {
+    signInAs(['pipelines:view', 'runs:view'])
+    stubPipelineApis()
+    vi.spyOn(api, 'runStats').mockResolvedValue({
+      succeeded_runs: 0,
+      records_read: 0,
+      records_inserted: 0,
+      records_updated: 0,
+      records_deleted: 0,
+      counted_since: null,
+      changes_counted_since: null,
+    })
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [runningRun], total: 1 })
+    inShell(<Overview />)
+    expect(await screen.findByText('Demo')).toBeInTheDocument()
+    expect(api.listConnections).not.toHaveBeenCalled()
+    noLoadError()
+  })
+
+  it('fetches nothing for a role with no runs to show, and says so', async () => {
+    signInAs(['audit:view'])
+    stubPipelineApis()
+    const stats = vi.spyOn(api, 'runStats')
+    inShell(<Overview />)
+    expect(await screen.findByText('Nothing to monitor here')).toBeInTheDocument()
+    for (const call of [api.listRuns, stats, api.listPipelines, api.listConnections])
+      expect(call).not.toHaveBeenCalled()
+    noLoadError()
   })
 })

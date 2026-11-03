@@ -34,6 +34,8 @@ const pipeline = {
   description: null,
   source_connection_id: 's1',
   destination_connection_id: 'd1',
+  source_connection_name: 'pg-src',
+  destination_connection_name: 'pg-dst',
   stream: 'orders',
   read_strategy: 'FULL_LOAD',
   write_mode: 'MERGE',
@@ -110,8 +112,8 @@ function stub(
         : { items: over.runs ?? [run], total: over.total ?? 1 },
     )
   vi.spyOn(api, 'listConnections').mockResolvedValue([
-    { id: 's1', name: 'pg-src', roles: ['source'], connector: 'postgres', config: {} },
-    { id: 'd1', name: 'pg-dst', roles: ['destination'], connector: 'postgres', config: {} },
+    { id: 's1', name: 'pg-src', roles: ['source'], connector: 'postgres', config: {}, usable: true },
+    { id: 'd1', name: 'pg-dst', roles: ['destination'], connector: 'postgres', config: {}, usable: true },
   ] as Connection[])
   vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
   return pr
@@ -301,7 +303,7 @@ describe('PipelineDetail', () => {
     expect(health.textContent).not.toMatch(/of the last/)
   })
 
-  it('resolves the source and destination connection names', async () => {
+  it('names the source and destination connections, as the pipeline gives them', async () => {
     stub()
     renderPage()
     await waitFor(() => expect(screen.getByText(/pg-src/)).toBeInTheDocument())
@@ -316,6 +318,20 @@ describe('PipelineDetail', () => {
       '/connections/s1/edit',
     )
     expect(screen.getByRole('link', { name: 'pg-dst' })).toHaveAttribute('href', '/connections/d1/edit')
+  })
+
+  it("doesn't link a connection the user may not use, whose edit page would refuse a save", async () => {
+    stub()
+    vi.mocked(api.listConnections).mockResolvedValue([
+      { id: 's1', name: 'pg-src', roles: ['source'], connector: 'postgres', config: {}, usable: false },
+      { id: 'd1', name: 'pg-dst', roles: ['destination'], connector: 'postgres', config: {}, usable: true },
+    ] as Connection[])
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'pg-dst' })).toHaveAttribute(
+      'href',
+      '/connections/d1/edit',
+    )
+    expect(screen.getByText('pg-src').closest('a')).toBeNull()
   })
 
   it('heads the page with the shared breadcrumb', async () => {

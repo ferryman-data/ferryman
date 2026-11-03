@@ -488,3 +488,36 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
   - **The fix:** the two requests are now separate (`loadDestination`). The writers come from the control plane and never depend on reaching the destination.
   - **No pointless listing:** a namespace the connection fixes, on a destination that can't create one, isn't listed at all, since the list could only fail. That was the red "Could not list namespaces" line on a Delta connection with a container.
 - **Wording:** a taken place is named in the destination's own words ("already writes this folder. Choose another folder or container."), from its `target_schema` title.
+
+## A page fetches only what its role may see (2026-11-03)
+
+- **What happened:** issue #138, from the 2026-10-28 full-stack review. Pages called list endpoints that their route's permission doesn't imply, to look up names:
+  - the Overview (no guard, the landing page) called runs, totals, pipelines and connections;
+  - a pipeline's page called connections, its edit form too;
+  - the Runs page called pipelines.
+
+  A role valid under `IMPLIES` (`{pipelines:view, runs:view}`, or `{audit:view}` alone) saw "Couldn't load" banners and 8-character id prefixes where names belong, the Overview up to four of them.
+- **The fix:**
+  - **Names come with the object:** a pipeline carries `source_connection_name` and `destination_connection_name` beside its connectors, and a run its `pipeline_name`. The SPA displays them and lists nothing to find them. A connection's name is shown to someone who may view the pipeline but not the connection: it is a label, as the connector key already shown there is, never a setting or a secret.
+  - **Everything else waits for `can`:**
+    - The Overview fetches and shows each section only for its permission. Without `runs:view` it says there is nothing to monitor, since `pipelines:view` implies `runs:view`.
+    - The Runs page offers its pipeline filter only with `pipelines:view`, and a run's pipeline links to its page only then.
+    - A pipeline's page lists connections only for someone with `connections:update`, and links an end to its edit page only when that connection is `usable`. A restricted one's edit page refused the save.
+- **Not done:**
+  - The edit form still reads the table's columns through the schema route, which needs `connections:use`, which `pipelines:update` doesn't imply. Whether it should is a question about what the permission grants: #177.
+  - ApiKeyNew already lists connections only with `connections:view`.
+
+## The connections list in each connector's own words (2026-11-03)
+
+- **What happened:** issue #139, from the 2026-10-28 full-stack review. The Connections list:
+  - showed the stored connector key (`azureblob`), as did the wizard's connection pickers;
+  - read the server as `host` or `server` and the namespace as `schema` for every connector, so a Blob Storage connection (`account`, `container`) showed dashes in both, under a header that said "Schema";
+  - tagged a source lime and a destination gray, in lowercase;
+  - let a long name wrap where other lists cut it.
+- **The fix:**
+  - **Where it points is the server's answer.** A connection carries `server`, its connector's first `database_settings` value (the host, as `database_of` already takes it), and `namespace`, the value under its connector's `namespace_key`, each null when unset. No list reads `config` for them.
+  - **In the connector's own words.** The namespace column is headed by each listed connector's `namespace_label`, joined when they differ ("Schema / Container"). A product name comes from the catalog's `display_name` (`lib/connectors.ts`), in the list and the wizard's pickers.
+  - **Roles:** in words (Source, Destination), in one neutral tag. They are equal, and lime is for signal only.
+  - **Long names:** in `FullText`. A name that isn't a link (a connection the user can't edit) is cut by the same rule as a linked one (`.name-cell .name-text`).
+- **An unset namespace still shows a dash,** not the connector's default (`public`, `dbo`): the list says what the connection sets.
+

@@ -898,7 +898,8 @@ table.grid td.grow {
   gap: var(--space-3);
   min-width: 0;
 }
-.name-cell .link {
+.name-cell .link,
+.name-cell .name-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

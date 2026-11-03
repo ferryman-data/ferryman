@@ -23,6 +23,7 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None) -> dict:
     return {
         "id": str(r.id),
         "pipeline_id": str(r.pipeline_id),
+        "pipeline_name": pipeline.name,
         "status": r.status.value,
         "attempt": r.attempt,
         "max_attempts": pipeline.max_retries + 1,

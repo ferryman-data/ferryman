@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type Run } from '../api/client'
+import { useCan } from '../auth/permissions'
 import {
   errorHeadline,
   formatBetween,
@@ -22,7 +23,8 @@ interface Props {
   // null until the first response; the page shows a load error itself.
   runs: Run[] | null
   error?: string | null
-  pipelineName?: (id: string) => string
+  // Shows each run's pipeline (the server's pipeline_name), linked for someone who may open it.
+  showPipeline?: boolean
   // Supplying it offers Cancel on active runs; called after a run is canceled.
   onCanceled?: () => void
   // Passed while a filter is set: an empty result then means "nothing matches", not "no runs".
@@ -33,7 +35,13 @@ function when(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : '—'
 }
 
-export default function RunsTable({ runs, error = null, pipelineName, onCanceled, onClearFilters }: Props) {
+export default function RunsTable({
+  runs,
+  error = null,
+  showPipeline = false,
+  onCanceled,
+  onClearFilters,
+}: Props) {
   const [open, setOpen] = useState<string | null>(null)
   const [canceling, setCanceling] = useState<Run | null>(null)
   const [busy, setBusy] = useState(false)
@@ -59,10 +67,10 @@ export default function RunsTable({ runs, error = null, pipelineName, onCanceled
         <table className="grid">
           <thead>
             <tr>
-              {pipelineName && <th className="grow">Pipeline</th>}
+              {showPipeline && <th className="grow">Pipeline</th>}
               {/* Without a pipeline column the status takes the spare width: a table with no
                   .grow column had its columns spread evenly across it. */}
-              <th className={pipelineName ? undefined : 'grow'}>Status</th>
+              <th className={showPipeline ? undefined : 'grow'}>Status</th>
               <th>Started</th>
               <th className="opt-col">Duration</th>
               <th className="num">Extract</th>
@@ -75,7 +83,7 @@ export default function RunsTable({ runs, error = null, pipelineName, onCanceled
               <RunRows
                 key={r.id}
                 run={r}
-                pipelineName={pipelineName}
+                showPipeline={showPipeline}
                 isOpen={open === r.id}
                 onToggle={() => setOpen(open === r.id ? null : r.id)}
                 when={when}
@@ -84,14 +92,14 @@ export default function RunsTable({ runs, error = null, pipelineName, onCanceled
             ))}
             {listStatus(runs, error) === 'loading' && (
               <tr>
-                <td colSpan={pipelineName ? 7 : 6} className="muted">
+                <td colSpan={showPipeline ? 7 : 6} className="muted">
                   Loading…
                 </td>
               </tr>
             )}
             {listStatus(runs, error) === 'empty' && (
               <tr>
-                <td colSpan={pipelineName ? 7 : 6} className="muted">
+                <td colSpan={showPipeline ? 7 : 6} className="muted">
                   {onClearFilters ? (
                     <>
                       No runs match these filters ·{' '}
@@ -128,35 +136,45 @@ export default function RunsTable({ runs, error = null, pipelineName, onCanceled
 
 function RunRows({
   run: r,
-  pipelineName,
+  showPipeline,
   isOpen,
   onToggle,
   when,
   onCancel,
 }: {
   run: Run
-  pipelineName?: (id: string) => string
+  showPipeline?: boolean
   isOpen: boolean
   onToggle: () => void
   when: (iso: string | null) => string
   onCancel?: () => void
 }) {
-  const cols = pipelineName ? 7 : 6
+  const can = useCan()
+  const cols = showPipeline ? 7 : 6
   const headline = r.error_message ? errorHeadline(r.error_message) : null
   const verdict = retryLine(r)
   return (
     <>
       <tr className="clickable" onClick={onToggle}>
-        {pipelineName && (
-          <FullText text={pipelineName(r.pipeline_id)}>
+        {showPipeline && (
+          <FullText text={r.pipeline_name}>
             <td className="pipeline-cell grow">
-              <Link to={`/pipelines/${r.pipeline_id}`} className="link" onClick={(e) => e.stopPropagation()}>
-                {pipelineName(r.pipeline_id)}
-              </Link>
+              {/* The pipeline's page needs pipelines:view, which runs:view doesn't imply. */}
+              {can('pipelines:view') ? (
+                <Link
+                  to={`/pipelines/${r.pipeline_id}`}
+                  className="link"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {r.pipeline_name}
+                </Link>
+              ) : (
+                r.pipeline_name
+              )}
             </td>
           </FullText>
         )}
-        <td className={pipelineName ? undefined : 'grow'} data-label={pipelineName ? 'Status' : undefined}>
+        <td className={showPipeline ? undefined : 'grow'} data-label={showPipeline ? 'Status' : undefined}>
           <button
             type="button"
             className="row-toggle"

@@ -44,6 +44,10 @@ function pipeline(over: Partial<Pipeline> = {}): Pipeline {
     description: null,
     source_connection_id: 's1',
     destination_connection_id: 'd1',
+    source_connector: 'postgres',
+    destination_connector: 'postgres',
+    source_connection_name: 'src-db',
+    destination_connection_name: 'warehouse',
     stream: 'orders',
     read_strategy: 'INCREMENTAL',
     write_mode: 'MERGE',
@@ -60,30 +64,6 @@ function pipeline(over: Partial<Pipeline> = {}): Pipeline {
 function stubCatalog() {
   vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
   vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
-  vi.spyOn(api, 'listConnections').mockResolvedValue([
-    {
-      id: 's1',
-      name: 'src-db',
-      roles: ['source'],
-      connector: 'postgres',
-      database_key: 's1',
-      config: {},
-      access_roles: null,
-      cloud_credential: null,
-      usable: true,
-    },
-    {
-      id: 'd1',
-      name: 'warehouse',
-      roles: ['destination'],
-      connector: 'postgres',
-      database_key: 'd1',
-      config: {},
-      access_roles: null,
-      cloud_credential: null,
-      usable: true,
-    },
-  ])
   vi.spyOn(api, 'streamSchema').mockResolvedValue({
     columns: { id: 'integer', updated_at: 'timestamp without time zone' },
   } as never)
@@ -125,6 +105,15 @@ describe('PipelineEditForm', () => {
     expect(ends[1]).toMatch(/^warehouse/)
     // the stream is context, not an editable field
     expect(screen.queryByDisplayValue('orders')).toBeNull()
+  })
+
+  it('names the route from the pipeline, without listing connections', async () => {
+    // #138: pipelines:update doesn't imply connections:view, so the list failed for such a role.
+    stubCatalog()
+    const list = vi.spyOn(api, 'listConnections')
+    renderForm(pipeline())
+    await waitFor(() => expect(screen.getByText(/can't be changed/i)).toBeTruthy())
+    expect(list).not.toHaveBeenCalled()
   })
 
   it('hides a write mode the read strategy forbids', async () => {
