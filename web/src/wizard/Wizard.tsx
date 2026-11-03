@@ -754,6 +754,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         <RouteStep
           sourceConns={sourceConns}
           destConns={destConns}
+          connectors={connectors}
           sourceConnId={sourceConnId}
           destConnId={destConnId}
           namespaceLabel={namespaceInfo?.label}

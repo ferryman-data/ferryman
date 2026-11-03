@@ -507,3 +507,17 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
   - The edit form still reads the table's columns through the schema route, which needs `connections:use`, which `pipelines:update` doesn't imply. Whether it should is a question about what the permission grants: #177.
   - ApiKeyNew already lists connections only with `connections:view`.
 
+## The connections list in each connector's own words (2026-11-03)
+
+- **What happened:** issue #139, from the 2026-10-28 full-stack review. The Connections list:
+  - showed the stored connector key (`azureblob`), as did the wizard's connection pickers;
+  - read the server as `host` or `server` and the namespace as `schema` for every connector, so a Blob Storage connection (`account`, `container`) showed dashes in both, under a header that said "Schema";
+  - tagged a source lime and a destination gray, in lowercase;
+  - let a long name wrap where other lists cut it.
+- **The fix:**
+  - **Where it points is the server's answer.** A connection carries `server`, its connector's first `database_settings` value (the host, as `database_of` already takes it), and `namespace`, the value under its connector's `namespace_key`, each null when unset. No list reads `config` for them.
+  - **In the connector's own words.** The namespace column is headed by each listed connector's `namespace_label`, joined when they differ ("Schema / Container"). A product name comes from the catalog's `display_name` (`lib/connectors.ts`), in the list and the wizard's pickers.
+  - **Roles:** in words (Source, Destination), in one neutral tag. They are equal, and lime is for signal only.
+  - **Long names:** in `FullText`. A name that isn't a link (a connection the user can't edit) is cut by the same rule as a linked one (`.name-cell .name-text`).
+- **An unset namespace still shows a dash,** not the connector's default (`public`, `dbo`): the list says what the connection sets.
+

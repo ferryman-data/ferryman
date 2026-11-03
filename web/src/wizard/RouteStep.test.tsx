@@ -1,15 +1,19 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import RouteStep from './RouteStep'
-import type { Connection } from '../api/client'
+import type { Connection, ConnectorCatalogEntry } from '../api/client'
 
 const sourceConns = [{ id: 's1', name: 'pg-src', connector: 'postgres', usable: true }] as Connection[]
 const destConns = [{ id: 'd1', name: 'pg-dst', connector: 'postgres', usable: true }] as Connection[]
+const connectors = [
+  { name: 'postgres', display_name: 'PostgreSQL', role: 'source' },
+] as ConnectorCatalogEntry[]
 
 function setup(over: Partial<Parameters<typeof RouteStep>[0]> = {}) {
   const props = {
     sourceConns,
     destConns,
+    connectors,
     sourceConnId: '',
     destConnId: '',
     namespace: '',
@@ -117,7 +121,7 @@ describe('RouteStep progressive disclosure', () => {
 describe('RouteStep selection', () => {
   it('reports the source connection by id', async () => {
     const p = setup()
-    await chooseIn('Source connection', 'pg-src (postgres)')
+    await chooseIn('Source connection', 'pg-src (PostgreSQL)')
     expect(p.onSelectSource).toHaveBeenCalledWith('s1')
   })
 
@@ -129,7 +133,7 @@ describe('RouteStep selection', () => {
 
   it('reports the destination connection by id', async () => {
     const p = setup({ sourceConnId: 's1', streams: ['orders'], stream: 'orders' })
-    await chooseIn('Destination connection', 'pg-dst (postgres)')
+    await chooseIn('Destination connection', 'pg-dst (PostgreSQL)')
     expect(p.onSelectDest).toHaveBeenCalledWith('d1')
   })
 

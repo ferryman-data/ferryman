@@ -1,12 +1,15 @@
-import type { Connection, ReadOptions, ReadSchema } from '../api/client'
+import type { Connection, ConnectorCatalogEntry, ReadOptions, ReadSchema } from '../api/client'
 import Select from '../components/Select'
 import { listStatus } from '../lib/listState'
+import { connectorName } from '../lib/connectors'
 import ReadOptionFields from './ReadOptionFields'
 import TargetFields from './TargetFields'
 
 interface Props {
   sourceConns: Connection[]
   destConns: Connection[]
+  // The connector catalog, for each connection's product name ("PostgreSQL").
+  connectors: ConnectorCatalogEntry[]
   sourceConnId: string
   destConnId: string
   // What the source calls the level above its tables ("Schema", "Database"); absent when it
@@ -37,9 +40,9 @@ interface Props {
 
 // A connection the user may not use stays in the list, disabled with the reason, like a table
 // that already has a pipeline: hiding it would leave them wondering where it went.
-const connectionOption = (c: Connection) => ({
+const connectionOption = (connectors: ConnectorCatalogEntry[]) => (c: Connection) => ({
   value: c.id,
-  label: `${c.name} (${c.connector})`,
+  label: `${c.name} (${connectorName(connectors, c.connector)})`,
   ...(c.usable ? {} : { disabled: true, note: 'No access: restricted to other roles' }),
 })
 
@@ -56,7 +59,7 @@ export default function RouteStep(p: Props) {
         <Select
           value={p.sourceConnId}
           placeholder="Select a connection…"
-          options={p.sourceConns.map(connectionOption)}
+          options={p.sourceConns.map(connectionOption(p.connectors))}
           onChange={p.onSelectSource}
         />
       </label>
@@ -112,7 +115,7 @@ export default function RouteStep(p: Props) {
           <Select
             value={p.destConnId}
             placeholder="Select a connection…"
-            options={p.destConns.map(connectionOption)}
+            options={p.destConns.map(connectionOption(p.connectors))}
             onChange={p.onSelectDest}
           />
           {!p.target && (

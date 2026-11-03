@@ -50,6 +50,8 @@ const connection: Connection = {
   cloud_credential: null,
   usable: true,
   config: { host: 'db', schema: 'src' },
+  server: 'db',
+  namespace: 'src',
 }
 
 const runningRun = {
@@ -187,7 +189,10 @@ describe('Pipeline detail', () => {
 })
 
 describe('Connections page', () => {
-  const stub = () => vi.spyOn(api, 'listConnections').mockResolvedValue([connection])
+  const stub = () => {
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
+    return vi.spyOn(api, 'listConnections').mockResolvedValue([connection])
+  }
 
   it('offers an admin create, test, delete and edit', async () => {
     signInAs('ADMIN')

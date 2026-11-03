@@ -198,9 +198,12 @@ const nextButton = () => screen.getByText('Next') as HTMLButtonElement
 async function toKeyStep(sourceName = 'pg-src') {
   renderWizard()
   await screen.findByText('Route')
-  await choose('Source connection', `${sourceName} (${sourceName === 'pg-src' ? 'postgres' : 'azuresql'})`)
+  await choose(
+    'Source connection',
+    `${sourceName} (${sourceName === 'pg-src' ? 'PostgreSQL' : 'SQL Server / Azure SQL'})`,
+  )
   await choose('Table / stream', 'orders')
-  await choose('Destination connection', 'pg-dst (postgres)')
+  await choose('Destination connection', 'pg-dst (PostgreSQL)')
   fireEvent.click(nextButton())
   await screen.findByText('Columns & key')
 }
@@ -288,7 +291,7 @@ describe('Wizard gating', () => {
   it('says when the source has nothing to read, rather than appearing frozen', async () => {
     vi.spyOn(api, 'listStreams').mockResolvedValue({ streams: [], pipelines: {} })
     renderWizard()
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
     expect(await screen.findByText('Nothing to read in this connection.')).toBeInTheDocument()
   })
 
@@ -297,11 +300,11 @@ describe('Wizard gating', () => {
     await screen.findByText('Route')
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
 
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Table / stream', 'orders')
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
 
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
   })
 
@@ -338,7 +341,7 @@ describe('Wizard gating', () => {
   it('names the first missing route choice', async () => {
     renderWizard()
     expect(await screen.findByText('Pick a source connection.')).toBeInTheDocument()
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
     expect(await screen.findByText('Pick a table.')).toBeInTheDocument()
   })
 
@@ -378,7 +381,7 @@ describe('Wizard going Back to change the route', () => {
     await screen.findByText('Columns & key')
     fireEvent.click(screen.getByText('Back'))
     await screen.findByText('Route')
-    await choose('Source connection', 'sql-src (azuresql)')
+    await choose('Source connection', 'sql-src (SQL Server / Azure SQL)')
     await choose('Table / stream', 'customers')
     await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(nextButton())
@@ -609,7 +612,7 @@ describe('Wizard file settings', () => {
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'blob-src (azureblob)')
+    await choose('Source connection', 'blob-src (Azure Blob Storage)')
     await choose('Table / stream', 'orders')
     expect(await screen.findByRole('radio', { name: 'CSV' })).toBeChecked()
     expect(screen.getByRole('radio', { name: 'Comma (,)' })).toBeChecked()
@@ -633,7 +636,7 @@ describe('Wizard file settings', () => {
     await waitFor(() => expect(lastOptions()).toEqual({ file_format: 'parquet', file_discovery: 'listing' }))
     expect(screen.queryByRole('radio', { name: 'Comma (,)' })).toBeNull()
 
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(nextButton())
     await screen.findByText('Columns & key')
     await pickKeyAndGoOn()
@@ -650,9 +653,9 @@ describe('Wizard file settings', () => {
   it('keeps the key from forming on columns read with other settings', async () => {
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'blob-src (azureblob)')
+    await choose('Source connection', 'blob-src (Azure Blob Storage)')
     await choose('Table / stream', 'orders')
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(nextButton())
     await screen.findByText('Columns & key')
     await waitFor(() => expect(keyBox()).toBeTruthy())
@@ -676,9 +679,9 @@ describe('Wizard file settings', () => {
     }))
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'blob-src (azureblob)')
+    await choose('Source connection', 'blob-src (Azure Blob Storage)')
     await choose('Table / stream', 'orders')
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(nextButton())
     await screen.findByText('Columns & key')
     expect(await screen.findByText(/come from a sample of the folder's files/)).toBeInTheDocument()
@@ -689,9 +692,9 @@ describe('Wizard file settings', () => {
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'blob-src (azureblob)')
+    await choose('Source connection', 'blob-src (Azure Blob Storage)')
     await choose('Table / stream', 'orders')
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(nextButton())
     await screen.findByText('Columns & key')
     await waitFor(() => expect(keyBox()).toBeTruthy())
@@ -727,8 +730,8 @@ describe('Wizard request races', () => {
     )
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'pg-src (postgres)')
-    await choose('Source connection', 'sql-src (azuresql)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
+    await choose('Source connection', 'sql-src (SQL Server / Azure SQL)')
     await screen.findByText('Table / stream')
     await act(async () => releaseFirst({ streams: ['orders_from_pg'] }))
     await choose('Table / stream', 'customers')
@@ -787,7 +790,7 @@ describe('Wizard survives leaving the page', () => {
   it('discards the draft on cancel', async () => {
     const onCancel = vi.fn()
     renderWizard('/pipelines/new', onCancel)
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
     expect(sessionStorage.getItem(DRAFT_KEY)).toContain('s1')
     fireEvent.click(screen.getByText('Cancel'))
     expect(onCancel).toHaveBeenCalled()
@@ -957,7 +960,7 @@ describe('Wizard source namespace', () => {
   async function sourceChosen() {
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
   }
 
   it('asks for the schema before it lists any table', async () => {
@@ -1071,7 +1074,7 @@ describe('Wizard source namespace', () => {
     await sourceChosen()
     await choose('Schema', 'sales')
     await choose('Table / stream', 'orders')
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(screen.getByText('Next'))
     await screen.findByText('Columns & key')
     await pickKeyAndGoOn()
@@ -1095,7 +1098,7 @@ describe('Wizard source namespace', () => {
     await sourceChosen()
     await choose('Schema', 'sales')
     await choose('Table / stream', 'orders')
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(screen.getByText('Next'))
     await screen.findByText('Columns & key')
     await pickKeyAndGoOn()
@@ -1119,9 +1122,9 @@ describe('Wizard source namespace', () => {
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Table / stream', 'orders')
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(screen.getByText('Next'))
     await screen.findByText('Columns & key')
     await pickKeyAndGoOn()
@@ -1158,7 +1161,7 @@ describe('Wizard source namespace', () => {
     let release: (v: { namespaces: string[] }) => void = () => {}
     vi.mocked(api.listNamespaces).mockReturnValueOnce(new Promise((r) => (release = r)))
     await sourceChosen()
-    await choose('Source connection', 'sql-src (azuresql)')
+    await choose('Source connection', 'sql-src (SQL Server / Azure SQL)')
     await waitFor(() => expect(api.listStreams).toHaveBeenCalledWith('s2', undefined))
 
     release({ namespaces: ['stale'] })
@@ -1231,10 +1234,10 @@ describe('Wizard destination target', () => {
   async function toDestination(sourceSchema = 'sales') {
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', sourceSchema)
     await choose('Table / stream', 'orders')
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
     await waitFor(() => expect(document.querySelector('input[placeholder="orders"]')).not.toBeNull())
   }
 
@@ -1253,9 +1256,9 @@ describe('Wizard destination target', () => {
     )
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Table / stream', 'orders')
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
 
     await waitFor(() => expect(trigger('Schema')?.textContent).toContain('public'))
   })
@@ -1369,10 +1372,10 @@ describe('Wizard destination target', () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([...connections, both])
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'pg-both (postgres)')
+    await choose('Source connection', 'pg-both (PostgreSQL)')
     await choose('Schema', 'sales')
     await choose('Table / stream', 'orders')
-    await choose('Destination connection', 'pg-both (postgres)')
+    await choose('Destination connection', 'pg-both (PostgreSQL)')
 
     await waitFor(() => expect(tableInput().value).toBe('sales_orders'))
     expect(api.listNamespaces).toHaveBeenCalledWith('b1', 'source')
@@ -1399,10 +1402,10 @@ describe('Wizard destination target', () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([...connections, same])
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', 'sales')
     await choose('Table / stream', 'orders')
-    await choose('Destination connection', 'pg-same (postgres)')
+    await choose('Destination connection', 'pg-same (PostgreSQL)')
 
     await waitFor(() => expect(tableInput().value).toBe('sales_orders'))
     fireEvent.change(tableInput(), { target: { value: 'orders' } })
@@ -1428,10 +1431,10 @@ describe('Wizard destination target', () => {
     })
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', 'sales')
     await choose('Table / stream', 'orders')
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
 
     await screen.findByText(/already writes this table/)
     expect(screen.getByText(/could not resolve host name/)).toBeInTheDocument()
@@ -1475,10 +1478,10 @@ describe('Wizard destination target', () => {
     })
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', 'sales')
     await choose('Table / stream', 'orders')
-    await choose('Destination connection', 'lake (azureblob)')
+    await choose('Destination connection', 'lake (Azure Blob Storage)')
 
     await waitFor(() => expect(screen.getByLabelText('Folder')).toHaveValue('sales_orders'))
     fireEvent.change(screen.getByLabelText('Folder'), { target: { value: 'orders' } })
@@ -1564,7 +1567,7 @@ describe('Wizard destination target', () => {
     expect(nameInput().value).toBe('sales.orders → pg-dst')
 
     await backToRoute()
-    await choose('Destination connection', 'other-dst (postgres)')
+    await choose('Destination connection', 'other-dst (PostgreSQL)')
     await forwardToReview()
 
     expect(nameInput().value).toBe('sales.orders → other-dst')
@@ -1614,10 +1617,10 @@ describe('Wizard destination target', () => {
     vi.mocked(api.listStreams).mockResolvedValue({ streams: [long] })
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', 'sales')
     await choose('Table / stream', long)
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
 
     await screen.findByText(/Table name is 70 bytes; this destination allows 63/)
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
@@ -1644,10 +1647,10 @@ describe('Wizard destination target', () => {
     }))
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', longSchema)
     await choose('Table / stream', 'orders')
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
 
     await screen.findByText(/Schema name is 70 bytes; this destination allows 63/)
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
@@ -1662,10 +1665,10 @@ describe('Wizard destination target', () => {
     vi.mocked(api.listStreams).mockResolvedValue({ streams: [long] })
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', 'sales')
     await choose('Table / stream', long)
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
 
     await waitFor(() => expect(tableInput().value).toBe(long))
     expect(screen.queryByText(/allows/)).toBeNull()
@@ -1688,7 +1691,7 @@ describe('Wizard destination target', () => {
     vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'] })
     await choose('Schema', 'archive')
     await choose('Table / stream', 'items')
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
 
     await waitFor(() => expect(tableInput().value).toBe('items'))
   })
@@ -1734,10 +1737,10 @@ describe('Wizard destination target', () => {
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', 'sales')
     await choose('Table / stream', 'orders')
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(screen.getByText('Next'))
     await screen.findByText('Columns & key')
     await pickKeyAndGoOn()
@@ -1785,9 +1788,9 @@ describe('Wizard source primary key', () => {
   async function toKey() {
     renderWizard()
     await screen.findByText('Route')
-    await choose('Source connection', 'pg-src (postgres)')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Table / stream', 'orders')
-    await choose('Destination connection', 'pg-dst (postgres)')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(next())
     await screen.findByText('Columns & key')
   }

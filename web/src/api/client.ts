@@ -145,6 +145,10 @@ export interface Connection {
   config: Record<string, unknown>
   // Equal for connections that reach one database; compare it, never read it.
   database_key: string
+  // Where it points, in its connector's own settings: the first database setting (host, server,
+  // account) and the namespace it sets; null when unset. Display them, never read config for them.
+  server?: string | null
+  namespace?: string | null
   // The roles, besides Admin, that may use it; null is everyone who can use connections.
   access_roles: string[] | null
   // The cloud credential it signs in with instead of a password; null when it uses a password.
