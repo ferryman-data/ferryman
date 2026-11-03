@@ -9,6 +9,7 @@ import pyarrow as pa
 import pytest
 from deltalake import DeltaTable, write_deltalake
 
+from dataroute.alerts import headline
 from dataroute.connectors.base import JsonText, SourceSchema
 from dataroute.connectors.blob import _Blob
 from dataroute.connectors.destinations import azure_blob
@@ -682,3 +683,25 @@ def test_a_column_that_leaves_the_key_in_a_run_that_rewrites_the_table_accepts_e
 
     assert (_field(lake, "id").nullable, _field(lake, "id").type) == (True, pa.int64())
     assert {(r["id"], r["name"]) for r in _table(lake).to_pyarrow_table().to_pylist()} == {(1, "Ada"), (None, "Bo")}
+
+
+def test_a_row_with_no_key_value_is_refused_naming_the_column_never_its_values(lake):
+    # The key is NOT NULL: delta-rs refused the row, previewing its values in the run's error.
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+
+    with pytest.raises(PipelineConfigError, match=r"no value in id, part of the pipeline's key") as caught:
+        _load(lake, [_rec({"id": None, "name": "SECRET"})])
+
+    assert "SECRET" not in str(caught.value) and "SECRET" not in headline(str(caught.value))
+    assert _rows(lake) == [(1, "Ada")]
+
+
+def test_a_row_with_no_value_in_a_column_that_joined_the_key_is_refused(lake):
+    # #174: a column that joins the key stays nullable, and t.k = s.k never matches NULL: the row
+    # was inserted again on every run.
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+
+    with pytest.raises(PipelineConfigError, match=r"no value in name, part of the pipeline's key"):
+        _load(lake, [_rec({"id": 2, "name": None})], pk=["id", "name"])
+
+    assert _rows(lake) == [(1, "Ada")]

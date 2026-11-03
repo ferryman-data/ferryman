@@ -646,6 +646,28 @@ class AzureBlobDestination(BaseDestination):
             f"WHERE {where}) WHERE _dr_rn = 1",
         )
 
+    def _refuse_null_keys(self, staging_table: str, folder: str, pk) -> None:
+        # As on Postgres: a key column that joined the key after the table was made stays
+        # nullable, and the merge's t.k = s.k never matches NULL, so a row with no value in it was
+        # inserted again on every run (#174). A key column the table made NOT NULL refuses such a
+        # row, but delta-rs's message previewed the rows (#172). Both are refused here, naming the
+        # column; the stage is local, so the check costs one local scan.
+        import pyarrow as pa
+
+        rows = pa.table(self._query(
+            staging_table,
+            f"SELECT {', '.join(f'({_q(c)} IS NULL) AS {_q(c)}' for c in pk)} FROM stg "
+            f"WHERE ({' OR '.join(f'{_q(c)} IS NULL' for c in pk)}) "
+            f"AND (_dr_operation IS DISTINCT FROM 'TRUNCATE') LIMIT 1",
+        )).to_pylist()
+        if rows:
+            empty = [c for c in pk if rows[0][c]]
+            raise PipelineConfigError(
+                f"A row has no value in {', '.join(empty)}, part of the pipeline's key, so it can't be told "
+                f"apart from other rows in {folder}. Fill the key at the source, or choose other key "
+                f"columns, then run the pipeline again."
+            )
+
     @staticmethod
     def _on(pk) -> str:
         return " AND ".join(f"t.{_q(c)} = s.{_q(c)}" for c in pk)
@@ -664,6 +686,7 @@ class AzureBlobDestination(BaseDestination):
         pk = primary_key_columns
         data_cols = list(stage.columns)
         with _writing(folder):
+            self._refuse_null_keys(staging_table, folder, pk)
             table = self._table(folder)
             staged = self._scalar(staging_table, "SELECT COUNT(*) AS n FROM stg")
             # An empty snapshot is far likelier a source problem than a genuinely emptied table,
@@ -789,6 +812,7 @@ class AzureBlobDestination(BaseDestination):
         data_cols = list(stage.columns)
         update_cols = [c for c in data_cols if c not in pk]
         with _writing(folder):
+            self._refuse_null_keys(staging_table, folder, pk)
             table = self._table(folder)
             conditions = ["_dr_operation IS DISTINCT FROM 'TRUNCATE'"]
             truncated = False

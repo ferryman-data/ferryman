@@ -166,7 +166,8 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - An exception raised inside batches delta-rs consumes comes back as a `DeltaError` with a traceback: feed batches through `_Feed`, which raises the original.
   - Parenthesize every DataFusion condition: it reads `a IS DISTINCT FROM 'x' AND b` as `a IS DISTINCT FROM ('x' AND b)`.
   - A marker is cleared by setting its key to `""` after the commit that filled the column (`set_column_metadata` merges, so `{}` clears nothing).
-  - NOT NULL isn't mirrored: key columns are NOT NULL, the rest nullable. One that leaves the key with an edit is made nullable (`drop_column_not_null`, or in a rewrite's schema).
+  - NOT NULL isn't mirrored: key columns are NOT NULL, the rest nullable. One that leaves the key with an edit is made nullable (`drop_column_not_null`, or in a rewrite's schema); one that joins it stays nullable.
+  - A staged row with no value in a key column is a `CONFIG_ERROR` before every write, naming the column (`_refuse_null_keys`): `t.k = s.k` never matches NULL, so it was inserted again on every run. The stage is local, so the check always runs.
 - `WriteResult` counts are `None` when unknown, never a guessed zero. "Updated" means rewritten.
 - **The strategy matrix** (`validate_capabilities`, mirrored in `api/catalog.py` and the web contract):
   - REPLACE requires FULL_LOAD;
