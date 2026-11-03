@@ -541,5 +541,8 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
 - **Not chosen:**
   - Making a behavior edit need `connections:use`, which would take edits away from such roles.
   - Making `pipelines:update` imply `connections:use`, which would change what a custom role grants.
-- **A pick the schema rules out once it arrives (Copilot's review of #179):** CDC chosen before the schema came back stayed selected after `cdc: false` hid it, and Save sent it. Now an unsaved pick the schema rules out goes back to the saved strategy, as the wizard's correction does. A saved one stays, with its notice, and Save refuses any strategy `readReason` rules out.
+- **A pick made before the schema answered (Copilot's reviews of #179):**
+  - **First:** CDC chosen before the schema came back stayed selected after `cdc: false` hid it, and Save sent it. A correction moved it back once the schema arrived.
+  - **Then:** that still let a pick be saved before the schema arrived, or after it failed to load.
+  - **Now (`schemaKnown`):** until the schema has loaded, the form offers only the saved strategy, as for a role that can't read it, and the correction is gone. A saved strategy the schema rules out, CDC on a folder of files that the old edit form allowed, gets a notice saying why, and Save refuses it.
 

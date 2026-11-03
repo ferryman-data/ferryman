@@ -91,7 +91,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - The schema answer's `cdc: false` means the table can't be read by CDC though its source can (a folder that isn't a Delta table): `CDC` isn't offered (`noCdc` in `readReason`). Never decide it from the file format yourself.
   - The edit form locks the key only when the saved key equals the source's (`keyLocked`).
   - Without `connections:use` the edit form reads no columns (`canReadColumns`): the read strategy and the key stay as saved and the cursor offers only the saved one, said once in visible text; everything else can change, as the server lets it.
-  - A read strategy picked before the table's schema arrives, which the schema then rules out, goes back to the saved one; Save refuses any the schema rules out.
+  - Until the table's schema has loaded, or if it fails to (`schemaKnown`), the edit form offers only the saved read strategy, as without `connections:use`. A saved strategy the schema rules out gets a notice saying why, and Save refuses it.
   - It deselects a saved key or cursor column the table no longer has, and blocks Save with a notice.
 - **Wizard persistence:**
   - The wizard is `/pipelines/new?step=N`. Only an integer names a step.

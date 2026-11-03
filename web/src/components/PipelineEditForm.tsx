@@ -44,6 +44,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [cursorColumns, setCursorColumns] = useState<string[] | null>(null)
   // The table can't be read by CDC though its source can (a folder that isn't a Delta table).
   const [noCdc, setNoCdc] = useState(false)
+  // The schema answered: until then, as when it can't be read, no other read strategy can be checked.
+  const [schemaKnown, setSchemaKnown] = useState(false)
 
   const [name, setName] = useState(pipeline.name)
   const [description, setDescription] = useState(pipeline.description ?? '')
@@ -103,6 +105,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         setSourceKey(s.primary_key ?? [])
         setCursorColumns(s.cursor_columns ?? null)
         setNoCdc(s.cdc === false)
+        setSchemaKnown(true)
         // A saved key or cursor naming a column the table no longer has can't be seen in the
         // column list, so it couldn't be unticked and saved fine; every later run then ended
         // CONFIG_ERROR. Drop it and say so, which also blocks Save until a valid one is picked.
@@ -124,6 +127,13 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
               : s.cursor_columns?.length === 0
                 ? `${pipeline.stream} can no longer be read incrementally, so cursor column ${savedCursor} was cleared. Pick another read strategy.`
                 : `${pipeline.stream} can be read incrementally only by ${s.cursor_columns?.join(', ')}, so cursor column ${savedCursor} was cleared.`,
+          )
+        }
+        // A pipeline saved with CDC on a table without a change feed (the edit form used to offer
+        // it): its strategy is hidden now and blocks Save, so say why.
+        if (pipeline.read_strategy === 'CDC' && s.cdc === false) {
+          notices.push(
+            `${pipeline.stream} has no change feed (it isn't a Delta table), so it can't be read by CDC. Pick another read strategy.`,
           )
         }
         setSchemaNotices(notices)
@@ -152,8 +162,10 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const noIncremental = cursorColumns?.length === 0
   const readReason = (rs: string) => {
     // Without the table's schema no other strategy can be checked (CDC needs a change feed,
-    // INCREMENTAL a cursor), so the saved one stays.
-    if (!canReadColumns && rs !== pipeline.read_strategy) return "your role can't read this table"
+    // INCREMENTAL a cursor), so the saved one stays: for a role that can't read it, and until it
+    // has loaded, or if it failed to. A pick made before it arrived could otherwise be saved.
+    if (!schemaKnown && rs !== pipeline.read_strategy)
+      return canReadColumns ? "the table's schema hasn't loaded" : "your role can't read this table"
     if (supportedRead.length && !supportedRead.includes(rs)) return `source doesn't support ${rs}`
     if (rs === 'CDC' && noCdc) return 'this table has no change feed to read'
     return rs === 'INCREMENTAL' && noIncremental ? "this table can't be read incrementally" : null
@@ -190,20 +202,6 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     // loaded, which can be after the options.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readStrategy, writeMode, options, destConnector])
-
-  // A strategy picked before the table's schema arrived, which it then rules out (CDC on a folder
-  // of files), goes back to the saved one, as the wizard's correction does; left selected, it was
-  // hidden and still saved, and the next run failed. A saved one it rules out stays, with its
-  // notice, and blocks Save.
-  useEffect(() => {
-    if (readStrategy !== pipeline.read_strategy && readReason(readStrategy)) {
-      // Deliberate: the schema it depends on arrives asynchronously.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setReadStrategy(pipeline.read_strategy)
-    }
-    // readReason is rebuilt each render from these.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readStrategy, noCdc, noIncremental, supportedRead])
 
   const togglePk = (col: string) =>
     setPrimaryKey((pk) => (pk.includes(col) ? pk.filter((c) => c !== col) : [...pk, col]))

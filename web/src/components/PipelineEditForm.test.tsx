@@ -221,8 +221,9 @@ describe('PipelineEditForm', () => {
     await waitFor(() => expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull())
   })
 
-  it('moves a CDC picked before the schema arrives back to the saved strategy when the schema rules it out', async () => {
-    // Left selected, it was hidden and still saved, and the next run failed.
+  it('offers no other read strategy until the schema has loaded, nor if it fails to', async () => {
+    // A pick made before the schema said the table has no change feed was saved, and the next
+    // run failed (Copilot's review of #179).
     stubCatalog()
     vi.spyOn(api, 'catalogOptions').mockResolvedValue({
       ...options,
@@ -230,14 +231,27 @@ describe('PipelineEditForm', () => {
     })
     let answer: (v: unknown) => void = () => {}
     vi.spyOn(api, 'streamSchema').mockImplementation(() => new Promise((r) => (answer = r)) as never)
+    const { unmount } = renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
+    expect(await screen.findByRole('radio', { name: /^FULL_LOAD/ })).toBeChecked()
+    expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull()
+
+    await act(async () => answer({ columns: { id: 'integer' } }))
+    expect(await screen.findByRole('radio', { name: /^CDC/ })).toBeTruthy()
+    unmount()
+
+    vi.mocked(api.streamSchema).mockRejectedValue(new Error('unreachable'))
     renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
-    fireEvent.click(await screen.findByRole('radio', { name: /^CDC/ }))
-    expect(screen.getByRole('radio', { name: /^CDC/ })).toBeChecked()
+    expect(await screen.findByText(/unreachable/)).toBeTruthy()
+    expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull()
+  })
 
-    await act(async () => answer({ columns: { id: 'integer' }, cdc: false }))
-
-    await waitFor(() => expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull())
-    expect(screen.getByRole('radio', { name: /^FULL_LOAD/ })).toBeChecked()
+  it('says why a pipeline saved with CDC on a table without a change feed must change strategy', async () => {
+    // The edit form used to offer CDC there; such a pipeline's strategy is now hidden and blocks Save.
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({ columns: { id: 'integer' }, cdc: false } as never)
+    renderForm(pipeline({ read_strategy: 'CDC', read_config: null }))
+    expect(await screen.findByText(/orders has no change feed .* Pick another read strategy/)).toBeTruthy()
+    expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true)
   })
 
   // #177: pipelines:update doesn't imply connections:use, which reading the columns needs.
