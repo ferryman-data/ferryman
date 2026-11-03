@@ -27,6 +27,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A locator that can't find something by role is an accessibility finding: report it.
   - An element hidden from assistive tech on purpose (the tooltip bubble, whose text is its trigger's description) is found by `data-testid`, as the dialog backdrop is.
 - **Timing:** wait for the thing you assert on; before asserting absence, wait for the page that would show it (`No access`, then no `Users` heading).
+- **After a click that navigates,** wait for the new page's `h1` before acting on it. The router renders the new page in a transition, and until then a locator the old page also matches (a `Name` field) acts on the old page.
 - **Sign-in:** signed out, every path shows the sign-in form, and signing in keeps the path; there is no `/login` route.
 - **Retries:** there are none. A spec that passes on a second try has a cause; find it.
 - **CI:** CI runs the specs on the production web image (`docker-compose.e2e.yml`). `@playwright/test` is pinned exactly, because its Chromium build is tied to the version.

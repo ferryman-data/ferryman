@@ -240,3 +240,12 @@ The merge of the release setup (#113) ran the workflow for the first time. It co
 - **Not confirmed** (docs.github.com was out of the session's network): which custom instruction paths Copilot code review reads, how much of the file, whether it follows links to the CLAUDE.md files, and whether it only comments or can also approve. Check on the first pull requests it reviews.
 - **Seen on its first review (#152):** a review in the `COMMENTED` state, headed "Approval recommended", with a summary of the changes; never an approval, so it adds none toward required approvals. Whether it reads `.github/copilot-instructions.md` as guidance is still open: that file was the pull request's own diff.
 
+## Wait for the new page after a navigation click (2026-11-03)
+
+- **What happened:** issue #151. `cloud-credentials.spec.ts` failed once in CI (run 40925118988, on #149) and passed on a re-run of the same commit. It had filled the new credential's form, and "Add credential" stayed disabled until the timeout.
+- **The cause, found by reading the code:** the failed run's artifact couldn't be downloaded here, since the session's network policy refused the artifact's storage host.
+  - `BrowserRouter` (react-router 7.16) applies each location change inside `React.startTransition`. The URL changes at once, but the old page stays on screen until the new one has rendered, and a transition may yield to other work first.
+  - The spec clicked "+ New cloud credential" on the Organization page and at once filled `textbox "Name"`. The Organization page has its own Name field (the organization's), so in that window the locator found and filled it.
+  - The new form then rendered with an empty Name, so its "Add credential" stayed disabled.
+- **The fix:** wait for the new page's `h1` before filling, as every other spec already did after a navigation click (`/New role/`, `/New API key/`). The other specs were checked: each waits for something only the new page has before acting on it.
+

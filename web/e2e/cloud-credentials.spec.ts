@@ -6,6 +6,9 @@ test('an admin adds a cloud credential for admins only, renames it and deletes i
   await signIn(page)
   await page.goto('/admin/organization')
   await page.getByRole('link', { name: '+ New cloud credential' }).click()
+  // The router renders the new page in a transition, and the organization's own Name field is
+  // on screen until it does: filled then, it took the name, and the form's stayed empty (#151).
+  await expect(page.getByRole('heading', { level: 1, name: /New cloud credential/ })).toBeVisible()
 
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill(name)
   await page.getByRole('textbox', { name: 'Directory (tenant) ID' }).fill('contoso.onmicrosoft.com')
