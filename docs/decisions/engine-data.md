@@ -518,3 +518,15 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Delta:** has no constraints, so a merge on the new key works. But key columns are made NOT NULL, and a column that left the key kept it: a row without it failed the write with a `CONFIG_ERROR`. It is now made nullable, as a non-key column is: `drop_column_not_null`, a metadata-only commit (delta-rs 1.6.6), or in the schema of a rewrite the same run makes.
 - **Found, filed separately:** delta-rs's message for a row that fails the table's checks previews the row's values, and the run's error carries it.
 
+## Delta: a row with no key value is refused before the write (2026-11-03)
+
+- **What happened:** issue #174, found answering Copilot's review of #173. Pre-flight trusts a view's key, so its key columns can carry NULL. A Delta table made here has its key columns NOT NULL, but a column that joins the key with an edit stays nullable, and the merge's `t.k = s.k` never matches NULL: a staged row with no value in it was inserted again on every run.
+- **The fix:** before every write (`merge_to_final`, `apply_changes`), a staged row (other than a `TRUNCATE`) with no value in a key column is a `CONFIG_ERROR` naming the column (`_refuse_null_keys`), as on Postgres. Rows already in the table are left alone.
+  - **Unlike Postgres, it always runs:** the stage is a local table, so it costs one local scan, and for a key column the table made NOT NULL it replaces delta-rs's refusal, which previewed the row's values (#172), with one naming the column.
+
+## Delta: an error never carries the rows delta-rs previews (2026-11-03)
+
+- **What happened:** issue #172, found reproducing #133. A row failing a Delta table's checks (a NOT NULL column, a CHECK constraint) makes delta-rs answer "Invalid data found: N rows failed validation check. Preview of invalid data:" and a table of the rows, values and all, for NOT NULL and constraints alike (deltalake 1.6.6, measured). `_delta_reason` joins delta-rs's message onto one line, so the rows went into the run's stored error, shown to anyone who can view runs, and onto the headline's one line, which goes out in alerts; there, how many values fit before the cut at `_HEADLINE_MAX` depended only on the table's columns.
+- **The fix:** `_delta_reason` drops everything from "Preview of invalid data" and says instead that a row breaks a NOT NULL column or a constraint of the table, with its values not shown. delta-rs names neither the column nor the constraint, so neither can the message.
+- **The usual case names its column:** only key columns are NOT NULL in a table DataRoute makes, and a row with no key value is refused before the write, naming the column (the section above). What still reaches delta-rs's check is a table someone else made, with its own NOT NULL columns or constraints.
+

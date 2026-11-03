@@ -9,6 +9,7 @@ import pyarrow as pa
 import pytest
 from deltalake import DeltaTable, write_deltalake
 
+from dataroute.alerts import headline
 from dataroute.connectors.base import JsonText, SourceSchema
 from dataroute.connectors.blob import _Blob
 from dataroute.connectors.destinations import azure_blob
@@ -128,6 +129,21 @@ def test_delta_errors_become_a_run_outcome_without_the_sas():
         with _writing("orders"):
             raise OSError("failed https://acct.blob.core.windows.net/x?sv=1&sig=secret")
     assert "sig=secret" not in str(caught.value)
+
+
+def test_a_delta_error_never_carries_the_rows_it_previews():
+    # delta-rs previews the rows that failed a table's checks, values and all (#172): the reason
+    # is stored on the run and its first line goes out in alerts.
+    from deltalake.exceptions import DeltaError
+
+    with pytest.raises(PipelineConfigError) as caught:
+        with _writing("orders"):
+            raise DeltaError(
+                "Generic DeltaTable error: External error: Invalid data found: 1 rows failed validation check.\n"
+                "Preview of invalid data:\n\n+----+--------+\n| id | name   |\n+----+--------+\n|    | SECRET |\n+----+--------+"
+            )
+    assert "SECRET" not in str(caught.value) and "| id |" not in str(caught.value)
+    assert str(caught.value).endswith("A row breaks a NOT NULL column or a constraint of the table; its values aren't shown.")
 
 
 def test_an_error_inside_batches_delta_rs_consumes_is_raised_as_itself(tmp_path):
@@ -682,3 +698,38 @@ def test_a_column_that_leaves_the_key_in_a_run_that_rewrites_the_table_accepts_e
 
     assert (_field(lake, "id").nullable, _field(lake, "id").type) == (True, pa.int64())
     assert {(r["id"], r["name"]) for r in _table(lake).to_pyarrow_table().to_pylist()} == {(1, "Ada"), (None, "Bo")}
+
+
+def test_a_row_with_no_key_value_is_refused_naming_the_column_never_its_values(lake):
+    # The key is NOT NULL: delta-rs refused the row, previewing its values in the run's error.
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+
+    with pytest.raises(PipelineConfigError, match=r"no value in id, part of the pipeline's key") as caught:
+        _load(lake, [_rec({"id": None, "name": "SECRET"})])
+
+    assert "SECRET" not in str(caught.value) and "SECRET" not in headline(str(caught.value))
+    assert _rows(lake) == [(1, "Ada")]
+
+
+def test_a_row_with_no_value_in_a_column_that_joined_the_key_is_refused(lake):
+    # #174: a column that joins the key stays nullable, and t.k = s.k never matches NULL: the row
+    # was inserted again on every run.
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+
+    with pytest.raises(PipelineConfigError, match=r"no value in name, part of the pipeline's key"):
+        _load(lake, [_rec({"id": 2, "name": None})], pk=["id", "name"])
+
+    assert _rows(lake) == [(1, "Ada")]
+
+
+def test_a_row_breaking_a_constraint_of_a_table_already_there_names_no_value(lake):
+    write_deltalake(lake.uri("users"), pa.table({"id": pa.array([1], pa.int32()), "name": ["Ada"]}),
+                    storage_options=lake.options)
+    _table(lake).alter.add_constraint({"positive": "id > 0"})
+
+    with pytest.raises(PipelineConfigError, match="breaks a NOT NULL column or a constraint") as caught:
+        _load(lake, [_rec({"id": -5, "name": "SECRET"})])
+
+    assert "SECRET" not in str(caught.value) and "-5" not in str(caught.value)
+    assert "SECRET" not in headline(str(caught.value))
+

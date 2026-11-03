@@ -521,11 +521,20 @@ def delta_options(account: str, sas: str | None, token: str | None, what: str = 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
+_PREVIEW = "Preview of invalid data"
+
+
 def _delta_reason(exc: Exception) -> str:
     # delta-rs's message is a chain of causes, one per colored "↳" line, ending with Storage's
     # XML when Storage refused; its Code and Message say it best, else the chain on one line. A
-    # URL's query string (a SAS) is dropped, though delta-rs already redacts a signed URL.
+    # URL's query string (a SAS) is dropped, though delta-rs already redacts a signed URL. A row
+    # failing the table's checks (NOT NULL, a constraint) comes with a preview of the rows, their
+    # values in a table: everything from it is dropped, since the reason is stored on the run,
+    # shown to anyone who can view runs, and its first line goes out in alerts (#172).
     text = _ANSI.sub("", str(exc))
+    text, preview, _ = text.partition(_PREVIEW)
+    if preview:
+        text = text.rstrip() + " A row breaks a NOT NULL column or a constraint of the table; its values aren't shown."
     code = re.search(r"<Code>([^<]*)</Code>", text)
     message = re.search(r"<Message>([^<\n]*)", text)
     if code:
