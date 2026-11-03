@@ -400,6 +400,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         if (isCurrent())
           setValidationWarning('Pre-flight validation could not run — the server will validate on create.')
       })
+    // Only on entering Schedule & review: every input it sends is edited on an earlier step (the
+    // row cap on Behavior; the schedule isn't sent), and going back to change one, then Next,
+    // runs it again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step])
 
