@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.9.4](https://github.com/nathan-sauer/DataRoute/compare/v0.9.3...v0.9.4) (2026-11-03)
+
+
+### Bug fixes
+
+* judge DataRoute's key index by its key columns and whether it holds the key ([b2fc163](https://github.com/nathan-sauer/DataRoute/commit/b2fc163e75a54be15f506a6fcf47e82dce89d6ae)), closes [#133](https://github.com/nathan-sauer/DataRoute/issues/133)
+* keep a key change whole when a column rebuilds or leaves the key ([94ef8ea](https://github.com/nathan-sauer/DataRoute/commit/94ef8eab8979e4619003e3242a7e8d469e69184a)), closes [#133](https://github.com/nathan-sauer/DataRoute/issues/133)
+* keep a replaced key's guarantees: no old index, no empty key ([3f87438](https://github.com/nathan-sauer/DataRoute/commit/3f87438c974027acd15cf7dbb71eedf25946fbf6)), closes [#133](https://github.com/nathan-sauer/DataRoute/issues/133)
+* never pad a SQL Server text column that joins the key ([4d57a9c](https://github.com/nathan-sauer/DataRoute/commit/4d57a9c4608cf83c51d719b78b8f004ceed25267)), closes [#133](https://github.com/nathan-sauer/DataRoute/issues/133)
+
 ## [0.9.3](https://github.com/nathan-sauer/DataRoute/compare/v0.9.2...v0.9.3) (2026-11-02)
 
 
