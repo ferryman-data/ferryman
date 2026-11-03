@@ -12,6 +12,7 @@ from dataroute.connectors.destinations.azure_sql import (
     _kept_name,
     _target_type,
     _text,
+    _unique_index_name,
 )
 from dataroute.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
 from dataroute.errors import PipelineConfigError
@@ -641,3 +642,183 @@ def test_a_postgres_table_reaches_sql_server_through_a_run(cfg, pg_config, sessi
     ]
     assert _type(cfg, "users", "seen") == "datetimeoffset(6)"
     assert _sql(cfg, "SELECT OBJECT_ID(?)", f"{cfg['schema']}.{staging_table_name(pipeline.id)}") == [(None,)]
+
+
+KEYED = SourceSchema(stream="users", columns={"id": "integer", "n": "integer", "name": "text"}, not_null={"id", "n"})
+
+
+def _primary_key(cfg, table="users"):
+    rows = _sql(
+        cfg,
+        "SELECT c.name FROM sys.key_constraints kc "
+        "JOIN sys.index_columns ic ON ic.object_id = kc.parent_object_id AND ic.index_id = kc.unique_index_id "
+        "JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id "
+        "WHERE kc.parent_object_id = OBJECT_ID(?) AND kc.type = 'PK' ORDER BY ic.key_ordinal",
+        f"{cfg['schema']}.{table}",
+    )
+    return [r[0] for r in rows]
+
+
+def test_an_edited_key_replaces_the_primary_key_the_old_one_made(cfg):
+    # #133: the table made with PRIMARY KEY (id) kept it after the key became (id, n), and every
+    # merge then failed on it and was retried until retries ran out.
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id"])
+    assert _primary_key(cfg) == ["id"]
+
+    _, changes = _load(
+        cfg, [_rec({"id": 1, "n": 1, "name": "a"}), _rec({"id": 1, "n": 2, "name": "b"})], schema=KEYED, pk=["id", "n"],
+    )
+
+    assert _primary_key(cfg) == []
+    assert {"column": "id, n", "change": "key_replaced", "from": "id", "to": "id, n"} in changes.changes
+    assert sorted(_sql(cfg, "SELECT id, n, name FROM {s}.users")) == [(1, 1, "a"), (1, 2, "b")]
+
+
+def test_a_key_within_the_old_primary_key_keeps_it(cfg):
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id", "n"])
+
+    _, changes = _load(cfg, [_rec({"id": 2, "n": 1, "name": "b"})], schema=KEYED, pk=["id"])
+
+    assert _primary_key(cfg) == ["id", "n"]
+    assert not [c for c in changes.changes if c["change"] == "key_replaced"]
+
+
+def test_a_column_that_leaves_the_key_and_takes_null_replaces_the_old_primary_key(cfg):
+    # (id) is within (id, n), but n may now be NULL, which a PRIMARY KEY column never takes.
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id", "n"])
+    loose = SourceSchema(stream="users", columns=KEYED.columns, not_null={"id"})
+
+    _, changes = _load(cfg, [_rec({"id": 2, "n": None, "name": "b"})], schema=loose, pk=["id"])
+
+    assert _primary_key(cfg) == []
+    assert {"column": "id", "change": "key_replaced", "from": "id, n", "to": "id"} in changes.changes
+    assert {"column": "n", "change": "not_null_dropped"} in changes.changes
+    assert sorted(_sql(cfg, "SELECT id, n FROM {s}.users")) == [(1, 1), (2, None)]
+
+
+def test_a_failed_key_change_keeps_the_old_primary_key_through_a_rebuild(cfg):
+    # A rebuild commits before it alters; one in the same run as a key change used to commit the
+    # old key's drop, and the new key's duplicates then left the table with no key at all.
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"}), _rec({"id": 2, "n": 1, "name": "b"})], schema=KEYED, pk=["id"])
+    retyped = SourceSchema(stream="users", columns={**KEYED.columns, "name": "integer"}, not_null=KEYED.not_null)
+
+    with pytest.raises(PipelineConfigError, match="duplicate primary keys"):
+        _load(cfg, [_rec({"id": 3, "n": 2, "name": 1})], schema=retyped, pk=["n"], policy=TypeChangePolicy.REBUILD)
+
+    assert _primary_key(cfg) == ["id"]
+    assert _type(cfg, "users", "name") == "nvarchar(max)"
+
+
+def test_an_old_primary_key_something_depends_on_is_a_config_error(cfg):
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id"])
+    _sql(cfg, "CREATE TABLE {s}.orders (user_id int REFERENCES {s}.users (id))")
+
+    with pytest.raises(PipelineConfigError, match=r"users's primary key \(id\).*foreign key"):
+        _load(cfg, [_rec({"id": 1, "n": 2, "name": "b"})], schema=KEYED, pk=["id", "n"])
+    assert _primary_key(cfg) == ["id"]
+
+
+CODED = SourceSchema(stream="users", columns={"id": "integer", "code": "text", "name": "text"}, not_null={"id", "code"})
+
+
+def _collation(cfg, table, column):
+    (row,) = _sql(
+        cfg, "SELECT collation_name FROM sys.columns WHERE object_id = OBJECT_ID(?) AND name = ?",
+        f"{cfg['schema']}.{table}", column,
+    )
+    return row[0]
+
+
+def test_a_text_column_that_joins_the_key_takes_a_key_column_s_form(cfg):
+    # It was nvarchar(max), which can't be indexed: making the unique index on the new key failed,
+    # a plain error retried until retries ran out. It becomes nvarchar(450) under the binary
+    # collation, as a key column is made, so keys differing only in case are two rows.
+    _load(cfg, [_rec({"id": 1, "code": "a", "name": "x"})], schema=CODED, pk=["id"])
+    assert _type(cfg, "users", "code") == "nvarchar(max)"
+
+    _, changes = _load(
+        cfg, [_rec({"id": 1, "code": "a", "name": "x"}), _rec({"id": 1, "code": "A", "name": "y"})],
+        schema=CODED, pk=["id", "code"],
+    )
+
+    assert _type(cfg, "users", "code") == "nvarchar(450)"
+    assert _collation(cfg, "users", "code") == "Latin1_General_100_BIN2"
+    assert {"column": "code", "change": "converted", "from": "nvarchar(max)", "to": "nvarchar(450)"} in changes.changes
+    assert sorted(_sql(cfg, "SELECT id, code, name FROM {s}.users")) == [(1, "A", "y"), (1, "a", "x")]
+
+
+def test_a_column_too_long_to_join_the_key_is_a_config_error(cfg):
+    _load(cfg, [_rec({"id": 1, "code": "c" * 500, "name": "x"})], schema=CODED, pk=["id"])
+
+    with pytest.raises(PipelineConfigError, match=r"users\.code is now part of the key.*450 characters"):
+        _load(cfg, [_rec({"id": 1, "code": "short", "name": "x"})], schema=CODED, pk=["id", "code"])
+    assert _type(cfg, "users", "code") == "nvarchar(max)"
+
+
+def test_a_bounded_column_that_joins_the_key_takes_the_source_s_wider_type(cfg):
+    # Not yet indexed, it can still widen: changed to the key collation alone, it stayed at 10
+    # characters, refused longer values, and the next run's widening then hit the index.
+    narrow = SourceSchema(stream="users", columns={**CODED.columns, "code": "character varying(10)"},
+                          not_null=CODED.not_null)
+    wide = SourceSchema(stream="users", columns={**CODED.columns, "code": "character varying(20)"},
+                        not_null=CODED.not_null)
+    _load(cfg, [_rec({"id": 1, "code": "a", "name": "x"})], schema=narrow, pk=["id"])
+
+    _, changes = _load(cfg, [_rec({"id": 1, "code": "c" * 15, "name": "y"})], schema=wide, pk=["id", "code"])
+    _, again = _load(cfg, [_rec({"id": 2, "code": "c" * 20, "name": "z"})], schema=wide, pk=["id", "code"])
+
+    assert _type(cfg, "users", "code") == "nvarchar(20)"
+    assert _collation(cfg, "users", "code") == "Latin1_General_100_BIN2"
+    assert {"column": "code", "change": "widened", "from": "nvarchar(10)", "to": "nvarchar(20)"} in changes.changes
+    assert again.changes == []
+    assert len(_sql(cfg, "SELECT 1 FROM {s}.users")) == 3
+
+
+def test_unbounded_text_that_joins_the_key_never_takes_a_padded_type(cfg):
+    # With the source now character(10), the key type is nchar(10): converting into it padded every
+    # stored value with spaces, under any type_change. It takes the widest key form instead, which
+    # holds every value of the source's.
+    padded = SourceSchema(stream="users", columns={**CODED.columns, "code": "character(10)"}, not_null=CODED.not_null)
+    _load(cfg, [_rec({"id": 1, "code": "a", "name": "x"})], schema=CODED, pk=["id"])
+
+    _, changes = _load(cfg, [_rec({"id": 2, "code": "b", "name": "y"})], schema=padded, pk=["id", "code"])
+
+    assert _type(cfg, "users", "code") == "nvarchar(450)"
+    assert {"column": "code", "change": "converted", "from": "nvarchar(max)", "to": "nvarchar(450)"} in changes.changes
+    assert sorted(_sql(cfg, "SELECT id, code FROM {s}.users")) == [(1, "a"), (2, "b")]
+
+
+def test_a_key_changed_and_back_drops_the_unique_index_of_the_key_between(cfg):
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id", "n"])
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id"])
+
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"}), _rec({"id": 1, "n": 2, "name": "b"})], schema=KEYED, pk=["id", "n"])
+
+    assert _primary_key(cfg) == ["id", "n"]
+    assert sorted(_sql(cfg, "SELECT id, n FROM {s}.users")) == [(1, 1), (1, 2)]
+
+
+def test_a_column_that_joins_the_key_with_another_type_is_a_config_error(cfg):
+    # nvarchar(max) can't be indexed: making the index on it failed, a plain error retried until
+    # retries ran out, where a key column's type change is refused as a rebuild refuses it.
+    _load(cfg, [_rec({"id": 1, "code": "a", "name": "x"})], schema=CODED, pk=["id"])
+    retyped = SourceSchema(stream="users", columns={**CODED.columns, "code": "integer"}, not_null=CODED.not_null)
+
+    with pytest.raises(PipelineConfigError, match=r"users\.code: nvarchar\(max\) -> int\. It is part of the primary key"):
+        _load(cfg, [_rec({"id": 2, "code": 7, "name": "y"})], schema=retyped, pk=["id", "code"])
+    assert _primary_key(cfg) == ["id"]
+    assert _type(cfg, "users", "code") == "nvarchar(max)"
+
+
+def test_an_index_under_the_key_index_s_name_that_can_t_hold_the_key_is_replaced(cfg):
+    # Not unique, on the key's columns: kept, making the key's index failed on its name, a plain
+    # error retried until retries ran out.
+    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id", "n"])
+    index = _unique_index_name("users")
+    _sql(cfg, f"CREATE INDEX {index} ON {{s}}.users (id)")
+
+    _load(cfg, [_rec({"id": 2, "n": 1, "name": "b"})], schema=KEYED, pk=["id"])
+
+    assert _sql(cfg, "SELECT is_unique FROM sys.indexes WHERE object_id = OBJECT_ID(?) AND name = ?",
+                f"{cfg['schema']}.users", index) == [(True,)]
+

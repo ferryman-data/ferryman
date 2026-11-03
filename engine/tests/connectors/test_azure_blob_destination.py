@@ -659,3 +659,26 @@ def test_a_postgres_table_lands_in_delta_and_reads_back_through_the_blob_source(
     }
     rows = sorted(r.data["id"] for r in source._extract_delta("data", "crm/users", schema, None))
     assert rows == [1, 2]
+
+
+def test_a_column_that_leaves_the_key_accepts_empty_values(lake):
+    # Key columns are made NOT NULL and the rest nullable; after a key edit the old key column kept
+    # NOT NULL, and a row without it failed the write (#133, checked for Delta).
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    assert _field(lake, "id").nullable is False
+
+    _load(lake, [_rec({"id": None, "name": "Bo"})], pk=["name"])
+
+    assert _field(lake, "id").nullable is True
+    assert {(r["id"], r["name"]) for r in _table(lake).to_pyarrow_table().to_pylist()} == {(1, "Ada"), (None, "Bo")}
+
+
+def test_a_column_that_leaves_the_key_in_a_run_that_rewrites_the_table_accepts_empty_values(lake):
+    # A widening rewrites the table: the old key column's loosened field goes into that rewrite.
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+
+    _load(lake, [_rec({"id": None, "name": "Bo"})], pk=["name"],
+          schema=SourceSchema(stream="users", columns={"id": "bigint", "name": "text"}))
+
+    assert (_field(lake, "id").nullable, _field(lake, "id").type) == (True, pa.int64())
+    assert {(r["id"], r["name"]) for r in _table(lake).to_pyarrow_table().to_pylist()} == {(1, "Ada"), (None, "Bo")}

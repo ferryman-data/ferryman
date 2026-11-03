@@ -1897,3 +1897,131 @@ def test_kept_names_fit_postgres_and_never_collide():
     name = _kept_name(long, set(), day)
     assert len(name.encode()) <= 63 and name.endswith("_before_20261028")
     assert name.encode().decode() == name
+
+
+def _key_merge(pg_config, pk, rows, not_null=frozenset()):
+    schema = SourceSchema(
+        stream="users", columns={"id": "integer", "region": "text", "name": "text"}, not_null=set(not_null)
+    )
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        changes = dest.prepare_staging_table(STAGING, "users", schema, pk)
+        dest.write_staging(STAGING, iter(
+            Record(stream="users", data=r, extracted_at=datetime.now(timezone.utc)) for r in rows
+        ))
+        dest.merge_to_final(STAGING, "users", pk, WriteMode.MERGE, DeleteStrategy.IGNORE)
+        return changes
+    finally:
+        dest.close()
+
+
+def _primary_key(pg_config, table):
+    rows = _rows(
+        pg_config,
+        "SELECT pg_get_constraintdef(con.oid) FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid "
+        f"WHERE c.relname = '{table}' AND con.contype = 'p'",
+    )
+    return rows[0][0] if rows else None
+
+
+def test_an_edited_key_replaces_the_primary_key_the_old_one_made(pg_config):
+    # #133: the table DataRoute made with PRIMARY KEY (id) kept it after the key became
+    # (id, region), and every merge then failed on users_pkey and was retried until retries ran out.
+    _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id", "region"})
+    assert _primary_key(pg_config, "users") == "PRIMARY KEY (id)"
+
+    changes = _key_merge(
+        pg_config, ["id", "region"],
+        [{"id": 1, "region": "eu", "name": "a"}, {"id": 1, "region": "us", "name": "b"}],
+        not_null={"id", "region"},
+    )
+
+    assert _primary_key(pg_config, "users") is None
+    assert {"column": "id, region", "change": "key_replaced", "from": "id", "to": "id, region"} in changes.changes
+    assert any("(id, region)" in d for _, d in _unique_indexes(pg_config, "users"))
+    assert _rows(pg_config, "SELECT id, region, name FROM users ORDER BY region") == [(1, "eu", "a"), (1, "us", "b")]
+
+
+def test_a_column_that_leaves_the_key_follows_the_source_s_null_again(pg_config):
+    # The key goes first: Postgres refuses to drop NOT NULL from a column a primary key holds.
+    _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id", "region"})
+
+    changes = _key_merge(pg_config, ["region"], [{"id": None, "region": "us", "name": "b"}], not_null={"region"})
+
+    assert {"column": "id", "change": "not_null_dropped"} in changes.changes
+    assert _rows(pg_config, "SELECT id, region FROM users ORDER BY region") == [(1, "eu"), (None, "us")]
+
+
+def test_a_key_within_the_old_primary_key_keeps_it(pg_config):
+    # Unique on (id) is unique on (id, region) too: the old key never rejects a row.
+    _key_merge(pg_config, ["id", "region"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id", "region"})
+
+    changes = _key_merge(pg_config, ["id"], [{"id": 2, "region": "eu", "name": "b"}], not_null={"id", "region"})
+
+    assert _primary_key(pg_config, "users") == "PRIMARY KEY (id, region)"
+    assert not [c for c in changes.changes if c["change"] == "key_replaced"]
+
+
+def test_a_column_that_leaves_the_key_and_takes_null_replaces_the_old_primary_key(pg_config):
+    # (id) is within (id, region), but region may now be NULL, which a PRIMARY KEY column never
+    # takes: kept, the key refused DROP NOT NULL and every run failed on it.
+    _key_merge(pg_config, ["id", "region"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id", "region"})
+
+    changes = _key_merge(pg_config, ["id"], [{"id": 2, "region": None, "name": "b"}], not_null={"id"})
+
+    assert _primary_key(pg_config, "users") is None
+    assert {"column": "id", "change": "key_replaced", "from": "id, region", "to": "id"} in changes.changes
+    assert {"column": "region", "change": "not_null_dropped"} in changes.changes
+    assert _rows(pg_config, "SELECT id, region FROM users ORDER BY id") == [(1, "eu"), (2, None)]
+
+
+def test_a_key_changed_and_back_drops_the_unique_index_of_the_key_between(pg_config):
+    # (id, region) to (id) kept the primary key and added a unique index on (id); back to
+    # (id, region), the primary key covered the key again, and that index went on refusing rows
+    # sharing an id.
+    both = {"id", "region"}
+    _key_merge(pg_config, ["id", "region"], [{"id": 1, "region": "eu", "name": "a"}], not_null=both)
+    _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null=both)
+
+    _key_merge(
+        pg_config, ["id", "region"],
+        [{"id": 1, "region": "eu", "name": "a"}, {"id": 1, "region": "us", "name": "b"}], not_null=both,
+    )
+
+    assert _primary_key(pg_config, "users") == "PRIMARY KEY (id, region)"
+    assert not [d for _, d in _unique_indexes(pg_config, "users") if "(id)" in d]
+    assert _rows(pg_config, "SELECT id, region FROM users ORDER BY region") == [(1, "eu"), (1, "us")]
+
+
+def test_a_key_index_with_included_columns_is_kept(pg_config):
+    # INCLUDE columns aren't part of the index's key: one on (id) INCLUDE (name) is the key's.
+    both = {"id", "region"}
+    _key_merge(pg_config, ["id", "region"], [{"id": 1, "region": "eu", "name": "a"}], not_null=both)
+    _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null=both)
+    (index,) = [n for n, d in _unique_indexes(pg_config, "users") if d.endswith("(id)")]
+    _exec(pg_config, f"DROP INDEX {index}; CREATE UNIQUE INDEX {index} ON users (id) INCLUDE (name)")
+
+    _key_merge(pg_config, ["id"], [{"id": 2, "region": "eu", "name": "b"}], not_null=both)
+
+    assert [d for n, d in _unique_indexes(pg_config, "users") if n == index][0].endswith("(id) INCLUDE (name)")
+
+
+def test_a_row_without_a_value_in_a_replaced_key_is_a_config_error(pg_config):
+    # The unique index on the new key takes any number of NULLs, and ON CONFLICT never matches
+    # them: the row was inserted again on every run. A table made here refuses it through its
+    # primary key's NOT NULL.
+    _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id"})
+
+    with pytest.raises(PipelineConfigError, match=r"no value in region, part of the pipeline's key"):
+        _key_merge(pg_config, ["id", "region"], [{"id": 2, "region": None, "name": "b"}], not_null={"id"})
+    assert _rows(pg_config, "SELECT id, region FROM users") == [(1, "eu")]
+
+
+def test_an_old_primary_key_something_depends_on_is_a_config_error(pg_config):
+    _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id", "region"})
+    _exec(pg_config, "CREATE TABLE orders (user_id int REFERENCES users (id))")
+
+    with pytest.raises(PipelineConfigError, match=r"public\.users's primary key \(id\).*foreign key"):
+        _key_merge(pg_config, ["id", "region"], [{"id": 1, "region": "us", "name": "b"}], not_null={"id", "region"})
+    assert _primary_key(pg_config, "users") == "PRIMARY KEY (id)"

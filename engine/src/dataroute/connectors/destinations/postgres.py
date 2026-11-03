@@ -602,6 +602,12 @@ class PostgresDestination(BaseDestination):
                 )
             )
 
+        # Before the columns: NOT NULL can't be dropped from a column the old key still holds.
+        replaced = self._replace_conflicting_key(cur, schema, table, pk_cols, source_schema)
+        if replaced:
+            changes.append(replaced)
+        self._drop_stale_key_index(cur, schema, table, pk_cols)
+
         # Reconcile columns first, so a PK column the existing table lacks is added
         # before the unique index below references it.
         for name, src_type in source_schema.columns.items():
@@ -708,6 +714,117 @@ class PostgresDestination(BaseDestination):
                     f"cannot create the unique index required for MERGE/CDC"
                 )
         return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source)
+
+    def _replace_conflicting_key(self, cur, schema, table, pk_cols, source_schema) -> dict | None:
+        # A table made with the pipeline's earlier key keeps its PRIMARY KEY after the key is
+        # edited, and that one rejects rows the new key allows: every merge then failed on it and
+        # was retried (#133). It goes when it can reject such rows: when its columns don't include
+        # all the new key's, or when one of them left the key and must now take NULL (nullable at
+        # the source, or gone from it), which a PRIMARY KEY column never does. The unique index on
+        # the new key is made below, in the same transaction. The final table is DataRoute's, but
+        # something else may depend on its key.
+        if not pk_cols:
+            return None
+        cur.execute(
+            "SELECT con.conname, array_agg(a.attname ORDER BY k.ord) "
+            "FROM pg_constraint con "
+            "JOIN pg_class c ON c.oid = con.conrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "CROSS JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord) "
+            "JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum "
+            "WHERE n.nspname = %s AND c.relname = %s AND con.contype = 'p' "
+            "GROUP BY con.conname",
+            (schema, table),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return None
+        name, old_cols = row
+        loosened = [
+            c for c in old_cols
+            if c not in pk_cols and (c not in source_schema.columns or c not in source_schema.not_null)
+        ]
+        if set(pk_cols) <= set(old_cols) and not loosened:
+            return None
+        cur.execute("SAVEPOINT dr_key")
+        try:
+            cur.execute(
+                sql.SQL("ALTER TABLE {} DROP CONSTRAINT {}").format(
+                    sql.Identifier(schema, table), sql.Identifier(name)
+                )
+            )
+        except errors.DependentObjectsStillExist:
+            cur.execute("ROLLBACK TO SAVEPOINT dr_key")
+            raise PipelineConfigError(
+                f"{schema}.{table}'s primary key ({', '.join(old_cols)}) rejects rows the pipeline's key "
+                f"({', '.join(pk_cols)}) allows, and something depends on it (a foreign key), so DataRoute "
+                f"won't drop it. Drop or change that primary key yourself, then run the pipeline again."
+            )
+        cur.execute("RELEASE SAVEPOINT dr_key")
+        return {
+            "column": ", ".join(pk_cols), "change": "key_replaced",
+            "from": ", ".join(old_cols), "to": ", ".join(pk_cols),
+        }
+
+    def _drop_stale_key_index(self, cur, schema, table, pk_cols) -> None:
+        # DataRoute's unique index from an earlier key keeps enforcing that key: with the key
+        # changed from (id, region) to (id) and back, the old primary key covered the key again,
+        # nothing was made, and the (id) index went on refusing rows sharing an id. Below, the
+        # index on the key is made again if nothing else holds it.
+        if not pk_cols:
+            return
+        index = _unique_index_name(table)
+        cur.execute(
+            "SELECT array_agg(a.attname) FROM pg_index i "
+            "JOIN pg_class ic ON ic.oid = i.indexrelid "
+            "JOIN pg_namespace n ON n.oid = ic.relnamespace "
+            "JOIN pg_attribute a ON a.attrelid = i.indrelid "
+            "AND a.attnum = ANY((i.indkey::int2[])[0:i.indnkeyatts - 1]) "
+            "WHERE n.nspname = %s AND ic.relname = %s "
+            "AND i.indrelid = to_regclass(format('%%I.%%I', %s::text, %s::text))",
+            (schema, index, schema, table),
+        )
+        cols = cur.fetchone()[0]
+        if cols is None or sorted(cols) == sorted(pk_cols):
+            return
+        cur.execute("SAVEPOINT dr_key_index")
+        try:
+            cur.execute(sql.SQL("DROP INDEX {}").format(sql.Identifier(schema, index)))
+        except errors.DependentObjectsStillExist:
+            cur.execute("ROLLBACK TO SAVEPOINT dr_key_index")
+            raise PipelineConfigError(
+                f"{schema}.{index}, DataRoute's unique index on an earlier key ({', '.join(cols)}), rejects "
+                f"rows the pipeline's key ({', '.join(pk_cols)}) allows, and something depends on it (a "
+                f"foreign key), so DataRoute won't drop it. Drop or change it yourself, then run the "
+                f"pipeline again."
+            )
+        cur.execute("RELEASE SAVEPOINT dr_key_index")
+
+    def _refuse_null_keys(self, cur, schema, table, staging_ident, pk_cols) -> None:
+        # A key column of a table made here is NOT NULL, its primary key's, so a row without a
+        # key fails. Once an edited key replaced that primary key, the unique index on the new key
+        # takes any number of NULLs and ON CONFLICT never matches them: a row with no key (from a
+        # view, whose key pre-flight can only trust) was inserted again on every run. Rows already
+        # in the table, as in a key column added to it, are left alone.
+        not_null = self._final_not_null(cur, schema, table)
+        nullable = [c for c in pk_cols if c not in not_null]
+        if not nullable:
+            return
+        cur.execute(
+            sql.SQL("SELECT {} FROM {} WHERE ({}) AND _dr_operation IS DISTINCT FROM 'TRUNCATE' LIMIT 1").format(
+                sql.SQL(", ").join(sql.SQL("{} IS NULL").format(sql.Identifier(c)) for c in nullable),
+                staging_ident,
+                sql.SQL(" OR ").join(sql.SQL("{} IS NULL").format(sql.Identifier(c)) for c in nullable),
+            )
+        )
+        row = cur.fetchone()
+        if row is not None:
+            empty = [c for c, is_null in zip(nullable, row) if is_null]
+            raise PipelineConfigError(
+                f"A row has no value in {', '.join(empty)}, part of the pipeline's key, so it can't be told "
+                f"apart from other rows in {schema}.{table}. Fill the key at the source, or choose other "
+                f"key columns, then run the pipeline again."
+            )
 
     def _rebuild_column(self, cur, schema, table, name, existing, target, pk_cols, type_change):
         current = existing[name]
@@ -923,6 +1040,7 @@ class PostgresDestination(BaseDestination):
         with self._conn.cursor() as cur:
             data_cols = self._data_columns(cur, self._schema, staging_table)
             col_list = sql.SQL(", ").join(sql.Identifier(c) for c in data_cols)
+            self._refuse_null_keys(cur, final_schema, final_table, staging_ident, pk)
 
             cur.execute(sql.SQL("SELECT count(*) FROM {}").format(staging_ident))
             staged = cur.fetchone()[0]
@@ -1040,6 +1158,7 @@ class PostgresDestination(BaseDestination):
         with self._conn.cursor() as cur:
             data_cols = self._data_columns(cur, self._schema, staging_table)
             col_list = sql.SQL(", ").join(sql.Identifier(c) for c in data_cols)
+            self._refuse_null_keys(cur, final_schema, final_table, staging_ident, pk)
 
             ts_col = sql.Identifier(_CURATED_TS)
             insert_cols = sql.SQL("{}, {}").format(col_list, ts_col)

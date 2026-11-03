@@ -22,6 +22,10 @@ describe('schemaChangeText', () => {
     ],
     [{ column: 'nn', change: 'not_null_set' }, 'nn no longer accepts empty values, as at the source'],
     [{ column: 'nn', change: 'not_null_dropped' }, 'nn accepts empty values, as at the source'],
+    [
+      { column: 'id, region', change: 'key_replaced', from: 'id', to: 'id, region' },
+      "Replaced the table's primary key (id) with a unique key on (id, region), the pipeline's key",
+    ],
   ] as const)('says %o in words', (change, text) => {
     expect(schemaChangeText(change)).toBe(text)
   })
