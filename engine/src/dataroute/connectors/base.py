@@ -38,6 +38,9 @@ class SourceSchema:
     read_options: dict | None = None
     # The columns came from part of the stream (DiscoveryMode.SAMPLE): a run may find more.
     sampled: bool = False
+    # False when this stream can't be read by CDC though its source can (a folder of files that
+    # isn't a Delta table, which has no change feed), so the wizard doesn't offer it (#108).
+    cdc: bool = True
 
 
 @dataclass

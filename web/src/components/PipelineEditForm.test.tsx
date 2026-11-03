@@ -198,6 +198,24 @@ describe('PipelineEditForm', () => {
     expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('does not offer CDC for a table the server says has no change feed (#108)', async () => {
+    stubCatalog()
+    vi.spyOn(api, 'catalogOptions').mockResolvedValue({
+      ...options,
+      read_strategies: [...options.read_strategies, { value: 'CDC', description: 'the change feed' }],
+    })
+    const schema = vi.spyOn(api, 'streamSchema').mockResolvedValue({ columns: { id: 'integer' } } as never)
+    const { unmount } = renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
+    // Offered while the server says nothing against it, so the check below isn't vacuous.
+    expect(await screen.findByRole('radio', { name: /^CDC/ })).toBeTruthy()
+    unmount()
+
+    schema.mockResolvedValue({ columns: { id: 'integer' }, cdc: false } as never)
+    renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: /^FULL_LOAD/ })).toBeTruthy())
+    await waitFor(() => expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull())
+  })
+
   // A folder's file settings are fixed once the pipeline exists: shown, read with, never sent.
   it('shows the saved file settings and reads the columns with them', async () => {
     stubCatalog()

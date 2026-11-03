@@ -564,6 +564,8 @@ def test_csv_columns_are_text_with_the_file_columns_and_only_modified_time_as_cu
     assert schema.not_null == {"_file", "_file_row", "_file_modified_at"}
     assert schema.cursor_columns == ["_file_modified_at"]
     assert schema.primary_key == []
+    # Files have no change feed: the wizard doesn't offer CDC (#108).
+    assert schema.cdc is False
     # What it was read with, so the wizard can show it and a pipeline can keep it.
     assert schema.read_options == {
         "file_format": "csv", "file_discovery": "listing", "csv_delimiter": "comma", "csv_header": True,
@@ -1455,6 +1457,7 @@ def test_a_delta_table_reads_its_live_rows_each_with_the_tables_version(delta):
     assert schema.columns == {"id": "bigint", "region": "text", "_delta_version": "bigint"}
     assert schema.cursor_columns == ["id", "region"]
     assert schema.read_options == {"file_format": "delta"}
+    assert schema.cdc is True
     rows = _rows(source)
     assert sorted((r["id"], r["region"], r["_delta_version"]) for r in rows) == [(2, "us", 2), (3, "eu", 2)]
 

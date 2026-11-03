@@ -524,6 +524,7 @@ def test_a_stream_name_with_a_slash_reaches_its_schema(client, user, live_pg):
     assert r.json()["stream"] == "eu/orders"
     assert r.json()["primary_key"] == ["id"]
     assert r.json()["cursor_columns"] is None
+    assert r.json()["cdc"] is True
 
 
 def test_a_streams_schema_takes_the_read_options_a_pipeline_would_give(client, user, live_pg):

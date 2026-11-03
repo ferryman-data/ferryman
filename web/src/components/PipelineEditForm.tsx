@@ -38,6 +38,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [sourceKey, setSourceKey] = useState<string[]>([])
   // As in the wizard: the only columns the source can follow, null for any; with one, it is the cursor.
   const [cursorColumns, setCursorColumns] = useState<string[] | null>(null)
+  // The table can't be read by CDC though its source can (a folder that isn't a Delta table).
+  const [noCdc, setNoCdc] = useState(false)
 
   const [name, setName] = useState(pipeline.name)
   const [description, setDescription] = useState(pipeline.description ?? '')
@@ -94,6 +96,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         setColumns(s.columns)
         setSourceKey(s.primary_key ?? [])
         setCursorColumns(s.cursor_columns ?? null)
+        setNoCdc(s.cdc === false)
         // A saved key or cursor naming a column the table no longer has can't be seen in the
         // column list, so it couldn't be unticked and saved fine; every later run then ended
         // CONFIG_ERROR. Drop it and say so, which also blocks Save until a valid one is picked.
@@ -144,6 +147,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const noIncremental = cursorColumns?.length === 0
   const readReason = (rs: string) => {
     if (supportedRead.length && !supportedRead.includes(rs)) return `source doesn't support ${rs}`
+    if (rs === 'CDC' && noCdc) return 'this table has no change feed to read'
     return rs === 'INCREMENTAL' && noIncremental ? "this table can't be read incrementally" : null
   }
   const writeReason = (m: string) => {

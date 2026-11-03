@@ -88,6 +88,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - The source's own primary key is preselected and locked (`sourceKey`).
   - The cursor picker offers only the schema's `cursor_columns` when it lists them, and with one, that is the cursor, derived in render (`cursor`).
   - An empty `cursor_columns` means the table can't be read incrementally: `INCREMENTAL` isn't offered (`noIncremental` in `readReason`), and the edit form clears a saved cursor with a notice.
+  - The schema answer's `cdc: false` means the table can't be read by CDC though its source can (a folder that isn't a Delta table): `CDC` isn't offered (`noCdc` in `readReason`). Never decide it from the file format yourself.
   - The edit form locks the key only when the saved key equals the source's (`keyLocked`).
   - It deselects a saved key or cursor column the table no longer has, and blocks Save with a notice.
 - **Wizard persistence:**

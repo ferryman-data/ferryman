@@ -521,3 +521,9 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
   - **Long names:** in `FullText`. A name that isn't a link (a connection the user can't edit) is cut by the same rule as a linked one (`.name-cell .name-text`).
 - **An unset namespace still shows a dash,** not the connector's default (`public`, `dbo`): the list says what the connection sets.
 
+## CDC is offered only for a table that has a change feed (2026-11-03)
+
+- **What happened:** issue #108. Since #102, Blob Storage lists `CDC` among its source's strategies, since a Delta table's change data feed can be read. The wizard therefore offered CDC for every Blob folder, CSV, Parquet and JSON Lines included, and only pre-flight refused it. The Behavior step's rule is that an invalid option is hidden, not refused afterwards.
+- **The fix:** the schema answer says, per table, what the catalog can't: `cdc` (`SourceSchema.cdc`), false for a folder of files, which `AzureBlobSource._schema_of` builds. A Delta table's schema keeps the default, true. The wizard and the edit form hide `CDC` on it (`noCdc` in `readReason`), as they hide `INCREMENTAL` on an empty `cursor_columns`, and the wizard's correction moves a selected `CDC` off such a table.
+- **Not the issue's first proposal:** that was to hide CDC in the SPA unless the read options' `file_format` was `delta`. That would have put a connector's rule into the SPA, which displays the server's answer and never re-derives it. The flag costs nothing: the source already knows, from the read that lists the columns, whether it read a Delta table.
+

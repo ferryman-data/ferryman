@@ -566,6 +566,19 @@ describe('Wizard cursor column', () => {
     expect(offered('read')).not.toContain('INCREMENTAL')
     expect(selected('read')).toBe('FULL_LOAD')
   })
+  // #108: a folder of files can't be read by CDC though its source can (a Delta table's change
+  // feed), and pre-flight used to be the first to say so.
+  it('does not offer CDC for a table the server says has no change feed, though the source can', async () => {
+    vi.mocked(api.streamSchema).mockResolvedValue({
+      stream: 'orders',
+      columns: { id: 'text' },
+      not_null: [],
+      cdc: false,
+    })
+    await toBehaviorStep('pg-src')
+    await waitFor(() => expect(offered('read')).toContain('INCREMENTAL'))
+    expect(offered('read')).not.toContain('CDC')
+  })
 })
 
 describe('Wizard file settings', () => {

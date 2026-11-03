@@ -598,6 +598,8 @@ class AzureBlobSource(BaseSource):
             cursor_columns=[MODIFIED_COLUMN],
             read_options=options,
             sampled=sampled,
+            # Files, not a Delta table: there is no change feed to read.
+            cdc=False,
         )
 
     def _known(self, container: str, stream: str) -> SourceSchema | None:

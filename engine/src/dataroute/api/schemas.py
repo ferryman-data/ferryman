@@ -474,6 +474,9 @@ class StreamSchemaOut(BaseModel):
     read_options: dict | None = None
     # The columns came from a sample of the stream: the first run may find more.
     sampled: bool = False
+    # False when the stream can't be read by CDC though its source can: a folder of files that
+    # isn't a Delta table (#108).
+    cdc: bool = True
 
 
 class ValidationOut(BaseModel):
