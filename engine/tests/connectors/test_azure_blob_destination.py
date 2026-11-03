@@ -131,6 +131,21 @@ def test_delta_errors_become_a_run_outcome_without_the_sas():
     assert "sig=secret" not in str(caught.value)
 
 
+def test_a_delta_error_never_carries_the_rows_it_previews():
+    # delta-rs previews the rows that failed a table's checks, values and all (#172): the reason
+    # is stored on the run and its first line goes out in alerts.
+    from deltalake.exceptions import DeltaError
+
+    with pytest.raises(PipelineConfigError) as caught:
+        with _writing("orders"):
+            raise DeltaError(
+                "Generic DeltaTable error: External error: Invalid data found: 1 rows failed validation check.\n"
+                "Preview of invalid data:\n\n+----+--------+\n| id | name   |\n+----+--------+\n|    | SECRET |\n+----+--------+"
+            )
+    assert "SECRET" not in str(caught.value) and "| id |" not in str(caught.value)
+    assert str(caught.value).endswith("A row breaks a NOT NULL column or a constraint of the table; its values aren't shown.")
+
+
 def test_an_error_inside_batches_delta_rs_consumes_is_raised_as_itself(tmp_path):
     from dataroute.connectors.destinations.azure_blob import _Feed
 
@@ -705,3 +720,16 @@ def test_a_row_with_no_value_in_a_column_that_joined_the_key_is_refused(lake):
         _load(lake, [_rec({"id": 2, "name": None})], pk=["id", "name"])
 
     assert _rows(lake) == [(1, "Ada")]
+
+
+def test_a_row_breaking_a_constraint_of_a_table_already_there_names_no_value(lake):
+    write_deltalake(lake.uri("users"), pa.table({"id": pa.array([1], pa.int32()), "name": ["Ada"]}),
+                    storage_options=lake.options)
+    _table(lake).alter.add_constraint({"positive": "id > 0"})
+
+    with pytest.raises(PipelineConfigError, match="breaks a NOT NULL column or a constraint") as caught:
+        _load(lake, [_rec({"id": -5, "name": "SECRET"})])
+
+    assert "SECRET" not in str(caught.value) and "-5" not in str(caught.value)
+    assert "SECRET" not in headline(str(caught.value))
+
