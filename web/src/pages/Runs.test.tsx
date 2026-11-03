@@ -14,6 +14,7 @@ const run = (over: Partial<Run> = {}): Run =>
   ({
     id: 'r1',
     pipeline_id: 'p1',
+    pipeline_name: 'Demo',
     status: 'SUCCEEDED',
     attempt: 1,
     worker_id: 'w1',
@@ -72,7 +73,7 @@ describe('Runs page', () => {
     )
   })
 
-  it('resolves the pipeline name for each run', async () => {
+  it("names each run's pipeline, as the run gives it", async () => {
     stub()
     render(<Runs />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())

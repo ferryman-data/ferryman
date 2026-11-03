@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { api, type CatalogOptions, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
@@ -13,6 +13,9 @@ import { usePolling } from '../lib/usePolling'
 
 export default function Runs() {
   const can = useCan()
+  // The pipeline filter lists pipelines, which runs:view doesn't imply (#138); each run names its
+  // own pipeline.
+  const canPipelines = can('pipelines:view')
   const [runs, setRuns] = useState<Run[] | null>(null)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -46,23 +49,22 @@ export default function Runs() {
   }, [page, pageSize, status, pipelineId, refresh, beginRequest, setErrorFor])
 
   useEffect(() => {
-    api
-      .listPipelines()
-      .then(setPipelines)
-      .catch((e) => setErrorFor('pipelines', loadFailed('pipelines', e)))
+    if (canPipelines)
+      api
+        .listPipelines()
+        .then(setPipelines)
+        .catch((e) => setErrorFor('pipelines', loadFailed('pipelines', e)))
     api
       .catalogOptions()
       .then(setOptions)
       .catch((e) => setErrorFor('options', loadFailed('filter options', e)))
-  }, [setErrorFor])
+  }, [canPipelines, setErrorFor])
 
   // Follow a queued or running run without a reload; stops once none is in flight.
   usePolling(
     () => setRefresh((n) => n + 1),
     (runs ?? []).some((r) => isActive(r.status)),
   )
-
-  const names = useMemo(() => Object.fromEntries(pipelines.map((p) => [p.id, p.name])), [pipelines])
 
   return (
     <div>
@@ -82,7 +84,7 @@ export default function Runs() {
           setStatus(v)
           setPage(1)
         }}
-        pipelines={pipelines}
+        pipelines={canPipelines ? pipelines : undefined}
         pipelineId={pipelineId}
         onPipeline={(v) => {
           setPipelineId(v)
@@ -92,7 +94,7 @@ export default function Runs() {
       <RunsTable
         runs={runs}
         error={error}
-        pipelineName={(id) => names[id] ?? id.slice(0, 8)}
+        showPipeline
         onCanceled={can('pipelines:operate') ? () => setRefresh((n) => n + 1) : undefined}
         onClearFilters={
           status || pipelineId

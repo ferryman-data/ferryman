@@ -60,6 +60,8 @@ def test_list_runs_tenant_scoped_and_ordered(client, user, api_engine):
     _login(client, user)
     runs = client.get("/runs").json()["items"]
     assert [r["id"] for r in runs] == [recent_id, old_id]  # most recent first
+    # Named, since runs:view doesn't imply pipelines:view, which listing pipelines needs (#138).
+    assert [r["pipeline_name"] for r in runs] == ["p", "p"]
     assert runs[0]["status"] == "FAILED"
     assert runs[0]["error_message"] == "boom"
     assert runs[0]["attempt"] == 2
@@ -113,6 +115,7 @@ def test_trigger_run_queues_unscheduled_run(client, user, api_engine):
     body = res.json()
     assert body["status"] == "QUEUED"
     assert body["pipeline_id"] == pid
+    assert body["pipeline_name"] == "trigger-me"
     assert body["attempt"] == 1
 
     # scheduled_for must be NULL so the worker claims it immediately and it stays

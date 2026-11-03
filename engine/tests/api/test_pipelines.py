@@ -1613,6 +1613,19 @@ def test_a_pipeline_reports_the_connector_at_each_end(client, user):
         assert (got["source_connector"], got["destination_connector"]) == ("postgres", "postgres")
 
 
+def test_a_pipeline_names_the_connection_at_each_end(client, user):
+    # A page naming the route can't list connections: pipelines:view doesn't imply
+    # connections:view (#138).
+    _login(client, user)
+    s, d = _connections(client)
+
+    made = client.post("/pipelines", json=_payload(s, d)).json()
+    listed = client.get("/pipelines").json()
+
+    for got in (made, client.get(f"/pipelines/{made['id']}").json(), listed[0]):
+        assert (got["source_connection_name"], got["destination_connection_name"]) == ("s", "d")
+
+
 def test_a_pipeline_reports_the_namespace_it_was_given_to_read(client, user):
     _login(client, user)
     s, d = _connections(client)

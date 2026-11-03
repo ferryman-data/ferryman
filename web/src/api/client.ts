@@ -265,6 +265,9 @@ export interface Pipeline {
   // The connections' connector keys ("postgres"), for the product icons.
   source_connector?: string | null
   destination_connector?: string | null
+  // The connections' names: a page names the route without listing connections (#138).
+  source_connection_name?: string | null
+  destination_connection_name?: string | null
   stream: string
   read_strategy: string
   write_mode: string
@@ -343,6 +346,8 @@ export interface ValidateResult {
 export interface Run {
   id: string
   pipeline_id: string
+  // The server's name for it: runs:view doesn't imply listing pipelines (#138).
+  pipeline_name: string
   status: string
   attempt: number
   max_attempts: number

@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import {
   api,
   type CatalogOptions,
-  type Connection,
   type ConnectorCatalogEntry,
   type Pipeline,
   type ReadOptions,
@@ -34,7 +33,6 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const toast = useToast()
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connectors, setConnectors] = useState<ConnectorCatalogEntry[]>([])
-  const [connections, setConnections] = useState<Connection[]>([])
   const [columns, setColumns] = useState<Record<string, string>>({})
   const [schemaNotices, setSchemaNotices] = useState<string[]>([])
   const [sourceKey, setSourceKey] = useState<string[]>([])
@@ -76,10 +74,6 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
       .catalogConnectors()
       .then(setConnectors)
       .catch((e) => setError(loadFailed('the connector catalog', e)))
-    void api
-      .listConnections()
-      .then(setConnections)
-      .catch((e) => setError(loadFailed('connections', e)))
   }, [])
 
   // How the source reads the stream (a folder's file settings): fixed once the pipeline exists, like
@@ -131,10 +125,12 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pipeline.source_connection_id, pipeline.stream])
 
-  const sourceConn = connections.find((c) => c.id === pipeline.source_connection_id)
-  const destConn = connections.find((c) => c.id === pipeline.destination_connection_id)
-  const sourceConnector = connectors.find((c) => c.role === 'source' && c.name === sourceConn?.connector)
-  const destConnector = connectors.find((c) => c.role === 'destination' && c.name === destConn?.connector)
+  // Each end's connector and name come with the pipeline: pipelines:update doesn't imply listing
+  // connections (#138).
+  const sourceConnector = connectors.find((c) => c.role === 'source' && c.name === pipeline.source_connector)
+  const destConnector = connectors.find(
+    (c) => c.role === 'destination' && c.name === pipeline.destination_connector,
+  )
   // Stable without a memo: the catalog entry's own array, or the one empty array.
   const supportedRead = sourceConnector?.supported_strategies ?? NO_STRATEGIES
   const readSchema = savedReadOptions ? sourceConnector?.read_schema : undefined
@@ -251,11 +247,11 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         <span>Route · can't be changed</span>
         <RouteLabel
           from={{
-            connection: sourceConn?.name ?? '—',
+            connection: pipeline.source_connection_name ?? '—',
             place: pipeline.reads_from ? writesToText(pipeline.reads_from) : pipeline.stream,
           }}
           to={{
-            connection: destConn?.name ?? '—',
+            connection: pipeline.destination_connection_name ?? '—',
             place: pipeline.writes_to ? writesToText(pipeline.writes_to) : null,
           }}
         />

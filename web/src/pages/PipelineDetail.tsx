@@ -140,16 +140,20 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   // Separate effects: paging or filtering refetches only the runs.
   useEffect(loadPipeline, [loadPipeline])
   useEffect(loadRuns, [loadRuns])
+  // The route's names come with the pipeline (#138); the connections are listed only to link an
+  // end to its edit page, for someone who may update connections and use that one.
+  const canEditConnections = can('connections:update')
   useEffect(() => {
-    api
-      .listConnections()
-      .then(setConnections)
-      .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
+    if (canEditConnections)
+      api
+        .listConnections()
+        .then(setConnections)
+        .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
     api
       .catalogOptions()
       .then(setOptions)
       .catch((e) => setErrorFor('options', loadFailed('filter options', e)))
-  }, [setErrorFor])
+  }, [canEditConnections, setErrorFor])
 
   const refresh = () => {
     loadPipeline()
@@ -170,7 +174,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       due,
   )
 
-  const names = useMemo(() => Object.fromEntries(connections.map((c) => [c.id, c.name])), [connections])
+  const editable = useMemo(() => new Set(connections.filter((c) => c.usable).map((c) => c.id)), [connections])
 
   // Without the error branch a failed fetch left this spinning on "Loading…" forever.
   if (!pipeline) {
@@ -186,8 +190,11 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
     )
   }
 
-  const src = names[pipeline.source_connection_id] ?? pipeline.source_connection_id.slice(0, 8)
-  const dst = names[pipeline.destination_connection_id] ?? pipeline.destination_connection_id.slice(0, 8)
+  const src = pipeline.source_connection_name ?? '—'
+  const dst = pipeline.destination_connection_name ?? '—'
+  // A restricted connection the user may not use is listed, but its edit page refuses a save.
+  const editHref = (id: string) =>
+    canEditConnections && editable.has(id) ? `/connections/${id}/edit` : undefined
   const cursor =
     pipeline.read_strategy === 'INCREMENTAL' && typeof pipeline.read_config?.cursor_column === 'string'
       ? pipeline.read_config.cursor_column
@@ -235,16 +242,12 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           from={{
             connection: src,
             place: pipeline.reads_from ? writesToText(pipeline.reads_from) : pipeline.stream,
-            href: can('connections:update')
-              ? `/connections/${pipeline.source_connection_id}/edit`
-              : undefined,
+            href: editHref(pipeline.source_connection_id),
           }}
           to={{
             connection: dst,
             place: pipeline.writes_to ? writesToText(pipeline.writes_to) : null,
-            href: can('connections:update')
-              ? `/connections/${pipeline.destination_connection_id}/edit`
-              : undefined,
+            href: editHref(pipeline.destination_connection_id),
           }}
         />
         <dl className="kv">

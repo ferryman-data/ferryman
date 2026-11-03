@@ -277,8 +277,8 @@ def _next_run(p, last_run) -> dict | None:
 
 def _places(session, pipelines) -> dict:
     # Where each pipeline reads and writes, as the executor works it out (effective_source and
-    # effective_target), and the connector at each end, so the UI shows them and never
-    # re-derives them. One query for all the source connections and one for all the destinations.
+    # effective_target), and the connector and connection name at each end, so the UI shows them
+    # and never re-derives them. One query for all the source connections and one for all the destinations.
     registry = get_registry()
 
     def rows(model, ids):
@@ -309,6 +309,8 @@ def _places(session, pipelines) -> dict:
             {"namespace": writes[0], "table": writes[1], "separator": writes[2]},
             getattr(sources.get(p.source_config_id), "connector", None),
             getattr(dests.get(p.destination_config_id), "connector", None),
+            getattr(sources.get(p.source_config_id), "name", None),
+            getattr(dests.get(p.destination_config_id), "name", None),
         )
     return out
 
@@ -318,7 +320,8 @@ def _one(session, p) -> dict:
 
 
 def _serialize(
-    p, last_run=None, reads_from=None, writes_to=None, source_connector=None, destination_connector=None
+    p, last_run=None, reads_from=None, writes_to=None, source_connector=None, destination_connector=None,
+    source_connection_name=None, destination_connection_name=None,
 ) -> dict:
     return {
         "id": str(p.id),
@@ -328,6 +331,8 @@ def _serialize(
         "destination_connection_id": str(p.destination_config_id),
         "source_connector": source_connector,
         "destination_connector": destination_connector,
+        "source_connection_name": source_connection_name,
+        "destination_connection_name": destination_connection_name,
         "stream": p.stream,
         "read_strategy": p.read_strategy.value,
         "write_mode": p.write_mode.value,

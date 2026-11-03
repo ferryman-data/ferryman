@@ -297,6 +297,10 @@ class PipelineOut(BaseModel):
     # The connections' connector keys ("postgres"), for the UI's product icons.
     source_connector: str | None = None
     destination_connector: str | None = None
+    # Their names, so a page names the route without listing connections, which pipelines:view
+    # doesn't imply (#138).
+    source_connection_name: str | None = None
+    destination_connection_name: str | None = None
     stream: str
     read_strategy: str
     write_mode: str
@@ -329,6 +333,9 @@ class RunPage(BaseModel):
 class RunOut(BaseModel):
     id: str
     pipeline_id: str
+    # So a list of runs names each one's pipeline without listing pipelines, which runs:view
+    # doesn't imply (#138).
+    pipeline_name: str
     status: str
     attempt: int
     max_attempts: int

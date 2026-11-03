@@ -1,17 +1,24 @@
 import { fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RunsTable from './RunsTable'
 import { api, ApiError, type Run } from '../api/client'
 import { expectCardLabels } from '../test/cards'
+import { signInAs } from '../test/signIn'
 
 const render = (ui: ReactElement) => rtlRender(ui, { wrapper: MemoryRouter })
+
+// The pipeline column links only for someone who may open pipelines (useCan).
+beforeEach(() => {
+  signInAs('ADMIN')
+})
 
 function run(over: Partial<Run> = {}): Run {
   return {
     id: 'r1',
     pipeline_id: 'p1',
+    pipeline_name: 'Demo',
     status: 'SUCCEEDED',
     attempt: 1,
     max_attempts: 4,
@@ -39,7 +46,7 @@ describe('RunsTable', () => {
   it('names each cell after its column, for the stacked cards a phone shows', () => {
     const { rerender } = render(<RunsTable runs={[run()]} />)
     expectCardLabels(document.querySelector('table.grid')!)
-    rerender(<RunsTable runs={[run()]} pipelineName={() => 'Demo'} />)
+    rerender(<RunsTable runs={[run()]} showPipeline />)
     expectCardLabels(document.querySelector('table.grid')!)
   })
 
@@ -51,18 +58,18 @@ describe('RunsTable', () => {
     expect(cells.map((td) => headers[all.indexOf(td)])).toEqual(['Duration', 'Skip'])
   })
 
-  it('shows the pipeline column only when a name resolver is supplied', () => {
+  it('shows the pipeline column only when asked', () => {
     const { rerender } = render(<RunsTable runs={[run()]} />)
     expect(screen.queryByText('Pipeline')).toBeNull()
 
-    rerender(<RunsTable runs={[run()]} pipelineName={() => 'Demo'} />)
+    rerender(<RunsTable runs={[run()]} showPipeline />)
     expect(screen.getByText('Pipeline')).toBeInTheDocument()
     expect(screen.getByText('Demo')).toBeInTheDocument()
   })
 
   it('sets pipeline names in the UI face and times as short mono dates', () => {
     // UX-09: names were mono, the column took 60% of the table, and times carried seconds.
-    render(<RunsTable runs={[run()]} pipelineName={() => 'Demo'} />)
+    render(<RunsTable runs={[run()]} showPipeline />)
     expect(screen.getByText('Demo').closest('td')).toHaveClass('pipeline-cell')
     expect(screen.getByText('Demo').closest('td')).not.toHaveClass('mono')
     const started = screen.getAllByRole('cell')[2]
@@ -72,11 +79,19 @@ describe('RunsTable', () => {
 
   it("links a run's pipeline without toggling the row", () => {
     // UX-13: the name was plain text, so run -> pipeline meant the sidebar and a search by eye.
-    render(<RunsTable runs={[run()]} pipelineName={() => 'Demo'} />)
+    render(<RunsTable runs={[run()]} showPipeline />)
     const link = screen.getByRole('link', { name: 'Demo' })
     expect(link).toHaveAttribute('href', '/pipelines/p1')
     fireEvent.click(link)
     expect(screen.queryByText(/worker w1/)).toBeNull()
+  })
+
+  it("names a run's pipeline without a link for someone who can't open pipelines", () => {
+    // #138: runs:view doesn't imply pipelines:view, so the link led to a page they can't open.
+    signInAs(['runs:view'])
+    render(<RunsTable runs={[run()]} showPipeline />)
+    expect(screen.getByText('Demo')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Demo' })).toBeNull()
   })
 
   it('scrolls the table inside its own wrapper', () => {
