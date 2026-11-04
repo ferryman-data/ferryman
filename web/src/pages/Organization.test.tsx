@@ -110,6 +110,14 @@ describe('Organization cloud credentials', () => {
     )
   })
 
+  it('says when the role names could not be read, rather than showing ids silently', async () => {
+    // #143: the fetch was .catch(() => {}).
+    signInAs('ADMIN')
+    vi.spyOn(api, 'cloudCredentialAccessRoles').mockRejectedValue(new ApiError(500, 'boom'))
+    renderPage()
+    expect(await screen.findByText(/the role names/)).toHaveClass('error')
+  })
+
   it('puts New cloud credential by the credentials, not above the name form', async () => {
     signInAs('ADMIN')
     renderPage()
