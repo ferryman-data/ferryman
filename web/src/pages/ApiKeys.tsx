@@ -183,7 +183,14 @@ export default function ApiKeys() {
             {(shown ?? []).map((k) => {
               const ends = expiryText(k)
               return (
-                <tr key={k.id}>
+                <tr
+                  key={k.id}
+                  className="clickable"
+                  onClick={(e) => {
+                    // A click on the name opens the details by itself; the row must not open them again.
+                    if (!(e.target as HTMLElement).closest('button')) openDetails(k)
+                  }}
+                >
                   <FullText text={k.name}>
                     <td className="grow">
                       <button
@@ -218,7 +225,7 @@ export default function ApiKeys() {
                       <span className={ends.tone === 'expired' ? 'pill fail' : 'pill warn'}>{ends.text}</span>
                     )}
                   </td>
-                  <td className="actions-cell">
+                  <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                     <div className="row-actions">
                       {mayCreate && (
                         <Tooltip text="Edit the addresses it may be used from">

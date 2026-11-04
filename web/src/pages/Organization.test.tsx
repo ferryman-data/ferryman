@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import Organization from './Organization'
 import { api, ApiError, type CloudCredential } from '../api/client'
 import * as auth from '../auth/AuthContext'
@@ -124,6 +124,25 @@ describe('Organization cloud credentials', () => {
     const link = await screen.findByRole('link', { name: 'New cloud credential' })
     expect(link.closest('.section-head')).toHaveTextContent('Cloud credentials')
     expect(link.closest('.page-head')).toBeNull()
+  })
+
+  it('opens a credential from anywhere on its row, as every list does', async () => {
+    // #141: only its name was a link; the row wasn't clickable.
+    signInAs('ADMIN')
+    stubCredentials([credential()])
+    render(
+      <MemoryRouter initialEntries={['/admin/organization']}>
+        <ToastProvider>
+          <Routes>
+            <Route path="/admin/organization" element={<Organization />} />
+            <Route path="/admin/organization/cloud-credentials/:id" element={<p>credential page</p>} />
+          </Routes>
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    const row = (await screen.findByRole('link', { name: 'prod-azure' })).closest('tr')!
+    fireEvent.click(within(row).getByText('Microsoft Azure'))
+    expect(await screen.findByText('credential page')).toBeInTheDocument()
   })
 
   it('says what a credential is for when there are none', async () => {

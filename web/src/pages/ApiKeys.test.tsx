@@ -384,6 +384,22 @@ describe('API keys and allowed addresses', () => {
     expect(within(details).getByText('10.0.0.1')).toBeInTheDocument()
   })
 
+  it('opens a key s details from anywhere on its row, but not from its actions', async () => {
+    // #141: only the name opened them, where every other list opens from the whole row.
+    signInAs('ADMIN')
+    stub()
+    renderPage()
+    const row = await rowOf('ci-deploy')
+    fireEvent.click(within(row).getByText('Never'))
+    expect(await screen.findByRole('dialog', { name: 'ci-deploy' })).toBeInTheDocument()
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: 'ci-deploy' })).getByRole('button', { name: 'Close' }),
+    )
+    fireEvent.click(within(row).getByRole('button', { name: 'Rotate ci-deploy' }))
+    expect(screen.queryByRole('dialog', { name: 'ci-deploy' })).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Rotate API key' })).toBeInTheDocument()
+  })
+
   it('shows a key s details, permissions in words, to someone who may only look', async () => {
     signInAs(['api_keys:view'])
     stub([key({ last_used_at: null })])

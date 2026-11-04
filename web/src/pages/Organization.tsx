@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { api, type AccessRole, type CloudCredential } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { useCan } from '../auth/permissions'
@@ -86,6 +86,7 @@ function OrganizationName() {
 }
 
 function CloudCredentials() {
+  const navigate = useNavigate()
   const can = useCan()
   const toast = useToast()
   const [credentials, setCredentials] = useState<CloudCredential[] | null>(null)
@@ -181,7 +182,15 @@ function CloudCredentials() {
             {(credentials ?? []).map((c) => {
               const isTesting = testing.has(c.id)
               return (
-                <tr key={c.id}>
+                <tr
+                  key={c.id}
+                  className="clickable"
+                  onClick={(e) => {
+                    // A click on the name link navigates by itself; the row must not push it again.
+                    if (!(e.target as HTMLElement).closest('a'))
+                      navigate(`/admin/organization/cloud-credentials/${c.id}`)
+                  }}
+                >
                   <FullText text={c.name}>
                     <td className="grow">
                       <Link to={`/admin/organization/cloud-credentials/${c.id}`} className="link">
@@ -196,7 +205,7 @@ function CloudCredentials() {
                     </FullText>
                   </td>
                   <td data-label="Who can use it">{accessText(c.access_roles, roleNames)}</td>
-                  <td className="actions-cell">
+                  <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                     <div className="row-actions">
                       {can('cloud_credentials:update') && (
                         <Tooltip text={isTesting ? 'Signing in…' : 'Test sign-in'}>
