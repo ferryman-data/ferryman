@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import ScheduleFields, { RetryFields, RunTimeoutField } from './ScheduleFields'
 import type { CatalogOptions } from '../api/client'
@@ -198,6 +198,13 @@ describe('RetryFields', () => {
     const p = retries()
     fireEvent.click(screen.getByRole('button', { name: '5m' }))
     expect(p.onDelay).toHaveBeenLastCalledWith(300)
+  })
+
+  it('takes a delay under a minute, which the server allows', () => {
+    const p = retries()
+    const delay = within(screen.getByRole('group', { name: 'First retry after' }))
+    fireEvent.change(delay.getByLabelText('Custom'), { target: { value: '0.5' } })
+    expect(p.onDelay).toHaveBeenLastCalledWith(30)
   })
 
   it('says why a last wait over a day is refused', () => {

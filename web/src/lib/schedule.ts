@@ -50,8 +50,9 @@ export function buildScheduleConfig(scheduleType: string, v: ScheduleValues): Re
   return null
 }
 
-export function toSeconds(value: number, unit: 'minutes' | 'hours'): number {
-  return Math.max(60, Math.round(value * (unit === 'minutes' ? 60 : 3600)))
+// At least a minute by default: the schedules' and the time limit's floor. A retry's delay takes 1.
+export function toSeconds(value: number, unit: 'minutes' | 'hours', minSeconds = 60): number {
+  return Math.max(minSeconds, Math.round(value * (unit === 'minutes' ? 60 : 3600)))
 }
 
 export function suggestName(stream: string, destName: string): string {

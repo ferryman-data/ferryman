@@ -40,6 +40,7 @@ function DurationField({
   defaultLabel,
   onDefault,
   maxSeconds,
+  minSeconds,
 }: {
   label: string
   hint?: string
@@ -49,6 +50,7 @@ function DurationField({
   defaultLabel?: string
   onDefault?: () => void
   maxSeconds?: number
+  minSeconds?: number
 }) {
   // A stored value that matches no preset starts as the custom value, or the current
   // schedule would show as nothing selected.
@@ -66,9 +68,9 @@ function DurationField({
     setCustomValue(value)
     setUnit(u)
     const n = Number(value)
-    const over = maxSeconds !== undefined && value !== '' && toSeconds(n, u) > maxSeconds
+    const over = maxSeconds !== undefined && value !== '' && toSeconds(n, u, minSeconds) > maxSeconds
     setTooLong(over)
-    if (value !== '' && Number.isFinite(n) && n > 0 && !over) onChange(toSeconds(n, u))
+    if (value !== '' && Number.isFinite(n) && n > 0 && !over) onChange(toSeconds(n, u, minSeconds))
   }
 
   return (
@@ -280,6 +282,7 @@ export function RetryFields({
           seconds={delaySeconds}
           onChange={onDelay}
           maxSeconds={MAX_RETRY_DELAY_SECONDS}
+          minSeconds={1}
         />
       )}
       {problem && (

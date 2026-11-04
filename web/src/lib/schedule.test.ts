@@ -135,6 +135,11 @@ describe('rowCapText', () => {
 })
 
 describe('retries', () => {
+  it('converts a retry delay with a floor of a second, not a minute', () => {
+    expect(toSeconds(0.5, 'minutes', 1)).toBe(30)
+    expect(toSeconds(0.5, 'minutes')).toBe(60)
+  })
+
   it('doubles the wait before each retry', () => {
     expect(retryWaits(4, 60)).toEqual([60, 120, 240, 480])
     expect(retryWaits(0, 60)).toEqual([])
