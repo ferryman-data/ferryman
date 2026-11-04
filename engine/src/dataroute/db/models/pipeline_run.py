@@ -79,7 +79,6 @@ class PipelineRun(Base):
             unique=True,
             postgresql_where=sa.text("scheduled_for IS NOT NULL"),
         ),
-        # Paginated listings filter by tenant (or pipeline) and order by queued_at desc.
         # One active run per pipeline. Staging is per pipeline, so two runs at once corrupt
         # each other, and the "no active run" checks in the API and scheduler race. Partial
         # on both dialects: terminal runs are history.
@@ -97,6 +96,7 @@ class PipelineRun(Base):
             postgresql_where=sa.text("status = 'QUEUED'"),
             sqlite_where=sa.text("status = 'QUEUED'"),
         ),
+        # Paginated listings filter by tenant (or pipeline) and order by queued_at desc.
         sa.Index("ix_pipeline_runs_tenant_queued", "tenant_id", "queued_at"),
         sa.Index("ix_pipeline_runs_pipeline_queued", "pipeline_id", "queued_at"),
         # The retention purge: runs queued before a cutoff, across every tenant.
