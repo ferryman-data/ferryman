@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { api, type Run } from '../api/client'
 import { useCan } from '../auth/permissions'
 import {
+  exactWhen,
   errorHeadline,
   formatBetween,
   formatDuration,
@@ -32,8 +33,9 @@ interface Props {
   onClearFilters?: () => void
 }
 
-function when(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString() : '—'
+// A row count as every other count on screen shows one: 1,234,567.
+function count(n: number | null | undefined): string | null {
+  return n ? n.toLocaleString() : null
 }
 
 export default function RunsTable({
@@ -87,7 +89,6 @@ export default function RunsTable({
                 showPipeline={showPipeline}
                 isOpen={open === r.id}
                 onToggle={() => setOpen(open === r.id ? null : r.id)}
-                when={when}
                 onCancel={onCanceled && isActive(r.status) ? () => setCanceling(r) : undefined}
               />
             ))}
@@ -134,14 +135,12 @@ function RunRows({
   showPipeline,
   isOpen,
   onToggle,
-  when,
   onCancel,
 }: {
   run: Run
   showPipeline?: boolean
   isOpen: boolean
   onToggle: () => void
-  when: (iso: string | null) => string
   onCancel?: () => void
 }) {
   const can = useCan()
@@ -203,12 +202,12 @@ function RunRows({
             default to 0, so for any other run it says nothing and stays a dash. Skipped is a
             dash at zero regardless: a column of zeros on every run is noise. */}
         <td className="num" data-label="Extract">
-          {r.records_extracted || (r.status === 'SUCCEEDED' ? 0 : '—')}
+          {count(r.records_extracted) ?? (r.status === 'SUCCEEDED' ? 0 : '—')}
         </td>
         <td className="num" data-label="Write">
-          {r.records_written || (r.status === 'SUCCEEDED' ? 0 : '—')}
+          {count(r.records_written) ?? (r.status === 'SUCCEEDED' ? 0 : '—')}
         </td>
-        <td className="num opt-col card-hide">{r.records_skipped || '—'}</td>
+        <td className="num opt-col card-hide">{count(r.records_skipped) ?? '—'}</td>
       </tr>
       {isOpen && (
         <tr id={`run-${r.id}`}>
@@ -223,21 +222,21 @@ function RunRows({
               <div className="phases">
                 <div>
                   <span className="k">Queued</span>
-                  <span className="v">{when(r.queued_at)}</span>
+                  <span className="v">{exactWhen(r.queued_at)}</span>
                 </div>
                 <div>
                   <span className="k">Started</span>
-                  <span className="v">{when(r.started_at)}</span>
+                  <span className="v">{exactWhen(r.started_at)}</span>
                   <Phase from={r.queued_at} to={r.started_at} label="queue wait" />
                 </div>
                 <div>
                   <span className="k">Staged</span>
-                  <span className="v">{when(r.staged_at)}</span>
+                  <span className="v">{exactWhen(r.staged_at)}</span>
                   <Phase from={r.started_at} to={r.staged_at} label="extract + stage" />
                 </div>
                 <div>
                   <span className="k">Completed</span>
-                  <span className="v">{when(r.completed_at)}</span>
+                  <span className="v">{exactWhen(r.completed_at)}</span>
                   <Phase from={r.staged_at} to={r.completed_at} label="merge" />
                 </div>
               </div>

@@ -7,7 +7,7 @@ import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 import { useLatestRequest } from '../lib/latest'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
-import { shortWhen } from '../lib/runs'
+import { exactWhen, shortWhen } from '../lib/runs'
 import EmptyRow from '../components/EmptyRow'
 
 export default function AuditLog() {
@@ -169,9 +169,4 @@ export default function AuditLog() {
       />
     </div>
   )
-}
-
-// To the second, with the time zone: the row's minute is enough to scan, not to match a log line.
-function exactWhen(iso: string): string {
-  return new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'long' })
 }

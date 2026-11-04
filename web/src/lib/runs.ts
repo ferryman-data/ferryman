@@ -51,6 +51,13 @@ export function errorHeadline(message: string): string {
   return m[1] === 'PipelineConfigError' ? m[2] : `${m[1]}: ${m[2]}`
 }
 
+// To the second, with the time zone, for an expanded row: the row's minute is enough to scan, not
+// to match a log line. One form for every "exact time" (runs, the audit log).
+export function exactWhen(iso: string | null): string {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'long' })
+}
+
 export function shortWhen(iso: string | null): string {
   if (!iso) return '—'
   return new Date(iso).toLocaleString([], {
