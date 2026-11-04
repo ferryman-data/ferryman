@@ -25,6 +25,7 @@ const delivery = (over: Partial<AlertDelivery> = {}): AlertDelivery => ({
   channel_name: 'data-oncall',
   pipeline_id: 'p1',
   pipeline_name: 'orders',
+  pipeline_exists: true,
   event: 'run_failed',
   text: 'DataRoute: orders failed after 4 attempts: RuntimeError: boom',
   status: 'sent',
@@ -123,6 +124,19 @@ describe('Alerts', () => {
     expect(off).toHaveAccessibleDescription('Turn the channel on to send a test')
     expect(screen.getByRole('button', { name: 'Turn on quiet' })).toHaveClass('act-enable')
     expect(screen.getByRole('button', { name: 'Change the webhook URL of quiet' })).toHaveClass('act-edit')
+  })
+
+  it("names a deleted pipeline's alert without linking to its page", async () => {
+    // #141: the link was drawn whenever pipeline_id was set, and opened "Couldn't load this pipeline".
+    signInAs('ADMIN')
+    stub(
+      [channel()],
+      [delivery(), delivery({ id: 'd2', pipeline_id: 'p9', pipeline_name: 'old', pipeline_exists: false })],
+    )
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'orders' })).toHaveClass('link')
+    expect(screen.getByText('old')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'old' })).toBeNull()
   })
 
   it('shows a delivery waiting to be sent without the in-flight pulse', async () => {

@@ -172,6 +172,37 @@ def test_deliveries_are_the_tenant_s_newest_first(client, user, api_engine):
     assert [d["text"] for d in page["items"]] == ["newer", "older"]
 
 
+
+def test_a_delivery_says_whether_its_pipeline_still_exists(client, user, api_engine):
+    # #141: a deleted pipeline's delivery linked to a page that couldn't load it.
+    from dataroute.db.models.connection import Connection
+    from dataroute.db.models.pipeline import Pipeline
+    from dataroute.enums import DeleteStrategy, PipelineStatus, ReadStrategy, ScheduleType, WriteMode
+
+    with Session(api_engine) as s:
+        sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=user.tenant_id, name="s", connector="postgres", config={})
+        dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=user.tenant_id, name="d", connector="postgres", config={})
+        s.add_all([sc, dc])
+        s.flush()
+        kept = Pipeline(
+            id=uuid.uuid4(), tenant_id=user.tenant_id, name="kept", source_config_id=sc.id,
+            destination_config_id=dc.id, stream="orders", read_strategy=ReadStrategy.FULL_LOAD,
+            primary_key_columns=["id"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
+            schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        )
+        s.add(kept)
+        s.flush()
+        when = datetime(2026, 10, 1, tzinfo=timezone.utc)
+        for pid, name in ((kept.id, "kept"), (uuid.uuid4(), "gone"), (None, None)):
+            s.add(AlertDelivery(
+                tenant_id=user.tenant_id, channel_name="ops", event="run_failed", payload={"text": str(name)},
+                status="sent", attempts=1, next_attempt_at=when, created_at=when, pipeline_id=pid, pipeline_name=name,
+            ))
+        s.commit()
+    _login(client, user)
+    exists = {d["text"]: d["pipeline_exists"] for d in client.get("/alerts/deliveries").json()["items"]}
+    assert exists == {"kept": True, "gone": False, "None": False}
+
 def test_channel_changes_are_audited_by_field_name(client, user, api_engine):
     _login(client, user)
     cid = _create(client).json()["id"]

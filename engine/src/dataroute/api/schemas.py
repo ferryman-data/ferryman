@@ -629,6 +629,8 @@ class AlertDeliveryOut(BaseModel):
     channel_name: str
     pipeline_id: uuid.UUID | None
     pipeline_name: str | None
+    # Whether the pipeline is still there: a delivery outlives it, and its page would not load.
+    pipeline_exists: bool
     event: str
     text: str
     status: str

@@ -320,10 +320,13 @@ export default function Alerts() {
                   <td className="mono">{shortWhen(d.created_at)}</td>
                   <td data-label="Event">{EVENTS[d.event] ?? d.event}</td>
                   <td data-label="Pipeline">
-                    {d.pipeline_id && d.pipeline_name ? (
-                      <Link to={`/pipelines/${d.pipeline_id}`}>{d.pipeline_name}</Link>
+                    {d.pipeline_exists && d.pipeline_id ? (
+                      <Link to={`/pipelines/${d.pipeline_id}`} className="link">
+                        {d.pipeline_name}
+                      </Link>
                     ) : (
-                      '—'
+                      // A deleted pipeline's name, unlinked: its page would not load.
+                      (d.pipeline_name ?? '—')
                     )}
                   </td>
                   <td data-label="Channel">{d.channel_name}</td>

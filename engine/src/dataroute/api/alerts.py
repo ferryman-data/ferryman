@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 
 from dataroute import alerts as engine
 from dataroute.db.models.alert import AlertChannel, AlertDelivery
+from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.secret import Secret
 from dataroute.errors import SendError
 
@@ -131,11 +132,16 @@ def list_deliveries(db, tenant_id, limit=_DEFAULT_LIMIT, offset=0) -> dict:
         .order_by(AlertDelivery.created_at.desc(), AlertDelivery.id.desc())
         .limit(limit).offset(offset)
     ).all()
+    named = {d.pipeline_id for d in rows if d.pipeline_id is not None}
+    existing = set(
+        db.scalars(select(Pipeline.id).where(Pipeline.tenant_id == tenant_id, Pipeline.id.in_(named)))
+    ) if named else set()
     return {
         "items": [
             {
                 "id": d.id, "channel_id": d.channel_id, "channel_name": d.channel_name,
-                "pipeline_id": d.pipeline_id, "pipeline_name": d.pipeline_name, "event": d.event,
+                "pipeline_id": d.pipeline_id, "pipeline_name": d.pipeline_name,
+                "pipeline_exists": d.pipeline_id in existing, "event": d.event,
                 "text": d.payload.get("text", ""), "status": d.status, "attempts": d.attempts,
                 "last_error": d.last_error, "created_at": d.created_at, "sent_at": d.sent_at,
             }

@@ -455,6 +455,8 @@ export interface AlertDelivery {
   channel_name: string
   pipeline_id: string | null
   pipeline_name: string | null
+  // Whether the pipeline is still there: a delivery outlives it, and its page would not load.
+  pipeline_exists: boolean
   event: string
   text: string
   status: 'pending' | 'sent' | 'failed'
