@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, type PermissionInfo, type Role } from '../api/client'
 import Breadcrumb from '../components/Breadcrumb'
+import PageState from '../components/PageState'
 import RoleForm from '../components/RoleForm'
 import { loadFailed } from '../lib/errors'
 
@@ -33,8 +34,8 @@ function RoleEditPage({ id }: { id: string | undefined }) {
       .catch((e) => setError(loadFailed('this role', e)))
   }, [id])
 
-  if (error) return <p className="error">{error}</p>
-  if (!role) return <div className="muted">Loading…</div>
+  if (error || !role)
+    return <PageState section={{ label: 'Roles', to: '/admin/roles' }} error={error} />
 
   return (
     <div>

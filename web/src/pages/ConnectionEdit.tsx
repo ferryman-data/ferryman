@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { api, type Connection, type ConnectorCatalogEntry } from '../api/client'
 import ConnectionForm from '../components/ConnectionForm'
 import Breadcrumb from '../components/Breadcrumb'
+import PageState from '../components/PageState'
 import { loadFailed } from '../lib/errors'
 import { useToast } from '../toast/ToastContext'
 
@@ -32,8 +33,8 @@ function ConnectionEditPage({ id }: { id: string | undefined }) {
     }
   }, [id])
 
-  if (error) return <p className="error">{error}</p>
-  if (!existing) return <div className="muted">Loading…</div>
+  if (error || !existing)
+    return <PageState section={{ label: 'Connections', to: '/connections' }} error={error} />
 
   return (
     <div>

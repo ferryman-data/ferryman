@@ -94,9 +94,7 @@ describe('ConnectionNew', () => {
       expect(screen.getByText(/Could not load the connector catalog: offline/)).toBeInTheDocument(),
     )
   })
-})
 
-describe('PipelineNew', () => {
   it('hosts the wizard and leaves for the list on cancel', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([])
     vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
@@ -127,19 +125,21 @@ describe('ConnectionEdit', () => {
     expect(screen.getByRole('link', { name: 'Connections' })).toHaveAttribute('href', '/connections')
   })
 
-  it('reports a failure to load the connection', async () => {
+  it('reports a failure to load the connection under its section heading', async () => {
+    // #140: the error was a bare paragraph, with no h1 and no way back.
     vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
     vi.spyOn(api, 'getConnection').mockRejectedValue(new Error('404 not found'))
     wrap(<ConnectionEdit />)
     await waitFor(() => expect(screen.getByText(/404 not found/)).toBeInTheDocument())
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Connections')
+    expect(screen.getByRole('link', { name: 'Connections' })).toHaveAttribute('href', '/connections')
   })
-})
 
-describe('PipelineEdit', () => {
-  it('shows a loading state before the pipeline arrives', () => {
+  it('shows a loading state, under its section heading, before the pipeline arrives', () => {
     vi.spyOn(api, 'getPipeline').mockImplementation(() => new Promise(() => {}))
     wrap(<PipelineEdit />)
     expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Pipelines')
   })
 
   it('renders the pipeline name and the edit form', async () => {

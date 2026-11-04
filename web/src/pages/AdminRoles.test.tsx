@@ -184,6 +184,16 @@ describe('Roles page', () => {
     expect(await screen.findByText(/Role not found/)).toBeInTheDocument()
   })
 
+  it('heads a role that does not exist with its section, linked back', async () => {
+    // #140: the error was a bare paragraph with no h1.
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    renderPage('/admin/roles/gone')
+    await screen.findByText(/Role not found/)
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Roles')
+    expect(screen.getByRole('link', { name: 'Roles' })).toHaveAttribute('href', '/admin/roles')
+  })
+
   it('will not save a role without a name', async () => {
     signInAs(ALL, { role: 'ADMIN' })
     stub()

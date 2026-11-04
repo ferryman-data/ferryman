@@ -6,7 +6,10 @@ export interface Crumb {
   to?: string
 }
 
-// Every detail, edit and new page heads itself Section / Object / Action.
+// Every detail, edit and new page heads itself Section / Object / Action, the action only on a
+// page that is one (/…/:id/edit, /…/new); an object's own page (/…/:id) is Section / Object, even
+// where it edits in place. A crumb with a page of its own links to it; while a page loads, its
+// section alone heads it, linked (PageState).
 export default function Breadcrumb({ trail }: { trail: Crumb[] }) {
   return (
     <h1 className="crumbs">
@@ -17,7 +20,7 @@ export default function Breadcrumb({ trail }: { trail: Crumb[] }) {
               /
             </span>
           )}
-          {c.to && i < trail.length - 1 ? (
+          {c.to ? (
             <Link to={c.to} className="link">
               {c.label}
             </Link>

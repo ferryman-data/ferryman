@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { api, type CloudCredential } from '../api/client'
 import Breadcrumb from '../components/Breadcrumb'
 import CloudCredentialForm from '../components/CloudCredentialForm'
+import PageState from '../components/PageState'
 import { loadFailed } from '../lib/errors'
 
 // Keyed on the id, so moving between credentials never shows the previous one's fields.
@@ -23,8 +24,8 @@ function CloudCredentialEditPage({ id }: { id: string }) {
       .catch((e) => setError(loadFailed('this cloud credential', e)))
   }, [id])
 
-  if (error) return <p className="error">{error}</p>
-  if (!credential) return <div className="muted">Loading…</div>
+  if (error || !credential)
+    return <PageState section={{ label: 'Organization', to: '/admin/organization' }} error={error} />
 
   return (
     <div>

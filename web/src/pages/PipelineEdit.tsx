@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
 import PipelineEditForm from '../components/PipelineEditForm'
 import Breadcrumb from '../components/Breadcrumb'
+import PageState from '../components/PageState'
 import { loadFailed } from '../lib/errors'
 
 // Keyed on the id: a reused instance kept the previous pipeline (and its error) on screen.
@@ -24,8 +25,8 @@ function PipelineEditPage({ id }: { id: string | undefined }) {
         .catch((e) => setError(loadFailed('this pipeline', e)))
   }, [id])
 
-  if (error) return <p className="error">{error}</p>
-  if (!pipeline) return <div className="muted">Loading…</div>
+  if (error || !pipeline)
+    return <PageState section={{ label: 'Pipelines', to: '/pipelines' }} error={error} />
 
   const back = () => navigate(`/pipelines/${pipeline.id}`)
 
