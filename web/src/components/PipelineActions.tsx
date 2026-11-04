@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, type Pipeline } from '../api/client'
 import { useToast } from '../toast/ToastContext'
+import { DisableIcon, EnableIcon } from './ActionIcons'
 import DeleteButton from './DeleteButton'
 import Tooltip from './Tooltip'
 import ConfirmDialog from './ConfirmDialog'
@@ -31,21 +32,6 @@ const PauseIcon = () => (
 const ResumeIcon = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M8.5 6.5 17.5 12l-9 5.5z" fill="currentColor" stroke="none" />
-  </svg>
-)
-
-// A circle-with-slash for disable; a power symbol to bring it back.
-const DisableIcon = () => (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <circle cx="12" cy="12" r="8.5" />
-    <path d="M6 6 18 18" />
-  </svg>
-)
-
-const EnableIcon = () => (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M12 3.5v8" />
-    <path d="M17.5 6.8a8 8 0 1 1-11 0" />
   </svg>
 )
 

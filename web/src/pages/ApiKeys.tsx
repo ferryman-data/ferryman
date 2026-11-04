@@ -1,3 +1,4 @@
+import { EditIcon, RestartIcon } from '../components/ActionIcons'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, type ApiKey, type ApiKeyCreated, type PermissionInfo } from '../api/client'
@@ -220,21 +221,23 @@ export default function ApiKeys() {
                   <td className="actions-cell">
                     <div className="row-actions">
                       {mayCreate && (
-                        <Tooltip text="Where the key may be used from">
+                        <Tooltip text="Edit the addresses it may be used from">
                           <button
-                            className="btn-ghost"
+                            type="button"
+                            className="btn-icon act-edit"
                             disabled={busy}
                             aria-label={`Edit addresses for ${k.name}`}
                             onClick={() => openLimit(k)}
                           >
-                            Edit addresses
+                            <EditIcon />
                           </button>
                         </Tooltip>
                       )}
                       {mayCreate && (
-                        <Tooltip text="New secret, new expiry, same key">
+                        <Tooltip text="Rotate: new secret, new expiry, same key">
                           <button
-                            className="btn-ghost"
+                            type="button"
+                            className="btn-icon act-restart"
                             disabled={busy}
                             aria-label={`Rotate ${k.name}`}
                             onClick={() => {
@@ -243,7 +246,7 @@ export default function ApiKeys() {
                               setRotateError(null)
                             }}
                           >
-                            Rotate
+                            <RestartIcon />
                           </button>
                         </Tooltip>
                       )}

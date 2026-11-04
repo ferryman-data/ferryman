@@ -4,6 +4,7 @@ import { useCan } from '../auth/permissions'
 import { restartText } from '../lib/restart'
 import { shortWhen } from '../lib/runs'
 import { useToast } from '../toast/ToastContext'
+import { RestartIcon } from './ActionIcons'
 import ConfirmDialog from './ConfirmDialog'
 import Select from './Select'
 import Tooltip from './Tooltip'
@@ -12,13 +13,6 @@ interface Props {
   pipeline: Pipeline
   onChanged: () => void
 }
-
-const RestartIcon = () => (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3" />
-    <path d="M4.5 4.5v4h4" />
-  </svg>
-)
 
 // "Restart from…": where the next run reads from instead of the last checkpoint. The server
 // refuses it while a run is in progress, which is live state this page would only mirror stale.

@@ -110,6 +110,21 @@ describe('Alerts', () => {
     expect(within(row('quiet')).getByText('Off')).toHaveClass('pill', 'canceled')
   })
 
+  it('acts on a channel through named icon buttons, and says why a test is off', async () => {
+    // #141: these were text buttons, and the disabled "Send test" gave no reason.
+    signInAs('ADMIN')
+    stub([channel(), channel({ id: 'c2', name: 'quiet', enabled: false })])
+    renderPage()
+    const test = await screen.findByRole('button', { name: 'Send a test alert to data-oncall' })
+    expect(test).toHaveClass('btn-icon', 'act-test')
+    expect(test).toHaveAccessibleDescription('Send a test alert')
+    const off = screen.getByRole('button', { name: 'Send a test alert to quiet' })
+    expect(off).toBeDisabled()
+    expect(off).toHaveAccessibleDescription('Turn the channel on to send a test')
+    expect(screen.getByRole('button', { name: 'Turn on quiet' })).toHaveClass('act-enable')
+    expect(screen.getByRole('button', { name: 'Change the webhook URL of quiet' })).toHaveClass('act-edit')
+  })
+
   it('shows a delivery waiting to be sent without the in-flight pulse', async () => {
     signInAs('ADMIN')
     stub([channel()], [delivery({ status: 'pending', sent_at: null })])

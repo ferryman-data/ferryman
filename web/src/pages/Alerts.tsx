@@ -1,3 +1,5 @@
+import { DisableIcon, EditIcon, EnableIcon } from '../components/ActionIcons'
+import { TestIcon } from '../components/TestIcons'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type AlertChannel, type AlertDelivery } from '../api/client'
@@ -5,7 +7,7 @@ import { useCan } from '../auth/permissions'
 import ConfirmDialog from '../components/ConfirmDialog'
 import DeleteButton from '../components/DeleteButton'
 import Pagination from '../components/Pagination'
-import { FullText } from '../components/Tooltip'
+import Tooltip, { FullText } from '../components/Tooltip'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
@@ -214,39 +216,51 @@ export default function Alerts() {
                   <div className="row-actions">
                     {can('alerts:update') && (
                       <>
-                        <button
-                          className="btn-ghost"
-                          disabled={busy || !c.enabled}
-                          aria-label={`Send a test alert to ${c.name}`}
-                          onClick={() => void sendTest(c)}
+                        {/* A turned-off channel sends nothing, a test included: the tooltip says so. */}
+                        <Tooltip
+                          text={c.enabled ? 'Send a test alert' : 'Turn the channel on to send a test'}
                         >
-                          Send test
-                        </button>
-                        <button
-                          className="btn-ghost"
-                          disabled={busy}
-                          aria-label={`${c.enabled ? 'Turn off' : 'Turn on'} ${c.name}`}
-                          onClick={() =>
-                            void act(
-                              () => api.updateAlertChannel(c.id, { enabled: !c.enabled }),
-                              `${c.name}: turned ${c.enabled ? 'off' : 'on'}`,
-                            )
-                          }
-                        >
-                          {c.enabled ? 'Turn off' : 'Turn on'}
-                        </button>
-                        <button
-                          className="btn-ghost"
-                          disabled={busy}
-                          aria-label={`Change the webhook URL of ${c.name}`}
-                          onClick={() => {
-                            setChangingUrl(c)
-                            setNewUrl('')
-                            setUrlError(null)
-                          }}
-                        >
-                          Change URL
-                        </button>
+                          <button
+                            type="button"
+                            className="btn-icon act-test"
+                            disabled={busy || !c.enabled}
+                            aria-label={`Send a test alert to ${c.name}`}
+                            onClick={() => void sendTest(c)}
+                          >
+                            <TestIcon />
+                          </button>
+                        </Tooltip>
+                        <Tooltip text={c.enabled ? 'Turn off' : 'Turn on'}>
+                          <button
+                            type="button"
+                            className={c.enabled ? 'btn-icon act-disable' : 'btn-icon act-enable'}
+                            disabled={busy}
+                            aria-label={`${c.enabled ? 'Turn off' : 'Turn on'} ${c.name}`}
+                            onClick={() =>
+                              void act(
+                                () => api.updateAlertChannel(c.id, { enabled: !c.enabled }),
+                                `${c.name}: turned ${c.enabled ? 'off' : 'on'}`,
+                              )
+                            }
+                          >
+                            {c.enabled ? <DisableIcon /> : <EnableIcon />}
+                          </button>
+                        </Tooltip>
+                        <Tooltip text="Change the webhook URL">
+                          <button
+                            type="button"
+                            className="btn-icon act-edit"
+                            disabled={busy}
+                            aria-label={`Change the webhook URL of ${c.name}`}
+                            onClick={() => {
+                              setChangingUrl(c)
+                              setNewUrl('')
+                              setUrlError(null)
+                            }}
+                          >
+                            <EditIcon />
+                          </button>
+                        </Tooltip>
                       </>
                     )}
                     {can('alerts:delete') && (

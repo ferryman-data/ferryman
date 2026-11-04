@@ -1,3 +1,4 @@
+import { KeyIcon } from '../components/ActionIcons'
 import { useCallback, useEffect, useState } from 'react'
 import { api, type Role, type User } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
@@ -8,7 +9,7 @@ import Select from '../components/Select'
 import ConfirmDialog from '../components/ConfirmDialog'
 import DeleteButton from '../components/DeleteButton'
 import KeysMadeBy from '../components/KeysMadeBy'
-import { FullText } from '../components/Tooltip'
+import Tooltip, { FullText } from '../components/Tooltip'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
@@ -213,9 +214,17 @@ export default function AdminUsers() {
                     <div className="row-actions">
                       {/* Your own goes through Change password, which asks for the current one. */}
                       {can('users:update') && !beyond && !isSelf && (
-                        <button className="btn-ghost" disabled={busy} onClick={() => openReset(u)}>
-                          Reset password
-                        </button>
+                        <Tooltip text="Reset password">
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            disabled={busy}
+                            aria-label={`Reset password for ${u.email}`}
+                            onClick={() => openReset(u)}
+                          >
+                            <KeyIcon />
+                          </button>
+                        </Tooltip>
                       )}
                       {!isSelf && can('users:delete') && !beyond && (
                         <DeleteButton

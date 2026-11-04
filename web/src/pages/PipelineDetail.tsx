@@ -11,6 +11,7 @@ import {
 } from '../api/client'
 import RecordTotals from '../components/RecordTotals'
 import RunsTable from '../components/RunsTable'
+import { EditIcon } from '../components/ActionIcons'
 import Breadcrumb from '../components/Breadcrumb'
 import PageState from '../components/PageState'
 import PipelineActions from '../components/PipelineActions'
@@ -219,10 +220,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
                 className="btn-icon act-edit"
                 aria-label="Edit pipeline"
               >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z" />
-                  <path d="M14.5 5.5 18.5 9.5" />
-                </svg>
+                <EditIcon />
               </Link>
             </Tooltip>
           )}
