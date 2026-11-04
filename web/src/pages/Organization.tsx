@@ -9,6 +9,7 @@ import { SpinnerIcon, TestIcon } from '../components/TestIcons'
 import Tooltip, { FullText } from '../components/Tooltip'
 import { PROVIDER_NAMES, accessText, credentialIdentity } from '../lib/cloud'
 import { loadFailed } from '../lib/errors'
+import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
 import { useToast } from '../toast/ToastContext'
 
@@ -26,11 +27,6 @@ export default function Organization() {
             Everyone who signs in here works in this one organization. Its name shows in the sidebar.
           </span>
         </div>
-        {can('cloud_credentials:create') && (
-          <Link to="/admin/organization/cloud-credentials/new" className="btn">
-            + New cloud credential
-          </Link>
-        )}
       </div>
       {can('organization:update') && <OrganizationName />}
       {can('cloud_credentials:view') && <CloudCredentials />}
@@ -64,25 +60,28 @@ function OrganizationName() {
   }
 
   return (
-    <form
-      className="card form"
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (!busy && name.trim() && !unchanged) void save()
-      }}
-    >
-      {error && <p className="error">{error}</p>}
-      <label>
-        Name
-        <input value={name} maxLength={255} onChange={(e) => setNameEdit(e.target.value)} />
-      </label>
-      <div className="actions">
-        <button type="submit" disabled={busy || !name.trim() || unchanged}>
-          {busy ? 'Saving…' : 'Save name'}
-        </button>
-      </div>
-    </form>
+    <>
+      <div className="label">Organization name</div>
+      <form
+        className="card form"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!busy && name.trim() && !unchanged) void save()
+        }}
+      >
+        {error && <p className="error">{error}</p>}
+        <label>
+          Name
+          <input value={name} maxLength={255} onChange={(e) => setNameEdit(e.target.value)} />
+        </label>
+        <div className="actions">
+          <button type="submit" disabled={busy || !name.trim() || unchanged}>
+            {busy ? 'Saving…' : 'Save name'}
+          </button>
+        </div>
+      </form>
+    </>
   )
 }
 
@@ -91,7 +90,7 @@ function CloudCredentials() {
   const toast = useToast()
   const [credentials, setCredentials] = useState<CloudCredential[] | null>(null)
   const [roles, setRoles] = useState<AccessRole[]>([])
-  const [error, setError] = useState<string | null>(null)
+  const [, setErrorFor, errors] = useErrorSlots()
   // Only in-flight ids: the outcome is reported as a toast, as a connection test's is.
   const [testing, setTesting] = useState<Set<string>>(new Set())
   const [pendingDelete, setPendingDelete] = useState<CloudCredential | null>(null)
@@ -103,18 +102,18 @@ function CloudCredentials() {
       .listCloudCredentials()
       .then((c) => {
         setCredentials(c)
-        setError(null)
+        setErrorFor('credentials', null)
       })
-      .catch((e) => setError(loadFailed('the cloud credentials', e)))
-  }, [])
+      .catch((e) => setErrorFor('credentials', loadFailed('the cloud credentials', e)))
+  }, [setErrorFor])
   useEffect(load, [load])
   useEffect(() => {
     // Names for the access column; without them it shows role ids, which still says who.
     api
       .cloudCredentialAccessRoles()
       .then(setRoles)
-      .catch(() => {})
-  }, [])
+      .catch((e) => setErrorFor('roles', loadFailed('the role names', e)))
+  }, [setErrorFor])
   const roleNames = Object.fromEntries(roles.map((r) => [r.key, r.name]))
 
   const runTest = async (c: CloudCredential) => {
@@ -150,15 +149,23 @@ function CloudCredentials() {
     }
   }
 
-  const status = listStatus(credentials, error)
+  const status = listStatus(credentials, errors.credentials ?? null)
   return (
     <>
-      <div className="label">Cloud credentials</div>
+      <div className="section-head">
+        <div className="label">Cloud credentials</div>
+        {can('cloud_credentials:create') && (
+          <Link to="/admin/organization/cloud-credentials/new" className="btn">
+            New cloud credential
+          </Link>
+        )}
+      </div>
       <p className="muted small">
         Sign-ins to Azure and AWS that connections can use instead of a database password. Their secrets are
         stored encrypted and never shown again.
       </p>
-      {error && <p className="error">{error}</p>}
+      {errors.credentials && <p className="error">{errors.credentials}</p>}
+      {errors.roles && <p className="error">{errors.roles}</p>}
       <div className="table-scroll">
         <table className="grid">
           <thead>

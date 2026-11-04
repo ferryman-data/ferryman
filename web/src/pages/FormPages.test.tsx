@@ -87,12 +87,22 @@ describe('ConnectionNew', () => {
     expect(navigate).toHaveBeenCalledWith('/pipelines/new')
   })
 
-  it('reports a catalog load failure', async () => {
+  it('reports a catalog load failure, with no empty form under it', async () => {
     vi.spyOn(api, 'catalogConnectors').mockRejectedValue(new Error('offline'))
     wrap(<ConnectionNew />)
     await waitFor(() =>
       expect(screen.getByText(/Could not load the connector catalog: offline/)).toBeInTheDocument(),
     )
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+  })
+
+  it('says it is loading, not an empty connector picker, until the catalog arrives', () => {
+    // #140: the form rendered at once, with no connectors to pick.
+    vi.spyOn(api, 'catalogConnectors').mockImplementation(() => new Promise(() => {}))
+    wrap(<ConnectionNew />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('New connection')
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
   })
 })
 
@@ -127,19 +137,32 @@ describe('ConnectionEdit', () => {
     expect(screen.getByRole('link', { name: 'Connections' })).toHaveAttribute('href', '/connections')
   })
 
-  it('reports a failure to load the connection', async () => {
+  it('reports a failure to load the connection under its section heading', async () => {
+    // #140: the error was a bare paragraph, with no h1 and no way back.
     vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
     vi.spyOn(api, 'getConnection').mockRejectedValue(new Error('404 not found'))
     wrap(<ConnectionEdit />)
     await waitFor(() => expect(screen.getByText(/404 not found/)).toBeInTheDocument())
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Connections')
+    expect(screen.getByRole('link', { name: 'Connections' })).toHaveAttribute('href', '/connections')
+  })
+
+  it('waits for the catalog as well as the connection', async () => {
+    vi.spyOn(api, 'catalogConnectors').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(api, 'getConnection').mockResolvedValue(conn)
+    wrap(<ConnectionEdit />)
+    await waitFor(() => expect(api.getConnection).toHaveBeenCalled())
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.queryByText(/localhost/)).toBeNull()
   })
 })
 
 describe('PipelineEdit', () => {
-  it('shows a loading state before the pipeline arrives', () => {
+  it('shows a loading state, under its section heading, before the pipeline arrives', () => {
     vi.spyOn(api, 'getPipeline').mockImplementation(() => new Promise(() => {}))
     wrap(<PipelineEdit />)
     expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Pipelines')
   })
 
   it('renders the pipeline name and the edit form', async () => {

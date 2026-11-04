@@ -254,7 +254,7 @@ describe('Pipelines page', () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
     renderPage()
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
-    expect(screen.getByText('+ New pipeline').closest('a')).toHaveAttribute('href', '/pipelines/new')
+    expect(screen.getByText('New pipeline').closest('a')).toHaveAttribute('href', '/pipelines/new')
   })
 })
 

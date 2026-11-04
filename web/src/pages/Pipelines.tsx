@@ -57,7 +57,7 @@ export default function Pipelines() {
         </div>
         {can('pipelines:create') && (
           <Link to="/pipelines/new" className="btn">
-            + New pipeline
+            New pipeline
           </Link>
         )}
       </div>

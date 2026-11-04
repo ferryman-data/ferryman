@@ -136,7 +136,7 @@ export default function ApiKeys() {
         </div>
         {mayCreate && (
           <Link to="/admin/api-keys/new" className="btn">
-            + New key
+            New API key
           </Link>
         )}
       </div>

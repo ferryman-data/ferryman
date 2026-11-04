@@ -29,7 +29,7 @@ export default function AdminRoles() {
         </div>
         {can('roles:create') && (
           <Link to="/admin/roles/new" className="btn">
-            + New role
+            New role
           </Link>
         )}
       </div>

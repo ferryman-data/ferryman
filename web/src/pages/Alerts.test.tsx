@@ -99,6 +99,25 @@ describe('Alerts', () => {
     expect(within(row).getByText('—')).toBeInTheDocument()
   })
 
+  it('shows whether each channel is on, in a status column', async () => {
+    // #143: a turned-off channel was a muted " · off" after its name.
+    signInAs('ADMIN')
+    stub([channel(), channel({ id: 'c2', name: 'quiet', enabled: false })])
+    renderPage()
+    const row = (name: string) => screen.getByText(name, { selector: 'td.grow' }).closest('tr')!
+    await screen.findByText('quiet', { selector: 'td.grow' })
+    expect(within(row('data-oncall')).getByText('On')).toHaveClass('pill', 'ok')
+    expect(within(row('quiet')).getByText('Off')).toHaveClass('pill', 'canceled')
+  })
+
+  it('shows a delivery waiting to be sent without the in-flight pulse', async () => {
+    signInAs('ADMIN')
+    stub([channel()], [delivery({ status: 'pending', sent_at: null })])
+    renderPage()
+    expect(await screen.findByText('Pending')).toHaveClass('pill', 'waiting')
+    expect(screen.getByText('Pending')).not.toHaveClass('running')
+  })
+
   it('names each cell after its column, for the stacked cards a phone shows', async () => {
     signInAs('ADMIN')
     stub()
@@ -113,7 +132,7 @@ describe('Alerts', () => {
     const create = vi.spyOn(api, 'createAlertChannel').mockResolvedValue(channel())
     renderPage()
     await screen.findByText('No alert channels')
-    fireEvent.click(screen.getByRole('button', { name: '+ New channel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New channel' }))
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: ' data-oncall ' } })
     fireEvent.change(screen.getByLabelText('Webhook URL'), { target: { value: 'https://hooks.slack.com/x' } })
     fireEvent.click(screen.getByRole('radio', { name: 'JSON' }))
@@ -133,7 +152,7 @@ describe('Alerts', () => {
     vi.spyOn(api, 'createAlertChannel').mockResolvedValue(channel())
     renderPage()
     await screen.findByText('No alert channels')
-    fireEvent.click(screen.getByRole('button', { name: '+ New channel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New channel' }))
     const dialog = screen.getByRole('dialog', { name: 'New alert channel' })
     expect(within(dialog).getByRole('button', { name: 'Add channel' })).toBeDisabled()
     fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'oncall' } })
@@ -149,7 +168,7 @@ describe('Alerts', () => {
     stub([])
     renderPage()
     await screen.findByText('No alert channels')
-    fireEvent.click(screen.getByRole('button', { name: '+ New channel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New channel' }))
     expect(screen.getByLabelText('Webhook URL')).toHaveAttribute('type', 'password')
   })
 
@@ -197,7 +216,7 @@ describe('Alerts', () => {
     stub()
     renderPage()
     await screen.findByText('data-oncall', { selector: 'td.grow' })
-    expect(screen.queryByRole('button', { name: '+ New channel' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'New channel' })).toBeNull()
     expect(screen.queryByRole('button', { name: /Send a test alert/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull()
   })

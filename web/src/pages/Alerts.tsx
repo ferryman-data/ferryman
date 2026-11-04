@@ -30,7 +30,8 @@ const EVENTS: Record<string, string> = {
 
 const STATUS: Record<AlertDelivery['status'], [string, string]> = {
   sent: ['pill ok', 'Sent'],
-  pending: ['pill running', 'Pending'],
+  // Waiting to be sent or retried, not in flight: no pulse.
+  pending: ['pill waiting', 'Pending'],
   failed: ['pill fail', 'Not delivered'],
 }
 
@@ -178,7 +179,7 @@ export default function Alerts() {
             key is two weeks from expiring.
           </span>
         </div>
-        {can('alerts:create') && <button onClick={openCreate}>+ New channel</button>}
+        {can('alerts:create') && <button onClick={openCreate}>New channel</button>}
       </div>
 
       {error && <p className="error">{error}</p>}
@@ -190,6 +191,7 @@ export default function Alerts() {
               <th className="grow">Channel</th>
               <th>Posts to</th>
               <th>Format</th>
+              <th>Status</th>
               <th className="actions-cell" />
             </tr>
           </thead>
@@ -197,10 +199,7 @@ export default function Alerts() {
             {(channels ?? []).map((c) => (
               <tr key={c.id}>
                 <FullText text={c.name}>
-                  <td className="grow">
-                    {c.name}
-                    {!c.enabled && <span className="muted small"> · off</span>}
-                  </td>
+                  <td className="grow">{c.name}</td>
                 </FullText>
                 <td className="mono" data-label="Posts to">
                   <FullText text={c.url_host}>
@@ -208,6 +207,9 @@ export default function Alerts() {
                   </FullText>
                 </td>
                 <td data-label="Format">{FORMATS.find((f) => f.value === c.format)?.label ?? c.format}</td>
+                <td data-label="Status">
+                  <span className={c.enabled ? 'pill ok' : 'pill canceled'}>{c.enabled ? 'On' : 'Off'}</span>
+                </td>
                 <td className="actions-cell">
                   <div className="row-actions">
                     {can('alerts:update') && (
@@ -264,14 +266,14 @@ export default function Alerts() {
             ))}
             {channelStatus === 'loading' && (
               <tr>
-                <td colSpan={4} className="muted">
+                <td colSpan={5} className="muted">
                   Loading…
                 </td>
               </tr>
             )}
             {channelStatus === 'empty' && (
               <tr>
-                <td colSpan={4} className="empty">
+                <td colSpan={5} className="empty">
                   <span className="empty-t">No alert channels</span>
                   <span className="muted small">
                     Until one is added, failures are only visible here and on each pipeline.

@@ -1459,6 +1459,10 @@ table.grid td.last-run {
 .pill.canceled {
   color: var(--muted);
 }
+/* Waiting its turn (an alert delivery in backoff): the in-flight color without the pulse. */
+.pill.waiting::before {
+  background: var(--info);
+}
 
 /* Where a run in flight is: one segment per stage, the current one pulsing. */
 .stage-progress {
@@ -1789,6 +1793,18 @@ table.grid td.last-run {
    there sat 48px below the last one, where the same section in a column sat 32px. */
 .form > .label {
   margin: var(--space-2) 0 0;
+}
+/* A page section's heading with an action of its own (Organization's cloud credentials), so the
+   action sits by what it adds to, not in the page head above another section. */
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-actions);
+  margin: var(--space-6) 0 var(--space-3);
+}
+.section-head .label {
+  margin: 0;
 }
 .interval {
   display: flex;
@@ -2688,6 +2704,7 @@ td.empty .empty-t {
   *::before,
   *::after {
     animation: none !important;
+    transition: none !important;
   }
 }
 
@@ -2745,7 +2762,9 @@ td.empty .empty-t {
     display: none;
   }
 }
-@media (max-width: 1024px) {
+/* The rail and the drawer, up to RAIL_QUERY's end: the rail's table fit at 1024 (a 920px frame,
+   docs/decisions/web.md) counts on this padding. */
+@media (max-width: 1279px) {
   .content {
     padding: var(--space-6) var(--space-6) var(--space-10);
   }

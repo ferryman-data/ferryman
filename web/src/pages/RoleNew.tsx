@@ -7,7 +7,7 @@ import { loadFailed } from '../lib/errors'
 
 export default function RoleNew() {
   const navigate = useNavigate()
-  const [catalog, setCatalog] = useState<PermissionInfo[]>([])
+  const [catalog, setCatalog] = useState<PermissionInfo[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -22,8 +22,14 @@ export default function RoleNew() {
       <div className="page-head">
         <Breadcrumb trail={[{ label: 'Roles', to: '/admin/roles' }, { label: 'New role' }]} />
       </div>
-      {error && <p className="error">{error}</p>}
-      <RoleForm catalog={catalog} onDone={() => navigate('/admin/roles')} />
+      {/* Not before the permission list: the grid showed no boxes, and stayed empty under an error. */}
+      {error ? (
+        <p className="error">{error}</p>
+      ) : catalog ? (
+        <RoleForm catalog={catalog} onDone={() => navigate('/admin/roles')} />
+      ) : (
+        <div className="muted">Loading…</div>
+      )}
     </div>
   )
 }

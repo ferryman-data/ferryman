@@ -62,7 +62,7 @@ const renderPage = (url = '/admin/api-keys') =>
     </MemoryRouter>,
   )
 const newKey = async () => {
-  fireEvent.click(await screen.findByRole('link', { name: '+ New key' }))
+  fireEvent.click(await screen.findByRole('link', { name: 'New API key' }))
   await screen.findByRole('heading', { level: 1, name: /New API key/ })
 }
 
@@ -103,6 +103,22 @@ describe('API keys', () => {
     expect(screen.getByText('Loading…')).toBeInTheDocument()
     resolve([])
     expect(await screen.findByText('No API keys')).toBeInTheDocument()
+  })
+
+  it('shows no key form, empty or not, until the permissions a key may hold have loaded', async () => {
+    // #140: the form rendered at once with no boxes, and stayed under a load error.
+    signInAs('ADMIN')
+    vi.spyOn(api, 'listApiKeys').mockResolvedValue([])
+    const permissions = vi.spyOn(api, 'apiKeyPermissions').mockImplementation(() => new Promise(() => {}))
+    const { unmount } = renderPage('/admin/api-keys/new')
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Create key' })).toBeNull()
+    unmount()
+    permissions.mockRejectedValue(new ApiError(500, 'boom'))
+    renderPage('/admin/api-keys/new')
+    expect(await screen.findByText(/the permissions a key may hold/)).toHaveClass('error')
+    expect(screen.queryByText('Loading…')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Create key' })).toBeNull()
   })
 
   it('creates a key, ticking what a permission needs, and shows the key once', async () => {
@@ -230,7 +246,7 @@ describe('API keys', () => {
     const permissions = vi.spyOn(api, 'apiKeyPermissions')
     renderPage()
     await rowOf('ci-deploy')
-    expect(screen.queryByRole('link', { name: '+ New key' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'New API key' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Revoke ci-deploy' })).toBeNull()
     expect(permissions).not.toHaveBeenCalled()
   })

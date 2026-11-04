@@ -77,9 +77,7 @@ export default function Overview() {
 
   const succeeded = runs.filter((r) => r.status === 'SUCCEEDED').length
   const failed = runs.filter((r) => r.status === 'FAILED' || r.status === 'CONFIG_ERROR').length
-  const active = runs.filter((r) =>
-    ['QUEUED', 'CLAIMED', 'RUNNING', 'STAGED', 'MERGING'].includes(r.status),
-  ).length
+  const active = runs.filter((r) => isActive(r.status)).length
 
   // Succeeded and Failed count the recent runs listed below; the record totals are all time.
   const recentWindow =

@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { api, type Connection, type ConnectorCatalogEntry } from '../api/client'
 import ConnectionForm from '../components/ConnectionForm'
 import Breadcrumb from '../components/Breadcrumb'
+import PageState from '../components/PageState'
 import { loadFailed } from '../lib/errors'
 import { useToast } from '../toast/ToastContext'
 
@@ -15,7 +16,7 @@ export default function ConnectionEdit() {
 function ConnectionEditPage({ id }: { id: string | undefined }) {
   const navigate = useNavigate()
   const toast = useToast()
-  const [catalog, setCatalog] = useState<ConnectorCatalogEntry[]>([])
+  const [catalog, setCatalog] = useState<ConnectorCatalogEntry[] | null>(null)
   const [existing, setExisting] = useState<Connection | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -32,8 +33,9 @@ function ConnectionEditPage({ id }: { id: string | undefined }) {
     }
   }, [id])
 
-  if (error) return <p className="error">{error}</p>
-  if (!existing) return <div className="muted">Loading…</div>
+  // The form waits for the catalog too, or it showed a connection with none of its fields.
+  if (error || !existing || !catalog)
+    return <PageState section={{ label: 'Connections', to: '/connections' }} error={error} />
 
   return (
     <div>

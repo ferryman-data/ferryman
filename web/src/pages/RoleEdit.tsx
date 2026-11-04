@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, type PermissionInfo, type Role } from '../api/client'
 import Breadcrumb from '../components/Breadcrumb'
+import PageState from '../components/PageState'
 import RoleForm from '../components/RoleForm'
 import { loadFailed } from '../lib/errors'
 
@@ -13,7 +14,7 @@ export default function RoleEdit() {
 
 function RoleEditPage({ id }: { id: string | undefined }) {
   const navigate = useNavigate()
-  const [catalog, setCatalog] = useState<PermissionInfo[]>([])
+  const [catalog, setCatalog] = useState<PermissionInfo[] | null>(null)
   const [role, setRole] = useState<Role | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -33,8 +34,9 @@ function RoleEditPage({ id }: { id: string | undefined }) {
       .catch((e) => setError(loadFailed('this role', e)))
   }, [id])
 
-  if (error) return <p className="error">{error}</p>
-  if (!role) return <div className="muted">Loading…</div>
+  // The form waits for the permission list too, or it showed a grid with no boxes.
+  if (error || !role || !catalog)
+    return <PageState section={{ label: 'Roles', to: '/admin/roles' }} error={error} />
 
   return (
     <div>

@@ -104,10 +104,26 @@ describe('Organization cloud credentials', () => {
         'Everyone who can create connections',
       ),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '+ New cloud credential' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'New cloud credential' })).toHaveAttribute(
       'href',
       '/admin/organization/cloud-credentials/new',
     )
+  })
+
+  it('says when the role names could not be read, rather than showing ids silently', async () => {
+    // #143: the fetch was .catch(() => {}).
+    signInAs('ADMIN')
+    vi.spyOn(api, 'cloudCredentialAccessRoles').mockRejectedValue(new ApiError(500, 'boom'))
+    renderPage()
+    expect(await screen.findByText(/the role names/)).toHaveClass('error')
+  })
+
+  it('puts New cloud credential by the credentials, not above the name form', async () => {
+    signInAs('ADMIN')
+    renderPage()
+    const link = await screen.findByRole('link', { name: 'New cloud credential' })
+    expect(link.closest('.section-head')).toHaveTextContent('Cloud credentials')
+    expect(link.closest('.page-head')).toBeNull()
   })
 
   it('says what a credential is for when there are none', async () => {
@@ -177,7 +193,7 @@ describe('Organization cloud credentials', () => {
     expect(screen.queryByRole('button', { name: 'Save name' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Test prod-azure' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Delete prod-azure' })).toBeNull()
-    expect(screen.queryByRole('link', { name: '+ New cloud credential' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'New cloud credential' })).toBeNull()
   })
 
   it('shows only the name to someone who may rename but not see credentials', () => {

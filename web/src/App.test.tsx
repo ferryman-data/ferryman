@@ -103,7 +103,7 @@ describe('App routing', () => {
     mockAuth(member)
     at('/admin/users')
     await waitFor(() => expect(screen.getByText('No access')).toBeInTheDocument())
-    expect(screen.queryByText('+ New user')).toBeNull()
+    expect(screen.queryByText('New user')).toBeNull()
   })
 
   it.each([

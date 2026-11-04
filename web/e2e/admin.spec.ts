@@ -6,7 +6,7 @@ test('a role is made on its own page, then given to a new user from a dialog', a
   await signIn(page)
 
   await page.goto('/admin/roles')
-  await page.getByRole('link', { name: '+ New role' }).click()
+  await page.getByRole('link', { name: 'New role' }).click()
   await expect(page.getByRole('heading', { level: 1, name: /New role/ })).toBeVisible()
   await page.getByRole('textbox', { name: 'Name' }).fill(role)
   await page.getByLabel('See run history').check()
@@ -17,14 +17,15 @@ test('a role is made on its own page, then given to a new user from a dialog', a
   await expect(page.getByLabel('See run history')).toBeChecked()
 
   await page.goto('/admin/users')
-  await page.getByRole('button', { name: '+ New user' }).click()
+  await page.getByRole('button', { name: 'New user' }).click()
   const dialog = page.getByRole('dialog', { name: 'New user' })
   await dialog.getByRole('textbox', { name: 'Email' }).fill(email)
-  await dialog.getByLabel('Initial password').fill('e2e-password')
+  await dialog.getByLabel('Initial password', { exact: true }).fill('e2e-password')
+  await dialog.getByLabel('Confirm initial password').fill('e2e-password')
   await dialog.getByRole('combobox', { name: 'Role' }).click()
   await page.getByRole('option', { name: role }).click()
   // Enter in a field creates, as on every other form.
-  await dialog.getByLabel('Initial password').press('Enter')
+  await dialog.getByLabel('Confirm initial password').press('Enter')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByRole('row').filter({ hasText: email })).toContainText(role)
 })

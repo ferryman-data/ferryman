@@ -72,7 +72,7 @@ const open = async (name: string) => {
   await screen.findByText('See pipelines')
 }
 const newRole = async () => {
-  fireEvent.click(await screen.findByRole('link', { name: '+ New role' }))
+  fireEvent.click(await screen.findByRole('link', { name: 'New role' }))
   await screen.findByText('See pipelines')
 }
 const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement
@@ -184,6 +184,26 @@ describe('Roles page', () => {
     expect(await screen.findByText(/Role not found/)).toBeInTheDocument()
   })
 
+  it('heads a role that does not exist with its section, linked back', async () => {
+    // #140: the error was a bare paragraph with no h1.
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    renderPage('/admin/roles/gone')
+    await screen.findByText(/Role not found/)
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Roles')
+    expect(screen.getByRole('link', { name: 'Roles' })).toHaveAttribute('href', '/admin/roles')
+  })
+
+  it('shows no permission grid, empty or not, until the permission list loads', async () => {
+    // #140: New role rendered the form at once, with a grid of no boxes.
+    signInAs(ALL, { role: 'ADMIN' })
+    vi.spyOn(api, 'listRoles').mockResolvedValue([admin, member, role()])
+    vi.spyOn(api, 'rolePermissions').mockImplementation(() => new Promise(() => {}))
+    renderPage('/admin/roles/new')
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save role' })).toBeNull()
+  })
+
   it('will not save a role without a name', async () => {
     signInAs(ALL, { role: 'ADMIN' })
     stub()
@@ -263,7 +283,7 @@ describe('Roles page', () => {
     stub()
     renderPage()
     await screen.findByText('Operators')
-    expect(screen.queryByRole('link', { name: '+ New role' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'New role' })).toBeNull()
     await open('Operators')
     expect(box('See pipelines').disabled).toBe(true)
     expect(screen.queryByRole('button', { name: 'Save role' })).toBeNull()
