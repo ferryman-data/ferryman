@@ -2749,7 +2749,7 @@ td.empty .empty-t {
     display: none;
   }
 }
-@media (max-width: 1024px) {
+@media (max-width: 1023px) {
   .content {
     padding: var(--space-6) var(--space-6) var(--space-10);
   }
