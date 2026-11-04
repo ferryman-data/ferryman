@@ -139,6 +139,14 @@ describe('Alerts', () => {
     expect(screen.queryByRole('link', { name: 'old' })).toBeNull()
   })
 
+  it('heads the sent alerts as a section, reachable by heading navigation', async () => {
+    // #142: page sections were div.label, so heading navigation skipped them.
+    signInAs('ADMIN')
+    stub()
+    renderPage()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Sent alerts' })).toHaveClass('label')
+  })
+
   it('shows a delivery waiting to be sent without the in-flight pulse', async () => {
     signInAs('ADMIN')
     stub([channel()], [delivery({ status: 'pending', sent_at: null })])

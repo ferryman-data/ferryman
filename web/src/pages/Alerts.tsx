@@ -295,7 +295,7 @@ export default function Alerts() {
         </table>
       </div>
 
-      <div className="label">Sent alerts</div>
+      <h2 className="label">Sent alerts</h2>
       <div className="table-scroll">
         <table className="grid">
           <thead>

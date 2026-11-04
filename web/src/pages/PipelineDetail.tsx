@@ -379,16 +379,16 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
 
       {chartRuns && chartRuns.length > 0 && (
         <>
-          <div className="label">
+          <h2 className="label">
             {chartRuns.length === 1 ? 'Last successful run' : `Last ${chartRuns.length} successful runs`}
-          </div>
+          </h2>
           <Suspense fallback={<p className="muted">Loading charts…</p>}>
             <RunCharts runs={chartRuns} />
           </Suspense>
         </>
       )}
 
-      <div className="label">Run history</div>
+      <h2 className="label">Run history</h2>
       <RunFilters
         statuses={options?.run_statuses ?? []}
         status={status}

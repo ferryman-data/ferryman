@@ -158,7 +158,7 @@ export default function Overview() {
             </div>
           </div>
 
-          <div className="label">Recent runs{active > 0 ? ` · ${active} in flight` : ''}</div>
+          <h2 className="label">Recent runs{active > 0 ? ` · ${active} in flight` : ''}</h2>
           <RunsTable
             runs={fetchedRuns && fetchedRuns.slice(0, 15)}
             error={errors.runs ?? null}

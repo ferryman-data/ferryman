@@ -62,7 +62,7 @@ function OrganizationName() {
 
   return (
     <>
-      <div className="label">Organization name</div>
+      <h2 className="label">Organization name</h2>
       <form
         className="card form"
         noValidate
@@ -155,7 +155,7 @@ function CloudCredentials() {
   return (
     <>
       <div className="section-head">
-        <div className="label">Cloud credentials</div>
+        <h2 className="label">Cloud credentials</h2>
         {can('cloud_credentials:create') && (
           <Link to="/admin/organization/cloud-credentials/new" className="btn">
             New cloud credential
