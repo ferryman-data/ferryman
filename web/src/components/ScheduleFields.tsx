@@ -3,11 +3,16 @@ import type { CatalogOptions } from '../api/client'
 import Select from './Select'
 import {
   INTERVAL_PRESETS,
+  MAX_RETRIES,
+  MAX_RETRY_DELAY_SECONDS,
   MAX_RUN_TIMEOUT_SECONDS,
   MIN_INTERVAL_PRESETS,
+  RETRY_DELAY_PRESETS,
   RUN_TIMEOUT_PRESETS,
   SLA_PRESETS,
   formatSeconds,
+  retryProblem,
+  retryText,
   toSeconds,
 } from '../lib/schedule'
 
@@ -208,5 +213,80 @@ export function RunTimeoutField({
       onDefault={() => onChange(null)}
       maxSeconds={MAX_RUN_TIMEOUT_SECONDS}
     />
+  )
+}
+
+// Beside the time limit in the wizard and the edit form. A count that isn't a whole number in range
+// is shown, said so on blur, and not applied, as the row cap is.
+export function RetryFields({
+  retries,
+  delaySeconds,
+  onRetries,
+  onDelay,
+}: {
+  retries: number
+  delaySeconds: number
+  onRetries: (n: number) => void
+  onDelay: (s: number) => void
+}) {
+  const [text, setText] = useState(String(retries))
+  const [invalid, setInvalid] = useState(false)
+  const hintId = useId()
+  const fits = (value: string) => {
+    const n = Number(value)
+    return value !== '' && Number.isInteger(n) && n >= 0 && n <= MAX_RETRIES
+  }
+  const apply = (value: string) => {
+    setText(value)
+    if (fits(value)) {
+      setInvalid(false)
+      onRetries(Number(value))
+    }
+  }
+  const problem = retryProblem(retries, delaySeconds)
+  return (
+    <>
+      <div className="field">
+        <label>
+          Retries after a failure
+          <input
+            className="short"
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={MAX_RETRIES}
+            step={1}
+            value={text}
+            aria-describedby={hintId}
+            onChange={(e) => apply(e.target.value)}
+            onBlur={() => setInvalid(!fits(text))}
+          />
+        </label>
+        <p className="muted small" id={hintId}>
+          {retries === 0
+            ? 'A failed run fails for good at once.'
+            : `${retryText(retries, delaySeconds)}: each wait is twice the one before.`}
+        </p>
+        {invalid && (
+          <p className="error small" role="alert">
+            A whole number from 0 to {MAX_RETRIES}; this value isn't applied.
+          </p>
+        )}
+      </div>
+      {retries > 0 && (
+        <DurationField
+          label="First retry after"
+          presets={RETRY_DELAY_PRESETS}
+          seconds={delaySeconds}
+          onChange={onDelay}
+          maxSeconds={MAX_RETRY_DELAY_SECONDS}
+        />
+      )}
+      {problem && (
+        <p className="error small" role="alert">
+          {problem}
+        </p>
+      )}
+    </>
   )
 }

@@ -30,6 +30,6 @@ DataRoute copies tables between databases on a schedule. You describe a **pipeli
 | `engine/` worker | Claims queued runs and executes them: extract, stage, then merge into the destination. | `dataroute-worker` |
 | Control-plane Postgres | DataRoute's own state and its job queue. | |
 
-A run goes `QUEUED → CLAIMED → RUNNING → STAGED → MERGING → SUCCEEDED`. Rows are first written to a staging table; the destination table's data changes only in the final merge (its structure is reconciled at the start of the run). A failed run is retried up to 3 times, after 1, 2 and then 4 minutes; a misconfiguration ends as `CONFIG_ERROR` and is never retried.
+A run goes `QUEUED → CLAIMED → RUNNING → STAGED → MERGING → SUCCEEDED`. Rows are first written to a staging table; the destination table's data changes only in the final merge (its structure is reconciled at the start of the run). A failed run is retried, by default up to 3 times, after 1, 2 and then 4 minutes (each pipeline can set its own); a misconfiguration ends as `CONFIG_ERROR` and is never retried.
 
 Schedules are `FIXED_INTERVAL` (every N), `SLA_DRIVEN` (keep the data no staler than a target) or `MANUAL`. There are no cron expressions.

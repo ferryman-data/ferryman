@@ -20,6 +20,8 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
     minIntervalSeconds: 60,
     runTimeoutSeconds: null as number | null,
     maxRowsPerRun: null as number | null,
+    maxRetries: 3,
+    retryDelaySeconds: 60,
     name: 'orders → pg-dst',
     from: { connection: 'pg-src', place: 'orders' },
     to: { connection: 'pg-dst' },
@@ -35,6 +37,8 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
     onSla: vi.fn(),
     onMinInterval: vi.fn(),
     onRunTimeout: vi.fn(),
+    onMaxRetries: vi.fn(),
+    onRetryDelay: vi.fn(),
     onName: vi.fn(),
     ...over,
   }
@@ -105,6 +109,17 @@ describe('ScheduleStep summary', () => {
     cleanup()
     setup({ readStrategy: 'INCREMENTAL', maxRowsPerRun: 1000 })
     expect(cell()).toBe((1000).toLocaleString())
+  })
+
+  it('sums up the retries', () => {
+    const cell = () =>
+      [...document.querySelectorAll('.summary dt')].find((d) => d.textContent === 'Retries')
+        ?.nextElementSibling?.textContent
+    setup()
+    expect(cell()).toBe('3 times, after 1m, 2m and 4m')
+    cleanup()
+    setup({ maxRetries: 0 })
+    expect(cell()).toBe('Not retried')
   })
 
   it('reports name edits', () => {

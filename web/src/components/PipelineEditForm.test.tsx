@@ -423,7 +423,11 @@ describe('PipelineEditForm', () => {
     // Both durations are settable — omitting them silently used the scheduler defaults.
     expect(screen.getByText(/no staler than/i)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '4h' }))
-    fireEvent.click(screen.getByRole('button', { name: '5m' }))
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'But no more often than every' })).getByRole('button', {
+        name: '5m',
+      }),
+    )
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
@@ -490,6 +494,28 @@ describe('PipelineEditForm', () => {
       fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
       await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
       expect(update.mock.calls[1][1]).toMatchObject({ run_timeout_seconds: null })
+    })
+  })
+
+  describe('retries', () => {
+    it('shows the saved retries and sends the ones changed', async () => {
+      stubCatalog()
+      const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+      renderForm(pipeline({ max_retries: 2, retry_delay_seconds: 300 }))
+      await waitFor(() => expect(screen.getByDisplayValue('Demo')).toBeTruthy())
+      const count = screen.getByLabelText('Retries after a failure') as HTMLInputElement
+      expect(count.value).toBe('2')
+      fireEvent.change(count, { target: { value: '0' } })
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+      await waitFor(() => expect(update).toHaveBeenCalled())
+      expect(update.mock.calls[0][1]).toMatchObject({ max_retries: 0, retry_delay_seconds: 300 })
+    })
+
+    it('refuses to save a last retry waiting over a day', async () => {
+      stubCatalog()
+      renderForm(pipeline({ max_retries: 10, retry_delay_seconds: 3600 }))
+      await waitFor(() => expect(screen.getByDisplayValue('Demo')).toBeTruthy())
+      expect((screen.getByRole('button', { name: /save changes/i }) as HTMLButtonElement).disabled).toBe(true)
     })
   })
 

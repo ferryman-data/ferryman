@@ -20,7 +20,15 @@ import Tooltip from '../components/Tooltip'
 import RunFilters from '../components/RunFilters'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { isActive, pipelineStatusClass, relativeTime, shortWhen, statusClass, statusLabel } from '../lib/runs'
-import { nextRunText, rowCapText, runTimeoutText, scheduleText } from '../lib/schedule'
+import {
+  DEFAULT_MAX_RETRIES,
+  DEFAULT_RETRY_DELAY_SECONDS,
+  nextRunText,
+  retryText,
+  rowCapText,
+  runTimeoutText,
+  scheduleText,
+} from '../lib/schedule'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
@@ -313,6 +321,15 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
               </dd>
             </div>
           )}
+          <div>
+            <dt>Retries</dt>
+            <dd>
+              {retryText(
+                pipeline.max_retries ?? DEFAULT_MAX_RETRIES,
+                pipeline.retry_delay_seconds ?? DEFAULT_RETRY_DELAY_SECONDS,
+              )}
+            </dd>
+          </div>
           {nextRun && (
             <div>
               <dt>Next run</dt>

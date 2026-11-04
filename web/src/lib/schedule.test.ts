@@ -6,6 +6,9 @@ import {
   buildScheduleConfig,
   formatSeconds,
   nextRunText,
+  retryProblem,
+  retryText,
+  retryWaits,
   rowCapText,
   scheduleText,
   suggestName,
@@ -128,5 +131,25 @@ describe('rowCapText', () => {
     expect(rowCapText(null)).toBe('No cap')
     expect(rowCapText(undefined)).toBe('No cap')
     expect(rowCapText(1_000_000)).toBe((1_000_000).toLocaleString())
+  })
+})
+
+describe('retries', () => {
+  it('doubles the wait before each retry', () => {
+    expect(retryWaits(4, 60)).toEqual([60, 120, 240, 480])
+    expect(retryWaits(0, 60)).toEqual([])
+  })
+
+  it('says how often and after how long', () => {
+    expect(retryText(3, 60)).toBe('3 times, after 1m, 2m and 4m')
+    expect(retryText(1, 300)).toBe('1 time, after 5m')
+    expect(retryText(0, 60)).toBe('Not retried')
+  })
+
+  it('refuses a last wait over 24 hours, as the server does', () => {
+    expect(retryProblem(5, 3600)).toBeNull() // 16h last
+    expect(retryProblem(10, 168)).toBeNull() // 23.9h last
+    expect(retryProblem(10, 600)).toMatch(/^The last retry would wait 85h 20m; a wait can be at most 24h/)
+    expect(retryProblem(0, 3600)).toBeNull()
   })
 })

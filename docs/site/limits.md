@@ -50,7 +50,7 @@
 - **Alerts:**
   - They are delivered at least once: a scheduler that dies after a receiver accepted an alert, before recording it, sends it again.
   - A pipeline that fails and also misses its SLA alerts for each.
-  - A failed run that still had a retry, followed by a pause, a disable, a canceled retry, or an edit, restart, connection change or Run now that replaced the retry, never alerts, since nothing fails again.
+  - A failed run that still had a retry, followed by a pause, a disable, a canceled retry, an edit that leaves it no retry, or an edit, restart, connection change or Run now that replaced the retry, never alerts, since nothing fails again.
   - Nothing alerts while the scheduler itself is down; watch its last tick in Prometheus.
 - **API keys:**
   - The rate limit is per API process and one number for every key.

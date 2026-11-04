@@ -188,6 +188,7 @@ describe('PipelineDetail', () => {
       'Cursor',
       'Schedule',
       'Time limit',
+      'Retries',
       'Description',
     ])
     const value = (k: string) =>
@@ -225,6 +226,15 @@ describe('PipelineDetail', () => {
     stub({ pipeline: { ...pipeline, run_timeout_seconds: 5400 } })
     renderPage()
     await waitFor(() => expect(value()).toBe('1h 30m'))
+  })
+
+  it("shows the pipeline's retries", async () => {
+    const value = () =>
+      [...document.querySelectorAll('.detail-card dl dt')].find((d) => d.textContent === 'Retries')
+        ?.nextElementSibling?.textContent
+    stub({ pipeline: { ...pipeline, max_retries: 2, retry_delay_seconds: 300 } })
+    renderPage()
+    await waitFor(() => expect(value()).toBe('2 times, after 5m and 10m'))
   })
 
   it('shows a capped read under way, its cap and its next part', async () => {

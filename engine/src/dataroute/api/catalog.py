@@ -40,7 +40,7 @@ _DESCRIPTIONS = {
         "STAGED": "Extracted; writing to the destination.",
         "MERGING": "Applying staged rows to the final table.",
         "SUCCEEDED": "Completed successfully.",
-        "FAILED": "Failed; will be retried up to max_retries.",
+        "FAILED": "Failed; retried while the pipeline has retries left.",
         "CANCELED": "Stopped before completing.",
         "CONFIG_ERROR": "Misconfigured — terminal, never retried.",
     },

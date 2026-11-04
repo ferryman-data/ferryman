@@ -83,6 +83,43 @@ export function scheduleText(scheduleType: string, config: Record<string, unknow
 // api/schemas.py:RowCap's bounds: a whole number from 1 to the largest 32-bit integer.
 export const MAX_ROWS_PER_RUN = 2 ** 31 - 1
 
+// Pipeline.max_retries and retry_delay_seconds: their defaults (db/models/pipeline.py), the bounds of
+// api/schemas.py's MaxRetries and RetryDelay, and api/pipelines._check_retries' longest last wait.
+export const DEFAULT_MAX_RETRIES = 3
+export const DEFAULT_RETRY_DELAY_SECONDS = 60
+export const MAX_RETRIES = 10
+export const MAX_RETRY_DELAY_SECONDS = 3600
+export const MAX_RETRY_WAIT_SECONDS = 86400
+
+export const RETRY_DELAY_PRESETS = [
+  { label: '1m', seconds: 60 },
+  { label: '5m', seconds: 300 },
+  { label: '15m', seconds: 900 },
+  { label: '1h', seconds: 3600 },
+]
+
+// The wait before each retry: the first delay, doubled with each attempt (scheduler.evaluator).
+export function retryWaits(retries: number, delaySeconds: number): number[] {
+  return Array.from({ length: retries }, (_, i) => delaySeconds * 2 ** i)
+}
+
+function listText(items: string[]): string {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+}
+
+export function retryText(retries: number, delaySeconds: number): string {
+  if (retries === 0) return 'Not retried'
+  const waits = listText(retryWaits(retries, delaySeconds).map(formatSeconds))
+  return `${retries} ${retries === 1 ? 'time' : 'times'}, after ${waits}`
+}
+
+// Why these retries can't be saved, as the server would refuse them; null when they can.
+export function retryProblem(retries: number, delaySeconds: number): string | null {
+  const last = retryWaits(retries, delaySeconds).at(-1)
+  if (last === undefined || last <= MAX_RETRY_WAIT_SECONDS) return null
+  return `The last retry would wait ${formatSeconds(last)}; a wait can be at most ${formatSeconds(MAX_RETRY_WAIT_SECONDS)}. Retry fewer times or sooner.`
+}
+
 export function rowCapText(rows: number | null | undefined): string {
   return rows ? rows.toLocaleString() : 'No cap'
 }

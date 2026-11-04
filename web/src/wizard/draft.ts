@@ -22,6 +22,8 @@ export type WizardDraft = {
   runTimeoutSeconds: number | null
   // null: no cap.
   maxRowsPerRun: number | null
+  maxRetries: number
+  retryDelaySeconds: number
   name: string
   nameTouched: boolean
 }
@@ -49,6 +51,8 @@ const KINDS: Record<keyof WizardDraft, 'string' | 'number' | 'number?' | 'boolea
     minIntervalSeconds: 'number',
     runTimeoutSeconds: 'number?',
     maxRowsPerRun: 'number?',
+    maxRetries: 'number',
+    retryDelaySeconds: 'number',
     name: 'string',
     nameTouched: 'boolean',
   }

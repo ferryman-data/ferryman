@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from dataroute.db.models.pipeline import DEFAULT_MAX_RETRIES, DEFAULT_RETRY_DELAY_SECONDS
+
 # An email is stored and looked up trimmed and lowercase, so Bob@Example.com and
 # bob@example.com are one user (users.email is unique only exactly).
 SignInEmail = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True)]
@@ -38,6 +40,10 @@ NewPassword = Annotated[str, Field(min_length=8, max_length=1024)]
 RunTimeout = Annotated[int, Field(strict=True, ge=60, le=30 * 86_400)]
 # The most rows one INCREMENTAL run reads (Pipeline.max_rows_per_run).
 RowCap = Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
+# How often a failed run is retried, and the wait before the first retry, which doubles with each
+# attempt; api/pipelines._check_retries bounds the last wait. web/src/lib/schedule.ts keeps the same.
+MaxRetries = Annotated[int, Field(strict=True, ge=0, le=10)]
+RetryDelay = Annotated[int, Field(strict=True, ge=1, le=3600)]
 
 
 class UserCreate(BaseModel):
@@ -176,6 +182,8 @@ class PipelineValidateRequest(BaseModel):
     # Checked as create checks them when sent; the wizard asks before the schedule is chosen.
     schedule_type: str | None = None
     schedule_config: dict | None = None
+    max_retries: MaxRetries | None = None
+    retry_delay_seconds: RetryDelay | None = None
 
 
 class PipelineCreate(BaseModel):
@@ -198,6 +206,8 @@ class PipelineCreate(BaseModel):
     run_timeout_seconds: RunTimeout | None = None
     # INCREMENTAL only; None: no cap.
     max_rows_per_run: RowCap | None = None
+    max_retries: MaxRetries = DEFAULT_MAX_RETRIES
+    retry_delay_seconds: RetryDelay = DEFAULT_RETRY_DELAY_SECONDS
 
 
 class PipelineUpdate(BaseModel):
@@ -218,6 +228,8 @@ class PipelineUpdate(BaseModel):
     run_timeout_seconds: RunTimeout | None = None
     # Explicit null removes the cap.
     max_rows_per_run: RowCap | None = None
+    max_retries: MaxRetries | None = None
+    retry_delay_seconds: RetryDelay | None = None
 
     @model_validator(mode="after")
     def _no_null_for_required_fields(self):
@@ -233,7 +245,7 @@ class PipelineUpdate(BaseModel):
 
 _UPDATE_REQUIRED = frozenset({
     "name", "read_strategy", "write_mode", "delete_strategy", "primary_key_columns",
-    "schedule_type",
+    "schedule_type", "max_retries", "retry_delay_seconds",
 })
 
 
@@ -316,6 +328,8 @@ class PipelineOut(BaseModel):
     schedule_config: dict | None
     run_timeout_seconds: int | None = None
     max_rows_per_run: int | None = None
+    max_retries: int
+    retry_delay_seconds: int
     # While capped runs are part-way through what there is to read: rows so far and since when.
     backfill: BackfillOut | None = None
     type_change: str = "STOP"

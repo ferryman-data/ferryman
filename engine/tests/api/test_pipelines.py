@@ -94,6 +94,7 @@ def test_validate_refuses_what_create_refuses(client, user):
         ({"schedule_config": {"interval_seconds": "900"}}, "Invalid schedule_config for FIXED_INTERVAL"),
         ({"schedule_type": "MANUAL"}, "schedule_config must be empty for MANUAL pipelines"),
         ({"schedule_type": None}, "schedule_config needs its schedule_type"),
+        ({"max_retries": 10, "retry_delay_seconds": 600}, "With 10 retries and 600 s before the first"),
     ]
     for over, error in cases:
         body = {**base, **over}
@@ -1805,6 +1806,67 @@ def test_a_time_limit_edit_is_allowed_during_an_active_run(client, user, api_eng
     _mark_running(api_engine, p["id"], user.tenant_id)
     res = client.patch(f"/pipelines/{p['id']}", json={"run_timeout_seconds": 600})
     assert res.status_code == 200
+
+
+# #128: max_retries and retry_delay_seconds were fixed at 3 and 60 s for every pipeline.
+def test_a_pipeline_starts_with_three_retries_a_minute_apart(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    body = client.post("/pipelines", json=_payload(s, d)).json()
+    assert (body["max_retries"], body["retry_delay_seconds"]) == (3, 60)
+
+
+def test_a_pipeline_can_be_created_with_its_own_retries(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    r = client.post("/pipelines", json=_payload(s, d, max_retries=0, retry_delay_seconds=300))
+    assert r.status_code == 201, r.text
+    got = client.get(f"/pipelines/{r.json()['id']}").json()
+    assert (got["max_retries"], got["retry_delay_seconds"]) == (0, 300)
+
+
+@pytest.mark.parametrize(
+    "over",
+    [{"max_retries": -1}, {"max_retries": 11}, {"max_retries": "3"}, {"max_retries": None},
+     {"retry_delay_seconds": 0}, {"retry_delay_seconds": 3601}, {"retry_delay_seconds": 60.5}],
+)
+def test_retries_outside_their_bounds_or_not_integers_are_refused(client, user, over):
+    _login(client, user)
+    s, d = _connections(client)
+    assert client.post("/pipelines", json=_payload(s, d, **over)).status_code == 422
+    p = client.post("/pipelines", json=_payload(s, d)).json()
+    assert client.patch(f"/pipelines/{p['id']}", json=over).status_code == 422
+
+
+def test_a_last_retry_waiting_more_than_a_day_is_refused(client, user):
+    # 600 s doubled nine times is 307,200 s, over three days.
+    _login(client, user)
+    s, d = _connections(client)
+    r = client.post("/pipelines", json=_payload(s, d, max_retries=10, retry_delay_seconds=600))
+    assert r.status_code == 400
+    assert "at most 86400 s (24 hours)" in r.json()["detail"]
+    # 3600 s doubled four times is 57,600 s: allowed.
+    assert client.post("/pipelines", json=_payload(s, d, name="ok", max_retries=5, retry_delay_seconds=3600)).status_code == 201
+
+
+def test_a_retry_edit_is_checked_against_the_saved_other_half(client, user):
+    _login(client, user)
+    p = _make(client)
+    url = f"/pipelines/{p['id']}"
+    assert client.patch(url, json={"retry_delay_seconds": 3600}).status_code == 200
+    # With the saved 3600 s, ten retries would wait 3600 * 2^9 before the last.
+    assert client.patch(url, json={"max_retries": 10}).status_code == 400
+    got = client.patch(url, json={"max_retries": 5}).json()
+    assert (got["max_retries"], got["retry_delay_seconds"]) == (5, 3600)
+    assert client.patch(url, json={"name": "renamed"}).json()["max_retries"] == 5
+
+
+def test_a_retry_edit_is_allowed_during_an_active_run(client, user, api_engine):
+    # Read when a run fails, not by the run under way: like the schedule, not a behavior change.
+    _login(client, user)
+    p = _make(client)
+    _mark_running(api_engine, p["id"], user.tenant_id)
+    assert client.patch(f"/pipelines/{p['id']}", json={"max_retries": 1, "retry_delay_seconds": 30}).status_code == 200
 
 
 def _blob_connections(client):
