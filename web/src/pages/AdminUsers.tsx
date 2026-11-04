@@ -12,7 +12,7 @@ import { FullText } from '../components/Tooltip'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
-import { MIN_PASSWORD, newPasswordNote, newPasswordReady } from '../lib/password'
+import { newPasswordNote, newPasswordReady } from '../lib/password'
 
 export default function AdminUsers() {
   const { user: me } = useAuth()
@@ -24,6 +24,7 @@ export default function AdminUsers() {
   const [creating, setCreating] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [passwordConfirm, setPasswordConfirm] = useState('')
   const [role, setRole] = useState('MEMBER')
   const [createError, setCreateError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -91,6 +92,7 @@ export default function AdminUsers() {
   const openCreate = () => {
     setEmail('')
     setPassword('')
+    setPasswordConfirm('')
     setRole(defaultRole)
     setCreateError(null)
     setCreating(true)
@@ -260,14 +262,15 @@ export default function AdminUsers() {
           danger={false}
           asForm
           busy={busy}
-          canConfirm={email.trim() !== '' && password.length >= MIN_PASSWORD}
+          canConfirm={email.trim() !== '' && newPasswordReady(password, passwordConfirm)}
           error={createError}
           onConfirm={() => void create()}
           onCancel={() => setCreating(false)}
         >
           <label className="modal-typed">
             <span>Email</span>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            {/* users.email is 320 characters, as schemas.Email allows. */}
+            <input type="email" value={email} maxLength={320} onChange={(e) => setEmail(e.target.value)} />
           </label>
           <label className="modal-typed">
             <span>Initial password</span>
@@ -278,7 +281,16 @@ export default function AdminUsers() {
               onChange={(e) => setPassword(e.target.value)}
             />
           </label>
-          <p className="muted small">At least {MIN_PASSWORD} characters.</p>
+          <label className="modal-typed">
+            <span>Confirm initial password</span>
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={passwordConfirm}
+              onChange={(e) => setPasswordConfirm(e.target.value)}
+            />
+          </label>
+          <p className="muted small">{newPasswordNote(password, passwordConfirm)}</p>
           <label className="modal-typed">
             <span>Role</span>
             <Select ariaLabel="Role" value={role} options={roleOptions} onChange={setRole} />

@@ -110,6 +110,7 @@ describe('AdminUsers actions', () => {
     fireEvent.click(screen.getByText('New user'))
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@x.dev' } })
     fireEvent.change(screen.getByLabelText('Initial password'), { target: { value: 'password-1' } })
+    fireEvent.change(screen.getByLabelText('Confirm initial password'), { target: { value: 'password-1' } })
     fireEvent.click(screen.getByText('Create user'))
 
     await waitFor(() =>
@@ -135,6 +136,9 @@ describe('AdminUsers actions', () => {
     const dialog = screen.getByRole('dialog', { name: 'New user' })
     fireEvent.change(within(dialog).getByLabelText('Email'), { target: { value: 'taken@x.dev' } })
     fireEvent.change(within(dialog).getByLabelText('Initial password'), { target: { value: 'password-1' } })
+    fireEvent.change(within(dialog).getByLabelText('Confirm initial password'), {
+      target: { value: 'password-1' },
+    })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create user' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Email already registered')
     expect(within(dialog).getByLabelText('Email')).toHaveValue('taken@x.dev')
@@ -166,7 +170,21 @@ describe('AdminUsers actions', () => {
     fireEvent.click(screen.getByText('New user'))
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@x.dev' } })
     fireEvent.change(screen.getByLabelText('Initial password'), { target: { value: 'short' } })
+    fireEvent.change(screen.getByLabelText('Confirm initial password'), { target: { value: 'short' } })
     expect(screen.getByText('Create user')).toBeDisabled()
+  })
+
+  it("will not submit an initial password its confirmation doesn't match", async () => {
+    // #143: Reset password asked for it twice; the first one, at creation, didn't.
+    renderPage([me])
+    await waitFor(() => expect(screen.getByText('New user')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('New user'))
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@x.dev' } })
+    fireEvent.change(screen.getByLabelText('Initial password'), { target: { value: 'password-1' } })
+    fireEvent.change(screen.getByLabelText('Confirm initial password'), { target: { value: 'password-2' } })
+    expect(screen.getByText('Create user')).toBeDisabled()
+    expect(screen.getByText("The passwords don't match.")).toBeInTheDocument()
+    expect(screen.getByLabelText('Email')).toHaveAttribute('maxLength', '320')
   })
 
   it('changes another user role', async () => {
