@@ -2762,7 +2762,9 @@ td.empty .empty-t {
     display: none;
   }
 }
-@media (max-width: 1023px) {
+/* The rail and the drawer, up to RAIL_QUERY's end: the rail's table fit at 1024 (a 920px frame,
+   docs/decisions/web.md) counts on this padding. */
+@media (max-width: 1279px) {
   .content {
     padding: var(--space-6) var(--space-6) var(--space-10);
   }
