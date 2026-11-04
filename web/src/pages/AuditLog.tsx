@@ -7,7 +7,9 @@ import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 import { useLatestRequest } from '../lib/latest'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
-import { shortWhen } from '../lib/runs'
+import { exactWhen, shortWhen } from '../lib/runs'
+import { FullText } from '../components/Tooltip'
+import EmptyRow from '../components/EmptyRow'
 
 export default function AuditLog() {
   const [events, setEvents] = useState<AuditEvent[] | null>(null)
@@ -80,22 +82,16 @@ export default function AuditLog() {
                 </td>
               </tr>
             )}
-            {status === 'empty' && (
-              <tr>
-                <td colSpan={5} className="muted">
-                  {area ? (
-                    <>
-                      No events match this filter ·{' '}
-                      <button type="button" className="link" onClick={() => setArea('')}>
-                        Clear filter
-                      </button>
-                    </>
-                  ) : (
-                    'No events yet.'
-                  )}
-                </td>
-              </tr>
-            )}
+            {status === 'empty' &&
+              (area ? (
+                <EmptyRow
+                  colSpan={5}
+                  title="No events match this filter"
+                  clear={{ label: 'Clear filter', onClick: () => setArea('') }}
+                />
+              ) : (
+                <EmptyRow colSpan={5} title="No events yet" />
+              ))}
             {(events ?? []).map((e) => {
               const detail = detailText(e)
               const isOpen = open === e.id
@@ -119,15 +115,19 @@ export default function AuditLog() {
                     </td>
                     <td data-label="Who">{actorText(e)}</td>
                     <td data-label="Action">{actionLabel(e.action)}</td>
-                    <td className="grow" data-label="Target">
-                      {targetText(e)}
-                    </td>
+                    <FullText text={targetText(e)}>
+                      <td className="grow" data-label="Target">
+                        {targetText(e)}
+                      </td>
+                    </FullText>
                     {/* A sign-in or a create has no details: its phone card showed the label over nothing. */}
                     <td
                       className={detail ? 'muted card-full' : 'muted card-hide'}
                       data-label={detail ? 'Details' : undefined}
                     >
-                      <span className="cap">{detail}</span>
+                      <FullText text={detail}>
+                        <span className="cap">{detail}</span>
+                      </FullText>
                     </td>
                   </tr>
                   {isOpen && (
@@ -174,9 +174,4 @@ export default function AuditLog() {
       />
     </div>
   )
-}
-
-// To the second, with the time zone: the row's minute is enough to scan, not to match a log line.
-function exactWhen(iso: string): string {
-  return new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'long' })
 }

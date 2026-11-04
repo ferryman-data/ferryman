@@ -132,14 +132,14 @@ describe('Audit log', () => {
     renderPage()
     expect(screen.getByText('Loading…')).toBeInTheDocument()
     resolve({ items: [], total: 0 })
-    expect(await screen.findByText('No events yet.')).toBeInTheDocument()
+    expect(await screen.findByText('No events yet')).toBeInTheDocument()
   })
 
   it('reports a failed load and not an empty log', async () => {
     vi.spyOn(api, 'listAudit').mockRejectedValue(new Error('boom'))
     renderPage()
     expect(await screen.findByText(/Could not load the audit log/)).toBeInTheDocument()
-    expect(screen.queryByText('No events yet.')).toBeNull()
+    expect(screen.queryByText('No events yet')).toBeNull()
   })
 
   it('asks for the first page, newest first as the API returns it', async () => {
@@ -165,12 +165,12 @@ describe('Audit log', () => {
   it('says a filter matched nothing and offers to clear it', async () => {
     vi.spyOn(api, 'listAudit').mockResolvedValue({ items: [], total: 0 })
     renderPage()
-    await screen.findByText('No events yet.')
+    await screen.findByText('No events yet')
 
     await chooseArea('Runs')
 
     expect(await screen.findByText(/No events match this filter/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
-    expect(await screen.findByText('No events yet.')).toBeInTheDocument()
+    expect(await screen.findByText('No events yet')).toBeInTheDocument()
   })
 })

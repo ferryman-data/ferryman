@@ -1,0 +1,40 @@
+// Row and page action icons shared by more than one screen: inline SVG at the button's icon size,
+// stroke 1.5 from .btn-icon svg. Each pairs with its act-* hover class (web/CLAUDE.md).
+
+// A circle-with-slash for disable or turn off; a power symbol to bring it back.
+export const DisableIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M6 6 18 18" />
+  </svg>
+)
+
+export const EnableIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M12 3.5v8" />
+    <path d="M17.5 6.8a8 8 0 1 1-11 0" />
+  </svg>
+)
+
+// A pencil: change something in place.
+export const EditIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z" />
+    <path d="M14.5 5.5 18.5 9.5" />
+  </svg>
+)
+
+// A turning arrow: start again (a pipeline's restart, a key's rotation).
+export const RestartIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3" />
+    <path d="M4.5 4.5v4h4" />
+  </svg>
+)
+
+// A key, as in the API keys menu item: a password reset.
+export const KeyIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M4 15a4 4 0 1 0 8 0 4 4 0 1 0-8 0M10.8 12.2 20 3M16.5 6.5 19 9M14 9l2 2" />
+  </svg>
+)

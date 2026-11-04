@@ -25,6 +25,7 @@ const delivery = (over: Partial<AlertDelivery> = {}): AlertDelivery => ({
   channel_name: 'data-oncall',
   pipeline_id: 'p1',
   pipeline_name: 'orders',
+  pipeline_exists: true,
   event: 'run_failed',
   text: 'DataRoute: orders failed after 4 attempts: RuntimeError: boom',
   status: 'sent',
@@ -108,6 +109,42 @@ describe('Alerts', () => {
     await screen.findByText('quiet', { selector: 'td.grow' })
     expect(within(row('data-oncall')).getByText('On')).toHaveClass('pill', 'ok')
     expect(within(row('quiet')).getByText('Off')).toHaveClass('pill', 'canceled')
+  })
+
+  it('acts on a channel through named icon buttons, and says why a test is off', async () => {
+    // #141: these were text buttons, and the disabled "Send test" gave no reason.
+    signInAs('ADMIN')
+    stub([channel(), channel({ id: 'c2', name: 'quiet', enabled: false })])
+    renderPage()
+    const test = await screen.findByRole('button', { name: 'Send a test alert to data-oncall' })
+    expect(test).toHaveClass('btn-icon', 'act-test')
+    expect(test).toHaveAccessibleDescription('Send a test alert')
+    const off = screen.getByRole('button', { name: 'Send a test alert to quiet' })
+    expect(off).toBeDisabled()
+    expect(off).toHaveAccessibleDescription('Turn the channel on to send a test')
+    expect(screen.getByRole('button', { name: 'Turn on quiet' })).toHaveClass('act-enable')
+    expect(screen.getByRole('button', { name: 'Change the webhook URL of quiet' })).toHaveClass('act-edit')
+  })
+
+  it("names a deleted pipeline's alert without linking to its page", async () => {
+    // #141: the link was drawn whenever pipeline_id was set, and opened "Couldn't load this pipeline".
+    signInAs('ADMIN')
+    stub(
+      [channel()],
+      [delivery(), delivery({ id: 'd2', pipeline_id: 'p9', pipeline_name: 'old', pipeline_exists: false })],
+    )
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'orders' })).toHaveClass('link')
+    expect(screen.getByText('old')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'old' })).toBeNull()
+  })
+
+  it('heads the sent alerts as a section, reachable by heading navigation', async () => {
+    // #142: page sections were div.label, so heading navigation skipped them.
+    signInAs('ADMIN')
+    stub()
+    renderPage()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Sent alerts' })).toHaveClass('label')
   })
 
   it('shows a delivery waiting to be sent without the in-flight pulse', async () => {
@@ -227,6 +264,6 @@ describe('Alerts', () => {
     renderPage()
     expect(await screen.findByText('No alert channels')).toBeInTheDocument()
     expect(screen.getByText(/failures are only visible here/)).toBeInTheDocument()
-    expect(screen.getByText('No alerts yet.')).toBeInTheDocument()
+    expect(screen.getByText('No alerts yet')).toBeInTheDocument()
   })
 })

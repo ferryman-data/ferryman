@@ -14,6 +14,7 @@ import { behaviorTagClass } from '../lib/behaviorTags'
 import StageProgress from '../components/StageProgress'
 import { FullText } from '../components/Tooltip'
 import { SourceIcon } from '../components/ConnectorIcon'
+import EmptyRow from '../components/EmptyRow'
 
 export default function Pipelines() {
   const can = useCan()
@@ -160,19 +161,16 @@ export default function Pipelines() {
               </tr>
             )}
             {pipelines && pipelines.length > 0 && shown.length === 0 && (
-              <tr>
-                <td colSpan={7} className="muted">
-                  No pipelines match “{filter}”.
-                </td>
-              </tr>
+              <EmptyRow
+                colSpan={7}
+                title={`No pipelines match “${filter}”`}
+                clear={{ label: 'Clear filter', onClick: () => setFilter('') }}
+              />
             )}
             {listStatus(pipelines, error) === 'empty' && (
-              <tr>
-                <td colSpan={7} className="empty">
-                  <span className="empty-t">No pipelines yet</span>
-                  Create one to start routing data.
-                </td>
-              </tr>
+              <EmptyRow colSpan={7} title="No pipelines yet">
+                Create one to start routing data.
+              </EmptyRow>
             )}
           </tbody>
         </table>

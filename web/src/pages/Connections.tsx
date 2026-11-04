@@ -12,6 +12,7 @@ import ConnectorIcon from '../components/ConnectorIcon'
 import { listStatus } from '../lib/listState'
 import { connectorName, namespaceLabel } from '../lib/connectors'
 import { useErrorSlots } from '../lib/errorSlots'
+import EmptyRow from '../components/EmptyRow'
 
 const ROLE_WORDS = { source: 'Source', destination: 'Destination' } as const
 
@@ -219,12 +220,9 @@ export default function Connections() {
               </tr>
             )}
             {listStatus(connections, errors.connections ?? null) === 'empty' && (
-              <tr>
-                <td colSpan={6} className="empty">
-                  <span className="empty-t">No connections yet</span>
-                  Add a source or destination to get started.
-                </td>
-              </tr>
+              <EmptyRow colSpan={6} title="No connections yet">
+                Add a source or destination to get started.
+              </EmptyRow>
             )}
           </tbody>
         </table>

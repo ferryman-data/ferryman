@@ -1,3 +1,5 @@
+import { DisableIcon, EditIcon, EnableIcon } from '../components/ActionIcons'
+import { TestIcon } from '../components/TestIcons'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type AlertChannel, type AlertDelivery } from '../api/client'
@@ -5,7 +7,7 @@ import { useCan } from '../auth/permissions'
 import ConfirmDialog from '../components/ConfirmDialog'
 import DeleteButton from '../components/DeleteButton'
 import Pagination from '../components/Pagination'
-import { FullText } from '../components/Tooltip'
+import Tooltip, { FullText } from '../components/Tooltip'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
@@ -13,6 +15,7 @@ import { listStatus } from '../lib/listState'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { shortWhen } from '../lib/runs'
 import { useToast } from '../toast/ToastContext'
+import EmptyRow from '../components/EmptyRow'
 
 const FORMATS = [
   { value: 'slack', label: 'Slack', hint: 'A text line; Slack and Mattermost incoming webhooks take it.' },
@@ -214,39 +217,51 @@ export default function Alerts() {
                   <div className="row-actions">
                     {can('alerts:update') && (
                       <>
-                        <button
-                          className="btn-ghost"
-                          disabled={busy || !c.enabled}
-                          aria-label={`Send a test alert to ${c.name}`}
-                          onClick={() => void sendTest(c)}
+                        {/* A turned-off channel sends nothing, a test included: the tooltip says so. */}
+                        <Tooltip
+                          text={c.enabled ? 'Send a test alert' : 'Turn the channel on to send a test'}
                         >
-                          Send test
-                        </button>
-                        <button
-                          className="btn-ghost"
-                          disabled={busy}
-                          aria-label={`${c.enabled ? 'Turn off' : 'Turn on'} ${c.name}`}
-                          onClick={() =>
-                            void act(
-                              () => api.updateAlertChannel(c.id, { enabled: !c.enabled }),
-                              `${c.name}: turned ${c.enabled ? 'off' : 'on'}`,
-                            )
-                          }
-                        >
-                          {c.enabled ? 'Turn off' : 'Turn on'}
-                        </button>
-                        <button
-                          className="btn-ghost"
-                          disabled={busy}
-                          aria-label={`Change the webhook URL of ${c.name}`}
-                          onClick={() => {
-                            setChangingUrl(c)
-                            setNewUrl('')
-                            setUrlError(null)
-                          }}
-                        >
-                          Change URL
-                        </button>
+                          <button
+                            type="button"
+                            className="btn-icon act-test"
+                            disabled={busy || !c.enabled}
+                            aria-label={`Send a test alert to ${c.name}`}
+                            onClick={() => void sendTest(c)}
+                          >
+                            <TestIcon />
+                          </button>
+                        </Tooltip>
+                        <Tooltip text={c.enabled ? 'Turn off' : 'Turn on'}>
+                          <button
+                            type="button"
+                            className={c.enabled ? 'btn-icon act-disable' : 'btn-icon act-enable'}
+                            disabled={busy}
+                            aria-label={`${c.enabled ? 'Turn off' : 'Turn on'} ${c.name}`}
+                            onClick={() =>
+                              void act(
+                                () => api.updateAlertChannel(c.id, { enabled: !c.enabled }),
+                                `${c.name}: turned ${c.enabled ? 'off' : 'on'}`,
+                              )
+                            }
+                          >
+                            {c.enabled ? <DisableIcon /> : <EnableIcon />}
+                          </button>
+                        </Tooltip>
+                        <Tooltip text="Change the webhook URL">
+                          <button
+                            type="button"
+                            className="btn-icon act-edit"
+                            disabled={busy}
+                            aria-label={`Change the webhook URL of ${c.name}`}
+                            onClick={() => {
+                              setChangingUrl(c)
+                              setNewUrl('')
+                              setUrlError(null)
+                            }}
+                          >
+                            <EditIcon />
+                          </button>
+                        </Tooltip>
                       </>
                     )}
                     {can('alerts:delete') && (
@@ -272,20 +287,15 @@ export default function Alerts() {
               </tr>
             )}
             {channelStatus === 'empty' && (
-              <tr>
-                <td colSpan={5} className="empty">
-                  <span className="empty-t">No alert channels</span>
-                  <span className="muted small">
-                    Until one is added, failures are only visible here and on each pipeline.
-                  </span>
-                </td>
-              </tr>
+              <EmptyRow colSpan={5} title="No alert channels">
+                Until one is added, failures are only visible here and on each pipeline.
+              </EmptyRow>
             )}
           </tbody>
         </table>
       </div>
 
-      <div className="label">Sent alerts</div>
+      <h2 className="label">Sent alerts</h2>
       <div className="table-scroll">
         <table className="grid">
           <thead>
@@ -306,10 +316,13 @@ export default function Alerts() {
                   <td className="mono">{shortWhen(d.created_at)}</td>
                   <td data-label="Event">{EVENTS[d.event] ?? d.event}</td>
                   <td data-label="Pipeline">
-                    {d.pipeline_id && d.pipeline_name ? (
-                      <Link to={`/pipelines/${d.pipeline_id}`}>{d.pipeline_name}</Link>
+                    {d.pipeline_exists && d.pipeline_id ? (
+                      <Link to={`/pipelines/${d.pipeline_id}`} className="link">
+                        {d.pipeline_name}
+                      </Link>
                     ) : (
-                      '—'
+                      // A deleted pipeline's name, unlinked: its page would not load.
+                      (d.pipeline_name ?? '—')
                     )}
                   </td>
                   <td data-label="Channel">{d.channel_name}</td>
@@ -338,13 +351,7 @@ export default function Alerts() {
                 </td>
               </tr>
             )}
-            {deliveryStatus === 'empty' && (
-              <tr>
-                <td colSpan={6} className="muted">
-                  No alerts yet.
-                </td>
-              </tr>
-            )}
+            {deliveryStatus === 'empty' && <EmptyRow colSpan={6} title="No alerts yet" />}
           </tbody>
         </table>
       </div>

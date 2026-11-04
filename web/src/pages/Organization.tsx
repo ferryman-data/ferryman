@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { api, type AccessRole, type CloudCredential } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { useCan } from '../auth/permissions'
@@ -12,6 +12,7 @@ import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
 import { useToast } from '../toast/ToastContext'
+import EmptyRow from '../components/EmptyRow'
 
 // A deployment is one organization: every user, connection, pipeline and key belongs to it. Its
 // settings are its name, shown in the sidebar, and its cloud credentials, which connections can
@@ -61,7 +62,7 @@ function OrganizationName() {
 
   return (
     <>
-      <div className="label">Organization name</div>
+      <h2 className="label">Organization name</h2>
       <form
         className="card form"
         noValidate
@@ -86,6 +87,7 @@ function OrganizationName() {
 }
 
 function CloudCredentials() {
+  const navigate = useNavigate()
   const can = useCan()
   const toast = useToast()
   const [credentials, setCredentials] = useState<CloudCredential[] | null>(null)
@@ -153,7 +155,7 @@ function CloudCredentials() {
   return (
     <>
       <div className="section-head">
-        <div className="label">Cloud credentials</div>
+        <h2 className="label">Cloud credentials</h2>
         {can('cloud_credentials:create') && (
           <Link to="/admin/organization/cloud-credentials/new" className="btn">
             New cloud credential
@@ -181,7 +183,15 @@ function CloudCredentials() {
             {(credentials ?? []).map((c) => {
               const isTesting = testing.has(c.id)
               return (
-                <tr key={c.id}>
+                <tr
+                  key={c.id}
+                  className="clickable"
+                  onClick={(e) => {
+                    // A click on the name link navigates by itself; the row must not push it again.
+                    if (!(e.target as HTMLElement).closest('a'))
+                      navigate(`/admin/organization/cloud-credentials/${c.id}`)
+                  }}
+                >
                   <FullText text={c.name}>
                     <td className="grow">
                       <Link to={`/admin/organization/cloud-credentials/${c.id}`} className="link">
@@ -196,7 +206,7 @@ function CloudCredentials() {
                     </FullText>
                   </td>
                   <td data-label="Who can use it">{accessText(c.access_roles, roleNames)}</td>
-                  <td className="actions-cell">
+                  <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                     <div className="row-actions">
                       {can('cloud_credentials:update') && (
                         <Tooltip text={isTesting ? 'Signing in…' : 'Test sign-in'}>
@@ -234,14 +244,9 @@ function CloudCredentials() {
               </tr>
             )}
             {status === 'empty' && (
-              <tr>
-                <td colSpan={5} className="empty">
-                  <span className="empty-t">No cloud credentials</span>
-                  <span className="muted small">
-                    Add an Azure service principal or an AWS access key for connections to sign in with.
-                  </span>
-                </td>
-              </tr>
+              <EmptyRow colSpan={5} title="No cloud credentials">
+                Add an Azure service principal or an AWS access key for connections to sign in with.
+              </EmptyRow>
             )}
           </tbody>
         </table>

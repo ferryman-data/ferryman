@@ -72,8 +72,10 @@ describe('AdminUsers self-protection', () => {
     renderPage()
     const mine = (await screen.findByText('admin@x.dev')).closest('tr')!
     const theirs = screen.getByText('member@x.dev').closest('tr')!
-    expect(within(mine).queryByRole('button', { name: 'Reset password' })).toBeNull()
-    expect(within(theirs).getByRole('button', { name: 'Reset password' })).toBeInTheDocument()
+    expect(within(mine).queryByRole('button', { name: /^Reset password for/ })).toBeNull()
+    expect(
+      within(theirs).getByRole('button', { name: 'Reset password for member@x.dev' }),
+    ).toBeInTheDocument()
     expect(mine.querySelector('.row-actions')!.children).toHaveLength(1)
     expect(mine.querySelector('.action-slot')).toHaveAttribute('aria-hidden', 'true')
     expect(theirs.querySelector('.action-slot')).toBeNull()
@@ -283,7 +285,7 @@ describe('AdminUsers password reset', () => {
   // locked the user out.
   const open = async () => {
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: 'Reset password' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Reset password for member@x.dev' }))
   }
 
   it('asks twice, masked, and only accepts a matching password the API would take', async () => {
@@ -338,7 +340,7 @@ describe('AdminUsers permissions', () => {
   it('offers Reset password only with users:update', async () => {
     renderPage([me, other], viewerWith(without('users:update')))
     await waitFor(() => expect(screen.getByText('member@x.dev')).toBeInTheDocument())
-    expect(screen.queryByText('Reset password')).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Reset password for/ })).toBeNull()
   })
 
   it('offers Delete only with users:delete', async () => {
@@ -381,7 +383,7 @@ describe('AdminUsers permissions', () => {
     await waitFor(() => expect(screen.getByText('admin@x.dev')).toBeInTheDocument())
     const row = within(screen.getByText('admin@x.dev').closest('tr')!)
     expect(row.queryByLabelText('Role for admin@x.dev')).toBeNull()
-    expect(row.queryByText('Reset password')).toBeNull()
+    expect(row.queryByRole('button', { name: /^Reset password for/ })).toBeNull()
     expect(row.queryByRole('button', { name: 'Delete admin@x.dev' })).toBeNull()
     expect(row.getByText('Admin', { selector: '.tag' })).toBeInTheDocument()
   })
@@ -435,7 +437,7 @@ describe('AdminUsers and the API keys a user made', () => {
   it('names them when resetting the password', async () => {
     renderPage()
     vi.spyOn(api, 'listApiKeys').mockResolvedValue([theirKey])
-    fireEvent.click(await screen.findByRole('button', { name: 'Reset password' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Reset password for/ }))
     const dialog = screen.getByRole('dialog', { name: 'Reset password' })
     expect(await within(dialog).findByText('ci-deploy')).toBeInTheDocument()
   })

@@ -181,6 +181,17 @@ describe('Pipelines page', () => {
     expect(screen.getByText(/No pipelines match/)).toBeInTheDocument()
   })
 
+  it('offers to clear a name filter that matches nothing', async () => {
+    // #142: the filtered-to-nothing row had no way out, where Runs, the audit log and keys do.
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline({ id: 'p1', name: 'Demo' })])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    fireEvent.change(screen.getByLabelText('Filter pipelines by name'), { target: { value: 'zzz' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
+    expect(screen.getByLabelText('Filter pipelines by name')).toHaveValue('')
+    expect(screen.getByText('Demo')).toBeInTheDocument()
+  })
+
   it('shows an empty state rather than a bare table', async () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     renderPage()

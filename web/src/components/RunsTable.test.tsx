@@ -3,6 +3,7 @@ import type { ReactElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RunsTable from './RunsTable'
+import { exactWhen } from '../lib/runs'
 import { api, ApiError, type Run } from '../api/client'
 import { expectCardLabels } from '../test/cards'
 import { signInAs } from '../test/signIn'
@@ -43,6 +44,14 @@ function run(over: Partial<Run> = {}): Run {
 }
 
 describe('RunsTable', () => {
+  it('groups counts as every other count on screen does, and gives exact times in one form', () => {
+    // #142: counts were raw integers, and the expanded row used the browser's default time form.
+    render(<RunsTable runs={[run({ records_extracted: 1234567, records_written: 1234567 })]} />)
+    expect(screen.getAllByText((1234567).toLocaleString())).toHaveLength(2)
+    fireEvent.click(screen.getByText('Succeeded'))
+    expect(screen.getByText(exactWhen('2026-08-08T10:00:30Z'))).toBeInTheDocument()
+  })
+
   it('names each cell after its column, for the stacked cards a phone shows', () => {
     const { rerender } = render(<RunsTable runs={[run()]} />)
     expectCardLabels(document.querySelector('table.grid')!)
@@ -242,7 +251,7 @@ describe('RunsTable', () => {
   it('says the filters matched nothing, and offers to clear them', () => {
     const clear = vi.fn()
     render(<RunsTable runs={[]} onClearFilters={clear} />)
-    expect(screen.queryByText('No runs yet.')).toBeNull()
+    expect(screen.queryByText('No runs yet')).toBeNull()
     expect(screen.getByText(/No runs match these filters/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
     expect(clear).toHaveBeenCalled()

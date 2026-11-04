@@ -1,3 +1,4 @@
+import { EditIcon, RestartIcon } from '../components/ActionIcons'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, type ApiKey, type ApiKeyCreated, type PermissionInfo } from '../api/client'
@@ -20,6 +21,7 @@ import { listStatus } from '../lib/listState'
 import { groupPermissions } from '../lib/roles'
 import { relativeTime, shortWhen } from '../lib/runs'
 import { useToast } from '../toast/ToastContext'
+import EmptyRow from '../components/EmptyRow'
 
 export default function ApiKeys() {
   const can = useCan()
@@ -182,7 +184,14 @@ export default function ApiKeys() {
             {(shown ?? []).map((k) => {
               const ends = expiryText(k)
               return (
-                <tr key={k.id}>
+                <tr
+                  key={k.id}
+                  className="clickable"
+                  onClick={(e) => {
+                    // A click on the name opens the details by itself; the row must not open them again.
+                    if (!(e.target as HTMLElement).closest('button')) openDetails(k)
+                  }}
+                >
                   <FullText text={k.name}>
                     <td className="grow">
                       <button
@@ -217,24 +226,26 @@ export default function ApiKeys() {
                       <span className={ends.tone === 'expired' ? 'pill fail' : 'pill warn'}>{ends.text}</span>
                     )}
                   </td>
-                  <td className="actions-cell">
+                  <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                     <div className="row-actions">
                       {mayCreate && (
-                        <Tooltip text="Where the key may be used from">
+                        <Tooltip text="Edit the addresses it may be used from">
                           <button
-                            className="btn-ghost"
+                            type="button"
+                            className="btn-icon act-edit"
                             disabled={busy}
                             aria-label={`Edit addresses for ${k.name}`}
                             onClick={() => openLimit(k)}
                           >
-                            Edit addresses
+                            <EditIcon />
                           </button>
                         </Tooltip>
                       )}
                       {mayCreate && (
-                        <Tooltip text="New secret, new expiry, same key">
+                        <Tooltip text="Rotate: new secret, new expiry, same key">
                           <button
-                            className="btn-ghost"
+                            type="button"
+                            className="btn-icon act-restart"
                             disabled={busy}
                             aria-label={`Rotate ${k.name}`}
                             onClick={() => {
@@ -243,7 +254,7 @@ export default function ApiKeys() {
                               setRotateError(null)
                             }}
                           >
-                            Rotate
+                            <RestartIcon />
                           </button>
                         </Tooltip>
                       )}
@@ -271,22 +282,16 @@ export default function ApiKeys() {
               </tr>
             )}
             {status === 'empty' && createdBy && (
-              <tr>
-                <td colSpan={8} className="muted">
-                  No working or expired keys were made by this person ·{' '}
-                  <button type="button" className="link" onClick={() => setCreatedBy('')}>
-                    Show all
-                  </button>
-                </td>
-              </tr>
+              <EmptyRow
+                colSpan={8}
+                title="No working or expired keys were made by this person"
+                clear={{ label: 'Show all', onClick: () => setCreatedBy('') }}
+              />
             )}
             {status === 'empty' && !createdBy && (
-              <tr>
-                <td colSpan={8} className="empty">
-                  <span className="empty-t">No API keys</span>
-                  <span className="muted small">Create one to call the API from a script or CI job.</span>
-                </td>
-              </tr>
+              <EmptyRow colSpan={8} title="No API keys">
+                Create one to call the API from a script or CI job.
+              </EmptyRow>
             )}
           </tbody>
         </table>

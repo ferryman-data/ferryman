@@ -54,6 +54,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A list is `null` until it loads.
   - Show "Loading…", then the empty state only after an empty response, and neither after an error (`lib/listState.ts:listStatus`).
   - A filtered-to-nothing result offers to clear the filters.
+  - Every list's empty or filtered-to-nothing row is `components/EmptyRow`.
 - Follow a run in flight with `lib/usePolling.ts`. Poll only while something on screen is active; stages and `isActive` are in `lib/runs.ts`.
 - Whether a connection may be used is the server's `usable`. An unusable one stays listed, tagged Restricted, with nothing that would use it; the wizard shows it disabled with "No access".
 - Where a pipeline reads, writes and runs next is the server's answer (`reads_from`, `writes_to`, `next_run`, `retry`). Display it; never re-derive it. So is a related object's name (`source_connection_name`, `destination_connection_name`, a run's `pipeline_name`): never looked up by listing another resource. A place is shown joined with its own `separator` (`lib/target.ts:placeText`: `sales.orders`, `lake/sales/orders`), never a literal `.`.
@@ -115,7 +116,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 
 ## Structure and accessibility
 
-- **Headings:** every page has exactly one `h1`, its title or `Breadcrumb`. Card and dialog titles are `h2`.
+- **Headings:** every page has exactly one `h1`, its title or `Breadcrumb`. Card and dialog titles are `h2`, and so are a page's section titles (`h2.label`).
 - Detail, edit and new pages head themselves with `components/Breadcrumb`, and related objects link to each other.
 - A page whose sections need different permissions (Organization) takes the list in its route guard and nav `needs`, and opens for any of them; each section shows only to whoever holds its own.
 - **Focus:**
@@ -126,6 +127,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Its hover color is an `act-*` class: run, resume and enable `--ok`; pause `--warn`; disable `--tag-magenta`; restart and test `--info`; edit `--tag-blue`; delete (`.danger`) `--danger`; anything else `--accent`.
   - The Tooltip bubble never takes pointer events (it covers part of the button above); it stays open on hover by position (`useBubble`).
   - Row deletes use `components/DeleteButton`.
+  - Every row action is an icon button; an icon more than one screen uses lives in `components/ActionIcons.tsx`.
   - Icons are inline SVG at `--icon-sm`/`--icon-md`, stroke 1.5. Never a Unicode glyph. `--icon-lg` is only for an icon with text in it (`FileIcon`).
   - A connector's icon is `components/ConnectorIcon`: our own line glyph for the kind of system (`KINDS`: every relational database the same, every file store the same), decorative and left of the name (connections, connector cards, pipelines by `source_connector`). A new connector gets a `KINDS` entry; never a product's own icon or a vendor's logo.
   - A pipeline reading files shows a page with its `file_format` in a band (`FileIcon`, via `SourceIcon`: CSV, JSON, JSONL, PQ), named for assistive tech since nothing else in the row says it; a Delta table shows the database glyph. Every pipeline row's icon sits in a `--icon-lg` `.icon-slot`, so names line up.
@@ -142,6 +144,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Every one sits in a `div.table-scroll` and has one `.grow` column. Never make the table `overflow: hidden`.
   - Long values go in a `.cap` span (or a `.grow` cell) inside `FullText` (`components/Tooltip`), which shows the whole value on hover only when it is cut. Never `title`, and never a tab stop for it. Past a 1440px table each cap widens by `--cap-grow` (`.table-scroll` is a size container), so wide screens share the space instead of giving it all to `.grow`.
   - Row actions go in a sticky `actions-cell`.
+  - A row that opens something opens from anywhere on it (`tr.clickable`, its actions excepted), and its name is the link to the page or a `button.link` for a dialog; a row that opens nothing names it as text.
   - A row that opens to show more (runs, audit events) toggles from a `.row-toggle` button with `aria-expanded`/`aria-controls`, into a `td[colspan]` holding a `.row-detail` panel.
   - Low-value columns get a tier: `wide-col` hides below 1600px, `opt-col` up to 1023px.
   - Up to 640px a list table is cards: every cell but the first, the actions and `card-hide` cells carries a `data-label` equal to its header (`test/cards.ts:expectCardLabels`). The primary-key picker (`col-table`) stays a table.
