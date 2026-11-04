@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.5](https://github.com/nathan-sauer/DataRoute/compare/v0.9.4...v0.9.5) (2026-11-04)
+
+
+### Bug fixes
+
+* fetch on each page only what its role may see ([efa8ea1](https://github.com/nathan-sauer/DataRoute/commit/efa8ea1f49d11eefeb619c38079c25bfe63ed1dc)), closes [#138](https://github.com/nathan-sauer/DataRoute/issues/138)
+* keep the edit form's read strategy to what the schema allows ([dccefd1](https://github.com/nathan-sauer/DataRoute/commit/dccefd1ba80d92aa7c29e0af2ffd6266e02c2b28))
+* let the pipeline edit form work for a role that can't read the source ([b0c717f](https://github.com/nathan-sauer/DataRoute/commit/b0c717f9f81afdc1e340d1540594028eb2373b7b)), closes [#177](https://github.com/nathan-sauer/DataRoute/issues/177)
+* offer CDC only for a table that has a change feed ([7b7732b](https://github.com/nathan-sauer/DataRoute/commit/7b7732b5997f7c3192a173cf37ca1f8ab42cc545)), closes [#108](https://github.com/nathan-sauer/DataRoute/issues/108)
+* offer the edit form's other read strategies only once the schema has loaded ([7c756cf](https://github.com/nathan-sauer/DataRoute/commit/7c756cfcb2ce8eb15f6aca29acadbf6dcf45ae1a))
+* show connections in each connector's own words ([f9affc3](https://github.com/nathan-sauer/DataRoute/commit/f9affc3fb95d3f2074064706301db1d349a04054)), closes [#139](https://github.com/nathan-sauer/DataRoute/issues/139)
+
 ## [0.9.4](https://github.com/nathan-sauer/DataRoute/compare/v0.9.3...v0.9.4) (2026-11-03)
 
 
