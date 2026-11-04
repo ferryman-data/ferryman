@@ -1,4 +1,12 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vitepress'
+
+// The release's version, read where it lives (engine/pyproject.toml, bumped only by the release
+// PR) and never written here: the guide is built from each release's tag.
+const version = readFileSync(new URL('../../../engine/pyproject.toml', import.meta.url), 'utf8').match(
+  /^version = "([^"]+)"/m,
+)?.[1]
+if (!version) throw new Error('No version in engine/pyproject.toml')
 
 // The user and operator guide, published to GitHub Pages from each release's tag
 // (.github/workflows/docs.yml). Pages are the README's sections, moved here; the decision
@@ -14,6 +22,7 @@ export default defineConfig({
   lastUpdated: false,
   themeConfig: {
     search: { provider: 'local' },
+    nav: [{ text: `v${version}`, link: '/changelog' }],
     outline: [2, 3],
     sidebar: [
       {
@@ -34,6 +43,11 @@ export default defineConfig({
           { text: 'Operating notes', link: '/operations' },
           { text: 'Known limits', link: '/limits' },
         ],
+      },
+      {
+        text: 'Releases',
+        // CHANGELOG.md, written by release-please, included at build time: never a copy.
+        items: [{ text: 'Changelog', link: '/changelog' }],
       },
     ],
   },

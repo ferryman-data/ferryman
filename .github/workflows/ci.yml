@@ -49,7 +49,7 @@ jobs:
             echo "azure_sql=$(matches '^engine/')"
             echo "images=$(matches '^engine/')"
             echo "web=$(matches '^web/')"
-            echo "docs=$(matches '^docs/site/')"
+            echo "docs=$(matches '^docs/site/|^CHANGELOG\.md$|^engine/pyproject\.toml$')"
             echo "e2e=$(matches '^engine/|^web/')"
           } | tee -a "$GITHUB_OUTPUT"
 

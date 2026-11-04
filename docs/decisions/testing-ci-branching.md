@@ -249,3 +249,28 @@ The merge of the release setup (#113) ran the workflow for the first time. It co
   - The new form then rendered with an empty Name, so its "Add credential" stayed disabled.
 - **The fix:** wait for the new page's `h1` before filling, as every other spec already did after a navigation click (`/New role/`, `/New API key/`). The other specs were checked: each waits for something only the new page has before acting on it.
 
+
+## The changelog and version in the guide (2026-11-04)
+
+- **Asked for:** issue #150. A reader of the guide couldn't tell which release it describes, and the release notes were only on GitHub.
+- **The version** in the top bar is read from `engine/pyproject.toml` when the guide builds (`.vitepress/config.mts`), never written into `docs/site/`: the version lives in one place, and the guide is published from each release's tag, so it is that tag's version. The build fails if the file has no version line.
+- **The changelog** is a page that includes `CHANGELOG.md` (`<!--@include: ../../CHANGELOG.md-->`), written by release-please, so it is never a second copy. Its links go to the repository's commits and issues, which a reader without access to the private repository can't open; the Releases links on `deployment.md` already did.
+- **CI's `docs` job also runs for `CHANGELOG.md` and `engine/pyproject.toml`.** Both change only in the release pull request, and VitePress compiles the included changelog through Vue, so a commit message with `<name>` in it would fail the build. Without the paths it would fail at publish, after the release is tagged; with them, it fails the release pull request.
+- **Not now:** a version picker for older releases. Pages serves one site, so it would mean building every tag into one deployment; the user chose to leave it.
+
+## The guide's width on desktop (2026-11-04)
+
+- **Asked for:** issue #150, widen the guide's text on desktop. The default theme (VitePress 1.6.4) caps the column at 688px beside the outline and the layout at 1440px.
+- **Measured first, which changed the choice.** At 688px a paragraph already runs about 91 characters a line (85 at 1280, where the column is 624px). Widening the prose to 960px, the first choice, would have given about 127; the usual limit is about 80 (general practice, not something measured here). What didn't fit was tables and code: Configuration's settings table needs 854px, the Metrics table 869px, the probes table 717px, and code blocks up to 1611px. The user then chose to widen only those.
+- **Now** (`.vitepress/theme/`, the default theme plus `wide.css`): the column is 960px where the screen has room, prose (each top-level element but tables and code blocks) stays at 688px, code blocks take the whole column so their edges line up, and a table as much as its columns need. The layout cap is `clamp(1440px, 100vw, 1616px)`: the theme's calcs from its 1440px breakpoint up assume the cap is never above the viewport, so between 1440px and 1616px it is the viewport.
+- **The widths**, measured in Chromium on `using`, `configuration`, `deployment` and `running-locally`:
+
+  | Screen | Column | Prose | Tables that still scroll |
+  |---|---|---|---|
+  | 1280 | 624 (unchanged: the outline takes the rest) | 624, about 85 a line | Configuration's, the probes and the metrics |
+  | 1440 | 784 | 688, about 91 | Configuration's and the metrics |
+  | 1920 | 960 | 688, about 91 | none |
+
+  No page scrolls sideways at any width; at 390px nothing changed.
+- **Screenshots stay at the prose width,** so the 1280px images at 1x stay as sharp as before; at 960px a 2x screen would have scaled them up by half.
+- **Not widened:** a code block inside a list item (the steps in `cloud-sign-in.md`) keeps the item's width and scrolls, as before.

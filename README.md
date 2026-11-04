@@ -2,11 +2,7 @@
 
 DataRoute copies tables between databases on a schedule. You describe a **pipeline** in a web UI: one table from a *source* connection to a *destination* connection, how to read it, how to write it, and when to run. DataRoute runs it, keeps the destination in step, and shows you every run, its counts and its errors.
 
-- **Three ways to read a table:** a full copy, an incremental read past a cursor column, or change data capture (CDC) from the Postgres write-ahead log or a Delta table's change data feed.
-- **Safe to retry.** Delivery is at-least-once, and every write is idempotent on the table's primary key, so a retry never produces duplicate rows.
-- **No broker.** The job queue lives in the control-plane Postgres database. There is no Celery, Redis or message broker to run.
-- **Watched.** Runs update live in the UI, failures and missed SLAs go to Slack or any webhook, and every process exports Prometheus metrics.
-- **One organization, with access control.** Permissions through built-in and custom roles, an audit log, and API keys for automation. Connection passwords and webhook URLs are stored encrypted (Fernet) and never returned by the API.
+What it does, from its three ways to read a table to its access control, is on the guide's [overview](docs/site/index.md).
 
 ## Documentation
 
