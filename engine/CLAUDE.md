@@ -40,7 +40,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Migrations are hand-written and sequential (`0035` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
-- `pipelines.active_run_id` has no FK (circular), and nothing sets it.
+- `pipelines.active_run_id` has no FK (circular), and nothing sets, clears or reads it: the one-active-run index is the guard.
 
 ## Tests (why: `docs/decisions/testing-ci-branching.md`)
 
@@ -222,7 +222,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Terminal status:**
   - Delete the claim only after a terminal status is committed (`_finish` retries the write).
   - Every writer of a terminal status calls `alerts.record_run_finished` in the same transaction, inside a savepoint.
-  - Writers today: `_set_run`, `ClaimHeartbeat.expire`, `reclaim_run`, `api/queued.cancel_queued`.
+  - Writers today: `_set_run`, `ClaimHeartbeat.expire`, `reclaim_run`, `api/queued.cancel_queued`, `api/runs.cancel_run`.
 - **Failure classification:**
   - `PipelineConfigError` means `CONFIG_ERROR`, terminal.
   - Config checks run before `connect()`. The exceptions are the live-source checks in `validation.validate_source_stream` and the destination's `prepare_staging_table`.

@@ -1,4 +1,3 @@
-import uuid
 
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
@@ -12,14 +11,11 @@ from dataroute.db.models.cloud_credential import CloudCredential
 from dataroute.db.models.connection import Connection
 from dataroute.db.models.secret import Secret
 from dataroute.enums import UserRole
+from dataroute.errors import CloudError
 
 
 def _credential(db, tenant_id, credential_id) -> CloudCredential:
-    try:
-        cid = uuid.UUID(str(credential_id))
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Cloud credential not found")
-    row = db.get(CloudCredential, cid)
+    row = db.get(CloudCredential, credential_id)
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Cloud credential not found")
     return row
@@ -154,5 +150,5 @@ def test_credential(db, fernet, tenant_id, credential_id) -> dict:
         }
     try:
         return {"ok": True, "identity": cloud.sign_in_as(row.provider, row.settings, secret), "error": None}
-    except cloud.CloudError as exc:
+    except CloudError as exc:
         return {"ok": False, "identity": None, "error": str(exc)}

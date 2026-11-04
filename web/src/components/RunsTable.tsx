@@ -191,7 +191,8 @@ function RunRows({
           {isRetryable(r.status) && (
             <span className="muted small">
               {' '}
-              · attempt {r.attempt} of {r.max_attempts}
+              · attempt {r.attempt}
+              {r.max_attempts != null && ` of ${r.max_attempts}`}
             </span>
           )}
         </td>

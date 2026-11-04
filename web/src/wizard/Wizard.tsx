@@ -19,7 +19,12 @@ import BehaviorStep from './BehaviorStep'
 import KeyStep from './KeyStep'
 import { readOptionProblem, shownReadOptions } from './readOptions'
 import ScheduleStep from './ScheduleStep'
-import { buildScheduleConfig } from '../lib/schedule'
+import {
+  DEFAULT_MAX_RETRIES,
+  DEFAULT_RETRY_DELAY_SECONDS,
+  buildScheduleConfig,
+  retryProblem,
+} from '../lib/schedule'
 import { useLatestRequest } from '../lib/latest'
 import { loadFailed } from '../lib/errors'
 import { clearDraft, loadDraft, saveDraft } from './draft'
@@ -92,6 +97,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [minIntervalSeconds, setMinIntervalSeconds] = useState(draft.minIntervalSeconds ?? 60)
   const [runTimeoutSeconds, setRunTimeoutSeconds] = useState<number | null>(draft.runTimeoutSeconds ?? null)
   const [maxRowsPerRun, setMaxRowsPerRun] = useState<number | null>(draft.maxRowsPerRun ?? null)
+  const [maxRetries, setMaxRetries] = useState(draft.maxRetries ?? DEFAULT_MAX_RETRIES)
+  const [retryDelaySeconds, setRetryDelaySeconds] = useState(
+    draft.retryDelaySeconds ?? DEFAULT_RETRY_DELAY_SECONDS,
+  )
   // Only an INCREMENTAL read is capped; a cap left from before a change of strategy isn't sent.
   const rowCap = readStrategy === 'INCREMENTAL' ? maxRowsPerRun : null
   // What the user typed. The suggestion below is derived from the route, so it follows it.
@@ -119,6 +128,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       minIntervalSeconds,
       runTimeoutSeconds,
       maxRowsPerRun,
+      maxRetries,
+      retryDelaySeconds,
       name: nameEdit,
       nameTouched,
     })
@@ -142,6 +153,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     minIntervalSeconds,
     runTimeoutSeconds,
     maxRowsPerRun,
+    maxRetries,
+    retryDelaySeconds,
     nameEdit,
     nameTouched,
   ])
@@ -704,7 +717,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       if (del) return `Pick another delete handling: ${del}.`
       return null
     }
-    return name.trim() ? null : 'Give the pipeline a name.'
+    return retryProblem(maxRetries, retryDelaySeconds) ?? (name.trim() ? null : 'Give the pipeline a name.')
   }
   const why = blocker()
 
@@ -731,6 +744,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         }),
         ...(runTimeoutSeconds !== null && { run_timeout_seconds: runTimeoutSeconds }),
         ...(rowCap !== null && { max_rows_per_run: rowCap }),
+        max_retries: maxRetries,
+        retry_delay_seconds: retryDelaySeconds,
       })
       clearDraft()
       onDone()
@@ -853,6 +868,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           slaSeconds={slaSeconds}
           minIntervalSeconds={minIntervalSeconds}
           runTimeoutSeconds={runTimeoutSeconds}
+          maxRetries={maxRetries}
+          retryDelaySeconds={retryDelaySeconds}
           maxRowsPerRun={rowCap}
           name={name}
           from={fromEnd}
@@ -869,6 +886,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onSla={setSlaSeconds}
           onMinInterval={setMinIntervalSeconds}
           onRunTimeout={setRunTimeoutSeconds}
+          onMaxRetries={setMaxRetries}
+          onRetryDelay={setRetryDelaySeconds}
           onName={(v) => {
             setNameTouched(true)
             setNameEdit(v)

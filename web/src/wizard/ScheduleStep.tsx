@@ -1,8 +1,8 @@
 import type { CatalogOptions, ValidateResult } from '../api/client'
 import RouteLabel from '../components/RouteLabel'
-import ScheduleFields, { RunTimeoutField } from '../components/ScheduleFields'
+import ScheduleFields, { RetryFields, RunTimeoutField } from '../components/ScheduleFields'
 import type { RouteEnd } from '../lib/target'
-import { buildScheduleConfig, rowCapText, runTimeoutText, scheduleText } from '../lib/schedule'
+import { buildScheduleConfig, retryText, rowCapText, runTimeoutText, scheduleText } from '../lib/schedule'
 
 interface Props {
   options: CatalogOptions
@@ -11,6 +11,8 @@ interface Props {
   slaSeconds: number
   minIntervalSeconds: number
   runTimeoutSeconds: number | null
+  maxRetries: number
+  retryDelaySeconds: number
   // Shown for INCREMENTAL only, the one read it caps.
   maxRowsPerRun: number | null
   name: string
@@ -29,6 +31,8 @@ interface Props {
   onSla: (s: number) => void
   onMinInterval: (s: number) => void
   onRunTimeout: (s: number | null) => void
+  onMaxRetries: (n: number) => void
+  onRetryDelay: (s: number) => void
   onName: (v: string) => void
 }
 
@@ -47,6 +51,12 @@ export default function ScheduleStep(p: Props) {
         onMinInterval={p.onMinInterval}
       />
       <RunTimeoutField options={p.options} seconds={p.runTimeoutSeconds} onChange={p.onRunTimeout} />
+      <RetryFields
+        retries={p.maxRetries}
+        delaySeconds={p.retryDelaySeconds}
+        onRetries={p.onMaxRetries}
+        onDelay={p.onRetryDelay}
+      />
 
       <label>
         Pipeline name
@@ -98,6 +108,10 @@ export default function ScheduleStep(p: Props) {
           <div>
             <dt className="muted">Time limit</dt>
             <dd>{runTimeoutText(p.runTimeoutSeconds, p.options.run_timeout_default_seconds)}</dd>
+          </div>
+          <div>
+            <dt className="muted">Retries</dt>
+            <dd>{retryText(p.maxRetries, p.retryDelaySeconds)}</dd>
           </div>
         </dl>
       </div>

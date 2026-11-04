@@ -13,8 +13,13 @@ import ReadOptionFields from '../wizard/ReadOptionFields'
 import { describeReadOptions, editableReadSchema, shownReadOptions } from '../wizard/readOptions'
 import RouteLabel from './RouteLabel'
 import { writesToText } from '../lib/target'
-import ScheduleFields, { RunTimeoutField } from './ScheduleFields'
-import { buildScheduleConfig } from '../lib/schedule'
+import ScheduleFields, { RetryFields, RunTimeoutField } from './ScheduleFields'
+import {
+  DEFAULT_MAX_RETRIES,
+  DEFAULT_RETRY_DELAY_SECONDS,
+  buildScheduleConfig,
+  retryProblem,
+} from '../lib/schedule'
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
 import { useCan } from '../auth/permissions'
@@ -68,6 +73,10 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [minIntervalSeconds, setMinIntervalSeconds] = useState(cfg?.min_interval_seconds ?? 60)
   const [runTimeoutSeconds, setRunTimeoutSeconds] = useState(pipeline.run_timeout_seconds ?? null)
   const [maxRowsPerRun, setMaxRowsPerRun] = useState(pipeline.max_rows_per_run ?? null)
+  const [maxRetries, setMaxRetries] = useState(pipeline.max_retries ?? DEFAULT_MAX_RETRIES)
+  const [retryDelaySeconds, setRetryDelaySeconds] = useState(
+    pipeline.retry_delay_seconds ?? DEFAULT_RETRY_DELAY_SECONDS,
+  )
   // The read settings the user changed, of those an existing pipeline may change (x-editable).
   const [readOptionsEdit, setReadOptionsEdit] = useState<ReadOptions>({})
   const [busy, setBusy] = useState(false)
@@ -227,7 +236,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     !readReason(readStrategy) &&
     !writeReason(writeMode) &&
     !deleteReason(deleteStrategy) &&
-    (readStrategy !== 'INCREMENTAL' || Boolean(cursor))
+    (readStrategy !== 'INCREMENTAL' || Boolean(cursor)) &&
+    !retryProblem(maxRetries, retryDelaySeconds)
 
   // The server keeps the fixed settings and the namespace; only what changed is sent.
   const readConfig = () => {
@@ -260,6 +270,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         run_timeout_seconds: runTimeoutSeconds,
         // Cleared with a change to a strategy it doesn't apply to, which the server refuses it on.
         max_rows_per_run: readStrategy === 'INCREMENTAL' ? maxRowsPerRun : null,
+        max_retries: maxRetries,
+        retry_delay_seconds: retryDelaySeconds,
       })
       toast.success(`${name}: pipeline updated`)
       onSaved()
@@ -383,6 +395,12 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             onMinInterval={setMinIntervalSeconds}
           />
           <RunTimeoutField options={options} seconds={runTimeoutSeconds} onChange={setRunTimeoutSeconds} />
+          <RetryFields
+            retries={maxRetries}
+            delaySeconds={retryDelaySeconds}
+            onRetries={setMaxRetries}
+            onDelay={setRetryDelaySeconds}
+          />
         </>
       )}
 

@@ -21,6 +21,8 @@ const draft: WizardDraft = {
   minIntervalSeconds: 60,
   runTimeoutSeconds: 7200,
   maxRowsPerRun: 1000000,
+  maxRetries: 5,
+  retryDelaySeconds: 300,
   name: 'orders',
   nameTouched: true,
 }

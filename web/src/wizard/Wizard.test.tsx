@@ -495,6 +495,33 @@ describe('Wizard going Back to change the route', () => {
     await waitFor(() => expect(create).toHaveBeenCalled())
     expect(create.mock.calls[0][0]).toMatchObject({ run_timeout_seconds: 21600 })
   })
+
+  it('sends the retries set on the schedule step, three a minute apart unless changed', async () => {
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await switchToAzureAndGoOn()
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.click(nextButton())
+    await screen.findByText('Create pipeline')
+    fireEvent.change(screen.getByLabelText('Retries after a failure'), { target: { value: '5' } })
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'First retry after' })).getByRole('button', { name: '15m' }),
+    )
+    fireEvent.click(screen.getByText('Create pipeline'))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0]).toMatchObject({ max_retries: 5, retry_delay_seconds: 900 })
+  })
+
+  it('blocks Create while the last retry would wait over a day', async () => {
+    await switchToAzureAndGoOn()
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.click(nextButton())
+    await screen.findByText('Create pipeline')
+    fireEvent.change(screen.getByLabelText('Retries after a failure'), { target: { value: '10' } })
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'First retry after' })).getByRole('button', { name: '1h' }),
+    )
+    expect((screen.getByText('Create pipeline').closest('button') as HTMLButtonElement).disabled).toBe(true)
+  })
 })
 
 describe('Wizard cursor column', () => {

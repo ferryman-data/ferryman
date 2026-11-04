@@ -4,7 +4,9 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import aliased
 
+from dataroute.alerts import record_run_finished
 from dataroute.api.queued import cancel_queued
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
@@ -26,7 +28,9 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None) -> dict:
         "pipeline_name": pipeline.name,
         "status": r.status.value,
         "attempt": r.attempt,
-        "max_attempts": pipeline.max_retries + 1,
+        # None for a run past the pipeline's current limit: its retries were lowered since, and
+        # "attempt 4 of 1" describes nothing.
+        "max_attempts": pipeline.max_retries + 1 if r.attempt <= pipeline.max_retries + 1 else None,
         "retry": retry,
         "next_attempt_at": _iso(next_attempt_at),
         "scheduled_for": _iso(r.scheduled_for),
@@ -47,22 +51,17 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None) -> dict:
     }
 
 
-def _retry_state(session, run, pipeline):
+def _retry_state(run, pipeline, following):
     # Mirrors the retry branch of scheduler.evaluator.upcoming_run: only the latest run of an ACTIVE pipeline is
-    # retried, while attempt <= max_retries, and the retry is the very next run, at attempt + 1.
+    # retried, while attempt <= max_retries, and the retry is the very next run, at attempt + 1. A retry that
+    # exists is told first: lowering max_retries leaves one already queued, or run, in place.
     if run.status != RunStatus.FAILED:
         return None, None
-    if run.attempt > pipeline.max_retries:
-        return "exhausted", None
-    following = session.scalar(
-        select(PipelineRun)
-        .where(PipelineRun.pipeline_id == run.pipeline_id, PipelineRun.queued_at > run.queued_at)
-        .order_by(PipelineRun.queued_at, PipelineRun.id)
-        .limit(1)
-    )
     if following is not None and following.attempt == run.attempt + 1:
         pending = following.status == RunStatus.QUEUED
         return "retried", following.scheduled_for if pending else None
+    if run.attempt > pipeline.max_retries:
+        return "exhausted", None
     if following is not None:
         return "superseded", None
     if pipeline.status != PipelineStatus.ACTIVE:
@@ -70,14 +69,37 @@ def _retry_state(session, run, pipeline):
     return "pending", None
 
 
+def _following_runs(session, runs) -> dict:
+    # The run right after each failed run, for the whole page in two queries: asked one run at
+    # a time, a page of 200 runs made up to 200 more.
+    failed = [r.id for r in runs if r.status == RunStatus.FAILED]
+    if not failed:
+        return {}
+    later = aliased(PipelineRun)
+    next_id = (
+        select(later.id)
+        .where(later.pipeline_id == PipelineRun.pipeline_id, later.queued_at > PipelineRun.queued_at)
+        .order_by(later.queued_at, later.id)
+        .limit(1)
+        .correlate(PipelineRun)
+        .scalar_subquery()
+    )
+    pairs = session.execute(select(PipelineRun.id, next_id).where(PipelineRun.id.in_(failed))).all()
+    ids = {following for _, following in pairs if following is not None}
+    loaded = {r.id: r for r in session.scalars(select(PipelineRun).where(PipelineRun.id.in_(ids)))} if ids else {}
+    return {run_id: loaded.get(following) for run_id, following in pairs}
+
+
 def _serialize_page(session, runs) -> list[dict]:
     pipelines = {
         p.id: p
         for p in session.scalars(select(Pipeline).where(Pipeline.id.in_({r.pipeline_id for r in runs})))
     }
+    following = _following_runs(session, runs)
     return [
-        _serialize(r, pipelines[r.pipeline_id], *_retry_state(session, r, pipelines[r.pipeline_id]))
+        _serialize(r, p, *_retry_state(r, p, following.get(r.id)))
         for r in runs
+        for p in (pipelines[r.pipeline_id],)
     ]
 
 
@@ -233,6 +255,7 @@ def cancel_run(session, tenant_id, run_id, actor) -> dict:
         session.rollback()
         raise HTTPException(status_code=409, detail="The run has already finished")
     session.execute(delete(RunClaim).where(RunClaim.run_id == run_id))
+    record_run_finished(session, run_id)
     session.commit()
     session.refresh(run)
     return _serialize(run, session.get(Pipeline, run.pipeline_id))

@@ -14,6 +14,9 @@ from dataroute.enums import (
     WriteMode,
 )
 
+DEFAULT_MAX_RETRIES = 3
+DEFAULT_RETRY_DELAY_SECONDS = 60
+
 
 class Pipeline(Base):
     __tablename__ = "pipelines"
@@ -62,11 +65,14 @@ class Pipeline(Base):
         nullable=False,
     )
     schedule_config: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
+    # How often a failed run is retried, and the wait before the first retry, which doubles
+    # with each attempt (scheduler.evaluator.upcoming_run).
     max_retries: Mapped[int] = mapped_column(
-        sa.Integer, nullable=False, default=3, server_default="3"
+        sa.Integer, nullable=False, default=DEFAULT_MAX_RETRIES, server_default=str(DEFAULT_MAX_RETRIES)
     )
     retry_delay_seconds: Mapped[int] = mapped_column(
-        sa.Integer, nullable=False, default=60, server_default="60"
+        sa.Integer, nullable=False, default=DEFAULT_RETRY_DELAY_SECONDS,
+        server_default=str(DEFAULT_RETRY_DELAY_SECONDS),
     )
     # How long one run may take before it is stopped and failed; NULL = the deployment's
     # DATAROUTE_RUN_TIMEOUT_SECONDS, so changing that setting moves every pipeline left on it.

@@ -8,6 +8,7 @@ from dataroute import cloud
 from dataroute.db.models.audit import AuditEvent
 from dataroute.db.models.cloud_credential import CloudCredential
 from dataroute.db.models.secret import Secret
+from dataroute.errors import CloudError
 
 DIRECTORY = "11111111-2222-3333-4444-555555555555"
 CLIENT = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -177,6 +178,13 @@ def test_another_tenant_s_credential_is_not_found(client, user, api_engine, tena
     assert client.get("/cloud-credentials").json() == []
 
 
+def test_a_malformed_credential_id_is_a_422(client, user):
+    # #135: parsed by hand into a 404, where every other route lets FastAPI answer 422.
+    _login(client, user)
+    assert client.get("/cloud-credentials/nope").status_code == 422
+    assert client.delete("/cloud-credentials/nope").status_code == 422
+
+
 def test_the_test_signs_in_with_the_stored_secret(client, user, monkeypatch):
     seen = {}
 
@@ -195,7 +203,7 @@ def test_the_test_signs_in_with_the_stored_secret(client, user, monkeypatch):
 
 def test_a_refused_sign_in_reports_the_cloud_s_reason(client, user, monkeypatch):
     def refuse(provider, settings, secret):
-        raise cloud.CloudError("Microsoft Entra refused the sign-in: AADSTS7000215: Invalid client secret provided.")
+        raise CloudError("Microsoft Entra refused the sign-in: AADSTS7000215: Invalid client secret provided.")
 
     monkeypatch.setattr(cloud, "sign_in_as", refuse)
     _login(client, user)

@@ -220,6 +220,18 @@ describe('RunsTable', () => {
     expect(screen.queryByText('Details')).toBeNull()
   })
 
+  it("gives no attempt total for a run past the pipeline's current limit", () => {
+    render(
+      <RunsTable
+        runs={[
+          run({ status: 'FAILED', attempt: 4, max_attempts: null, retry: 'exhausted', error_message: 'x' }),
+        ]}
+      />,
+    )
+    expect(screen.getByText(/· attempt 4$/)).toBeInTheDocument()
+    expect(screen.queryByText(/ of /)).toBeNull()
+  })
+
   it('renders checkpoint data when present', () => {
     render(<RunsTable runs={[run({ checkpoint_data: { cursor_column: 'updated_at' } })]} />)
     fireEvent.click(screen.getByText('Succeeded'))

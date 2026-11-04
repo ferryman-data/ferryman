@@ -136,3 +136,15 @@ There is no row hashing — dedup is by the business primary key in SQL (`ON CON
 - **After a cancel:** the latest run is the canceled one, so the scheduler's retry rule no longer applies and the pipeline follows its schedule again.
 - **Not done:** `api/runs.cancel_run` still writes CANCELED without `record_run_finished` (#135, item 1).
 
+
+## One pass over the pipelines per tick (2026-11-04)
+
+- **Was:** `tick()` ran the scheduled pass, the stale-claim sweep, then the retry pass. Both passes loaded every ACTIVE pipeline and its latest run, two of each per tick, against the rule of one latest-run query per pipeline (#135, item 2). Each asked `upcoming_run` and threw away the plans of the other's kind.
+- **Now:** the sweep, then one pass (`_enqueue_due_runs`) that acts on whatever `upcoming_run` returns: a retry is inserted at once with its backoff as `scheduled_for`, as before; a scheduled run or a capped read's next part only once due. The sweep moved first so that the pass reads each latest run as the sweep left it: a reclaimed run is QUEUED again, or FAILED with no retry left (`reclaim_run`), and the pipeline's schedule then takes over in the same tick, not the next. `test_a_tick_reads_each_pipelines_latest_run_once` holds a tick of six pipelines to eight statements; it was fifteen.
+
+## The rest of the engine drift in #135 (2026-11-04)
+
+- **`cancel_run` records its finish:** the "Not done" item of the #127 entry above. It calls `alerts.record_run_finished` in its transaction, and the rule's list of writers names it. No alert fires on a cancel today, so nothing was lost.
+- **The runs list's retry state** (`api/runs._following_runs`): the run after each failed run with retries left came from its own query, up to 200 per page; one query now finds them all (a correlated subquery, which SQLite and Postgres both run), and one more loads them.
+- **`pipelines.active_run_id`:** the executor's `finally` and `reclaim_run` cleared a column nothing sets. The writes are gone; the column stays, since dropping it needs a migration for nothing.
+- **Kept:** `ReadStrategy.CHANGE_TRACKING`, declared and in the strategy matrix's contract with no connector behind it (item 5). The user plans SQL Server change tracking, so it stays; its matrix rows are placeholders until that is built.

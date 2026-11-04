@@ -7,6 +7,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, NoRedirects
+from dataroute.errors import CloudError
 
 AZURE = "azure"
 AWS = "aws"
@@ -63,10 +64,6 @@ _IDENTITY = {AZURE: ("directory_id", "client_id"), AWS: ("access_key_id",)}
 
 
 _NAMES = {AZURE: "Azure", AWS: "AWS"}
-
-
-class CloudError(Exception):
-    pass
 
 
 def check_settings(provider: str, settings: dict) -> dict:

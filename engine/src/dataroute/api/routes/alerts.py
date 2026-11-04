@@ -1,3 +1,5 @@
+import uuid
+
 from fastapi import APIRouter, Depends, Response
 
 from dataroute.api import alerts as svc, audit
@@ -29,7 +31,7 @@ def create_channel(
 
 @router.patch("/alerts/channels/{channel_id}", response_model=AlertChannelOut)
 def update_channel(
-    channel_id: str,
+    channel_id: uuid.UUID,
     body: AlertChannelUpdate,
     actor=Depends(require("alerts:update")),
     db=Depends(get_session),
@@ -42,7 +44,7 @@ def update_channel(
 
 
 @router.delete("/alerts/channels/{channel_id}", status_code=204)
-def delete_channel(channel_id: str, actor=Depends(require("alerts:delete")), db=Depends(get_session)):
+def delete_channel(channel_id: uuid.UUID, actor=Depends(require("alerts:delete")), db=Depends(get_session)):
     name = svc.delete_channel(db, actor.tenant_id, channel_id)
     audit.record(db, actor, "alert_channel.delete", "alert_channel", channel_id, name)
     return Response(status_code=204)
@@ -50,7 +52,7 @@ def delete_channel(channel_id: str, actor=Depends(require("alerts:delete")), db=
 
 @router.post("/alerts/channels/{channel_id}/test", response_model=AlertTestOut)
 def send_test(
-    channel_id: str,
+    channel_id: uuid.UUID,
     actor=Depends(require("alerts:update")),
     db=Depends(get_session),
     fernet=Depends(get_fernet),

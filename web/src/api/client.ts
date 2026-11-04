@@ -288,6 +288,10 @@ export interface Pipeline {
   run_timeout_seconds?: number | null
   // The most rows one run of an INCREMENTAL pipeline reads; null: no cap.
   max_rows_per_run?: number | null
+  // How often a failed run is retried, and the wait before the first retry, doubled each time;
+  // absent from a server before they could be set.
+  max_retries?: number
+  retry_delay_seconds?: number
   // Set while a capped read hasn't reached the end yet; null otherwise.
   backfill?: Backfill | null
   // STOP or REBUILD; absent from a server before the setting existed.
@@ -343,6 +347,8 @@ export interface PipelineCreate {
   schedule_config?: Record<string, unknown> | null
   run_timeout_seconds?: number | null
   max_rows_per_run?: number | null
+  max_retries?: number
+  retry_delay_seconds?: number
 }
 
 export interface ValidateResult {
@@ -357,7 +363,8 @@ export interface Run {
   pipeline_name: string
   status: string
   attempt: number
-  max_attempts: number
+  // null when the run is past the pipeline's current limit: its retries were lowered since.
+  max_attempts: number | null
   // FAILED runs only, worked out by the API beside the scheduler's retry rule.
   retry: 'exhausted' | 'retried' | 'pending' | 'superseded' | 'inactive' | null
   next_attempt_at: string | null

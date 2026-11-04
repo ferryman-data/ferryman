@@ -21,7 +21,7 @@ from dataroute.db.models.api_key import ApiKey
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.enums import PipelineStatus, RunStatus, ScheduleType
-from dataroute.errors import PipelineConfigError
+from dataroute.errors import PipelineConfigError, SendError
 from dataroute.scheduler.evaluator import sla_seconds
 
 log = logging.getLogger(__name__)
@@ -294,14 +294,6 @@ def _check_one_sla(session: Session, p, now: datetime) -> None:
                     f"DataRoute: {p.name} is within its SLA of {_duration(sla)} again.",
                     p.id, p.name, {"sla_seconds": sla, "data_age_seconds": int(age)})
     session.commit()
-
-
-class SendError(Exception):
-    def __init__(self, message: str, retry: bool, retry_after: int | None = None) -> None:
-        super().__init__(message)
-        self.retry = retry
-        # The receiver's Retry-After, in seconds, when it gave one with a 429 or 503.
-        self.retry_after = retry_after
 
 
 def check_url(url: str) -> str:

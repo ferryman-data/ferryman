@@ -284,6 +284,16 @@ def test_cancel_a_running_run_revokes_its_claim(client, user, api_engine):
         assert s.get(RunClaim, run_id) is None
 
 
+
+def test_cancel_records_the_finish_for_alerts_in_its_transaction(client, user, api_engine, mocker):
+    # #135: every writer of a terminal status calls record_run_finished; cancel didn't.
+    recorded = mocker.patch("dataroute.api.runs.record_run_finished")
+    run_id = _active_run(api_engine, user, status="RUNNING", claimed=True)
+    _login(client, user)
+    assert client.post(f"/runs/{run_id}/cancel").status_code == 200
+    (call,) = recorded.call_args_list
+    assert call.args[1] == run_id
+
 def test_cancel_a_finished_run_is_409(client, user, api_engine):
     run_id = _active_run(api_engine, user, status="SUCCEEDED")
     _login(client, user)
@@ -405,6 +415,57 @@ def test_retry_matches_the_attempt_that_followed_this_run(client, user, api_engi
     assert runs[first_retry]["retry"] == "exhausted"
     assert runs[second]["next_attempt_at"] == runs[second_retry]["scheduled_for"]
 
+
+
+def test_a_queued_retry_is_still_retried_after_the_retries_are_lowered(client, user, api_engine):
+    # Lowering max_retries leaves a retry already queued in place: the run it follows was said
+    # to be out of retries, with no time for the retry that was coming.
+    failed, retry = _retry_fixture(
+        api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None), (RunStatus.QUEUED, 2, 120)], max_retries=0
+    )
+    _login(client, user)
+    runs = _by_id(client)
+    assert runs[failed]["retry"] == "retried"
+    assert runs[failed]["next_attempt_at"] == runs[retry]["scheduled_for"]
+
+
+def test_a_run_past_lowered_retries_has_no_attempt_total(client, user, api_engine):
+    # Lowering max_retries from 3 to 0 left an earlier fourth attempt "of 1".
+    first, fourth = _retry_fixture(
+        api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None), (RunStatus.FAILED, 4, None)], max_retries=0
+    )
+    _login(client, user)
+    runs = _by_id(client)
+    assert runs[first]["max_attempts"] == 1
+    assert runs[fourth]["max_attempts"] is None
+    assert runs[fourth]["retry"] == "exhausted"
+
+
+def _statements_for_runs_page(client, api_engine, limit):
+    from sqlalchemy import event
+
+    count = {"n": 0}
+
+    def before(*_):
+        count["n"] += 1
+
+    event.listen(api_engine, "before_cursor_execute", before)
+    try:
+        page = client.get(f"/runs?limit={limit}")
+    finally:
+        event.remove(api_engine, "before_cursor_execute", before)
+    assert len(page.json()["items"]) == limit
+    return count["n"]
+
+
+def test_runs_page_queries_do_not_grow_with_its_failed_runs(client, user, api_engine):
+    # #135: each failed run with retries left asked for the run after it on its own.
+    _retry_fixture(
+        api_engine, user.tenant_id,
+        [(RunStatus.FAILED, 1, None), (RunStatus.FAILED, 2, None)] * 40, max_retries=5,
+    )
+    _login(client, user)
+    assert _statements_for_runs_page(client, api_engine, 80) == _statements_for_runs_page(client, api_engine, 2)
 
 def _add_runs(api_engine, tenant_id, pipeline_id, *runs):
     now = datetime.now(timezone.utc)

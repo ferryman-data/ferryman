@@ -238,6 +238,25 @@ def _check_schedule_config(schedule_type: ScheduleType, config: dict | None) -> 
         )
 
 
+# The longest wait before a retry: past a day, a failure would sit unretried and unreported.
+_LAST_RETRY_WAIT_MAX = 86_400
+
+
+def _check_retries(max_retries: int, delay: int) -> None:
+    # The wait doubles with each attempt (scheduler.evaluator.upcoming_run), so the last retry
+    # waits delay * 2^(max_retries - 1).
+    if max_retries == 0:
+        return
+    last = delay * 2 ** (max_retries - 1)
+    if last > _LAST_RETRY_WAIT_MAX:
+        raise HTTPException(
+            status_code=400,
+            detail=f"With {max_retries} retries and {delay} s before the first, the last retry "
+            f"would wait {last} s: at most {_LAST_RETRY_WAIT_MAX} s (24 hours) is allowed. "
+            "Retry fewer times or sooner.",
+        )
+
+
 def _latest_runs(session, pipeline_ids) -> dict:
     ranked = (
         select(
@@ -344,6 +363,8 @@ def _serialize(
         "schedule_config": p.schedule_config,
         "run_timeout_seconds": p.run_timeout_seconds,
         "max_rows_per_run": p.max_rows_per_run,
+        "max_retries": p.max_retries,
+        "retry_delay_seconds": p.retry_delay_seconds,
         "backfill": p.backfill,
         "type_change": p.type_change.value,
         "columns_not_in_source": p.columns_not_in_source or [],
@@ -386,6 +407,7 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
             _check_schedule_config(schedule_type[0], payload.schedule_config)
         elif payload.schedule_config:
             raise HTTPException(status_code=400, detail="schedule_config needs its schedule_type")
+        _check_retries(payload.max_retries, payload.retry_delay_seconds)
     except HTTPException as exc:
         return {"valid": False, "errors": [exc.detail]}
     dst_row = _config_row(session, tenant_id, payload.destination_connection_id, "destination")
@@ -501,6 +523,7 @@ def create_pipeline(session, tenant_id, payload) -> dict:
     _check_namespace(src, src_row, payload.read_config)
     _check_read_options(src, payload.read_config)
     _check_schedule_config(schedule_type, payload.schedule_config)
+    _check_retries(payload.max_retries, payload.retry_delay_seconds)
     dst_row = _config_row(session, tenant_id, payload.destination_connection_id, "destination")
     target_config = payload.target_config or None
     _check_target(dst, dst_row, target_config)
@@ -527,6 +550,8 @@ def create_pipeline(session, tenant_id, payload) -> dict:
         schedule_config=payload.schedule_config,
         run_timeout_seconds=payload.run_timeout_seconds,
         max_rows_per_run=payload.max_rows_per_run,
+        max_retries=payload.max_retries,
+        retry_delay_seconds=payload.retry_delay_seconds,
         status=PipelineStatus.ACTIVE,
     )
     session.add(row)
@@ -646,6 +671,9 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         raise HTTPException(status_code=400, detail=str(exc))
 
     _check_schedule_config(schedule_type, patch.get("schedule_config", row.schedule_config))
+    _check_retries(
+        patch.get("max_retries", row.max_retries), patch.get("retry_delay_seconds", row.retry_delay_seconds)
+    )
 
     _check_read_config(read_strategy, merged["read_config"])
 
@@ -670,6 +698,12 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     # one carries on from where it stopped, or from its watermark when the cap is gone.
     if "max_rows_per_run" in patch:
         row.max_rows_per_run = patch["max_rows_per_run"]
+    # Not a behavior change either: the scheduler reads them when a run fails, and a retry
+    # already queued keeps the wait it was given.
+    if "max_retries" in patch:
+        row.max_retries = patch["max_retries"]
+    if "retry_delay_seconds" in patch:
+        row.retry_delay_seconds = patch["retry_delay_seconds"]
 
     try:
         session.commit()

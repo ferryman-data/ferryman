@@ -10,6 +10,7 @@ from dataroute.db.models.secret import Secret
 from dataroute.db.models.connection import Connection
 from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User
+from dataroute.errors import CloudError
 
 AZURE = {"directory_id": "11111111-2222-3333-4444-555555555555", "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
 AWS = {"access_key_id": "AKIAIOSFODNN7EXAMPLE", "region": "eu-west-1"}
@@ -281,7 +282,7 @@ def test_a_cloud_refusal_is_the_test_s_answer(admin, monkeypatch):
     conn = _create(admin, cred["id"]).json()
 
     def refuse(*args):
-        raise cloud.CloudError("Microsoft Entra refused the sign-in: AADSTS7000215: Invalid client secret provided.")
+        raise CloudError("Microsoft Entra refused the sign-in: AADSTS7000215: Invalid client secret provided.")
 
     monkeypatch.setattr(cloud, "azure_token", refuse)
     r = admin.post(f"/connections/{conn['id']}/test").json()

@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import ScheduleFields, { RunTimeoutField } from './ScheduleFields'
+import ScheduleFields, { RetryFields, RunTimeoutField } from './ScheduleFields'
 import type { CatalogOptions } from '../api/client'
 
 const options = {
@@ -160,5 +160,55 @@ describe('RunTimeoutField', () => {
     fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '43200' } })
     expect(onChange).toHaveBeenLastCalledWith(30 * 86400)
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('RetryFields', () => {
+  function retries(over: Partial<Parameters<typeof RetryFields>[0]> = {}) {
+    const props = { retries: 3, delaySeconds: 60, onRetries: vi.fn(), onDelay: vi.fn(), ...over }
+    render(<RetryFields {...props} />)
+    return props
+  }
+
+  it('says how often a failed run is retried, and after how long', () => {
+    retries()
+    expect(screen.getByLabelText('Retries after a failure')).toHaveAccessibleDescription(
+      '3 times, after 1m, 2m and 4m: each wait is twice the one before.',
+    )
+  })
+
+  it('applies a count from 0 to 10 and refuses anything else on blur', () => {
+    const p = retries()
+    const input = screen.getByLabelText('Retries after a failure')
+    fireEvent.change(input, { target: { value: '5' } })
+    expect(p.onRetries).toHaveBeenLastCalledWith(5)
+    fireEvent.change(input, { target: { value: '11' } })
+    fireEvent.blur(input)
+    expect(p.onRetries).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('alert')).toHaveTextContent('A whole number from 0 to 10')
+  })
+
+  it('asks for no delay when there are no retries', () => {
+    retries({ retries: 0 })
+    expect(screen.queryByRole('group', { name: 'First retry after' })).toBeNull()
+    expect(screen.getByText('A failed run fails for good at once.')).toBeInTheDocument()
+  })
+
+  it('reports a delay choice', () => {
+    const p = retries()
+    fireEvent.click(screen.getByRole('button', { name: '5m' }))
+    expect(p.onDelay).toHaveBeenLastCalledWith(300)
+  })
+
+  it('takes a delay under a minute, which the server allows', () => {
+    const p = retries()
+    const delay = within(screen.getByRole('group', { name: 'First retry after' }))
+    fireEvent.change(delay.getByLabelText('Custom'), { target: { value: '0.5' } })
+    expect(p.onDelay).toHaveBeenLastCalledWith(30)
+  })
+
+  it('says why a last wait over a day is refused', () => {
+    retries({ retries: 10, delaySeconds: 600 })
+    expect(screen.getByRole('alert')).toHaveTextContent('The last retry would wait 85h 20m')
   })
 })

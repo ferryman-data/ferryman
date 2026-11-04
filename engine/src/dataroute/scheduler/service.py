@@ -123,9 +123,10 @@ class SchedulerService:
                 time.sleep(interval_seconds)
 
     def tick(self) -> None:
-        self._enqueue_scheduled_runs()
+        # The sweep first, so the pass reads each latest run as the sweep left it: a reclaimed run
+        # is QUEUED again, or FAILED with no retry left, and the schedule takes over in this tick.
         self._sweep_stale_claims()
-        self._enqueue_retries()
+        self._enqueue_due_runs()
 
     def observe_queue(self) -> None:
         counts = dict(
@@ -206,7 +207,10 @@ class SchedulerService:
                 log.info("Purged %d %s older than %d days", deleted, table, days)
             self._next_purge[table] = now if deleted >= PURGE_BATCH else now + 3600
 
-    def _enqueue_scheduled_runs(self) -> None:
+    def _enqueue_due_runs(self) -> None:
+        # One pass, and one latest-run query (indexed) per active pipeline: upcoming_run alone
+        # says what comes next, a retry, a capped read's next part or a scheduled run. Bounded by
+        # pipelines, never by run history.
         pipelines = self._session.scalars(
             sa.select(Pipeline).where(Pipeline.status == PipelineStatus.ACTIVE)
         ).all()
@@ -222,9 +226,11 @@ class SchedulerService:
 
     def _enqueue_if_due(self, pipeline: Pipeline) -> None:
         plan = upcoming_run(pipeline, self._latest_run(pipeline.id))
-        if plan is None or plan.kind not in ("scheduled", "continue"):
+        if plan is None:
             return
-        if plan.at > datetime.now(timezone.utc):
+        # A retry is queued at once, waiting out its backoff in scheduled_for, so the API sees it
+        # (#126); a scheduled run or a next part only once it is due.
+        if plan.kind != "retry" and plan.at > datetime.now(timezone.utc):
             return
 
         if self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt):
@@ -265,27 +271,6 @@ class SchedulerService:
             reclaim_run(self._session, run)
             return True
         return False
-
-    def _enqueue_retries(self) -> None:
-        # Walk the active pipelines and look at each one's latest run (indexed), rather than
-        # loading every FAILED run in history every tick: the work is bounded by pipelines,
-        # not by how long the system has been running.
-        pipelines = self._session.scalars(
-            sa.select(Pipeline).where(Pipeline.status == PipelineStatus.ACTIVE)
-        ).all()
-        for pipeline in pipelines:
-            try:
-                self._retry_if_failed(pipeline)
-            except Exception:
-                log.exception("Could not retry pipeline %s", pipeline.id)
-                self._session.rollback()
-
-    def _retry_if_failed(self, pipeline: Pipeline) -> None:
-        plan = upcoming_run(pipeline, self._latest_run(pipeline.id))
-        if plan is None or plan.kind != "retry":
-            return
-        if self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt):
-            RUNS_ENQUEUED.labels("retry").inc()
 
     def _latest_run(self, pipeline_id) -> PipelineRun | None:
         return self._session.scalar(

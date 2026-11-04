@@ -1,3 +1,5 @@
+import uuid
+
 from fastapi import APIRouter, Depends, Response
 
 from dataroute.api import audit, cloud_credentials as svc
@@ -22,7 +24,7 @@ def access_roles(actor=Depends(require("cloud_credentials:view")), db=Depends(ge
 
 
 @router.get("/cloud-credentials/{credential_id}", response_model=CloudCredentialOut)
-def get_credential(credential_id: str, actor=Depends(require("cloud_credentials:view")), db=Depends(get_session)):
+def get_credential(credential_id: uuid.UUID, actor=Depends(require("cloud_credentials:view")), db=Depends(get_session)):
     return svc.get_credential(db, actor.tenant_id, credential_id)
 
 
@@ -40,7 +42,7 @@ def create_credential(
 
 @router.patch("/cloud-credentials/{credential_id}", response_model=CloudCredentialOut)
 def update_credential(
-    credential_id: str,
+    credential_id: uuid.UUID,
     body: CloudCredentialUpdate,
     actor=Depends(require("cloud_credentials:update")),
     db=Depends(get_session),
@@ -52,7 +54,7 @@ def update_credential(
 
 
 @router.delete("/cloud-credentials/{credential_id}", status_code=204)
-def delete_credential(credential_id: str, actor=Depends(require("cloud_credentials:delete")), db=Depends(get_session)):
+def delete_credential(credential_id: uuid.UUID, actor=Depends(require("cloud_credentials:delete")), db=Depends(get_session)):
     name = svc.delete_credential(db, actor.tenant_id, credential_id)
     audit.record(db, actor, "cloud_credential.delete", "cloud_credential", credential_id, name)
     return Response(status_code=204)
@@ -60,7 +62,7 @@ def delete_credential(credential_id: str, actor=Depends(require("cloud_credentia
 
 @router.post("/cloud-credentials/{credential_id}/test", response_model=CloudCredentialTestOut)
 def test_credential(
-    credential_id: str,
+    credential_id: uuid.UUID,
     actor=Depends(require("cloud_credentials:update")),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
