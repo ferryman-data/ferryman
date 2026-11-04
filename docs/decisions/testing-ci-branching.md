@@ -249,3 +249,11 @@ The merge of the release setup (#113) ran the workflow for the first time. It co
   - The new form then rendered with an empty Name, so its "Add credential" stayed disabled.
 - **The fix:** wait for the new page's `h1` before filling, as every other spec already did after a navigation click (`/New role/`, `/New API key/`). The other specs were checked: each waits for something only the new page has before acting on it.
 
+
+## The changelog and version in the guide (2026-11-04)
+
+- **Asked for:** issue #150. A reader of the guide couldn't tell which release it describes, and the release notes were only on GitHub.
+- **The version** in the top bar is read from `engine/pyproject.toml` when the guide builds (`.vitepress/config.mts`), never written into `docs/site/`: the version lives in one place, and the guide is published from each release's tag, so it is that tag's version. The build fails if the file has no version line.
+- **The changelog** is a page that includes `CHANGELOG.md` (`<!--@include: ../../CHANGELOG.md-->`), written by release-please, so it is never a second copy. Its links go to the repository's commits and issues, which a reader without access to the private repository can't open; the Releases links on `deployment.md` already did.
+- **CI's `docs` job also runs for `CHANGELOG.md` and `engine/pyproject.toml`.** Both change only in the release pull request, and VitePress compiles the included changelog through Vue, so a commit message with `<name>` in it would fail the build. Without the paths it would fail at publish, after the release is tagged; with them, it fails the release pull request.
+- **Not now:** a version picker for older releases. Pages serves one site, so it would mean building every tag into one deployment; the user chose to leave it.
