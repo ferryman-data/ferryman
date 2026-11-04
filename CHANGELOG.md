@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.10.0](https://github.com/nathan-sauer/DataRoute/compare/v0.9.5...v0.10.0) (2026-11-04)
+
+
+### Features
+
+* set how often, and after how long, a failed run is retried ([f81fd7c](https://github.com/nathan-sauer/DataRoute/commit/f81fd7cd1ae37d618c65b2f166670bd9dd6c4c90)), closes [#128](https://github.com/nathan-sauer/DataRoute/issues/128)
+
+
+### Bug fixes
+
+* answer a malformed alert channel or cloud credential id with 422 ([4954870](https://github.com/nathan-sauer/DataRoute/commit/4954870c8644d69f0cea55fc9dccaf2128047616)), closes [#135](https://github.com/nathan-sauer/DataRoute/issues/135)
+* give no attempt total for a run past its pipeline's current retries ([f77785b](https://github.com/nathan-sauer/DataRoute/commit/f77785bcb95d3009fe8796e1c3232eb618078802)), closes [#128](https://github.com/nathan-sauer/DataRoute/issues/128)
+* let a retry's first delay be under a minute, as the API allows ([523b3cf](https://github.com/nathan-sauer/DataRoute/commit/523b3cfc29d41ab4f3c0bd207910a1490affcfca)), closes [#128](https://github.com/nathan-sauer/DataRoute/issues/128)
+* refuse null retries in pre-flight, as create and update do ([25765c0](https://github.com/nathan-sauer/DataRoute/commit/25765c0ca2d52778f54d116764de9971d4a416b6)), closes [#128](https://github.com/nathan-sauer/DataRoute/issues/128)
+* say a failed run was retried when its retry exists, whatever the retries left ([12a3f6b](https://github.com/nathan-sauer/DataRoute/commit/12a3f6bbfcd1028cd1ceb124cf0a96d41b91d1d4)), closes [#128](https://github.com/nathan-sauer/DataRoute/issues/128)
+
+
+### Performance
+
+* find each failed run's retry for the whole runs page at once ([f3e0e98](https://github.com/nathan-sauer/DataRoute/commit/f3e0e98d1c9bab32dd1cf9b3a06679f8041adb5a)), closes [#135](https://github.com/nathan-sauer/DataRoute/issues/135)
+* read each pipeline's latest run once per scheduler tick ([03f7edc](https://github.com/nathan-sauer/DataRoute/commit/03f7edcb604992f583a2b0dce688843c38d5e12c)), closes [#135](https://github.com/nathan-sauer/DataRoute/issues/135)
+
 ## [0.9.5](https://github.com/nathan-sauer/DataRoute/compare/v0.9.4...v0.9.5) (2026-11-04)
 
 
