@@ -115,8 +115,7 @@ def test_scheduler_skips_manual_pipelines(session, tenant):
 
 
 def test_scheduler_retries_failed_run(session, tenant):
-    # Use FIXED_INTERVAL so _enqueue_scheduled_runs skips this pipeline
-    # (next run is now + 55min, in the future), leaving only _enqueue_retries to fire.
+    # FIXED_INTERVAL: its next scheduled run would be in the future, so what is queued is the retry.
     pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="retry-test")
     failed_run = PipelineRun(
         id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
@@ -558,7 +557,7 @@ def test_a_second_scheduler_with_a_stale_view_cannot_requeue_a_breached_sla_run(
 
 def test_one_failing_claim_does_not_stop_the_sweep_or_the_retry_pass(session, tenant, mocker):
     # The sweep had no per-claim isolation and ran before the retry pass: one claim whose
-    # reclaim raised aborted the loop, rolled nothing forward, and skipped _enqueue_retries,
+    # reclaim raised aborted the loop, rolled nothing forward, and skipped the retry pass,
     # on every tick, for every tenant.
     bad = _stale_claimed_run(session, tenant, name="bad")
     good = _stale_claimed_run(session, tenant, name="good")
@@ -573,7 +572,7 @@ def test_one_failing_claim_does_not_stop_the_sweep_or_the_retry_pass(session, te
 
     mocker.patch.object(service, "reclaim_run", side_effect=flaky)
     log = mocker.patch.object(service, "log")
-    retries = mocker.spy(SchedulerService, "_enqueue_retries")
+    retries = mocker.spy(SchedulerService, "_enqueue_due_runs")
 
     SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
 
@@ -671,10 +670,31 @@ def test_the_scheduled_pass_costs_one_query_per_pipeline_plus_the_list(session, 
     session.commit()
 
     svc = SchedulerService(session=session)
-    n = _statements_during(session, svc._enqueue_scheduled_runs)
+    n = _statements_during(session, svc._enqueue_due_runs)
 
     assert n <= 1 + len(pipelines)
 
+
+
+def test_a_tick_reads_each_pipelines_latest_run_once(session, tenant):
+    # #135: the scheduled pass and the retry pass each loaded every active pipeline and its
+    # latest run, two of each per tick.
+    pipelines = [
+        _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name=f"t{i}")
+        for i in range(6)
+    ]
+    now = datetime.now(timezone.utc)
+    for p in pipelines:
+        session.add(PipelineRun(
+            id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id, status=RunStatus.SUCCEEDED,
+            queued_at=now, started_at=now, completed_at=now,
+        ))
+    session.commit()
+
+    n = _statements_during(session, SchedulerService(session=session).tick)
+
+    # The stale-claim sweep's one query, the pipeline list, then one latest run each.
+    assert n <= 2 + len(pipelines)
 
 def test_an_active_latest_run_stops_a_due_pipeline_from_queueing_another(session, tenant, mocker):
     # Guards the inference above: with a RUNNING run the pipeline is long overdue by its
@@ -689,7 +709,7 @@ def test_an_active_latest_run_stops_a_due_pipeline_from_queueing_another(session
     session.commit()
     insert = mocker.spy(SchedulerService, "_try_insert_run")
 
-    SchedulerService(session=session)._enqueue_scheduled_runs()
+    SchedulerService(session=session)._enqueue_due_runs()
 
     insert.assert_not_called()
 
