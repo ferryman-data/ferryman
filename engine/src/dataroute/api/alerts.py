@@ -1,4 +1,3 @@
-import uuid
 from datetime import datetime, timezone
 
 from cryptography.fernet import InvalidToken
@@ -16,11 +15,7 @@ _MAX_LIMIT = 200
 
 
 def _channel(db, tenant_id, channel_id) -> AlertChannel:
-    try:
-        cid = uuid.UUID(str(channel_id))
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Alert channel not found")
-    channel = db.get(AlertChannel, cid)
+    channel = db.get(AlertChannel, channel_id)
     if channel is None or channel.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Alert channel not found")
     return channel

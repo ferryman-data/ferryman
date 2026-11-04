@@ -178,6 +178,13 @@ def test_another_tenant_s_credential_is_not_found(client, user, api_engine, tena
     assert client.get("/cloud-credentials").json() == []
 
 
+def test_a_malformed_credential_id_is_a_422(client, user):
+    # #135: parsed by hand into a 404, where every other route lets FastAPI answer 422.
+    _login(client, user)
+    assert client.get("/cloud-credentials/nope").status_code == 422
+    assert client.delete("/cloud-credentials/nope").status_code == 422
+
+
 def test_the_test_signs_in_with_the_stored_secret(client, user, monkeypatch):
     seen = {}
 

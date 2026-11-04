@@ -1,4 +1,3 @@
-import uuid
 
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
@@ -16,11 +15,7 @@ from dataroute.errors import CloudError
 
 
 def _credential(db, tenant_id, credential_id) -> CloudCredential:
-    try:
-        cid = uuid.UUID(str(credential_id))
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Cloud credential not found")
-    row = db.get(CloudCredential, cid)
+    row = db.get(CloudCredential, credential_id)
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Cloud credential not found")
     return row

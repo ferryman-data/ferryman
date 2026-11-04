@@ -116,6 +116,14 @@ def test_another_tenant_s_channel_is_a_404(client, user, api_engine):
     assert client.get("/alerts/channels").json() == []
 
 
+def test_a_malformed_channel_id_is_a_422(client, user):
+    # #135: parsed by hand into a 404, where every other route lets FastAPI answer 422.
+    _login(client, user)
+    assert client.patch("/alerts/channels/nope", json={"enabled": False}).status_code == 422
+    assert client.delete("/alerts/channels/nope").status_code == 422
+    assert client.post("/alerts/channels/nope/test").status_code == 422
+
+
 def _other_tenant(s):
     t = Tenant(id=uuid.uuid4(), name="other")
     s.add(t)
