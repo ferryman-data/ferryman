@@ -18,6 +18,7 @@ import { listStatus } from '../lib/listState'
 import { schemaChangeText } from '../lib/schemaChanges'
 import StageProgress from './StageProgress'
 import { FullText } from './Tooltip'
+import EmptyRow from './EmptyRow'
 
 interface Props {
   // null until the first response; the page shows a load error itself.
@@ -97,22 +98,16 @@ export default function RunsTable({
                 </td>
               </tr>
             )}
-            {listStatus(runs, error) === 'empty' && (
-              <tr>
-                <td colSpan={showPipeline ? 7 : 6} className="muted">
-                  {onClearFilters ? (
-                    <>
-                      No runs match these filters ·{' '}
-                      <button type="button" className="link" onClick={onClearFilters}>
-                        Clear filters
-                      </button>
-                    </>
-                  ) : (
-                    'No runs yet.'
-                  )}
-                </td>
-              </tr>
-            )}
+            {listStatus(runs, error) === 'empty' &&
+              (onClearFilters ? (
+                <EmptyRow
+                  colSpan={showPipeline ? 7 : 6}
+                  title="No runs match these filters"
+                  clear={{ label: 'Clear filters', onClick: onClearFilters }}
+                />
+              ) : (
+                <EmptyRow colSpan={showPipeline ? 7 : 6} title="No runs yet" />
+              ))}
           </tbody>
         </table>
       </div>

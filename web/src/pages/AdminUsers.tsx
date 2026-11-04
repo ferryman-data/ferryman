@@ -14,6 +14,7 @@ import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
 import { newPasswordNote, newPasswordReady } from '../lib/password'
+import EmptyRow from '../components/EmptyRow'
 
 export default function AdminUsers() {
   const { user: me } = useAuth()
@@ -253,13 +254,7 @@ export default function AdminUsers() {
                 </td>
               </tr>
             )}
-            {listStatus(users, error) === 'empty' && (
-              <tr>
-                <td colSpan={3} className="empty">
-                  <span className="empty-t">No users</span>
-                </td>
-              </tr>
-            )}
+            {listStatus(users, error) === 'empty' && <EmptyRow colSpan={3} title="No users" />}
           </tbody>
         </table>
       </div>

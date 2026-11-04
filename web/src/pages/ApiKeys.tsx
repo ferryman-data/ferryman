@@ -21,6 +21,7 @@ import { listStatus } from '../lib/listState'
 import { groupPermissions } from '../lib/roles'
 import { relativeTime, shortWhen } from '../lib/runs'
 import { useToast } from '../toast/ToastContext'
+import EmptyRow from '../components/EmptyRow'
 
 export default function ApiKeys() {
   const can = useCan()
@@ -281,22 +282,16 @@ export default function ApiKeys() {
               </tr>
             )}
             {status === 'empty' && createdBy && (
-              <tr>
-                <td colSpan={8} className="muted">
-                  No working or expired keys were made by this person ·{' '}
-                  <button type="button" className="link" onClick={() => setCreatedBy('')}>
-                    Show all
-                  </button>
-                </td>
-              </tr>
+              <EmptyRow
+                colSpan={8}
+                title="No working or expired keys were made by this person"
+                clear={{ label: 'Show all', onClick: () => setCreatedBy('') }}
+              />
             )}
             {status === 'empty' && !createdBy && (
-              <tr>
-                <td colSpan={8} className="empty">
-                  <span className="empty-t">No API keys</span>
-                  <span className="muted small">Create one to call the API from a script or CI job.</span>
-                </td>
-              </tr>
+              <EmptyRow colSpan={8} title="No API keys">
+                Create one to call the API from a script or CI job.
+              </EmptyRow>
             )}
           </tbody>
         </table>

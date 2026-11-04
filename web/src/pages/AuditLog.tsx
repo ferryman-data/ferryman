@@ -8,6 +8,7 @@ import { listStatus } from '../lib/listState'
 import { useLatestRequest } from '../lib/latest'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { shortWhen } from '../lib/runs'
+import EmptyRow from '../components/EmptyRow'
 
 export default function AuditLog() {
   const [events, setEvents] = useState<AuditEvent[] | null>(null)
@@ -80,22 +81,16 @@ export default function AuditLog() {
                 </td>
               </tr>
             )}
-            {status === 'empty' && (
-              <tr>
-                <td colSpan={5} className="muted">
-                  {area ? (
-                    <>
-                      No events match this filter ·{' '}
-                      <button type="button" className="link" onClick={() => setArea('')}>
-                        Clear filter
-                      </button>
-                    </>
-                  ) : (
-                    'No events yet.'
-                  )}
-                </td>
-              </tr>
-            )}
+            {status === 'empty' &&
+              (area ? (
+                <EmptyRow
+                  colSpan={5}
+                  title="No events match this filter"
+                  clear={{ label: 'Clear filter', onClick: () => setArea('') }}
+                />
+              ) : (
+                <EmptyRow colSpan={5} title="No events yet" />
+              ))}
             {(events ?? []).map((e) => {
               const detail = detailText(e)
               const isOpen = open === e.id

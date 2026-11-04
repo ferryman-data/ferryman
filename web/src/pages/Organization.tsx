@@ -12,6 +12,7 @@ import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
 import { useToast } from '../toast/ToastContext'
+import EmptyRow from '../components/EmptyRow'
 
 // A deployment is one organization: every user, connection, pipeline and key belongs to it. Its
 // settings are its name, shown in the sidebar, and its cloud credentials, which connections can
@@ -243,14 +244,9 @@ function CloudCredentials() {
               </tr>
             )}
             {status === 'empty' && (
-              <tr>
-                <td colSpan={5} className="empty">
-                  <span className="empty-t">No cloud credentials</span>
-                  <span className="muted small">
-                    Add an Azure service principal or an AWS access key for connections to sign in with.
-                  </span>
-                </td>
-              </tr>
+              <EmptyRow colSpan={5} title="No cloud credentials">
+                Add an Azure service principal or an AWS access key for connections to sign in with.
+              </EmptyRow>
             )}
           </tbody>
         </table>

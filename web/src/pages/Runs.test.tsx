@@ -141,7 +141,7 @@ describe('Runs empty state', () => {
     vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
     render(<Runs />, { wrapper: MemoryRouter })
     expect(screen.getByText('Loading…')).toBeInTheDocument()
-    expect(screen.queryByText('No runs yet.')).toBeNull()
+    expect(screen.queryByText('No runs yet')).toBeNull()
   })
 
   it('does not claim there are no runs when the load failed', async () => {
@@ -150,7 +150,7 @@ describe('Runs empty state', () => {
     vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
     render(<Runs />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText(/gateway timeout/)).toBeInTheDocument())
-    expect(screen.queryByText('No runs yet.')).toBeNull()
+    expect(screen.queryByText('No runs yet')).toBeNull()
   })
 })
 

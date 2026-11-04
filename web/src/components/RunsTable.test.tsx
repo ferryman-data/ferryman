@@ -242,7 +242,7 @@ describe('RunsTable', () => {
   it('says the filters matched nothing, and offers to clear them', () => {
     const clear = vi.fn()
     render(<RunsTable runs={[]} onClearFilters={clear} />)
-    expect(screen.queryByText('No runs yet.')).toBeNull()
+    expect(screen.queryByText('No runs yet')).toBeNull()
     expect(screen.getByText(/No runs match these filters/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
     expect(clear).toHaveBeenCalled()

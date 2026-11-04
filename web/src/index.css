@@ -2481,6 +2481,10 @@ td.empty .empty-t {
   font-weight: var(--fw-medium);
   margin-bottom: var(--space-1);
 }
+td.empty .empty-action {
+  display: block;
+  margin-top: var(--space-2);
+}
 
 /* Spec bar (pipeline detail) */
 .spec {

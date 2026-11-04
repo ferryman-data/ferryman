@@ -256,6 +256,6 @@ describe('Alerts', () => {
     renderPage()
     expect(await screen.findByText('No alert channels')).toBeInTheDocument()
     expect(screen.getByText(/failures are only visible here/)).toBeInTheDocument()
-    expect(screen.getByText('No alerts yet.')).toBeInTheDocument()
+    expect(screen.getByText('No alerts yet')).toBeInTheDocument()
   })
 })

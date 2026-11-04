@@ -15,6 +15,7 @@ import { listStatus } from '../lib/listState'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { shortWhen } from '../lib/runs'
 import { useToast } from '../toast/ToastContext'
+import EmptyRow from '../components/EmptyRow'
 
 const FORMATS = [
   { value: 'slack', label: 'Slack', hint: 'A text line; Slack and Mattermost incoming webhooks take it.' },
@@ -286,14 +287,9 @@ export default function Alerts() {
               </tr>
             )}
             {channelStatus === 'empty' && (
-              <tr>
-                <td colSpan={5} className="empty">
-                  <span className="empty-t">No alert channels</span>
-                  <span className="muted small">
-                    Until one is added, failures are only visible here and on each pipeline.
-                  </span>
-                </td>
-              </tr>
+              <EmptyRow colSpan={5} title="No alert channels">
+                Until one is added, failures are only visible here and on each pipeline.
+              </EmptyRow>
             )}
           </tbody>
         </table>
@@ -355,13 +351,7 @@ export default function Alerts() {
                 </td>
               </tr>
             )}
-            {deliveryStatus === 'empty' && (
-              <tr>
-                <td colSpan={6} className="muted">
-                  No alerts yet.
-                </td>
-              </tr>
-            )}
+            {deliveryStatus === 'empty' && <EmptyRow colSpan={6} title="No alerts yet" />}
           </tbody>
         </table>
       </div>
