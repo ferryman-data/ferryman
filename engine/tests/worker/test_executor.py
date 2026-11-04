@@ -354,9 +354,6 @@ def test_executor_succeeds(session, tenant):
     assert run.records_written == 1
     assert run.completed_at is not None
 
-    session.refresh(pipeline)
-    assert pipeline.active_run_id is None
-
     claim = session.scalar(sa.select(RunClaim).where(RunClaim.run_id == run.id))
     assert claim is None
 
@@ -386,9 +383,6 @@ def test_executor_fails_on_source_error(session, tenant):
     assert run.status == RunStatus.FAILED
     assert "connection refused" in run.error_message
     assert run.completed_at is not None
-
-    session.refresh(pipeline)
-    assert pipeline.active_run_id is None
 
     claim = session.scalar(sa.select(RunClaim).where(RunClaim.run_id == run.id))
     assert claim is None

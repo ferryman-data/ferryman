@@ -40,12 +40,6 @@ def reclaim_run(session: Session, run: PipelineRun) -> None:
     )
     if reclaimed.rowcount and values["status"] == RunStatus.FAILED:
         record_run_finished(session, run.id)
-    if reclaimed.rowcount:
-        session.execute(
-            sa.update(Pipeline)
-            .where(Pipeline.id == run.pipeline_id, Pipeline.active_run_id == run.id)
-            .values(active_run_id=None)
-        )
 
 
 def startup_cleanup(session: Session, worker_id: str, grace_seconds: float) -> None:

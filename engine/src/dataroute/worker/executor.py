@@ -511,8 +511,6 @@ class RunExecutor:
                     )
             try:
                 self._session.rollback()
-                if pipeline is not None:
-                    self._clear_active_run(pipeline, run)
                 # Only a recorded terminal status releases the claim. Without one the claim
                 # is what lets the sweep find the run; with a lost claim it is someone else's.
                 if finished:
@@ -714,14 +712,6 @@ class RunExecutor:
         if checkpoint.get("cursor_column") != cursor_column:
             return None
         return checkpoint.get("cursor_value")
-
-    def _clear_active_run(self, pipeline: Pipeline, run: PipelineRun) -> None:
-        self._session.execute(
-            sa.update(Pipeline)
-            .where(Pipeline.id == pipeline.id, Pipeline.active_run_id == run.id)
-            .values(active_run_id=None)
-        )
-        self._session.commit()
 
     def _delete_claim(self, run_id: uuid.UUID, token: uuid.UUID | None) -> None:
         self._session.execute(

@@ -40,7 +40,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Migrations are hand-written and sequential (`0035` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
-- `pipelines.active_run_id` has no FK (circular), and nothing sets it.
+- `pipelines.active_run_id` has no FK (circular), and nothing sets, clears or reads it: the one-active-run index is the guard.
 
 ## Tests (why: `docs/decisions/testing-ci-branching.md`)
 
