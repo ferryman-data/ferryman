@@ -11,7 +11,7 @@ from cryptography.fernet import Fernet
 from dataroute import alerts
 from dataroute.connectors import endpoints
 from dataroute.alerts import (
-    RECOVERED, RUN_FAILED, SLA_MET, SLA_MISSED, SendError, channel_url_resolver, check_sla,
+    RECOVERED, RUN_FAILED, SLA_MET, SLA_MISSED, channel_url_resolver, check_sla,
     deliver_due, headline, on_run_finished, record_run_finished, render,
 )
 from dataroute.connectors.endpoints import Endpoint
@@ -26,6 +26,7 @@ from dataroute.enums import (
 )
 from dataroute.secrets import build_fernet
 from dataroute.worker.cleanup import reclaim_run
+from dataroute.errors import SendError
 
 KEY = Fernet.generate_key().decode()
 NOW = datetime.now(timezone.utc)

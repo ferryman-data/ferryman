@@ -5,7 +5,7 @@ import sqlalchemy as sa
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
 
-from dataroute.alerts import SendError
+from dataroute.errors import SendError
 from dataroute.db.models.alert import AlertChannel, AlertDelivery
 from dataroute.db.models.audit import AuditEvent
 from dataroute.db.models.secret import Secret

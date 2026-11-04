@@ -20,6 +20,7 @@ from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_slot import PipelineSlot
 from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.connection import Connection
+from dataroute.errors import CloudError
 
 
 def _make_full_pipeline(session, tenant):
@@ -1188,7 +1189,7 @@ def test_a_run_signs_in_with_a_token_from_the_connection_s_cloud_credential(sess
     def token(settings, secret, scope):
         assert (secret, scope) == ("cloud-secret", cloud.AZURE_POSTGRES_SCOPE)
         if refused:
-            raise cloud.CloudError("Microsoft Entra refused the sign-in: AADSTS7000215: Invalid client secret provided.")
+            raise CloudError("Microsoft Entra refused the sign-in: AADSTS7000215: Invalid client secret provided.")
         return "fresh-token"
 
     monkeypatch.setattr(cloud, "azure_token", token)

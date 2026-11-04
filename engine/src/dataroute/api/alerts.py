@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from dataroute import alerts as engine
 from dataroute.db.models.alert import AlertChannel, AlertDelivery
 from dataroute.db.models.secret import Secret
+from dataroute.errors import SendError
 
 _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 200
@@ -30,7 +31,7 @@ def _checked_host(url: str) -> str:
     # sent is refused when it is entered.
     try:
         return engine.check_url(url)
-    except engine.SendError as exc:
+    except SendError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
@@ -113,7 +114,7 @@ def send_test(db, fernet, tenant_id, channel_id) -> dict:
     except InvalidToken:
         # DATAROUTE_SECRET_KEY changed since the URL was stored: it has to be entered again.
         error = "The stored URL can't be decrypted with any key in DATAROUTE_SECRET_KEY; change the URL"
-    except engine.SendError as exc:
+    except SendError as exc:
         error = str(exc)
     now = datetime.now(timezone.utc)
     db.add(AlertDelivery(
