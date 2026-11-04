@@ -26,11 +26,6 @@ export default function Organization() {
             Everyone who signs in here works in this one organization. Its name shows in the sidebar.
           </span>
         </div>
-        {can('cloud_credentials:create') && (
-          <Link to="/admin/organization/cloud-credentials/new" className="btn">
-            New cloud credential
-          </Link>
-        )}
       </div>
       {can('organization:update') && <OrganizationName />}
       {can('cloud_credentials:view') && <CloudCredentials />}
@@ -64,25 +59,28 @@ function OrganizationName() {
   }
 
   return (
-    <form
-      className="card form"
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (!busy && name.trim() && !unchanged) void save()
-      }}
-    >
-      {error && <p className="error">{error}</p>}
-      <label>
-        Name
-        <input value={name} maxLength={255} onChange={(e) => setNameEdit(e.target.value)} />
-      </label>
-      <div className="actions">
-        <button type="submit" disabled={busy || !name.trim() || unchanged}>
-          {busy ? 'Saving…' : 'Save name'}
-        </button>
-      </div>
-    </form>
+    <>
+      <div className="label">Organization name</div>
+      <form
+        className="card form"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!busy && name.trim() && !unchanged) void save()
+        }}
+      >
+        {error && <p className="error">{error}</p>}
+        <label>
+          Name
+          <input value={name} maxLength={255} onChange={(e) => setNameEdit(e.target.value)} />
+        </label>
+        <div className="actions">
+          <button type="submit" disabled={busy || !name.trim() || unchanged}>
+            {busy ? 'Saving…' : 'Save name'}
+          </button>
+        </div>
+      </form>
+    </>
   )
 }
 
@@ -153,7 +151,14 @@ function CloudCredentials() {
   const status = listStatus(credentials, error)
   return (
     <>
-      <div className="label">Cloud credentials</div>
+      <div className="section-head">
+        <div className="label">Cloud credentials</div>
+        {can('cloud_credentials:create') && (
+          <Link to="/admin/organization/cloud-credentials/new" className="btn">
+            New cloud credential
+          </Link>
+        )}
+      </div>
       <p className="muted small">
         Sign-ins to Azure and AWS that connections can use instead of a database password. Their secrets are
         stored encrypted and never shown again.

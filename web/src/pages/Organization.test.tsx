@@ -110,6 +110,14 @@ describe('Organization cloud credentials', () => {
     )
   })
 
+  it('puts New cloud credential by the credentials, not above the name form', async () => {
+    signInAs('ADMIN')
+    renderPage()
+    const link = await screen.findByRole('link', { name: 'New cloud credential' })
+    expect(link.closest('.section-head')).toHaveTextContent('Cloud credentials')
+    expect(link.closest('.page-head')).toBeNull()
+  })
+
   it('says what a credential is for when there are none', async () => {
     signInAs('ADMIN', { tenant_name: 'default' })
     renderPage()
