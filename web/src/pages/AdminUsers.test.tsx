@@ -105,9 +105,9 @@ describe('AdminUsers actions', () => {
   it('creates a user with the chosen role', async () => {
     renderPage([me])
     const create = vi.spyOn(api, 'createUser').mockResolvedValue(other)
-    await waitFor(() => expect(screen.getByText('+ New user')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('New user')).toBeInTheDocument())
 
-    fireEvent.click(screen.getByText('+ New user'))
+    fireEvent.click(screen.getByText('New user'))
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@x.dev' } })
     fireEvent.change(screen.getByLabelText('Initial password'), { target: { value: 'password-1' } })
     fireEvent.click(screen.getByText('Create user'))
@@ -120,8 +120,8 @@ describe('AdminUsers actions', () => {
   it('creates through a real form submit, so the primary style applies', async () => {
     // UX-02: "Create user" was a type="button" and rendered as an unstyled browser button.
     renderPage([me])
-    await waitFor(() => expect(screen.getByText('+ New user')).toBeInTheDocument())
-    fireEvent.click(screen.getByText('+ New user'))
+    await waitFor(() => expect(screen.getByText('New user')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('New user'))
     const button = screen.getByRole('button', { name: 'Create user' })
     expect(button).toHaveAttribute('type', 'submit')
     expect(button.closest('form')).not.toBeNull()
@@ -130,8 +130,8 @@ describe('AdminUsers actions', () => {
   it('creates in a dialog, which keeps what was typed when the server refuses it', async () => {
     renderPage([me])
     vi.spyOn(api, 'createUser').mockRejectedValue(new ApiError(409, 'Email already registered'))
-    await waitFor(() => expect(screen.getByText('+ New user')).toBeInTheDocument())
-    fireEvent.click(screen.getByText('+ New user'))
+    await waitFor(() => expect(screen.getByText('New user')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('New user'))
     const dialog = screen.getByRole('dialog', { name: 'New user' })
     fireEvent.change(within(dialog).getByLabelText('Email'), { target: { value: 'taken@x.dev' } })
     fireEvent.change(within(dialog).getByLabelText('Initial password'), { target: { value: 'password-1' } })
@@ -142,8 +142,8 @@ describe('AdminUsers actions', () => {
 
   it('closes only the role list on Escape, not the dialog with what was typed', async () => {
     renderPage([me])
-    await waitFor(() => expect(screen.getByText('+ New user')).toBeInTheDocument())
-    fireEvent.click(screen.getByText('+ New user'))
+    await waitFor(() => expect(screen.getByText('New user')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('New user'))
     const dialog = screen.getByRole('dialog', { name: 'New user' })
     const trigger = within(dialog).getByRole('combobox', { name: 'Role' })
     fireEvent.click(trigger)
@@ -155,15 +155,15 @@ describe('AdminUsers actions', () => {
 
   it('will not submit an incomplete new user', async () => {
     renderPage([me])
-    await waitFor(() => expect(screen.getByText('+ New user')).toBeInTheDocument())
-    fireEvent.click(screen.getByText('+ New user'))
+    await waitFor(() => expect(screen.getByText('New user')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('New user'))
     expect(screen.getByText('Create user')).toBeDisabled()
   })
 
   it('will not submit a password the API would reject as too short', async () => {
     renderPage([me])
-    await waitFor(() => expect(screen.getByText('+ New user')).toBeInTheDocument())
-    fireEvent.click(screen.getByText('+ New user'))
+    await waitFor(() => expect(screen.getByText('New user')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('New user'))
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@x.dev' } })
     fireEvent.change(screen.getByLabelText('Initial password'), { target: { value: 'short' } })
     expect(screen.getByText('Create user')).toBeDisabled()
@@ -314,7 +314,7 @@ describe('AdminUsers permissions', () => {
   it('offers New user only with users:create', async () => {
     renderPage([me, other], viewerWith(without('users:create')))
     await waitFor(() => expect(screen.getByText('member@x.dev')).toBeInTheDocument())
-    expect(screen.queryByText('+ New user')).toBeNull()
+    expect(screen.queryByText('New user')).toBeNull()
   })
 
   it('offers Reset password only with users:update', async () => {

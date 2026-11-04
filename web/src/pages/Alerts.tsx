@@ -178,7 +178,7 @@ export default function Alerts() {
             key is two weeks from expiring.
           </span>
         </div>
-        {can('alerts:create') && <button onClick={openCreate}>+ New channel</button>}
+        {can('alerts:create') && <button onClick={openCreate}>New channel</button>}
       </div>
 
       {error && <p className="error">{error}</p>}

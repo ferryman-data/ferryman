@@ -62,7 +62,7 @@ const renderPage = (url = '/admin/api-keys') =>
     </MemoryRouter>,
   )
 const newKey = async () => {
-  fireEvent.click(await screen.findByRole('link', { name: '+ New key' }))
+  fireEvent.click(await screen.findByRole('link', { name: 'New API key' }))
   await screen.findByRole('heading', { level: 1, name: /New API key/ })
 }
 
@@ -230,7 +230,7 @@ describe('API keys', () => {
     const permissions = vi.spyOn(api, 'apiKeyPermissions')
     renderPage()
     await rowOf('ci-deploy')
-    expect(screen.queryByRole('link', { name: '+ New key' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'New API key' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Revoke ci-deploy' })).toBeNull()
     expect(permissions).not.toHaveBeenCalled()
   })

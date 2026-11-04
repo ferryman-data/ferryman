@@ -104,7 +104,7 @@ export default function Connections() {
         </div>
         {can('connections:create') && (
           <Link to="/connections/new" className="btn">
-            + New connection
+            New connection
           </Link>
         )}
       </div>

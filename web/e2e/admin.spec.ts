@@ -6,7 +6,7 @@ test('a role is made on its own page, then given to a new user from a dialog', a
   await signIn(page)
 
   await page.goto('/admin/roles')
-  await page.getByRole('link', { name: '+ New role' }).click()
+  await page.getByRole('link', { name: 'New role' }).click()
   await expect(page.getByRole('heading', { level: 1, name: /New role/ })).toBeVisible()
   await page.getByRole('textbox', { name: 'Name' }).fill(role)
   await page.getByLabel('See run history').check()
@@ -17,7 +17,7 @@ test('a role is made on its own page, then given to a new user from a dialog', a
   await expect(page.getByLabel('See run history')).toBeChecked()
 
   await page.goto('/admin/users')
-  await page.getByRole('button', { name: '+ New user' }).click()
+  await page.getByRole('button', { name: 'New user' }).click()
   const dialog = page.getByRole('dialog', { name: 'New user' })
   await dialog.getByRole('textbox', { name: 'Email' }).fill(email)
   await dialog.getByLabel('Initial password').fill('e2e-password')

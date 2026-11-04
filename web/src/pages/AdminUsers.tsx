@@ -159,7 +159,7 @@ export default function AdminUsers() {
             Who can sign in, and which role each person has. Roles decide what they may do.
           </span>
         </div>
-        {can('users:create') && <button onClick={openCreate}>+ New user</button>}
+        {can('users:create') && <button onClick={openCreate}>New user</button>}
       </div>
 
       {error && <p className="error">{error}</p>}

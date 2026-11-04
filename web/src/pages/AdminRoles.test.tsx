@@ -72,7 +72,7 @@ const open = async (name: string) => {
   await screen.findByText('See pipelines')
 }
 const newRole = async () => {
-  fireEvent.click(await screen.findByRole('link', { name: '+ New role' }))
+  fireEvent.click(await screen.findByRole('link', { name: 'New role' }))
   await screen.findByText('See pipelines')
 }
 const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement
@@ -263,7 +263,7 @@ describe('Roles page', () => {
     stub()
     renderPage()
     await screen.findByText('Operators')
-    expect(screen.queryByRole('link', { name: '+ New role' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'New role' })).toBeNull()
     await open('Operators')
     expect(box('See pipelines').disabled).toBe(true)
     expect(screen.queryByRole('button', { name: 'Save role' })).toBeNull()

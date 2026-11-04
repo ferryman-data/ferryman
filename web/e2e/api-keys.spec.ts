@@ -8,7 +8,7 @@ test('a key is shown once, works as a bearer token, and stops working when revok
   const name = uid('e2e-key')
   await signIn(page)
   await page.goto('/admin/api-keys')
-  await page.getByRole('link', { name: '+ New key' }).click()
+  await page.getByRole('link', { name: 'New API key' }).click()
   await expect(page.getByRole('heading', { level: 1, name: /New API key/ })).toBeVisible()
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill(name)
   // Ticking a permission ticks what it needs: viewing pipelines needs viewing runs.

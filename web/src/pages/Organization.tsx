@@ -28,7 +28,7 @@ export default function Organization() {
         </div>
         {can('cloud_credentials:create') && (
           <Link to="/admin/organization/cloud-credentials/new" className="btn">
-            + New cloud credential
+            New cloud credential
           </Link>
         )}
       </div>
