@@ -1,6 +1,6 @@
 [project]
 name = "dataroute-engine"
-version = "0.10.0"
+version = "0.10.1"
 description = "DataRoute pipeline engine"
 requires-python = ">=3.12"
 dependencies = [
