@@ -1,0 +1,21 @@
+/* Tables and code blocks widen to 960px where the screen has room; prose keeps the default
+   theme's 688px, about 91 characters a line. Measured in docs/decisions/testing-ci-branching.md
+   (2026-11-04). */
+
+:root {
+  /* The theme's calcs from its 1440px breakpoint up assume the cap is never above the viewport,
+     so between 1440px and 1616px the cap is the viewport. 1616px leaves 960px for the page:
+     sidebar 272, page padding 64, outline 256, column padding 64. */
+  --vp-layout-max-width: clamp(1440px, 100vw, 1616px);
+}
+
+/* The theme's own rule is scoped (an attribute selector), so this one needs a class more. */
+.VPDoc.has-aside .content .content-container {
+  max-width: 960px;
+}
+
+/* Prose stays at 688px. Tables and code blocks take the column: a code block all of it, so the
+   blocks' edges line up; a table as much as its columns need. */
+.vp-doc > div > :not(table, div[class*='language-']) {
+  max-width: 688px;
+}
