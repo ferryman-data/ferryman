@@ -28,7 +28,9 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None) -> dict:
         "pipeline_name": pipeline.name,
         "status": r.status.value,
         "attempt": r.attempt,
-        "max_attempts": pipeline.max_retries + 1,
+        # None for a run past the pipeline's current limit: its retries were lowered since, and
+        # "attempt 4 of 1" describes nothing.
+        "max_attempts": pipeline.max_retries + 1 if r.attempt <= pipeline.max_retries + 1 else None,
         "retry": retry,
         "next_attempt_at": _iso(next_attempt_at),
         "scheduled_for": _iso(r.scheduled_for),

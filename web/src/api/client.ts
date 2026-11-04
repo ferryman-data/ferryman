@@ -363,7 +363,8 @@ export interface Run {
   pipeline_name: string
   status: string
   attempt: number
-  max_attempts: number
+  // null when the run is past the pipeline's current limit: its retries were lowered since.
+  max_attempts: number | null
   // FAILED runs only, worked out by the API beside the scheduler's retry rule.
   retry: 'exhausted' | 'retried' | 'pending' | 'superseded' | 'inactive' | null
   next_attempt_at: string | null

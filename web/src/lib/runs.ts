@@ -78,7 +78,8 @@ export function retryLine(run: Run): string | null {
   if (run.status === 'CONFIG_ERROR')
     return "Terminal — fix the pipeline configuration; this run won't be retried."
   if (run.status !== 'FAILED') return null
-  const count = `Attempt ${run.attempt} of ${run.max_attempts}`
+  const count =
+    run.max_attempts == null ? `Attempt ${run.attempt}` : `Attempt ${run.attempt} of ${run.max_attempts}`
   switch (run.retry) {
     case 'exhausted':
       return `${count} · retries exhausted`

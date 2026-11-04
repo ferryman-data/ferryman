@@ -161,6 +161,12 @@ describe('retryLine', () => {
     )
   })
 
+  it("gives no total for a run past the pipeline's current limit", () => {
+    expect(retryLine(run({ status: 'FAILED', attempt: 4, max_attempts: null, retry: 'exhausted' }))).toBe(
+      'Attempt 4 · retries exhausted',
+    )
+  })
+
   it('gives the time of a queued retry', () => {
     const at = '2026-10-12T21:46:00Z'
     const line = retryLine(run({ status: 'FAILED', retry: 'retried', next_attempt_at: at }))

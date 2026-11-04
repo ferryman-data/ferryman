@@ -357,7 +357,8 @@ class RunOut(BaseModel):
     pipeline_name: str
     status: str
     attempt: int
-    max_attempts: int
+    # None when the run's attempt is past the pipeline's current limit (its retries lowered since).
+    max_attempts: int | None
     # FAILED runs only: exhausted | retried | pending | superseded | inactive.
     retry: str | None
     next_attempt_at: str | None

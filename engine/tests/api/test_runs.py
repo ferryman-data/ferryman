@@ -429,6 +429,18 @@ def test_a_queued_retry_is_still_retried_after_the_retries_are_lowered(client, u
     assert runs[failed]["next_attempt_at"] == runs[retry]["scheduled_for"]
 
 
+def test_a_run_past_lowered_retries_has_no_attempt_total(client, user, api_engine):
+    # Lowering max_retries from 3 to 0 left an earlier fourth attempt "of 1".
+    first, fourth = _retry_fixture(
+        api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None), (RunStatus.FAILED, 4, None)], max_retries=0
+    )
+    _login(client, user)
+    runs = _by_id(client)
+    assert runs[first]["max_attempts"] == 1
+    assert runs[fourth]["max_attempts"] is None
+    assert runs[fourth]["retry"] == "exhausted"
+
+
 def _statements_for_runs_page(client, api_engine, limit):
     from sqlalchemy import event
 
