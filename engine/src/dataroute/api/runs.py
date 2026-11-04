@@ -51,14 +51,15 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None) -> dict:
 
 def _retry_state(run, pipeline, following):
     # Mirrors the retry branch of scheduler.evaluator.upcoming_run: only the latest run of an ACTIVE pipeline is
-    # retried, while attempt <= max_retries, and the retry is the very next run, at attempt + 1.
+    # retried, while attempt <= max_retries, and the retry is the very next run, at attempt + 1. A retry that
+    # exists is told first: lowering max_retries leaves one already queued, or run, in place.
     if run.status != RunStatus.FAILED:
         return None, None
-    if run.attempt > pipeline.max_retries:
-        return "exhausted", None
     if following is not None and following.attempt == run.attempt + 1:
         pending = following.status == RunStatus.QUEUED
         return "retried", following.scheduled_for if pending else None
+    if run.attempt > pipeline.max_retries:
+        return "exhausted", None
     if following is not None:
         return "superseded", None
     if pipeline.status != PipelineStatus.ACTIVE:
@@ -66,13 +67,10 @@ def _retry_state(run, pipeline, following):
     return "pending", None
 
 
-def _following_runs(session, runs, pipelines) -> dict:
-    # The run right after each failed run that had retries left, for the whole page in two
-    # queries: asked one run at a time, a page of 200 runs made up to 200 more.
-    failed = [
-        r.id for r in runs
-        if r.status == RunStatus.FAILED and r.attempt <= pipelines[r.pipeline_id].max_retries
-    ]
+def _following_runs(session, runs) -> dict:
+    # The run right after each failed run, for the whole page in two queries: asked one run at
+    # a time, a page of 200 runs made up to 200 more.
+    failed = [r.id for r in runs if r.status == RunStatus.FAILED]
     if not failed:
         return {}
     later = aliased(PipelineRun)
@@ -95,7 +93,7 @@ def _serialize_page(session, runs) -> list[dict]:
         p.id: p
         for p in session.scalars(select(Pipeline).where(Pipeline.id.in_({r.pipeline_id for r in runs})))
     }
-    following = _following_runs(session, runs, pipelines)
+    following = _following_runs(session, runs)
     return [
         _serialize(r, p, *_retry_state(r, p, following.get(r.id)))
         for r in runs

@@ -417,6 +417,18 @@ def test_retry_matches_the_attempt_that_followed_this_run(client, user, api_engi
 
 
 
+def test_a_queued_retry_is_still_retried_after_the_retries_are_lowered(client, user, api_engine):
+    # Lowering max_retries leaves a retry already queued in place: the run it follows was said
+    # to be out of retries, with no time for the retry that was coming.
+    failed, retry = _retry_fixture(
+        api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None), (RunStatus.QUEUED, 2, 120)], max_retries=0
+    )
+    _login(client, user)
+    runs = _by_id(client)
+    assert runs[failed]["retry"] == "retried"
+    assert runs[failed]["next_attempt_at"] == runs[retry]["scheduled_for"]
+
+
 def _statements_for_runs_page(client, api_engine, limit):
     from sqlalchemy import event
 
