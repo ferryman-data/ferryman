@@ -182,8 +182,9 @@ class PipelineValidateRequest(BaseModel):
     # Checked as create checks them when sent; the wizard asks before the schedule is chosen.
     schedule_type: str | None = None
     schedule_config: dict | None = None
-    max_retries: MaxRetries | None = None
-    retry_delay_seconds: RetryDelay | None = None
+    # As create takes them: not sent is the default, null is refused.
+    max_retries: MaxRetries = DEFAULT_MAX_RETRIES
+    retry_delay_seconds: RetryDelay = DEFAULT_RETRY_DELAY_SECONDS
 
 
 class PipelineCreate(BaseModel):

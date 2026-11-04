@@ -1836,6 +1836,9 @@ def test_retries_outside_their_bounds_or_not_integers_are_refused(client, user, 
     assert client.post("/pipelines", json=_payload(s, d, **over)).status_code == 422
     p = client.post("/pipelines", json=_payload(s, d)).json()
     assert client.patch(f"/pipelines/{p['id']}", json=over).status_code == 422
+    # Pre-flight refuses them too, rather than passing what create and update refuse.
+    body = {k: v for k, v in _payload(s, d, **over).items() if k not in ("name", "stream")}
+    assert client.post("/pipelines/validate", json=body).status_code == 422
 
 
 def test_a_last_retry_waiting_more_than_a_day_is_refused(client, user):

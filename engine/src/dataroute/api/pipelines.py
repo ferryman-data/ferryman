@@ -27,7 +27,7 @@ from dataroute.connectors.validation import (
     validate_target_config,
 )
 from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import DEFAULT_MAX_RETRIES, DEFAULT_RETRY_DELAY_SECONDS, Pipeline
+from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.pipeline_slot import PipelineSlot
 from dataroute.db.models.run_claim import RunClaim
@@ -407,10 +407,7 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
             _check_schedule_config(schedule_type[0], payload.schedule_config)
         elif payload.schedule_config:
             raise HTTPException(status_code=400, detail="schedule_config needs its schedule_type")
-        _check_retries(
-            DEFAULT_MAX_RETRIES if payload.max_retries is None else payload.max_retries,
-            DEFAULT_RETRY_DELAY_SECONDS if payload.retry_delay_seconds is None else payload.retry_delay_seconds,
-        )
+        _check_retries(payload.max_retries, payload.retry_delay_seconds)
     except HTTPException as exc:
         return {"valid": False, "errors": [exc.detail]}
     dst_row = _config_row(session, tenant_id, payload.destination_connection_id, "destination")
