@@ -554,3 +554,13 @@ Issue #143, items 5 to 7.
 - **Overview counts runs in flight with `isActive`** (`lib/runs.ts`), the one list of stages, where it had its own literal list.
 - **Organization:** "New cloud credential" sat in the page head, above the name form it has nothing to do with. It moved to the cloud credentials section's own heading (`.section-head`, a heading row with its action), and the name form got its section title, "Organization name". The access-role names fetch was `.catch(() => {})`: a failure showed role ids with no word. It has its own error slot now, beside the credentials'.
 - **New user** asks for the initial password twice, as Reset password does (`newPasswordReady`, `newPasswordNote`), and the email field has `maxLength` 320, the column's and `schemas.Email`'s.
+
+## Pages keep their heading while they load or fail (2026-11-04)
+
+Issue #140, from the 2026-10-28 full-stack review.
+
+- **Was:** the edit pages and the pipeline page answered a failed load with a bare `<p className="error">` and loading with `<div className="muted">Loading…</div>`, with no `page-head` and no `h1` (only the pipeline page's error kept a breadcrumb), against "every page has exactly one h1".
+- **Now:** one component, `components/PageState`, heads a page that hasn't loaded, or couldn't, with its section alone (`Pipelines`, `Connections`, `Roles`, `Organization`), linked back, and shows the error or "Loading…" under it. `Breadcrumb` now links any crumb that has a page, the last one included, which only a section-only trail uses.
+- **Forms wait for what they are built from:** New role, New connection and New API key rendered their form at once, a permission grid with no boxes or a connector picker with none, and kept it under the error when the catalog failed. They show "Loading…" until it arrives, and the error alone if it doesn't. The connection and role edit pages wait for their catalogs as well as the object. New API key was not named in the issue; it had the same fault.
+- **Breadcrumbs: two shapes, one rule,** decided rather than changed. The issue counted three shapes. The pipeline and connection edit pages live at `/…/:id/edit` and end with the action (`Edit`); the role and cloud credential pages live at `/…/:id`, the object's own page, which is read-only for a built-in role or without the update permission, so they are `Section / Object`, as the pipeline page is. An `Edit` crumb on them would have depended on permissions. A connection's crumb isn't linked because it has no page of its own (#137 proposes one).
+- **Two loading styles, kept:** the app shell's `.loading` fills the viewport before any layout exists; a page's "Loading…" sits in its place in the layout (`muted`). They are two jobs.
