@@ -12,8 +12,9 @@ Every cloud sign-in needs:
 - **A database user for the cloud identity** (below). Postgres names it in **User**; Azure SQL
   takes it from the token, so its User field goes away.
 - The API and the workers can reach the cloud's sign-in host: `login.microsoftonline.com` for
-  Azure; for AWS, STS only when the credential assumes a role (an RDS token is signed without
-  calling AWS).
+  Azure. For AWS, the API reaches STS for **Test sign-in**, which always asks it who the key is;
+  a connection's sign-in needs STS only when the credential assumes a role (an RDS token is
+  signed without calling AWS).
 
 ## Azure Database for PostgreSQL (flexible server)
 

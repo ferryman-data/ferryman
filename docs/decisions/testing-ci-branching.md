@@ -274,3 +274,10 @@ The merge of the release setup (#113) ran the workflow for the first time. It co
   No page scrolls sideways at any width; at 390px nothing changed.
 - **Screenshots stay at the prose width,** so the 1280px images at 1x stay as sharp as before; at 960px a 2x screen would have scaled them up by half.
 - **Not widened:** a code block inside a list item (the steps in `cloud-sign-in.md`) keeps the item's width and scrolls, as before.
+
+## The guide read against the code (2026-11-04)
+
+The last part of issue #150: `using.md`, `connectors.md` and `cloud-sign-in.md` read claim by claim against the code (permissions, throttling, retry and settle values, CSV options, host lists, defaults). The other pages were checked in #181.
+
+- **Wrong or behind, fixed:** the audit log list left out cloud credentials; API keys "never hold" permissions to manage the organization and cloud credentials too, not only users, roles and keys; the permission quoted in the Edit row lacked "and create schemas"; "Send test" and "Addresses" named buttons that are icons now (#186); and `cloud-sign-in.md` said the API needs AWS STS only to assume a role, where **Test sign-in** always calls `GetCallerIdentity`.
+- **Flow:** the Blob Storage source's notes were one table cell of about 1,000 words. They are a section of their own, "Reading Blob Storage", grouped under what it reads, its file settings, sign-in, how a run reads, finding new files, columns and Delta tables, with the wording kept; the table's cell says what it reads and links there.
