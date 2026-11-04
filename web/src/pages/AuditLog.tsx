@@ -8,6 +8,7 @@ import { listStatus } from '../lib/listState'
 import { useLatestRequest } from '../lib/latest'
 import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { exactWhen, shortWhen } from '../lib/runs'
+import { FullText } from '../components/Tooltip'
 import EmptyRow from '../components/EmptyRow'
 
 export default function AuditLog() {
@@ -114,15 +115,19 @@ export default function AuditLog() {
                     </td>
                     <td data-label="Who">{actorText(e)}</td>
                     <td data-label="Action">{actionLabel(e.action)}</td>
-                    <td className="grow" data-label="Target">
-                      {targetText(e)}
-                    </td>
+                    <FullText text={targetText(e)}>
+                      <td className="grow" data-label="Target">
+                        {targetText(e)}
+                      </td>
+                    </FullText>
                     {/* A sign-in or a create has no details: its phone card showed the label over nothing. */}
                     <td
                       className={detail ? 'muted card-full' : 'muted card-hide'}
                       data-label={detail ? 'Details' : undefined}
                     >
-                      <span className="cap">{detail}</span>
+                      <FullText text={detail}>
+                        <span className="cap">{detail}</span>
+                      </FullText>
                     </td>
                   </tr>
                   {isOpen && (
