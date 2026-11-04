@@ -11,7 +11,7 @@ export default function ConnectionNew() {
   // sessionStorage, so going back to it resumes where the user left off.
   const [params] = useSearchParams()
   const back = params.get('from') === 'wizard' ? '/pipelines/new' : '/connections'
-  const [catalog, setCatalog] = useState<ConnectorCatalogEntry[]>([])
+  const [catalog, setCatalog] = useState<ConnectorCatalogEntry[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -26,8 +26,14 @@ export default function ConnectionNew() {
       <div className="page-head">
         <Breadcrumb trail={[{ label: 'Connections', to: '/connections' }, { label: 'New connection' }]} />
       </div>
-      {error && <p className="error">{error}</p>}
-      <ConnectionForm catalog={catalog} onCreated={() => navigate(back)} onCancel={() => navigate(back)} />
+      {/* Not before the catalog: the connector picker showed none, and stayed empty under an error. */}
+      {error ? (
+        <p className="error">{error}</p>
+      ) : catalog ? (
+        <ConnectionForm catalog={catalog} onCreated={() => navigate(back)} onCancel={() => navigate(back)} />
+      ) : (
+        <div className="muted">Loading…</div>
+      )}
     </div>
   )
 }

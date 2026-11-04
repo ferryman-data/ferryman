@@ -14,7 +14,7 @@ export default function RoleEdit() {
 
 function RoleEditPage({ id }: { id: string | undefined }) {
   const navigate = useNavigate()
-  const [catalog, setCatalog] = useState<PermissionInfo[]>([])
+  const [catalog, setCatalog] = useState<PermissionInfo[] | null>(null)
   const [role, setRole] = useState<Role | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -34,7 +34,8 @@ function RoleEditPage({ id }: { id: string | undefined }) {
       .catch((e) => setError(loadFailed('this role', e)))
   }, [id])
 
-  if (error || !role)
+  // The form waits for the permission list too, or it showed a grid with no boxes.
+  if (error || !role || !catalog)
     return <PageState section={{ label: 'Roles', to: '/admin/roles' }} error={error} />
 
   return (

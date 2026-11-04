@@ -194,6 +194,16 @@ describe('Roles page', () => {
     expect(screen.getByRole('link', { name: 'Roles' })).toHaveAttribute('href', '/admin/roles')
   })
 
+  it('shows no permission grid, empty or not, until the permission list loads', async () => {
+    // #140: New role rendered the form at once, with a grid of no boxes.
+    signInAs(ALL, { role: 'ADMIN' })
+    vi.spyOn(api, 'listRoles').mockResolvedValue([admin, member, role()])
+    vi.spyOn(api, 'rolePermissions').mockImplementation(() => new Promise(() => {}))
+    renderPage('/admin/roles/new')
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save role' })).toBeNull()
+  })
+
   it('will not save a role without a name', async () => {
     signInAs(ALL, { role: 'ADMIN' })
     stub()

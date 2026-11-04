@@ -105,6 +105,22 @@ describe('API keys', () => {
     expect(await screen.findByText('No API keys')).toBeInTheDocument()
   })
 
+  it('shows no key form, empty or not, until the permissions a key may hold have loaded', async () => {
+    // #140: the form rendered at once with no boxes, and stayed under a load error.
+    signInAs('ADMIN')
+    vi.spyOn(api, 'listApiKeys').mockResolvedValue([])
+    const permissions = vi.spyOn(api, 'apiKeyPermissions').mockImplementation(() => new Promise(() => {}))
+    const { unmount } = renderPage('/admin/api-keys/new')
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Create key' })).toBeNull()
+    unmount()
+    permissions.mockRejectedValue(new ApiError(500, 'boom'))
+    renderPage('/admin/api-keys/new')
+    expect(await screen.findByText(/the permissions a key may hold/)).toHaveClass('error')
+    expect(screen.queryByText('Loading…')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Create key' })).toBeNull()
+  })
+
   it('creates a key, ticking what a permission needs, and shows the key once', async () => {
     signInAs('ADMIN')
     stub([])

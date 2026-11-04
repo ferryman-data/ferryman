@@ -16,7 +16,7 @@ export default function ConnectionEdit() {
 function ConnectionEditPage({ id }: { id: string | undefined }) {
   const navigate = useNavigate()
   const toast = useToast()
-  const [catalog, setCatalog] = useState<ConnectorCatalogEntry[]>([])
+  const [catalog, setCatalog] = useState<ConnectorCatalogEntry[] | null>(null)
   const [existing, setExisting] = useState<Connection | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -33,7 +33,8 @@ function ConnectionEditPage({ id }: { id: string | undefined }) {
     }
   }, [id])
 
-  if (error || !existing)
+  // The form waits for the catalog too, or it showed a connection with none of its fields.
+  if (error || !existing || !catalog)
     return <PageState section={{ label: 'Connections', to: '/connections' }} error={error} />
 
   return (
