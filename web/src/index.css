@@ -1459,6 +1459,10 @@ table.grid td.last-run {
 .pill.canceled {
   color: var(--muted);
 }
+/* Waiting its turn (an alert delivery in backoff): the in-flight color without the pulse. */
+.pill.waiting::before {
+  background: var(--info);
+}
 
 /* Where a run in flight is: one segment per stage, the current one pulsing. */
 .stage-progress {

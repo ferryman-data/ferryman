@@ -99,6 +99,25 @@ describe('Alerts', () => {
     expect(within(row).getByText('—')).toBeInTheDocument()
   })
 
+  it('shows whether each channel is on, in a status column', async () => {
+    // #143: a turned-off channel was a muted " · off" after its name.
+    signInAs('ADMIN')
+    stub([channel(), channel({ id: 'c2', name: 'quiet', enabled: false })])
+    renderPage()
+    const row = (name: string) => screen.getByText(name, { selector: 'td.grow' }).closest('tr')!
+    await screen.findByText('quiet', { selector: 'td.grow' })
+    expect(within(row('data-oncall')).getByText('On')).toHaveClass('pill', 'ok')
+    expect(within(row('quiet')).getByText('Off')).toHaveClass('pill', 'canceled')
+  })
+
+  it('shows a delivery waiting to be sent without the in-flight pulse', async () => {
+    signInAs('ADMIN')
+    stub([channel()], [delivery({ status: 'pending', sent_at: null })])
+    renderPage()
+    expect(await screen.findByText('Pending')).toHaveClass('pill', 'waiting')
+    expect(screen.getByText('Pending')).not.toHaveClass('running')
+  })
+
   it('names each cell after its column, for the stacked cards a phone shows', async () => {
     signInAs('ADMIN')
     stub()
