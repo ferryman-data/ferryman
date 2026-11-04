@@ -111,3 +111,14 @@ Columns are flexible past 1440px through the caps, not the table layout. Each `.
 - **`--highlight`** is one opaque lime, `color-mix` of `--accent` into `--surface`: 7% dark (`#1e251c`), 8% light (`#f1f4ec`), the strongest that keeps every text token at 4.5:1 (dark `--muted` 4.52:1, light `--ok`/`--warn` 4.52:1). Opaque, it is the same color on the Select's `--surface-2` list as on a `--surface` table, and a sticky actions cell's fade matches its row without layering. The user chose it over the exact `--accent-soft`, which reads stronger but fails.
 - **Not fixed here:** the accent tag (`.tag.accent`: the PK tag, a source connection's role tag) is `--accent` on translucent `--accent-soft`, so on any hovered row in the light theme it measures 4.12:1. It did on the old gray hover too.
 - The timing bars on the band measure as they did on `--surface-2` (light orange and aqua 2.88:1 and 2.76:1 on both, under the 3:1 the series meet on `--surface`).
+
+## Drift from the design system, fixed (2026-11-04)
+
+Issue #143, from the 2026-10-28 full-stack review.
+
+- **No "+" on create buttons.** Every create button read "+ New …", a Unicode glyph used as an icon, against "Never a Unicode glyph". They are text now ("New pipeline"), as Overview's already was; an SVG plus would have been a second icon for what the words say. "+ New key" became "New API key", the name of the page it opens.
+- **A pending alert delivery doesn't pulse.** It used `pill running`, the in-flight dot. A delivery waiting an hour in backoff isn't in flight, so it is `pill waiting`: the same info color, still.
+- **A turned-off alert channel has a Status column** (`pill ok` On, `pill canceled` Off), as pipelines and keys show theirs, where it was a muted " · off" after the name.
+- **Amber and red keep their meanings across objects,** decided rather than changed. Amber is Config error (a run), Paused (a pipeline) and Expiring soon (a key); red is Failed, Disabled and Expired. Each dot sits beside its word, so color is never the only signal, and the pairing holds: amber means needs attention, red means stopped.
+- **The content padding's breakpoint is 1023px,** as `DRAWER_QUERY` is. At exactly 1024px the rail layout took the tablet padding.
+- **Reduced motion stops transitions too:** the `prefers-reduced-motion` block set `animation: none` only, so the drawer still slid, the Select chevron turned and colors faded.

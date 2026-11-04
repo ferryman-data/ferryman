@@ -546,3 +546,11 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
   - **Then:** that still let a pick be saved before the schema arrived, or after it failed to load.
   - **Now (`schemaKnown`):** until the schema has loaded, the form offers only the saved strategy, as for a role that can't read it, and the correction is gone. A saved strategy the schema rules out, CDC on a folder of files that the old edit form allowed, gets a notice saying why, and Save refuses it.
 
+
+## Smaller page inconsistencies, fixed (2026-11-04)
+
+Issue #143, items 5 to 7.
+
+- **Overview counts runs in flight with `isActive`** (`lib/runs.ts`), the one list of stages, where it had its own literal list.
+- **Organization:** "New cloud credential" sat in the page head, above the name form it has nothing to do with. It moved to the cloud credentials section's own heading (`.section-head`, a heading row with its action), and the name form got its section title, "Organization name". The access-role names fetch was `.catch(() => {})`: a failure showed role ids with no word. It has its own error slot now, beside the credentials'.
+- **New user** asks for the initial password twice, as Reset password does (`newPasswordReady`, `newPasswordNote`), and the email field has `maxLength` 320, the column's and `schemas.Email`'s.
