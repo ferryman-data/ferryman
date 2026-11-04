@@ -406,6 +406,33 @@ def test_retry_matches_the_attempt_that_followed_this_run(client, user, api_engi
     assert runs[second]["next_attempt_at"] == runs[second_retry]["scheduled_for"]
 
 
+
+def _statements_for_runs_page(client, api_engine, limit):
+    from sqlalchemy import event
+
+    count = {"n": 0}
+
+    def before(*_):
+        count["n"] += 1
+
+    event.listen(api_engine, "before_cursor_execute", before)
+    try:
+        page = client.get(f"/runs?limit={limit}")
+    finally:
+        event.remove(api_engine, "before_cursor_execute", before)
+    assert len(page.json()["items"]) == limit
+    return count["n"]
+
+
+def test_runs_page_queries_do_not_grow_with_its_failed_runs(client, user, api_engine):
+    # #135: each failed run with retries left asked for the run after it on its own.
+    _retry_fixture(
+        api_engine, user.tenant_id,
+        [(RunStatus.FAILED, 1, None), (RunStatus.FAILED, 2, None)] * 40, max_retries=5,
+    )
+    _login(client, user)
+    assert _statements_for_runs_page(client, api_engine, 80) == _statements_for_runs_page(client, api_engine, 2)
+
 def _add_runs(api_engine, tenant_id, pipeline_id, *runs):
     now = datetime.now(timezone.utc)
     with Session(api_engine) as s:
