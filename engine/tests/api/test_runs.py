@@ -284,6 +284,16 @@ def test_cancel_a_running_run_revokes_its_claim(client, user, api_engine):
         assert s.get(RunClaim, run_id) is None
 
 
+
+def test_cancel_records_the_finish_for_alerts_in_its_transaction(client, user, api_engine, mocker):
+    # #135: every writer of a terminal status calls record_run_finished; cancel didn't.
+    recorded = mocker.patch("dataroute.api.runs.record_run_finished")
+    run_id = _active_run(api_engine, user, status="RUNNING", claimed=True)
+    _login(client, user)
+    assert client.post(f"/runs/{run_id}/cancel").status_code == 200
+    (call,) = recorded.call_args_list
+    assert call.args[1] == run_id
+
 def test_cancel_a_finished_run_is_409(client, user, api_engine):
     run_id = _active_run(api_engine, user, status="SUCCEEDED")
     _login(client, user)

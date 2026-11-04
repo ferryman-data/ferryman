@@ -6,6 +6,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
+from dataroute.alerts import record_run_finished
 from dataroute.api.queued import cancel_queued
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
@@ -254,6 +255,7 @@ def cancel_run(session, tenant_id, run_id, actor) -> dict:
         session.rollback()
         raise HTTPException(status_code=409, detail="The run has already finished")
     session.execute(delete(RunClaim).where(RunClaim.run_id == run_id))
+    record_run_finished(session, run_id)
     session.commit()
     session.refresh(run)
     return _serialize(run, session.get(Pipeline, run.pipeline_id))

@@ -222,7 +222,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Terminal status:**
   - Delete the claim only after a terminal status is committed (`_finish` retries the write).
   - Every writer of a terminal status calls `alerts.record_run_finished` in the same transaction, inside a savepoint.
-  - Writers today: `_set_run`, `ClaimHeartbeat.expire`, `reclaim_run`, `api/queued.cancel_queued`.
+  - Writers today: `_set_run`, `ClaimHeartbeat.expire`, `reclaim_run`, `api/queued.cancel_queued`, `api/runs.cancel_run`.
 - **Failure classification:**
   - `PipelineConfigError` means `CONFIG_ERROR`, terminal.
   - Config checks run before `connect()`. The exceptions are the live-source checks in `validation.validate_source_stream` and the destination's `prepare_staging_table`.
