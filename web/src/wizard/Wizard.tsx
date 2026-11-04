@@ -81,6 +81,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // The only columns the source can follow (a folder of files, by when each changed); null: any.
   // With just one, it is the cursor.
   const [cursorColumns, setCursorColumns] = useState<string[] | null>(null)
+  // The table can't be read by CDC though its source can (a folder that isn't a Delta table).
+  const [noCdc, setNoCdc] = useState(false)
   const [columnsSampled, setColumnsSampled] = useState(false)
   const cursorChoices = cursorColumns ?? Object.keys(columns)
   const cursor = cursorColumn || (cursorColumns?.length === 1 ? cursorColumns[0] : '')
@@ -311,6 +313,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const noIncremental = cursorColumns?.length === 0
   const readReason = (rs: string) => {
     if (!supportedRead.includes(rs)) return `source doesn't support ${rs}`
+    if (rs === 'CDC' && noCdc) return 'this table has no change feed to read'
     return rs === 'INCREMENTAL' && noIncremental ? "this table can't be read incrementally" : null
   }
   const writeReason = (m: string) => {
@@ -350,13 +353,15 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // before it arrives has no such moment, and would stay on a strategy the source rejects.
   // The table's schema, which says whether it can be read incrementally, arrives the same way.
   useEffect(() => {
-    const offered = supportedRead.filter((rs) => rs !== 'INCREMENTAL' || !noIncremental)
+    const offered = supportedRead.filter(
+      (rs) => (rs !== 'INCREMENTAL' || !noIncremental) && (rs !== 'CDC' || !noCdc),
+    )
     if (offered.length > 0 && !offered.includes(readStrategy)) {
       // Deliberate, like the effect above: it depends on data that arrives asynchronously.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setReadStrategy(offered[0])
     }
-  }, [supportedRead, readStrategy, noIncremental])
+  }, [supportedRead, readStrategy, noIncremental, noCdc])
 
   const readConfig = () => {
     const config: Record<string, unknown> = {}
@@ -400,6 +405,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         if (isCurrent())
           setValidationWarning('Pre-flight validation could not run — the server will validate on create.')
       })
+    // Only on entering Schedule & review: every input it sends is edited on an earlier step (the
+    // row cap on Behavior; the schedule isn't sent), and going back to change one, then Next,
+    // runs it again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step])
 
@@ -418,6 +426,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setPkEdit([])
     setSourceKey([])
     setCursorColumns(null)
+    setNoCdc(false)
     setCursorColumn('')
     resetReadOptions()
     const conn = connections.find((c) => c.id === id)
@@ -507,6 +516,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setPkEdit([])
     setSourceKey([])
     setCursorColumns(null)
+    setNoCdc(false)
     setCursorColumn('')
     resetReadOptions()
     beginSchemaRequest()
@@ -519,6 +529,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setPkEdit([])
     setSourceKey([])
     setCursorColumns(null)
+    setNoCdc(false)
     setCursorColumn('')
     resetReadOptions()
     await loadColumns(sourceConnId, s, chosenNamespace || undefined)
@@ -539,6 +550,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setPkEdit([])
     setSourceKey([])
     setCursorColumns(null)
+    setNoCdc(false)
     setCursorColumn('')
     const shown = shownReadOptions(readSchema, { ...(readOptionsRead ?? {}), ...edits })
     if (readOptionProblem(readSchema, shown)) {
@@ -575,7 +587,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const isCurrent = beginSchemaRequest()
     if (!id || !s) return
     try {
-      const { columns, primary_key, cursor_columns, read_options, sampled } = await api.streamSchema(
+      const { columns, primary_key, cursor_columns, read_options, sampled, cdc } = await api.streamSchema(
         id,
         s,
         ns,
@@ -585,6 +597,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         setColumns(columns)
         setSourceKey(primary_key ?? [])
         setCursorColumns(cursor_columns ?? null)
+        setNoCdc(cdc === false)
         setReadOptionsRead(read_options ?? null)
         setColumnsSampled(sampled ?? false)
       }

@@ -504,7 +504,7 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
     - The Runs page offers its pipeline filter only with `pipelines:view`, and a run's pipeline links to its page only then.
     - A pipeline's page lists connections only for someone with `connections:update`, and links an end to its edit page only when that connection is `usable`. A restricted one's edit page refused the save.
 - **Not done:**
-  - The edit form still reads the table's columns through the schema route, which needs `connections:use`, which `pipelines:update` doesn't imply. Whether it should is a question about what the permission grants: #177.
+  - The edit form still read the table's columns through the schema route, which needs `connections:use`, which `pipelines:update` doesn't imply: #177, fixed in the section below.
   - ApiKeyNew already lists connections only with `connections:view`.
 
 ## The connections list in each connector's own words (2026-11-03)
@@ -520,4 +520,29 @@ Three ways were weighed. The drawer up to 1279px was nearly free, but put naviga
   - **Roles:** in words (Source, Destination), in one neutral tag. They are equal, and lime is for signal only.
   - **Long names:** in `FullText`. A name that isn't a link (a connection the user can't edit) is cut by the same rule as a linked one (`.name-cell .name-text`).
 - **An unset namespace still shows a dash,** not the connector's default (`public`, `dbo`): the list says what the connection sets.
+
+## CDC is offered only for a table that has a change feed (2026-11-03)
+
+- **What happened:** issue #108. Since #102, Blob Storage lists `CDC` among its source's strategies, since a Delta table's change data feed can be read. The wizard therefore offered CDC for every Blob folder, CSV, Parquet and JSON Lines included, and only pre-flight refused it. The Behavior step's rule is that an invalid option is hidden, not refused afterwards.
+- **The fix:** the schema answer says, per table, what the catalog can't: `cdc` (`SourceSchema.cdc`), false for a folder of files, which `AzureBlobSource._schema_of` builds. A Delta table's schema keeps the default, true. The wizard and the edit form hide `CDC` on it (`noCdc` in `readReason`), as they hide `INCREMENTAL` on an empty `cursor_columns`, and the wizard's correction moves a selected `CDC` off such a table.
+- **Not the issue's first proposal:** that was to hide CDC in the SPA unless the read options' `file_format` was `delta`. That would have put a connector's rule into the SPA, which displays the server's answer and never re-derives it. The flag costs nothing: the source already knows, from the read that lists the columns, whether it read a Delta table.
+
+## The edit form for a role that can't read the source (2026-11-03)
+
+- **What happened:** issue #177, found fixing #138. The edit form reads the table's columns for its key and cursor pickers through the schema route, which needs `connections:use`. Its page needs only `pipelines:update`, which doesn't imply it. So a custom role holding one and not the other got a load error for the columns. Built-in roles hold both.
+- **What the server allows:** a behavior edit (`PATCH /pipelines/{id}`) needs only `pipelines:update`, plus the connection's access list (`require_use` checks `can_use`, never the permission), and doesn't connect to the source. The issue first said otherwise and was corrected on its thread. So the role may change every setting, but can't see the columns to choose a key or cursor from.
+- **The decision (2026-11-03): the form only, no permission changes.**
+  - **Columns:** without `connections:use` the form asks for none.
+  - **Key:** it shows as saved, read-only.
+  - **Cursor:** the picker offers only the saved cursor.
+  - **Said once:** one visible line says why.
+  - **Read strategy:** stays as saved too (Copilot's review of #179). Without the schema no other strategy can be checked: CDC needs a change feed (`cdc`), INCREMENTAL a cursor. A switch to CDC on a folder of files was offered and saved, and the next run failed.
+  - **Everything else** can change, as the server lets it: write mode, delete strategy, type change, name and schedule.
+- **Not chosen:**
+  - Making a behavior edit need `connections:use`, which would take edits away from such roles.
+  - Making `pipelines:update` imply `connections:use`, which would change what a custom role grants.
+- **A pick made before the schema answered (Copilot's reviews of #179):**
+  - **First:** CDC chosen before the schema came back stayed selected after `cdc: false` hid it, and Save sent it. A correction moved it back once the schema arrived.
+  - **Then:** that still let a pick be saved before the schema arrived, or after it failed to load.
+  - **Now (`schemaKnown`):** until the schema has loaded, the form offers only the saved strategy, as for a role that can't read it, and the correction is gone. A saved strategy the schema rules out, CDC on a folder of files that the old edit form allowed, gets a notice saying why, and Save refuses it.
 

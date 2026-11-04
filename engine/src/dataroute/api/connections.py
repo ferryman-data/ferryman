@@ -785,6 +785,7 @@ def get_stream_schema(
         "cursor_columns": schema.cursor_columns,
         "read_options": schema.read_options,
         "sampled": schema.sampled,
+        "cdc": schema.cdc,
     }
 
 

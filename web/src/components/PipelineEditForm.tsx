@@ -17,6 +17,7 @@ import ScheduleFields, { RunTimeoutField } from './ScheduleFields'
 import { buildScheduleConfig } from '../lib/schedule'
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
+import { useCan } from '../auth/permissions'
 
 // No connector catalog yet: one array, as in Wizard.tsx.
 const NO_STRATEGIES: string[] = []
@@ -31,6 +32,9 @@ interface Props {
 // behaves identically to creating.
 export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props) {
   const toast = useToast()
+  // Reading the table's columns needs connections:use, which pipelines:update doesn't imply
+  // (#177). Without it the read strategy, key and cursor stay as saved; the rest can change.
+  const canReadColumns = useCan()('connections:use')
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connectors, setConnectors] = useState<ConnectorCatalogEntry[]>([])
   const [columns, setColumns] = useState<Record<string, string>>({})
@@ -38,6 +42,10 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [sourceKey, setSourceKey] = useState<string[]>([])
   // As in the wizard: the only columns the source can follow, null for any; with one, it is the cursor.
   const [cursorColumns, setCursorColumns] = useState<string[] | null>(null)
+  // The table can't be read by CDC though its source can (a folder that isn't a Delta table).
+  const [noCdc, setNoCdc] = useState(false)
+  // The schema answered: until then, as when it can't be read, no other read strategy can be checked.
+  const [schemaKnown, setSchemaKnown] = useState(false)
 
   const [name, setName] = useState(pipeline.name)
   const [description, setDescription] = useState(pipeline.description ?? '')
@@ -80,8 +88,10 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   // its route, and the columns are read with them; only an x-editable one (how new files are found)
   // can change, and it decides no columns.
   const savedReadOptions = (pipeline.read_config as { options?: ReadOptions } | null)?.options
+  const savedCursor = (pipeline.read_config as { cursor_column?: string } | null)?.cursor_column
   // The route is locked, so the schema is fetched once for the PK picker and cursor list.
   useEffect(() => {
+    if (!canReadColumns) return
     void api
       .streamSchema(
         pipeline.source_connection_id,
@@ -94,6 +104,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         setColumns(s.columns)
         setSourceKey(s.primary_key ?? [])
         setCursorColumns(s.cursor_columns ?? null)
+        setNoCdc(s.cdc === false)
+        setSchemaKnown(true)
         // A saved key or cursor naming a column the table no longer has can't be seen in the
         // column list, so it couldn't be unticked and saved fine; every later run then ended
         // CONFIG_ERROR. Drop it and say so, which also blocks Save until a valid one is picked.
@@ -105,7 +117,6 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             `Primary key column ${goneKey.join(', ')} no longer exists in ${pipeline.stream} and was deselected. Pick the new key.`,
           )
         }
-        const savedCursor = (pipeline.read_config as { cursor_column?: string } | null)?.cursor_column
         const followable = (c: string) =>
           Object.hasOwn(s.columns, c) && (s.cursor_columns == null || s.cursor_columns.includes(c))
         if (pipeline.read_strategy === 'INCREMENTAL' && savedCursor && !followable(savedCursor)) {
@@ -116,6 +127,13 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
               : s.cursor_columns?.length === 0
                 ? `${pipeline.stream} can no longer be read incrementally, so cursor column ${savedCursor} was cleared. Pick another read strategy.`
                 : `${pipeline.stream} can be read incrementally only by ${s.cursor_columns?.join(', ')}, so cursor column ${savedCursor} was cleared.`,
+          )
+        }
+        // A pipeline saved with CDC on a table without a change feed (the edit form used to offer
+        // it): its strategy is hidden now and blocks Save, so say why.
+        if (pipeline.read_strategy === 'CDC' && s.cdc === false) {
+          notices.push(
+            `${pipeline.stream} has no change feed (it isn't a Delta table), so it can't be read by CDC. Pick another read strategy.`,
           )
         }
         setSchemaNotices(notices)
@@ -143,7 +161,13 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   // that orders).
   const noIncremental = cursorColumns?.length === 0
   const readReason = (rs: string) => {
+    // Without the table's schema no other strategy can be checked (CDC needs a change feed,
+    // INCREMENTAL a cursor), so the saved one stays: for a role that can't read it, and until it
+    // has loaded, or if it failed to. A pick made before it arrived could otherwise be saved.
+    if (!schemaKnown && rs !== pipeline.read_strategy)
+      return canReadColumns ? "the table's schema hasn't loaded" : "your role can't read this table"
     if (supportedRead.length && !supportedRead.includes(rs)) return `source doesn't support ${rs}`
+    if (rs === 'CDC' && noCdc) return 'this table has no change feed to read'
     return rs === 'INCREMENTAL' && noIncremental ? "this table can't be read incrementally" : null
   }
   const writeReason = (m: string) => {
@@ -190,12 +214,17 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const keyLocked = sourceKey.length > 0 && sameKey(sourceKey, pipeline.primary_key_columns)
   const keyDiffers = sourceKey.length > 0 && !keyLocked
 
-  const cursorChoices = cursorColumns ?? Object.keys(columns)
+  const cursorChoices = canReadColumns
+    ? (cursorColumns ?? Object.keys(columns))
+    : savedCursor
+      ? [savedCursor]
+      : []
   const cursor = cursorColumn || (cursorColumns?.length === 1 ? cursorColumns[0] : '')
 
   const canSave =
     Boolean(name.trim()) &&
     primaryKey.length > 0 &&
+    !readReason(readStrategy) &&
     !writeReason(writeMode) &&
     !deleteReason(deleteStrategy) &&
     (readStrategy !== 'INCREMENTAL' || Boolean(cursor))
@@ -278,6 +307,14 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         <input value={description} onChange={(e) => setDescription(e.target.value)} />
       </label>
 
+      {!canReadColumns && (
+        <p className="muted small" role="status">
+          Your role can't read the columns of {pipeline.stream}: that needs “Browse tables and schemas through
+          a connection's credentials”. The read strategy, the key and the cursor stay as saved; everything
+          else can change.
+        </p>
+      )}
+
       {options && (
         <>
           <BehaviorStep
@@ -300,12 +337,19 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             onMaxRowsPerRun={setMaxRowsPerRun}
             cdcPrerequisites={sourceConnector?.cdc_prerequisites}
           />
-          <KeyStep
-            columns={columns}
-            primaryKey={primaryKey}
-            primaryKeyLocked={keyLocked}
-            onTogglePk={togglePk}
-          />
+          {canReadColumns ? (
+            <KeyStep
+              columns={columns}
+              primaryKey={primaryKey}
+              primaryKeyLocked={keyLocked}
+              onTogglePk={togglePk}
+            />
+          ) : (
+            <div className="key-field">
+              <div className="label">Primary key — the dedup key</div>
+              <p className="mono">{pipeline.primary_key_columns.join(', ')}</p>
+            </div>
+          )}
           {schemaNotices.map((n) => (
             <p key={n} className="error small" role="status">
               {n}

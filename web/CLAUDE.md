@@ -27,6 +27,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A locator that can't find something by role is an accessibility finding: report it.
   - An element hidden from assistive tech on purpose (the tooltip bubble, whose text is its trigger's description) is found by `data-testid`, as the dialog backdrop is.
 - **Timing:** wait for the thing you assert on; before asserting absence, wait for the page that would show it (`No access`, then no `Users` heading).
+- **After a click that navigates,** wait for the new page's `h1` before acting on it. The router renders the new page in a transition, and until then a locator the old page also matches (a `Name` field) acts on the old page.
 - **Sign-in:** signed out, every path shows the sign-in form, and signing in keeps the path; there is no `/login` route.
 - **Retries:** there are none. A spec that passes on a second try has a cause; find it.
 - **CI:** CI runs the specs on the production web image (`docker-compose.e2e.yml`). `@playwright/test` is pinned exactly, because its Chromium build is tied to the version.
@@ -87,7 +88,10 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - The source's own primary key is preselected and locked (`sourceKey`).
   - The cursor picker offers only the schema's `cursor_columns` when it lists them, and with one, that is the cursor, derived in render (`cursor`).
   - An empty `cursor_columns` means the table can't be read incrementally: `INCREMENTAL` isn't offered (`noIncremental` in `readReason`), and the edit form clears a saved cursor with a notice.
+  - The schema answer's `cdc: false` means the table can't be read by CDC though its source can (a folder that isn't a Delta table): `CDC` isn't offered (`noCdc` in `readReason`). Never decide it from the file format yourself.
   - The edit form locks the key only when the saved key equals the source's (`keyLocked`).
+  - Without `connections:use` the edit form reads no columns (`canReadColumns`): the read strategy and the key stay as saved and the cursor offers only the saved one, said once in visible text; everything else can change, as the server lets it.
+  - Until the table's schema has loaded, or if it fails to (`schemaKnown`), the edit form offers only the saved read strategy, as without `connections:use`. A saved strategy the schema rules out gets a notice saying why, and Save refuses it.
   - It deselects a saved key or cursor column the table no longer has, and blocks Save with a notice.
 - **Wizard persistence:**
   - The wizard is `/pipelines/new?step=N`. Only an integer names a step.

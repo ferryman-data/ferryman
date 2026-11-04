@@ -240,6 +240,9 @@ export interface StreamSchema {
   read_options?: ReadOptions | null
   // The columns came from a sample of the stream (setting a pipeline up): a run may find more.
   sampled?: boolean
+  // false when the table can't be read by CDC though its source can: a folder of files that
+  // isn't a Delta table, which has no change feed.
+  cdc?: boolean
 }
 
 export interface RunPage {

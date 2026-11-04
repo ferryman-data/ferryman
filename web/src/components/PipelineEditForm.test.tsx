@@ -1,11 +1,16 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PipelineEditForm from './PipelineEditForm'
 import { api, type CatalogOptions, type Pipeline } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 import { BLOB_READ_SCHEMA } from '../test/readSchema'
+import { signInAs } from '../test/signIn'
 
 afterEach(() => vi.restoreAllMocks())
+// Whether it reads the table's columns is the user's connections:use (useCan).
+beforeEach(() => {
+  signInAs('ADMIN')
+})
 
 const options: CatalogOptions = {
   read_strategies: [
@@ -196,6 +201,102 @@ describe('PipelineEditForm', () => {
       ).toBeTruthy(),
     )
     expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('does not offer CDC for a table the server says has no change feed (#108)', async () => {
+    stubCatalog()
+    vi.spyOn(api, 'catalogOptions').mockResolvedValue({
+      ...options,
+      read_strategies: [...options.read_strategies, { value: 'CDC', description: 'the change feed' }],
+    })
+    const schema = vi.spyOn(api, 'streamSchema').mockResolvedValue({ columns: { id: 'integer' } } as never)
+    const { unmount } = renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
+    // Offered while the server says nothing against it, so the check below isn't vacuous.
+    expect(await screen.findByRole('radio', { name: /^CDC/ })).toBeTruthy()
+    unmount()
+
+    schema.mockResolvedValue({ columns: { id: 'integer' }, cdc: false } as never)
+    renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: /^FULL_LOAD/ })).toBeTruthy())
+    await waitFor(() => expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull())
+  })
+
+  it('offers no other read strategy until the schema has loaded, nor if it fails to', async () => {
+    // A pick made before the schema said the table has no change feed was saved, and the next
+    // run failed (Copilot's review of #179).
+    stubCatalog()
+    vi.spyOn(api, 'catalogOptions').mockResolvedValue({
+      ...options,
+      read_strategies: [...options.read_strategies, { value: 'CDC', description: 'the change feed' }],
+    })
+    let answer: (v: unknown) => void = () => {}
+    vi.spyOn(api, 'streamSchema').mockImplementation(() => new Promise((r) => (answer = r)) as never)
+    const { unmount } = renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
+    expect(await screen.findByRole('radio', { name: /^FULL_LOAD/ })).toBeChecked()
+    expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull()
+
+    await act(async () => answer({ columns: { id: 'integer' } }))
+    expect(await screen.findByRole('radio', { name: /^CDC/ })).toBeTruthy()
+    unmount()
+
+    vi.mocked(api.streamSchema).mockRejectedValue(new Error('unreachable'))
+    renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
+    expect(await screen.findByText(/unreachable/)).toBeTruthy()
+    expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull()
+  })
+
+  it('says why a pipeline saved with CDC on a table without a change feed must change strategy', async () => {
+    // The edit form used to offer CDC there; such a pipeline's strategy is now hidden and blocks Save.
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({ columns: { id: 'integer' }, cdc: false } as never)
+    renderForm(pipeline({ read_strategy: 'CDC', read_config: null }))
+    expect(await screen.findByText(/orders has no change feed .* Pick another read strategy/)).toBeTruthy()
+    expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  // #177: pipelines:update doesn't imply connections:use, which reading the columns needs.
+  describe('for a role that may update pipelines but not read their sources', () => {
+    beforeEach(() => {
+      signInAs(['pipelines:view', 'pipelines:update', 'runs:view'])
+    })
+
+    it('reads no columns, shows the saved key, and says why', async () => {
+      stubCatalog()
+      renderForm(pipeline())
+      expect(await screen.findByText(/Your role can't read the columns of orders/)).toBeTruthy()
+      expect(api.streamSchema).not.toHaveBeenCalled()
+      expect(screen.getByText('id', { selector: 'p.mono' })).toBeTruthy()
+      expect(screen.queryByText(/Couldn't load/)).toBeNull()
+    })
+
+    it('offers only the saved read strategy, since no other can be checked without the schema', async () => {
+      // CDC on a folder of files, or INCREMENTAL without a cursor, would be saved and fail the run.
+      stubCatalog()
+      vi.spyOn(api, 'catalogOptions').mockResolvedValue({
+        ...options,
+        read_strategies: [...options.read_strategies, { value: 'CDC', description: 'the change feed' }],
+      })
+      renderForm(pipeline())
+      expect(await screen.findByRole('radio', { name: /^INCREMENTAL/ })).toBeChecked()
+      expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull()
+      expect(screen.queryByRole('radio', { name: /^FULL_LOAD/ })).toBeNull()
+    })
+
+    it('saves a change to the rest with the key and cursor as they were', async () => {
+      stubCatalog()
+      const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+      renderForm(pipeline())
+      fireEvent.change(await screen.findByDisplayValue('Demo'), { target: { value: 'Renamed' } })
+      const save = screen.getByText('Save changes') as HTMLButtonElement
+      await waitFor(() => expect(save.disabled).toBe(false))
+      fireEvent.click(save)
+      await waitFor(() => expect(update).toHaveBeenCalled())
+      expect(update.mock.calls[0][1]).toMatchObject({
+        name: 'Renamed',
+        primary_key_columns: ['id'],
+        read_config: { cursor_column: 'updated_at' },
+      })
+    })
   })
 
   // A folder's file settings are fixed once the pipeline exists: shown, read with, never sent.
