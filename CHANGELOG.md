@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.10.1](https://github.com/nathan-sauer/DataRoute/compare/v0.10.0...v0.10.1) (2026-11-04)
+
+
+### Bug fixes
+
+* link a sent alert's pipeline only while the pipeline exists ([2887b37](https://github.com/nathan-sauer/DataRoute/commit/2887b3748ebbfbbbc2e622e38aef854328a573d5)), closes [#141](https://github.com/nathan-sauer/DataRoute/issues/141)
+* make page section titles headings ([3a5e8d2](https://github.com/nathan-sauer/DataRoute/commit/3a5e8d238a4f4318dd77e3db0f2aa289612661ce)), closes [#142](https://github.com/nathan-sauer/DataRoute/issues/142)
+* offer to clear a pipeline name filter that matches nothing ([ebfa23e](https://github.com/nathan-sauer/DataRoute/commit/ebfa23e15b463f916a29b1e819769ced8d527c9f)), closes [#142](https://github.com/nathan-sauer/DataRoute/issues/142)
+* show the whole of a cut audit target or detail on hover ([452de19](https://github.com/nathan-sauer/DataRoute/commit/452de192ab92260e8dbd648609736bfdfb5e4ba5)), closes [#142](https://github.com/nathan-sauer/DataRoute/issues/142)
+
+
+### Design
+
+* group run counts, and give every exact time in one form ([46c099f](https://github.com/nathan-sauer/DataRoute/commit/46c099f04193f7f39ffc8474318d7841f4f11756)), closes [#142](https://github.com/nathan-sauer/DataRoute/issues/142)
+* make every row action an icon button, named and explained ([9472a2e](https://github.com/nathan-sauer/DataRoute/commit/9472a2e375638f7b1a331a6abeb27ad9e09e7e04)), closes [#141](https://github.com/nathan-sauer/DataRoute/issues/141)
+* one empty state for every list ([e14192c](https://github.com/nathan-sauer/DataRoute/commit/e14192c7f42993987dc061dd1931738537b65689)), closes [#142](https://github.com/nathan-sauer/DataRoute/issues/142)
+* open a cloud credential or an API key from anywhere on its row ([e53f3be](https://github.com/nathan-sauer/DataRoute/commit/e53f3be3378b06b7750bbc81c75e3524b18bab2a)), closes [#141](https://github.com/nathan-sauer/DataRoute/issues/141)
+
 ## [0.10.0](https://github.com/nathan-sauer/DataRoute/compare/v0.9.5...v0.10.0) (2026-11-04)
 
 
