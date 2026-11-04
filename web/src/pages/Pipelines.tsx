@@ -161,7 +161,11 @@ export default function Pipelines() {
               </tr>
             )}
             {pipelines && pipelines.length > 0 && shown.length === 0 && (
-              <EmptyRow colSpan={7} title={`No pipelines match “${filter}”`} />
+              <EmptyRow
+                colSpan={7}
+                title={`No pipelines match “${filter}”`}
+                clear={{ label: 'Clear filter', onClick: () => setFilter('') }}
+              />
             )}
             {listStatus(pipelines, error) === 'empty' && (
               <EmptyRow colSpan={7} title="No pipelines yet">
