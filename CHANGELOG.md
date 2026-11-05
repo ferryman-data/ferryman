@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.11.0](https://github.com/nathan-sauer/DataRoute/compare/v0.10.1...v0.11.0) (2026-11-05)
+
+
+### Features
+
+* read SQL Server sources by change tracking (CHANGE_TRACKING) ([079e85a](https://github.com/nathan-sauer/DataRoute/commit/079e85a264571b9112e717235b9edafe269be421)), closes [#182](https://github.com/nathan-sauer/DataRoute/issues/182)
+
+
+### Bug fixes
+
+* begin the change tracking read's snapshot transaction itself ([e439cdd](https://github.com/nathan-sauer/DataRoute/commit/e439cddf883dc57046fc75957a51ae5675de130b))
+* order change tracking deletes first, and re-read a restored database ([a433eb3](https://github.com/nathan-sauer/DataRoute/commit/a433eb392dbd84a01abc312eedce3f46dc423aa7))
+
 ## [0.10.1](https://github.com/nathan-sauer/DataRoute/compare/v0.10.0...v0.10.1) (2026-11-04)
 
 
