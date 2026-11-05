@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import type { CatalogOptions } from '../api/client'
 import Select from '../components/Select'
 import { MAX_ROWS_PER_RUN } from '../lib/schedule'
+import { CHANGE_READS } from './matrix'
 
 interface EnumOpt {
   value: string
@@ -142,9 +143,9 @@ export default function BehaviorStep(p: Props) {
         reason={p.readReason}
         onPick={p.onRead}
       />
-      {p.readStrategy === 'CDC' && p.cdcPrerequisites && p.cdcPrerequisites.length > 0 && (
+      {CHANGE_READS.includes(p.readStrategy) && p.cdcPrerequisites && p.cdcPrerequisites.length > 0 && (
         <div className="prereq-note" role="note">
-          <span className="prereq-t">CDC needs, on the source:</span>
+          <span className="prereq-t">{p.readStrategy} needs, on the source:</span>
           <ul>
             {p.cdcPrerequisites.map((item) => (
               <li key={item}>{item}</li>

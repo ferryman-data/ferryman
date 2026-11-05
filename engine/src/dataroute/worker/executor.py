@@ -30,7 +30,8 @@ from dataroute.db.models.run_claim import RunClaim
 from dataroute.db.models.connection import Connection
 from dataroute.alerts import record_run_finished
 from dataroute.enums import (
-    ACTIVE_RUN_STATUSES, TERMINAL_RUN_STATUSES, PipelineStatus, ReadStrategy, RunStatus, WriteMode,
+    ACTIVE_RUN_STATUSES, CHANGE_READS, TERMINAL_RUN_STATUSES, PipelineStatus, ReadStrategy, RunStatus,
+    WriteMode,
 )
 from dataroute.logs import bind_log_context, log_context
 from dataroute.ops import Progress
@@ -116,10 +117,10 @@ def _serialize_cursor(value: object) -> object:
 
 
 def _full_read(pipeline: Pipeline, state: dict | None) -> dict | None:
-    # The read state of a restart from the beginning: no watermark, no CDC position (a new
+    # The read state of a restart from the beginning: no watermark, no change position (a new
     # snapshot). A full load reads in full already. Uncapped: the refill it serves is cleared by
     # the merge, which must have every row.
-    if pipeline.read_strategy == ReadStrategy.CDC:
+    if pipeline.read_strategy in CHANGE_READS:
         return {**state, "lsn": None, "checkpoint": None}
     if pipeline.read_strategy == ReadStrategy.INCREMENTAL:
         return {k: v for k, v in state.items() if k not in _CAPPED and k != "discovery"} | {"cursor_value": None}
@@ -360,7 +361,7 @@ class RunExecutor:
                 staged_at=datetime.now(timezone.utc), records_extracted=records_extracted,
             )
             watermark = None
-            if pipeline.read_strategy != ReadStrategy.CDC and cursor_column is not None:
+            if pipeline.read_strategy not in CHANGE_READS and cursor_column is not None:
                 watermark = {
                     "cursor_column": cursor_column,
                     "cursor_value": (
@@ -393,7 +394,7 @@ class RunExecutor:
             self._stop_if_shutting_down()
             self._set_run(run_id, token, status=RunStatus.MERGING)
 
-            if pipeline.read_strategy == ReadStrategy.CDC:
+            if pipeline.read_strategy in CHANGE_READS:
                 result = destination.apply_changes(
                     staging_table,
                     target_table,
@@ -421,7 +422,7 @@ class RunExecutor:
                 "records_updated": result.records_updated,
                 "records_deleted": result.records_deleted,
             }
-            if pipeline.read_strategy == ReadStrategy.CDC:
+            if pipeline.read_strategy in CHANGE_READS:
                 cp = source.checkpoint()
                 if cp is not None:
                     succeeded["checkpoint_data"] = cp
@@ -611,15 +612,15 @@ class RunExecutor:
         # A restart set from the UI takes the place of the stored checkpoint until a run succeeds.
         restart = pipeline.restart_from
         rewind = restart is not None and restart.get("from") == "run"
-        if pipeline.read_strategy == ReadStrategy.CDC:
+        if pipeline.read_strategy in CHANGE_READS:
             if rewind:
                 raise PipelineConfigError(
                     "This pipeline is set to restart from a past run, which only an INCREMENTAL "
                     "read can do. Cancel the restart, or restart it from the beginning."
                 )
-            # No position: the source re-snapshots, then streams from its slot, as on a first run.
-            # The whole checkpoint goes too, for a source whose position isn't an LSN (a Delta
-            # table's version).
+            # No position: the source re-snapshots, then reads changes, as on a first run. The
+            # whole checkpoint goes too, for a source whose position isn't an LSN (a Delta table's
+            # version, SQL Server's change tracking version).
             prior = None if restart is not None else self._load_checkpoint(pipeline, run_id)
             state = {
                 "slot": f"dr_slot_{pipeline.id.hex}",

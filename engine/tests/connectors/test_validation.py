@@ -108,6 +108,36 @@ def test_cdc_with_merge_passes():
     )
 
 
+# #182: change tracking reads changes, deletes included, as CDC does, so the same rule holds.
+@pytest.mark.parametrize("mode", [WriteMode.APPEND, WriteMode.REPLACE])
+def test_change_tracking_requires_merge_write_mode(mode):
+    with pytest.raises(PipelineConfigError, match="CHANGE_TRACKING pipelines require write_mode MERGE"):
+        validate_capabilities(
+            _pipeline(ReadStrategy.CHANGE_TRACKING, mode, DeleteStrategy.IGNORE),
+            _source([ReadStrategy.CHANGE_TRACKING]),
+            _dest([mode], [DeleteStrategy.IGNORE]),
+        )
+
+
+@pytest.mark.parametrize("delete", [DeleteStrategy.HARD_DELETE, DeleteStrategy.IGNORE])
+def test_change_tracking_with_merge_passes(delete):
+    validate_capabilities(
+        _pipeline(ReadStrategy.CHANGE_TRACKING, WriteMode.MERGE, delete),
+        _source([ReadStrategy.CHANGE_TRACKING]),
+        _dest([WriteMode.MERGE], [delete]),
+    )
+
+
+def test_change_tracking_takes_no_soft_delete():
+    # No destination applies SOFT_DELETE to a change batch.
+    with pytest.raises(PipelineConfigError, match="SOFT_DELETE requires read_strategy FULL_LOAD"):
+        validate_capabilities(
+            _pipeline(ReadStrategy.CHANGE_TRACKING, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
+            _source([ReadStrategy.CHANGE_TRACKING]),
+            _dest([WriteMode.MERGE], [DeleteStrategy.SOFT_DELETE]),
+        )
+
+
 def test_replace_requires_full_load():
     with pytest.raises(PipelineConfigError, match="REPLACE"):
         validate_capabilities(
@@ -247,6 +277,29 @@ def test_cdc_unknown_replica_identity_passes():
 
 def test_replica_identity_is_not_checked_for_snapshot_reads():
     validate_source_primary_key(_pk_pipeline(["region"]), _cdc_src({"id"}), _SRC_SCHEMA)
+
+
+_TRACKED = SourceSchema(
+    stream="orders", columns={"id": "integer", "line": "integer", "sku": "text"},
+    not_null={"id", "line", "sku"}, primary_key=["id", "line"],
+)
+
+
+# A deleted row comes from change tracking with its primary key alone, so a pipeline keyed on
+# anything else couldn't apply it.
+def test_change_tracking_key_outside_the_primary_key_raises():
+    with pytest.raises(PipelineConfigError, match=r"must be columns of the primary key of public.users \(id, line\)"):
+        validate_source_primary_key(_pk_pipeline(["sku"], ReadStrategy.CHANGE_TRACKING), _src_pk(True), _TRACKED)
+
+
+@pytest.mark.parametrize("key", [["id", "line"], ["line", "id"]])
+def test_change_tracking_key_within_the_primary_key_passes(key):
+    validate_source_primary_key(_pk_pipeline(key, ReadStrategy.CHANGE_TRACKING), _src_pk(True), _TRACKED)
+
+
+def test_change_tracking_leaves_a_table_without_a_primary_key_to_its_prerequisites():
+    schema = SourceSchema(stream="orders", columns={"id": "integer"}, not_null={"id"})
+    validate_source_primary_key(_pk_pipeline(["id"], ReadStrategy.CHANGE_TRACKING), _src_pk(True), schema)
 
 
 # --- connector config-schema validation ---
@@ -490,6 +543,13 @@ def test_stream_check_reports_cdc_prerequisites_only_for_cdc():
     validate_source_stream(_stream_pipeline(), source, _SRC_SCHEMA)
     with pytest.raises(PipelineConfigError, match="wal_level"):
         validate_source_stream(_stream_pipeline(ReadStrategy.CDC), source, _SRC_SCHEMA)
+
+
+def test_stream_check_reports_change_tracking_prerequisites():
+    source = _stream_source(cdc_problems=["change tracking is off for table dbo.users. Turn it on with: X"])
+    schema = SourceSchema("users", {"id": "integer"}, not_null={"id"}, primary_key=["id"])
+    with pytest.raises(PipelineConfigError, match="Turn it on with: X"):
+        validate_source_stream(_stream_pipeline(ReadStrategy.CHANGE_TRACKING), source, schema)
 
 
 def _namespaced(key="schema", name="postgres"):

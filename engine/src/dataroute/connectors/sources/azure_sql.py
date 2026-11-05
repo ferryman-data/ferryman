@@ -6,7 +6,7 @@ from dataroute import cloud
 from dataroute.connectors.base import BaseSource, SourceSchema
 from dataroute.connectors.endpoints import check_endpoint
 from dataroute.connectors.sqlserver import _ALLOWED_DRIVERS, _DEFAULT_DRIVER, _qi, open_connection
-from dataroute.enums import ReadStrategy
+from dataroute.enums import Operation, ReadStrategy
 from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 
@@ -85,21 +85,44 @@ def _cursor_param(value, sqlserver_type: str | None):
 _CLR_TYPES = frozenset({"hierarchyid", "geography", "geometry"})
 
 
-def _select_expr(name: str, dtype: str) -> str:
+def _select_expr(name: str, dtype: str, alias: str | None = None) -> str:
     # pyodbc can't read sql_variant either (-150); its widest value fits nvarchar(4000).
+    column = f"{alias}.{_qi(name)}" if alias else _qi(name)
     if dtype == "sql_variant":
-        return f"CAST({_qi(name)} AS nvarchar(4000)) AS {_qi(name)}"
+        return f"CAST({column} AS nvarchar(4000)) AS {_qi(name)}"
     if dtype in _CLR_TYPES:
-        return f"{_qi(name)}.ToString() AS {_qi(name)}"
-    return _qi(name)
+        return f"{column}.ToString() AS {_qi(name)}"
+    return column
 
 
 def _needs_select_list(columns) -> bool:
     return any(dtype == "sql_variant" or dtype in _CLR_TYPES for _, dtype in columns)
 
 
-def _select_list(columns) -> str:
-    return ", ".join(_select_expr(name, dtype) for name, dtype in columns)
+def _select_list(columns, alias: str | None = None) -> str:
+    return ", ".join(_select_expr(name, dtype, alias) for name, dtype in columns)
+
+
+def _build_changes_query(schema: str, table: str, key, columns) -> str:
+    # The changes past a version (the one parameter), each as its operation, the key change
+    # tracking reports, whether the row is still in the table, then the row's current values.
+    # A deleted row has only its key: the outer join finds nothing for it. Deletes come first
+    # within a version: a pipeline keyed on part of the primary key (a unique id in (id, line)) gets
+    # a delete and an insert of one key from one UPDATE, and the last of a key's rows is kept.
+    name = f"{_qi(schema)}.{_qi(table)}"
+    types = dict(columns)
+    on = " AND ".join(f"t.{_qi(k)} = ct.{_qi(k)}" for k in key)
+    return (
+        f"SELECT ct.SYS_CHANGE_OPERATION, {_select_list([(k, types[k]) for k in key], 'ct')}, "
+        f"CASE WHEN t.{_qi(key[0])} IS NULL THEN 0 ELSE 1 END, {_select_list(columns, 't')} "
+        f"FROM CHANGETABLE(CHANGES {name}, ?) AS ct LEFT JOIN {name} AS t ON {on} "
+        f"ORDER BY ct.SYS_CHANGE_VERSION, CASE WHEN ct.SYS_CHANGE_OPERATION = 'D' THEN 0 ELSE 1 END"
+    )
+
+
+# What a change tracking problem's fix suggests for CHANGE_RETENTION: longer than any pause a
+# pipeline is likely to take, since a position older than it costs a full read.
+_CHANGE_RETENTION = "7 DAYS"
 
 
 def _build_extract_query(
@@ -237,7 +260,16 @@ def _capped_page_filter(order, inclusive: bool, watermark):
 class AzureSqlSource(BaseSource):
     name = "azuresql"
     display_name = "SQL Server / Azure SQL"
-    supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
+    supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL, ReadStrategy.CHANGE_TRACKING]
+    # For CHANGE_TRACKING, the only change read this source has.
+    cdc_prerequisites = [
+        "Change tracking on for the database: ALTER DATABASE [database] SET CHANGE_TRACKING = ON "
+        f"(CHANGE_RETENTION = {_CHANGE_RETENTION}, AUTO_CLEANUP = ON).",
+        "Snapshot isolation allowed on the database: ALTER DATABASE [database] SET ALLOW_SNAPSHOT_ISOLATION ON.",
+        "A primary key on the table, and change tracking on for it: ALTER TABLE [schema].[table] "
+        "ENABLE CHANGE_TRACKING.",
+        "The source user allowed to read its changes: GRANT VIEW CHANGE TRACKING ON [schema].[table] TO [user].",
+    ]
     database_settings = {"server": None, "port": 1433, "database": None}
     names_ignore_case = True
     namespace_key = "schema"
@@ -342,6 +374,8 @@ class AzureSqlSource(BaseSource):
         self._schema = "dbo"
         self._page_size = _DEFAULT_PAGE_SIZE
         self._resume: dict | None = None
+        self._version: int | None = None
+        self._full_snapshot = False
 
     def connect(self, config: dict) -> None:
         # Not pinned to the checked address, unlike Postgres: Azure SQL's gateway routes a login by
@@ -420,9 +454,7 @@ class AzureSqlSource(BaseSource):
         cur.close()
         return key
 
-    def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
-        schema_name, table = self._locate(stream)
-        cursor_column = None
+    def _describe(self, schema_name: str, table: str) -> list:
         cur = self._cursor()
         cur.execute(
             "SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, "
@@ -434,6 +466,15 @@ class AzureSqlSource(BaseSource):
         )
         described = cur.fetchall()
         cur.close()
+        return described
+
+    def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
+        if state is not None and "checkpoint" in state:
+            yield from self._extract_changes(stream, state)
+            return
+        schema_name, table = self._locate(stream)
+        cursor_column = None
+        described = self._describe(schema_name, table)
         columns = [(row[0], row[1]) for row in described]
         select_columns = columns if _needs_select_list(columns) else None
         params: list = []
@@ -478,6 +519,9 @@ class AzureSqlSource(BaseSource):
             schema_name, table, cursor_column, bool(state and state.get("inclusive")),
             columns=select_columns,
         )
+        yield from self._extract_one_query(stream, query, params)
+
+    def _extract_one_query(self, stream, query, params) -> Iterator[Record]:
         cur = self._cursor()
         try:
             cur.execute(query, *params)
@@ -571,6 +615,151 @@ class AzureSqlSource(BaseSource):
                 )
             if len(rows) < self._page_size:
                 return
+
+    def _extract_changes(self, stream: str, state: dict) -> Iterator[Record]:
+        # CHANGE_TRACKING: the rows changed since the checkpoint's version, or every row when it has
+        # none or change tracking no longer holds what lies past it.
+        schema_name, table = self._locate(stream)
+        name = f"{_qi(schema_name)}.{_qi(table)}"
+        described = self._describe(schema_name, table)
+        columns = [(row[0], row[1]) for row in described]
+        key = self._primary_key(schema_name, table)
+        prior = (state.get("checkpoint") or {}).get("version")
+        self._version = None
+        self._full_snapshot = False
+        # Every step in one snapshot transaction, as Microsoft's guidance has it: the cleanup can't
+        # remove a change between the version check and the read, and no change past the version
+        # read is seen. A snapshot read takes no row or page locks, so rows are handed on as they
+        # arrive; a writer never waits on a read paused while the worker writes. The transaction
+        # must start in snapshot isolation, and with autocommit off the driver has one open before
+        # any statement runs (SQL Server then refuses the read, error 3951), so it is begun by hand
+        # with autocommit on.
+        self._conn.commit()
+        self._conn.autocommit = True
+        cur = self._cursor()
+        try:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL SNAPSHOT")
+            cur.execute("BEGIN TRANSACTION")
+            cur.execute(
+                "SELECT CHANGE_TRACKING_CURRENT_VERSION(), CHANGE_TRACKING_MIN_VALID_VERSION(OBJECT_ID(?))",
+                name,
+            )
+            current, min_valid = cur.fetchone()
+            if current is None or min_valid is None:
+                # Turned off since the run's pre-flight checked it.
+                raise PipelineConfigError(
+                    "; ".join(self.cdc_prerequisite_problems(stream))
+                    or f"change tracking is off for {schema_name}.{table}"
+                )
+            # A version past the current one is from before the database was restored from a backup:
+            # what the destination holds can't be reconciled by changes.
+            if isinstance(prior, int) and min_valid <= prior <= current:
+                cur.execute(_build_changes_query(schema_name, table, key, columns), prior)
+                width = len(key)
+                names = [column for column, _ in columns]
+                while True:
+                    rows = cur.fetchmany(_FETCH_SIZE)
+                    if not rows:
+                        break
+                    for row in rows:
+                        operation, present = row[0], row[1 + width]
+                        if operation == "D" or not present:
+                            data = dict(zip(key, row[1 : 1 + width]))
+                            op = Operation.DELETE
+                        else:
+                            data = dict(zip(names, row[2 + width :]))
+                            op = Operation.INSERT if operation == "I" else Operation.UPDATE
+                        yield Record(stream=stream, data=data, extracted_at=datetime.now(timezone.utc), operation=op)
+                cur.execute("COMMIT TRANSACTION")
+                self._version = current
+                return
+            cur.execute("COMMIT TRANSACTION")
+        finally:
+            cur.close()
+            reset = self._conn.cursor()
+            reset.execute("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION")
+            reset.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            reset.close()
+            self._conn.autocommit = False
+        # No position, or one change tracking has cleaned up past or not reached: every row, read as
+        # a full read is. The version comes first, so a change made during the read is read again next time.
+        if prior is not None:
+            log.warning(
+                "%s.%s: change tracking no longer holds the changes after version %s; reading every row",
+                schema_name, table, prior,
+            )
+        self._full_snapshot = True
+        order = self._order(key, described)
+        select_columns = columns if _needs_select_list(columns) else None
+        if order is not None:
+            rows = self._extract_pages(stream, schema_name, table, order, select_columns, _key_page_filter(order))
+        else:
+            rows = self._extract_one_query(
+                stream, _build_extract_query(schema_name, table, None, False, columns=select_columns), []
+            )
+        for record in rows:
+            record.operation = Operation.INSERT
+            yield record
+        self._version = current
+
+    def checkpoint(self) -> dict | None:
+        return None if self._version is None else {"version": self._version}
+
+    def extracted_full_snapshot(self) -> bool:
+        return self._full_snapshot
+
+    def cdc_prerequisite_problems(self, stream: str) -> list[str]:
+        schema_name, table = self._locate(stream)
+        name = f"{_qi(schema_name)}.{_qi(table)}"
+        cur = self._cursor()
+        # Each read only as the source user can see it: CHANGE_TRACKING_CURRENT_VERSION() is NULL
+        # while the database isn't tracked, and the database connected to is always in
+        # sys.databases.
+        cur.execute(
+            "SELECT DB_NAME(), USER_NAME(), CHANGE_TRACKING_CURRENT_VERSION(), "
+            "(SELECT snapshot_isolation_state FROM sys.databases WHERE database_id = DB_ID()), "
+            "OBJECTPROPERTY(OBJECT_ID(?), 'IsUserTable'), "
+            "(SELECT COUNT(*) FROM sys.change_tracking_tables WHERE object_id = OBJECT_ID(?)), "
+            "HAS_PERMS_BY_NAME(?, 'OBJECT', 'VIEW CHANGE TRACKING')",
+            name, name, name,
+        )
+        database, user, version, snapshot, is_table, tracked, can_view = cur.fetchone()
+        cur.close()
+        problems = []
+        if version is None:
+            problems.append(
+                f"change tracking is off for database {database}. Turn it on with: "
+                f"ALTER DATABASE {_qi(database)} SET CHANGE_TRACKING = ON "
+                f"(CHANGE_RETENTION = {_CHANGE_RETENTION}, AUTO_CLEANUP = ON)"
+            )
+        if snapshot != 1:
+            problems.append(
+                f"snapshot isolation is off for database {database}, and change tracking reads its "
+                f"changes in a snapshot transaction. Allow it with: "
+                f"ALTER DATABASE {_qi(database)} SET ALLOW_SNAPSHOT_ISOLATION ON"
+            )
+        if is_table != 1:
+            problems.append(
+                f"{schema_name}.{table} is a view, and change tracking tracks only tables: read its table"
+                if is_table == 0 else f"{schema_name}.{table} was not found"
+            )
+            return problems
+        if not self._primary_key(schema_name, table):
+            problems.append(
+                f"{schema_name}.{table} has no primary key, which change tracking needs. Add one with: "
+                f"ALTER TABLE {name} ADD CONSTRAINT {_qi('PK_' + table)} PRIMARY KEY (<key columns>)"
+            )
+        if not tracked:
+            problems.append(
+                f"change tracking is off for table {schema_name}.{table}. Turn it on with: "
+                f"ALTER TABLE {name} ENABLE CHANGE_TRACKING"
+            )
+        if can_view != 1:
+            problems.append(
+                f"the source user {user} can't read the changes to {schema_name}.{table}. Allow it with: "
+                f"GRANT VIEW CHANGE TRACKING ON {name} TO {_qi(user)}"
+            )
+        return problems
 
     def row_cap_problem(self, read_options: dict) -> str | None:
         return None

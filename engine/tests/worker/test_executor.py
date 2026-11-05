@@ -996,6 +996,52 @@ def test_executor_cdc_loads_and_persists_lsn_checkpoint(session, tenant):
     assert run.checkpoint_data == {"lsn": 200}
 
 
+# #182: SQL Server's change tracking is a change read like CDC: its changes are applied, its full
+# snapshot deletes what the source no longer has, and its version is the next run's position.
+def test_executor_applies_change_tracking_and_saves_its_version(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    pipeline.read_strategy = ReadStrategy.CHANGE_TRACKING
+    pipeline.write_mode = WriteMode.MERGE
+    pipeline.delete_strategy = DeleteStrategy.HARD_DELETE
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        checkpoint_data={"version": 7},
+    ))
+    session.commit()
+
+    fake_src = MagicMock()
+    fake_src.discovery_checkpoint.return_value = None
+    fake_src.supported_strategies = [ReadStrategy.CHANGE_TRACKING]
+    fake_src.cdc_prerequisite_problems.return_value = []
+    fake_src.discover.return_value = SourceSchema(
+        stream="users", columns={"id": "integer"}, not_null={"id"}, primary_key=["id"],
+    )
+    fake_src.has_unique_key.return_value = True
+    fake_src.extract.return_value = iter([
+        Record(stream="users", data={"id": 2}, extracted_at=datetime.now(timezone.utc),
+               operation=Operation.DELETE),
+    ])
+    fake_src.extracted_full_snapshot.return_value = True
+    fake_src.checkpoint.return_value = {"version": 9}
+    fake_dst = _make_fake_dst()
+    fake_dst.apply_changes.return_value = WriteResult(0, 0, 0)
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert fake_src.extract.call_args.args[1]["checkpoint"] == {"version": 7}
+    fake_src.cdc_prerequisite_problems.assert_called_once_with("users")
+    fake_dst.merge_to_final.assert_not_called()
+    assert fake_dst.apply_changes.call_args.args[3] == DeleteStrategy.HARD_DELETE
+    assert fake_dst.apply_changes.call_args.kwargs["full_snapshot"] is True
+    assert run.checkpoint_data == {"version": 9}
+
+
 def test_executor_handles_binary_column_values(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     fake_src = MagicMock()

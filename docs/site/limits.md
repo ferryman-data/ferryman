@@ -44,8 +44,8 @@
   - A key column, and on PostgreSQL a column a view reads, are never rebuilt (the run stops as under `STOP`).
   - An index on a kept column stays with it, so the new column has none until you add one.
 - **Restart from…**
-  - It never empties the destination: rows the source deleted stay, except after a `CDC` + `HARD_DELETE` re-snapshot.
-  - It can't rewind a `CDC` pipeline to an earlier position, only re-snapshot it.
+  - It never empties the destination: rows the source deleted stay, except after a `CDC` or `CHANGE_TRACKING` + `HARD_DELETE` re-snapshot.
+  - It can't rewind a `CDC` or `CHANGE_TRACKING` pipeline to an earlier position, only re-snapshot it.
   - It offers only the watermarks of the 20 latest successful runs kept by history retention that measured the current cursor column, and none from before the connection last moved; there is no typed value.
 - **Alerts:**
   - They are delivered at least once: a scheduler that dies after a receiver accepted an alert, before recording it, sends it again.

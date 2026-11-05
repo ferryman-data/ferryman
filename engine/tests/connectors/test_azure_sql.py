@@ -2,6 +2,7 @@ import pytest
 
 from dataroute.connectors.sources.azure_sql import (
     AzureSqlSource,
+    _build_changes_query,
     _build_extract_query,
     _after,
     _build_page_query,
@@ -12,7 +13,7 @@ from dataroute.connectors.sources.azure_sql import (
     _sqlserver_to_pg_type,
 )
 from dataroute.connectors.sqlserver import _build_connection_string
-from dataroute.enums import ReadStrategy
+from dataroute.enums import Operation, ReadStrategy
 
 
 def test_registered_name():
@@ -23,7 +24,18 @@ def test_supported_strategies():
     assert AzureSqlSource.supported_strategies == [
         ReadStrategy.FULL_LOAD,
         ReadStrategy.INCREMENTAL,
+        ReadStrategy.CHANGE_TRACKING,
     ]
+
+
+def test_changes_query_joins_each_change_to_the_rows_current_values():
+    assert _build_changes_query("dbo", "o]rders", ["id", "line"], [("id", "int"), ("line", "int"), ("g", "geography")]) == (
+        "SELECT ct.SYS_CHANGE_OPERATION, ct.[id], ct.[line], CASE WHEN t.[id] IS NULL THEN 0 ELSE 1 END, "
+        "t.[id], t.[line], t.[g].ToString() AS [g] "
+        "FROM CHANGETABLE(CHANGES [dbo].[o]]rders], ?) AS ct LEFT JOIN [dbo].[o]]rders] AS t "
+        "ON t.[id] = ct.[id] AND t.[line] = ct.[line] "
+        "ORDER BY ct.SYS_CHANGE_VERSION, CASE WHEN ct.SYS_CHANGE_OPERATION = 'D' THEN 0 ELSE 1 END"
+    )
 
 
 @pytest.mark.parametrize(
@@ -1021,3 +1033,260 @@ def test_a_capped_read_without_a_position_starts_at_the_watermark(mssql_config, 
     state = {"cursor_column": "v", "cursor_value": 20, "inclusive": inclusive, "row_limit": 2,
              "key_columns": ["id"]}
     assert _read_capped(mssql_config, 1000, state) == expected
+
+
+# CHANGE_TRACKING (#182) ---------------------------------------------------------------------
+# tempdb can't be change-tracked, so these read a database of their own, with change tracking
+# and snapshot isolation on.
+
+
+@pytest.fixture
+def ct_config(mssql_config):
+    _mssql_exec(mssql_config, "IF DB_ID('dr_ct') IS NULL CREATE DATABASE dr_ct")
+    config = {**mssql_config, "database": "dr_ct"}
+    _mssql_exec(
+        config,
+        "IF CHANGE_TRACKING_CURRENT_VERSION() IS NULL "
+        "ALTER DATABASE dr_ct SET CHANGE_TRACKING = ON (CHANGE_RETENTION = 2 DAYS, AUTO_CLEANUP = ON)",
+        "ALTER DATABASE dr_ct SET ALLOW_SNAPSHOT_ISOLATION ON",
+    )
+    return config
+
+
+def _tracked(config, rows="(1, N'a'), (2, N'b'), (3, N'c')"):
+    import uuid
+
+    table = f"ct_{uuid.uuid4().hex[:10]}"
+    _mssql_exec(
+        config,
+        f"CREATE TABLE dbo.{table} (id int NOT NULL PRIMARY KEY, name nvarchar(20))",
+        f"ALTER TABLE dbo.{table} ENABLE CHANGE_TRACKING",
+        f"INSERT INTO dbo.{table} VALUES {rows}",
+    )
+    return table
+
+
+def _read_changes(config, table, checkpoint):
+    src = AzureSqlSource()
+    src.connect(config)
+    try:
+        records = list(src.extract(table, {"checkpoint": checkpoint}))
+        level = src._conn.cursor().execute(
+            "SELECT transaction_isolation_level FROM sys.dm_exec_sessions WHERE session_id = @@SPID"
+        ).fetchone()[0]
+        assert level == 2  # READ COMMITTED again, for anything the connection reads next
+        return records, src.checkpoint(), src.extracted_full_snapshot()
+    finally:
+        src.close()
+
+
+def _changes(records):
+    return sorted(((r.operation.value, sorted(r.data.items())) for r in records))
+
+
+def test_change_tracking_reads_every_row_first_then_each_change(ct_config):
+    table = _tracked(ct_config)
+    records, first, full = _read_changes(ct_config, table, None)
+    assert full is True
+    assert _changes(records) == [
+        ("INSERT", [("id", 1), ("name", "a")]), ("INSERT", [("id", 2), ("name", "b")]),
+        ("INSERT", [("id", 3), ("name", "c")]),
+    ]
+    assert isinstance(first["version"], int)
+
+    _mssql_exec(
+        ct_config,
+        f"INSERT INTO dbo.{table} VALUES (4, N'd')",
+        f"UPDATE dbo.{table} SET name = N'bb' WHERE id = 2",
+        f"DELETE FROM dbo.{table} WHERE id = 1",
+    )
+    records, second, full = _read_changes(ct_config, table, first)
+    assert full is False
+    # A delete has only its key: the row is gone.
+    assert _changes(records) == [
+        ("DELETE", [("id", 1)]), ("INSERT", [("id", 4), ("name", "d")]), ("UPDATE", [("id", 2), ("name", "bb")]),
+    ]
+    assert second["version"] > first["version"]
+
+    records, third, full = _read_changes(ct_config, table, second)
+    assert (records, third, full) == ([], second, False)
+
+
+def test_change_tracking_reads_a_key_change_as_a_delete_and_an_insert(ct_config):
+    table = _tracked(ct_config)
+    _, checkpoint, _ = _read_changes(ct_config, table, None)
+    _mssql_exec(ct_config, f"UPDATE dbo.{table} SET id = 30 WHERE id = 3")
+    records, _, _ = _read_changes(ct_config, table, checkpoint)
+    assert _changes(records) == [("DELETE", [("id", 3)]), ("INSERT", [("id", 30), ("name", "c")])]
+
+
+def test_a_key_change_under_part_of_the_primary_key_reads_its_delete_first(ct_config):
+    # A pipeline keyed on id, unique within PRIMARY KEY (id, line): changing line is a delete and an
+    # insert of id 1 in one version, and the destination keeps a key's last row, so the delete
+    # must come first or HARD_DELETE removes the live row.
+    import uuid
+
+    table = f"ct_{uuid.uuid4().hex[:10]}"
+    _mssql_exec(
+        ct_config,
+        f"CREATE TABLE dbo.{table} (id int NOT NULL UNIQUE, line int NOT NULL, PRIMARY KEY (line, id))",
+        f"ALTER TABLE dbo.{table} ENABLE CHANGE_TRACKING",
+        *[f"INSERT INTO dbo.{table} VALUES ({i}, {i})" for i in range(1, 6)],
+    )
+    _, checkpoint, _ = _read_changes(ct_config, table, None)
+    _mssql_exec(ct_config, f"UPDATE dbo.{table} SET line = 100 - line")
+    records, _, _ = _read_changes(ct_config, table, checkpoint)
+    for i in range(1, 6):
+        ops = [r.operation for r in records if r.data["id"] == i]
+        assert ops == [Operation.DELETE, Operation.INSERT], (i, ops)
+
+
+def test_change_tracking_reads_every_row_again_from_a_position_past_the_current_version(ct_config):
+    # The database was restored from a backup older than the saved position.
+    table = _tracked(ct_config)
+    _, checkpoint, _ = _read_changes(ct_config, table, None)
+    records, after, full = _read_changes(ct_config, table, {"version": checkpoint["version"] + 1000})
+    assert full is True
+    assert len(records) == 3
+    assert after == checkpoint
+
+
+def test_change_tracking_reads_every_row_again_once_its_position_is_gone(ct_config, mocker):
+    # Turning tracking off and on for the table discards its changes, as the cleanup does past
+    # CHANGE_RETENTION: the position is below CHANGE_TRACKING_MIN_VALID_VERSION.
+    table = _tracked(ct_config)
+    _, checkpoint, _ = _read_changes(ct_config, table, None)
+    _mssql_exec(
+        ct_config,
+        f"UPDATE dbo.{table} SET name = N'lost' WHERE id = 1",
+        f"DELETE FROM dbo.{table} WHERE id = 2",
+        f"ALTER TABLE dbo.{table} DISABLE CHANGE_TRACKING",
+        f"ALTER TABLE dbo.{table} ENABLE CHANGE_TRACKING",
+    )
+    log = mocker.patch("dataroute.connectors.sources.azure_sql.log")
+    records, after, full = _read_changes(ct_config, table, checkpoint)
+    assert full is True  # so HARD_DELETE drops id 2, whose delete was lost
+    assert _changes(records) == [("INSERT", [("id", 1), ("name", "lost")]), ("INSERT", [("id", 3), ("name", "c")])]
+    assert after["version"] > checkpoint["version"]
+    assert "no longer holds the changes" in log.warning.call_args.args[0]
+
+
+def test_a_paused_change_read_holds_no_lock_a_writer_waits_on(ct_config):
+    # The read is a snapshot transaction handing rows on as they arrive; paused while the worker
+    # writes, it must not hold a lock an application's writes wait on.
+    import itertools
+
+    import pyodbc
+
+    table = _tracked(ct_config, "(0, N'seed')")
+    _, checkpoint, _ = _read_changes(ct_config, table, None)
+    _mssql_exec(
+        ct_config,
+        f"INSERT INTO dbo.{table} SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), N'x' "
+        "FROM sys.all_columns a CROSS JOIN sys.all_columns b",
+    )
+    src = AzureSqlSource()
+    src.connect(ct_config)
+    rows = src.extract(table, {"checkpoint": checkpoint})
+    try:
+        list(itertools.islice(rows, 1000))
+        writer = pyodbc.connect(_build_connection_string(ct_config), autocommit=True)
+        try:
+            cur = writer.cursor()
+            cur.execute("SET LOCK_TIMEOUT 2000")
+            cur.execute(f"UPDATE dbo.{table} SET name = N'y' WHERE id IN (5, 999, 1001, 19000)")
+            assert cur.rowcount == 4
+        finally:
+            writer.close()
+        # Read in the snapshot: the update made during the read comes next time.
+        assert len(list(rows)) == 19000
+    finally:
+        rows.close()
+        src.close()
+
+
+def _fix(config, problems):
+    # Each problem's T-SQL, run as it is given.
+    _mssql_exec(config, *[p.split(" with: ", 1)[1] for p in problems])
+
+
+def test_change_tracking_prerequisites_each_give_the_t_sql_that_fixes_them(mssql_config):
+    import uuid
+
+    database = f"dr_plain_{uuid.uuid4().hex[:8]}"
+    _mssql_exec(mssql_config, f"CREATE DATABASE {database}")
+    config = {**mssql_config, "database": database}
+    _mssql_exec(config, "CREATE TABLE dbo.orders (id int NOT NULL PRIMARY KEY, sku nvarchar(20))")
+    src = AzureSqlSource()
+    src.connect(config)
+    try:
+        problems = src.cdc_prerequisite_problems("orders")
+    finally:
+        src.close()
+    assert problems == [
+        f"change tracking is off for database {database}. Turn it on with: ALTER DATABASE [{database}] "
+        "SET CHANGE_TRACKING = ON (CHANGE_RETENTION = 7 DAYS, AUTO_CLEANUP = ON)",
+        f"snapshot isolation is off for database {database}, and change tracking reads its changes in a "
+        f"snapshot transaction. Allow it with: ALTER DATABASE [{database}] SET ALLOW_SNAPSHOT_ISOLATION ON",
+        "change tracking is off for table dbo.orders. Turn it on with: ALTER TABLE [dbo].[orders] "
+        "ENABLE CHANGE_TRACKING",
+    ]
+    _fix(config, problems)
+    src = AzureSqlSource()
+    src.connect(config)
+    try:
+        assert src.cdc_prerequisite_problems("orders") == []
+    finally:
+        src.close()
+
+
+def test_change_tracking_needs_a_table_with_a_primary_key(ct_config):
+    _mssql_exec(
+        ct_config,
+        "DROP VIEW IF EXISTS dbo.ct_view",
+        "DROP TABLE IF EXISTS dbo.ct_heap",
+        "CREATE TABLE dbo.ct_heap (id int NOT NULL, sku nvarchar(20))",
+    )
+    _mssql_exec(ct_config, "CREATE VIEW dbo.ct_view AS SELECT id FROM dbo.ct_heap")
+    src = AzureSqlSource()
+    src.connect(ct_config)
+    try:
+        assert src.cdc_prerequisite_problems("ct_view") == [
+            "dbo.ct_view is a view, and change tracking tracks only tables: read its table"
+        ]
+        assert src.cdc_prerequisite_problems("ct_heap") == [
+            "dbo.ct_heap has no primary key, which change tracking needs. Add one with: "
+            "ALTER TABLE [dbo].[ct_heap] ADD CONSTRAINT [PK_ct_heap] PRIMARY KEY (<key columns>)",
+            "change tracking is off for table dbo.ct_heap. Turn it on with: ALTER TABLE [dbo].[ct_heap] "
+            "ENABLE CHANGE_TRACKING",
+        ]
+    finally:
+        src.close()
+
+
+def test_change_tracking_needs_the_source_user_to_see_the_changes(ct_config):
+    table = _tracked(ct_config)
+    _mssql_exec(
+        ct_config,
+        "IF SUSER_ID('dr_reader') IS NULL CREATE LOGIN dr_reader WITH PASSWORD = 'Reader!Pass123'",
+        "IF USER_ID('dr_reader') IS NULL CREATE USER dr_reader FOR LOGIN dr_reader",
+        f"GRANT SELECT ON dbo.{table} TO dr_reader",
+    )
+    reader = {**ct_config, "user": "dr_reader", "password": "Reader!Pass123"}
+    src = AzureSqlSource()
+    src.connect(reader)
+    try:
+        problems = src.cdc_prerequisite_problems(table)
+        assert problems == [
+            f"the source user dr_reader can't read the changes to dbo.{table}. Allow it with: "
+            f"GRANT VIEW CHANGE TRACKING ON [dbo].[{table}] TO [dr_reader]"
+        ]
+        _fix(ct_config, problems)
+        assert src.cdc_prerequisite_problems(table) == []
+        records, checkpoint, _ = _read_changes(reader, table, None)
+        assert len(records) == 3
+        _mssql_exec(ct_config, f"DELETE FROM dbo.{table} WHERE id = 2")
+        records, _, _ = _read_changes(reader, table, checkpoint)
+        assert _changes(records) == [("DELETE", [("id", 2)])]
+    finally:
+        src.close()

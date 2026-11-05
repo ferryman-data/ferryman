@@ -26,6 +26,7 @@ def test_catalog_connectors(client, user):
     assert "FULL_LOAD" in by[("postgres", "source")]["supported_strategies"]
     assert "CDC" in by[("postgres", "source")]["supported_strategies"]
     assert "CDC" not in by[("azuresql", "source")]["supported_strategies"]
+    assert "CHANGE_TRACKING" in by[("azuresql", "source")]["supported_strategies"]
     assert "config_schema" in by[("postgres", "source")]
     dst = by[("postgres", "destination")]
     assert "MERGE" in dst["supported_write_modes"]
@@ -134,8 +135,9 @@ def test_catalog_options(client, user):
     assert all(o["description"] for o in opts["read_strategies"])  # tooltip copy present
     c = opts["constraints"]
     assert c["read_strategy_forces_write_mode"]["CDC"] == "MERGE"
+    assert c["read_strategy_forces_write_mode"]["CHANGE_TRACKING"] == "MERGE"
     assert c["write_mode_requires_read_strategy"]["REPLACE"] == ["FULL_LOAD"]
-    assert set(c["delete_strategy_requires_read_strategy"]["HARD_DELETE"]) == {"FULL_LOAD", "CDC"}
+    assert set(c["delete_strategy_requires_read_strategy"]["HARD_DELETE"]) == {"FULL_LOAD", "CDC", "CHANGE_TRACKING"}
     assert c["primary_key_required"] is True
 
 
@@ -238,7 +240,13 @@ def test_cdc_sources_publish_their_prerequisites(client, user):
     notes = " ".join(by[("postgres", "source")]["cdc_prerequisites"])
     for needle in ("wal_level", "wal2json", "REPLICATION", "output_plugin_libraries"):
         assert needle in notes
-    assert "cdc_prerequisites" not in by[("azuresql", "source")]
+    # SQL Server's are for CHANGE_TRACKING, its change read, each with the T-SQL that provides it.
+    notes = " ".join(by[("azuresql", "source")]["cdc_prerequisites"])
+    for needle in (
+        "SET CHANGE_TRACKING = ON", "SET ALLOW_SNAPSHOT_ISOLATION ON", "ENABLE CHANGE_TRACKING",
+        "GRANT VIEW CHANGE TRACKING",
+    ):
+        assert needle in notes
 
 
 def test_options_give_the_deployments_default_run_time_limit(client, user, monkeypatch):

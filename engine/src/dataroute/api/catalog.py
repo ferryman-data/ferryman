@@ -1,7 +1,9 @@
 from dataroute import cloud
 from dataroute.config import Settings
 from dataroute.connectors.validation import connection_cloud_needs, connection_schema, role_connectors
-from dataroute.enums import DeleteStrategy, ReadStrategy, RunStatus, ScheduleType, TypeChangePolicy, WriteMode
+from dataroute.enums import (
+    CHANGE_READS, DeleteStrategy, ReadStrategy, RunStatus, ScheduleType, TypeChangePolicy, WriteMode,
+)
 
 # Human descriptions (tooltip copy) live in the API layer, not the engine core.
 _DESCRIPTIONS = {
@@ -9,7 +11,8 @@ _DESCRIPTIONS = {
         "FULL_LOAD": "Reads the entire table every run. Simplest; required for REPLACE and snapshot deletes.",
         "INCREMENTAL": "Reads only rows newer than the last run, by a cursor column. Efficient for append/update-heavy tables.",
         "CDC": "Streams inserts, updates and deletes from the database log. Auto-snapshots existing rows on the first run.",
-        "CHANGE_TRACKING": "SQL Server change tracking. Not yet implemented (no connector supports it).",
+        "CHANGE_TRACKING": "Reads inserts, updates and deletes from SQL Server change tracking. Auto-snapshots "
+                           "existing rows on the first run.",
     },
     "write_mode": {
         "APPEND": "Insert new rows; rows whose primary key already exists are skipped (no updates).",
@@ -49,10 +52,10 @@ _DESCRIPTIONS = {
 # Structured form of the strategy/mode matrix (mirrors connectors/validation.py) so the
 # wizard can hide invalid options client-side; the server re-validates authoritatively.
 _CONSTRAINTS = {
-    "read_strategy_forces_write_mode": {"CDC": "MERGE"},
+    "read_strategy_forces_write_mode": {"CDC": "MERGE", "CHANGE_TRACKING": "MERGE"},
     "write_mode_requires_read_strategy": {"REPLACE": ["FULL_LOAD"]},
     "delete_strategy_requires_read_strategy": {
-        "HARD_DELETE": ["FULL_LOAD", "CDC"],
+        "HARD_DELETE": ["FULL_LOAD", "CDC", "CHANGE_TRACKING"],
         "SOFT_DELETE": ["FULL_LOAD"],
     },
     "delete_strategy_requires_write_mode": {"SOFT_DELETE": ["MERGE"]},
@@ -85,7 +88,7 @@ def build_connectors(registry) -> list[dict]:
     out = []
     for name in registry.list_sources():
         src = registry.get_source(name)
-        offers_cdc = ReadStrategy.CDC in src.supported_strategies
+        offers_cdc = bool(CHANGE_READS & set(src.supported_strategies))
         out.append({
             "name": name,
             "display_name": src.display_name or name,

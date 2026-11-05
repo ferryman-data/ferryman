@@ -172,9 +172,9 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - `WriteResult` counts are `None` when unknown, never a guessed zero. "Updated" means rewritten.
 - **The strategy matrix** (`validate_capabilities`, mirrored in `api/catalog.py` and the web contract):
   - REPLACE requires FULL_LOAD;
-  - HARD_DELETE requires FULL_LOAD or CDC, never INCREMENTAL;
+  - HARD_DELETE requires FULL_LOAD or a change read (`enums.CHANGE_READS`: CDC, CHANGE_TRACKING), never INCREMENTAL;
   - SOFT_DELETE requires FULL_LOAD and MERGE;
-  - CDC requires MERGE.
+  - a change read requires MERGE. Test a change read with `in CHANGE_READS`, never `== CDC`, except for slots.
 
   Check the matrix before adding a combination.
 - **Empty-snapshot guard:** an empty stage under a mode that removes rows, onto a non-empty table, raises FAILED.
@@ -185,6 +185,10 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Delta CDC** (`AzureBlobSource`) reads `load_cdf(since + 1, version)`, its checkpoint `{"version": …}`; the executor passes the whole checkpoint in the CDC state (`checkpoint`).
   - Never on a table with deletion vectors or column mapping, or without its feed on (`_change_feed_problems`): checked at pre-flight (`cdc_prerequisite_problems(stream)`) and on every run.
   - Read the whole range before yielding a row, by version with deletes first, preimages dropped (`_changes`); changes that can't be read (a DeltaError, a vacuumed file) mean a full read, as a re-snapshot.
+- **SQL Server `CHANGE_TRACKING`** (`AzureSqlSource._extract_changes`), its checkpoint `{"version": …}`:
+  - Version check, current version and `CHANGETABLE(CHANGES …)` in one snapshot transaction, begun by hand with autocommit on (with it off the driver has a transaction open already: error 3951); READ COMMITTED and autocommit off set back after. No version, or one below `CHANGE_TRACKING_MIN_VALID_VERSION`, means the paged full read, its version taken first.
+  - Its prerequisites (`cdc_prerequisite_problems`) are refused at pre-flight and on every run, each message carrying the T-SQL that fixes it, names filled in. Never run DDL on a source.
+  - The pipeline's key is columns of the table's primary key: a delete carries only that.
 - **Stopping and checkpoints:**
   - A run stops on its own logical-message marker, never on an idle timeout.
   - It checkpoints the highest position received, never one read up front.

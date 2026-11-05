@@ -5,7 +5,7 @@
 | Connector | Read strategies | Notes |
 |---|---|---|
 | PostgreSQL | `FULL_LOAD`, `INCREMENTAL`, `CDC` | CDC uses logical replication through the `wal2json` plugin, with one replication slot per pipeline. See [CDC prerequisites](#postgres-cdc-prerequisites). Signs in with a password or an Azure or AWS [cloud credential](./cloud-sign-in.md). |
-| SQL Server / Azure SQL | `FULL_LOAD`, `INCREMENTAL` | No CDC. SQL authentication over TLS, or an Azure [cloud credential](./cloud-sign-in.md) (Microsoft Entra). Needs the Microsoft ODBC Driver 17 or 18 for SQL Server (the API and worker images include 18). A table with a primary key is read in pages (the connection's "Rows per query", 10,000 by default), so a long read holds no locks while rows are written. An `INCREMENTAL` run past its watermark is paged only when an index orders the table by the cursor then the primary key (an index on the cursor alone does, on a table clustered on its primary key); otherwise it is read in one query. |
+| SQL Server / Azure SQL | `FULL_LOAD`, `INCREMENTAL`, `CHANGE_TRACKING` | `CHANGE_TRACKING` reads SQL Server's change tracking: inserts, updates and deletes, with no CDC agent and no `sysadmin`. See [SQL Server change tracking prerequisites](#sql-server-change-tracking-prerequisites). SQL authentication over TLS, or an Azure [cloud credential](./cloud-sign-in.md) (Microsoft Entra). Needs the Microsoft ODBC Driver 17 or 18 for SQL Server (the API and worker images include 18). A table with a primary key is read in pages (the connection's "Rows per query", 10,000 by default), so a long read holds no locks while rows are written. An `INCREMENTAL` run past its watermark is paged only when an index orders the table by the cursor then the primary key (an index on the cursor alone does, on a table clustered on its primary key); otherwise it is read in one query. |
 | Azure Blob Storage | `FULL_LOAD`, `INCREMENTAL`, `CDC` (Delta tables) | Reads a folder of CSV, Parquet, JSON Lines or JSON files, or a Delta table, from a container. Signs in with a SAS token, an Azure [cloud credential](./cloud-sign-in.md) or anonymously. See [Reading Blob Storage](#reading-blob-storage). |
 
 ![The Azure Blob Storage connection form](./screenshots/connection-blob.png)
@@ -96,16 +96,17 @@ Each run lists what it changed in the destination table in its details on the Ru
 
 | Option | Values |
 |---|---|
-| Read strategy | `FULL_LOAD` reads the whole table. `INCREMENTAL` reads rows past a cursor column. `CDC` reads the change stream (Postgres) or change data feed (a Delta table), and on its first run takes a snapshot of the rows already there. |
+| Read strategy | `FULL_LOAD` reads the whole table. `INCREMENTAL` reads rows past a cursor column. `CDC` reads the change stream (Postgres) or change data feed (a Delta table), and on its first run takes a snapshot of the rows already there. `CHANGE_TRACKING` (SQL Server) reads the rows changed since the last run from change tracking, and on its first run takes a snapshot too. |
 | Write mode | `APPEND` inserts rows that are not there yet. `MERGE` inserts or updates. `REPLACE` truncates and reloads. |
 | Delete handling | `IGNORE` leaves deletes alone. `HARD_DELETE` removes rows. `SOFT_DELETE` stamps `_deleted_at` instead. |
 
 Some combinations assume a complete snapshot that a partial read can't give, so they are not allowed. The wizard hides them and the API refuses them:
 
 - `REPLACE` requires `FULL_LOAD`.
-- `HARD_DELETE` requires `FULL_LOAD` or `CDC`, never `INCREMENTAL`.
+- `HARD_DELETE` requires `FULL_LOAD`, `CDC` or `CHANGE_TRACKING`, never `INCREMENTAL`.
 - `SOFT_DELETE` requires `FULL_LOAD` with `MERGE`.
-- `CDC` requires `MERGE`.
+- `CDC` and `CHANGE_TRACKING` require `MERGE`.
+- `CHANGE_TRACKING` takes the table's primary key, or some of its columns, as the pipeline's key: change tracking reports a deleted row by that key alone.
 - Every pipeline needs a primary key: writes are deduplicated on it. The source table's own primary key is used when it has one.
 - When a pipeline's key is changed, the next run gives the PostgreSQL or SQL Server destination table a unique key on the new key columns. It drops the table's old primary key if that could refuse rows the new key allows, and the run's history says so. If something depends on the old primary key (a foreign key), the run stops with a configuration error instead, and the key has to be changed by hand. On SQL Server, a text column that joins the key is changed to a key column's type and case-sensitive collation, as one is made; one already holding values longer than 450 characters stops the run. On PostgreSQL, once the old primary key is gone, a row with no value in a key column stops the run with a configuration error, where it would otherwise be added again on every run. On a Delta table, such a row always stops the run. On a Delta table, a column that leaves the key accepts empty values again.
 
@@ -131,3 +132,28 @@ On the Delta table in Blob Storage:
 - No column mapping: deltalake can't read a column-mapped table's change data feed.
 
 Pre-flight checks these, and every run checks them again, so a table that turns deletion vectors on fails its next run as a configuration error rather than reading wrong rows. A run whose changes can't be read reads the table whole and deletes, under `HARD_DELETE`, the rows it no longer has, as a Postgres CDC pipeline re-snapshots: no run yet, the feed turned off for part of the range, the log or change files vacuumed, or a table replaced by one with fewer versions. A run holds the changes since the last one in memory, as Arrow, before writing them.
+
+## SQL Server change tracking prerequisites
+
+On the source database, for `CHANGE_TRACKING`:
+
+- Change tracking on for the database:
+  ```sql
+  ALTER DATABASE [app] SET CHANGE_TRACKING = ON (CHANGE_RETENTION = 7 DAYS, AUTO_CLEANUP = ON)
+  ```
+- Snapshot isolation allowed on the database, since each run reads its changes in a snapshot transaction, as Microsoft recommends:
+  ```sql
+  ALTER DATABASE [app] SET ALLOW_SNAPSHOT_ISOLATION ON
+  ```
+- A primary key on the table, and change tracking on for it:
+  ```sql
+  ALTER TABLE [dbo].[orders] ENABLE CHANGE_TRACKING
+  ```
+- The source user allowed to read the table's changes (besides `SELECT`):
+  ```sql
+  GRANT VIEW CHANGE TRACKING ON [dbo].[orders] TO [dataroute]
+  ```
+
+DataRoute never runs these itself: turning change tracking on for a table needs `ALTER` on it, and takes a lock that blocks the table's readers and writers until it is done. Pre-flight checks each one, and so does every run; one that is missing stops the run as a configuration error whose message gives the statement to run, with the database, table and user filled in. Running the statements is the same on SQL Server, Azure SQL Database and Azure SQL Managed Instance.
+
+The first run reads the table whole and records change tracking's version, and each later run reads the rows changed after it, in one snapshot transaction: a row's current values for an insert or an update, its key for a delete, and a key that changed as a delete of the old key and an insert of the new one. A run that finds its version older than what change tracking still keeps (the pipeline paused for longer than `CHANGE_RETENTION`, or change tracking turned off and on for the table), or newer than the database's (restored from an older backup), reads the table whole again and deletes, under `HARD_DELETE`, the rows the source no longer has, as a CDC pipeline re-snapshots. Keep `CHANGE_RETENTION` longer than the longest a pipeline might be paused or failing. A view can't be change-tracked: read its table.

@@ -1,10 +1,12 @@
 // A pipeline's read strategy, write mode, delete strategy and type-change policy each get a tint
 // per value, so a column of them can be scanned. Status colors and the lime accent are kept out.
 // Hues repeat across the settings, which always sit under their own column or tile label; within
-// one setting every value differs. Magenta marks the two that remove destination rows.
+// one setting every value differs, except the two change reads, which behave alike and share one.
+// Magenta marks the two that remove destination rows.
 const TONES: Record<string, 'blue' | 'violet' | 'magenta'> = {
   INCREMENTAL: 'blue',
   CDC: 'violet',
+  CHANGE_TRACKING: 'violet',
   APPEND: 'blue',
   REPLACE: 'magenta',
   SOFT_DELETE: 'violet',

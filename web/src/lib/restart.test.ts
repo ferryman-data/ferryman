@@ -6,6 +6,7 @@ describe('restartText', () => {
     const start = { from: 'start' as const, set_at: '2026-10-24T10:00:00Z' }
     expect(restartText(start, 'INCREMENTAL')).toMatch(/reads the whole table/)
     expect(restartText(start, 'CDC')).toMatch(/snapshots the table again, then streams changes/)
+    expect(restartText(start, 'CHANGE_TRACKING')).toMatch(/snapshots the table again/)
   })
 
   it('names the watermark and the run a rewind came from', () => {
@@ -27,6 +28,10 @@ describe('restartText', () => {
 
 describe('canRestart', () => {
   it('is offered only where a run keeps a position', () => {
-    expect(['FULL_LOAD', 'INCREMENTAL', 'CDC'].filter(canRestart)).toEqual(['INCREMENTAL', 'CDC'])
+    expect(['FULL_LOAD', 'INCREMENTAL', 'CDC', 'CHANGE_TRACKING'].filter(canRestart)).toEqual([
+      'INCREMENTAL',
+      'CDC',
+      'CHANGE_TRACKING',
+    ])
   })
 })
