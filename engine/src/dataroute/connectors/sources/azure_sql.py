@@ -628,12 +628,16 @@ class AzureSqlSource(BaseSource):
         # Every step in one snapshot transaction, as Microsoft's guidance has it: the cleanup can't
         # remove a change between the version check and the read, and no change past the version
         # read is seen. A snapshot read takes no row or page locks, so rows are handed on as they
-        # arrive; a writer never waits on a read paused while the worker writes. It can only start
-        # a transaction, so the one autocommit-off left open is ended first.
+        # arrive; a writer never waits on a read paused while the worker writes. The transaction
+        # must start in snapshot isolation, and with autocommit off the driver has one open before
+        # any statement runs (SQL Server then refuses the read, error 3951), so it is begun by hand
+        # with autocommit on.
         self._conn.commit()
+        self._conn.autocommit = True
         cur = self._cursor()
         try:
             cur.execute("SET TRANSACTION ISOLATION LEVEL SNAPSHOT")
+            cur.execute("BEGIN TRANSACTION")
             cur.execute(
                 "SELECT CHANGE_TRACKING_CURRENT_VERSION(), CHANGE_TRACKING_MIN_VALID_VERSION(OBJECT_ID(?))",
                 name,
@@ -662,16 +666,17 @@ class AzureSqlSource(BaseSource):
                             data = dict(zip(names, row[2 + width :]))
                             op = Operation.INSERT if operation == "I" else Operation.UPDATE
                         yield Record(stream=stream, data=data, extracted_at=datetime.now(timezone.utc), operation=op)
-                self._conn.commit()
+                cur.execute("COMMIT TRANSACTION")
                 self._version = current
                 return
-            self._conn.commit()
+            cur.execute("COMMIT TRANSACTION")
         finally:
             cur.close()
-            self._conn.rollback()
             reset = self._conn.cursor()
+            reset.execute("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION")
             reset.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
             reset.close()
+            self._conn.autocommit = False
         # No position, or one change tracking has cleaned up past: every row, read as a full read
         # is. The version comes first, so a change made during the read is read again next time.
         if prior is not None:
