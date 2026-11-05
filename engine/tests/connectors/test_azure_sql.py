@@ -1290,3 +1290,80 @@ def test_change_tracking_needs_the_source_user_to_see_the_changes(ct_config):
         assert _changes(records) == [("DELETE", [("id", 2)])]
     finally:
         src.close()
+
+
+# #192: SQL Server change tracking through the worker into Postgres, deletes marked.
+def test_change_tracking_soft_deletes_through_a_run(ct_config, pg_config, session, tenant):
+    import uuid
+    from datetime import datetime, timezone
+
+    import psycopg2
+
+    from dataroute.connectors.destinations.postgres import PostgresDestination
+    from dataroute.connectors.registry import ConnectorRegistry
+    from dataroute.db.models.connection import Connection
+    from dataroute.db.models.pipeline import Pipeline
+    from dataroute.db.models.pipeline_run import PipelineRun
+    from dataroute.db.models.run_claim import RunClaim
+    from dataroute.enums import DeleteStrategy, PipelineStatus, RunStatus, ScheduleType, WriteMode
+    from dataroute.worker.executor import RunExecutor
+
+    table = _tracked(ct_config)
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="azuresql",
+                    config=ct_config)
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+                    config={**pg_config, "schema": "public"})
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="ct-soft", source_config_id=sc.id,
+        destination_config_id=dc.id, stream=table, read_strategy=ReadStrategy.CHANGE_TRACKING,
+        primary_key_columns=["id"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.SOFT_DELETE,
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+    registry = ConnectorRegistry()
+    registry.register_source(AzureSqlSource)
+    registry.register_destination(PostgresDestination)
+    executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
+
+    def _run():
+        run = PipelineRun(
+            id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
+            claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0",
+        )
+        session.add(run)
+        session.commit()
+        session.add(RunClaim(run_id=run.id, worker_id="w0"))
+        session.commit()
+        executor.execute(run.id)
+        session.refresh(run)
+        assert run.status == RunStatus.SUCCEEDED, run.error_message
+        return run
+
+    def _dst_rows():
+        conn = psycopg2.connect(**pg_config)
+        with conn.cursor() as cur:
+            cur.execute(f'SELECT id, name, _deleted_at IS NOT NULL FROM public."{table}" ORDER BY id')
+            rows = cur.fetchall()
+        conn.close()
+        return rows
+
+    first = _run()
+    assert _dst_rows() == [(1, "a", False), (2, "b", False), (3, "c", False)]
+    assert isinstance(first.checkpoint_data["version"], int)
+
+    _mssql_exec(
+        ct_config,
+        f"DELETE FROM dbo.{table} WHERE id = 1",
+        f"UPDATE dbo.{table} SET name = N'bb' WHERE id = 2",
+    )
+    second = _run()
+    assert _dst_rows() == [(1, "a", True), (2, "bb", False), (3, "c", False)]
+    assert second.records_deleted == 1
+    assert second.checkpoint_data["version"] > first.checkpoint_data["version"]
+
+    _mssql_exec(ct_config, f"INSERT INTO dbo.{table} VALUES (1, N'a2')")
+    _run()
+    assert _dst_rows() == [(1, "a2", False), (2, "bb", False), (3, "c", False)]

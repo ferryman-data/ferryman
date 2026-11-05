@@ -9,7 +9,7 @@
     },
     "delete_strategy_requires_read_strategy": {
       "HARD_DELETE": ["FULL_LOAD", "CDC", "CHANGE_TRACKING"],
-      "SOFT_DELETE": ["FULL_LOAD"]
+      "SOFT_DELETE": ["FULL_LOAD", "CDC", "CHANGE_TRACKING"]
     },
     "delete_strategy_requires_write_mode": {
       "SOFT_DELETE": ["MERGE"]
@@ -39,7 +39,7 @@
     ["CDC", "APPEND", "SOFT_DELETE", false],
     ["CDC", "APPEND", "IGNORE", false],
     ["CDC", "MERGE", "HARD_DELETE", true],
-    ["CDC", "MERGE", "SOFT_DELETE", false],
+    ["CDC", "MERGE", "SOFT_DELETE", true],
     ["CDC", "MERGE", "IGNORE", true],
     ["CDC", "REPLACE", "HARD_DELETE", false],
     ["CDC", "REPLACE", "SOFT_DELETE", false],
@@ -48,7 +48,7 @@
     ["CHANGE_TRACKING", "APPEND", "SOFT_DELETE", false],
     ["CHANGE_TRACKING", "APPEND", "IGNORE", false],
     ["CHANGE_TRACKING", "MERGE", "HARD_DELETE", true],
-    ["CHANGE_TRACKING", "MERGE", "SOFT_DELETE", false],
+    ["CHANGE_TRACKING", "MERGE", "SOFT_DELETE", true],
     ["CHANGE_TRACKING", "MERGE", "IGNORE", true],
     ["CHANGE_TRACKING", "REPLACE", "HARD_DELETE", false],
     ["CHANGE_TRACKING", "REPLACE", "SOFT_DELETE", false],

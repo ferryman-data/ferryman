@@ -61,9 +61,10 @@ describe('soft delete constraints', () => {
     expect(writeModeInvalidReason('MERGE', 'FULL_LOAD', C)).toBeNull()
   })
 
-  it('disables SOFT_DELETE outside FULL_LOAD', () => {
+  it('disables SOFT_DELETE outside FULL_LOAD and the change reads', () => {
     expect(deleteStrategyInvalidReason('SOFT_DELETE', 'INCREMENTAL', 'MERGE', C)).toMatch(/FULL_LOAD/)
-    expect(deleteStrategyInvalidReason('SOFT_DELETE', 'FULL_LOAD', 'MERGE', C)).toBeNull()
+    for (const read of ['FULL_LOAD', 'CDC', 'CHANGE_TRACKING'])
+      expect(deleteStrategyInvalidReason('SOFT_DELETE', read, 'MERGE', C)).toBeNull()
   })
 
   it('disables SOFT_DELETE when the write mode is not MERGE', () => {

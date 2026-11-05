@@ -141,3 +141,20 @@ Not built: emptying the destination first, rewinding CDC to an earlier LSN (the 
 - **Mapping.** One row per changed key (change tracking keeps the net change): `I` and `U` with the row's current values (a left join to the table), `D` with the key alone. A row an `I` or `U` finds gone is staged as a delete. A key change arrives as a delete of the old key and an insert of the new, at one version (measured). Deletes come first within a version (Copilot's finding): a pipeline keyed on a unique part of the primary key (`id` in `(id, line)`) gets a delete and an insert of one pipeline key from changing `line`, `apply_changes` keeps a key's last row, and in version order alone the delete could land last and remove the live row under `HARD_DELETE`.
 - **A position past the current version** (the database restored from an older backup, Copilot's finding) is read as a lost one: the table whole. Microsoft notes a restore to a version past the position can't be detected this way; that case is the restore's to handle. The pipeline's key must be columns of the table's primary key (`validate_source_primary_key`), since a delete carries only that.
 - **Not tested here:** this container's host can't install the ODBC driver, so the pyodbc tests (`tests/connectors/test_azure_sql.py`) ran only in CI's `azure-sql` job; every statement was run by hand with `sqlcmd` against SQL Server 2022, which missed the driver's transaction (above).
+
+## SOFT_DELETE for change reads (2026-11-05)
+
+- **Why:** #192, the follow-up to #182. SOFT_DELETE worked only under FULL_LOAD (`merge_to_final` marks the keys a snapshot lacks). Every destination's `apply_changes` raised `NotImplementedError`, so CDC and CHANGE_TRACKING offered HARD_DELETE or IGNORE only.
+- **One change for both reads:** the user agreed. They share `apply_changes`, and allowing one but not the other would be a second rule for one code path. The matrix is now: SOFT_DELETE requires FULL_LOAD or a change read, with MERGE (which a change read forces anyway).
+- **What a change batch does under SOFT_DELETE, in Postgres, SQL Server and Delta alike:**
+  - a key whose last change is a DELETE marks its row, guarded on `_deleted_at IS NULL`, so the row keeps the time it was first deleted;
+  - a key inserted or updated after its delete clears the mark;
+  - a TRUNCATE marks every live row, then only the changes after the last one apply, as HARD_DELETE empties the table;
+  - a full snapshot (a first run, a restart, a lost position) marks every live key it lacks, as `merge_to_final` does.
+- **A delete for a key the destination doesn't have** (deleted before the first run read it) is ignored, as the user agreed. A tombstone row of only its key would have NULL in every other column, which the NOT NULL columns the destination mirrors refuse.
+- **Counts:** a marked row is counted as deleted, as `merge_to_final` counts it. Delta reports every mark as an update. Its `apply_changes` therefore counts the keys whose last change isn't a delete before the merge: each of those is inserted or updated, so the remaining updates were marks. Measured on Azurite, a truncate that marked two rows and updated one reports 1 updated and 2 deleted.
+- **No empty-snapshot guard** in `apply_changes`, as for HARD_DELETE: a change read's full snapshot that comes back empty marks (or, under HARD_DELETE, removes) every row. That gap predates this change and is left as it was; the guard lives in `merge_to_final` only.
+- **Tests:**
+  - each destination's `apply_changes` under SOFT_DELETE: a delete marks, a returning key clears, a mark keeps its time, a key never written stays out, a truncate and a full snapshot. Postgres and Delta ran locally; SQL Server runs in CI's `azure-sql` job;
+  - end to end through the worker: Postgres CDC (`test_postgres_e2e.py`, CI only, since the wal2json image can't build here) and SQL Server change tracking into Postgres (`test_azure_sql.py`, CI's `azure-sql` job).
+

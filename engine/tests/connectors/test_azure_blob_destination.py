@@ -507,6 +507,49 @@ def test_a_full_snapshot_deletes_keys_it_lacks(lake):
     assert result.records_deleted == 1
 
 
+# #192: SOFT_DELETE on a change batch, in the merge's one commit.
+
+
+def _marked(lake):
+    return [(i, d is not None) for i, d in _rows(lake, columns=("id", "_deleted_at"))]
+
+
+def test_soft_delete_marks_a_deleted_key_and_clears_a_returning_one(lake):
+    soft = DeleteStrategy.SOFT_DELETE
+    _apply(lake, [_rec({"id": 1, "name": "Ada"}, Operation.INSERT), _rec({"id": 2, "name": "Bo"}, Operation.INSERT)],
+           delete=soft)
+    result = _apply(lake, [
+        _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE), _rec({"id": 2}, Operation.DELETE),
+        _rec({"id": 9}, Operation.DELETE),  # never in the table: left alone
+    ], delete=soft)
+    assert _rows(lake) == [(1, "Ada2"), (2, "Bo")]
+    assert _marked(lake) == [(1, False), (2, True)]
+    assert (result.records_inserted, result.records_updated, result.records_deleted) == (0, 1, 1)
+    # Marked once: the time it was first deleted stays.
+    marked = _rows(lake, columns=("id", "_deleted_at"))[1][1]
+    result = _apply(lake, [_rec({"id": 2}, Operation.DELETE)], delete=soft)
+    assert result.records_deleted == 0
+    assert _rows(lake, columns=("id", "_deleted_at"))[1][1] == marked
+    # Changed again after its delete, it is live again.
+    _apply(lake, [_rec({"id": 2}, Operation.DELETE), _rec({"id": 2, "name": "Bo2"}, Operation.INSERT)], delete=soft)
+    assert _rows(lake) == [(1, "Ada2"), (2, "Bo2")]
+    assert _marked(lake) == [(1, False), (2, False)]
+
+
+def test_soft_delete_marks_what_a_truncate_or_a_full_snapshot_lacks(lake):
+    soft = DeleteStrategy.SOFT_DELETE
+    _apply(lake, [_rec({"id": i, "name": n}, Operation.INSERT) for i, n in [(1, "Ada"), (2, "Bo"), (3, "Cy")]],
+           delete=soft)
+    before = _table(lake).version()
+    result = _apply(lake, [_rec({}, Operation.TRUNCATE), _rec({"id": 2, "name": "Bo2"}, Operation.INSERT)], delete=soft)
+    assert _marked(lake) == [(1, True), (2, False), (3, True)]
+    assert (result.records_updated, result.records_deleted) == (1, 2)
+    assert _table(lake).version() == before + 1
+    result = _apply(lake, [_rec({"id": 1, "name": "Ada"}, Operation.INSERT)], delete=soft, full_snapshot=True)
+    assert _marked(lake) == [(1, False), (2, True), (3, True)]
+    assert result.records_deleted == 1
+
+
 # Schema evolution ----------------------------------------------------------------------------------
 
 

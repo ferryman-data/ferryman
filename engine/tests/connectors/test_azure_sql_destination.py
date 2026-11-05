@@ -447,6 +447,46 @@ def test_a_full_snapshot_deletes_keys_it_no_longer_has(cfg):
     assert _users(cfg) == [(2, "Bo")]
 
 
+# #192: SOFT_DELETE on a change batch.
+
+
+def _marked(cfg):
+    return sorted(_sql(cfg, "SELECT id, CASE WHEN _deleted_at IS NULL THEN 0 ELSE 1 END FROM {s}.users"))
+
+
+def test_soft_delete_marks_a_deleted_key_and_clears_a_returning_one(cfg):
+    soft = DeleteStrategy.SOFT_DELETE
+    _apply(cfg, [_rec({"id": 1, "name": "Ada"}, Operation.INSERT), _rec({"id": 2, "name": "Bo"}, Operation.INSERT)],
+           delete=soft)
+    result = _apply(cfg, [
+        _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE), _rec({"id": 2}, Operation.DELETE),
+        _rec({"id": 9}, Operation.DELETE),  # never in the table: left alone
+    ], delete=soft)
+    assert _users(cfg) == [(1, "Ada2"), (2, "Bo")]
+    assert _marked(cfg) == [(1, 0), (2, 1)]
+    assert (result.records_updated, result.records_deleted) == (1, 1)
+    # Marked once: the time it was first deleted stays.
+    marked = _sql(cfg, "SELECT _deleted_at FROM {s}.users WHERE id = 2")
+    assert _apply(cfg, [_rec({"id": 2}, Operation.DELETE)], delete=soft).records_deleted == 0
+    assert _sql(cfg, "SELECT _deleted_at FROM {s}.users WHERE id = 2") == marked
+    # Changed again after its delete, it is live again.
+    _apply(cfg, [_rec({"id": 2}, Operation.DELETE), _rec({"id": 2, "name": "Bo2"}, Operation.INSERT)], delete=soft)
+    assert _users(cfg) == [(1, "Ada2"), (2, "Bo2")]
+    assert _marked(cfg) == [(1, 0), (2, 0)]
+
+
+def test_soft_delete_marks_what_a_truncate_or_a_full_snapshot_lacks(cfg):
+    soft = DeleteStrategy.SOFT_DELETE
+    _apply(cfg, [_rec({"id": i, "name": n}, Operation.INSERT) for i, n in [(1, "Ada"), (2, "Bo"), (3, "Cy")]],
+           delete=soft)
+    result = _apply(cfg, [_rec({}, Operation.TRUNCATE), _rec({"id": 2, "name": "Bo2"}, Operation.INSERT)], delete=soft)
+    assert _marked(cfg) == [(1, 1), (2, 0), (3, 1)]
+    assert result.records_deleted == 2
+    result = _apply(cfg, [_rec({"id": 1, "name": "Ada"}, Operation.INSERT)], delete=soft, full_snapshot=True)
+    assert _marked(cfg) == [(1, 0), (2, 1), (3, 1)]
+    assert result.records_deleted == 1
+
+
 # Schema evolution ------------------------------------------------------------------------
 
 

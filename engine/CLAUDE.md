@@ -173,7 +173,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **The strategy matrix** (`validate_capabilities`, mirrored in `api/catalog.py` and the web contract):
   - REPLACE requires FULL_LOAD;
   - HARD_DELETE requires FULL_LOAD or a change read (`enums.CHANGE_READS`: CDC, CHANGE_TRACKING), never INCREMENTAL;
-  - SOFT_DELETE requires FULL_LOAD and MERGE;
+  - SOFT_DELETE requires FULL_LOAD or a change read, and MERGE. A change batch's delete marks a row the table has, never inserts one, and a truncate or a full snapshot marks rather than removes;
   - a change read requires MERGE. Test a change read with `in CHANGE_READS`, never `== CDC`, except for slots.
 
   Check the matrix before adding a combination.

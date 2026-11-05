@@ -128,14 +128,14 @@ def test_change_tracking_with_merge_passes(delete):
     )
 
 
-def test_change_tracking_takes_no_soft_delete():
-    # No destination applies SOFT_DELETE to a change batch.
-    with pytest.raises(PipelineConfigError, match="SOFT_DELETE requires read_strategy FULL_LOAD"):
-        validate_capabilities(
-            _pipeline(ReadStrategy.CHANGE_TRACKING, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
-            _source([ReadStrategy.CHANGE_TRACKING]),
-            _dest([WriteMode.MERGE], [DeleteStrategy.SOFT_DELETE]),
-        )
+# #192: a change read's deletes mark rows under SOFT_DELETE, as a snapshot's absent keys do.
+@pytest.mark.parametrize("read", [ReadStrategy.CDC, ReadStrategy.CHANGE_TRACKING])
+def test_a_change_read_takes_soft_delete_with_merge(read):
+    validate_capabilities(
+        _pipeline(read, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
+        _source([read]),
+        _dest([WriteMode.MERGE], [DeleteStrategy.SOFT_DELETE]),
+    )
 
 
 def test_replace_requires_full_load():
@@ -357,11 +357,10 @@ def test_soft_delete_with_full_load_merge_passes():
     )
 
 
-@pytest.mark.parametrize("read", [ReadStrategy.INCREMENTAL, ReadStrategy.CDC])
-def test_soft_delete_requires_full_load(read):
-    with pytest.raises(PipelineConfigError, match="SOFT_DELETE"):
+def test_soft_delete_requires_a_snapshot_or_a_change_read():
+    with pytest.raises(PipelineConfigError, match="SOFT_DELETE requires read_strategy FULL_LOAD, CDC or CHANGE_TRACKING"):
         validate_capabilities(
-            _pipeline(read, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
+            _pipeline(ReadStrategy.INCREMENTAL, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
             _source(list(ReadStrategy)),
             _dest(list(WriteMode), list(DeleteStrategy)),
         )

@@ -22,7 +22,7 @@ _DESCRIPTIONS = {
     "delete_strategy": {
         "IGNORE": "Deletes at the source are not propagated to the destination.",
         "HARD_DELETE": "Rows deleted (or absent) at the source are deleted from the destination.",
-        "SOFT_DELETE": "Rows absent at the source are marked with a _deleted_at timestamp "
+        "SOFT_DELETE": "Rows deleted (or absent) at the source are marked with a _deleted_at timestamp "
                        "instead of being removed.",
     },
     "type_change": {
@@ -56,7 +56,7 @@ _CONSTRAINTS = {
     "write_mode_requires_read_strategy": {"REPLACE": ["FULL_LOAD"]},
     "delete_strategy_requires_read_strategy": {
         "HARD_DELETE": ["FULL_LOAD", "CDC", "CHANGE_TRACKING"],
-        "SOFT_DELETE": ["FULL_LOAD"],
+        "SOFT_DELETE": ["FULL_LOAD", "CDC", "CHANGE_TRACKING"],
     },
     "delete_strategy_requires_write_mode": {"SOFT_DELETE": ["MERGE"]},
     "primary_key_required": True,

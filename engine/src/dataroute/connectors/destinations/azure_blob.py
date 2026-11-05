@@ -804,21 +804,22 @@ class AzureBlobDestination(BaseDestination):
     ) -> WriteResult:
         import pyarrow as pa
 
-        if delete_strategy == DeleteStrategy.SOFT_DELETE:
-            raise NotImplementedError("SOFT_DELETE is not supported in v1")
         folder = self._folder(stream)
         stage = self._stages[staging_table]
         pk = primary_key_columns
         data_cols = list(stage.columns)
         update_cols = [c for c in data_cols if c not in pk]
+        soft = delete_strategy == DeleteStrategy.SOFT_DELETE
+        deleted_col = _q(_CURATED_DELETED)
         with _writing(folder):
             self._refuse_null_keys(staging_table, folder, pk)
             table = self._table(folder)
             conditions = ["_dr_operation IS DISTINCT FROM 'TRUNCATE'"]
             truncated = False
-            if delete_strategy == DeleteStrategy.HARD_DELETE:
+            if delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE):
                 # A source TRUNCATE empties the table at that point in the stream: only what came
-                # after the last one is applied, and every other row is deleted in the same commit.
+                # after the last one is applied, and every other row is deleted (SOFT_DELETE:
+                # marked) in the same commit.
                 truncated_at = self._scalar(staging_table, "SELECT MAX(_dr_seq) AS n FROM stg WHERE _dr_operation = 'TRUNCATE'")
                 if truncated_at is not None:
                     truncated = True
@@ -850,12 +851,18 @@ class AzureBlobDestination(BaseDestination):
                 )
                 extra += f", BOOL_OR({sent}) OVER (PARTITION BY {keys}) AS _dr_sent_{i}"
             ordered = ", ".join(columns)
-            latest = self._query(
-                staging_table,
+            newest = (
                 f"SELECT * FROM (SELECT {ordered}, _dr_extracted_at, _dr_operation{extra}, "
                 f"ROW_NUMBER() OVER (PARTITION BY {keys} ORDER BY _dr_seq DESC) AS _dr_rn FROM stg WHERE {where}) "
-                f"WHERE _dr_rn = 1",
+                f"WHERE _dr_rn = 1"
             )
+            # Delta counts a row marked deleted as updated: the keys whose last change isn't a delete
+            # are each inserted or updated, so the rest of the updates were marks.
+            live = (
+                self._scalar(staging_table, f"SELECT COUNT(*) AS n FROM ({newest}) WHERE _dr_operation IS DISTINCT FROM 'DELETE'")
+                if soft else None
+            )
+            latest = self._query(staging_table, newest)
             sets = {}
             for i, c in enumerate(data_cols):
                 if c in pk:
@@ -867,19 +874,34 @@ class AzureBlobDestination(BaseDestination):
             merger = table.merge(latest, predicate=self._on(pk), source_alias="s", target_alias="t")
             if delete_strategy == DeleteStrategy.HARD_DELETE:
                 merger = merger.when_matched_delete(predicate="s._dr_operation = 'DELETE'")
-            merger = merger.when_matched_update(updates=sets).when_not_matched_insert(
-                updates=inserts, predicate="s._dr_operation IS DISTINCT FROM 'DELETE'"
-            )
+            elif soft:
+                # A key's last change a DELETE marks its row, once; a key the table doesn't have is
+                # left alone, as on Postgres. A key inserted or updated after its delete is live again.
+                merger = merger.when_matched_update(
+                    updates={deleted_col: "now()"},
+                    predicate=f"(s._dr_operation = 'DELETE') AND (t.{deleted_col} IS NULL)",
+                )
+                sets[deleted_col] = "NULL"
+            merger = merger.when_matched_update(
+                updates=sets, predicate="s._dr_operation IS DISTINCT FROM 'DELETE'" if soft else None
+            ).when_not_matched_insert(updates=inserts, predicate="s._dr_operation IS DISTINCT FROM 'DELETE'")
             if delete_strategy == DeleteStrategy.HARD_DELETE and (truncated or full_snapshot):
                 merger = merger.when_not_matched_by_source_delete()
+            elif soft and (truncated or full_snapshot):
+                merger = merger.when_not_matched_by_source_update(
+                    updates={deleted_col: "now()"}, predicate=f"t.{deleted_col} IS NULL"
+                )
             metrics = merger.execute()
             # Only a snapshot has every row, so only a snapshot fills a rebuilt column.
             if full_snapshot:
                 self._clear_marks(folder, refill)
         inserted, updated = metrics["num_target_rows_inserted"], metrics["num_target_rows_updated"]
+        deleted = metrics["num_target_rows_deleted"]
+        if soft:
+            updated, deleted = live - inserted, updated - (live - inserted)
         return WriteResult(
             records_written=inserted + updated, records_skipped=0, bytes_written=0,
-            records_inserted=inserted, records_updated=updated, records_deleted=metrics["num_target_rows_deleted"],
+            records_inserted=inserted, records_updated=updated, records_deleted=deleted,
         )
 
     def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int:

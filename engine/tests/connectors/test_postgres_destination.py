@@ -165,17 +165,6 @@ def test_hard_delete_removes_absent_keys(pg_config):
     assert {r[0] for r in _rows(pg_config, "SELECT id FROM users")} == {1}
 
 
-def test_soft_delete_not_implemented_for_cdc(pg_config):
-    # Snapshot SOFT_DELETE is implemented; the CDC path is not, and validate_capabilities
-    # rejects SOFT_DELETE + CDC so this raise is a guard rather than a reachable path.
-    dest = _prepared_dest(pg_config, [_rec(1, "Alice", "k1", "h1")])
-    try:
-        with pytest.raises(NotImplementedError):
-            dest.apply_changes(STAGING, "users", PK, DeleteStrategy.SOFT_DELETE)
-    finally:
-        dest.close()
-
-
 def test_staging_has_metadata_final_does_not(pg_config):
     dest = PostgresDestination()
     dest.connect(pg_config)
@@ -227,13 +216,74 @@ def test_apply_changes_ignore_skips_deletes(pg_config):
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "Alice"}
 
 
-def test_apply_changes_soft_delete_not_implemented(pg_config):
-    dest = _prepared_dest(pg_config, [_rec(1, "Alice", "k1", "h1", Operation.INSERT)])
+# #192: SOFT_DELETE on a change batch (CDC, CHANGE_TRACKING) -------------------------------
+
+
+def _soft_changes(pg_config, records, full_snapshot=False):
+    dest = _prepared_dest(pg_config, records)
     try:
-        with pytest.raises(NotImplementedError):
-            dest.apply_changes(STAGING, "users", PK, DeleteStrategy.SOFT_DELETE)
+        return dest.apply_changes(STAGING, "users", PK, DeleteStrategy.SOFT_DELETE, full_snapshot=full_snapshot)
     finally:
         dest.close()
+
+
+def _marked(pg_config):
+    return dict(_rows(pg_config, "SELECT id, _deleted_at IS NOT NULL FROM users"))
+
+
+def test_apply_changes_soft_delete_marks_a_deleted_key_and_clears_a_returning_one(pg_config):
+    _soft_changes(pg_config, [_rec(1, "a", operation=Operation.INSERT), _rec(2, "b", operation=Operation.INSERT)])
+    result = _soft_changes(pg_config, [
+        _rec(2, "b", operation=Operation.DELETE),
+        # A key the table never had: left alone, never a row of only its key.
+        _rec(3, None, operation=Operation.DELETE),
+        _rec(1, "a2", operation=Operation.UPDATE),
+    ])
+    assert _marked(pg_config) == {1: False, 2: True}
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a2", 2: "b"}
+    assert (result.records_updated, result.records_deleted) == (1, 1)
+
+    _soft_changes(pg_config, [_rec(2, "b2", operation=Operation.INSERT)])
+    assert _marked(pg_config) == {1: False, 2: False}
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a2", 2: "b2"}
+
+
+def test_apply_changes_soft_delete_keeps_when_a_row_was_first_deleted(pg_config):
+    _soft_changes(pg_config, [_rec(1, "a", operation=Operation.INSERT)])
+    _soft_changes(pg_config, [_rec(1, "a", operation=Operation.DELETE)])
+    (first,) = _rows(pg_config, "SELECT _deleted_at FROM users")[0]
+    result = _soft_changes(pg_config, [_rec(1, "a", operation=Operation.DELETE)])
+    assert _rows(pg_config, "SELECT _deleted_at FROM users") == [(first,)]
+    assert result.records_deleted == 0
+
+
+def test_apply_changes_soft_delete_takes_a_keys_last_change(pg_config):
+    _soft_changes(pg_config, [_rec(1, "a", operation=Operation.INSERT), _rec(2, "b", operation=Operation.INSERT)])
+    _soft_changes(pg_config, [
+        _rec(1, "a", operation=Operation.DELETE), _rec(1, "a2", operation=Operation.INSERT),
+        _rec(2, "b2", operation=Operation.UPDATE), _rec(2, "b2", operation=Operation.DELETE),
+    ])
+    assert _marked(pg_config) == {1: False, 2: True}
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a2", 2: "b"}
+
+
+def test_apply_changes_soft_delete_full_snapshot_marks_keys_absent_from_it(pg_config):
+    _soft_changes(pg_config, [_rec(1, "a", operation=Operation.INSERT), _rec(2, "b", operation=Operation.INSERT)])
+    result = _soft_changes(pg_config, [_rec(2, "b", operation=Operation.INSERT)], full_snapshot=True)
+    assert _marked(pg_config) == {1: True, 2: False}
+    assert result.records_deleted == 1
+
+
+def test_apply_changes_soft_delete_truncate_marks_every_live_row(pg_config):
+    _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="a", flag=0),
+                            _event(Operation.INSERT, id=2, name="b", flag=0)], DeleteStrategy.SOFT_DELETE)
+    _apply_wide(pg_config, [
+        _event(Operation.TRUNCATE),
+        _event(Operation.INSERT, id=2, name="b2", flag=1),
+        _event(Operation.INSERT, id=3, name="c", flag=0),
+    ], DeleteStrategy.SOFT_DELETE)
+    assert _wide_rows(pg_config) == [(1, "a", 0), (2, "b2", 1), (3, "c", 0)]
+    assert _marked(pg_config) == {1: True, 2: False, 3: False}
 
 
 def test_writes_to_existing_table(pg_config):

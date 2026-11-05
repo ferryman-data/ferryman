@@ -104,13 +104,15 @@ Some combinations assume a complete snapshot that a partial read can't give, so 
 
 - `REPLACE` requires `FULL_LOAD`.
 - `HARD_DELETE` requires `FULL_LOAD`, `CDC` or `CHANGE_TRACKING`, never `INCREMENTAL`.
-- `SOFT_DELETE` requires `FULL_LOAD` with `MERGE`.
+- `SOFT_DELETE` requires `FULL_LOAD`, `CDC` or `CHANGE_TRACKING`, with `MERGE`.
 - `CDC` and `CHANGE_TRACKING` require `MERGE`.
 - `CHANGE_TRACKING` takes the table's primary key, or some of its columns, as the pipeline's key: change tracking reports a deleted row by that key alone.
 - Every pipeline needs a primary key: writes are deduplicated on it. The source table's own primary key is used when it has one.
 - When a pipeline's key is changed, the next run gives the PostgreSQL or SQL Server destination table a unique key on the new key columns. It drops the table's old primary key if that could refuse rows the new key allows, and the run's history says so. If something depends on the old primary key (a foreign key), the run stops with a configuration error instead, and the key has to be changed by hand. On SQL Server, a text column that joins the key is changed to a key column's type and case-sensitive collation, as one is made; one already holding values longer than 450 characters stops the run. On PostgreSQL, once the old primary key is gone, a row with no value in a key column stops the run with a configuration error, where it would otherwise be added again on every run. On a Delta table, such a row always stops the run. On a Delta table, a column that leaves the key accepts empty values again.
 
 Destination tables carry two columns added by DataRoute: `_extracted_at` (when the row was read) and `_deleted_at` (set by `SOFT_DELETE`; `NULL` for live rows, so filter on `_deleted_at IS NULL` downstream). A source column with either name, or starting with `_dr_`, is refused.
+
+Under `SOFT_DELETE`, `_deleted_at` is set when the row was first found deleted, and cleared when the row comes back. `FULL_LOAD` marks the rows a run no longer finds. `CDC` and `CHANGE_TRACKING` mark the rows the source deletes. A source `TRUNCATE` (Postgres `CDC`) marks every row. A re-snapshot (a first run, a restart, a lost position) marks the rows the source no longer has. A delete for a row the destination never had is skipped, never written as a row holding only its key.
 
 ## Postgres CDC prerequisites
 
