@@ -5,12 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
-from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 from sqlalchemy.orm import Session
 
 from dataroute.api import api_keys
-from dataroute.api.app import create_app
 from dataroute.db.models.api_key import ApiKey
 from dataroute.db.models.audit import AuditEvent
 from dataroute.db.models.pipeline_run import PipelineRun
@@ -38,12 +36,9 @@ def _key(client, user, **over):
 
 
 @pytest.fixture
-def bare_client(api_engine, fernet_key):
+def bare_client(new_client):
     # No session cookie and no CSRF header: only what the key itself provides.
-    return TestClient(
-        create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key),
-        base_url="https://testserver",
-    )
+    return new_client(csrf=False)
 
 
 def _bearer(token):

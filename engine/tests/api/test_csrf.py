@@ -1,16 +1,12 @@
 import pytest
-from fastapi.testclient import TestClient
 
-from dataroute.api.app import CSRF_HEADER, create_app
+from dataroute.api.app import CSRF_HEADER
 
 
 @pytest.fixture
-def bare_client(api_engine, fernet_key):
+def bare_client(new_client):
     # What a cross-site HTML form can send: no custom headers.
-    return TestClient(
-        create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key),
-        base_url="https://testserver",
-    )
+    return new_client(csrf=False)
 
 
 def _login(c, user):

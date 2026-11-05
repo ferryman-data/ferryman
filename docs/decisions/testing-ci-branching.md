@@ -281,3 +281,10 @@ The last part of issue #150: `using.md`, `connectors.md` and `cloud-sign-in.md` 
 
 - **Wrong or behind, fixed:** the audit log list left out cloud credentials; API keys "never hold" permissions to manage the organization and cloud credentials too, not only users, roles and keys; the permission quoted in the Edit row lacked "and create schemas"; "Send test" and "Addresses" named buttons that are icons now (#186); and `cloud-sign-in.md` said the API needs AWS STS only to assume a role, where **Test sign-in** always calls `GetCallerIdentity`.
 - **Flow:** the Blob Storage source's notes were one table cell of about 1,000 words. They are a section of their own, "Reading Blob Storage", grouped under what it reads, its file settings, sign-in, how a run reads, finding new files, columns and Delta tables, with the wording kept; the table's cell says what it reads and links there.
+
+## One way to build an API test client (2026-11-05)
+
+Issue #106, from the 2026-10-27 audit.
+
+- **Was:** the rule said to build API test clients only with `new_client`, never `TestClient(...)` by hand, but four files had to: `test_csrf.py` (no CSRF header, what a cross-site form sends), `test_api_keys.py` (no session and no header, the key alone), `test_api_key_addresses.py` (a set client address, and an app behind uvicorn's proxy-headers middleware or with its own rate limit) and `test_probes.py` (an app on an unreachable database, and requests with no header).
+- **Decided with the user:** extend the fixture rather than name an exception. `new_client(csrf=False, client=(host, port), app=…)` covers all four, which use it now; the fixture is the one place a `TestClient` is built, so every client gets the same https base URL. The probe clients take `csrf=False`, as they sent no header before: one of them counts the CSRF refusal.

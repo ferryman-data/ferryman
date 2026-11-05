@@ -53,7 +53,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - `RunExecutor` without `heartbeat_interval_seconds` runs no heartbeat thread. Tests that need the thread use a file-backed SQLite engine, because in-memory SQLite gives a second connection an empty database.
 - Assert log calls with a mocked `log`, not `caplog`: alembic's `fileConfig` disables existing loggers.
 - Metrics are read as before/after deltas of `REGISTRY.get_sample_value`.
-- API tests: build clients with the `new_client` fixture, which sends the CSRF header, never `TestClient(...)` by hand. Use `base_url="https://testserver"` (cookies are Secure), and assert 401 without login on every route that needs one.
+- API tests: build clients with the `new_client` fixture, which sends the CSRF header, never `TestClient(...)` by hand; a test of what it adds passes `csrf=False`, `client=(host, port)` or `app=`. Use `base_url="https://testserver"` (cookies are Secure), and assert 401 without login on every route that needs one.
 - Wait for the thing you assert on. To assert absence, first wait for the content that would contain it.
 - If `test_cdc_drain_deadline_checkpoints_only_what_was_received` fails again, investigate it; never retry or skip it.
 - Delta tests run on Azurite 3.37.0 (the `azurite` fixture): 3.35.0 refuses every commit after version 1.
