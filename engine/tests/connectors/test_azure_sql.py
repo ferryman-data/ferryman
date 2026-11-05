@@ -33,7 +33,8 @@ def test_changes_query_joins_each_change_to_the_rows_current_values():
         "SELECT ct.SYS_CHANGE_OPERATION, ct.[id], ct.[line], CASE WHEN t.[id] IS NULL THEN 0 ELSE 1 END, "
         "t.[id], t.[line], t.[g].ToString() AS [g] "
         "FROM CHANGETABLE(CHANGES [dbo].[o]]rders], ?) AS ct LEFT JOIN [dbo].[o]]rders] AS t "
-        "ON t.[id] = ct.[id] AND t.[line] = ct.[line] ORDER BY ct.SYS_CHANGE_VERSION"
+        "ON t.[id] = ct.[id] AND t.[line] = ct.[line] "
+        "ORDER BY ct.SYS_CHANGE_VERSION, CASE WHEN ct.SYS_CHANGE_OPERATION = 'D' THEN 0 ELSE 1 END"
     )
 
 
@@ -1117,6 +1118,37 @@ def test_change_tracking_reads_a_key_change_as_a_delete_and_an_insert(ct_config)
     _mssql_exec(ct_config, f"UPDATE dbo.{table} SET id = 30 WHERE id = 3")
     records, _, _ = _read_changes(ct_config, table, checkpoint)
     assert _changes(records) == [("DELETE", [("id", 3)]), ("INSERT", [("id", 30), ("name", "c")])]
+
+
+def test_a_key_change_under_part_of_the_primary_key_reads_its_delete_first(ct_config):
+    # A pipeline keyed on id, unique within PRIMARY KEY (id, line): changing line is a delete and an
+    # insert of id 1 in one version, and the destination keeps a key's last row, so the delete
+    # must come first or HARD_DELETE removes the live row.
+    import uuid
+
+    table = f"ct_{uuid.uuid4().hex[:10]}"
+    _mssql_exec(
+        ct_config,
+        f"CREATE TABLE dbo.{table} (id int NOT NULL UNIQUE, line int NOT NULL, PRIMARY KEY (line, id))",
+        f"ALTER TABLE dbo.{table} ENABLE CHANGE_TRACKING",
+        *[f"INSERT INTO dbo.{table} VALUES ({i}, {i})" for i in range(1, 6)],
+    )
+    _, checkpoint, _ = _read_changes(ct_config, table, None)
+    _mssql_exec(ct_config, f"UPDATE dbo.{table} SET line = 100 - line")
+    records, _, _ = _read_changes(ct_config, table, checkpoint)
+    for i in range(1, 6):
+        ops = [r.operation for r in records if r.data["id"] == i]
+        assert ops == [Operation.DELETE, Operation.INSERT], (i, ops)
+
+
+def test_change_tracking_reads_every_row_again_from_a_position_past_the_current_version(ct_config):
+    # The database was restored from a backup older than the saved position.
+    table = _tracked(ct_config)
+    _, checkpoint, _ = _read_changes(ct_config, table, None)
+    records, after, full = _read_changes(ct_config, table, {"version": checkpoint["version"] + 1000})
+    assert full is True
+    assert len(records) == 3
+    assert after == checkpoint
 
 
 def test_change_tracking_reads_every_row_again_once_its_position_is_gone(ct_config, mocker):

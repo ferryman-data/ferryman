@@ -106,7 +106,9 @@ def _select_list(columns, alias: str | None = None) -> str:
 def _build_changes_query(schema: str, table: str, key, columns) -> str:
     # The changes past a version (the one parameter), each as its operation, the key change
     # tracking reports, whether the row is still in the table, then the row's current values.
-    # A deleted row has only its key: the outer join finds nothing for it.
+    # A deleted row has only its key: the outer join finds nothing for it. Deletes come first
+    # within a version: a pipeline keyed on part of the primary key (a unique id in (id, line)) gets
+    # a delete and an insert of one key from one UPDATE, and the last of a key's rows is kept.
     name = f"{_qi(schema)}.{_qi(table)}"
     types = dict(columns)
     on = " AND ".join(f"t.{_qi(k)} = ct.{_qi(k)}" for k in key)
@@ -114,7 +116,7 @@ def _build_changes_query(schema: str, table: str, key, columns) -> str:
         f"SELECT ct.SYS_CHANGE_OPERATION, {_select_list([(k, types[k]) for k in key], 'ct')}, "
         f"CASE WHEN t.{_qi(key[0])} IS NULL THEN 0 ELSE 1 END, {_select_list(columns, 't')} "
         f"FROM CHANGETABLE(CHANGES {name}, ?) AS ct LEFT JOIN {name} AS t ON {on} "
-        f"ORDER BY ct.SYS_CHANGE_VERSION"
+        f"ORDER BY ct.SYS_CHANGE_VERSION, CASE WHEN ct.SYS_CHANGE_OPERATION = 'D' THEN 0 ELSE 1 END"
     )
 
 
@@ -649,7 +651,9 @@ class AzureSqlSource(BaseSource):
                     "; ".join(self.cdc_prerequisite_problems(stream))
                     or f"change tracking is off for {schema_name}.{table}"
                 )
-            if isinstance(prior, int) and prior >= min_valid:
+            # A version past the current one is from before the database was restored from a backup:
+            # what the destination holds can't be reconciled by changes.
+            if isinstance(prior, int) and min_valid <= prior <= current:
                 cur.execute(_build_changes_query(schema_name, table, key, columns), prior)
                 width = len(key)
                 names = [column for column, _ in columns]
@@ -677,8 +681,8 @@ class AzureSqlSource(BaseSource):
             reset.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
             reset.close()
             self._conn.autocommit = False
-        # No position, or one change tracking has cleaned up past: every row, read as a full read
-        # is. The version comes first, so a change made during the read is read again next time.
+        # No position, or one change tracking has cleaned up past or not reached: every row, read as
+        # a full read is. The version comes first, so a change made during the read is read again next time.
         if prior is not None:
             log.warning(
                 "%s.%s: change tracking no longer holds the changes after version %s; reading every row",
