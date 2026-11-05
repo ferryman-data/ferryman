@@ -79,7 +79,8 @@ class BaseSource(ABC):
     supports_streaming: bool = False  # reserved for future
     supported_strategies: list
     config_schema: dict
-    # What the source database must provide before CDC can work, shown when CDC is picked.
+    # What the source database must provide before its change read (CDC, or SQL Server's
+    # CHANGE_TRACKING; a source has one) can work, shown when it is picked.
     # cdc_prerequisite_problems() checks them against the live source at pre-flight.
     cdc_prerequisites: list[str] = []
     # The level above a stream that a connection may leave unset (a schema, a database): the
@@ -182,8 +183,9 @@ class BaseSource(ABC):
 
     def cdc_prerequisite_problems(self, stream: str) -> list[str]:
         # What the source server, or the stream itself (a Delta table's settings), lacks for
-        # CDC, as messages for the user. Checked before a CDC run and in pre-flight, so a
-        # missing setting is a configuration error, not a run that fails and is retried.
+        # its change read, as messages for the user. Checked before every such run and in
+        # pre-flight, so a missing setting is a configuration error, not a run that fails and is
+        # retried.
         # Default: nothing to check.
         return []
 

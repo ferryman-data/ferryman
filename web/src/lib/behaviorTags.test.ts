@@ -12,6 +12,10 @@ describe('behaviorTagClass', () => {
     }
   })
 
+  it('gives the two change reads, which behave alike, one look', () => {
+    expect(behaviorTagClass('CHANGE_TRACKING')).toBe(behaviorTagClass('CDC'))
+  })
+
   it('marks the two settings that remove destination rows alike', () => {
     expect(behaviorTagClass('REPLACE')).toBe('tag tone-magenta')
     expect(behaviorTagClass('HARD_DELETE')).toBe('tag tone-magenta')

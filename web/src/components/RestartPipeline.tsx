@@ -3,6 +3,7 @@ import { api, type Pipeline, type RestartPoint } from '../api/client'
 import { useCan } from '../auth/permissions'
 import { restartText } from '../lib/restart'
 import { shortWhen } from '../lib/runs'
+import { CHANGE_READS } from '../wizard/matrix'
 import { useToast } from '../toast/ToastContext'
 import { RestartIcon } from './ActionIcons'
 import ConfirmDialog from './ConfirmDialog'
@@ -81,13 +82,12 @@ export function RestartButton({ pipeline, onChanged }: Props) {
     onChanged()
   }
 
-  const beginning =
-    pipeline.read_strategy === 'CDC'
-      ? 'Takes a new snapshot of the table, then streams changes.' +
-        (pipeline.delete_strategy === 'HARD_DELETE'
-          ? ' Rows the source no longer has are deleted from the destination.'
-          : '')
-      : 'Reads the whole table again.'
+  const beginning = CHANGE_READS.includes(pipeline.read_strategy)
+    ? 'Takes a new snapshot of the table, then streams changes.' +
+      (pipeline.delete_strategy === 'HARD_DELETE'
+        ? ' Rows the source no longer has are deleted from the destination.'
+        : '')
+    : 'Reads the whole table again.'
 
   return (
     <>

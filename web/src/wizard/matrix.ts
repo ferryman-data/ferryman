@@ -1,5 +1,8 @@
 import type { MatrixConstraints } from '../api/client'
 
+// enums.CHANGE_READS: reads of a stream of changes, deletes included, that snapshot the table first.
+export const CHANGE_READS = ['CDC', 'CHANGE_TRACKING']
+
 // Mirrors the server's connectors/validation.py. Returns a reason if the option is invalid
 // for the rest of the configuration (the wizard hides it), else null. matrix.test.ts runs
 // these over every combination in matrix.contract.json, which

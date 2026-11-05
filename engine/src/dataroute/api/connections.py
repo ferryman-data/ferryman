@@ -33,7 +33,7 @@ from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.secret import Secret
-from dataroute.enums import ACTIVE_RUN_STATUSES, DeleteStrategy, DiscoveryMode, ReadStrategy
+from dataroute.enums import ACTIVE_RUN_STATUSES, CHANGE_READS, DeleteStrategy, DiscoveryMode, ReadStrategy
 from dataroute.errors import PipelineConfigError
 from dataroute.secrets import check_sign_in, db_then_env_resolver, resolve_connection, secret_fields
 from dataroute.api.queued import cancel_queued
@@ -342,7 +342,7 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
             "drops_slot": p.id in slots_left and p.read_strategy == ReadStrategy.CDC,
             # Its restart snapshots the new source whole, and HARD_DELETE then deletes the rows
             # the destination has that it doesn't.
-            "deletes_missing": p.read_strategy == ReadStrategy.CDC and p.delete_strategy == DeleteStrategy.HARD_DELETE,
+            "deletes_missing": p.read_strategy in CHANGE_READS and p.delete_strategy == DeleteStrategy.HARD_DELETE,
         }
         for p, ends in moving
         if p in restarting

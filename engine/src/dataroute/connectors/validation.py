@@ -1,7 +1,7 @@
 import jsonschema
 
 from dataroute.connectors.base import BaseDestination, BaseSource, SourceSchema
-from dataroute.enums import DeleteStrategy, ReadStrategy, WriteMode
+from dataroute.enums import CHANGE_READS, DeleteStrategy, ReadStrategy, WriteMode
 from dataroute.errors import PipelineConfigError
 
 
@@ -278,9 +278,9 @@ def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestina
             f"Destination does not support delete_strategy {pipeline.delete_strategy.value}; "
             f"supports {[d.value for d in destination.supported_delete_strategies]}"
         )
-    if pipeline.read_strategy == ReadStrategy.CDC and pipeline.write_mode != WriteMode.MERGE:
+    if pipeline.read_strategy in CHANGE_READS and pipeline.write_mode != WriteMode.MERGE:
         raise PipelineConfigError(
-            f"CDC pipelines require write_mode MERGE, got {pipeline.write_mode.value}"
+            f"{pipeline.read_strategy.value} pipelines require write_mode MERGE, got {pipeline.write_mode.value}"
         )
     # A primary key is always required: every write mode dedups on it (MERGE upserts;
     # APPEND/REPLACE skip existing keys) so reprocessing never produces duplicate rows.
@@ -300,17 +300,16 @@ def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestina
         )
     # Snapshot HARD_DELETE deletes rows absent from staging, which is only correct
     # when staging is the complete current set (FULL_LOAD) or an explicit change
-    # stream (CDC). With INCREMENTAL it would delete every unchanged row.
+    # stream (CDC, CHANGE_TRACKING). With INCREMENTAL it would delete every unchanged row.
     if pipeline.delete_strategy == DeleteStrategy.HARD_DELETE and pipeline.read_strategy not in (
-        ReadStrategy.FULL_LOAD,
-        ReadStrategy.CDC,
+        {ReadStrategy.FULL_LOAD} | CHANGE_READS
     ):
         raise PipelineConfigError(
-            f"delete_strategy HARD_DELETE requires read_strategy FULL_LOAD or CDC, "
+            f"delete_strategy HARD_DELETE requires read_strategy FULL_LOAD, CDC or CHANGE_TRACKING, "
             f"got {pipeline.read_strategy.value}"
         )
     # SOFT_DELETE infers deletion from absence, so it needs a complete snapshot — the same
-    # reason HARD_DELETE cannot run on INCREMENTAL. CDC is not implemented for it.
+    # reason HARD_DELETE cannot run on INCREMENTAL. No change read implements it.
     if pipeline.delete_strategy == DeleteStrategy.SOFT_DELETE:
         if pipeline.read_strategy != ReadStrategy.FULL_LOAD:
             raise PipelineConfigError(
@@ -366,6 +365,15 @@ def validate_source_primary_key(pipeline, source: BaseSource, schema: SourceSche
                 f"applied. Set REPLICA IDENTITY FULL (or USING INDEX on a unique index over "
                 f"{pk}), or use the table's replica-identity key as primary_key_columns."
             )
+    # Change tracking reports a deleted row by the table's primary key alone. A table without one
+    # can't be tracked at all, which its prerequisites say.
+    key = schema.primary_key
+    if pipeline.read_strategy == ReadStrategy.CHANGE_TRACKING and key and not set(pk) <= set(key):
+        raise PipelineConfigError(
+            f"CHANGE_TRACKING primary_key_columns {pk} must be columns of the primary key of "
+            f"{pipeline.stream} ({', '.join(key)}): change tracking reports a deleted row by that "
+            f"key alone, so deletes could not be applied. Use the table's primary key."
+        )
 
 
 def validate_source_stream(pipeline, source: BaseSource, schema: SourceSchema) -> None:
@@ -393,7 +401,7 @@ def validate_source_stream(pipeline, source: BaseSource, schema: SourceSchema) -
             f"not {cursor_column!r}"
         )
     validate_source_primary_key(pipeline, source, schema)
-    if pipeline.read_strategy == ReadStrategy.CDC:
+    if pipeline.read_strategy in CHANGE_READS:
         problems = list(source.cdc_prerequisite_problems(pipeline.stream))
         if problems:
             raise PipelineConfigError("; ".join(problems))

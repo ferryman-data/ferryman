@@ -15,6 +15,11 @@ class ReadStrategy(str, enum.Enum):
     CHANGE_TRACKING = "CHANGE_TRACKING"
 
 
+# The reads of a stream of changes from a saved position, deletes included: applied with
+# apply_changes under MERGE, and a full snapshot first (a first run, a restart, a lost position).
+CHANGE_READS = frozenset({ReadStrategy.CDC, ReadStrategy.CHANGE_TRACKING})
+
+
 class WriteMode(str, enum.Enum):
     APPEND = "APPEND"
     MERGE = "MERGE"

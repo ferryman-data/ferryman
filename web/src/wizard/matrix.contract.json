@@ -1,13 +1,14 @@
 {
   "constraints": {
     "read_strategy_forces_write_mode": {
-      "CDC": "MERGE"
+      "CDC": "MERGE",
+      "CHANGE_TRACKING": "MERGE"
     },
     "write_mode_requires_read_strategy": {
       "REPLACE": ["FULL_LOAD"]
     },
     "delete_strategy_requires_read_strategy": {
-      "HARD_DELETE": ["FULL_LOAD", "CDC"],
+      "HARD_DELETE": ["FULL_LOAD", "CDC", "CHANGE_TRACKING"],
       "SOFT_DELETE": ["FULL_LOAD"]
     },
     "delete_strategy_requires_write_mode": {
@@ -45,8 +46,8 @@
     ["CDC", "REPLACE", "IGNORE", false],
     ["CHANGE_TRACKING", "APPEND", "HARD_DELETE", false],
     ["CHANGE_TRACKING", "APPEND", "SOFT_DELETE", false],
-    ["CHANGE_TRACKING", "APPEND", "IGNORE", true],
-    ["CHANGE_TRACKING", "MERGE", "HARD_DELETE", false],
+    ["CHANGE_TRACKING", "APPEND", "IGNORE", false],
+    ["CHANGE_TRACKING", "MERGE", "HARD_DELETE", true],
     ["CHANGE_TRACKING", "MERGE", "SOFT_DELETE", false],
     ["CHANGE_TRACKING", "MERGE", "IGNORE", true],
     ["CHANGE_TRACKING", "REPLACE", "HARD_DELETE", false],

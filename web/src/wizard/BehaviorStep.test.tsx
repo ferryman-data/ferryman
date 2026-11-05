@@ -124,6 +124,14 @@ describe('BehaviorStep interaction', () => {
     expect([...note.querySelectorAll('li')].map((l) => l.textContent)).toEqual(cdcPrerequisites)
   })
 
+  it('lists them under its own name while CHANGE_TRACKING is picked', () => {
+    const cdcPrerequisites = ['Change tracking on for the database: ALTER DATABASE [database] …']
+    setup({ readStrategy: 'CHANGE_TRACKING', cdcPrerequisites })
+    const note = screen.getByRole('note')
+    expect(note).toHaveTextContent('CHANGE_TRACKING needs, on the source:')
+    expect([...note.querySelectorAll('li')].map((l) => l.textContent)).toEqual(cdcPrerequisites)
+  })
+
   it('shows no prerequisites for other strategies', () => {
     setup({ readStrategy: 'FULL_LOAD', cdcPrerequisites: ['wal_level = logical'] })
     expect(screen.queryByRole('note')).toBeNull()
