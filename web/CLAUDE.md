@@ -120,7 +120,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - Detail, edit and new pages head themselves with `components/Breadcrumb`, and related objects link to each other.
 - A page whose sections need different permissions (Organization) takes the list in its route guard and nav `needs`, and opens for any of them; each section shows only to whoever holds its own.
 - **Focus:**
-  - The only focus indicator is the global `:focus-visible` outline, `--focus-ring` wide at `--focus-offset`. No per-component ring, no accent halo (`box-shadow`) on hover or an open control, and never `outline: none`.
+  - The only focus indicator is the global `:focus-visible` outline, `--focus-ring` wide at `--focus-offset`. No per-component ring, no accent halo (`box-shadow`) on hover or an open control, and never `outline: none` on a control: only on an element code focuses and the user can't (`tabindex="-1"`), with a Stylelint exception comment saying so.
   - The shell starts with a skip link to `main#main`.
 - **Icon buttons:**
   - A repeated icon button names its object in its `aria-label` ("Delete orders"). Its short label, or the reason it is disabled, is a `components/Tooltip` around it, shown on hover and keyboard focus. Never `title`.
@@ -159,7 +159,8 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - a color literal (hex, named or a color function) outside the token blocks;
   - a length on padding, margin or gap;
   - a length on `font-size`, `line-height` or `border-radius`;
-  - a `font-weight` or `font-family` that isn't a token.
+  - a `font-weight` or `font-family` that isn't a token;
+  - `outline: none` (or `0`).
 - **Allowed literals:** border and outline widths (`1px`, `2px`), component dimensions and breakpoints.
 - **Exceptions:** an exception needs a `stylelint-disable-next-line <rule> -- <reason>` comment saying why.
 - **Scales:**

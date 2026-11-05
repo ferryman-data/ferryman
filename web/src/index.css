@@ -312,6 +312,7 @@ button {
 }
 /* Programmatic focus from the skip link; the content area itself isn't a control. */
 .content:focus {
+  /* stylelint-disable-next-line declaration-property-value-disallowed-list -- the skip link's target, tabindex=-1: focused by code, never a control */
   outline: none;
 }
 .skip-link {
@@ -1829,6 +1830,7 @@ table.grid td.last-run {
 }
 /* Focused by code on each step change (for screen readers); it isn't interactive. */
 .steps-head h2:focus {
+  /* stylelint-disable-next-line declaration-property-value-disallowed-list -- tabindex=-1, focused by code on each step for screen readers */
   outline: none;
 }
 .crumb {
@@ -3001,6 +3003,7 @@ td.empty .empty-action {
   white-space: normal;
 }
 .modal:focus {
+  /* stylelint-disable-next-line declaration-property-value-disallowed-list -- the dialog itself, tabindex=-1, focused by code when it opens */
   outline: none;
 }
 .modal-title {

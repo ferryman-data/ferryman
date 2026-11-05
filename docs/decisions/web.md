@@ -576,3 +576,11 @@ Issues #141 and #142, from the 2026-10-28 full-stack review.
 - **One empty state** (`components/EmptyRow`): a title, what it means, and for a filtered list a way out. Runs, sent alerts and the audit log used a one-line muted cell. Pipelines' name filter gained its "Clear filter".
 - **Counts and times:** the runs table's counts use `toLocaleString()`, as every other count does, and both expanded rows (runs, audit events) give the time through `lib/runs.ts:exactWhen` (the date, the time to the second, the zone).
 - **Section titles are `h2.label`**, so heading navigation reaches "Run history" and "Sent alerts", not only the chart titles inside them.
+
+## `outline: none` only where code focuses (2026-11-05)
+
+Issue #105, from the 2026-10-27 audit.
+
+- **Was:** `web/CLAUDE.md` said "never `outline: none`", while `index.css` set it on three elements: the main content area (the skip link's target), the wizard's step heading (focused on each step for screen readers) and the dialog itself. Each is `tabindex="-1"`: code focuses it, the user can't tab to it, and none is a control. The decision record (UX-04, above) had only ever forbidden it "on controls", so the code matched the decision and the rule overstated it.
+- **Decided with the user:** reword the rule and enforce it. It now reads "never `outline: none` on a control: only on an element code focuses and the user can't (`tabindex="-1"`)". Stylelint refuses `outline` and `outline-style` set to `none` or `0` everywhere (`declaration-property-value-disallowed-list`), and the three carry the project's exception comment, each saying why. The check flagged exactly those three when it was added, so a fourth needs its own stated reason.
+- **Not chosen:** removing the three. Each would then show the focus ring whenever code moves focus to it: on every wizard step change and every dialog opening.

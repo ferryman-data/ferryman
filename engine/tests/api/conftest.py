@@ -120,12 +120,16 @@ def live_pg(_api_pg_container):
 @pytest.fixture
 def new_client(api_engine, fernet_key):
     # https: the session cookie is Secure, and a client won't send it back over http.
-    # The CSRF header is what the SPA sends on every request.
-    def make():
+    # The CSRF header is what the SPA sends on every request. A test of what this adds asks for
+    # less: csrf=False for what a cross-site form or a key alone sends, client=(host, port) for a
+    # set address, app= for an app built otherwise (a proxy in front, its own rate limit, an
+    # unreachable database).
+    def make(*, csrf=True, client=None, app=None):
         return TestClient(
-            create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key),
+            app or create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key),
             base_url="https://testserver",
-            headers={CSRF_HEADER: "XMLHttpRequest"},
+            headers={CSRF_HEADER: "XMLHttpRequest"} if csrf else None,
+            **({"client": client} if client else {}),
         )
     return make
 
