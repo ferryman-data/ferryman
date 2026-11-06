@@ -261,6 +261,77 @@ def test_cdc_end_to_end(cdc_pg_config, session, tenant):
     assert run3.checkpoint_data["lsn"] >= run2.checkpoint_data["lsn"]
 
 
+# #192: a CDC delete marks the row under SOFT_DELETE, and the row coming back clears the mark.
+def test_cdc_soft_delete_end_to_end(cdc_pg_config, session, tenant):
+    src = psycopg2.connect(**cdc_pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
+        cur.execute("INSERT INTO src.items VALUES (1, 'a'), (2, 'b')")
+
+    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+                    config={**cdc_pg_config, "schema": "src"})
+    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+                    config={**cdc_pg_config, "schema": "dst"})
+    session.add_all([sc, dc])
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="cdc-soft",
+        source_config_id=sc.id, destination_config_id=dc.id,
+        stream="items", read_strategy=ReadStrategy.CDC,
+        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.SOFT_DELETE,
+        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+    )
+    session.add(pipeline)
+    session.flush()
+
+    registry = ConnectorRegistry()
+    registry.register_source(PostgresSource)
+    registry.register_destination(PostgresDestination)
+    executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
+
+    def _run():
+        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
+                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+        session.add(run)
+        session.commit()
+        session.add(RunClaim(run_id=run.id, worker_id="w0"))
+        session.commit()
+        executor.execute(run.id)
+        session.refresh(run)
+        assert run.status == RunStatus.SUCCEEDED, run.error_message
+        return run
+
+    def _dst_rows():
+        check = psycopg2.connect(**cdc_pg_config)
+        with check.cursor() as cur:
+            cur.execute("SELECT id, name, _deleted_at IS NOT NULL FROM dst.items ORDER BY id")
+            rows = cur.fetchall()
+        check.close()
+        return rows
+
+    _run()  # the snapshot
+    assert _dst_rows() == [(1, "a", False), (2, "b", False)]
+
+    with src.cursor() as cur:
+        cur.execute("DELETE FROM src.items WHERE id = 1")
+        cur.execute("UPDATE src.items SET name = 'B' WHERE id = 2")
+    run = _run()
+    assert _dst_rows() == [(1, "a", True), (2, "B", False)]
+    assert run.records_deleted == 1
+
+    with src.cursor() as cur:
+        cur.execute("INSERT INTO src.items VALUES (1, 'a2')")
+        cur.execute("TRUNCATE src.items")
+        cur.execute("INSERT INTO src.items VALUES (3, 'c')")
+    _run()
+    # The insert before the truncate is cut off by it, as under HARD_DELETE.
+    assert _dst_rows() == [(1, "a", True), (2, "B", True), (3, "c", False)]
+    src.close()
+
+
 def test_array_types_through_discover_end_to_end(pg_config, session, tenant):
     src = psycopg2.connect(**pg_config)
     src.autocommit = True

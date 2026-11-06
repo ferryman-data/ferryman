@@ -1116,21 +1116,7 @@ class PostgresDestination(BaseDestination):
             if delete_strategy == DeleteStrategy.HARD_DELETE:
                 deleted += self._delete_absent_from_staging(cur, final_ident, staging_ident, pk)
             elif delete_strategy == DeleteStrategy.SOFT_DELETE:
-                # The IS NULL guard keeps this idempotent: without it every run would bump
-                # every already-marked row, so the column would report the last run rather
-                # than the deletion.
-                cur.execute(
-                    sql.SQL(
-                        "UPDATE {final} f SET {col} = now() "
-                        "WHERE f.{col} IS NULL AND NOT EXISTS "
-                        "(SELECT 1 FROM {staging} s WHERE {match})"
-                    ).format(
-                        final=final_ident, col=sql.Identifier(_CURATED_DELETED),
-                        staging=staging_ident,
-                        match=self._pk_match(pk, sql.SQL("f"), sql.SQL("s")),
-                    )
-                )
-                deleted += cur.rowcount
+                deleted += self._mark_absent_from_staging(cur, final_ident, staging_ident, pk)
 
         self._conn.commit()
         return WriteResult(
@@ -1147,13 +1133,12 @@ class PostgresDestination(BaseDestination):
         full_snapshot: bool = False,
         refill: list[str] | None = None,
     ) -> WriteResult:
-        if delete_strategy == DeleteStrategy.SOFT_DELETE:
-            raise NotImplementedError("SOFT_DELETE is not supported in v1")
-
         final_schema, final_table = self._locate(stream)
         final_ident = sql.Identifier(final_schema, final_table)
         staging_ident = self._staging_ident(staging_table)
         pk = primary_key_columns
+        soft = delete_strategy == DeleteStrategy.SOFT_DELETE
+        deleted_col = sql.Identifier(_CURATED_DELETED)
 
         with self._conn.cursor() as cur:
             data_cols = self._data_columns(cur, self._schema, staging_table)
@@ -1164,10 +1149,12 @@ class PostgresDestination(BaseDestination):
             insert_cols = sql.SQL("{}, {}").format(col_list, ts_col)
             deleted = 0
             conditions = [sql.SQL("_dr_operation IS DISTINCT FROM 'TRUNCATE'")]
-            if delete_strategy == DeleteStrategy.HARD_DELETE:
+            truncated_at = None
+            if delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE):
                 # A source TRUNCATE empties the table at that point in the stream: clear the
-                # final table and apply only what came after the last one. (IGNORE never
-                # propagates deletes, so it skips TRUNCATE like any DELETE.)
+                # final table and apply only what came after the last one (SOFT_DELETE marks
+                # instead, below). (IGNORE never propagates deletes, so it skips TRUNCATE like
+                # any DELETE.)
                 cur.execute(
                     sql.SQL(
                         "SELECT max(_dr_seq) FROM {} WHERE _dr_operation = 'TRUNCATE'"
@@ -1175,7 +1162,8 @@ class PostgresDestination(BaseDestination):
                 )
                 truncated_at = cur.fetchone()[0]
                 if truncated_at is not None:
-                    deleted += self._truncate_counted(cur, final_ident)
+                    if not soft:
+                        deleted += self._truncate_counted(cur, final_ident)
                     conditions.append(sql.SQL("_dr_seq > {}").format(sql.Literal(truncated_at)))
             else:
                 conditions.append(sql.SQL("_dr_operation IS DISTINCT FROM 'DELETE'"))
@@ -1200,6 +1188,19 @@ class PostgresDestination(BaseDestination):
                     )
                 )
                 deleted += cur.rowcount
+            elif soft:
+                # A key's last change a DELETE marks its row; a key the table doesn't have is
+                # left alone (a row of only its key would break the columns kept NOT NULL).
+                cur.execute(
+                    sql.SQL(
+                        "UPDATE {final} f SET {col} = now() WHERE f.{col} IS NULL AND EXISTS "
+                        "(SELECT 1 FROM ({latest}) l WHERE l._dr_operation = 'DELETE' AND {match})"
+                    ).format(
+                        final=final_ident, col=deleted_col, latest=latest,
+                        match=self._pk_match(pk, sql.SQL("f"), sql.SQL("l")),
+                    )
+                )
+                deleted += cur.rowcount
 
             update_cols = [c for c in data_cols if c not in pk]
             conflict = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
@@ -1208,6 +1209,9 @@ class PostgresDestination(BaseDestination):
                 sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols
             ]
             set_parts.append(sql.SQL("{0} = EXCLUDED.{0}").format(ts_col))
+            if soft:
+                # A key inserted or updated after its delete is live again.
+                set_parts.append(sql.SQL("{} = NULL").format(deleted_col))
             conflict_action = sql.SQL("DO UPDATE SET {}").format(sql.SQL(", ").join(set_parts))
 
             # A column some event omitted takes the newest value any event in the batch sent
@@ -1259,10 +1263,25 @@ class PostgresDestination(BaseDestination):
                          conflict=conflict, action=conflict_action),
             )
 
+            if soft and truncated_at is not None:
+                # SOFT_DELETE's truncate: every live row no change after it touched. Marked after
+                # them, so a key they bring back is never counted as deleted.
+                cur.execute(
+                    sql.SQL(
+                        "UPDATE {final} f SET {col} = now() WHERE f.{col} IS NULL AND NOT EXISTS "
+                        "(SELECT 1 FROM ({latest}) l WHERE {match})"
+                    ).format(
+                        final=final_ident, col=deleted_col, latest=latest,
+                        match=self._pk_match(pk, sql.SQL("f"), sql.SQL("l")),
+                    )
+                )
+                deleted += cur.rowcount
             # Staging holds the whole table (snapshot) plus every change since, so a key absent
             # from it was deleted before the snapshot — in a gap no DELETE event survives.
             if full_snapshot and delete_strategy == DeleteStrategy.HARD_DELETE:
                 deleted += self._delete_absent_from_staging(cur, final_ident, staging_ident, pk)
+            elif full_snapshot and soft:
+                deleted += self._mark_absent_from_staging(cur, final_ident, staging_ident, pk)
             # A snapshot's upsert rewrites every column of every key it holds, a rebuilt one
             # included; only a snapshot settles what a rebuild owes.
             if full_snapshot and refill:
@@ -1319,6 +1338,23 @@ class PostgresDestination(BaseDestination):
                 "(SELECT 1 FROM {staging} s WHERE {match})"
             ).format(
                 final=final_ident, staging=staging_ident,
+                match=self._pk_match(pk, sql.SQL("f"), sql.SQL("s")),
+            )
+        )
+        return cur.rowcount
+
+    def _mark_absent_from_staging(self, cur, final_ident, staging_ident, pk) -> int:
+        # SOFT_DELETE's mark on every live key staging doesn't have. The IS NULL guard keeps it
+        # idempotent: without it every run would bump every already-marked row, so the column
+        # would report the last run rather than the deletion.
+        cur.execute(
+            sql.SQL(
+                "UPDATE {final} f SET {col} = now() "
+                "WHERE f.{col} IS NULL AND NOT EXISTS "
+                "(SELECT 1 FROM {staging} s WHERE {match})"
+            ).format(
+                final=final_ident, col=sql.Identifier(_CURATED_DELETED),
+                staging=staging_ident,
                 match=self._pk_match(pk, sql.SQL("f"), sql.SQL("s")),
             )
         )
