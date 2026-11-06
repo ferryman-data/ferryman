@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.13.0](https://github.com/nathan-sauer/DataRoute/compare/v0.12.0...v0.13.0) (2026-11-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* a CDC or CHANGE_TRACKING pipeline under HARD_DELETE or SOFT_DELETE whose re-snapshot finds the source table empty now fails (and is retried) instead of emptying or marking the destination table. If the source really was emptied, clear the destination table yourself.
+
+### Bug fixes
+
+* refuse a change read's empty re-snapshot instead of emptying the table ([55a617c](https://github.com/nathan-sauer/DataRoute/commit/55a617ce01d3903f2f9cec70555678de052f0567))
+
 ## [0.12.0](https://github.com/nathan-sauer/DataRoute/compare/v0.11.0...v0.12.0) (2026-11-06)
 
 
