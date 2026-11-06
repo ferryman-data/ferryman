@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.12.0](https://github.com/nathan-sauer/DataRoute/compare/v0.11.0...v0.12.0) (2026-11-06)
+
+
+### Features
+
+* soft deletes for CDC and change tracking ([06cb4c4](https://github.com/nathan-sauer/DataRoute/commit/06cb4c4a535b6c34551553d2a562db84c88b02b4)), closes [#192](https://github.com/nathan-sauer/DataRoute/issues/192)
+
+
+### Bug fixes
+
+* never count a key a truncate's later changes bring back as soft-deleted ([ba09eca](https://github.com/nathan-sauer/DataRoute/commit/ba09eca89111463a6a7cb8def17644c9b99c08e4))
+
 ## [0.11.0](https://github.com/nathan-sauer/DataRoute/compare/v0.10.1...v0.11.0) (2026-11-05)
 
 
