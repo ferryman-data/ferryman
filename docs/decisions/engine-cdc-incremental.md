@@ -149,7 +149,7 @@ Not built: emptying the destination first, rewinding CDC to an earlier LSN (the 
 - **What a change batch does under SOFT_DELETE, in Postgres, SQL Server and Delta alike:**
   - a key whose last change is a DELETE marks its row, guarded on `_deleted_at IS NULL`, so the row keeps the time it was first deleted;
   - a key inserted or updated after its delete clears the mark;
-  - a TRUNCATE marks every live row, then only the changes after the last one apply, as HARD_DELETE empties the table;
+  - a TRUNCATE marks every live row that no change after it touches, and only the changes after the last one apply, as HARD_DELETE empties the table. On Postgres and SQL Server the mark comes after those changes are applied, so a key they bring back is updated, never counted as deleted, as on Delta's one merge. Copilot's finding on #193: marking first counted such a key as both deleted and updated;
   - a full snapshot (a first run, a restart, a lost position) marks every live key it lacks, as `merge_to_final` does.
 - **A delete for a key the destination doesn't have** (deleted before the first run read it) is ignored, as the user agreed. A tombstone row of only its key would have NULL in every other column, which the NOT NULL columns the destination mirrors refuse.
 - **Counts:** a marked row is counted as deleted, as `merge_to_final` counts it. Delta reports every mark as an update. Its `apply_changes` therefore counts the keys whose last change isn't a delete before the merge: each of those is inserted or updated, so the remaining updates were marks. Measured on Azurite, a truncate that marked two rows and updated one reports 1 updated and 2 deleted.

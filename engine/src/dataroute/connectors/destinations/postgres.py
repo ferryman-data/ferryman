@@ -1149,11 +1149,12 @@ class PostgresDestination(BaseDestination):
             insert_cols = sql.SQL("{}, {}").format(col_list, ts_col)
             deleted = 0
             conditions = [sql.SQL("_dr_operation IS DISTINCT FROM 'TRUNCATE'")]
+            truncated_at = None
             if delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE):
                 # A source TRUNCATE empties the table at that point in the stream: clear the
-                # final table (SOFT_DELETE: mark every live row) and apply only what came after
-                # the last one. (IGNORE never propagates deletes, so it skips TRUNCATE like any
-                # DELETE.)
+                # final table and apply only what came after the last one (SOFT_DELETE marks
+                # instead, below). (IGNORE never propagates deletes, so it skips TRUNCATE like
+                # any DELETE.)
                 cur.execute(
                     sql.SQL(
                         "SELECT max(_dr_seq) FROM {} WHERE _dr_operation = 'TRUNCATE'"
@@ -1161,14 +1162,7 @@ class PostgresDestination(BaseDestination):
                 )
                 truncated_at = cur.fetchone()[0]
                 if truncated_at is not None:
-                    if soft:
-                        cur.execute(
-                            sql.SQL("UPDATE {final} SET {col} = now() WHERE {col} IS NULL").format(
-                                final=final_ident, col=deleted_col
-                            )
-                        )
-                        deleted += cur.rowcount
-                    else:
+                    if not soft:
                         deleted += self._truncate_counted(cur, final_ident)
                     conditions.append(sql.SQL("_dr_seq > {}").format(sql.Literal(truncated_at)))
             else:
@@ -1269,6 +1263,19 @@ class PostgresDestination(BaseDestination):
                          conflict=conflict, action=conflict_action),
             )
 
+            if soft and truncated_at is not None:
+                # SOFT_DELETE's truncate: every live row no change after it touched. Marked after
+                # them, so a key they bring back is never counted as deleted.
+                cur.execute(
+                    sql.SQL(
+                        "UPDATE {final} f SET {col} = now() WHERE f.{col} IS NULL AND NOT EXISTS "
+                        "(SELECT 1 FROM ({latest}) l WHERE {match})"
+                    ).format(
+                        final=final_ident, col=deleted_col, latest=latest,
+                        match=self._pk_match(pk, sql.SQL("f"), sql.SQL("l")),
+                    )
+                )
+                deleted += cur.rowcount
             # Staging holds the whole table (snapshot) plus every change since, so a key absent
             # from it was deleted before the snapshot — in a gap no DELETE event survives.
             if full_snapshot and delete_strategy == DeleteStrategy.HARD_DELETE:

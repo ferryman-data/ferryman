@@ -112,7 +112,7 @@ Some combinations assume a complete snapshot that a partial read can't give, so 
 
 Destination tables carry two columns added by DataRoute: `_extracted_at` (when the row was read) and `_deleted_at` (set by `SOFT_DELETE`; `NULL` for live rows, so filter on `_deleted_at IS NULL` downstream). A source column with either name, or starting with `_dr_`, is refused.
 
-Under `SOFT_DELETE`, `_deleted_at` is set when the row was first found deleted, and cleared when the row comes back. `FULL_LOAD` marks the rows a run no longer finds. `CDC` and `CHANGE_TRACKING` mark the rows the source deletes. A source `TRUNCATE` (Postgres `CDC`) marks every row. A re-snapshot (a first run, a restart, a lost position) marks the rows the source no longer has. A delete for a row the destination never had is skipped, never written as a row holding only its key.
+Under `SOFT_DELETE`, `_deleted_at` is set when the row was first found deleted, and cleared when the row comes back. `FULL_LOAD` marks the rows a run no longer finds. `CDC` and `CHANGE_TRACKING` mark the rows the source deletes. A source `TRUNCATE` (Postgres `CDC`) marks every row not inserted again after it. A re-snapshot (a first run, a restart, a lost position) marks the rows the source no longer has. A delete for a row the destination never had is skipped, never written as a row holding only its key.
 
 ## Postgres CDC prerequisites
 

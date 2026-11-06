@@ -283,9 +283,8 @@ def test_apply_changes_soft_delete_truncate_marks_every_live_row(pg_config):
         _event(Operation.INSERT, id=3, name="c", flag=0),
     ], DeleteStrategy.SOFT_DELETE)
     assert _wide_rows(pg_config) == [(1, "a", 0), (2, "b2", 1), (3, "c", 0)]
-    # Every live row marked, then key 2's insert after the truncate clears its mark: counted as
-    # deleted and updated, as HARD_DELETE counts it removed and inserted.
-    assert (result.records_inserted, result.records_updated, result.records_deleted) == (1, 1, 2)
+    # Key 2, brought back after the truncate, is updated and never counted as deleted, as on Delta.
+    assert (result.records_inserted, result.records_updated, result.records_deleted) == (1, 1, 1)
     assert _marked(pg_config) == {1: True, 2: False, 3: False}
 
 

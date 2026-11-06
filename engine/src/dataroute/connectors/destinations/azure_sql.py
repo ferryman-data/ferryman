@@ -1101,20 +1101,17 @@ class AzureSqlDestination(BaseDestination):
             update_cols = [c for c in data_cols if c not in pk]
             deleted = 0
             conditions = ["(_dr_operation IS NULL OR _dr_operation <> 'TRUNCATE')"]
+            truncated_at = None
             if delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE):
                 # A source TRUNCATE empties the table at that point in the stream: clear the final
-                # table (SOFT_DELETE: mark every live row) and apply only what came after the last
-                # one.
+                # table and apply only what came after the last one (SOFT_DELETE marks instead,
+                # below).
                 (truncated_at,) = self._rows(
                     f"SELECT MAX(_dr_seq) FROM {staging} WHERE _dr_operation = 'TRUNCATE'"
                 )[0]
+                if truncated_at is not None and not soft:
+                    deleted += self._truncate_counted(final)
                 if truncated_at is not None:
-                    if soft:
-                        deleted += self._run(
-                            f"UPDATE {final} SET {deleted_col} = SYSDATETIMEOFFSET() WHERE {deleted_col} IS NULL"
-                        )
-                    else:
-                        deleted += self._truncate_counted(final)
                     conditions.append(f"_dr_seq > {int(truncated_at)}")
             else:
                 conditions.append("(_dr_operation IS NULL OR _dr_operation <> 'DELETE')")
@@ -1186,6 +1183,13 @@ class AzureSqlDestination(BaseDestination):
                 f"SELECT {', '.join(value(c, 'NULL') for c in data_cols)}, l._dr_ts FROM #dr_latest l "
                 f"WHERE {live} AND NOT EXISTS (SELECT 1 FROM {final} f WHERE {self._match(pk)})"
             )
+            if soft and truncated_at is not None:
+                # SOFT_DELETE's truncate: every live row no change after it touched. Marked after
+                # them, so a key they bring back is never counted as deleted.
+                deleted += self._run(
+                    f"UPDATE f SET {deleted_col} = SYSDATETIMEOFFSET() FROM {final} f "
+                    f"WHERE f.{deleted_col} IS NULL AND NOT EXISTS (SELECT 1 FROM #dr_latest l WHERE {self._match(pk)})"
+                )
             # Staging holds the whole table (a snapshot) plus every change since, so a key absent
             # from it was deleted before the snapshot.
             if full_snapshot and delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE):
