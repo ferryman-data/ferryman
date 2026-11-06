@@ -277,12 +277,15 @@ def test_apply_changes_soft_delete_full_snapshot_marks_keys_absent_from_it(pg_co
 def test_apply_changes_soft_delete_truncate_marks_every_live_row(pg_config):
     _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="a", flag=0),
                             _event(Operation.INSERT, id=2, name="b", flag=0)], DeleteStrategy.SOFT_DELETE)
-    _apply_wide(pg_config, [
+    result = _apply_wide(pg_config, [
         _event(Operation.TRUNCATE),
         _event(Operation.INSERT, id=2, name="b2", flag=1),
         _event(Operation.INSERT, id=3, name="c", flag=0),
     ], DeleteStrategy.SOFT_DELETE)
     assert _wide_rows(pg_config) == [(1, "a", 0), (2, "b2", 1), (3, "c", 0)]
+    # Every live row marked, then key 2's insert after the truncate clears its mark: counted as
+    # deleted and updated, as HARD_DELETE counts it removed and inserted.
+    assert (result.records_inserted, result.records_updated, result.records_deleted) == (1, 1, 2)
     assert _marked(pg_config) == {1: True, 2: False, 3: False}
 
 
@@ -1196,7 +1199,7 @@ def _apply_wide(pg_config, records, delete_strategy=DeleteStrategy.HARD_DELETE):
     try:
         dest.prepare_staging_table(STAGING, "users", _WIDE, PK)
         dest.write_staging(STAGING, iter(records))
-        dest.apply_changes(STAGING, "users", PK, delete_strategy)
+        return dest.apply_changes(STAGING, "users", PK, delete_strategy)
     finally:
         dest.close()
 

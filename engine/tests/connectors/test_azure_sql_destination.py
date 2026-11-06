@@ -481,7 +481,9 @@ def test_soft_delete_marks_what_a_truncate_or_a_full_snapshot_lacks(cfg):
            delete=soft)
     result = _apply(cfg, [_rec({}, Operation.TRUNCATE), _rec({"id": 2, "name": "Bo2"}, Operation.INSERT)], delete=soft)
     assert _marked(cfg) == [(1, 1), (2, 0), (3, 1)]
-    assert result.records_deleted == 2
+    # The truncate marks every live row, then key 2's insert after it clears its mark: counted as
+    # deleted and updated, as HARD_DELETE counts it removed by the truncate and inserted.
+    assert (result.records_updated, result.records_deleted) == (1, 3)
     result = _apply(cfg, [_rec({"id": 1, "name": "Ada"}, Operation.INSERT)], delete=soft, full_snapshot=True)
     assert _marked(cfg) == [(1, 0), (2, 1), (3, 1)]
     assert result.records_deleted == 1
