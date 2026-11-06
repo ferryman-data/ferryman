@@ -1021,18 +1021,10 @@ class AzureSqlDestination(BaseDestination):
                 DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE
             )
             if staged == 0 and removes_rows:
-                live = (
-                    f" WHERE {_qi(_CURATED_DELETED)} IS NULL"
-                    if write_mode != WriteMode.REPLACE and delete_strategy == DeleteStrategy.SOFT_DELETE
-                    else ""
+                self._refuse_an_empty_snapshot(
+                    final, f"{schema}.{table}",
+                    soft=write_mode != WriteMode.REPLACE and delete_strategy == DeleteStrategy.SOFT_DELETE,
                 )
-                (existing,) = self._rows(f"SELECT COUNT_BIG(*) FROM {final}{live}")[0]
-                if existing:
-                    raise RuntimeError(
-                        f"The source returned no rows; refusing to remove the {existing} rows "
-                        f"in {schema}.{table}. If the source really is empty, "
-                        f"clear the destination table yourself."
-                    )
 
             self._latest(staging_table, final_cols, data_cols, pk)
             deleted = 0
@@ -1099,6 +1091,14 @@ class AzureSqlDestination(BaseDestination):
             final_cols = self._columns(schema, table)
             data_cols = [c for c in self._columns(self._schema, staging_table) if not c.startswith("_dr_")]
             update_cols = [c for c in data_cols if c not in pk]
+            if full_snapshot and delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE):
+                # A change read's snapshot that found no rows: refused, as on Postgres.
+                (snapshot,) = self._rows(
+                    f"SELECT COUNT_BIG(*) FROM {staging} "
+                    f"WHERE _dr_operation IS NULL OR _dr_operation NOT IN ('DELETE', 'TRUNCATE')"
+                )[0]
+                if snapshot == 0:
+                    self._refuse_an_empty_snapshot(final, f"{schema}.{table}", soft=soft)
             deleted = 0
             conditions = ["(_dr_operation IS NULL OR _dr_operation <> 'TRUNCATE')"]
             truncated_at = None
@@ -1219,6 +1219,16 @@ class AzureSqlDestination(BaseDestination):
             records_written=inserted + updated, records_skipped=0, bytes_written=0,
             records_inserted=inserted, records_updated=updated, records_deleted=deleted,
         )
+
+    def _refuse_an_empty_snapshot(self, final: str, place: str, soft: bool) -> None:
+        # As on Postgres: only live rows count under SOFT_DELETE. The caller's except rolls back.
+        live = f" WHERE {_qi(_CURATED_DELETED)} IS NULL" if soft else ""
+        (existing,) = self._rows(f"SELECT COUNT_BIG(*) FROM {final}{live}")[0]
+        if existing:
+            raise RuntimeError(
+                f"The source returned no rows; refusing to remove the {existing} rows "
+                f"in {place}. If the source really is empty, clear the destination table yourself."
+            )
 
     def _truncate_counted(self, final: str) -> int:
         (removed,) = self._rows(f"SELECT COUNT_BIG(*) FROM {final}")[0]

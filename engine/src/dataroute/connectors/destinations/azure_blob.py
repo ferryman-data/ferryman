@@ -696,17 +696,10 @@ class AzureBlobDestination(BaseDestination):
             )
             if staged == 0:
                 if removes_rows:
-                    live = (
-                        f" WHERE {_q(_CURATED_DELETED)} IS NULL"
-                        if write_mode != WriteMode.REPLACE and delete_strategy == DeleteStrategy.SOFT_DELETE
-                        else ""
+                    self._refuse_an_empty_snapshot(
+                        staging_table, table, folder,
+                        soft=write_mode != WriteMode.REPLACE and delete_strategy == DeleteStrategy.SOFT_DELETE,
                     )
-                    existing = self._scalar(staging_table, f"SELECT COUNT(*) AS n FROM final{live}", table)
-                    if existing:
-                        raise RuntimeError(
-                            f"The source returned no rows; refusing to remove the {existing} rows in {folder}. "
-                            f"If the source really is empty, clear the destination table yourself."
-                        )
                 return WriteResult(0, 0, 0, 0, 0, 0)
 
             latest = self._latest(staging_table, data_cols, pk)
@@ -756,6 +749,16 @@ class AzureBlobDestination(BaseDestination):
             records_written=written, records_skipped=staged - written, bytes_written=0,
             records_inserted=inserted, records_updated=updated, records_deleted=deleted,
         )
+
+    def _refuse_an_empty_snapshot(self, staging_table: str, table, folder: str, soft: bool) -> None:
+        # As on Postgres: only live rows count under SOFT_DELETE.
+        live = f" WHERE {_q(_CURATED_DELETED)} IS NULL" if soft else ""
+        existing = self._scalar(staging_table, f"SELECT COUNT(*) AS n FROM final{live}", table)
+        if existing:
+            raise RuntimeError(
+                f"The source returned no rows; refusing to remove the {existing} rows in {folder}. "
+                f"If the source really is empty, clear the destination table yourself."
+            )
 
     def _overwrite(self, table, latest, data_cols) -> int:
         # REPLACE: the table's rows become the deduped stage, in one commit; its schema, and the
@@ -814,6 +817,15 @@ class AzureBlobDestination(BaseDestination):
         with _writing(folder):
             self._refuse_null_keys(staging_table, folder, pk)
             table = self._table(folder)
+            if full_snapshot and delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE):
+                # A change read's snapshot that found no rows: refused, as on Postgres.
+                snapshot = self._scalar(
+                    staging_table,
+                    "SELECT COUNT(*) AS n FROM stg WHERE (_dr_operation IS NULL) "
+                    "OR (_dr_operation NOT IN ('DELETE', 'TRUNCATE'))",
+                )
+                if snapshot == 0:
+                    self._refuse_an_empty_snapshot(staging_table, table, folder, soft=soft)
             conditions = ["_dr_operation IS DISTINCT FROM 'TRUNCATE'"]
             truncated = False
             if delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE):
