@@ -1185,6 +1185,28 @@ def test_apply_changes_full_snapshot_under_ignore_keeps_absent_keys(pg_config):
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a", 2: "b"}
 
 
+# A change read's re-snapshot that found no rows (a revoked grant, an emptied view) would remove or
+# mark every row: refused before anything is touched, as merge_to_final refuses an empty snapshot.
+@pytest.mark.parametrize("delete_strategy", [DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE])
+@pytest.mark.parametrize("staged", [[], [_rec(1, "a", operation=Operation.DELETE)]])
+def test_apply_changes_refuses_an_empty_full_snapshot(pg_config, delete_strategy, staged):
+    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT), _rec(2, "b", operation=Operation.INSERT)],
+               delete_strategy, full_snapshot=False)
+    with pytest.raises(RuntimeError, match="refusing to remove the 2 rows in public.users"):
+        _cdc_apply(pg_config, staged, delete_strategy, full_snapshot=True)
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a", 2: "b"}
+    assert _rows(pg_config, "SELECT count(*) FROM users WHERE _deleted_at IS NOT NULL") == [(0,)]
+
+
+def test_apply_changes_takes_an_empty_full_snapshot_with_nothing_to_remove(pg_config):
+    # The first run of an empty source, and a soft-deleted table whose every row is marked already.
+    _cdc_apply(pg_config, [], DeleteStrategy.HARD_DELETE, full_snapshot=True)
+    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT)], DeleteStrategy.SOFT_DELETE, full_snapshot=False)
+    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.DELETE)], DeleteStrategy.SOFT_DELETE, full_snapshot=False)
+    _cdc_apply(pg_config, [], DeleteStrategy.SOFT_DELETE, full_snapshot=True)
+    assert _rows(pg_config, "SELECT id, _deleted_at IS NOT NULL FROM users") == [(1, True)]
+
+
 _WIDE = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "flag": "integer"})
 
 

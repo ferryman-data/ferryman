@@ -447,6 +447,16 @@ def test_a_full_snapshot_deletes_keys_it_no_longer_has(cfg):
     assert _users(cfg) == [(2, "Bo")]
 
 
+@pytest.mark.parametrize("delete", [DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE])
+def test_an_empty_full_snapshot_never_empties_the_table(cfg, delete):
+    _apply(cfg, [_rec({"id": 1, "name": "Ada"}, Operation.INSERT), _rec({"id": 2, "name": "Bo"}, Operation.INSERT)])
+    for staged in ([], [_rec({"id": 1}, Operation.DELETE)]):
+        with pytest.raises(RuntimeError, match="refusing to remove the 2 rows"):
+            _apply(cfg, staged, delete=delete, full_snapshot=True)
+    assert _users(cfg) == [(1, "Ada"), (2, "Bo")]
+    assert _sql(cfg, "SELECT COUNT(*) FROM {s}.users WHERE _deleted_at IS NOT NULL") == [(0,)]
+
+
 # #192: SOFT_DELETE on a change batch.
 
 

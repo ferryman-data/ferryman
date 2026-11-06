@@ -1045,29 +1045,15 @@ class PostgresDestination(BaseDestination):
             cur.execute(sql.SQL("SELECT count(*) FROM {}").format(staging_ident))
             staged = cur.fetchone()[0]
 
-            # An empty snapshot is far likelier a source problem (a revoked grant, an RLS
-            # policy, a transiently empty view) than a genuinely emptied table, and these
-            # modes would remove every row. Refuse before touching anything; a user whose
-            # source really is empty clears the destination table themselves.
+            # These modes would remove every row on an empty snapshot: refused first.
             removes_rows = write_mode == WriteMode.REPLACE or delete_strategy in (
                 DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE
             )
             if staged == 0 and removes_rows:
-                live = (
-                    sql.SQL(" WHERE {} IS NULL").format(sql.Identifier(_CURATED_DELETED))
-                    if write_mode != WriteMode.REPLACE
-                    and delete_strategy == DeleteStrategy.SOFT_DELETE
-                    else sql.SQL("")
+                self._refuse_an_empty_snapshot(
+                    cur, final_ident, f"{final_schema}.{final_table}",
+                    soft=write_mode != WriteMode.REPLACE and delete_strategy == DeleteStrategy.SOFT_DELETE,
                 )
-                cur.execute(sql.SQL("SELECT count(*) FROM {}{}").format(final_ident, live))
-                existing = cur.fetchone()[0]
-                if existing:
-                    self._conn.rollback()
-                    raise RuntimeError(
-                        f"The source returned no rows; refusing to remove the {existing} rows "
-                        f"in {final_schema}.{final_table}. If the source really is empty, "
-                        f"clear the destination table yourself."
-                    )
 
             deleted = 0
             if write_mode == WriteMode.REPLACE:
@@ -1144,6 +1130,17 @@ class PostgresDestination(BaseDestination):
             data_cols = self._data_columns(cur, self._schema, staging_table)
             col_list = sql.SQL(", ").join(sql.Identifier(c) for c in data_cols)
             self._refuse_null_keys(cur, final_schema, final_table, staging_ident, pk)
+            if full_snapshot and delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE):
+                # A change read's snapshot that found no rows would remove (or mark) every row: the
+                # guard merge_to_final has. Deletes and truncates are changes, not snapshot rows.
+                cur.execute(
+                    sql.SQL(
+                        "SELECT count(*) FROM {} WHERE _dr_operation IS NULL "
+                        "OR _dr_operation NOT IN ('DELETE', 'TRUNCATE')"
+                    ).format(staging_ident)
+                )
+                if cur.fetchone()[0] == 0:
+                    self._refuse_an_empty_snapshot(cur, final_ident, f"{final_schema}.{final_table}", soft=soft)
 
             ts_col = sql.Identifier(_CURATED_TS)
             insert_cols = sql.SQL("{}, {}").format(col_list, ts_col)
@@ -1342,6 +1339,21 @@ class PostgresDestination(BaseDestination):
             )
         )
         return cur.rowcount
+
+    def _refuse_an_empty_snapshot(self, cur, final_ident, place: str, soft: bool) -> None:
+        # An empty snapshot is far likelier a source problem (a revoked grant, an RLS policy, a
+        # transiently empty view) than a genuinely emptied table, and removing (or marking) every
+        # row on it is refused before anything is touched; a user whose source really is empty
+        # clears the destination table themselves. Only live rows count under SOFT_DELETE.
+        live = sql.SQL(" WHERE {} IS NULL").format(sql.Identifier(_CURATED_DELETED)) if soft else sql.SQL("")
+        cur.execute(sql.SQL("SELECT count(*) FROM {}{}").format(final_ident, live))
+        existing = cur.fetchone()[0]
+        if existing:
+            self._conn.rollback()
+            raise RuntimeError(
+                f"The source returned no rows; refusing to remove the {existing} rows "
+                f"in {place}. If the source really is empty, clear the destination table yourself."
+            )
 
     def _mark_absent_from_staging(self, cur, final_ident, staging_ident, pk) -> int:
         # SOFT_DELETE's mark on every live key staging doesn't have. The IS NULL guard keeps it

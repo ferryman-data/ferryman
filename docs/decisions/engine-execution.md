@@ -148,3 +148,10 @@ There is no row hashing — dedup is by the business primary key in SQL (`ON CON
 - **The runs list's retry state** (`api/runs._following_runs`): the run after each failed run with retries left came from its own query, up to 200 per page; one query now finds them all (a correlated subquery, which SQLite and Postgres both run), and one more loads them.
 - **`pipelines.active_run_id`:** the executor's `finally` and `reclaim_run` cleared a column nothing sets. The writes are gone; the column stays, since dropping it needs a migration for nothing.
 - **Kept:** `ReadStrategy.CHANGE_TRACKING`, declared and in the strategy matrix's contract with no connector behind it (item 5). The user plans SQL Server change tracking, so it stays; its matrix rows are placeholders until that is built.
+
+## The empty-snapshot guard covers a change read's snapshot (2026-11-06)
+
+- **Was:** the guard above lived only in `merge_to_final`. A CDC or CHANGE_TRACKING run that re-read the table whole (a first run, a restart, a lost position) and found no rows removed every destination row under HARD_DELETE, and marked every one under SOFT_DELETE (#192 added that). The CLAUDE.md rule said any mode that removes rows was guarded. Found while building #192.
+- **Now:** `apply_changes` with `full_snapshot` under HARD_DELETE or SOFT_DELETE refuses before touching anything, with the same message, when the stage holds no snapshot row and the table has live rows (under SOFT_DELETE, rows not already marked). A snapshot row is any but a DELETE or a TRUNCATE: deletes after an empty snapshot are still an empty snapshot. The first run of an empty source writes to an empty table and passes; so does a soft-deleted table whose every row is marked already. Postgres, SQL Server and Delta alike, each through `_refuse_an_empty_snapshot`, which `merge_to_final`'s guard now shares.
+- **Cost:** a source table that really was emptied while a CDC slot or change-tracking position was lost needs the user to clear the destination, as under FULL_LOAD. A TRUNCATE the change stream carries is a change, not a snapshot, and still empties (or marks) the table.
+

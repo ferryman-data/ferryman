@@ -177,7 +177,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - a change read requires MERGE. Test a change read with `in CHANGE_READS`, never `== CDC`, except for slots.
 
   Check the matrix before adding a combination.
-- **Empty-snapshot guard:** an empty stage under a mode that removes rows, onto a non-empty table, raises FAILED.
+- **Empty-snapshot guard:** an empty stage under a mode that removes rows, onto a non-empty table, raises FAILED (`_refuse_an_empty_snapshot`): `merge_to_final`'s, and `apply_changes`'s under `full_snapshot`, where a stage of only deletes and truncates is empty too.
 
 ## CDC and incremental reads (why: `docs/decisions/engine-cdc-incremental.md`)
 

@@ -507,6 +507,16 @@ def test_a_full_snapshot_deletes_keys_it_lacks(lake):
     assert result.records_deleted == 1
 
 
+@pytest.mark.parametrize("delete", [DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE])
+def test_an_empty_full_snapshot_never_empties_the_table(lake, delete):
+    _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
+    version = _table(lake).version()
+    for staged in ([], [_rec({"id": 1}, Operation.DELETE)]):
+        with pytest.raises(RuntimeError, match="refusing to remove the 2 rows in users"):
+            _apply(lake, staged, delete=delete, full_snapshot=True)
+    assert _table(lake).version() == version
+
+
 # #192: SOFT_DELETE on a change batch, in the merge's one commit.
 
 

@@ -114,6 +114,8 @@ Destination tables carry two columns added by DataRoute: `_extracted_at` (when t
 
 Under `SOFT_DELETE`, `_deleted_at` is set when the row was first found deleted, and cleared when the row comes back. `FULL_LOAD` marks the rows a run no longer finds. `CDC` and `CHANGE_TRACKING` mark the rows the source deletes. A source `TRUNCATE` (Postgres `CDC`) marks every row not inserted again after it. A re-snapshot (a first run, a restart, a lost position) marks the rows the source no longer has. A delete for a row the destination never had is skipped, never written as a row holding only its key.
 
+A read of the whole table that finds no rows, under `REPLACE`, `HARD_DELETE` or `SOFT_DELETE`, is far likelier a source problem (a revoked grant, a row-level security policy, a view that came back empty) than an emptied table. So it fails, and is retried, rather than remove or mark every row the destination has. This covers a `FULL_LOAD` run and a `CDC` or `CHANGE_TRACKING` run that reads the table whole again. If the source really is empty, clear the destination table yourself. A source `TRUNCATE` that `CDC` reads is a change, not an empty read, and is applied.
+
 ## Postgres CDC prerequisites
 
 On the source server:
