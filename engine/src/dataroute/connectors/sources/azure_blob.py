@@ -656,27 +656,16 @@ class AzureBlobSource(BaseSource):
                 )
             if found.cutoff is not None:
                 files = [f for f in files if f.modified < found.cutoff]
-            # From _LOOKBACK before the watermark, whatever the write mode, less the files already
-            # read there: a file at the watermark that a capped part stopped short of is still to
-            # read, and the newest file isn't read again on every run, as the engine's inclusive
-            # boundary would have it.
-            seen = {(name, _etag(etag)) for name, etag, _ in _seen(self.discovery_position)}
-            resume = state.get("resume") if limit else None
-            if resume is not None:
-                # Carrying on a capped read: past the last file it read, in listing order. Files
-                # at that file's time but after it by name are still to read, so not the watermark.
-                after = (datetime.fromisoformat(resume["cursor"]), resume["key"][0])
-                files = [f for f in files if (f.modified, f.name) > after and (f.name, _etag(f.etag)) not in seen]
-            elif state.get("cursor_value") is not None:
-                since = datetime.fromisoformat(state["cursor_value"]) - _LOOKBACK
-                files = [f for f in files if f.modified > since and (f.name, _etag(f.etag)) not in seen]
+            files, together = self._unread(files, state, limit)
+        else:
+            together = 0
         data_columns = {c: t for c, t in schema.columns.items() if c not in _PROVENANCE}
         payload = options.get("json_columns") == "payload"
         count = 0
         fetched = self._fetched(container, files)
         try:
             for index, (blob, fetch) in enumerate(fetched):
-                if limit and count >= limit:
+                if limit and count >= limit and index >= together:
                     # Capped at a file's end, never inside one: the next run starts at the next file.
                     # Checked before the file's own fetch is waited on, so one fetched ahead past the
                     # cap can't fail the run.
@@ -709,14 +698,48 @@ class AzureBlobSource(BaseSource):
             fetched.close()
         self._discovered = self._place(found, data_columns, state, files)
 
+    def _unread(self, files: list[_Blob], state: dict, limit) -> tuple[list[_Blob], int]:
+        # The files an INCREMENTAL run reads, oldest first, and how many of the first a capped run
+        # reads before it may stop. With the last run's record (discovery's "newest" and "seen"):
+        # every file from _LOOKBACK before the newest file read so far, less those already read
+        # there, whatever the write mode. A capped pass's remaining files and a file listed late
+        # behind it are both among them, so no position is needed.
+        position = self.discovery_position or {}
+        if position.get("newest") is None:
+            # No record (a first run, a restart, a refill, a checkpoint from before it): past a capped
+            # part's last file, else from _LOOKBACK before the watermark; writes dedup on the key.
+            resume = state.get("resume") if limit else None
+            if resume is not None:
+                after = (datetime.fromisoformat(resume["cursor"]), resume["key"][0])
+                return [f for f in files if (f.modified, f.name) > after], 0
+            if state.get("cursor_value") is None:
+                return files, 0
+            since = datetime.fromisoformat(state["cursor_value"]) - _LOOKBACK
+            return [f for f in files if f.modified > since], 0
+        newest = datetime.fromisoformat(position["newest"])
+        seen = {(name, _etag(etag)) for name, etag, _ in _seen(position)}
+        window = [f for f in files if f.modified > newest - _LOOKBACK]
+        unread = [f for f in window if (f.name, _etag(f.etag)) not in seen]
+        late = [f.modified for f in unread if f.modified < newest]
+        if not late:
+            return unread, 0
+        # A file listed behind one already read: it and every file after it in the window, read
+        # again oldest first, so a key both hold ends with the newer file's row, as in one run. A
+        # capped run doesn't stop among them, or the older row would stand.
+        replay = [f for f in window if f.modified >= min(late)]
+        return replay, sum(1 for f in replay if f.modified <= newest)
+
     def _place(self, found: _Found, columns: dict, state: dict | None, read: list[_Blob]) -> dict | None:
-        # What the next INCREMENTAL run needs to find what changed: the files read within _LOOKBACK
-        # of the watermark this run leaves ("seen"), and for the change feed, where it reads from.
+        # What the next INCREMENTAL run needs to find what changed: the newest file read so far and
+        # the files read within _LOOKBACK of it ("seen"), and for the change feed, where it reads from.
         if state is None:
             return None
+        # The newest file read so far, never moving back: the executor's watermark is this run's
+        # newest row, which a run reading only a file listed late, or files with no rows, leaves
+        # behind it. Without a record, the watermark stands in.
+        before = (self.discovery_position or {}).get("newest") or state.get("cursor_value")
         newest = max(
-            [b.modified for b in read]
-            + ([datetime.fromisoformat(state["cursor_value"])] if state.get("cursor_value") else []),
+            [b.modified for b in read] + ([datetime.fromisoformat(before)] if before else []),
             default=None,
         )
         seen: dict[tuple[str, str], datetime] = {}
@@ -724,7 +747,10 @@ class AzureBlobSource(BaseSource):
             for name, etag, modified in [*_seen(self.discovery_position), *((b.name, b.etag, b.modified) for b in read)]:
                 if modified > newest - _LOOKBACK:
                     seen[(name, _etag(etag))] = modified
-        place: dict = {"seen": [[name, etag, modified.isoformat()] for (name, etag), modified in sorted(seen.items())]}
+        place: dict = {
+            "newest": newest.isoformat() if newest else None,
+            "seen": [[name, etag, modified.isoformat()] for (name, etag), modified in sorted(seen.items())],
+        }
         if self.read_options.get("file_discovery") != "change_feed":
             return place
         # Before the feed place, every file was read or was at or below the watermark. After a
