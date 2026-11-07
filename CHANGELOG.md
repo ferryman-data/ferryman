@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.1](https://github.com/nathan-sauer/DataRoute/compare/v0.13.0...v0.13.1) (2026-11-07)
+
+
+### Bug fixes
+
+* refuse a test alert to a turned-off channel ([baabb77](https://github.com/nathan-sauer/DataRoute/commit/baabb7719008378dee2075f807f86115088d89fb))
+
 ## [0.13.0](https://github.com/nathan-sauer/DataRoute/compare/v0.12.0...v0.13.0) (2026-11-06)
 
 
