@@ -160,9 +160,7 @@ jobs:
   e2e:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.e2e != 'false' }}
-    # Not ubuntu-latest: it moved to 26.04, which @playwright/test 1.56.1 has no Chromium for. Move
-    # with a Playwright upgrade that supports the newer image.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       COMPOSE: docker compose -f docker-compose.yml -f docker-compose.e2e.yml

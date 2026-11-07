@@ -294,4 +294,12 @@ Issue #106, from the 2026-10-27 audit.
 - **What broke:** `ubuntu-latest` moved to Ubuntu 26.04 between `master`'s run at 00:50 UTC and #198's at 12:35. `npx playwright install --with-deps chromium` then failed before any spec ran: "Playwright does not support chromium on ubuntu26.04-x64" (`@playwright/test` 1.56.1). Every other job passed on the new image.
 - **Now:** the `e2e` job alone is pinned to `ubuntu-24.04`, the image it last passed on. `@playwright/test` stays pinned exactly, as `web/CLAUDE.md` requires, and so does the Chromium build tied to it.
 - **Undo when:** a Playwright upgrade that supports 26.04 lands. Move `e2e` back to `ubuntu-latest` in the same change, and check that the local and screenshot runs still find a matching browser.
+- **Undone** by the Playwright 1.64.1 upgrade: "Playwright 1.64.1, and the e2e job back on ubuntu-latest (2026-11-07)", below.
 
+## Playwright 1.64.1, and the e2e job back on ubuntu-latest (2026-11-07)
+
+- **Why:** the `e2e` job was pinned to `ubuntu-24.04` because `@playwright/test` 1.56.1 has no Chromium for Ubuntu 26.04 (above).
+- **Version:** the first release whose platform table maps `ubuntu26.04-x64` to a Chromium build and to system packages for `--with-deps` is 1.62; we checked 1.58.2, 1.60.0, 1.62.1, 1.63.0, 1.64.1 and 1.65.0 in each `playwright-core`'s source. 1.64.1 (October 14) rather than 1.65.0, which was two days old. It is pinned exactly, as `web/CLAUDE.md` requires; its Chromium is build 1248 (Chrome for Testing 156).
+- **What else moved:** Playwright now needs Node 20 or later (CI's `e2e` job runs 22), and it dropped its nested optional `fsevents`, which only macOS used.
+- **Now:** `e2e` runs on `ubuntu-latest` again, like every other job.
+- **Checked locally:** all 23 specs pass and the screenshot spec loads. The sandbox can't download build 1248, so the local run used its pre-installed build 1243 through `executablePath`; CI's run is the first on build 1248 and on 26.04. On a developer machine, `npx playwright install chromium` after `npm ci` fetches the matching build, as the README says.
