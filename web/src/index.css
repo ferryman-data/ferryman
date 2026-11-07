@@ -708,11 +708,32 @@ textarea:disabled {
   border-radius: var(--radius-sm);
   background: var(--accent);
 }
+/* The links in sections, each a list under a quiet heading. A short window scrolls the links,
+   never the account actions below them; the padding keeps an edge link's focus ring in view. */
 .sidebar nav {
   display: flex;
   flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-1) var(--space-3);
+  margin-top: calc(-1 * var(--space-1));
+}
+.nav-section ul {
+  display: flex;
+  flex-direction: column;
   gap: var(--space-1);
-  padding: 0 var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.nav-heading {
+  padding: 0 var(--space-2);
+  margin-bottom: var(--space-1);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
 }
 .nav-item {
   display: flex;
@@ -2732,7 +2753,8 @@ td.empty .empty-action {
     width: 56px;
   }
   .sidebar .brand-name,
-  .sidebar .nav-label {
+  .sidebar .nav-label,
+  .sidebar .nav-heading {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -2745,7 +2767,13 @@ td.empty .empty-action {
     padding: 0 0 var(--space-4);
   }
   .sidebar nav {
-    padding: 0 var(--space-2);
+    gap: var(--space-3);
+    padding: var(--space-1) var(--space-2);
+  }
+  /* A heading becomes a divider: its name stays, for assistive tech. */
+  .sidebar .nav-section + .nav-section {
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
   }
   .sidebar nav .has-tip {
     display: flex;

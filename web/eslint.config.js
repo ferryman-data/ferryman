@@ -23,7 +23,10 @@ export default defineConfig([
       // purpose; editing those files does a full reload instead of a hot swap, which is fine.
       'react-refresh/only-export-components': [
         'error',
-        { allowConstantExport: true, allowExportNames: ['useAuth', 'useToast', 'navItemsFor'] },
+        {
+          allowConstantExport: true,
+          allowExportNames: ['useAuth', 'useToast', 'navItemsFor', 'navSectionsFor'],
+        },
       ],
     },
   },

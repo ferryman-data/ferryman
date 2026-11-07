@@ -1,6 +1,6 @@
 # Using DataRoute
 
-The sidebar shows only the sections your role lets you see.
+The sidebar groups its pages under Data, Monitoring, Access and Settings, below Overview, and shows only the pages your role lets you see: a group with none of them isn't shown.
 
 ![The sign-in page](./screenshots/sign-in.png)
 

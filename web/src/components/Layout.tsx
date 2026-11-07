@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useTheme } from '../theme'
@@ -6,22 +6,45 @@ import { useToast } from '../toast/ToastContext'
 import ChangePasswordDialog from './ChangePasswordDialog'
 import Tooltip from './Tooltip'
 
-// Each section is offered to someone who may view it. There is no separate "navigate"
-// permission: a section you can open but not read would be an empty page.
-const NAV = [
+// The headings the menu groups its links under, in order. Overview stands above them, under none.
+const SECTIONS = ['Data', 'Monitoring', 'Access', 'Settings'] as const
+
+type Section = (typeof SECTIONS)[number]
+
+type NavItem = {
+  to: string
+  label: string
+  end: boolean
+  needs: string | string[] | null
+  section: Section | null
+  d: string
+}
+
+// Each page is offered to someone who may view it. There is no separate "navigate" permission:
+// a page you can open but not read would be empty.
+const NAV: NavItem[] = [
   {
     to: '/',
     label: 'Overview',
     end: true,
     needs: null,
+    section: null,
     d: 'M3.5 3.5h6v6h-6zM14.5 3.5h6v6h-6zM3.5 14.5h6v6h-6zM14.5 14.5h6v6h-6z',
   },
-  { to: '/pipelines', label: 'Pipelines', end: false, needs: 'pipelines:view', d: 'M3 7h18M3 12h18M3 17h18' },
+  {
+    to: '/pipelines',
+    label: 'Pipelines',
+    end: false,
+    needs: 'pipelines:view',
+    section: 'Data',
+    d: 'M3 7h18M3 12h18M3 17h18',
+  },
   {
     to: '/connections',
     label: 'Connections',
     end: false,
     needs: 'connections:view',
+    section: 'Data',
     d: 'M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2.5 12H9M15 12h6.5',
   },
   {
@@ -29,13 +52,31 @@ const NAV = [
     label: 'Runs',
     end: false,
     needs: 'runs:view',
+    section: 'Data',
     d: 'M12 7.5V12l3 2.5M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0',
+  },
+  {
+    to: '/admin/alerts',
+    label: 'Alerts',
+    end: false,
+    needs: 'alerts:view',
+    section: 'Monitoring',
+    d: 'M6 16.5V11a6 6 0 1 1 12 0v5.5l1.5 2h-15zM10 21h4',
+  },
+  {
+    to: '/admin/audit',
+    label: 'Audit log',
+    end: false,
+    needs: 'audit:view',
+    section: 'Monitoring',
+    d: 'M6.5 3.5h8l3 3v14h-11zM9.5 11h5M9.5 14.5h5',
   },
   {
     to: '/admin/users',
     label: 'Users',
     end: false,
     needs: 'users:view',
+    section: 'Access',
     d: 'M9 8a3 3 0 1 0 6 0 3 3 0 1 0-6 0M5 19c0-3 3-5 7-5s7 2 7 5',
   },
   {
@@ -43,28 +84,16 @@ const NAV = [
     label: 'Roles',
     end: false,
     needs: 'roles:view',
+    section: 'Access',
     d: 'M12 3.5 20 7v5.5c0 4.2-3.2 7.4-8 8.5-4.8-1.1-8-4.3-8-8.5V7z',
-  },
-  {
-    to: '/admin/alerts',
-    label: 'Alerts',
-    end: false,
-    needs: 'alerts:view',
-    d: 'M6 16.5V11a6 6 0 1 1 12 0v5.5l1.5 2h-15zM10 21h4',
   },
   {
     to: '/admin/api-keys',
     label: 'API keys',
     end: false,
     needs: 'api_keys:view',
+    section: 'Access',
     d: 'M4 15a4 4 0 1 0 8 0 4 4 0 1 0-8 0M10.8 12.2 20 3M16.5 6.5 19 9M14 9l2 2',
-  },
-  {
-    to: '/admin/audit',
-    label: 'Audit log',
-    end: false,
-    needs: 'audit:view',
-    d: 'M6.5 3.5h8l3 3v14h-11zM9.5 11h5M9.5 14.5h5',
   },
   // Its name and its cloud credentials: offered to whoever may rename it or see them.
   {
@@ -72,6 +101,7 @@ const NAV = [
     label: 'Organization',
     end: false,
     needs: ['organization:update', 'cloud_credentials:view'],
+    section: 'Settings',
     d: 'M4.5 20.5v-14l7.5-3 7.5 3v14M4.5 20.5h15M9 9.5h1.5M13.5 9.5H15M9 13.5h1.5M13.5 13.5H15M10.5 20.5v-3h3v3',
   },
 ]
@@ -84,6 +114,15 @@ export function navItemsFor(permissions: readonly string[] | undefined) {
       n.needs === null ||
       (typeof n.needs === 'string' ? [n.needs] : n.needs).some((p) => permissions?.includes(p)),
   )
+}
+
+// The menu as it is shown: the links someone may see, grouped by section. A section none of whose
+// links they may see is left out, heading and all, so it never names pages they can't open.
+export function navSectionsFor(permissions: readonly string[] | undefined) {
+  const items = navItemsFor(permissions)
+  return [null, ...SECTIONS]
+    .map((name) => ({ name, items: items.filter((n) => n.section === name) }))
+    .filter((s) => s.items.length > 0)
 }
 
 // The width at which the sidebar becomes a drawer; the same breakpoint as index.css.
@@ -122,6 +161,7 @@ export default function Layout() {
   const sidebarRef = useRef<HTMLElement>(null)
   // In the rail a link is only its icon: its name shows beside it, on hover and keyboard focus.
   const rail = useMatches(RAIL_QUERY)
+  const navId = useId()
   const themeLabel = theme === 'dark' ? 'Light mode' : 'Dark mode'
 
   useEffect(() => {
@@ -213,28 +253,46 @@ export default function Layout() {
           <span className="brand-name">DataRoute</span>
         </div>
         <nav>
-          {navItemsFor(user?.permissions).map((n, i) => {
-            const link = (
-              <NavLink
-                key={n.to}
-                ref={i === 0 ? firstLink : undefined}
-                to={n.to}
-                end={n.end}
-                onClick={() => setOpen(false)}
-                className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}
-              >
-                <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d={n.d} />
-                </svg>
-                <span className="nav-label">{n.label}</span>
-              </NavLink>
-            )
-            return rail ? (
-              <Tooltip key={n.to} text={n.label} side="right" names>
-                {link}
-              </Tooltip>
-            ) : (
-              link
+          {navSectionsFor(user?.permissions).map((section, si) => {
+            // Each section is a list named by its heading, which the rail hides but keeps.
+            const headingId = section.name && `${navId}-${section.name.toLowerCase()}`
+            return (
+              <div key={section.name ?? ''} className="nav-section">
+                {headingId && (
+                  <div id={headingId} className="nav-heading">
+                    {section.name}
+                  </div>
+                )}
+                <ul aria-labelledby={headingId ?? undefined}>
+                  {section.items.map((n, i) => {
+                    const link = (
+                      <NavLink
+                        ref={si === 0 && i === 0 ? firstLink : undefined}
+                        to={n.to}
+                        end={n.end}
+                        onClick={() => setOpen(false)}
+                        className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}
+                      >
+                        <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+                          <path d={n.d} />
+                        </svg>
+                        <span className="nav-label">{n.label}</span>
+                      </NavLink>
+                    )
+                    return (
+                      <li key={n.to}>
+                        {rail ? (
+                          <Tooltip text={n.label} side="right" names>
+                            {link}
+                          </Tooltip>
+                        ) : (
+                          link
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
             )
           })}
         </nav>
