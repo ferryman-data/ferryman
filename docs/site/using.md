@@ -80,7 +80,7 @@ Under **Alerts** an admin adds webhook channels. Every enabled channel hears:
 
 A pipeline that keeps failing alerts once, until it recovers. An alert carries only the last line of the error, never the traceback, which can hold row values, and links to the pipeline when `DATAROUTE_PUBLIC_URL` is set.
 
-Two formats: **Slack** posts `{"text": …}`, which Slack and Mattermost incoming webhooks accept; **JSON** posts the whole event, for a receiver of your own (Microsoft Teams workflows need one). URLs must be `https://`, may not resolve to a link-local address or DataRoute's own database server (checked again before every send, and the send goes to the address checked), and redirects are not followed. A channel's **Send a test alert** button posts one at once; it is disabled while the channel is turned off.
+Two formats: **Slack** posts `{"text": …}`, which Slack and Mattermost incoming webhooks accept; **JSON** posts the whole event, for a receiver of your own (Microsoft Teams workflows need one). URLs must be `https://`, may not resolve to a link-local address or DataRoute's own database server (checked again before every send, and the send goes to the address checked), and redirects are not followed. A channel's **Send a test alert** button posts one at once; it is disabled while the channel is turned off, and the API refuses one then too.
 
 The scheduler sends alerts in order for each pipeline (a recovery waits behind its failure). It retries a timeout, HTTP 408, 429 or 5xx with backoff for about an hour, and gives up at once on any other answer. A `Retry-After` on a 429 or 503 holds back every alert queued for that channel without spending their attempts. Every attempt is listed on the page.
 

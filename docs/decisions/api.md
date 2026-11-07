@@ -245,3 +245,9 @@ Notes:
   - the wait doubles with each attempt, so the last retry waits `delay × 2^(retries − 1)`, which may be at most 24 hours (`_check_retries`; 400, checked against the saved other half on an update). Past a day a failure would sit unretried and unreported: the failure alert fires only once retries run out. Ten retries then start at most 168 s apart; five can start an hour apart.
 - **Not a behavior change:** like the schedule and the time limit, an edit is allowed while a run is in progress. The scheduler reads both when a run fails, and a retry already queued keeps the `scheduled_for` it was given.
 - **The SPA's copy:** the defaults and bounds are constants in `web/src/lib/schedule.ts`, paired in the root CLAUDE.md, so the form refuses what the server would before Create or Save.
+
+## A turned-off alert channel sends no test (2026-11-07)
+
+- **Was:** the SPA disabled **Send a test alert** while a channel was turned off, but `POST /alerts/channels/{id}/test` sent one anyway, so an API key or a script could post to a channel its owner had turned off. Found by Copilot on #188, whose guide wording ("a turned-off channel sends none") the API didn't bear out; the wording was narrowed then.
+- **Now:** `api/alerts.send_test` refuses it, 409, before decrypting the URL, sending or recording anything, as the UI-hides, API-enforces rule has it. Testing a channel before it goes live means turning it on to test it; the SPA already required that.
+
