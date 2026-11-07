@@ -78,10 +78,12 @@ _PREFETCH_BYTES = 64 << 20
 _PARQUET_BATCH_ROWS = 10_000
 # A .json file is one object, parsed whole: a larger one is refused rather than held in memory.
 _JSON_FILE_BYTES = 64 << 20
-# A file that changed this close to the listing is left for the next INCREMENTAL run: a listing
-# is not a snapshot, and a blob committed while it ran can carry an older time than one it
-# returned, so following the newest time seen would skip it for good.
-_SETTLE = timedelta(seconds=60)
+# An INCREMENTAL run reads from this long before the watermark, skipping the files it already read
+# there by name and ETag (the checkpoint's discovery "seen"): a listing is not a snapshot, and a
+# blob committed while one ran can carry an older Last-Modified than one it returned, so reading
+# only past the newest time seen would skip it for good. A file rewritten under its name has a new
+# ETag, and is read again.
+_LOOKBACK = timedelta(minutes=10)
 # A change feed segment's time is approximate within 15 minutes (Microsoft): a file changed at T
 # has its record in a segment dated at most T + 15 minutes, so only files changed 15 minutes, and
 # 15 more of margin, before the newest consumable segment are taken. The feed is read from two
@@ -104,14 +106,16 @@ class _Canceled(Exception):
 @dataclass
 class _Found:
     # A stream's files as a run found them, oldest first: by listing the folder, or from the
-    # change feed (by_feed). An INCREMENTAL read leaves those changed at or after the cut-off for
-    # a later run.
+    # change feed (by_feed). An INCREMENTAL read from the feed leaves those changed at or after
+    # the cut-off for a later run; a listing has none.
     files: list[_Blob]
     cutoff: datetime | None
     fmt: str | None
     by_feed: bool = False
     # Only the first _SETUP_NAMES names were listed (DiscoveryMode.SAMPLE).
     sampled: bool = False
+    # When a listing started (Storage's Date): the change feed's first place after it.
+    listed_at: datetime | None = None
 
 
 class _Body(io.RawIOBase):
@@ -652,23 +656,20 @@ class AzureBlobSource(BaseSource):
                 )
             if found.cutoff is not None:
                 files = [f for f in files if f.modified < found.cutoff]
-            # Strictly after, whatever the write mode: the watermark is older than the settle
-            # cut-off of the run that set it, so every file at exactly that time was listed and
-            # read then. The engine's inclusive boundary re-read the newest file on every run.
-            # The exception is a capped part that stopped between files of one time, when the
-            # read doesn't carry on from its position.
+            # From _LOOKBACK before the watermark, whatever the write mode, less the files already
+            # read there: a file at the watermark that a capped part stopped short of is still to
+            # read, and the newest file isn't read again on every run, as the engine's inclusive
+            # boundary would have it.
+            seen = {(name, _etag(etag)) for name, etag, _ in _seen(self.discovery_position)}
             resume = state.get("resume") if limit else None
             if resume is not None:
                 # Carrying on a capped read: past the last file it read, in listing order. Files
                 # at that file's time but after it by name are still to read, so not the watermark.
                 after = (datetime.fromisoformat(resume["cursor"]), resume["key"][0])
-                files = [f for f in files if (f.modified, f.name) > after]
+                files = [f for f in files if (f.modified, f.name) > after and (f.name, _etag(f.etag)) not in seen]
             elif state.get("cursor_value") is not None:
-                watermark = datetime.fromisoformat(state["cursor_value"])
-                if state.get("partial_watermark"):
-                    files = [f for f in files if f.modified >= watermark]
-                else:
-                    files = [f for f in files if f.modified > watermark]
+                since = datetime.fromisoformat(state["cursor_value"]) - _LOOKBACK
+                files = [f for f in files if f.modified > since and (f.name, _etag(f.etag)) not in seen]
         data_columns = {c: t for c, t in schema.columns.items() if c not in _PROVENANCE}
         payload = options.get("json_columns") == "payload"
         count = 0
@@ -681,7 +682,7 @@ class AzureBlobSource(BaseSource):
                     # cap can't fail the run.
                     previous = files[index - 1]
                     self._resume = {"cursor": previous.modified, "key": [previous.name]}
-                    self._discovered = self._place(found, data_columns, state)
+                    self._discovered = self._place(found, data_columns, state, files[:index])
                     return
                 for row_number, row in enumerate(self._rows(container, blob, fmt, options, data=fetch()), 1):
                     count += 1
@@ -706,23 +707,42 @@ class AzureBlobSource(BaseSource):
                     yield self._record(stream, blob, row_number, values)
         finally:
             fetched.close()
-        self._discovered = self._place(found, data_columns, state)
+        self._discovered = self._place(found, data_columns, state, files)
 
-    def _place(self, found: _Found, columns: dict, state: dict | None) -> dict | None:
-        # Where the next change-feed run reads from: before it, every file was read or was at or
-        # below the watermark. After a capped run's last file, since its pass carries on there;
-        # else after this run's cut-off, never before the last run's place. With the folder's
-        # columns, which the next run's discover starts from.
-        if self.read_options.get("file_discovery") != "change_feed" or state is None or found.cutoff is None:
+    def _place(self, found: _Found, columns: dict, state: dict | None, read: list[_Blob]) -> dict | None:
+        # What the next INCREMENTAL run needs to find what changed: the files read within _LOOKBACK
+        # of the watermark this run leaves ("seen"), and for the change feed, where it reads from.
+        if state is None:
             return None
+        newest = max(
+            [b.modified for b in read]
+            + ([datetime.fromisoformat(state["cursor_value"])] if state.get("cursor_value") else []),
+            default=None,
+        )
+        seen: dict[tuple[str, str], datetime] = {}
+        if newest is not None:
+            for name, etag, modified in [*_seen(self.discovery_position), *((b.name, b.etag, b.modified) for b in read)]:
+                if modified > newest - _LOOKBACK:
+                    seen[(name, _etag(etag))] = modified
+        place: dict = {"seen": [[name, etag, modified.isoformat()] for (name, etag), modified in sorted(seen.items())]}
+        if self.read_options.get("file_discovery") != "change_feed":
+            return place
+        # Before the feed place, every file was read or was at or below the watermark. After a
+        # capped run's last file, since its pass carries on there; else after this run's cut-off
+        # (a listing's start), never before the last run's place. With the folder's columns, which
+        # the next run's discover starts from.
         if self._resume is not None:
-            place = self._resume["cursor"]
-        else:
-            place = found.cutoff
+            at = self._resume["cursor"]
+        elif found.by_feed:
+            at = found.cutoff
             before = (self.discovery_position or {}).get("from")
-            if found.by_feed and before:
-                place = max(place, datetime.fromisoformat(before))
-        return {"from": place.isoformat(), "columns": dict(columns)}
+            if before:
+                at = max(at, datetime.fromisoformat(before))
+        else:
+            at = found.listed_at
+        if at is None:
+            return place
+        return {**place, "from": at.isoformat(), "columns": dict(columns)}
 
     def _fetched(self, container: str, files: list[_Blob]) -> Iterator[tuple[_Blob, Callable[[], bytes | None]]]:
         # Each file in the order given, with what waits for its bytes: fetched ahead, up to
@@ -851,7 +871,7 @@ class AzureBlobSource(BaseSource):
             files, _, fmt, whole = self._files(container, stream, limit=_SETUP_NAMES)
             return _Found(files, None, fmt, sampled=not whole)
         files, started, fmt, _ = self._files(container, stream)
-        return _Found(files, started - _SETTLE if started else None, fmt)
+        return _Found(files, None, fmt, listed_at=started)
 
     def _from_feed(self, container: str, stream: str) -> _Found | None:
         # The files the change feed says changed since the last run's place in it, with their
@@ -880,7 +900,7 @@ class AzureBlobSource(BaseSource):
             found = [b for b in pool.map(lambda n: self._service.properties(container, n), names) if b is not None]
         cutoff = state.last_consumable - _FEED_SETTLE
         if state.server_time is not None:
-            cutoff = min(cutoff, state.server_time - _SETTLE)
+            cutoff = min(cutoff, state.server_time)
         return _Found(sorted(found, key=lambda b: (b.modified, b.name)), cutoff, chosen, by_feed=True)
 
     def _feed_ready(self) -> changefeed.FeedState | None:
@@ -1186,6 +1206,18 @@ class AzureBlobSource(BaseSource):
 
     def close(self) -> None:
         self._service = None
+
+
+def _seen(position: dict | None) -> list[tuple[str, str, datetime]]:
+    # The files the last INCREMENTAL run read within _LOOKBACK of its watermark: name, ETag and
+    # Last-Modified, from its checkpoint's discovery. None for a first run, a restart or a refill,
+    # which read the look-back window again; writes dedup on the key.
+    return [(name, etag, datetime.fromisoformat(modified)) for name, etag, modified in (position or {}).get("seen") or []]
+
+
+def _etag(etag: str) -> str:
+    # A listing gives a blob's ETag bare, Get Blob Properties in quotes; one file either way.
+    return etag.strip('"')
 
 
 def _nothing() -> None:
