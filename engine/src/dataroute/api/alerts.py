@@ -97,6 +97,11 @@ def delete_channel(db, tenant_id, channel_id) -> str:
 def send_test(db, fernet, tenant_id, channel_id) -> dict:
     # Sent now, from the API, so the answer is on screen; recorded with the other alerts.
     channel = _channel(db, tenant_id, channel_id)
+    if not channel.enabled:
+        # A turned-off channel sends nothing, a test included: the SPA disables its test button.
+        raise HTTPException(
+            status_code=409, detail="This channel is turned off; turn it on to send a test alert"
+        )
     payload = {
         "event": engine.TEST,
         "text": f"DataRoute: test alert for the channel {channel.name}.",

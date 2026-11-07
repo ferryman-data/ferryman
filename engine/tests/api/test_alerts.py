@@ -142,6 +142,19 @@ def test_a_test_alert_is_sent_now_and_recorded(client, user, api_engine, mocker)
     assert (row["event"], row["status"], row["channel_name"]) == ("test", "sent", "ops")
 
 
+def test_a_turned_off_channel_sends_no_test_alert(client, user, mocker):
+    # The SPA disables the button; the API refuses too, so a key or a script can't send one.
+    post = mocker.patch("dataroute.alerts.post")
+    _login(client, user)
+    cid = _create(client).json()["id"]
+    client.patch(f"/alerts/channels/{cid}", json={"enabled": False})
+    r = client.post(f"/alerts/channels/{cid}/test")
+    assert r.status_code == 409
+    assert r.json()["detail"] == "This channel is turned off; turn it on to send a test alert"
+    post.assert_not_called()
+    assert client.get("/alerts/deliveries").json()["items"] == []
+
+
 def test_a_failed_test_alert_says_why(client, user, mocker):
     mocker.patch("dataroute.alerts.post", side_effect=SendError("The webhook answered HTTP 404", retry=False))
     _login(client, user)
