@@ -654,9 +654,7 @@ class AzureBlobSource(BaseSource):
                     f"A folder of files is read incrementally only by {MODIFIED_COLUMN}, "
                     f"not {state.get('cursor_column')!r}"
                 )
-            if found.cutoff is not None:
-                files = [f for f in files if f.modified < found.cutoff]
-            files, together = self._unread(files, state, limit)
+            files, together = self._unread(container, found, state, limit)
         else:
             together = 0
         data_columns = {c: t for c, t in schema.columns.items() if c not in _PROVENANCE}
@@ -698,12 +696,15 @@ class AzureBlobSource(BaseSource):
             fetched.close()
         self._discovered = self._place(found, data_columns, state, files)
 
-    def _unread(self, files: list[_Blob], state: dict, limit) -> tuple[list[_Blob], int]:
-        # The files an INCREMENTAL run reads, oldest first, and how many of the first a capped run
-        # reads before it may stop. With the last run's record (discovery's "newest" and "seen"):
-        # every file from _LOOKBACK before the newest file read so far, less those already read
-        # there, whatever the write mode. A capped pass's remaining files and a file listed late
-        # behind it are both among them, so no position is needed.
+    def _unread(self, container: str, found: _Found, state: dict, limit) -> tuple[list[_Blob], int]:
+        # The files an INCREMENTAL run reads, in the read's (Last-Modified, name) order, and how many
+        # of the first a capped run reads before it may stop. With the last run's record (discovery's
+        # "newest" and "seen"): every file from _LOOKBACK before the newest file read so far, less
+        # those already read there, whatever the write mode. A capped pass's remaining files and a
+        # file listed late behind it are both among them, so no position is needed. The feed's
+        # cut-off holds back only files not yet read.
+        files = found.files
+        fresh = [f for f in files if found.cutoff is None or f.modified < found.cutoff]
         position = self.discovery_position or {}
         if position.get("newest") is None:
             # No record (a first run, a restart, a refill, a checkpoint from before it): past a capped
@@ -711,23 +712,37 @@ class AzureBlobSource(BaseSource):
             resume = state.get("resume") if limit else None
             if resume is not None:
                 after = (datetime.fromisoformat(resume["cursor"]), resume["key"][0])
-                return [f for f in files if (f.modified, f.name) > after], 0
+                return [f for f in fresh if (f.modified, f.name) > after], 0
             if state.get("cursor_value") is None:
-                return files, 0
+                return fresh, 0
             since = datetime.fromisoformat(state["cursor_value"]) - _LOOKBACK
-            return [f for f in files if f.modified > since], 0
+            return [f for f in fresh if f.modified > since], 0
         newest = datetime.fromisoformat(position["newest"])
-        seen = {(name, _etag(etag)) for name, etag, _ in _seen(position)}
-        window = [f for f in files if f.modified > newest - _LOOKBACK]
-        unread = [f for f in window if (f.name, _etag(f.etag)) not in seen]
-        late = [f.modified for f in unread if f.modified < newest]
+        read = _seen(position)
+        seen = {(name, _etag(etag)) for name, etag, _ in read}
+        # The last file read, in the read's order: a file of its time with a name before it is late
+        # too. Only a watermark's time when the record began without the file at it.
+        last = max([(modified, name) for name, _, modified in read] + [(newest, "")])
+        unread = [
+            f for f in fresh
+            if f.modified > newest - _LOOKBACK and (f.name, _etag(f.etag)) not in seen
+        ]
+        late = [f for f in unread if (f.modified, f.name) < last]
         if not late:
             return unread, 0
         # A file listed behind one already read: it and every file after it in the window, read
-        # again oldest first, so a key both hold ends with the newer file's row, as in one run. A
-        # capped run doesn't stop among them, or the older row would stand.
-        replay = [f for f in window if f.modified >= min(late)]
-        return replay, sum(1 for f in replay if f.modified <= newest)
+        # again in order, so a key both hold ends with the newer file's row, as in one run. A capped
+        # run doesn't stop among them, or the older row would stand. The files already read are
+        # taken as they are now, from the listing, or for the feed, whose candidates and cut-off
+        # can leave them out, by their names.
+        first = (late[0].modified, late[0].name)
+        names = {f.name for f in unread if (f.modified, f.name) >= first}
+        names |= {name for name, _, modified in read if (modified, name) >= first}
+        now = {f.name: f for f in files if f.name in names}
+        if found.by_feed:
+            now |= {b.name: b for b in self._properties(container, sorted(names - now.keys()))}
+        replay = sorted(now.values(), key=lambda b: (b.modified, b.name))
+        return replay, sum(1 for f in replay if (f.modified, f.name) <= last)
 
     def _place(self, found: _Found, columns: dict, state: dict | None, read: list[_Blob]) -> dict | None:
         # What the next INCREMENTAL run needs to find what changed: the newest file read so far and
@@ -922,12 +937,18 @@ class AzureBlobSource(BaseSource):
             and (not contains or contains in posixpath.basename(name))
         ]
         names = self._outside_tables(container, prefix, names)
-        with ThreadPoolExecutor(self._concurrency, thread_name_prefix="blob-head") as pool:
-            found = [b for b in pool.map(lambda n: self._service.properties(container, n), names) if b is not None]
+        found = self._properties(container, names)
         cutoff = state.last_consumable - _FEED_SETTLE
         if state.server_time is not None:
             cutoff = min(cutoff, state.server_time)
         return _Found(sorted(found, key=lambda b: (b.modified, b.name)), cutoff, chosen, by_feed=True)
+
+    def _properties(self, container: str, names: list[str]) -> list[_Blob]:
+        # The named files as they are now, HEADed at once; those gone since are left out.
+        if not names:
+            return []
+        with ThreadPoolExecutor(self._concurrency, thread_name_prefix="blob-head") as pool:
+            return [b for b in pool.map(lambda n: self._service.properties(container, n), names) if b is not None]
 
     def _feed_ready(self) -> changefeed.FeedState | None:
         # The feed's state, once the pipeline can read it: its format chosen and the feed on.
@@ -1235,7 +1256,7 @@ class AzureBlobSource(BaseSource):
 
 
 def _seen(position: dict | None) -> list[tuple[str, str, datetime]]:
-    # The files the last INCREMENTAL run read within _LOOKBACK of its watermark: name, ETag and
+    # The files the last INCREMENTAL run read within _LOOKBACK of the newest one: name, ETag and
     # Last-Modified, from its checkpoint's discovery. None for a first run, a restart or a refill,
     # which read the look-back window again; writes dedup on the key.
     return [(name, etag, datetime.fromisoformat(modified)) for name, etag, modified in (position or {}).get("seen") or []]

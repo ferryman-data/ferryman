@@ -1189,6 +1189,19 @@ def test_a_late_file_is_read_before_the_newer_files_it_trails(storage):
     assert _run(watermark, place)[0] == []
 
 
+def test_a_late_file_of_the_same_time_as_one_read_is_read_before_it(storage):
+    # Files of one Last-Modified are read by name: one listed late with a name before a file already
+    # read is late too, or its older row would overwrite the one read after it.
+    t = NOW - timedelta(minutes=1)
+    storage.put("sales/b.csv", b"id,v\n1,new\n", t)
+    _, watermark, place = _run()
+    storage.put("sales/a.csv", b"id,v\n1,old\n", t)
+    source = _source()
+    source.discovery_position = place
+    assert [(r["id"], r["v"]) for r in _rows(source, state=_incremental(watermark))] == [("1", "old"), ("1", "new")]
+    assert _run(watermark, source.discovery_checkpoint())[0] == []
+
+
 def test_a_late_file_between_the_parts_of_a_capped_pass_is_read(storage):
     # Past the last part's position only, it would be skipped for good once the pass moved on.
     t = NOW - timedelta(hours=1)
@@ -1408,6 +1421,27 @@ def test_the_files_a_listing_read_are_known_to_the_feed_run_after_it(storage):
     first = _by_feed()
     assert [r["id"] for r in _rows(first, state=_incremental())] == ["1"]
     assert _rows(_by_feed(first.discovery_checkpoint()), state=_incremental(t.isoformat())) == []
+
+
+@pytest.mark.parametrize("recorded", [True, False], ids=["cut-off", "no-record"])
+def test_a_late_file_from_the_feed_is_read_with_the_files_it_trails(storage, recorded):
+    # The file it trails was read by a listing: the feed's cut-off holds it back, or the feed has no
+    # record of it, so the late file's older row would stand. Taken as it is now, by its name.
+    t = NOW - timedelta(minutes=1)
+    storage.put("sales/new.csv", b"id,v\n1,new\n", t)
+    storage.feed([], NOW)
+    first = _by_feed()
+    assert [r["v"] for r in _rows(first, state=_incremental())] == ["new"]
+    storage.put("sales/late.csv", b"id,v\n1,old\n", t - timedelta(minutes=4))
+    events = [(t - timedelta(minutes=4), "BlobCreated", "sales/late.csv")]
+    if recorded:
+        events.append((t, "BlobCreated", "sales/new.csv"))
+    # Up to two minutes before the new file.
+    storage.feed(events, t - timedelta(minutes=2) + timedelta(minutes=30))
+    source = _by_feed(first.discovery_checkpoint())
+    rows = _rows(source, state=_incremental(t.isoformat()))
+    assert [(r["id"], r["v"]) for r in rows] == [("1", "old"), ("1", "new")]
+    assert _rows(_by_feed(source.discovery_checkpoint()), state=_incremental(t.isoformat())) == []
 
 
 def test_a_file_the_feed_has_caught_up_with_is_read_at_once(storage):
