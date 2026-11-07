@@ -1125,26 +1125,158 @@ def _incremental(value=None, inclusive=True, column="_file_modified_at"):
     return {"cursor_column": column, "cursor_value": value, "inclusive": inclusive}
 
 
-def test_incremental_reads_files_changed_since_the_watermark(storage):
+def _run(watermark=None, place=None, inclusive=True, options=None, cap=None, resume=None):
+    # One INCREMENTAL run as the executor makes it, from the last run's watermark and discovery:
+    # the ids read, and the watermark and discovery it leaves for the next. The watermark is this
+    # run's newest row, else the last run's, as the executor saves it.
+    state = _incremental(watermark, inclusive=inclusive)
+    if cap:
+        state |= {"row_limit": cap, "key_columns": ["_file", "_file_row"]}
+        if resume:
+            state["resume"] = resume
+    source = _source(options=options)
+    source.discovery_position = place
+    rows = _rows(source, state=state)
+    times = [r["_file_modified_at"] for r in rows]
+    newest = max(times).isoformat() if times else watermark
+    return [r["id"] for r in rows], newest, source.discovery_checkpoint()
+
+
+def test_incremental_reads_each_file_once(storage):
     t1, t2 = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
     storage.put("sales/a.csv", b"id\n1\n", t1)
+    ids, watermark, place = _run()
+    assert ids == ["1"]
     storage.put("sales/b.csv", b"id\n2\n", t2)
-    source = _source()
-    # Strictly after under every write mode: the file at the watermark was read by the run that
-    # set it, and an inclusive boundary re-read the newest file on every run.
-    assert [r["id"] for r in _rows(source, state=_incremental(t1.isoformat()))] == ["2"]
-    assert [r["id"] for r in _rows(source, state=_incremental(t1.isoformat(), inclusive=False))] == ["2"]
-    assert _rows(source, state=_incremental(t2.isoformat())) == []
+    # Under every write mode: the engine's inclusive boundary re-read the newest file each run.
+    for inclusive in (True, False):
+        assert _run(watermark, place, inclusive)[0] == ["2"]
+    ids, watermark, place = _run(watermark, place)
+    assert _run(watermark, place)[0] == []
 
 
-def test_incremental_leaves_files_changed_just_before_the_listing_for_next_time(storage):
-    # A listing isn't a snapshot: a blob committed while it ran can carry an older time than
-    # one it returned, so the newest files wait until they have settled.
-    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(minutes=5))
-    storage.put("sales/b.csv", b"id\n2\n", NOW - timedelta(seconds=30))
+def test_the_newest_files_are_read_at_once(storage):
+    # No settle window: a file changed seconds before the listing is read by this run.
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(seconds=5))
+    assert _run()[0] == ["1"]
+
+
+def test_a_file_listed_late_with_an_older_time_is_still_read(storage):
+    # A listing isn't a snapshot: a blob committed while it ran can carry an older Last-Modified
+    # than one it returned. Read past the watermark alone, it was skipped for good.
+    t = NOW - timedelta(minutes=1)
+    storage.put("sales/b.csv", b"id\n2\n", t)
+    ids, watermark, place = _run()
+    assert ids == ["2"]
+    storage.put("sales/a.csv", b"id\n1\n", t - timedelta(minutes=4))
+    ids, watermark, place = _run(watermark, place)
+    # With the file it trails, read again after it (below).
+    assert ids == ["1", "2"]
+    assert _run(watermark, place)[0] == []
+
+
+def test_a_late_file_is_read_before_the_newer_files_it_trails(storage):
+    # A key in both ends with the newer file's row, as within one run: read alone, the late file's
+    # older value would overwrite it.
+    t = NOW - timedelta(minutes=1)
+    storage.put("sales/new.csv", b"id,v\n1,new\n", t)
+    _, watermark, place = _run()
+    storage.put("sales/late.csv", b"id,v\n1,old\n", t - timedelta(minutes=4))
     source = _source()
-    assert [r["id"] for r in _rows(source, state=_incremental())] == ["1"]
-    assert [r["id"] for r in _rows(source)] == ["1", "2"]  # a full load reads everything
+    source.discovery_position = place
+    assert [(r["id"], r["v"]) for r in _rows(source, state=_incremental(watermark))] == [("1", "old"), ("1", "new")]
+    _, watermark, place = _run(watermark, source.discovery_checkpoint())
+    assert _run(watermark, place)[0] == []
+
+
+def test_a_late_file_of_the_same_time_as_one_read_is_read_before_it(storage):
+    # Files of one Last-Modified are read by name: one listed late with a name before a file already
+    # read is late too, or its older row would overwrite the one read after it.
+    t = NOW - timedelta(minutes=1)
+    storage.put("sales/b.csv", b"id,v\n1,new\n", t)
+    _, watermark, place = _run()
+    storage.put("sales/a.csv", b"id,v\n1,old\n", t)
+    source = _source()
+    source.discovery_position = place
+    assert [(r["id"], r["v"]) for r in _rows(source, state=_incremental(watermark))] == [("1", "old"), ("1", "new")]
+    assert _run(watermark, source.discovery_checkpoint())[0] == []
+
+
+def test_a_late_file_between_the_parts_of_a_capped_pass_is_read(storage):
+    # Past the last part's position only, it would be skipped for good once the pass moved on.
+    t = NOW - timedelta(hours=1)
+    for i, name in enumerate(("a", "b", "c")):
+        storage.put(f"sales/{name}.csv", f"id\n{name}\n".encode(), t + timedelta(minutes=i))
+    parts, watermark, place, resume = [], None, None, None
+    for _ in range(6):
+        source = _source()
+        source.discovery_position = place
+        state = {**_incremental(watermark), "row_limit": 1, "key_columns": ["_file", "_file_row"]}
+        if resume:
+            state["resume"] = resume
+        rows = _rows(source, state=state)
+        parts.append([r["id"] for r in rows])
+        watermark = max([r["_file_modified_at"] for r in rows], default=None).isoformat() if rows else watermark
+        place, position = source.discovery_checkpoint(), source.resume_position()
+        resume = {"cursor": position["cursor"].isoformat(), "key": position["key"]} if position else None
+        if len(parts) == 1:
+            storage.put("sales/late.csv", b"id\nlate\n", t - timedelta(minutes=5))
+        if resume is None:
+            break
+    # The late file and the file it trails are read together, past the cap, then the pass goes on.
+    assert parts == [["a"], ["late", "a"], ["b"], ["c"]]
+
+
+def test_the_window_follows_the_newest_file_read_not_the_watermark(storage):
+    # A file with no rows moves no watermark, which is the newest row: measured from it, the window
+    # would hold a file the record of read files had already let go, and read it again every run.
+    t = NOW - timedelta(hours=1)
+    storage.put("sales/data.csv", b"id\n1\n", t)
+    storage.put("sales/empty.csv", b"id\n", t + timedelta(minutes=30))
+    ids, watermark, place = _run()
+    assert (ids, watermark) == (["1"], t.isoformat())
+    assert place["newest"] == (t + timedelta(minutes=30)).isoformat()
+    assert _run(watermark, place)[0] == []
+
+
+def test_a_file_rewritten_under_its_name_is_read_again(storage):
+    # Even with no later Last-Modified: its ETag is new.
+    t = NOW - timedelta(minutes=1)
+    storage.put("sales/a.csv", b"id\n1\n", t)
+    ids, watermark, place = _run()
+    storage.put("sales/a.csv", b"id\n1b\n", t)
+    assert _run(watermark, place)[0] == ["1b"]
+
+
+def test_only_the_look_back_window_is_remembered(storage):
+    # A file older than the look-back when the run comes is left behind: the window bounds both
+    # how late a file may be listed and the checkpoint's size.
+    t = NOW - timedelta(hours=1)
+    storage.put("sales/old.csv", b"id\n0\n", t - timedelta(minutes=30))
+    storage.put("sales/new.csv", b"id\n1\n", t)
+    ids, watermark, place = _run()
+    assert ids == ["0", "1"]
+    assert [name for name, _, _ in place["seen"]] == ["sales/new.csv"]
+    storage.put("sales/late.csv", b"id\n2\n", t - timedelta(minutes=11))
+    assert _run(watermark, place)[0] == []
+
+
+def test_without_the_files_it_read_a_run_reads_the_look_back_again(storage):
+    # A restart from a past run or a refill keeps no discovery: the window's files are read again,
+    # and the writes dedup on the key.
+    t = NOW - timedelta(hours=1)
+    storage.put("sales/a.csv", b"id\n1\n", t - timedelta(minutes=5))
+    storage.put("sales/b.csv", b"id\n2\n", t)
+    storage.put("sales/old.csv", b"id\n0\n", t - timedelta(minutes=20))
+    assert _run(t.isoformat())[0] == ["1", "2"]
+
+
+def test_a_full_load_reads_every_file(storage):
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    storage.put("sales/b.csv", b"id\n2\n", NOW - timedelta(seconds=5))
+    source = _source()
+    assert [r["id"] for r in _rows(source)] == ["1", "2"]
+    assert source.discovery_checkpoint() is None
 
 
 def test_incremental_by_any_other_column_is_refused(storage):
@@ -1187,24 +1319,34 @@ def test_a_capped_read_carries_on_past_files_that_share_a_modified_time(storage)
     assert _read_capped(_source(), 1) == [["a"], ["b"], ["c"]]
 
 
-def test_a_read_after_a_part_that_stopped_between_files_of_one_time_reads_at_that_time_again(storage):
+def test_a_read_after_a_part_that_stopped_between_files_of_one_time_reads_the_rest(storage):
     # The cap gone, a new key or a restart from that part: no position, and b and c are still to
-    # read at the watermark's time, whatever the write mode.
+    # read at the watermark's time, whatever the write mode. a, which the part read, is skipped.
     t = NOW - timedelta(hours=1)
     for name in ("a", "b", "c"):
         storage.put(f"sales/{name}.csv", f"id\n{name}\n".encode(), t)
-    state = {**_incremental(t.isoformat(), inclusive=False), "partial_watermark": True}
-    assert [r["id"] for r in _rows(_source(), state=state)] == ["a", "b", "c"]
-    capped = {**state, "row_limit": 5, "key_columns": ["_file_path", "_row_number"]}
-    assert [r["id"] for r in _rows(_source(), state=capped)] == ["a", "b", "c"]
+    capped = {**_incremental(), "row_limit": 1, "key_columns": ["_file_path", "_row_number"]}
+    part = _source()
+    assert [r["id"] for r in _rows(part, state=capped)] == ["a"]
+    place = part.discovery_checkpoint()
+    for state in (
+        {**_incremental(t.isoformat(), inclusive=False), "partial_watermark": True},
+        {**_incremental(t.isoformat(), inclusive=False), "partial_watermark": True, "row_limit": 5,
+         "key_columns": ["_file_path", "_row_number"]},
+    ):
+        source = _source()
+        source.discovery_position = place
+        assert [r["id"] for r in _rows(source, state=state)] == ["b", "c"]
 
 
-def test_a_capped_read_without_a_position_starts_after_the_watermark(storage):
+def test_a_capped_read_without_a_position_starts_after_the_files_already_read(storage):
     t1, t2 = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
     storage.put("sales/a.csv", b"id\n1\n", t1)
+    _, watermark, place = _run()
     storage.put("sales/b.csv", b"id\n2\n", t2)
-    state = {**_incremental(t1.isoformat()), "row_limit": 5, "key_columns": ["_file_path", "_row_number"]}
+    state = {**_incremental(watermark), "row_limit": 5, "key_columns": ["_file_path", "_row_number"]}
     source = _source()
+    source.discovery_position = place
     assert [r["id"] for r in _rows(source, state=state)] == ["2"]
     assert source.resume_position() is None
 
@@ -1248,7 +1390,9 @@ def test_the_feed_finds_the_folders_new_files_without_listing_it(storage):
     source = _by_feed(PLACE)
     assert [r["id"] for r in _rows(source, state=_incremental())] == ["1", "2"]
     assert _folder_listings(storage) == []
-    assert source.discovery_checkpoint() == {"from": CUTOFF.isoformat(), "columns": {"id": "text"}}
+    place = source.discovery_checkpoint()
+    assert (place["from"], place["columns"]) == (CUTOFF.isoformat(), {"id": "text"})
+    assert [name for name, _, _ in place["seen"]] == ["sales/a.csv", "sales/b.csv"]
 
 
 def test_a_file_changed_too_close_to_the_newest_consumable_segment_waits(storage):
@@ -1269,10 +1413,84 @@ def test_a_file_changed_too_close_to_the_newest_consumable_segment_waits(storage
     assert later.discovery_checkpoint()["from"] == (NOW + timedelta(minutes=20)).isoformat()
 
 
-def test_a_file_changed_within_the_settle_window_waits_too(storage):
+def test_the_files_a_listing_read_are_known_to_the_feed_run_after_it(storage):
+    # A listing gives the ETag bare and the feed's HEAD in quotes: still one file, not read twice.
+    t = NOW - timedelta(minutes=50)
+    storage.put("sales/a.csv", b"id\n1\n", t)
+    storage.feed([(t, "BlobCreated", "sales/a.csv")], NOW + timedelta(hours=1))
+    first = _by_feed()
+    assert [r["id"] for r in _rows(first, state=_incremental())] == ["1"]
+    assert _rows(_by_feed(first.discovery_checkpoint()), state=_incremental(t.isoformat())) == []
+
+
+@pytest.mark.parametrize("recorded", [True, False], ids=["cut-off", "no-record"])
+def test_a_late_file_from_the_feed_is_read_with_the_files_it_trails(storage, recorded):
+    # The file it trails was read by a listing: the feed's cut-off holds it back, or the feed has no
+    # record of it, so the late file's older row would stand. Taken as it is now, by its name.
+    t = NOW - timedelta(minutes=1)
+    storage.put("sales/new.csv", b"id,v\n1,new\n", t)
+    storage.feed([], NOW)
+    first = _by_feed()
+    assert [r["v"] for r in _rows(first, state=_incremental())] == ["new"]
+    storage.put("sales/late.csv", b"id,v\n1,old\n", t - timedelta(minutes=4))
+    events = [(t - timedelta(minutes=4), "BlobCreated", "sales/late.csv")]
+    if recorded:
+        events.append((t, "BlobCreated", "sales/new.csv"))
+    # Up to two minutes before the new file.
+    storage.feed(events, t - timedelta(minutes=2) + timedelta(minutes=30))
+    source = _by_feed(first.discovery_checkpoint())
+    rows = _rows(source, state=_incremental(t.isoformat()))
+    assert [(r["id"], r["v"]) for r in rows] == [("1", "old"), ("1", "new")]
+    assert _rows(_by_feed(source.discovery_checkpoint()), state=_incremental(t.isoformat())) == []
+
+
+def test_a_file_rewritten_past_the_cut_off_holds_back_no_file_before_it(storage):
+    # A replay takes a file already read as it is now: rewritten past the feed's cut-off, it moved
+    # the newest file read past a file the feed hadn't shown yet, which then fell out of the window.
+    t = NOW - timedelta(minutes=30)
+    storage.put("sales/b.csv", b"id,v\n1,new\n", t)
+    storage.feed([], NOW)
+    first = _by_feed()
+    _rows(first, state=_incremental())
+    storage.put("sales/a.csv", b"id,v\n1,old\n", t - timedelta(minutes=4))
+    storage.put("sales/p.csv", b"id,v\n2,p\n", t + timedelta(minutes=5))
+    storage.put("sales/b.csv", b"id,v\n1,newer\n", t + timedelta(minutes=20))
+    events = [
+        (t - timedelta(minutes=4), "BlobCreated", "sales/a.csv"),
+        (t + timedelta(minutes=5), "BlobCreated", "sales/p.csv"),
+        (t + timedelta(minutes=20), "BlobCreated", "sales/b.csv"),
+    ]
+    storage.feed(events, t - timedelta(minutes=2) + timedelta(minutes=30))
+    second = _by_feed(first.discovery_checkpoint())
+    assert [r["v"] for r in _rows(second, state=_incremental(t.isoformat()))] == ["old", "newer"]
+    assert second.discovery_checkpoint()["newest"] == t.isoformat()
+    # The feed caught up: the held file is read, before the file it now trails.
+    storage.feed(events, NOW + timedelta(hours=1))
+    third = _by_feed(second.discovery_checkpoint())
+    assert [r["v"] for r in _rows(third, state=_incremental(t.isoformat()))] == ["p", "newer"]
+    assert _rows(_by_feed(third.discovery_checkpoint()), state=_incremental(t.isoformat())) == []
+
+
+def test_a_replay_leaves_out_files_a_delta_table_took_in(storage):
+    # A file read before its folder became a Delta table is the table's now, holding rows it may
+    # have deleted: found by name for a replay, it is left out as a listing leaves it out.
+    t = NOW - timedelta(minutes=1)
+    storage.put("sales/sub/b.csv", b"id,v\n1,new\n", t)
+    storage.feed([], NOW)
+    first = _by_feed()
+    assert [r["v"] for r in _rows(first, state=_incremental())] == ["new"]
+    storage.put("sales/sub/_delta_log/00000000000000000000.json", b"{}", t)
+    storage.put("sales/a.csv", b"id,v\n1,old\n", t - timedelta(minutes=4))
+    storage.feed([(t - timedelta(minutes=4), "BlobCreated", "sales/a.csv")], NOW + timedelta(hours=1))
+    source = _by_feed(first.discovery_checkpoint())
+    assert [r["v"] for r in _rows(source, state=_incremental(t.isoformat()))] == ["old"]
+
+
+def test_a_file_the_feed_has_caught_up_with_is_read_at_once(storage):
+    # No settle window past the feed's own: a file changed seconds ago is read once its segment is.
     storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(seconds=30))
     storage.feed([(NOW - timedelta(seconds=30), "BlobCreated", "sales/a.csv")], NOW + timedelta(hours=1))
-    assert _rows(_by_feed(PLACE), state=_incremental()) == []
+    assert [r["id"] for r in _rows(_by_feed(PLACE), state=_incremental())] == ["1"]
 
 
 def test_a_candidate_is_taken_as_it_is_now(storage):
@@ -1302,7 +1520,9 @@ def test_without_a_place_in_the_feed_the_folder_is_listed(storage):
     source = _by_feed()
     assert [r["id"] for r in _rows(source, state=_incremental())] == ["0"]
     assert _folder_listings(storage)
-    assert source.discovery_checkpoint() == {"from": (NOW - timedelta(seconds=60)).isoformat(), "columns": {"id": "text"}}
+    place = source.discovery_checkpoint()
+    # From when the listing started: nothing changed before it went unlisted.
+    assert (place["from"], place["columns"]) == (NOW.isoformat(), {"id": "text"})
 
 
 def test_a_feed_that_no_longer_reaches_back_to_the_place_means_a_listing(storage, mocker):
@@ -1398,7 +1618,8 @@ def test_only_an_incremental_read_has_a_place(storage):
     assert full.discovery_checkpoint() is None
     listed = _source(options={"file_format": "csv"})
     _rows(listed, state=_incremental())
-    assert listed.discovery_checkpoint() is None
+    # A listed folder keeps only the newest file read and the files read near it, no place in the feed.
+    assert list(listed.discovery_checkpoint()) == ["newest", "seen"]
 
 
 # --- Delta tables ------------------------------------------------------------------------------
