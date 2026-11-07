@@ -288,3 +288,10 @@ Issue #106, from the 2026-10-27 audit.
 
 - **Was:** the rule said to build API test clients only with `new_client`, never `TestClient(...)` by hand, but four files had to: `test_csrf.py` (no CSRF header, what a cross-site form sends), `test_api_keys.py` (no session and no header, the key alone), `test_api_key_addresses.py` (a set client address, and an app behind uvicorn's proxy-headers middleware or with its own rate limit) and `test_probes.py` (an app on an unreachable database, and requests with no header).
 - **Decided with the user:** extend the fixture rather than name an exception. `new_client(csrf=False, client=(host, port), app=…)` covers all four, which use it now; the fixture is the one place a `TestClient` is built, so every client gets the same https base URL. The probe clients take `csrf=False`, as they sent no header before: one of them counts the CSRF refusal.
+
+## The e2e job runs on ubuntu-24.04 (2026-11-07)
+
+- **What broke:** `ubuntu-latest` moved to Ubuntu 26.04 between `master`'s run at 00:50 UTC and #198's at 12:35. `npx playwright install --with-deps chromium` then failed before any spec ran: "Playwright does not support chromium on ubuntu26.04-x64" (`@playwright/test` 1.56.1). Every other job passed on the new image.
+- **Now:** the `e2e` job alone is pinned to `ubuntu-24.04`, the image it last passed on. `@playwright/test` stays pinned exactly, as `web/CLAUDE.md` requires, and so does the Chromium build tied to it.
+- **Undo when:** a Playwright upgrade that supports 26.04 lands. Move `e2e` back to `ubuntu-latest` in the same change, and check that the local and screenshot runs still find a matching browser.
+
