@@ -116,6 +116,8 @@ class _Found:
     sampled: bool = False
     # When a listing started (Storage's Date): the change feed's first place after it.
     listed_at: datetime | None = None
+    # The folder's prefix, for a feed run's files found by name.
+    prefix: str = ""
 
 
 class _Body(io.RawIOBase):
@@ -734,13 +736,14 @@ class AzureBlobSource(BaseSource):
         # again in order, so a key both hold ends with the newer file's row, as in one run. A capped
         # run doesn't stop among them, or the older row would stand. The files already read are
         # taken as they are now, from the listing, or for the feed, whose candidates and cut-off
-        # can leave them out, by their names.
+        # can leave them out, by their names, less those a Delta table has taken in since.
         first = (late[0].modified, late[0].name)
         names = {f.name for f in unread if (f.modified, f.name) >= first}
         names |= {name for name, _, modified in read if (modified, name) >= first}
         now = {f.name: f for f in files if f.name in names}
         if found.by_feed:
-            now |= {b.name: b for b in self._properties(container, sorted(names - now.keys()))}
+            missing = self._outside_tables(container, found.prefix, sorted(names - now.keys()))
+            now |= {b.name: b for b in self._properties(container, missing)}
         replay = sorted(now.values(), key=lambda b: (b.modified, b.name))
         return replay, sum(1 for f in replay if (f.modified, f.name) <= last)
 
@@ -751,14 +754,20 @@ class AzureBlobSource(BaseSource):
             return None
         # The newest file read so far, never moving back: the executor's watermark is this run's
         # newest row, which a run reading only a file listed late, or files with no rows, leaves
-        # behind it. Without a record, the watermark stands in.
+        # behind it. Without a record, the watermark stands in. A file a feed run's replay read at
+        # or past its cut-off (rewritten since it was read) doesn't move it, or a file before it
+        # the feed hasn't shown yet would fall out of the window; it stays in "seen", so such a
+        # file is read as late, with it after.
         before = (self.discovery_position or {}).get("newest") or state.get("cursor_value")
+        held = found.cutoff if found.by_feed else None
         newest = max(
-            [b.modified for b in read] + ([datetime.fromisoformat(before)] if before else []),
+            [b.modified for b in read if held is None or b.modified < held]
+            + ([datetime.fromisoformat(before)] if before else []),
             default=None,
         )
         seen: dict[tuple[str, str], datetime] = {}
         if newest is not None:
+            # Kept while within _LOOKBACK of newest, and any past it.
             for name, etag, modified in [*_seen(self.discovery_position), *((b.name, b.etag, b.modified) for b in read)]:
                 if modified > newest - _LOOKBACK:
                     seen[(name, _etag(etag))] = modified
@@ -774,6 +783,8 @@ class AzureBlobSource(BaseSource):
         # the next run's discover starts from.
         if self._resume is not None:
             at = self._resume["cursor"]
+            if held is not None:
+                at = min(at, held)
         elif found.by_feed:
             at = found.cutoff
             before = (self.discovery_position or {}).get("from")
@@ -941,7 +952,7 @@ class AzureBlobSource(BaseSource):
         cutoff = state.last_consumable - _FEED_SETTLE
         if state.server_time is not None:
             cutoff = min(cutoff, state.server_time)
-        return _Found(sorted(found, key=lambda b: (b.modified, b.name)), cutoff, chosen, by_feed=True)
+        return _Found(sorted(found, key=lambda b: (b.modified, b.name)), cutoff, chosen, by_feed=True, prefix=prefix)
 
     def _properties(self, container: str, names: list[str]) -> list[_Blob]:
         # The named files as they are now, HEADed at once; those gone since are left out.

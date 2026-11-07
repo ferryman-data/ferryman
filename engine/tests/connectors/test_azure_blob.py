@@ -1444,6 +1444,48 @@ def test_a_late_file_from_the_feed_is_read_with_the_files_it_trails(storage, rec
     assert _rows(_by_feed(source.discovery_checkpoint()), state=_incremental(t.isoformat())) == []
 
 
+def test_a_file_rewritten_past_the_cut_off_holds_back_no_file_before_it(storage):
+    # A replay takes a file already read as it is now: rewritten past the feed's cut-off, it moved
+    # the newest file read past a file the feed hadn't shown yet, which then fell out of the window.
+    t = NOW - timedelta(minutes=30)
+    storage.put("sales/b.csv", b"id,v\n1,new\n", t)
+    storage.feed([], NOW)
+    first = _by_feed()
+    _rows(first, state=_incremental())
+    storage.put("sales/a.csv", b"id,v\n1,old\n", t - timedelta(minutes=4))
+    storage.put("sales/p.csv", b"id,v\n2,p\n", t + timedelta(minutes=5))
+    storage.put("sales/b.csv", b"id,v\n1,newer\n", t + timedelta(minutes=20))
+    events = [
+        (t - timedelta(minutes=4), "BlobCreated", "sales/a.csv"),
+        (t + timedelta(minutes=5), "BlobCreated", "sales/p.csv"),
+        (t + timedelta(minutes=20), "BlobCreated", "sales/b.csv"),
+    ]
+    storage.feed(events, t - timedelta(minutes=2) + timedelta(minutes=30))
+    second = _by_feed(first.discovery_checkpoint())
+    assert [r["v"] for r in _rows(second, state=_incremental(t.isoformat()))] == ["old", "newer"]
+    assert second.discovery_checkpoint()["newest"] == t.isoformat()
+    # The feed caught up: the held file is read, before the file it now trails.
+    storage.feed(events, NOW + timedelta(hours=1))
+    third = _by_feed(second.discovery_checkpoint())
+    assert [r["v"] for r in _rows(third, state=_incremental(t.isoformat()))] == ["p", "newer"]
+    assert _rows(_by_feed(third.discovery_checkpoint()), state=_incremental(t.isoformat())) == []
+
+
+def test_a_replay_leaves_out_files_a_delta_table_took_in(storage):
+    # A file read before its folder became a Delta table is the table's now, holding rows it may
+    # have deleted: found by name for a replay, it is left out as a listing leaves it out.
+    t = NOW - timedelta(minutes=1)
+    storage.put("sales/sub/b.csv", b"id,v\n1,new\n", t)
+    storage.feed([], NOW)
+    first = _by_feed()
+    assert [r["v"] for r in _rows(first, state=_incremental())] == ["new"]
+    storage.put("sales/sub/_delta_log/00000000000000000000.json", b"{}", t)
+    storage.put("sales/a.csv", b"id,v\n1,old\n", t - timedelta(minutes=4))
+    storage.feed([(t - timedelta(minutes=4), "BlobCreated", "sales/a.csv")], NOW + timedelta(hours=1))
+    source = _by_feed(first.discovery_checkpoint())
+    assert [r["v"] for r in _rows(source, state=_incremental(t.isoformat()))] == ["old"]
+
+
 def test_a_file_the_feed_has_caught_up_with_is_read_at_once(storage):
     # No settle window past the feed's own: a file changed seconds ago is read once its segment is.
     storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(seconds=30))
