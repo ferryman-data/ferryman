@@ -66,7 +66,8 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Regenerate both from the engine; never edit them by hand.
 - **Permissions in the UI:**
   - Hide what the user can't do. The API is the boundary.
-  - Every route names its permission (`RequirePermission`), and the menu comes from `navItemsFor`.
+  - Every route names its permission (`RequirePermission`), and the menu comes from `navItemsFor`, grouped by `navSectionsFor`: Overview, then Data (Pipelines, Connections, Runs), Monitoring (Alerts, Audit log), Access (Users, Roles, API keys) and Settings (Organization). A section none of whose links the user may see is left out, heading and all.
+  - Each section is a list named by its heading (`aria-labelledby`), and the heading is not a heading element, which would put four `h2`s before every page's `h1`. In the rail the heading becomes a divider, visually hidden, never removed.
   - A page that calls `useCan` needs `signInAs` in its test.
 - Column existence is `Object.hasOwn(columns, name)`, never `in`.
 

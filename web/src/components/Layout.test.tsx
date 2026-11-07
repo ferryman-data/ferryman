@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import Layout, { navItemsFor } from './Layout'
+import Layout, { navItemsFor, navSectionsFor } from './Layout'
 import * as auth from '../auth/AuthContext'
 import contract from '../auth/permissions.contract.json'
 import { ToastProvider } from '../toast/ToastContext'
@@ -45,13 +45,78 @@ describe('navItemsFor', () => {
       'Pipelines',
       'Connections',
       'Runs',
+      'Alerts',
+      'Audit log',
       'Users',
       'Roles',
-      'Alerts',
       'API keys',
-      'Audit log',
       'Organization',
     ])
+  })
+})
+
+const sections = (permissions: string[]) =>
+  navSectionsFor(permissions).map((s) => [s.name, s.items.map((n) => n.label)])
+
+describe('navSectionsFor', () => {
+  it("groups an admin's links under Data, Monitoring, Access and Settings, below Overview", () => {
+    expect(sections(ROLE.ADMIN)).toEqual([
+      [null, ['Overview']],
+      ['Data', ['Pipelines', 'Connections', 'Runs']],
+      ['Monitoring', ['Alerts', 'Audit log']],
+      ['Access', ['Users', 'Roles', 'API keys']],
+      ['Settings', ['Organization']],
+    ])
+  })
+
+  it('leaves out a section none of whose links the user may see', () => {
+    expect(sections(ROLE.MEMBER)).toEqual([
+      [null, ['Overview']],
+      ['Data', ['Pipelines', 'Connections', 'Runs']],
+    ])
+    expect(sections(['audit:view'])).toEqual([
+      [null, ['Overview']],
+      ['Monitoring', ['Audit log']],
+    ])
+  })
+})
+
+describe('Layout sections', () => {
+  function shell(permissions: string[]) {
+    vi.spyOn(auth, 'useAuth').mockReturnValue({
+      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'MEMBER', permissions },
+      loading: false,
+      login: vi.fn(),
+      logout: vi.fn(),
+      reload: vi.fn(),
+    } as never)
+    return render(
+      <MemoryRouter>
+        <ToastProvider>
+          <Layout />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+  }
+
+  it("lists each section's links under its heading", () => {
+    shell(ROLE.ADMIN)
+    const data = screen.getByRole('list', { name: 'Data' })
+    expect(
+      within(data)
+        .getAllByRole('link')
+        .map((l) => l.textContent),
+    ).toEqual(['Pipelines', 'Connections', 'Runs'])
+    expect(screen.getByRole('list', { name: 'Access' })).toBeInTheDocument()
+  })
+
+  it('shows no heading for a section the user may see none of', () => {
+    shell(ROLE.MEMBER)
+    expect(screen.getByRole('list', { name: 'Data' })).toBeInTheDocument()
+    for (const name of ['Monitoring', 'Access', 'Settings']) {
+      expect(screen.queryByText(name)).toBeNull()
+      expect(screen.queryByRole('list', { name })).toBeNull()
+    }
   })
 })
 
@@ -341,6 +406,13 @@ describe('Layout rail', () => {
     expect(link).not.toHaveAttribute('aria-describedby')
     fireEvent.mouseEnter(link.parentElement!)
     expect(document.body.querySelector('.tip-bubble')).toHaveTextContent('Pipelines')
+  })
+
+  it('keeps the section names for assistive tech', () => {
+    railShell()
+    for (const name of ['Data', 'Monitoring', 'Access', 'Settings']) {
+      expect(screen.getByRole('list', { name })).toBeInTheDocument()
+    }
   })
 
   it('turns the account actions into named icon buttons', () => {
