@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.14.0](https://github.com/nathan-sauer/DataRoute/compare/v0.13.1...v0.14.0) (2026-11-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* a Blob Storage INCREMENTAL pipeline no longer waits 60 seconds before reading a file. Its first run on this version has no record of the files it read and reads its last 10 minutes of files again; rows are matched on the pipeline's key, so nothing doubles.
+
+### Features
+
+* track a Blob Storage folder's newest files by name and ETag ([aeda73e](https://github.com/nathan-sauer/DataRoute/commit/aeda73e193a8098031fb6046117b88a62de96603))
+
+
+### Bug fixes
+
+* keep a feed replay's rewritten files from moving the window, and out of Delta tables ([ef66fc3](https://github.com/nathan-sauer/DataRoute/commit/ef66fc3bfa31bede6205ef359c2e767e8e1f15f0))
+* measure the look-back from the newest file read, and read a late file with the files it trails ([5e57fd9](https://github.com/nathan-sauer/DataRoute/commit/5e57fd99bbc1dd0cd0622f571561da1a078d954a))
+* read a late file's replay in the read's order, with the files the feed leaves out ([b8f5f8e](https://github.com/nathan-sauer/DataRoute/commit/b8f5f8e9dbf4925f5912053b56a5d1b45ffc2947))
+
 ## [0.13.1](https://github.com/nathan-sauer/DataRoute/compare/v0.13.0...v0.13.1) (2026-11-07)
 
 
