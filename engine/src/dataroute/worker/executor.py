@@ -428,6 +428,8 @@ class RunExecutor:
                     succeeded["checkpoint_data"] = cp
             elif watermark is not None:
                 succeeded["checkpoint_data"] = watermark
+            if "checkpoint_data" in succeeded:
+                self._drop_older_discovery(pipeline.id, run_id)
             backfill = _backfill(pipeline, run, state, resume, records_extracted)
             if backfill != pipeline.backfill:
                 # Committed with SUCCEEDED, as the checkpoint holding the position is.
@@ -689,6 +691,31 @@ class RunExecutor:
         if checkpoint and checkpoint.get("discovery") is not None and checkpoint.get("cursor_column") == cursor_column:
             state["discovery"] = checkpoint["discovery"]
         return state, cursor_column, prior_value
+
+    def _drop_older_discovery(self, pipeline_id: uuid.UUID, run_id: uuid.UUID) -> None:
+        # Only the latest checkpoint's discovery is ever read (_load_checkpoint, the edit form's
+        # saved columns), so once this run's is the latest, the one before it is a dead copy. A
+        # Blob Storage folder's is every file read in the last _LOOKBACK: kept on every run, it grew
+        # the runs table by the folder's file rate (#205). Any move aside: the latest of all. Committed
+        # with SUCCEEDED by _set_run, so a lost claim leaves it.
+        prior = self._session.execute(
+            sa.select(PipelineRun.id, PipelineRun.checkpoint_data)
+            .where(
+                PipelineRun.pipeline_id == pipeline_id,
+                PipelineRun.id != run_id,
+                PipelineRun.checkpoint_data.is_not(None),
+            )
+            .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
+            .limit(1)
+        ).first()
+        if prior is None or "discovery" not in prior.checkpoint_data:
+            return
+        self._session.execute(
+            sa.update(PipelineRun)
+            .where(PipelineRun.id == prior.id)
+            .values(checkpoint_data={k: v for k, v in prior.checkpoint_data.items() if k != "discovery"})
+            .execution_options(synchronize_session=False)
+        )
 
     def _load_checkpoint(self, pipeline: Pipeline, run_id: uuid.UUID) -> dict | None:
         return self._session.scalar(

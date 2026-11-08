@@ -183,3 +183,59 @@ def test_the_place_waits_for_a_run_that_succeeds(session, tenant):
     assert run.checkpoint_data is None
     _run_once(session, pipeline, source)
     assert source.given[-1] == PLACE_1
+
+
+def test_only_the_latest_checkpoint_keeps_its_place(session, tenant):
+    # Nothing reads an older one's: a Blob Storage folder's lists the files of the last 10 minutes,
+    # and kept on every run it grew the runs table by the folder's file rate (#205).
+    pipeline = _pipeline(session, tenant)
+    source = _FindingSource([PLACE_1, PLACE_2, PLACE_1])
+    first = _run_once(session, pipeline, source)
+    second = _run_once(session, pipeline, source)
+    session.refresh(first)
+    assert "discovery" not in first.checkpoint_data
+    assert first.checkpoint_data["cursor_value"] == T0.isoformat()
+    assert second.checkpoint_data["discovery"] == PLACE_2
+    third = _run_once(session, pipeline, source)
+    session.refresh(second)
+    assert "discovery" not in second.checkpoint_data
+    assert third.checkpoint_data["discovery"] == PLACE_1
+    assert source.given == [None, PLACE_1, PLACE_2]
+
+
+def test_a_run_that_fails_leaves_the_last_place_whole(session, tenant):
+    pipeline = _pipeline(session, tenant)
+    source = _FindingSource([PLACE_1, PLACE_2])
+    first = _run_once(session, pipeline, source)
+    failing = _dst()
+    failing.merge_to_final.side_effect = ConnectionError("lost")
+    run = PipelineRun(
+        id=uuid.uuid4(), tenant_id=pipeline.tenant_id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
+        queued_at=datetime.now(timezone.utc) + timedelta(seconds=1), worker_id="w0", claim_token=uuid.uuid4(),
+    )
+    session.add(run)
+    session.commit()
+    session.add(RunClaim(run_id=run.id, worker_id="w0"))
+    session.commit()
+    registry = MagicMock()
+    registry.get_source.return_value = source
+    registry.get_destination.return_value = failing
+    RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
+    session.refresh(first)
+    assert first.checkpoint_data["discovery"] == PLACE_1
+
+
+def test_a_run_without_the_place_drops_the_last_one_too(session, tenant):
+    # A restart reads without it, and its own checkpoint is the latest from then on.
+    pipeline = _pipeline(session, tenant)
+    source = _FindingSource([PLACE_1, PLACE_2])
+    first = _run_once(session, pipeline, source)
+    session.execute(
+        sa.update(Pipeline).where(Pipeline.id == pipeline.id)
+        .values(restart_from={"from": "start"}, restart_id=uuid.uuid4())
+    )
+    session.commit()
+    second = _run_once(session, pipeline, source)
+    session.refresh(first)
+    assert "discovery" not in first.checkpoint_data
+    assert second.checkpoint_data["discovery"] == PLACE_2
