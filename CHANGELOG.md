@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.14.1](https://github.com/nathan-sauer/DataRoute/compare/v0.14.0...v0.14.1) (2026-11-08)
+
+
+### Bug fixes
+
+* drop discovery only from checkpoints before this run in the readers' order ([e20cab7](https://github.com/nathan-sauer/DataRoute/commit/e20cab73c510bd6028c08df1f6f62e17ab7d11d2))
+* save no discovery on a checkpoint that isn't the pipeline's latest ([a5ec2cf](https://github.com/nathan-sauer/DataRoute/commit/a5ec2cfb9020b58c22641518c1dcf01c9c0133c1))
+* show a summary of a run's checkpoint discovery, not a folder's every file ([3ae5426](https://github.com/nathan-sauer/DataRoute/commit/3ae54261fe8999907c58739a62f681b4dd4d0975)), closes [#207](https://github.com/nathan-sauer/DataRoute/issues/207)
+
+
+### Performance
+
+* keep a checkpoint's discovery only on the pipeline's latest checkpoint ([5cf0889](https://github.com/nathan-sauer/DataRoute/commit/5cf08890e2e0c7d7fc0e650bc93e572690a22f9a)), closes [#205](https://github.com/nathan-sauer/DataRoute/issues/205)
+
 ## [0.14.0](https://github.com/nathan-sauer/DataRoute/compare/v0.13.1...v0.14.0) (2026-11-07)
 
 
