@@ -275,3 +275,36 @@ def test_a_checkpoint_without_a_place_drops_the_last_one_s(session, tenant):
     session.refresh(first)
     assert "discovery" not in first.checkpoint_data
     assert "discovery" not in second.checkpoint_data
+
+
+def test_a_run_that_loses_its_claim_leaves_the_last_place_whole(session, tenant):
+    # Reclaimed while merging: its SUCCEEDED write is fenced on the old token and fails, and the
+    # older checkpoint's place, dropped in that transaction, comes back with it.
+    pipeline = _pipeline(session, tenant)
+    source = _FindingSource([PLACE_1, PLACE_2])
+    first = _run_once(session, pipeline, source)
+    run = PipelineRun(
+        id=uuid.uuid4(), tenant_id=pipeline.tenant_id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
+        queued_at=datetime.now(timezone.utc) + timedelta(seconds=1), worker_id="w0", claim_token=uuid.uuid4(),
+    )
+    session.add(run)
+    session.commit()
+    session.add(RunClaim(run_id=run.id, worker_id="w0"))
+    session.commit()
+
+    def reclaimed(*_, **__):
+        session.execute(sa.update(PipelineRun).where(PipelineRun.id == run.id).values(claim_token=uuid.uuid4()))
+        session.commit()
+        return WriteResult(records_written=0, records_skipped=0, bytes_written=0)
+
+    dst = _dst()
+    dst.merge_to_final.side_effect = reclaimed
+    registry = MagicMock()
+    registry.get_source.return_value = source
+    registry.get_destination.return_value = dst
+    RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
+    session.refresh(run)
+    session.refresh(first)
+    assert run.status != RunStatus.SUCCEEDED
+    assert run.checkpoint_data is None
+    assert first.checkpoint_data["discovery"] == PLACE_1
