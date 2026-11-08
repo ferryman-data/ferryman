@@ -685,7 +685,7 @@ class AzureBlobSource(BaseSource):
                             f"columns come from the newest {_SAMPLE_FILES} files"
                         )
                     values = {}
-                    for column, pg_type in data_columns.items():
+                    for column, pg_type in self._copied(data_columns).items():
                         try:
                             values[column] = _fit(row.get(column), pg_type)
                         except ValueError:
@@ -836,6 +836,12 @@ class AzureBlobSource(BaseSource):
             # Fetches still running stop at their next chunk: no thread outlives the read.
             stop.set()
             pool.shutdown(wait=True, cancel_futures=True)
+
+    def _copied(self, data_columns: dict) -> dict:
+        # Only the columns the pipeline copies are typed (#210): a value left out never fails a run.
+        if self.copied_columns is None:
+            return data_columns
+        return {c: t for c, t in data_columns.items() if c in self.copied_columns}
 
     @staticmethod
     def _record(stream: str, blob: _Blob, row_number: int, values: dict) -> Record:
@@ -1225,7 +1231,7 @@ class AzureBlobSource(BaseSource):
                             f"read its columns again"
                         )
                     values = {}
-                    for column, pg_type in data_columns.items():
+                    for column, pg_type in self._copied(data_columns).items():
                         try:
                             values[column] = _fit(row.get(column), pg_type)
                         except ValueError:

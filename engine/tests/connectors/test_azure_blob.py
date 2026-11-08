@@ -678,6 +678,23 @@ def test_json_lines_types_come_from_the_values(storage):
     assert first["ok"] is True and first["empty"] is None
 
 
+def test_a_value_in_a_column_left_out_never_fails_the_read(storage, mocker):
+    # Typed only from the newest file, "n" is a bigint the older file's "x" doesn't fit: copied, it
+    # stops the run; left out (#210), the row is read without it.
+    mocker.patch.object(azure_blob, "_SAMPLE_FILES", 1)
+    storage.put("events/a.jsonl", b'{"id": 1, "n": "x"}\n', NOW - timedelta(hours=2))
+    storage.put("events/b.jsonl", b'{"id": 2, "n": 5}\n', NOW - timedelta(hours=1))
+    source = _source()
+    source.discover("events")
+    with pytest.raises(PipelineConfigError, match="n holds 'x'"):
+        _rows(source, "events")
+    source = _source()
+    source.discover("events")
+    source.copied_columns = ["id", "_file", "_file_row", "_file_modified_at"]
+    rows = _rows(source, "events")
+    assert [(r["id"], "n" in r) for r in rows] == [(1, False), (2, False)]
+
+
 @pytest.mark.parametrize("line, match", [
     (b"[1, 2]", "line 1 is not a JSON object"),
     (b'{"a": NaN}', "line 1 isn't JSON"),
