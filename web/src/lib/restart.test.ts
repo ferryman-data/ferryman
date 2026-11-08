@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canRestart, restartText } from './restart'
+import { canRestart, fromBeginningText, restartText } from './restart'
 
 describe('restartText', () => {
   it('says what a restart from the beginning reads, by strategy', () => {
@@ -33,5 +33,17 @@ describe('canRestart', () => {
       'CDC',
       'CHANGE_TRACKING',
     ])
+  })
+})
+
+describe('fromBeginningText', () => {
+  it('says a change read snapshots again, and deletes what the source lost under HARD_DELETE', () => {
+    expect(fromBeginningText('INCREMENTAL', 'HARD_DELETE')).toBe('Reads the whole table again.')
+    expect(fromBeginningText('CDC', 'IGNORE')).toBe(
+      'Takes a new snapshot of the table, then streams changes.',
+    )
+    expect(fromBeginningText('CDC', 'HARD_DELETE')).toMatch(
+      /new snapshot.*Rows the source no longer has are deleted from the destination\.$/,
+    )
   })
 })

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PipelineEditForm from './PipelineEditForm'
-import { api, type CatalogOptions, type Pipeline } from '../api/client'
+import { api, ApiError, type CatalogOptions, type Pipeline } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 import { BLOB_READ_SCHEMA } from '../test/readSchema'
 import { signInAs } from '../test/signIn'
@@ -140,7 +140,9 @@ describe('PipelineEditForm', () => {
     const { container } = renderForm(pipeline())
     await waitFor(() => expect(screen.getByText(/no longer exist/i)).toBeTruthy())
     expect(screen.getByText(/no longer exist/i).textContent).toContain('id')
-    const boxes = [...container.querySelectorAll<HTMLInputElement>('table input[type=checkbox]')]
+    const boxes = [
+      ...container.querySelectorAll<HTMLInputElement>('table input[aria-label$="in primary key"]'),
+    ]
     expect(boxes.some((b) => b.checked)).toBe(false)
     expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true)
 
@@ -402,7 +404,9 @@ describe('PipelineEditForm', () => {
     stubCatalog()
     const { container } = renderForm(pipeline())
     // The PK picker is the shared ColumnTable, same as the create wizard.
-    await waitFor(() => expect(container.querySelectorAll('table input[type=checkbox]').length).toBe(2))
+    await waitFor(() =>
+      expect(container.querySelectorAll('table input[aria-label$="in primary key"]').length).toBe(2),
+    )
     expect(screen.queryByText(/unique index on the new key/i)).toBeNull()
 
     const rows = [...container.querySelectorAll('table tbody tr')] as HTMLElement[]
@@ -548,7 +552,7 @@ describe('PipelineEditForm', () => {
         primary_key,
       } as never)
     const boxes = (container: HTMLElement) => [
-      ...container.querySelectorAll<HTMLInputElement>('table input[type=checkbox]'),
+      ...container.querySelectorAll<HTMLInputElement>('table input[aria-label$="in primary key"]'),
     ]
 
     it("locks the key when it is the source's own", async () => {
@@ -637,5 +641,138 @@ describe('PipelineEditForm type changes', () => {
     fireEvent.click(save)
     await waitFor(() => expect(update).toHaveBeenCalled())
     expect(update.mock.calls[0][1].type_change).toBe('REBUILD')
+  })
+})
+
+describe('PipelineEditForm column choice (#210)', () => {
+  const columns = { id: 'integer', name: 'text', secret: 'text', updated_at: 'timestamp' }
+  async function saveAfter(p: Pipeline, act?: () => void) {
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({ columns } as never)
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(p)
+    const restart = vi.spyOn(api, 'setRestart').mockResolvedValue(p)
+    renderForm(p)
+    await screen.findByRole('checkbox', { name: 'copy secret' })
+    act?.()
+    const save = screen.getByText('Save changes') as HTMLButtonElement
+    await waitFor(() => expect(save.disabled).toBe(false))
+    fireEvent.click(save)
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    return { body: update.mock.calls[0][1], restart }
+  }
+  const chosen = (cols: string[]) => pipeline({ read_config: { cursor_column: 'updated_at', columns: cols } })
+
+  it('shows the saved choice and sends it back untouched', async () => {
+    const { body } = await saveAfter(chosen(['id', 'name', 'updated_at']), () => {
+      expect((screen.getByRole('checkbox', { name: 'copy secret' }) as HTMLInputElement).checked).toBe(false)
+      expect((screen.getByRole('checkbox', { name: 'copy name' }) as HTMLInputElement).checked).toBe(true)
+    })
+    expect(body.read_config).toEqual({ cursor_column: 'updated_at', columns: ['id', 'name', 'updated_at'] })
+  })
+
+  it('keeps the saved list though the source no longer has the column left out', async () => {
+    // Rebuilt from the table's columns it would be every column, a column added later included.
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({
+      columns: { id: 'integer', updated_at: 'timestamp' },
+    } as never)
+    const p = chosen(['id', 'updated_at'])
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(p)
+    renderForm(p)
+    await screen.findByRole('checkbox', { name: 'copy id' })
+    const save = screen.getByText('Save changes') as HTMLButtonElement
+    await waitFor(() => expect(save.disabled).toBe(false))
+    fireEvent.click(save)
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1].read_config).toEqual({
+      cursor_column: 'updated_at',
+      columns: ['id', 'updated_at'],
+    })
+  })
+
+  it('leaves a column out', async () => {
+    const { body } = await saveAfter(pipeline(), () =>
+      fireEvent.click(screen.getByRole('checkbox', { name: 'copy secret' })),
+    )
+    expect(body.read_config).toEqual({ cursor_column: 'updated_at', columns: ['id', 'name', 'updated_at'] })
+  })
+
+  it('copies every column again, any added later too, once none is left out', async () => {
+    const { body, restart } = await saveAfter(chosen(['id', 'name', 'updated_at']), () =>
+      fireEvent.click(screen.getByRole('checkbox', { name: 'copy secret' })),
+    )
+    expect(body.read_config).toEqual({ cursor_column: 'updated_at' })
+    expect(restart).not.toHaveBeenCalled()
+  })
+
+  it('offers to restart from the beginning when a column is copied again, and restarts if asked', async () => {
+    const { restart } = await saveAfter(chosen(['id', 'name', 'updated_at']), () => {
+      fireEvent.click(screen.getByRole('checkbox', { name: 'copy secret' }))
+      fireEvent.click(screen.getByRole('switch', { name: 'Restart from the beginning after saving' }))
+      expect(
+        screen.getByText(/so the rows already copied get secret\. Reads the whole table again\./),
+      ).toBeInTheDocument()
+    })
+    expect(restart).toHaveBeenCalledWith('p1', { from: 'start' })
+  })
+
+  it('says the column is saved but the restart is not when a run started in between', async () => {
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({ columns } as never)
+    const p = chosen(['id', 'name', 'updated_at'])
+    vi.spyOn(api, 'updatePipeline').mockResolvedValue(p)
+    vi.spyOn(api, 'setRestart').mockRejectedValue(new ApiError(409, 'Pipeline has a run in progress'))
+    const onSaved = vi.fn()
+    renderForm(p, onSaved)
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'copy secret' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Restart from the beginning after saving' }))
+    fireEvent.click(screen.getByText('Save changes'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /saved, but not set to restart from the beginning: Pipeline has a run in progress/,
+    )
+    expect(onSaved).toHaveBeenCalled()
+  })
+
+  it('offers no restart under APPEND, which leaves a row it has alone, and says so', async () => {
+    const p = { ...chosen(['id', 'name', 'updated_at']), write_mode: 'APPEND' } as Pipeline
+    const { restart } = await saveAfter(p, () => {
+      fireEvent.click(screen.getByRole('checkbox', { name: 'copy secret' }))
+      expect(screen.queryByRole('switch', { name: 'Restart from the beginning after saving' })).toBeNull()
+      expect(screen.getByText(/The rows already copied stay without secret/)).toBeInTheDocument()
+    })
+    expect(restart).not.toHaveBeenCalled()
+  })
+
+  it('says nothing of rows left without it under FULL_LOAD and REPLACE, which rewrites them', async () => {
+    const p = {
+      ...chosen(['id', 'name', 'updated_at']),
+      read_strategy: 'FULL_LOAD',
+      write_mode: 'REPLACE',
+    } as Pipeline
+    const { restart } = await saveAfter(p, () => {
+      fireEvent.click(screen.getByRole('checkbox', { name: 'copy secret' }))
+      expect(screen.queryByText(/stay without/)).toBeNull()
+      expect(screen.queryByRole('switch', { name: 'Restart from the beginning after saving' })).toBeNull()
+    })
+    expect(restart).not.toHaveBeenCalled()
+  })
+
+  it('sends a column that becomes both the key and the cursor once', async () => {
+    const p = pipeline({
+      primary_key_columns: ['updated_at'],
+      read_config: { cursor_column: 'updated_at', columns: ['id', 'name'] },
+    })
+    const { body } = await saveAfter(p)
+    expect(body.read_config).toEqual({ cursor_column: 'updated_at', columns: ['id', 'name', 'updated_at'] })
+  })
+
+  it('keeps the key and the cursor copied', async () => {
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({ columns } as never)
+    renderForm(pipeline())
+    for (const c of ['id', 'updated_at']) {
+      const box = (await screen.findByRole('checkbox', { name: `copy ${c}` })) as HTMLInputElement
+      expect(box.checked && box.disabled).toBe(true)
+    }
   })
 })

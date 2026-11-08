@@ -343,7 +343,9 @@ class PostgresSource(BaseSource):
             )
             params.extend([resume["cursor"], *resume["key"]])
         order = sql.SQL(", ").join([sql.SQL("{} NULLS LAST").format(c)] + [sql.Identifier(k) for k in keys])
-        query = sql.SQL("SELECT * FROM {}.{}").format(sql.Identifier(schema_name), sql.Identifier(table))
+        query = sql.SQL("SELECT {} FROM {}.{}").format(
+            self._select_list(), sql.Identifier(schema_name), sql.Identifier(table)
+        )
         if where is not None:
             query += sql.SQL(" WHERE ") + where
         query += sql.SQL(" ORDER BY {} LIMIT %s").format(order)
@@ -359,13 +361,19 @@ class PostgresSource(BaseSource):
             else None
         )
 
+    def _select_list(self) -> sql.Composable:
+        # Only the columns the pipeline copies: the rest never leave the database (#210).
+        if self.copied_columns is None:
+            return sql.SQL("*")
+        return sql.SQL(", ").join(sql.Identifier(c) for c in self.copied_columns)
+
     def _extract_query(self, stream: str, state: dict | None) -> Iterator[Record]:
         if state and state.get("row_limit"):
             yield from self._extract_capped(stream, state)
             return
         schema_name, table = self._locate(stream)
-        query = sql.SQL("SELECT * FROM {}.{}").format(
-            sql.Identifier(schema_name), sql.Identifier(table)
+        query = sql.SQL("SELECT {} FROM {}.{}").format(
+            self._select_list(), sql.Identifier(schema_name), sql.Identifier(table)
         )
         params: list = []
         if state and state.get("cursor_value") is not None:
@@ -380,8 +388,8 @@ class PostgresSource(BaseSource):
 
     def _snapshot(self, stream: str) -> Iterator[Record]:
         schema_name, table = self._locate(stream)
-        query = sql.SQL("SELECT * FROM {}.{}").format(
-            sql.Identifier(schema_name), sql.Identifier(table)
+        query = sql.SQL("SELECT {} FROM {}.{}").format(
+            self._select_list(), sql.Identifier(schema_name), sql.Identifier(table)
         )
         # Tagged INSERT so apply_changes upserts the pre-existing rows on the PK.
         yield from self._yield_rows(stream, query, [], Operation.INSERT, "dr_cdc_snapshot")

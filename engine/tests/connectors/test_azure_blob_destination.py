@@ -786,3 +786,12 @@ def test_a_row_breaking_a_constraint_of_a_table_already_there_names_no_value(lak
     assert "SECRET" not in str(caught.value) and "-5" not in str(caught.value)
     assert "SECRET" not in headline(str(caught.value))
 
+
+
+def test_a_column_missing_from_staging_keeps_its_values(lake):
+    # One the pipeline stopped copying (#210), or that left the source: a row updated without it
+    # keeps its value, and a row inserted since has none.
+    wide = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "secret": "text"})
+    _load(lake, [_rec({"id": 1, "name": "Ada", "secret": "s1"})], schema=wide)
+    _load(lake, [_rec({"id": 1, "name": "Ann"}), _rec({"id": 2, "name": "Bo"})])
+    assert _rows(lake, columns=("id", "name", "secret")) == [(1, "Ann", "s1"), (2, "Bo", None)]

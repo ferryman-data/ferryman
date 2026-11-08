@@ -605,10 +605,9 @@ class AzureSqlDestination(BaseDestination):
             src_nn = name in source_schema.not_null
             if src_nn and info["nullable"]:
                 if self._rows(f"SELECT TOP 1 1 FROM {final} WHERE {_qi(name)} IS NULL"):
-                    raise PipelineConfigError(
-                        f"Cannot set {schema}.{table}.{name} NOT NULL to match source: "
-                        f"the final table already contains NULLs (manual intervention required)"
-                    )
+                    # Rows not read since it was empty: nullable until a read fills them, as on
+                    # Postgres.
+                    continue
                 self._alter(
                     schema, table, name, self._column_def(name, info["type"], False, info["collation"]),
                     "make it NOT NULL, as at the source",

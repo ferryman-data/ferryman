@@ -13,6 +13,17 @@ export function restartText(restart: Restart, readStrategy: string): string {
   return `The next run reads past ${restart.cursor_column} ${restart.cursor_value}${when}.`
 }
 
+// What a restart from the beginning reads, and deletes, said the same way in the Restart dialog and
+// the edit form's offer.
+export function fromBeginningText(readStrategy: string, deleteStrategy: string): string {
+  return CHANGE_READS.includes(readStrategy)
+    ? 'Takes a new snapshot of the table, then streams changes.' +
+        (deleteStrategy === 'HARD_DELETE'
+          ? ' Rows the source no longer has are deleted from the destination.'
+          : '')
+    : 'Reads the whole table again.'
+}
+
 // Strategies with a position to restart from; FULL_LOAD reads everything every run.
 export const canRestart = (readStrategy: string) =>
   readStrategy === 'INCREMENTAL' || CHANGE_READS.includes(readStrategy)

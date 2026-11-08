@@ -15,6 +15,7 @@ const draft: WizardDraft = {
   deleteStrategy: 'IGNORE',
   typeChange: 'REBUILD',
   primaryKey: ['id'],
+  leftOut: ['secret'],
   scheduleType: 'FIXED_INTERVAL',
   intervalSeconds: 900,
   slaSeconds: 3600,

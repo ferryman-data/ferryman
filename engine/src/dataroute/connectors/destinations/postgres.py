@@ -659,10 +659,10 @@ class PostgresDestination(BaseDestination):
                     )
                 )
                 if cur.fetchone() is not None:
-                    raise PipelineConfigError(
-                        f"Cannot set {schema}.{table}.{name} NOT NULL to match source: "
-                        f"the final table already contains NULLs (manual intervention required)"
-                    )
+                    # Rows not read since it was empty, a column copied again (#210) or one the
+                    # source tightened: it stays nullable until a read fills them, and a later run
+                    # sets it.
+                    continue
                 cur.execute(
                     sql.SQL("ALTER TABLE {} ALTER COLUMN {} SET NOT NULL").format(
                         final_ident, sql.Identifier(name)
