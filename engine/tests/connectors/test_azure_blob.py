@@ -695,6 +695,22 @@ def test_a_value_in_a_column_left_out_never_fails_the_read(storage, mocker):
     assert [(r["id"], "n" in r) for r in rows] == [(1, False), (2, False)]
 
 
+def test_a_column_the_newest_files_lack_never_fails_a_read_with_a_column_list(storage, mocker):
+    # Every column copied, an older file's extra column stops the run: its values would be lost. A
+    # list (#210) never copies it, as it never copies a column the source adds later.
+    mocker.patch.object(azure_blob, "_SAMPLE_FILES", 1)
+    storage.put("sales/a.csv", b"id,extra\n1,x\n", NOW - timedelta(hours=2))
+    storage.put("sales/b.csv", b"id\n2\n", NOW - timedelta(hours=1))
+    source = _source()
+    source.discover("sales")
+    with pytest.raises(PipelineConfigError, match="has a column the folder's newest files don't"):
+        _rows(source)
+    source = _source()
+    source.discover("sales")
+    source.copied_columns = ["id", "_file", "_file_row", "_file_modified_at"]
+    assert sorted(r["id"] for r in _rows(source)) == ["1", "2"]
+
+
 @pytest.mark.parametrize("line, match", [
     (b"[1, 2]", "line 1 is not a JSON object"),
     (b'{"a": NaN}', "line 1 isn't JSON"),

@@ -678,7 +678,8 @@ class AzureBlobSource(BaseSource):
                     if payload:
                         yield self._record(stream, blob, row_number, {PAYLOAD_COLUMN: JsonText(_json_text(row))})
                         continue
-                    unknown = [c for c in row if c not in data_columns]
+                    # A column list never copies a column the newest files don't have (#210).
+                    unknown = [c for c in row if c not in data_columns] if self.copied_columns is None else []
                     if unknown:
                         raise PipelineConfigError(
                             f"{blob.name} has a column the folder's newest files don't ({unknown[0]}): "
@@ -1224,7 +1225,7 @@ class AzureBlobSource(BaseSource):
                         row_version = row.pop("_commit_version")
                         row.pop("_commit_timestamp")
                         row.pop("_rank")
-                    unknown = [c for c in row if c not in data_columns]
+                    unknown = [c for c in row if c not in data_columns] if self.copied_columns is None else []
                     if unknown:
                         raise PipelineConfigError(
                             f"{folder} has a column its schema didn't when the pipeline read it ({unknown[0]}): "
