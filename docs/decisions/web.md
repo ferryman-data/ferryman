@@ -604,5 +604,6 @@ Issue #105, from the 2026-10-27 audit.
 - **Narrow:** below 1024px the tree stacks above the pane. Choosing a table there scrolls the pane into view; choosing a connection or schema doesn't, since it opens in the tree, where the user is.
 - **Headings:** the chosen node is the pane's card title (`h2`); its sections (Columns, Tables DataRoute writes here) are `h2.label`.
 - **Copilot's review of #218:** a restricted connection's "Tables DataRoute writes here" now loads (from the control plane, not through the connection); a table's pane keeps the neutral "DataRoute table" mark when pipelines aren't shown; the pipeline's facts are keyed by its id, so going back to a table already described never shows the other table's pipeline.
+- **Its second review:** "Only the first tables found are listed" sits outside the node's list, so a listing cut short says so when the filter or an empty answer leaves nothing in it.
 - **Allow nulls:** a table's columns say whether each allows nulls in the databases' own word, under **Allow nulls**, with a check for yes and nothing shown for no (a visually hidden "No" for assistive tech). The first version said "Empty values: Allowed / Not allowed", the wording the run details use for a schema change; in a catalog of database tables the user wanted the convention people read in database tools.
 

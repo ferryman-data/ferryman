@@ -288,12 +288,14 @@ export default function Catalog() {
                                           </TreeNode>
                                         )
                                       })}
-                                      {tLoad?.data?.cut && (
-                                        <li className="tree-note muted small">
-                                          Only the first tables found are listed
-                                        </li>
-                                      )}
                                     </Loaded>
+                                    {/* Outside Loaded, so a listing cut short says so even when
+                                        nothing in it shows (none found, or all filtered out). */}
+                                    {tLoad?.data?.cut && (
+                                      <li className="tree-note muted small">
+                                        Only the first tables found are listed
+                                      </li>
+                                    )}
                                   </TreeNode>
                                 )
                               })}

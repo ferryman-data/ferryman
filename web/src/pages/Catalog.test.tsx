@@ -254,6 +254,20 @@ describe('Catalog', () => {
     expect(await within(tree()).findByRole('button', { name: 'sales' })).toBeInTheDocument()
   })
 
+  it('says a listing was cut short even when the filter leaves nothing of it', async () => {
+    setup()
+    vi.mocked(api.listDestinationTables).mockResolvedValue({
+      cut: true,
+      pipelines_shown: true,
+      tables: [{ name: 'theirs', dataroute: false, rows: null, pipeline: null }],
+    })
+    fireEvent.click(screen.getByRole('switch', { name: 'Only tables DataRoute writes or wrote' }))
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'Open warehouse' }))
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'Open analytics' }))
+    expect(await within(tree()).findByText('No table DataRoute writes or wrote')).toBeInTheDocument()
+    expect(within(tree()).getByText('Only the first tables found are listed')).toBeInTheDocument()
+  })
+
   it('lists a connection the user may not use, and reads nothing from it', async () => {
     const { namespaces } = setup([conn({ usable: false, access_roles: [] })])
     const node = await within(tree()).findByRole('button', { name: /^warehouse/ })
