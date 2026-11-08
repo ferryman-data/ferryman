@@ -169,6 +169,47 @@ describe('Catalog', () => {
     expect(within(tree()).getByRole('button', { name: 'orders' })).toBeInTheDocument()
   })
 
+  it("shows a table's own pipeline when another table's was shown before", async () => {
+    setup()
+    vi.mocked(api.listDestinationTables).mockResolvedValue({
+      ...tables,
+      tables: [
+        tables.tables[0],
+        { name: 'refunds', dataroute: true, rows: 3, pipeline: { id: 'p2', name: 'refunds copy' } },
+      ],
+    })
+    vi.mocked(api.describeDestinationTable).mockImplementation(async (_c, _n, name) => ({
+      ...orders,
+      name,
+      pipeline: name === 'orders' ? orders.pipeline : { id: 'p2', name: 'refunds copy' },
+    }))
+    // Going back to a table already described keeps the pane mounted: its pipeline is asked for
+    // again and doesn't answer, so the other table's must not stay on screen meanwhile.
+    let asked = 0
+    vi.mocked(api.getPipeline).mockImplementation((id) => {
+      asked += 1
+      if (asked > 2) return new Promise<Pipeline>(() => {})
+      const source = id === 'p1' ? 'crm' : 'billing'
+      return Promise.resolve({
+        id,
+        stream: id,
+        source_connection_name: source,
+        reads_from: null,
+        last_run: null,
+      } as unknown as Pipeline)
+    })
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'analytics' }))
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'orders' }))
+    expect(await within(pane()).findByText('crm ·')).toBeInTheDocument()
+    fireEvent.click(within(tree()).getByRole('button', { name: 'refunds' }))
+    expect(await within(pane()).findByText('billing ·')).toBeInTheDocument()
+    expect(within(pane()).queryByText('crm ·')).toBeNull()
+    fireEvent.click(within(tree()).getByRole('button', { name: 'orders' }))
+    await within(pane()).findByRole('heading', { name: 'analytics.orders' })
+    expect(within(pane()).queryByText('billing ·')).toBeNull()
+  })
+
   it('never says "no pipeline" to someone who may not view pipelines', async () => {
     signInAs(['connections:view', 'connections:use'])
     setup()
@@ -187,6 +228,17 @@ describe('Catalog', () => {
     expect(within(pane()).queryByText('No pipeline')).toBeNull()
     expect(within(pane()).getAllByText('DataRoute table')).toHaveLength(2)
     expect(within(pane()).queryByRole('columnheader', { name: 'Pipeline' })).toBeNull()
+
+    // Opening one keeps the mark, still without naming a pipeline.
+    vi.mocked(api.describeDestinationTable).mockResolvedValue({
+      ...orders,
+      pipeline: null,
+      pipelines_shown: false,
+    })
+    fireEvent.click(within(tree()).getByRole('button', { name: 'orders' }))
+    await within(pane()).findByRole('heading', { name: 'analytics.orders' })
+    expect(within(pane()).getByText('DataRoute table')).toBeInTheDocument()
+    expect(within(pane()).queryByText('No pipeline')).toBeNull()
   })
 
   it('shows a level that fails on its own node, and the rest still opens', async () => {
@@ -210,6 +262,8 @@ describe('Catalog', () => {
     fireEvent.click(node)
     expect(await within(pane()).findByText(/You don't have access to this connection/)).toBeInTheDocument()
     expect(namespaces).not.toHaveBeenCalled()
+    // What DataRoute writes there comes from the control plane, not through the connection.
+    expect(await within(pane()).findByRole('link', { name: 'orders copy' })).toBeInTheDocument()
   })
 
   it('opens and closes a node from its own toggle without choosing it', async () => {

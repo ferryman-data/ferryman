@@ -221,7 +221,14 @@ export default function Catalog() {
                             selected={selectionKey(selected) === selectionKey(connSel)}
                             // A connection the user may not use is listed, and nothing reads it.
                             onToggle={conn.usable ? () => toggle(connSel) : undefined}
-                            onSelect={() => (conn.usable ? choose(connSel) : setSelected(connSel))}
+                            // What DataRoute writes there is the control plane's, not read through it.
+                            onSelect={() => {
+                              if (conn.usable) choose(connSel)
+                              else {
+                                setSelected(connSel)
+                                loadTargets(conn)
+                              }
+                            }}
                           >
                             <Loaded load={nsLoad} empty={`No ${nsWord(catalog, conn)} it can see`}>
                               {(nsLoad?.data ?? []).map((namespace) => {
@@ -653,8 +660,18 @@ function Pane({
                 </dd>
               </div>
             )}
+            {!info.pipelines_shown && info.dataroute && (
+              <div>
+                <dt>DataRoute</dt>
+                <dd>
+                  <MarkTag mark="dataroute" />
+                </dd>
+              </div>
+            )}
           </dl>
-          {info.pipeline && <PipelineFacts id={info.pipeline.id} />}
+          {/* Keyed: another table's pipeline starts afresh, and a slower answer for the last
+              one can't land on it. */}
+          {info.pipeline && <PipelineFacts key={info.pipeline.id} id={info.pipeline.id} />}
           <h2 className="label">Columns</h2>
           <div className="table-scroll">
             <table className="grid col-table">
