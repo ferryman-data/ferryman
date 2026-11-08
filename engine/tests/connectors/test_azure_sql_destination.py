@@ -937,3 +937,14 @@ def test_the_catalog_describes_a_table_and_knows_one_it_lacks(cfg):
     ]
     assert table.key == ["id", "region"]
     assert table.rows == 1 and table.bytes is None and table.dataroute is False
+
+
+def test_the_catalog_names_a_clr_type_column(cfg):
+    # geography, geometry and hierarchyid share one system_type_id, which TYPE_NAME can't name.
+    _sql(cfg, "CREATE TABLE {s}.places (id int NOT NULL PRIMARY KEY, spot geography NULL, node hierarchyid NULL)")
+    dest = _dest(cfg)
+    try:
+        table = dest.describe_table(cfg["schema"], "places")
+    finally:
+        dest.close()
+    assert [(c.name, c.type) for c in table.columns] == [("id", "int"), ("spot", "geography"), ("node", "hierarchyid")]

@@ -426,7 +426,9 @@ class AzureSqlDestination(BaseDestination):
         columns = [
             CatalogColumn(name=name, type=_format_type(type_name, max_length, precision, scale), nullable=bool(null))
             for name, type_name, max_length, precision, scale, null in self._rows(
-                "SELECT name, TYPE_NAME(system_type_id), max_length, precision, scale, is_nullable "
+                # user_type_id names a CLR type (geography, geometry, hierarchyid), which share one
+                # system_type_id that TYPE_NAME can't name.
+                "SELECT name, TYPE_NAME(user_type_id), max_length, precision, scale, is_nullable "
                 "FROM sys.columns WHERE object_id = ? ORDER BY column_id",
                 object_id,
             )

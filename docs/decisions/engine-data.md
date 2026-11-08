@@ -596,4 +596,9 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Delta:** a container's tables are its folders holding a `_delta_log`, found in the first 50,000 names (`_CATALOG_LIST_LIMIT`, as the source's folder picker), said as `cut`. Each table is opened `without_files` (deltalake 1.6.6) for its schema only. `_tables` and `_DELTA_LOG` moved to `connectors/blob.py`, shared by the source and the destination instead of copied.
 - **Who:** the routes take `connections:use` and the connection's `access_roles`, as every other use of its credentials. The pipeline writing a table comes from the control plane (`places.targets_on`, every connection to that database) and only for someone holding `pipelines:view`; without it a table with DataRoute's columns is never called "no pipeline" (`pipelines_shown`). The nav and the route guard are any-of, so requiring both permissions would have meant a second guard mode; the server answering with what the viewer may see keeps the one.
 - **"No pipeline", not "soft deleted":** soft delete already names the `SOFT_DELETE` strategy, which marks rows.
+- **Copilot's review of #218:**
+  - A partitioned Postgres table measured 0 bytes: its rows are in its partitions. Its size is now theirs (`pg_partition_tree`, which lists nothing for a table that isn't partitioned).
+  - A Postgres primary key with `INCLUDE` columns listed them as key columns; the key is the first `indnkeyatts`, as the destination's other key queries read it.
+  - A SQL Server CLR column (`geography`, `geometry`, `hierarchyid`) has a `system_type_id` that `TYPE_NAME` can't name, and describing the table failed; it is named by `user_type_id`.
+  - **Not done:** listing a Delta table at a container's top (`_tables`' `""`). DataRoute never writes one there, and the Blob Storage source refuses to read a container that is one, so it would be a table with no name in a tree of things DataRoute can use.
 

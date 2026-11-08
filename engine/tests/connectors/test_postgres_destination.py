@@ -2180,6 +2180,25 @@ def test_the_catalog_describes_a_table_and_knows_one_it_lacks(pg_config):
     assert table.rows == 1 and table.bytes > 0 and table.dataroute is False
 
 
+def test_the_catalog_keeps_include_columns_out_of_the_key_and_sizes_a_partitioned_table(pg_config):
+    _exec(
+        pg_config,
+        "CREATE TABLE public.notes (id int, note text, PRIMARY KEY (id) INCLUDE (note))",
+        "CREATE TABLE public.events (id int, at date, payload text) PARTITION BY RANGE (at)",
+        "CREATE TABLE public.events_2026 PARTITION OF public.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+        "INSERT INTO public.events SELECT g, '2026-06-01', repeat('x', 200) FROM generate_series(1, 500) g",
+    )
+    dest = _catalog(pg_config)
+    try:
+        notes = dest.describe_table("public", "notes")
+        events = dest.describe_table("public", "events")
+    finally:
+        dest.close()
+    assert notes.key == ["id"]
+    # Its rows live in its partition: measured on the parent alone it was 0 bytes.
+    assert events.bytes > 8192
+
+
 def test_the_catalog_never_shows_where_dataroutes_own_tables_live(pg_config, monkeypatch):
     _as_control_plane(monkeypatch, pg_config, allow=True)
     _exec(pg_config, "CREATE TABLE dst.facts (id int)")

@@ -452,8 +452,11 @@ class PostgresDestination(BaseDestination):
         try:
             with self._conn.cursor() as cur:
                 cur.execute(
+                    # A partitioned table holds no rows itself: its bytes are its partitions'
+                    # (pg_partition_tree lists nothing for a table that isn't partitioned).
                     "SELECT c.oid, CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples::bigint END, "
-                    "pg_total_relation_size(c.oid) "
+                    "CASE WHEN c.relkind = 'p' THEN (SELECT sum(pg_total_relation_size(p.relid))::bigint "
+                    "FROM pg_partition_tree(c.oid) p) ELSE pg_total_relation_size(c.oid) END "
                     "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
                     "WHERE n.nspname = %s AND c.relname = %s AND c.relkind IN ('r', 'p')",
                     (namespace, table),
@@ -469,8 +472,10 @@ class PostgresDestination(BaseDestination):
                 )
                 columns = [CatalogColumn(name=n, type=t, nullable=null) for n, t, null in cur.fetchall()]
                 cur.execute(
+                    # The key columns only, in key order: an INCLUDE column sits after indnkeyatts.
                     "SELECT a.attname FROM pg_index i "
-                    "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey) "
+                    "JOIN pg_attribute a ON a.attrelid = i.indrelid "
+                    "AND a.attnum = ANY ((i.indkey::int2[])[0:i.indnkeyatts - 1]) "
                     "WHERE i.indrelid = %s AND i.indisprimary "
                     "ORDER BY array_position(i.indkey::int2[], a.attnum)",
                     (oid,),
