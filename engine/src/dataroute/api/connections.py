@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from dataroute import cloud
 from dataroute.api.cloud_credentials import can_attach
 from dataroute.api.connection_access import check_access_roles, require_use
-from dataroute.api.places import assert_not_its_source, moved, others_writing, same_place, target_label, targets_on
+from dataroute.api.places import assert_not_its_source, moved, others_writing, same_name, target_label, targets_on
 from dataroute.api.principal import Principal
 from dataroute.connectors.base import BaseSource
 from dataroute.connectors.registry import get_registry
@@ -746,9 +746,15 @@ def _destination_catalog(session, fernet, tenant_id, conn_id, read, with_pipelin
                 pass
     written = targets_on(session, dst, row) if with_pipelines else []
 
+    # Narrowed to the namespace once: a schema's listing checks each table against its own
+    # schema's pipelines, not every one on the database.
+    in_namespace: dict = {}
+
     def pipeline_of(namespace, table):
-        for pid, name, _, ns, tbl in written:
-            if same_place(dst, (ns, tbl), (namespace, table)):
+        if namespace not in in_namespace:
+            in_namespace[namespace] = [(pid, name, tbl) for pid, name, _, ns, tbl in written if same_name(dst, ns, namespace)]
+        for pid, name, tbl in in_namespace[namespace]:
+            if same_name(dst, tbl, table):
                 return {"id": str(pid), "name": name}
         return None
 
