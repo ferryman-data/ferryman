@@ -230,6 +230,29 @@ describe('Alerts', () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith('c1', { enabled: false }))
   })
 
+  it('changes the webhook URL in a dialog that keeps the URL typed when it is refused', async () => {
+    signInAs('ADMIN')
+    stub()
+    const update = vi
+      .spyOn(api, 'updateAlertChannel')
+      .mockRejectedValueOnce(new ApiError(422, 'Enter an https URL'))
+      .mockResolvedValueOnce(channel())
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Change the webhook URL of data-oncall' }))
+    const dialog = screen.getByRole('dialog', { name: 'Change webhook URL' })
+    const save = within(dialog).getByRole('button', { name: 'Change URL' }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    fireEvent.change(within(dialog).getByLabelText('New webhook URL'), {
+      target: { value: '  https://hooks.example.com/new  ' },
+    })
+    fireEvent.click(save)
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Enter an https URL')
+    expect(within(dialog).getByLabelText('New webhook URL')).toHaveValue('  https://hooks.example.com/new  ')
+    fireEvent.click(save)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(update).toHaveBeenLastCalledWith('c1', { url: 'https://hooks.example.com/new' })
+  })
+
   // It closed before the request and toasted a refusal; it stays open now, as a pipeline delete's.
   it('deletes a channel from the dialog, which keeps a refusal', async () => {
     signInAs('ADMIN')

@@ -105,6 +105,42 @@ describe('Runs page', () => {
     await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 10 })))
   })
 
+  function chooseOption(label: string, option: string) {
+    fireEvent.click(screen.getByLabelText(label))
+    const choice = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
+      (o) => o.querySelector('.select-label')?.textContent === option,
+    )
+    fireEvent.click(choice as HTMLElement)
+  }
+
+  it('goes back to the first page on a new filter, and clears the filters from an empty result', async () => {
+    const listRuns = stub(25, [run()])
+    render(<Runs />, { wrapper: MemoryRouter })
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('Next'))
+    await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 10 })))
+
+    listRuns.mockResolvedValue({ items: [], total: 0 })
+    chooseOption('Filter by status', 'Failed')
+    await waitFor(() =>
+      expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'FAILED', offset: 0 })),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(listRuns.mock.lastCall?.[0]?.status).toBeFalsy())
+  })
+
+  it('goes back to the first page when the page size changes', async () => {
+    const listRuns = stub(60, [run()])
+    render(<Runs />, { wrapper: MemoryRouter })
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('Next'))
+    await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 10 })))
+    chooseOption('Rows per page', '25')
+    await waitFor(() =>
+      expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0, limit: 25 })),
+    )
+  })
+
   it('surfaces a load failure', async () => {
     vi.spyOn(api, 'listRuns').mockRejectedValue(new Error('gateway timeout'))
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
