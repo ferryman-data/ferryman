@@ -397,6 +397,8 @@ function TreeNode({
           type="button"
           className="tree-name"
           aria-current={selected ? 'true' : undefined}
+          // Choosing a node opens it too, so the name says whether it is open, as its chevron does.
+          aria-expanded={onToggle ? expanded : undefined}
           onClick={onSelect}
           onKeyDown={(e) => {
             if (onToggle && e.key === 'ArrowRight' && !expanded) onToggle()

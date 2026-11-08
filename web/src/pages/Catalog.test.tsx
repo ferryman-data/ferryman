@@ -280,6 +280,17 @@ describe('Catalog', () => {
     expect(await within(pane()).findByRole('link', { name: 'orders copy' })).toBeInTheDocument()
   })
 
+  it('says on the name whether a node is open, since choosing it opens it', async () => {
+    setup([conn({}), conn({ id: 'r', name: 'restricted', usable: false, access_roles: [] })])
+    const name = await within(tree()).findByRole('button', { name: 'warehouse' })
+    expect(name).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(name)
+    await within(tree()).findByRole('button', { name: 'analytics' })
+    expect(name).toHaveAttribute('aria-expanded', 'true')
+    // A node that can't open says nothing of it.
+    expect(within(tree()).getByRole('button', { name: /^restricted/ })).not.toHaveAttribute('aria-expanded')
+  })
+
   it('asks once for a level opened by its chevron and then chosen while it loads', async () => {
     const { namespaces } = setup()
     fireEvent.click(await within(tree()).findByRole('button', { name: 'Open warehouse' }))
