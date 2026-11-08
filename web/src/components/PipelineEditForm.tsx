@@ -256,10 +256,10 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   // Columns copied again after being left out: the rows already copied have none of their values.
   const copiedAgain = savedColumns && schemaKnown ? copied.filter((c) => !savedColumns.includes(c)) : []
   const [refill, setRefill] = useState(false)
-  // Only a MERGE writes a row it already has, so only a MERGE fills them from a re-read; a full
-  // load already re-reads every run.
+  // A re-read fills them under MERGE, which updates a row it has; a full load re-reads every run
+  // (REPLACE, only offered with it, rewrites every row). APPEND never touches a row it has.
   const offerRefill = copiedAgain.length > 0 && readStrategy !== 'FULL_LOAD' && writeMode === 'MERGE'
-  const unfilled = copiedAgain.length > 0 && writeMode !== 'MERGE'
+  const unfilled = copiedAgain.length > 0 && writeMode === 'APPEND'
 
   const canSave =
     Boolean(name.trim()) &&

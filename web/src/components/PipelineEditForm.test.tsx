@@ -741,6 +741,20 @@ describe('PipelineEditForm column choice (#210)', () => {
     expect(restart).not.toHaveBeenCalled()
   })
 
+  it('says nothing of rows left without it under FULL_LOAD and REPLACE, which rewrites them', async () => {
+    const p = {
+      ...chosen(['id', 'name', 'updated_at']),
+      read_strategy: 'FULL_LOAD',
+      write_mode: 'REPLACE',
+    } as Pipeline
+    const { restart } = await saveAfter(p, () => {
+      fireEvent.click(screen.getByRole('checkbox', { name: 'copy secret' }))
+      expect(screen.queryByText(/stay without/)).toBeNull()
+      expect(screen.queryByRole('switch', { name: 'Restart from the beginning after saving' })).toBeNull()
+    })
+    expect(restart).not.toHaveBeenCalled()
+  })
+
   it('sends a column that becomes both the key and the cursor once', async () => {
     const p = pipeline({
       primary_key_columns: ['updated_at'],
