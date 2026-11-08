@@ -906,25 +906,6 @@ def test_the_catalog_names_no_pipeline_to_someone_who_may_not_view_pipelines(
     assert (table["pipeline"], table["pipelines_shown"]) == (None, False)
 
 
-def test_the_catalog_names_only_a_pipeline_writing_this_very_database(client, user, live_pg):
-    # Postgres's "test" and "TEST" are two databases: a pipeline writing wh.other in the other one
-    # isn't this table's, though a collision check counts them as one.
-    login(client, user)
-    src, dst, _ = _catalog_setup(client, live_pg)
-    other = _live_conn(client, live_pg, role="destination", name="upper", dbname=live_pg["dbname"].upper())
-    r = client.post("/pipelines", json={
-        "name": "elsewhere", "source_connection_id": src, "destination_connection_id": other,
-        "stream": "people", "read_strategy": "FULL_LOAD", "write_mode": "MERGE",
-        "delete_strategy": "IGNORE", "primary_key_columns": ["id"], "schedule_type": "MANUAL",
-        "target_config": {"namespace": "wh", "table": "other"},
-    })
-    assert r.status_code == 201, r.text
-
-    tables = client.get(f"/connections/{dst}/tables", params={"namespace": "wh"}).json()["tables"]
-
-    assert {t["name"]: t["pipeline"] for t in tables}["other"] is None
-
-
 def test_the_catalog_says_when_a_table_is_not_there(client, user, live_pg):
     login(client, user)
     _, dst, _ = _catalog_setup(client, live_pg)

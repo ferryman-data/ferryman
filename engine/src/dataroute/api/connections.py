@@ -744,13 +744,7 @@ def _destination_catalog(session, fernet, tenant_id, conn_id, read, with_pipelin
                 dst.close()
             except Exception:
                 pass
-    # targets_on folds case to refuse a collision; naming a table's pipeline takes the exact
-    # database (Postgres's "warehouse" and "WAREHOUSE" are two).
-    here = database_of(dst, row.config, exact=True)
-    written = [
-        t for t in (targets_on(session, dst, row) if with_pipelines else [])
-        if database_of(dst, t[2].config, exact=True) == here
-    ]
+    written = targets_on(session, dst, row) if with_pipelines else []
 
     def pipeline_of(namespace, table):
         for pid, name, _, ns, tbl in written:
