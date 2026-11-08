@@ -8,6 +8,8 @@ from sqlalchemy.orm import aliased
 
 from dataroute.alerts import record_run_finished
 from dataroute.api.queued import cancel_queued
+from dataroute.connectors.registry import get_registry
+from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.run_claim import RunClaim
@@ -21,7 +23,24 @@ def _iso(dt):
     return dt.isoformat() if dt is not None else None
 
 
-def _serialize(r, pipeline, retry=None, next_attempt_at=None) -> dict:
+def _checkpoint_view(checkpoint: dict | None, connector: str | None) -> dict | None:
+    # The checkpoint as runs show it. Its discovery is the source's (a Blob Storage folder's lists
+    # the files of the last 10 minutes: about 1 MB in a busy folder, sent on every poll of a run
+    # list), so the source says what of it to show; one no longer installed, or not named, shows
+    # none of it rather than all.
+    if not checkpoint or not isinstance(checkpoint.get("discovery"), dict):
+        return checkpoint
+    rest = {k: v for k, v in checkpoint.items() if k != "discovery"}
+    if connector is None:
+        return rest
+    try:
+        summary = get_registry().get_source(connector).discovery_summary(checkpoint["discovery"])
+    except Exception:
+        return rest
+    return {**rest, "discovery": summary}
+
+
+def _serialize(r, pipeline, retry=None, next_attempt_at=None, connector=None) -> dict:
     return {
         "id": str(r.id),
         "pipeline_id": str(r.pipeline_id),
@@ -46,7 +65,7 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None) -> dict:
         "records_updated": r.records_updated,
         "records_deleted": r.records_deleted,
         "error_message": r.error_message,
-        "checkpoint_data": r.checkpoint_data,
+        "checkpoint_data": _checkpoint_view(r.checkpoint_data, connector),
         "schema_changes": r.schema_changes,
     }
 
@@ -96,8 +115,15 @@ def _serialize_page(session, runs) -> list[dict]:
         for p in session.scalars(select(Pipeline).where(Pipeline.id.in_({r.pipeline_id for r in runs})))
     }
     following = _following_runs(session, runs)
+    connectors = dict(
+        session.execute(
+            select(Connection.id, Connection.connector).where(
+                Connection.id.in_({p.source_config_id for p in pipelines.values()})
+            )
+        ).all()
+    )
     return [
-        _serialize(r, p, *_retry_state(r, p, following.get(r.id)))
+        _serialize(r, p, *_retry_state(r, p, following.get(r.id)), connector=connectors.get(p.source_config_id))
         for r in runs
         for p in (pipelines[r.pipeline_id],)
     ]

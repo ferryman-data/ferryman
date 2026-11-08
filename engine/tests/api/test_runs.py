@@ -572,3 +572,64 @@ def test_run_stats_total_the_tenants_successful_runs_across_its_pipelines(client
         "records_deleted": 2,
     }
     assert body["changes_counted_since"] is not None
+
+
+def _seed_checkpoint(api_engine, tenant_id, connector, checkpoint):
+    with Session(api_engine) as s:
+        sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant_id, name="cs", connector=connector, config={})
+        dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name="cd", connector="postgres", config={})
+        s.add_all([sc, dc])
+        s.flush()
+        p = Pipeline(
+            id=uuid.uuid4(), tenant_id=tenant_id, name="checkpointed", source_config_id=sc.id,
+            destination_config_id=dc.id, stream="sales", read_strategy=ReadStrategy.INCREMENTAL,
+            read_config={"cursor_column": "_file_modified_at"}, primary_key_columns=["_file", "_file_row"],
+            write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
+            schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        )
+        s.add(p)
+        s.flush()
+        s.add(PipelineRun(
+            id=uuid.uuid4(), tenant_id=tenant_id, pipeline_id=p.id, status=RunStatus.SUCCEEDED,
+            queued_at=datetime.now(timezone.utc), checkpoint_data=checkpoint,
+        ))
+        s.commit()
+        return str(p.id)
+
+
+_WATERMARK = {"cursor_column": "_file_modified_at", "cursor_value": "2026-11-07T12:00:00+00:00"}
+_SEEN = [[f"sales/{i}.csv", f"0x{i}", "2026-11-07T12:00:00+00:00"] for i in range(3)]
+
+
+def test_a_folder_s_files_read_show_as_how_many(client, user, api_engine):
+    # A busy folder's list runs to thousands of files a run, sent on every poll of a run list (#207).
+    discovery = {"newest": "2026-11-07T12:00:00+00:00", "seen": _SEEN, "from": "2026-11-07T11:00:00+00:00"}
+    pid = _seed_checkpoint(api_engine, user.tenant_id, "azureblob", {**_WATERMARK, "discovery": discovery})
+    _login(client, user)
+    for url in ("/runs", f"/pipelines/{pid}/runs"):
+        [run] = [r for r in client.get(url).json()["items"] if r["pipeline_id"] == pid]
+        assert run["checkpoint_data"] == {
+            **_WATERMARK,
+            "discovery": {"newest": "2026-11-07T12:00:00+00:00", "from": "2026-11-07T11:00:00+00:00", "seen_files": 3},
+        }
+
+
+def test_a_source_without_a_summary_shows_its_discovery_whole(client, user, api_engine):
+    pid = _seed_checkpoint(api_engine, user.tenant_id, "postgres", {**_WATERMARK, "discovery": {"from": "x"}})
+    _login(client, user)
+    [run] = client.get(f"/pipelines/{pid}/runs").json()["items"]
+    assert run["checkpoint_data"]["discovery"] == {"from": "x"}
+
+
+def test_a_connector_no_longer_installed_shows_no_discovery(client, user, api_engine):
+    pid = _seed_checkpoint(api_engine, user.tenant_id, "gone", {**_WATERMARK, "discovery": {"seen": _SEEN}})
+    _login(client, user)
+    [run] = client.get(f"/pipelines/{pid}/runs").json()["items"]
+    assert run["checkpoint_data"] == _WATERMARK
+
+
+def test_a_checkpoint_without_discovery_shows_as_it_is(client, user, api_engine):
+    pid = _seed_checkpoint(api_engine, user.tenant_id, "azureblob", _WATERMARK)
+    _login(client, user)
+    [run] = client.get(f"/pipelines/{pid}/runs").json()["items"]
+    assert run["checkpoint_data"] == _WATERMARK

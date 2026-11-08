@@ -190,6 +190,12 @@ class BaseSource(ABC):
         return []
 
     @classmethod
+    def discovery_summary(cls, discovery: dict) -> dict:
+        # What a run's checkpoint shows of its discovery_checkpoint() through the API: all of it,
+        # unless the source keeps more there than a person reads.
+        return discovery
+
+    @classmethod
     def stream_place(cls, stream: str) -> str:
         # The table a stream names, as a read finds it: what effective_source compares. Default:
         # the stream itself.
