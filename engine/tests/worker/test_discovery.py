@@ -263,3 +263,15 @@ def test_a_run_queued_before_the_latest_checkpoint_keeps_no_place_and_leaves_tha
     assert newer.checkpoint_data["discovery"] == PLACE_2
     assert "discovery" not in latest.checkpoint_data
     assert source.given == [None, PLACE_1, PLACE_2, PLACE_2]
+
+
+def test_a_checkpoint_without_a_place_drops_the_last_one_s(session, tenant):
+    # The latest checkpoint is this run's whether or not the source gave it a place: the older
+    # one's is then read by nothing.
+    pipeline = _pipeline(session, tenant)
+    source = _FindingSource([PLACE_1])
+    first = _run_once(session, pipeline, source)
+    second = _run_once(session, pipeline, source)
+    session.refresh(first)
+    assert "discovery" not in first.checkpoint_data
+    assert "discovery" not in second.checkpoint_data
