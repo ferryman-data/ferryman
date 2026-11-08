@@ -660,6 +660,7 @@ class AzureBlobSource(BaseSource):
         else:
             together = 0
         data_columns = {c: t for c, t in schema.columns.items() if c not in _PROVENANCE}
+        typed = self._copied(data_columns)
         payload = options.get("json_columns") == "payload"
         count = 0
         fetched = self._fetched(container, files)
@@ -686,7 +687,7 @@ class AzureBlobSource(BaseSource):
                             f"columns come from the newest {_SAMPLE_FILES} files"
                         )
                     values = {}
-                    for column, pg_type in self._copied(data_columns).items():
+                    for column, pg_type in typed.items():
                         try:
                             values[column] = _fit(row.get(column), pg_type)
                         except ValueError:
@@ -840,9 +841,11 @@ class AzureBlobSource(BaseSource):
 
     def _copied(self, data_columns: dict) -> dict:
         # Only the columns the pipeline copies are typed (#210): a value left out never fails a run.
+        # Worked out once a read, not once a row.
         if self.copied_columns is None:
             return data_columns
-        return {c: t for c, t in data_columns.items() if c in self.copied_columns}
+        copied = set(self.copied_columns)
+        return {c: t for c, t in data_columns.items() if c in copied}
 
     @staticmethod
     def _record(stream: str, blob: _Blob, row_number: int, values: dict) -> Record:
@@ -1196,6 +1199,7 @@ class AzureBlobSource(BaseSource):
     def _extract_delta(self, container: str, stream: str, schema: SourceSchema, state: dict | None) -> Iterator[Record]:
         folder = stream.strip("/")
         data_columns = {c: t for c, t in schema.columns.items() if c != VERSION_COLUMN}
+        typed = self._copied(data_columns)
         cdc = state is not None and "checkpoint" in state
         with _delta_errors(folder):
             table = self._delta_table(container, folder)
@@ -1232,7 +1236,7 @@ class AzureBlobSource(BaseSource):
                             f"read its columns again"
                         )
                     values = {}
-                    for column, pg_type in self._copied(data_columns).items():
+                    for column, pg_type in typed.items():
                         try:
                             values[column] = _fit(row.get(column), pg_type)
                         except ValueError:
