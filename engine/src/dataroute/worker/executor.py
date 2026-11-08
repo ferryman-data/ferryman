@@ -428,6 +428,10 @@ class RunExecutor:
                     succeeded["checkpoint_data"] = cp
             elif watermark is not None:
                 succeeded["checkpoint_data"] = watermark
+            if "checkpoint_data" in succeeded:
+                succeeded["checkpoint_data"] = self._keep_one_discovery(
+                    pipeline.id, run_id, run.queued_at, succeeded["checkpoint_data"]
+                )
             backfill = _backfill(pipeline, run, state, resume, records_extracted)
             if backfill != pipeline.backfill:
                 # Committed with SUCCEEDED, as the checkpoint holding the position is.
@@ -689,6 +693,39 @@ class RunExecutor:
         if checkpoint and checkpoint.get("discovery") is not None and checkpoint.get("cursor_column") == cursor_column:
             state["discovery"] = checkpoint["discovery"]
         return state, cursor_column, prior_value
+
+    def _keep_one_discovery(
+        self, pipeline_id: uuid.UUID, run_id: uuid.UUID, queued_at: datetime, checkpoint: dict
+    ) -> dict:
+        # Only the latest checkpoint's discovery is ever read (_load_checkpoint, the edit form's
+        # saved columns): every other copy is dead. A Blob Storage folder's is every file read in the
+        # last _LOOKBACK, and kept on every run it grew the runs table by the folder's file rate
+        # (#205). So this run's checkpoint, once the latest, takes it from the one before it, any move
+        # aside; and one that isn't the latest keeps none. Latest in the readers' (queued_at, id)
+        # order, not the order runs finish: the API and the scheduler stamp queued_at by their own
+        # clocks, so a run can finish after one queued later. Committed with SUCCEEDED by _set_run,
+        # so a lost claim leaves every copy as it was.
+        mine = (PipelineRun.pipeline_id == pipeline_id, PipelineRun.checkpoint_data.is_not(None))
+        later = sa.or_(
+            PipelineRun.queued_at > queued_at,
+            sa.and_(PipelineRun.queued_at == queued_at, PipelineRun.id > run_id),
+        )
+        if self._session.scalar(sa.select(sa.exists().where(*mine, later))):
+            return {k: v for k, v in checkpoint.items() if k != "discovery"}
+        prior = self._session.execute(
+            sa.select(PipelineRun.id, PipelineRun.checkpoint_data)
+            .where(*mine, PipelineRun.id != run_id)
+            .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
+            .limit(1)
+        ).first()
+        if prior is not None and "discovery" in prior.checkpoint_data:
+            self._session.execute(
+                sa.update(PipelineRun)
+                .where(PipelineRun.id == prior.id)
+                .values(checkpoint_data={k: v for k, v in prior.checkpoint_data.items() if k != "discovery"})
+                .execution_options(synchronize_session=False)
+            )
+        return checkpoint
 
     def _load_checkpoint(self, pipeline: Pipeline, run_id: uuid.UUID) -> dict | None:
         return self._session.scalar(
