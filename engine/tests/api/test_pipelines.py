@@ -2358,6 +2358,18 @@ def test_a_pipeline_reading_json_whole_copies_every_column(client, user):
     assert "copies every column" in r.json()["detail"]
 
 
+@pytest.mark.parametrize("options", ["invalid", ["invalid"]])
+def test_a_column_list_with_malformed_read_options_is_refused_not_a_500(client, user, options):
+    _login(client, user)
+    s, d = _blob_connections(client)
+    body = _payload(s, d, read_config={"cursor_column": "_file_modified_at", "options": options,
+                                       "columns": ["_file", "_file_row", "_file_modified_at"]},
+                    primary_key_columns=["_file", "_file_row"])
+    assert client.post("/pipelines", json=body).status_code in (400, 422)
+    check = client.post("/pipelines/validate", json=body)
+    assert check.status_code in (200, 422) and (check.status_code == 422 or check.json()["valid"] is False)
+
+
 def test_pre_flight_refuses_a_column_the_source_does_not_have(client, user, mocker):
     from dataroute.connectors.base import SourceSchema
 

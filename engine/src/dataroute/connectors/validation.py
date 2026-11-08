@@ -390,7 +390,9 @@ def validate_chosen_columns(read_config: dict | None, read_strategy, primary_key
         return
     if not isinstance(columns, list) or not columns or not all(isinstance(c, str) and c for c in columns):
         raise PipelineConfigError("read_config.columns must be a non-empty list of column names")
-    if ((read_config or {}).get("options") or {}).get("json_columns") == "payload":
+    options = read_config.get("options")
+    # Options that aren't an object are refused by the read-options check, not here.
+    if isinstance(options, dict) and options.get("json_columns") == "payload":
         # Each row is one JSON object in one column: leaving that out would copy only which file
         # the row came from.
         raise PipelineConfigError("A pipeline reading each JSON row whole, as one payload column, copies every column")
