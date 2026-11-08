@@ -662,7 +662,7 @@ function Pane({
                 <tr>
                   <th className="grow">Column</th>
                   <th>Type</th>
-                  <th>Empty values</th>
+                  <th className="center">Allow nulls</th>
                 </tr>
               </thead>
               <tbody>
@@ -672,7 +672,15 @@ function Pane({
                       {c.name} {info.key.includes(c.name) && <span className="tag accent">Key</span>}
                     </td>
                     <td className="mono muted">{c.type}</td>
-                    <td>{c.nullable ? 'Allowed' : 'Not allowed'}</td>
+                    <td className="center">
+                      {c.nullable ? (
+                        <svg className="check-icon" viewBox="0 0 24 24" role="img" aria-label="Yes">
+                          <path d="M5 12.5l4.5 4.5L19 7.5" />
+                        </svg>
+                      ) : (
+                        <span className="visually-hidden">No</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

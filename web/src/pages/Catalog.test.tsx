@@ -145,9 +145,14 @@ describe('Catalog', () => {
     expect(within(pane()).getByText('sales.orders')).toBeInTheDocument()
     // The columns, in the tree as in the pane, with the key marked.
     expect(within(tree()).getByText('note')).toBeInTheDocument()
+    // Allow nulls: a check for a column that does, a "No" only assistive tech reads for one that doesn't.
+    expect(within(pane()).getByRole('columnheader', { name: 'Allow nulls' })).toBeInTheDocument()
     const id = within(pane()).getByText('id').closest('tr')!
     expect(id).toHaveTextContent('Key')
-    expect(id).toHaveTextContent('Not allowed')
+    expect(within(id).queryByRole('img', { name: 'Yes' })).toBeNull()
+    expect(within(id).getByText('No')).toHaveClass('visually-hidden')
+    const note = within(pane()).getByText('note', { selector: 'td' }).closest('tr')!
+    expect(within(note).getByRole('img', { name: 'Yes' })).toBeInTheDocument()
   })
 
   it('marks a table no pipeline writes in the tree, and filters to DataRoute tables', async () => {

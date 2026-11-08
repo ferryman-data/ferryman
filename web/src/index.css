@@ -3272,3 +3272,27 @@ td.empty .empty-action {
     transition: transform var(--dur-fast);
   }
 }
+
+/* Read by assistive tech, not shown: a table cell whose meaning is an icon's absence (a column
+   that allows no nulls), where a blank cell would say nothing. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* A yes in a table column of yeses and blanks (the Catalog's Allow nulls). */
+.check-icon {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  vertical-align: middle;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+}
+table.grid th.center,
+table.grid td.center {
+  text-align: center;
+}

@@ -603,4 +603,5 @@ Issue #105, from the 2026-10-27 audit.
 - **Labels:** the server's `dataroute` and `pipeline`, through `tableMark`. "No pipeline" only when `pipelines_shown`; otherwise "DataRoute table".
 - **Narrow:** below 1024px the tree stacks above the pane. Choosing a table there scrolls the pane into view; choosing a connection or schema doesn't, since it opens in the tree, where the user is.
 - **Headings:** the chosen node is the pane's card title (`h2`); its sections (Columns, Tables DataRoute writes here) are `h2.label`.
+- **Allow nulls:** a table's columns say whether each allows nulls in the databases' own word, under **Allow nulls**, with a check for yes and nothing shown for no (a visually hidden "No" for assistive tech). The first version said "Empty values: Allowed / Not allowed", the wording the run details use for a schema change; in a catalog of database tables the user wanted the convention people read in database tools.
 
