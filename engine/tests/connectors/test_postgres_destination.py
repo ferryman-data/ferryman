@@ -2180,10 +2180,11 @@ def test_the_catalog_describes_a_table_and_knows_one_it_lacks(pg_config):
     assert table.rows == 1 and table.bytes > 0 and table.dataroute is False
 
 
-def test_the_catalog_keeps_include_columns_out_of_the_key_and_sizes_a_partitioned_table(pg_config):
+def test_the_catalog_reads_include_keys_not_null_domains_and_partitioned_sizes(pg_config):
     _exec(
         pg_config,
-        "CREATE TABLE public.notes (id int, note text, PRIMARY KEY (id) INCLUDE (note))",
+        "CREATE DOMAIN public.required_text AS text NOT NULL",
+        "CREATE TABLE public.notes (id int, note public.required_text, PRIMARY KEY (id) INCLUDE (note))",
         "CREATE TABLE public.events (id int, at date, payload text) PARTITION BY RANGE (at)",
         "CREATE TABLE public.events_2026 PARTITION OF public.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
         "INSERT INTO public.events SELECT g, '2026-06-01', repeat('x', 200) FROM generate_series(1, 500) g",
@@ -2195,6 +2196,8 @@ def test_the_catalog_keeps_include_columns_out_of_the_key_and_sizes_a_partitione
     finally:
         dest.close()
     assert notes.key == ["id"]
+    # A column of a NOT NULL domain refuses nulls, though its own attnotnull is false.
+    assert [(c.name, c.nullable) for c in notes.columns] == [("id", False), ("note", False)]
     # Its rows live in its partition: measured on the parent alone it was 0 bytes.
     assert events.bytes > 8192
 

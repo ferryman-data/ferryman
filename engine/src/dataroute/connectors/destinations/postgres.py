@@ -465,9 +465,12 @@ class PostgresDestination(BaseDestination):
                 if found is None:
                     return None
                 oid, rows, size = found
+                # A column of a NOT NULL domain refuses nulls though its own attnotnull is false.
                 cur.execute(
-                    "SELECT attname, format_type(atttypid, atttypmod), NOT attnotnull FROM pg_attribute "
-                    "WHERE attrelid = %s AND attnum > 0 AND NOT attisdropped ORDER BY attnum",
+                    "SELECT a.attname, format_type(a.atttypid, a.atttypmod), "
+                    "NOT (a.attnotnull OR (t.typtype = 'd' AND t.typnotnull)) "
+                    "FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid "
+                    "WHERE a.attrelid = %s AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum",
                     (oid,),
                 )
                 columns = [CatalogColumn(name=n, type=t, nullable=null) for n, t, null in cur.fetchall()]
