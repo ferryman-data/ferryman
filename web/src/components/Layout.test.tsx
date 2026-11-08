@@ -56,7 +56,7 @@ describe('navItemsFor', () => {
   })
 
   it('gives a member the working sections and no admin ones', () => {
-    expect(labels(ROLE.MEMBER)).toEqual(['Overview', 'Pipelines', 'Connections', 'Runs'])
+    expect(labels(ROLE.MEMBER)).toEqual(['Overview', 'Pipelines', 'Connections', 'Runs', 'Catalog'])
   })
 
   it('gives an admin everything', () => {
@@ -65,6 +65,7 @@ describe('navItemsFor', () => {
       'Pipelines',
       'Connections',
       'Runs',
+      'Catalog',
       'Alerts',
       'Audit log',
       'Users',
@@ -82,7 +83,7 @@ describe('navSectionsFor', () => {
   it("groups an admin's links under Data, Monitoring, Access and Settings, below Overview", () => {
     expect(sections(ROLE.ADMIN)).toEqual([
       [null, ['Overview']],
-      ['Data', ['Pipelines', 'Connections', 'Runs']],
+      ['Data', ['Pipelines', 'Connections', 'Runs', 'Catalog']],
       ['Monitoring', ['Alerts', 'Audit log']],
       ['Access', ['Users', 'Roles', 'API keys']],
       ['Settings', ['Organization']],
@@ -92,7 +93,7 @@ describe('navSectionsFor', () => {
   it('leaves out a section none of whose links the user may see', () => {
     expect(sections(ROLE.MEMBER)).toEqual([
       [null, ['Overview']],
-      ['Data', ['Pipelines', 'Connections', 'Runs']],
+      ['Data', ['Pipelines', 'Connections', 'Runs', 'Catalog']],
     ])
     expect(sections(['audit:view'])).toEqual([
       [null, ['Overview']],
@@ -111,7 +112,7 @@ describe('Layout sections', () => {
       within(data)
         .getAllByRole('link')
         .map((l) => l.textContent),
-    ).toEqual(['Pipelines', 'Connections', 'Runs'])
+    ).toEqual(['Pipelines', 'Connections', 'Runs', 'Catalog'])
     expect(screen.getByRole('list', { name: 'Access' })).toBeInTheDocument()
   })
 

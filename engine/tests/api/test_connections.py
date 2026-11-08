@@ -822,6 +822,113 @@ def test_targets_needs_a_login(client):
     assert client.get(f"/connections/{uuid.uuid4()}/targets").status_code == 401
 
 
+# --- the Catalog: a destination's tables (#214) ---
+
+
+def _catalog_setup(client, live_pg):
+    _live_exec(
+        live_pg,
+        "CREATE TABLE public.people (id int PRIMARY KEY, name text)",
+        "CREATE SCHEMA wh",
+        # One a pipeline writes, one left when its pipeline was deleted, and someone else's.
+        "CREATE TABLE wh.people_copy (id int PRIMARY KEY, name text, _extracted_at timestamptz, _deleted_at timestamptz)",
+        "CREATE TABLE wh.kept (id int, _extracted_at timestamptz, _deleted_at timestamptz)",
+        "CREATE TABLE wh.other (id int)",
+    )
+    src = _live_conn(client, live_pg)
+    dst = _live_conn(client, live_pg, role="destination", name="wh")
+    r = client.post("/pipelines", json={
+        "name": "copy", "source_connection_id": src, "destination_connection_id": dst,
+        "stream": "people", "read_strategy": "FULL_LOAD", "write_mode": "MERGE",
+        "delete_strategy": "IGNORE", "primary_key_columns": ["id"], "schedule_type": "MANUAL",
+        "target_config": {"namespace": "wh", "table": "people_copy"},
+    })
+    assert r.status_code == 201, r.text
+    return src, dst, r.json()
+
+
+def test_the_catalog_lists_a_namespaces_tables_with_the_pipeline_writing_each(client, user, live_pg):
+    login(client, user)
+    _, dst, pipeline = _catalog_setup(client, live_pg)
+
+    got = client.get(f"/connections/{dst}/tables", params={"namespace": "wh"})
+
+    assert got.status_code == 200, got.text
+    assert got.json() == {"cut": False, "pipelines_shown": True, "tables": [
+        {"name": "kept", "dataroute": True, "rows": None, "pipeline": None},
+        {"name": "other", "dataroute": False, "rows": None, "pipeline": None},
+        {"name": "people_copy", "dataroute": True, "rows": None,
+         "pipeline": {"id": pipeline["id"], "name": "copy"}},
+    ]}
+
+
+def test_the_catalog_describes_a_table_through_a_connection_that_cannot_write(client, user, live_pg, mocker):
+    from dataroute.connectors.destinations.postgres import PostgresDestination
+
+    plain = mocker.spy(PostgresDestination, "connect")
+    login(client, user)
+    _, dst, pipeline = _catalog_setup(client, live_pg)
+
+    got = client.get(f"/connections/{dst}/table", params={"namespace": "wh", "name": "people_copy"})
+
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert [(c["name"], c["type"], c["nullable"]) for c in body["columns"]] == [
+        ("id", "integer", False), ("name", "text", True),
+        ("_extracted_at", "timestamp with time zone", True), ("_deleted_at", "timestamp with time zone", True),
+    ]
+    assert (body["namespace"], body["name"], body["key"], body["dataroute"]) == ("wh", "people_copy", ["id"], True)
+    assert (body["pipeline"], body["pipelines_shown"]) == ({"id": pipeline["id"], "name": "copy"}, True)
+    assert body["bytes"] > 0
+    plain.assert_not_called()
+
+
+def test_the_catalog_names_no_pipeline_to_someone_who_may_not_view_pipelines(
+    client, user, live_pg, new_client, api_engine
+):
+    # They may use the connection, so they see its tables; which pipelines write them is not theirs.
+    from tests.api.test_connection_access import _user_with_role
+
+    login(client, user)
+    _, dst, _ = _catalog_setup(client, live_pg)
+    role = client.post("/roles", json={"name": "browsers", "permissions": ["connections:use", "connections:view"]})
+    assert role.status_code == 201, role.text
+    browser = new_client()
+    login(browser, _user_with_role(api_engine, user.tenant_id, role.json()["id"], "browser@b.com"))
+
+    tables = browser.get(f"/connections/{dst}/tables", params={"namespace": "wh"}).json()
+    table = browser.get(f"/connections/{dst}/table", params={"namespace": "wh", "name": "people_copy"}).json()
+
+    assert tables["pipelines_shown"] is False
+    assert [(t["name"], t["dataroute"], t["pipeline"]) for t in tables["tables"]] == [
+        ("kept", True, None), ("other", False, None), ("people_copy", True, None),
+    ]
+    assert (table["pipeline"], table["pipelines_shown"]) == (None, False)
+
+
+def test_the_catalog_says_when_a_table_is_not_there(client, user, live_pg):
+    login(client, user)
+    _, dst, _ = _catalog_setup(client, live_pg)
+
+    got = client.get(f"/connections/{dst}/table", params={"namespace": "wh", "name": "gone"})
+
+    assert got.status_code == 404
+    assert got.json()["detail"] == "wh has no table gone"
+
+
+def test_the_catalog_is_for_destinations_only(client, user, live_pg):
+    login(client, user)
+    src = _live_conn(client, live_pg)
+
+    assert client.get(f"/connections/{src}/tables", params={"namespace": "public"}).status_code == 400
+
+
+def test_the_catalog_needs_a_login(client):
+    conn = uuid.uuid4()
+    assert client.get(f"/connections/{conn}/tables", params={"namespace": "public"}).status_code == 401
+    assert client.get(f"/connections/{conn}/table", params={"namespace": "public", "name": "t"}).status_code == 401
+
+
 # --- a connection that is a source, a destination or both ---
 
 

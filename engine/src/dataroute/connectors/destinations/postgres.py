@@ -14,9 +14,12 @@ from psycopg2 import errors, sql
 from dataroute import cloud
 from dataroute.connectors.base import (
     BaseDestination,
+    CatalogColumn,
+    CatalogTable,
     JsonText,
     SchemaChanges,
     SourceSchema,
+    TableDescription,
     WriteResult,
 )
 from dataroute.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
@@ -371,6 +374,7 @@ class PostgresDestination(BaseDestination):
     def __init__(self) -> None:
         self._conn = None
         self._schema = "public"
+        self._control_plane = False
 
     def connect(self, config: dict) -> None:
         self._open(config, namespaces_only=False)
@@ -396,6 +400,7 @@ class PostgresDestination(BaseDestination):
             sslmode=config.get("sslmode"),
             connect_timeout=CONNECT_TIMEOUT_SECONDS,
         )
+        self._control_plane = endpoint.control_plane
         if endpoint.control_plane and not namespaces_only:
             self._refuse_dataroutes_own_schema()
 
@@ -419,6 +424,76 @@ class PostgresDestination(BaseDestination):
 
     def list_namespaces(self) -> list[str]:
         return list_schemas(self._conn)
+
+    def list_tables(self, namespace: str) -> tuple[list[CatalogTable], bool]:
+        self._refuse_catalog_of_dataroute(namespace)
+        try:
+            with self._conn.cursor() as cur:
+                # Tables and partitioned tables, never a partition or DataRoute's staging. reltuples
+                # is -1 for a table never analyzed (Postgres 14 and later).
+                cur.execute(
+                    "SELECT c.relname, "
+                    "count(a.attname) FILTER (WHERE a.attname IN (%s, %s)) = 2, "
+                    "CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples::bigint END "
+                    "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped "
+                    "WHERE n.nspname = %s AND c.relkind IN ('r', 'p') AND NOT c.relispartition "
+                    "AND left(c.relname, %s) <> %s "
+                    "GROUP BY c.oid, c.relname, c.reltuples ORDER BY c.relname",
+                    (_CURATED_TS, _CURATED_DELETED, namespace, len(_STAGING_PREFIX), _STAGING_PREFIX),
+                )
+                rows = cur.fetchall()
+        finally:
+            self._conn.rollback()
+        return [CatalogTable(name=name, dataroute=ours, rows=rows) for name, ours, rows in rows], False
+
+    def describe_table(self, namespace: str, table: str) -> TableDescription | None:
+        self._refuse_catalog_of_dataroute(namespace)
+        try:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    "SELECT c.oid, CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples::bigint END, "
+                    "pg_total_relation_size(c.oid) "
+                    "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = %s AND c.relname = %s AND c.relkind IN ('r', 'p')",
+                    (namespace, table),
+                )
+                found = cur.fetchone()
+                if found is None:
+                    return None
+                oid, rows, size = found
+                cur.execute(
+                    "SELECT attname, format_type(atttypid, atttypmod), NOT attnotnull FROM pg_attribute "
+                    "WHERE attrelid = %s AND attnum > 0 AND NOT attisdropped ORDER BY attnum",
+                    (oid,),
+                )
+                columns = [CatalogColumn(name=n, type=t, nullable=null) for n, t, null in cur.fetchall()]
+                cur.execute(
+                    "SELECT a.attname FROM pg_index i "
+                    "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey) "
+                    "WHERE i.indrelid = %s AND i.indisprimary "
+                    "ORDER BY array_position(i.indkey::int2[], a.attnum)",
+                    (oid,),
+                )
+                key = [name for (name,) in cur.fetchall()]
+        finally:
+            self._conn.rollback()
+        ours = {_CURATED_TS, _CURATED_DELETED} <= {c.name for c in columns}
+        return TableDescription(columns=columns, key=key, dataroute=ours, rows=rows, bytes=size)
+
+    def _refuse_catalog_of_dataroute(self, schema: str) -> None:
+        # On the control-plane server, the catalog never shows where DataRoute's own tables live,
+        # names included: the same schema a destination may not write to.
+        if not self._control_plane:
+            return
+        try:
+            with self._conn.cursor() as cur:
+                cur.execute("SELECT to_regclass(format('%%I.alembic_version', %s::text))", (schema,))
+                (owned,) = cur.fetchone()
+        finally:
+            self._conn.rollback()
+        if owned is not None:
+            raise PipelineConfigError(f"schema {schema!r} holds DataRoute's own tables")
 
     def create_namespace(self, name: str) -> None:
         create_schema(self._conn, name)

@@ -55,6 +55,15 @@ const NAV: NavItem[] = [
     section: 'Data',
     d: 'M12 7.5V12l3 2.5M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0',
   },
+  // What each destination holds: read through the connections, so for whoever may use them.
+  {
+    to: '/catalog',
+    label: 'Catalog',
+    end: false,
+    needs: 'connections:use',
+    section: 'Data',
+    d: 'M4 6.5c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6.5v11c0 1.7 3.6 3 8 3s8-1.3 8-3v-11M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+  },
   {
     to: '/admin/alerts',
     label: 'Alerts',

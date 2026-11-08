@@ -1,0 +1,229 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
+import { signInAs } from '../test/signIn'
+import Catalog from './Catalog'
+import {
+  api,
+  ApiError,
+  type Connection,
+  type ConnectorCatalogEntry,
+  type DestinationTableInfo,
+  type DestinationTables,
+  type Pipeline,
+} from '../api/client'
+
+afterEach(() => vi.restoreAllMocks())
+
+const catalog = [
+  { name: 'postgres', display_name: 'PostgreSQL', namespace: { key: 'schema', label: 'Schema' } },
+  {
+    name: 'azureblob',
+    display_name: 'Azure Blob Storage',
+    namespace: { key: 'container', label: 'Container', separator: '/' },
+  },
+] as ConnectorCatalogEntry[]
+
+const conn = (over: Partial<Connection>): Connection => ({
+  id: 'wh',
+  name: 'warehouse',
+  roles: ['destination'],
+  connector: 'postgres',
+  config: {},
+  database_key: 'k',
+  server: 'db.internal',
+  access_roles: null,
+  cloud_credential: null,
+  usable: true,
+  ...over,
+})
+
+const tables: DestinationTables = {
+  cut: false,
+  pipelines_shown: true,
+  tables: [
+    { name: 'orders', dataroute: true, rows: 1200, pipeline: { id: 'p1', name: 'orders copy' } },
+    { name: 'kept', dataroute: true, rows: null, pipeline: null },
+    { name: 'theirs', dataroute: false, rows: 5, pipeline: null },
+  ],
+}
+
+const orders: DestinationTableInfo = {
+  namespace: 'analytics',
+  name: 'orders',
+  columns: [
+    { name: 'id', type: 'integer', nullable: false },
+    { name: 'note', type: 'text', nullable: true },
+  ],
+  key: ['id'],
+  rows: 1200,
+  bytes: 2048,
+  dataroute: true,
+  pipeline: { id: 'p1', name: 'orders copy' },
+  pipelines_shown: true,
+}
+
+function setup(connections: Connection[] = [conn({}), conn({ id: 'src', name: 'crm', roles: ['source'] })]) {
+  vi.spyOn(api, 'catalogConnectors').mockResolvedValue(catalog)
+  vi.spyOn(api, 'listConnections').mockResolvedValue(connections)
+  const namespaces = vi
+    .spyOn(api, 'listNamespaces')
+    .mockResolvedValue({ namespaces: ['analytics', 'public'] })
+  const listTables = vi.spyOn(api, 'listDestinationTables').mockResolvedValue(tables)
+  const describe = vi.spyOn(api, 'describeDestinationTable').mockResolvedValue(orders)
+  vi.spyOn(api, 'listTargets').mockResolvedValue({
+    targets: [{ namespace: 'analytics', table: 'orders', pipeline: { id: 'p1', name: 'orders copy' } }],
+  })
+  vi.spyOn(api, 'getPipeline').mockResolvedValue({
+    id: 'p1',
+    stream: 'orders',
+    source_connection_name: 'crm',
+    reads_from: { namespace: 'sales', table: 'orders', separator: '.' },
+    last_run: {
+      id: 'r1',
+      status: 'SUCCEEDED',
+      queued_at: '2026-11-08T10:00:00Z',
+      completed_at: '2026-11-08T10:01:00Z',
+    },
+  } as Pipeline)
+  render(
+    <MemoryRouter>
+      <Catalog />
+    </MemoryRouter>,
+  )
+  return { namespaces, listTables, describe }
+}
+
+const tree = () => screen.getByRole('navigation', { name: 'Destinations' })
+const pane = () => screen.getByRole('region', { name: 'Details' })
+
+describe('Catalog', () => {
+  beforeEach(() => signInAs('ADMIN'))
+
+  it('groups destinations under their product name and leaves sources out', async () => {
+    setup([
+      conn({}),
+      conn({ id: 'lake', name: 'lake', connector: 'azureblob' }),
+      conn({ id: 'src', name: 'crm', roles: ['source'] }),
+    ])
+    await within(tree()).findByRole('button', { name: 'warehouse' })
+    expect(within(tree()).getByText('PostgreSQL')).toBeInTheDocument()
+    expect(within(tree()).getByText('Azure Blob Storage')).toBeInTheDocument()
+    expect(within(tree()).queryByRole('button', { name: 'crm' })).toBeNull()
+  })
+
+  it('reads each level when it opens, and shows each level in the pane', async () => {
+    const { namespaces, listTables, describe } = setup()
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
+    expect(namespaces).toHaveBeenCalledWith('wh', 'destination')
+    expect(await within(pane()).findByRole('heading', { name: 'warehouse' })).toBeInTheDocument()
+    expect(within(pane()).getByText('db.internal')).toBeInTheDocument()
+    // What DataRoute writes here, from the control plane.
+    expect(await within(pane()).findByRole('link', { name: 'orders copy' })).toHaveAttribute(
+      'href',
+      '/pipelines/p1',
+    )
+    expect(listTables).not.toHaveBeenCalled()
+
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'analytics' }))
+    expect(listTables).toHaveBeenCalledWith('wh', 'analytics')
+    await within(pane()).findByText('theirs')
+    const rows = within(pane()).getAllByRole('row')
+    expect(rows.map((r) => r.textContent)).toEqual([
+      'TableDataRoutePipelineRows',
+      'orders—orders copy≈ 1,200',
+      'keptNo pipeline——',
+      'theirs——≈ 5',
+    ])
+    expect(describe).not.toHaveBeenCalled()
+
+    fireEvent.click(within(tree()).getByRole('button', { name: 'orders' }))
+    expect(describe).toHaveBeenCalledWith('wh', 'analytics', 'orders')
+    expect(await within(pane()).findByRole('heading', { name: 'analytics.orders' })).toBeInTheDocument()
+    expect(within(pane()).getByText('2.0 KB')).toBeInTheDocument()
+    expect(await within(pane()).findByText('crm ·')).toBeInTheDocument()
+    expect(within(pane()).getByText('sales.orders')).toBeInTheDocument()
+    // The columns, in the tree as in the pane, with the key marked.
+    expect(within(tree()).getByText('note')).toBeInTheDocument()
+    const id = within(pane()).getByText('id').closest('tr')!
+    expect(id).toHaveTextContent('Key')
+    expect(id).toHaveTextContent('Not allowed')
+  })
+
+  it('marks a table no pipeline writes in the tree, and filters to DataRoute tables', async () => {
+    setup()
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'analytics' }))
+    const kept = await within(tree()).findByRole('button', { name: /^kept/ })
+    expect(kept).toHaveTextContent('No pipeline')
+    expect(within(tree()).getByRole('button', { name: 'theirs' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Only tables DataRoute writes or wrote' }))
+    expect(within(tree()).queryByRole('button', { name: 'theirs' })).toBeNull()
+    expect(within(pane()).queryByText('theirs')).toBeNull()
+    expect(within(tree()).getByRole('button', { name: 'orders' })).toBeInTheDocument()
+  })
+
+  it('never says "no pipeline" to someone who may not view pipelines', async () => {
+    signInAs(['connections:view', 'connections:use'])
+    setup()
+    vi.mocked(api.listDestinationTables).mockResolvedValue({
+      ...tables,
+      pipelines_shown: false,
+      tables: tables.tables.map((t) => ({ ...t, pipeline: null })),
+    })
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
+    await within(pane()).findByRole('heading', { name: 'warehouse' })
+    expect(api.listTargets).not.toHaveBeenCalled()
+    expect(within(pane()).queryByText('Tables DataRoute writes here')).toBeNull()
+
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'analytics' }))
+    await within(pane()).findByText('orders')
+    expect(within(pane()).queryByText('No pipeline')).toBeNull()
+    expect(within(pane()).getAllByText('DataRoute table')).toHaveLength(2)
+    expect(within(pane()).queryByRole('columnheader', { name: 'Pipeline' })).toBeNull()
+  })
+
+  it('shows a level that fails on its own node, and the rest still opens', async () => {
+    const { namespaces } = setup([conn({}), conn({ id: 'dw', name: 'dw' })])
+    namespaces.mockImplementation((id) =>
+      id === 'wh'
+        ? Promise.reject(new ApiError(400, 'Could not reach the server'))
+        : Promise.resolve({ namespaces: ['sales'] }),
+    )
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
+    expect(await within(tree()).findByRole('alert')).toHaveTextContent('Could not reach the server')
+    fireEvent.click(within(tree()).getByRole('button', { name: 'dw' }))
+    expect(await within(tree()).findByRole('button', { name: 'sales' })).toBeInTheDocument()
+  })
+
+  it('lists a connection the user may not use, and reads nothing from it', async () => {
+    const { namespaces } = setup([conn({ usable: false, access_roles: [] })])
+    const node = await within(tree()).findByRole('button', { name: /^warehouse/ })
+    expect(node).toHaveTextContent('Restricted')
+    expect(within(tree()).queryByRole('button', { name: 'Open warehouse' })).toBeNull()
+    fireEvent.click(node)
+    expect(await within(pane()).findByText(/You don't have access to this connection/)).toBeInTheDocument()
+    expect(namespaces).not.toHaveBeenCalled()
+  })
+
+  it('opens and closes a node from its own toggle without choosing it', async () => {
+    const { namespaces } = setup()
+    const toggle = await within(tree()).findByRole('button', { name: 'Open warehouse' })
+    fireEvent.click(toggle)
+    expect(namespaces).toHaveBeenCalledTimes(1)
+    expect(await within(tree()).findByRole('button', { name: 'analytics' })).toBeInTheDocument()
+    expect(within(pane()).getByRole('heading', { name: 'Choose a destination' })).toBeInTheDocument()
+    fireEvent.click(within(tree()).getByRole('button', { name: 'Close warehouse' }))
+    await waitFor(() => expect(within(tree()).queryByRole('button', { name: 'analytics' })).toBeNull())
+  })
+
+  it('says so when there is no destination yet', async () => {
+    setup([conn({ id: 'src', name: 'crm', roles: ['source'] })])
+    expect(await screen.findByText('No destination connections yet')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Add a destination' })).toHaveAttribute(
+      'href',
+      '/connections/new',
+    )
+  })
+})

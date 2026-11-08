@@ -595,3 +595,12 @@ Issue #105, from the 2026-10-27 audit.
 - **Rail:** the heading is visually hidden like a link's label, never removed, and every section after the first starts with a `--border` divider, the same token as the lines under the brand and above the account actions. Over the honeycomb bloom at the top the divider is faint, as the brand's line is; the larger gap still sets the sections apart.
 - **Height:** the headings add about 130px. At 1440 × 900 an admin's nav is 492px tall. The nav now scrolls on its own (`overflow-y: auto`, `min-height: 0`) when the window is short, so the account actions below stay in view: at 640px tall the links scroll and Sign out stays put. Before, nothing scrolled, and the full list happened to fit.
 - **Screenshots:** every guide shot showing the sidebar was retaken (`npm run screenshots`); the sign-in shot changed only by antialiasing and was kept.
+
+## The Catalog page (2026-11-08)
+
+- **Pattern:** a split pane. The tree on the left browses, the pane on the right shows the chosen level without leaving the page. Each node has two buttons: its name, which chooses and opens it, and a chevron, which only opens or closes it. Up and Down move between the names, Right and Left open and close.
+- **Each level is read when it opens** and kept for the visit; a failure stays on its node (`role="alert"`), and the rest of the tree works. Opening it again reads it again.
+- **Labels:** the server's `dataroute` and `pipeline`, through `tableMark`. "No pipeline" only when `pipelines_shown`; otherwise "DataRoute table".
+- **Narrow:** below 1024px the tree stacks above the pane. Choosing a table there scrolls the pane into view; choosing a connection or schema doesn't, since it opens in the tree, where the user is.
+- **Headings:** the chosen node is the pane's card title (`h2`); its sections (Columns, Tables DataRoute writes here) are `h2.label`.
+

@@ -66,10 +66,11 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Regenerate both from the engine; never edit them by hand.
 - **Permissions in the UI:**
   - Hide what the user can't do. The API is the boundary.
-  - Every route names its permission (`RequirePermission`), and the menu comes from `navItemsFor`, grouped by `navSectionsFor`: Overview, then Data (Pipelines, Connections, Runs), Monitoring (Alerts, Audit log), Access (Users, Roles, API keys) and Settings (Organization). A section none of whose links the user may see is left out, heading and all.
+  - Every route names its permission (`RequirePermission`), and the menu comes from `navItemsFor`, grouped by `navSectionsFor`: Overview, then Data (Pipelines, Connections, Runs, Catalog), Monitoring (Alerts, Audit log), Access (Users, Roles, API keys) and Settings (Organization). A section none of whose links the user may see is left out, heading and all.
   - Each section is a list named by its heading (`aria-labelledby`), and the heading is not a heading element, which would put four `h2`s before every page's `h1`. In the rail the heading becomes a divider, visually hidden, never removed.
   - A page that calls `useCan` needs `signInAs` in its test.
 - Column existence is `Object.hasOwn(columns, name)`, never `in`.
+- **Catalog** (`pages/Catalog.tsx`, a split pane): a tree of destination connections grouped by connector (`lib/destinationCatalog.ts:destinationGroups`), each level read when it opens and kept, its failure shown on its own node; the pane shows the chosen level. A table's mark is `tableMark`: "No pipeline" only when the server says it looked pipelines up (`pipelines_shown`). An unusable connection is listed, Restricted, never read. Below 1024px the tree stacks above the pane, and choosing a table scrolls the pane into view.
 
 ## Wizard and forms
 

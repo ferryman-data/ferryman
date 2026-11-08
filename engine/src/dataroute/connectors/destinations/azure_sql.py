@@ -11,8 +11,11 @@ from typing import Iterator
 from dataroute import cloud
 from dataroute.connectors.base import (
     BaseDestination,
+    CatalogColumn,
+    CatalogTable,
     SchemaChanges,
     SourceSchema,
+    TableDescription,
     WriteResult,
 )
 from dataroute.connectors.endpoints import check_endpoint
@@ -392,6 +395,57 @@ class AzureSqlDestination(BaseDestination):
                 "AND name NOT LIKE 'db[_]%' ORDER BY name"
             )
         ]
+
+    def list_tables(self, namespace: str) -> tuple[list[CatalogTable], bool]:
+        # sys.partitions' rows are SQL Server's count as of its last statistics, its own estimate.
+        rows = self._rows(
+            "SELECT t.name, "
+            "(SELECT COUNT(*) FROM sys.columns c WHERE c.object_id = t.object_id AND c.name IN (?, ?)), "
+            "(SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = t.object_id AND p.index_id IN (0, 1)) "
+            "FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id "
+            "WHERE s.name = ? AND t.is_ms_shipped = 0 AND LEFT(t.name, ?) <> ? ORDER BY t.name",
+            _CURATED_TS, _CURATED_DELETED, namespace, len(_STAGING_PREFIX), _STAGING_PREFIX,
+        )
+        self._conn.rollback()
+        return [
+            CatalogTable(name=name, dataroute=curated == 2, rows=None if count is None else int(count))
+            for name, curated, count in rows
+        ], False
+
+    def describe_table(self, namespace: str, table: str) -> TableDescription | None:
+        found = self._rows(
+            "SELECT t.object_id, (SELECT SUM(p.rows) FROM sys.partitions p "
+            "WHERE p.object_id = t.object_id AND p.index_id IN (0, 1)) "
+            "FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE s.name = ? AND t.name = ?",
+            namespace, table,
+        )
+        if not found:
+            self._conn.rollback()
+            return None
+        object_id, count = found[0]
+        columns = [
+            CatalogColumn(name=name, type=_format_type(type_name, max_length, precision, scale), nullable=bool(null))
+            for name, type_name, max_length, precision, scale, null in self._rows(
+                "SELECT name, TYPE_NAME(system_type_id), max_length, precision, scale, is_nullable "
+                "FROM sys.columns WHERE object_id = ? ORDER BY column_id",
+                object_id,
+            )
+        ]
+        key = [
+            name for (name,) in self._rows(
+                "SELECT c.name FROM sys.indexes i "
+                "JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id "
+                "JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id "
+                "WHERE i.object_id = ? AND i.is_primary_key = 1 ORDER BY ic.key_ordinal",
+                object_id,
+            )
+        ]
+        self._conn.rollback()
+        # Its size needs VIEW DATABASE STATE, which a destination's login seldom has: left out.
+        return TableDescription(
+            columns=columns, key=key, dataroute=set(_CURATED) <= {c.name for c in columns},
+            rows=None if count is None else int(count),
+        )
 
     def create_namespace(self, name: str) -> None:
         self._run(

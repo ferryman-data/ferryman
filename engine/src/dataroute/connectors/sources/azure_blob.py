@@ -21,11 +21,13 @@ from dataroute.config import Settings
 from dataroute.connectors import changefeed
 from dataroute.connectors.base import BaseSource, JsonText, SourceSchema
 from dataroute.connectors.blob import (
+    _DELTA_LOG,
     _Blob,
     _BlobService,
     _delta_reason,
     _reaching,
     _Refused,
+    _tables,
     delta_options,
     parse_account,
     parse_sas,
@@ -46,7 +48,6 @@ _PROVENANCE = {FILE_COLUMN: "text", ROW_COLUMN: "bigint", MODIFIED_COLUMN: "time
 VERSION_COLUMN = "_delta_version"
 # A JSON row read whole, under the json_columns setting "payload".
 PAYLOAD_COLUMN = "payload"
-_DELTA_LOG = "_delta_log/"
 # The stream that is the whole container, every folder included.
 WHOLE_CONTAINER = "*"
 # A change data feed row's kind, as the operation a CDC run stages; an update's preimage is
@@ -1344,16 +1345,6 @@ def _format_of(name: str) -> str | None:
 def _hidden(path: str) -> bool:
     # Spark's and Hadoop's markers and temporary files (_SUCCESS, _temporary/, .part.crc).
     return any(part.startswith(("_", ".")) for part in path.split("/"))
-
-
-def _tables(names) -> set[str]:
-    # The Delta tables among these paths: each folder holding a _delta_log, "" for the top.
-    tables = set()
-    for name in names:
-        table, marker, _ = ("/" + name).partition("/" + _DELTA_LOG)
-        if marker:
-            tables.add(table.lstrip("/"))
-    return tables
 
 
 def _in_table(path: str, tables: set[str]) -> bool:
