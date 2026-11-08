@@ -6,6 +6,9 @@ import pytest
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session
 
+import argon2
+
+import dataroute.api.security as security
 from dataroute.db.base import Base
 from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.connection import Connection
@@ -20,6 +23,12 @@ from dataroute.db.models.api_key import ApiKey  # noqa: F401
 from dataroute.db.models.cloud_credential import CloudCredential  # noqa: F401
 from dataroute.db.models.role import Role  # noqa: F401
 from dataroute.db.models.user import User  # noqa: F401
+
+# Production's argon2 costs about 65 ms a hash and as much to verify, and most API tests make users
+# and sign in: it was half the API suite's time (321 s to 181 s). Tests hash with the cheapest
+# parameters; test_security checks production keeps strong ones.
+security._ph = argon2.PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+security.DUMMY_HASH = security._ph.hash("dataroute-no-such-user")
 
 
 def unavailable(kind: str, reason: str, *, broken: bool = False):
