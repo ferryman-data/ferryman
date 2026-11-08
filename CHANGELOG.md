@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.15.0](https://github.com/nathan-sauer/DataRoute/compare/v0.14.2...v0.15.0) (2026-11-08)
+
+
+### Features
+
+* browse what each destination holds in a Catalog of its schemas, tables and columns ([c76a724](https://github.com/nathan-sauer/DataRoute/commit/c76a724e387aa3f348ab6e03bb1ec380d71a416b)), closes [#214](https://github.com/nathan-sauer/DataRoute/issues/214)
+
+
+### Bug fixes
+
+* ask once for a Catalog level already loading, so an older failure never hides a newer answer ([c9c546c](https://github.com/nathan-sauer/DataRoute/commit/c9c546cd5603f3037672a58e13c783d8cb43bb0c))
+* describe partitioned and INCLUDE-keyed Postgres tables and SQL Server CLR columns in the Catalog ([be787e4](https://github.com/nathan-sauer/DataRoute/commit/be787e46b275e83fe0d6adcda4cbd0c48c0f262c))
+* keep the Catalog's details right for restricted connections, hidden pipelines and table switches ([251ed10](https://github.com/nathan-sauer/DataRoute/commit/251ed1084ffcec3c493bbf6bd6d832de70493527))
+* name a Catalog table's pipeline by the one database match DataRoute uses ([fae3763](https://github.com/nathan-sauer/DataRoute/commit/fae37638ea0879cd9a66b6dcb6f235a96d87c3a0))
+* name only a pipeline on the very database, and list a container past an unreadable Delta table ([0f6f84d](https://github.com/nathan-sauer/DataRoute/commit/0f6f84dfcc003f9b62b47a6e107152d799683172))
+* say a Catalog listing was cut short even when nothing in it shows ([df2d509](https://github.com/nathan-sauer/DataRoute/commit/df2d5094bf43ace2579b526f283382c859b1a46d))
+* say on a Catalog node's name whether it is open, since choosing it opens it ([2b9ef44](https://github.com/nathan-sauer/DataRoute/commit/2b9ef44f57e79e9f9c7178de3545e653328bc8fc))
+* show a Postgres column of a NOT NULL domain as refusing nulls in the Catalog ([92497b3](https://github.com/nathan-sauer/DataRoute/commit/92497b3868aef57effd94676023a9c520f190c2c))
+
+
+### Performance
+
+* check a Catalog table only against its own namespace's pipelines ([d66da91](https://github.com/nathan-sauer/DataRoute/commit/d66da91e1faf72c19bcb310cc25d63ca20b6bf43))
+
+
+### Design
+
+* say a column allows nulls, not that it accepts empty values, in run details and the guide ([2fb74a1](https://github.com/nathan-sauer/DataRoute/commit/2fb74a10a7d15ac23aad14429f7a6a72382a70d0))
+* say whether a Catalog column allows nulls, with a check, as database tools do ([2475242](https://github.com/nathan-sauer/DataRoute/commit/2475242e2b7f1a16a41f2d9e3f0bc31836816cc9))
+
 ## [0.14.2](https://github.com/nathan-sauer/DataRoute/compare/v0.14.1...v0.14.2) (2026-11-08)
 
 
