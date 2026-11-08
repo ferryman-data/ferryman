@@ -280,6 +280,26 @@ describe('Catalog', () => {
     expect(await within(pane()).findByRole('link', { name: 'orders copy' })).toBeInTheDocument()
   })
 
+  it('asks once for a level opened by its chevron and then chosen while it loads', async () => {
+    const { namespaces } = setup()
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'Open warehouse' }))
+    fireEvent.click(within(tree()).getByRole('button', { name: 'warehouse' }))
+    expect(await within(tree()).findByRole('button', { name: 'analytics' })).toBeInTheDocument()
+    expect(namespaces).toHaveBeenCalledTimes(1)
+    expect(api.listTargets).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks again for a level that failed', async () => {
+    const { namespaces } = setup()
+    namespaces.mockRejectedValueOnce(new ApiError(400, 'Could not reach the server'))
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'Open warehouse' }))
+    expect(await within(tree()).findByRole('alert')).toHaveTextContent('Could not reach the server')
+    fireEvent.click(within(tree()).getByRole('button', { name: 'Close warehouse' }))
+    fireEvent.click(within(tree()).getByRole('button', { name: 'Open warehouse' }))
+    expect(await within(tree()).findByRole('button', { name: 'analytics' })).toBeInTheDocument()
+    expect(namespaces).toHaveBeenCalledTimes(2)
+  })
+
   it('opens and closes a node from its own toggle without choosing it', async () => {
     const { namespaces } = setup()
     const toggle = await within(tree()).findByRole('button', { name: 'Open warehouse' })

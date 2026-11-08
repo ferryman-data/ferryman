@@ -94,9 +94,11 @@ export default function Catalog() {
       .catch((e) => setErrorFor('catalog', loadFailed('the connector catalog', e)))
   }, [setErrorFor])
 
-  // Each level is read when it opens, and read again after a failure.
+  // Each level is read when it opens, and read again after a failure. One already loading isn't
+  // asked for twice (its chevron, then its name): an older failure could land on a newer answer.
+  const inFlightOrLoaded = (load: Load<unknown> | undefined) => load !== undefined && load.error === null
   const loadNamespaces = (conn: Connection) => {
-    if (namespaces[conn.id]?.data) return
+    if (inFlightOrLoaded(namespaces[conn.id])) return
     setNamespaces((prev) => ({ ...prev, [conn.id]: { data: null, error: null } }))
     api
       .listNamespaces(conn.id, 'destination')
@@ -105,7 +107,7 @@ export default function Catalog() {
   }
   const loadTables = (conn: Connection, namespace: string) => {
     const key = nsKey(conn.id, namespace)
-    if (tables[key]?.data) return
+    if (inFlightOrLoaded(tables[key])) return
     setTables((prev) => ({ ...prev, [key]: { data: null, error: null } }))
     api
       .listDestinationTables(conn.id, namespace)
@@ -114,7 +116,7 @@ export default function Catalog() {
   }
   const loadTable = (conn: Connection, namespace: string, table: string) => {
     const key = tableKey(conn.id, namespace, table)
-    if (described[key]?.data) return
+    if (inFlightOrLoaded(described[key])) return
     setDescribed((prev) => ({ ...prev, [key]: { data: null, error: null } }))
     api
       .describeDestinationTable(conn.id, namespace, table)
@@ -123,7 +125,8 @@ export default function Catalog() {
   }
   // What DataRoute writes on a connection's database, from the control plane.
   const loadTargets = (conn: Connection) => {
-    if (!can('pipelines:view') || targets[conn.id]?.data) return
+    if (!can('pipelines:view') || inFlightOrLoaded(targets[conn.id])) return
+    setTargets((prev) => ({ ...prev, [conn.id]: { data: null, error: null } }))
     api
       .listTargets(conn.id)
       .then((r) => setTargets((prev) => ({ ...prev, [conn.id]: { data: r.targets, error: null } })))
