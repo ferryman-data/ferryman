@@ -49,7 +49,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Connector tests use concrete subclasses against real Postgres (the `pg_config` fixture in `tests/connectors/conftest.py`). Anything that needs a row lock (`FOR UPDATE`) or real Postgres belongs under `tests/connectors/`, even when it tests API code.
 - Integration tests fail, not skip, when Docker is installed but not answering, unless `DATAROUTE_ALLOW_SKIP_DOCKER=1`.
 - A new integration fixture calls `tests/conftest.py:unavailable(kind, reason)`, never `pytest.skip`, with `broken=True` when the dependency is installed but didn't answer.
-- Worker and scheduler tests mock only external boundaries (connectors, time). Fake connectors declare `supported_strategies`, `supported_write_modes` and `supported_delete_strategies` (`_make_fake_source`, `_make_fake_dst`).
+- Worker and scheduler tests mock only external boundaries (connectors, time). Fake connectors declare `supported_strategies`, `supported_write_modes` and `supported_delete_strategies` (`_make_fake_source`; `tests/worker/conftest.fake_destination`, the one fake destination).
 - `RunExecutor` without `heartbeat_interval_seconds` runs no heartbeat thread. Tests that need the thread use a file-backed SQLite engine, because in-memory SQLite gives a second connection an empty database.
 - Assert log calls with a mocked `log`, not `caplog`: alembic's `fileConfig` disables existing loggers.
 - Metrics are read as before/after deltas of `REGISTRY.get_sample_value`.

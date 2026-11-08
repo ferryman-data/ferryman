@@ -230,14 +230,15 @@ def test_a_fault_in_alerting_never_loses_the_run_s_own_status(session, tenant, m
 
 def test_the_executor_raises_the_alert_with_the_failed_status(session, tenant, mocker):
     from dataroute.worker.executor import RunExecutor
-    from tests.worker.test_executor import _make_fake_dst, _make_fake_source, _make_full_pipeline
+    from tests.worker.conftest import fake_destination
+    from tests.worker.test_executor import _make_fake_source, _make_full_pipeline
 
     pipeline, run, _, _ = _make_full_pipeline(session, tenant)
     session.execute(sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(max_retries=0))
     session.commit()
     _channel(session, tenant)
     session.commit()
-    fake_dst = _make_fake_dst()
+    fake_dst = fake_destination()
     fake_dst.merge_to_final.side_effect = RuntimeError("merge blew up")
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()

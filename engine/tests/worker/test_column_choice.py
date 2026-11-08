@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
-from dataroute.connectors.base import BaseSource, SchemaChanges, SourceSchema, WriteResult
+from dataroute.connectors.base import BaseSource, SchemaChanges, SourceSchema
 from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
@@ -10,6 +10,7 @@ from dataroute.db.models.run_claim import RunClaim
 from dataroute.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
 from dataroute.records import Record
 from dataroute.worker.executor import RunExecutor
+from tests.worker.conftest import fake_destination
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 COLUMNS = {"id": "integer", "name": "text", "secret": "text", "updated_at": "timestamp with time zone"}
@@ -46,16 +47,10 @@ class _Source(BaseSource):
 
 
 def _dst(not_in_source=()):
-    dst = MagicMock()
-    dst.supported_write_modes = [WriteMode.APPEND, WriteMode.MERGE, WriteMode.REPLACE]
-    dst.supported_delete_strategies = [DeleteStrategy.IGNORE]
-    dst.namespace_key = None
-    dst.namespace_creatable = False
-    dst.target_schema = {}
-    dst.prepare_staging_table.return_value = SchemaChanges(not_in_source=list(not_in_source))
+    # The records staged, to see which columns reached the destination.
+    dst = fake_destination(SchemaChanges(not_in_source=list(not_in_source)))
     staged = []
     dst.write_staging.side_effect = lambda table, records: staged.extend(records)
-    dst.merge_to_final.side_effect = lambda *a, **kw: WriteResult(records_written=0, records_skipped=0, bytes_written=0)
     return dst, staged
 
 

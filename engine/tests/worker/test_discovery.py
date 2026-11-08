@@ -12,6 +12,7 @@ from dataroute.db.models.run_claim import RunClaim
 from dataroute.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
 from dataroute.records import Record
 from dataroute.worker.executor import RunExecutor
+from tests.worker.conftest import fake_destination
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -56,17 +57,6 @@ class _FindingSource(BaseSource):
         pass
 
 
-def _dst(refill=None):
-    dst = MagicMock()
-    dst.supported_write_modes = [WriteMode.APPEND, WriteMode.MERGE, WriteMode.REPLACE]
-    dst.supported_delete_strategies = [DeleteStrategy.IGNORE]
-    dst.namespace_key = None
-    dst.namespace_creatable = False
-    dst.target_schema = {}
-    dst.prepare_staging_table.return_value = SchemaChanges(refill=refill or [])
-    dst.merge_to_final.side_effect = lambda *a, **kw: WriteResult(records_written=0, records_skipped=0, bytes_written=0)
-    return dst
-
 
 def _pipeline(session, tenant):
     sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="s", connector="fake", config={})
@@ -95,7 +85,7 @@ def _run_once(session, pipeline, source, dst=None, queued_at=None):
     session.commit()
     registry = MagicMock()
     registry.get_source.return_value = source
-    registry.get_destination.return_value = dst or _dst()
+    registry.get_destination.return_value = dst or fake_destination()
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
     session.refresh(run)
     session.refresh(pipeline)
@@ -154,7 +144,7 @@ def test_a_refill_reads_without_the_place(session, tenant):
     pipeline = _pipeline(session, tenant)
     source = _FindingSource([PLACE_1, PLACE_2])
     _run_once(session, pipeline, source)
-    _run_once(session, pipeline, source, dst=_dst(refill=["id"]))
+    _run_once(session, pipeline, source, dst=fake_destination(SchemaChanges(refill=["id"])))
     assert source.given == [None, PLACE_1]
     assert source.given_to_extract == [None, None]
 
@@ -164,7 +154,7 @@ def test_the_place_waits_for_a_run_that_succeeds(session, tenant):
     pipeline = _pipeline(session, tenant)
     source = _FindingSource([PLACE_1, PLACE_2, {"from": "2026-01-01T02:00:00+00:00", "columns": {}}])
     _run_once(session, pipeline, source)
-    failing = _dst()
+    failing = fake_destination()
     failing.merge_to_final.side_effect = ConnectionError("lost")
     run = PipelineRun(
         id=uuid.uuid4(), tenant_id=pipeline.tenant_id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
@@ -207,7 +197,7 @@ def test_a_run_that_fails_leaves_the_last_place_whole(session, tenant):
     pipeline = _pipeline(session, tenant)
     source = _FindingSource([PLACE_1, PLACE_2])
     first = _run_once(session, pipeline, source)
-    failing = _dst()
+    failing = fake_destination()
     failing.merge_to_final.side_effect = ConnectionError("lost")
     run = PipelineRun(
         id=uuid.uuid4(), tenant_id=pipeline.tenant_id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
@@ -297,7 +287,7 @@ def test_a_run_that_loses_its_claim_leaves_the_last_place_whole(session, tenant)
         session.commit()
         return WriteResult(records_written=0, records_skipped=0, bytes_written=0)
 
-    dst = _dst()
+    dst = fake_destination()
     dst.merge_to_final.side_effect = reclaimed
     registry = MagicMock()
     registry.get_source.return_value = source
