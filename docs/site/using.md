@@ -59,7 +59,9 @@ On the **Columns & key** step, and when editing a pipeline, each column has a **
 - Once you untick one, it copies only the ticked columns. A column the source adds later isn't copied until you tick it in the pipeline's edit form, which shows it unticked.
 - A PostgreSQL source's table reads select only the copied columns. Other sources, and CDC changes, carry whole rows, and DataRoute drops the rest before staging them.
 - A column left out is never created in the destination. If the destination table already has it, it stays, and the rows already there keep their values in it. Rows updated from then on leave it as it is, new rows have none, and a `REPLACE` empties it.
-- Ticking a column that was left out copies it from the next run, into the rows each run writes. The edit form offers to restart from the beginning after saving, so the rows already copied get it too. A `FULL_LOAD` pipeline reads every row on each run, so it doesn't need to.
+- Ticking a column that was left out copies it from the next run, into the rows each run writes. Under `MERGE`, the edit form offers to restart from the beginning after saving, so the rows already copied get it too; a `FULL_LOAD` pipeline reads every row on each run, so it doesn't need to. `APPEND` never rewrites a row it already has, so those rows stay without it.
+- If the source has the column as NOT NULL, the destination column stays nullable while rows without a value remain, and becomes NOT NULL on the first run after they are filled.
+- JSON read whole, as one `payload` column, has no **Copy** boxes: every column is copied.
 
 ### Backfilling a large table in parts
 

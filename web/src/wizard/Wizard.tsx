@@ -96,8 +96,6 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [leftOutEdit, setLeftOutEdit] = useState<string[]>(draft.leftOut ?? [])
   const alwaysCopied = [...primaryKey, ...(readStrategy === 'INCREMENTAL' && cursor ? [cursor] : [])]
   const columnNames = Object.keys(columns)
-  const copied = copiedColumns(columnNames, leftOutEdit, alwaysCopied)
-  const columnsSent = columnsChoice(columnNames, leftOutEdit, alwaysCopied)
   const [scheduleType, setScheduleType] = useState(draft.scheduleType ?? 'FIXED_INTERVAL')
   const [intervalSeconds, setIntervalSeconds] = useState(draft.intervalSeconds ?? 900)
   const [slaSeconds, setSlaSeconds] = useState(draft.slaSeconds ?? 3600)
@@ -186,6 +184,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       ? shownReadOptions(readSchema, { ...(readOptionsRead ?? {}), ...readOptionsEdit })
       : null
   const readProblem = readSchema && readOptions ? readOptionProblem(readSchema, readOptions) : null
+  // Blob Storage's payload mode reads each JSON row whole into one column: nothing to leave out.
+  const wholeJson = readOptions?.json_columns === 'payload'
+  const copied = copiedColumns(columnNames, leftOutEdit, alwaysCopied)
+  const columnsSent = wholeJson ? undefined : columnsChoice(columnNames, leftOutEdit, alwaysCopied)
 
   const destConn = connections.find((c) => c.id === destConnId)
   const destConnector = connectors.find((c) => c.role === 'destination' && c.name === destConn?.connector)
@@ -851,9 +853,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           primaryKey={primaryKey}
           primaryKeyLocked={sourceKey.length > 0}
           onTogglePk={togglePk}
-          copied={copied}
+          copied={wholeJson ? undefined : copied}
           copyLocked={alwaysCopied}
           onToggleCopy={toggleCopy}
+          everyColumn={columnsSent === undefined}
         />
       )}
       {step === 2 && options && (

@@ -11,6 +11,7 @@ function setup(over: Partial<Parameters<typeof KeyStep>[0]> = {}) {
     copied: ['id', 'updated_at'],
     copyLocked: [] as string[],
     onToggleCopy: vi.fn(),
+    everyColumn: true,
     ...over,
   }
   render(<KeyStep {...props} />)
@@ -59,13 +60,28 @@ describe('KeyStep', () => {
   })
 
   it('says how many are copied once one is left out', () => {
-    setup({ copied: ['id'] })
+    setup({ copied: ['id'], everyColumn: false })
     expect(screen.getByRole('status')).toHaveTextContent(
       /1 of 2 columns are copied; one the source adds later isn't/,
     )
     expect((screen.getByRole('checkbox', { name: 'copy updated_at' }) as HTMLInputElement).checked).toBe(
       false,
     )
+  })
+
+  // A saved list can hold every column the source has now and still leave a later one out.
+  it('says a later column is left out when the list names every column there is now', () => {
+    setup({ everyColumn: false })
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /2 of 2 columns are copied; one the source adds later isn't/,
+    )
+  })
+
+  it('offers no Copy boxes where nothing can be left out', () => {
+    setup({ copied: undefined })
+    expect(screen.queryByRole('checkbox', { name: /^copy / })).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getAllByRole('checkbox', { name: /in primary key$/ })).toHaveLength(2)
   })
 
   it('keeps the key and the cursor copied', () => {

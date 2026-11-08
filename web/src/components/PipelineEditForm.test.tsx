@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PipelineEditForm from './PipelineEditForm'
-import { api, type CatalogOptions, type Pipeline } from '../api/client'
+import { api, ApiError, type CatalogOptions, type Pipeline } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 import { BLOB_READ_SCHEMA } from '../test/readSchema'
 import { signInAs } from '../test/signIn'
@@ -712,6 +712,42 @@ describe('PipelineEditForm column choice (#210)', () => {
       expect(screen.getByText(/so the rows already copied get secret/)).toBeInTheDocument()
     })
     expect(restart).toHaveBeenCalledWith('p1', { from: 'start' })
+  })
+
+  it('says the column is saved but the restart is not when a run started in between', async () => {
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({ columns } as never)
+    const p = chosen(['id', 'name', 'updated_at'])
+    vi.spyOn(api, 'updatePipeline').mockResolvedValue(p)
+    vi.spyOn(api, 'setRestart').mockRejectedValue(new ApiError(409, 'Pipeline has a run in progress'))
+    const onSaved = vi.fn()
+    renderForm(p, onSaved)
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'copy secret' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Restart from the beginning after saving' }))
+    fireEvent.click(screen.getByText('Save changes'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /saved, but not set to restart from the beginning: Pipeline has a run in progress/,
+    )
+    expect(onSaved).toHaveBeenCalled()
+  })
+
+  it('offers no restart under APPEND, which leaves a row it has alone, and says so', async () => {
+    const p = { ...chosen(['id', 'name', 'updated_at']), write_mode: 'APPEND' } as Pipeline
+    const { restart } = await saveAfter(p, () => {
+      fireEvent.click(screen.getByRole('checkbox', { name: 'copy secret' }))
+      expect(screen.queryByRole('switch', { name: 'Restart from the beginning after saving' })).toBeNull()
+      expect(screen.getByText(/The rows already copied stay without secret/)).toBeInTheDocument()
+    })
+    expect(restart).not.toHaveBeenCalled()
+  })
+
+  it('sends a column that becomes both the key and the cursor once', async () => {
+    const p = pipeline({
+      primary_key_columns: ['updated_at'],
+      read_config: { cursor_column: 'updated_at', columns: ['id', 'name'] },
+    })
+    const { body } = await saveAfter(p)
+    expect(body.read_config).toEqual({ cursor_column: 'updated_at', columns: ['id', 'name', 'updated_at'] })
   })
 
   it('keeps the key and the cursor copied', async () => {

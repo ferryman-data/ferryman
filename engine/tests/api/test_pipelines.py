@@ -2339,6 +2339,25 @@ def test_an_edit_can_change_the_columns_but_never_drop_the_key(client, user):
     assert r.json()["read_config"] == {"cursor_column": "updated_at"}
 
 
+def test_a_pipeline_reading_json_whole_copies_every_column(client, user):
+    # Its one data column is the payload: leaving it out would copy only where each row came from.
+    _login(client, user)
+    s, d = _blob_connections(client)
+    options = {"file_format": "json", "json_columns": "payload"}
+    chosen = {"cursor_column": "_file_modified_at", "options": options,
+              "columns": ["_file", "_file_row", "_file_modified_at"]}
+    body = _payload(s, d, read_config=chosen, primary_key_columns=["_file", "_file_row"])
+    r = client.post("/pipelines", json=body)
+    assert r.status_code == 400
+    assert "copies every column" in r.json()["detail"]
+    body["read_config"] = {"cursor_column": "_file_modified_at", "options": options}
+    p = client.post("/pipelines", json=body)
+    assert p.status_code == 201, p.text
+    r = client.patch(f"/pipelines/{p.json()['id']}", json={"read_config": {k: v for k, v in chosen.items() if k != "options"}})
+    assert r.status_code == 400
+    assert "copies every column" in r.json()["detail"]
+
+
 def test_pre_flight_refuses_a_column_the_source_does_not_have(client, user, mocker):
     from dataroute.connectors.base import SourceSchema
 

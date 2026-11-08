@@ -236,13 +236,19 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [leftOutEdit, setLeftOutEdit] = useState<string[] | null>(null)
   const columnNames = Object.keys(columns)
   const leftOut = leftOutEdit ?? (savedColumns ? columnNames.filter((c) => !savedColumns.includes(c)) : [])
-  const alwaysCopied = [...primaryKey, ...(readStrategy === 'INCREMENTAL' && cursor ? [cursor] : [])]
+  // A key column can be the cursor too: each is listed once.
+  const alwaysCopied = [
+    ...new Set([...primaryKey, ...(readStrategy === 'INCREMENTAL' && cursor ? [cursor] : [])]),
+  ]
   const copied = copiedColumns(columnNames, leftOut, alwaysCopied)
+  // Blob Storage's payload mode reads each JSON row whole into one column: nothing to leave out.
+  const wholeJson = savedReadOptions?.json_columns === 'payload'
   // Untouched, the saved list goes back as it was, with a new key or cursor added: rebuilt from the
   // columns the table has now, it would turn into "every column" once the source dropped the ones
   // left out.
-  const columnsSent =
-    leftOutEdit !== null
+  const columnsSent = wholeJson
+    ? undefined
+    : leftOutEdit !== null
       ? columnsChoice(columnNames, leftOut, alwaysCopied)
       : savedColumns
         ? [...savedColumns, ...alwaysCopied.filter((c) => !savedColumns.includes(c))]
@@ -250,7 +256,10 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   // Columns copied again after being left out: the rows already copied have none of their values.
   const copiedAgain = savedColumns && schemaKnown ? copied.filter((c) => !savedColumns.includes(c)) : []
   const [refill, setRefill] = useState(false)
-  const offerRefill = copiedAgain.length > 0 && readStrategy !== 'FULL_LOAD'
+  // Only a MERGE writes a row it already has, so only a MERGE fills them from a re-read; a full
+  // load already re-reads every run.
+  const offerRefill = copiedAgain.length > 0 && readStrategy !== 'FULL_LOAD' && writeMode === 'MERGE'
+  const unfilled = copiedAgain.length > 0 && writeMode !== 'MERGE'
 
   const canSave =
     Boolean(name.trim()) &&
@@ -296,8 +305,18 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         max_retries: maxRetries,
         retry_delay_seconds: retryDelaySeconds,
       })
-      if (offerRefill && refill) await api.setRestart(pipeline.id, { from: 'start' })
       toast.success(`${name}: pipeline updated`)
+      if (offerRefill && refill) {
+        // Saved already: a run that started in between refuses the restart, which is then set from
+        // the pipeline's page once it ends.
+        await api
+          .setRestart(pipeline.id, { from: 'start' })
+          .catch((err) =>
+            toast.error(
+              `${name}: saved, but not set to restart from the beginning: ${err instanceof Error ? err.message : err}. Restart it from its page.`,
+            ),
+          )
+      }
       onSaved()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save pipeline')
@@ -379,15 +398,22 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
               primaryKey={primaryKey}
               primaryKeyLocked={keyLocked}
               onTogglePk={togglePk}
-              copied={copied}
+              copied={wholeJson ? undefined : copied}
               copyLocked={alwaysCopied}
               onToggleCopy={(col) => setLeftOutEdit(toggled(leftOut, col))}
+              everyColumn={columnsSent === undefined}
             />
           ) : (
             <div className="key-field">
               <div className="label">Primary key — the dedup key</div>
               <p className="mono">{pipeline.primary_key_columns.join(', ')}</p>
             </div>
+          )}
+          {unfilled && (
+            <p className="muted small" role="status">
+              The rows already copied stay without {copiedAgain.join(', ')}: only a MERGE fills a row it
+              already has.
+            </p>
           )}
           {offerRefill && (
             <label className="toggle-field">
