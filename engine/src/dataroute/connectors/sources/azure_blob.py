@@ -881,6 +881,14 @@ class AzureBlobSource(BaseSource):
         return files, started, fmt, limit is None or len(blobs) < limit
 
     @classmethod
+    def discovery_summary(cls, discovery: dict) -> dict:
+        # The files read in the last _LOOKBACK, thousands a run in a busy folder, as how many.
+        seen = discovery.get("seen")
+        if not isinstance(seen, list):
+            return discovery
+        return {**{k: v for k, v in discovery.items() if k != "seen"}, "seen_files": len(seen)}
+
+    @classmethod
     def stream_place(cls, stream: str) -> str:
         # The folder, as _folder reads it: "/orders/" and "orders" are one folder.
         return stream if stream == WHOLE_CONTAINER else stream.strip("/")
