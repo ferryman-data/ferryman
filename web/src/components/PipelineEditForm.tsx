@@ -24,6 +24,7 @@ import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
 import { useCan } from '../auth/permissions'
 import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
+import { fromBeginningText } from '../lib/restart'
 
 // No connector catalog yet: one array, as in Wizard.tsx.
 const NO_STRATEGIES: string[] = []
@@ -418,6 +419,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
           {offerRefill && (
             <label className="toggle-field">
               Restart from the beginning after saving, so the rows already copied get {copiedAgain.join(', ')}
+              . {fromBeginningText(readStrategy, deleteStrategy)}
               <span className="switch">
                 <input
                   type="checkbox"

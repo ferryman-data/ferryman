@@ -709,7 +709,9 @@ describe('PipelineEditForm column choice (#210)', () => {
     const { restart } = await saveAfter(chosen(['id', 'name', 'updated_at']), () => {
       fireEvent.click(screen.getByRole('checkbox', { name: 'copy secret' }))
       fireEvent.click(screen.getByRole('switch', { name: 'Restart from the beginning after saving' }))
-      expect(screen.getByText(/so the rows already copied get secret/)).toBeInTheDocument()
+      expect(
+        screen.getByText(/so the rows already copied get secret\. Reads the whole table again\./),
+      ).toBeInTheDocument()
     })
     expect(restart).toHaveBeenCalledWith('p1', { from: 'start' })
   })
