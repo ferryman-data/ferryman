@@ -7,6 +7,7 @@ from dataroute.api.app import create_app
 from dataroute.api.deps import current_principal, current_user
 from dataroute.enums import UserRole
 from dataroute.permissions import KEY_GRANTABLE, permissions_for
+from tests.api.conftest import login
 
 # The one table that says who may call what. Changing a route's permission means changing this,
 # on purpose.
@@ -156,10 +157,6 @@ def _call(client, method, path):
     return client.request(method, url, json={} if method in {"POST", "PATCH", "PUT"} else None)
 
 
-def _login(client, who):
-    assert client.post("/auth/login", json={"email": who.email, "password": who.password}).status_code == 200
-
-
 @pytest.mark.parametrize("key", sorted(EXPECTED))
 def test_nobody_signed_out_gets_in(client, key):
     assert _call(client, *key).status_code == 401
@@ -168,7 +165,7 @@ def test_nobody_signed_out_gets_in(client, key):
 @pytest.mark.parametrize("key", sorted(EXPECTED))
 @pytest.mark.parametrize("who, role", [("user", UserRole.ADMIN), ("member", UserRole.MEMBER)])
 def test_a_role_is_refused_exactly_what_it_lacks(request, client, key, who, role):
-    _login(client, request.getfixturevalue(who))
+    login(client, request.getfixturevalue(who))
     allowed = EXPECTED[key] <= permissions_for(role)
 
     status = _call(client, *key).status_code
@@ -182,7 +179,7 @@ def test_a_role_is_refused_exactly_what_it_lacks(request, client, key, who, role
 @pytest.fixture
 def full_key(client, user):
     # A key holding everything a key may hold.
-    _login(client, user)
+    login(client, user)
     r = client.post("/api-keys", json={"name": "everything", "permissions": sorted(KEY_GRANTABLE)})
     assert r.status_code == 201
     client.post("/auth/logout")
@@ -201,38 +198,38 @@ def test_a_key_is_refused_exactly_the_identity_routes(new_client, full_key, key)
 
 
 def test_the_refusal_names_the_missing_permission(client, member):
-    _login(client, member)
+    login(client, member)
     r = client.delete(f"/pipelines/{uuid.uuid4()}")
     assert r.status_code == 403
     assert "pipelines:delete" in r.json()["detail"]
 
 
 def test_the_refusal_lists_everything_missing(client, member):
-    _login(client, member)
+    login(client, member)
     # A member lacks connections:create only; pipelines:create plus connections:use it holds.
     r = client.post("/connections", json={})
     assert "connections:create" in r.json()["detail"]
 
 
 def test_a_member_can_still_build_and_run_pipelines(client, member):
-    _login(client, member)
+    login(client, member)
     assert _call(client, "GET", "/pipelines").status_code == 200
     assert _call(client, "POST", "/pipelines").status_code == 422
     assert _call(client, "POST", "/pipelines/{pipeline_id}/pause").status_code == 404
 
 
 def test_the_catalog_and_me_need_only_a_login(client, member):
-    _login(client, member)
+    login(client, member)
     assert client.get("/me").status_code == 200
     assert client.get("/catalog/options").status_code == 200
     assert client.get("/catalog/connectors").status_code == 200
 
 
 def test_me_publishes_the_permissions_the_role_holds(client, member, user):
-    _login(client, member)
+    login(client, member)
     assert set(client.get("/me").json()["permissions"]) == set(permissions_for(UserRole.MEMBER))
     client.post("/auth/logout")
-    _login(client, user)
+    login(client, user)
     assert set(client.get("/me").json()["permissions"]) == set(permissions_for(UserRole.ADMIN))
 
 

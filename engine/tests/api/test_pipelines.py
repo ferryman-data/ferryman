@@ -1,10 +1,6 @@
 import uuid
 
 
-def _login(client, user):
-    client.post("/auth/login", json={"email": user.email, "password": user.password})
-
-
 def _connections(client):
     cfg = {"host": "h", "dbname": "d", "user": "u", "password": "p"}
     s = client.post(
@@ -41,7 +37,7 @@ def test_pipelines_require_auth(client):
 
 
 def test_create_list_get_pipeline(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     r = client.post("/pipelines", json=_payload(s, d))
     assert r.status_code == 201, r.text
@@ -53,7 +49,7 @@ def test_create_list_get_pipeline(client, user):
 
 
 def test_create_pipeline_rejects_invalid_matrix(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     # INCREMENTAL + REPLACE is invalid (REPLACE requires FULL_LOAD)
     r = client.post("/pipelines", json=_payload(s, d, write_mode="REPLACE"))
@@ -62,14 +58,14 @@ def test_create_pipeline_rejects_invalid_matrix(client, user):
 
 
 def test_create_pipeline_unknown_connection(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     r = client.post("/pipelines", json=_payload(str(uuid.uuid4()), d))
     assert r.status_code == 400
 
 
 def test_validate_endpoint(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     base = {
         "source_connection_id": s, "destination_connection_id": d,
@@ -85,7 +81,7 @@ def test_validate_endpoint(client, user):
 
 def test_validate_refuses_what_create_refuses(client, user):
     # It skipped create's cursor and schedule checks, so it could pass a body create answered with 400.
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     base = {k: v for k, v in _payload(s, d).items() if k not in ("name", "stream")}
     assert client.post("/pipelines/validate", json=base).json() == {"valid": True, "errors": []}
@@ -118,7 +114,7 @@ def test_validate_refuses_what_create_refuses(client, user):
 
 def test_delete_pipeline(client, user, mocker):
     _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     assert client.delete(f"/pipelines/{created['id']}").status_code == 204
@@ -132,7 +128,7 @@ def test_pause_and_resume_require_auth(client):
 
 
 def test_pause_then_resume_toggles_status(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     assert created["status"] == "ACTIVE"
@@ -148,7 +144,7 @@ def test_pause_then_resume_toggles_status(client, user):
 
 
 def test_pause_is_idempotent(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     client.post(f"/pipelines/{created['id']}/pause")
@@ -158,7 +154,7 @@ def test_pause_is_idempotent(client, user):
 
 
 def test_pause_unknown_pipeline_404(client, user):
-    _login(client, user)
+    login(client, user)
     assert client.post(f"/pipelines/{uuid.uuid4()}/pause").status_code == 404
     assert client.post(f"/pipelines/{uuid.uuid4()}/resume").status_code == 404
 
@@ -173,7 +169,7 @@ def test_update_requires_auth(client):
 
 
 def test_update_applies_only_sent_fields(client, user):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
 
     res = client.patch(
@@ -191,7 +187,7 @@ def test_update_applies_only_sent_fields(client, user):
 
 
 def test_update_can_change_behavior(client, user):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     res = client.patch(
         f"/pipelines/{p['id']}",
@@ -203,7 +199,7 @@ def test_update_can_change_behavior(client, user):
 
 
 def test_update_rejects_matrix_violation(client, user):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     # REPLACE requires FULL_LOAD; the pipeline is INCREMENTAL.
     res = client.patch(f"/pipelines/{p['id']}", json={"write_mode": "REPLACE"})
@@ -212,7 +208,7 @@ def test_update_rejects_matrix_violation(client, user):
 
 
 def test_update_incremental_requires_cursor(client, user):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     res = client.patch(f"/pipelines/{p['id']}", json={"read_config": None})
     assert res.status_code == 400
@@ -220,13 +216,13 @@ def test_update_incremental_requires_cursor(client, user):
 
 
 def test_update_rejects_empty_primary_key(client, user):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     assert client.patch(f"/pipelines/{p['id']}", json={"primary_key_columns": []}).status_code == 400
 
 
 def test_update_rejects_a_repeated_primary_key_column(client, user):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     res = client.patch(f"/pipelines/{p['id']}", json={"primary_key_columns": ["id", "id"]})
     assert res.status_code == 400
@@ -234,7 +230,7 @@ def test_update_rejects_a_repeated_primary_key_column(client, user):
 
 
 def test_update_ignores_locked_route_fields(client, user):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     res = client.patch(f"/pipelines/{p['id']}", json={"stream": "somewhere_else"})
     assert res.status_code == 200
@@ -242,7 +238,7 @@ def test_update_ignores_locked_route_fields(client, user):
 
 
 def test_update_duplicate_name_conflicts(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     client.post("/pipelines", json=_payload(s, d, name="first", stream="a"))
     second = client.post("/pipelines", json=_payload(s, d, name="second", stream="b")).json()
@@ -250,7 +246,7 @@ def test_update_duplicate_name_conflicts(client, user):
 
 
 def test_update_unknown_pipeline_404(client, user):
-    _login(client, user)
+    login(client, user)
     assert client.patch(f"/pipelines/{uuid.uuid4()}", json={"name": "x"}).status_code == 404
 
 
@@ -269,7 +265,7 @@ def _mark_running(api_engine, pipeline_id, tenant_id):
 
 
 def test_behavior_edit_blocked_during_active_run(client, user, api_engine):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     _mark_running(api_engine, p["id"], user.tenant_id)
 
@@ -279,7 +275,7 @@ def test_behavior_edit_blocked_during_active_run(client, user, api_engine):
 
 
 def test_name_and_schedule_edit_allowed_during_active_run(client, user, api_engine):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     _mark_running(api_engine, p["id"], user.tenant_id)
 
@@ -292,7 +288,7 @@ def test_name_and_schedule_edit_allowed_during_active_run(client, user, api_engi
 
 
 def test_noop_behavior_patch_allowed_during_active_run(client, user, api_engine):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     _mark_running(api_engine, p["id"], user.tenant_id)
 
@@ -308,7 +304,7 @@ def test_disable_and_enable_require_auth(client):
 
 
 def test_disable_from_active_then_enable(client, user):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     assert p["status"] == "ACTIVE"
 
@@ -322,7 +318,7 @@ def test_disable_from_active_then_enable(client, user):
 
 
 def test_disable_from_paused_and_enable_returns_to_active(client, user):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     client.post(f"/pipelines/{p['id']}/pause")
 
@@ -332,7 +328,7 @@ def test_disable_from_paused_and_enable_returns_to_active(client, user):
 
 
 def test_disable_is_idempotent(client, user):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     client.post(f"/pipelines/{p['id']}/disable")
     again = client.post(f"/pipelines/{p['id']}/disable")
@@ -341,7 +337,7 @@ def test_disable_is_idempotent(client, user):
 
 
 def test_disable_unknown_pipeline_404(client, user):
-    _login(client, user)
+    login(client, user)
     assert client.post(f"/pipelines/{uuid.uuid4()}/disable").status_code == 404
     assert client.post(f"/pipelines/{uuid.uuid4()}/enable").status_code == 404
 
@@ -373,7 +369,7 @@ def test_delete_pipeline_with_runs_removes_history(client, user, api_engine, moc
     from dataroute.db.models.run_claim import RunClaim
 
     _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     pid = uuid.UUID(created["id"])
@@ -399,7 +395,7 @@ def test_delete_does_not_bind_one_parameter_per_run(client, user, api_engine, mo
     from dataroute.db.models.run_claim import RunClaim
 
     _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     pid = uuid.UUID(created["id"])
@@ -435,7 +431,7 @@ def _fake_dest(mocker):
 
 def test_delete_blocks_while_a_run_is_active(client, user, api_engine, mocker):
     _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     _run_row(api_engine, uuid.UUID(created["id"]), user.tenant_id, "RUNNING")
@@ -448,7 +444,7 @@ def test_delete_blocks_while_a_run_is_active(client, user, api_engine, mocker):
 
 def test_delete_allowed_when_runs_are_terminal(client, user, api_engine, mocker):
     _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     _run_row(api_engine, uuid.UUID(created["id"]), user.tenant_id, "FAILED")
@@ -458,7 +454,7 @@ def test_delete_allowed_when_runs_are_terminal(client, user, api_engine, mocker)
 
 def test_delete_without_toggle_leaves_the_table(client, user, mocker):
     dest = _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
 
@@ -469,7 +465,7 @@ def test_delete_without_toggle_leaves_the_table(client, user, mocker):
 
 def test_delete_with_toggle_drops_the_table(client, user, mocker):
     dest = _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
 
@@ -494,7 +490,7 @@ def _insert_duplicate(api_engine, pipeline_id, name, **over):
 
 def test_delete_blocks_when_another_pipeline_shares_the_table(client, user, api_engine, mocker):
     _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     first = client.post("/pipelines", json=_payload(s, d)).json()
     _insert_duplicate(api_engine, first["id"], "p2")
@@ -510,7 +506,7 @@ def test_delete_blocks_when_a_pipeline_on_another_connection_to_the_database_sha
 ):
     # #129: dropping the table would take that pipeline's rows too.
     _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     again = _dest_with(client, "dw-again")
     first = client.post("/pipelines", json=_payload(s, d)).json()
@@ -523,7 +519,7 @@ def test_delete_blocks_when_a_pipeline_on_another_connection_to_the_database_sha
 
 def test_shared_destination_with_a_different_stream_does_not_block(client, user, mocker):
     _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     first = client.post("/pipelines", json=_payload(s, d)).json()
     client.post("/pipelines", json=_payload(s, d, name="p2", stream="widgets"))
@@ -534,7 +530,7 @@ def test_shared_destination_with_a_different_stream_does_not_block(client, user,
 
 def test_shared_table_check_ignores_the_toggle_when_off(client, user, mocker):
     _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     first = client.post("/pipelines", json=_payload(s, d)).json()
     client.post("/pipelines", json=_payload(s, d, name="p2"))
@@ -545,7 +541,7 @@ def test_shared_table_check_ignores_the_toggle_when_off(client, user, mocker):
 def test_failed_table_drop_aborts_the_delete(client, user, mocker):
     dest = _fake_dest(mocker)
     dest.drop_final_table.side_effect = RuntimeError("permission denied")
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
 
@@ -558,7 +554,7 @@ def test_failed_table_drop_aborts_the_delete(client, user, mocker):
 def test_failed_staging_drop_still_deletes_and_warns(client, user, mocker):
     dest = _fake_dest(mocker)
     dest.drop_staging_table.side_effect = RuntimeError("gone")
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
 
@@ -570,14 +566,14 @@ def test_failed_staging_drop_still_deletes_and_warns(client, user, mocker):
 
 def test_delete_other_tenant_pipeline_is_404(client, user, mocker):
     _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     assert client.delete(f"/pipelines/{uuid.uuid4()}").status_code == 404
 
 
 def test_non_cdc_delete_does_not_touch_the_source(client, user, mocker):
     _fake_dest(mocker)
     src = mocker.patch("dataroute.api.pipelines._cleanup_slots", return_value=[])
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
 
@@ -591,7 +587,7 @@ def test_cdc_delete_reclaims_the_replication_slot(client, user, mocker):
     fake_src.drop_slots = mocker.Mock(return_value={})
     fake_src.close = mocker.Mock()
     mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post(
         "/pipelines",
@@ -613,7 +609,7 @@ def test_create_records_the_pipeline_and_delete_keeps_it(client, user, mocker, a
 
     _fake_dest(mocker)
     mocker.patch("dataroute.api.pipelines._connected_source", side_effect=RuntimeError("unreachable"))
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post(
         "/pipelines", json=_payload(s, d, read_strategy="CDC", write_mode="MERGE", read_config=None),
@@ -632,7 +628,7 @@ def test_a_slot_the_source_would_not_drop_is_a_warning(client, user, mocker):
     _fake_dest(mocker)
     fake_src = mocker.Mock()
     mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post(
         "/pipelines", json=_payload(s, d, read_strategy="CDC", write_mode="MERGE", read_config=None),
@@ -682,7 +678,7 @@ def test_cdc_delete_keeps_other_tenants_slots(client, user, mocker, api_engine):
     fake_src = mocker.Mock()
     fake_src.drop_slots = mocker.Mock(return_value={})
     mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
-    _login(client, user)
+    login(client, user)
     src, dst = _connections(client)
     created = client.post(
         "/pipelines",
@@ -700,7 +696,7 @@ def test_slot_cleanup_failure_is_only_a_warning(client, user, mocker):
         "dataroute.api.pipelines._connected_source",
         side_effect=RuntimeError("source unreachable"),
     )
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post(
         "/pipelines",
@@ -716,6 +712,7 @@ def test_slot_cleanup_failure_is_only_a_warning(client, user, mocker):
 # --- schedule_config validation (H-07) ---
 
 import pytest  # noqa: E402
+from tests.api.conftest import login
 
 
 @pytest.mark.parametrize("schedule_type, config", [
@@ -734,7 +731,7 @@ import pytest  # noqa: E402
 def test_create_rejects_a_bad_schedule_config(client, user, schedule_type, config):
     # One such row used to raise inside the scheduler's tick and kill scheduling for every
     # tenant ("unsupported type for timedelta seconds component: str").
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     r = client.post("/pipelines", json=_payload(s, d, schedule_type=schedule_type, schedule_config=config))
     assert r.status_code == 400, r.text
@@ -749,7 +746,7 @@ def test_create_rejects_a_bad_schedule_config(client, user, schedule_type, confi
     ("MANUAL", None),
 ])
 def test_create_accepts_a_valid_schedule_config(client, user, schedule_type, config):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     r = client.post("/pipelines", json=_payload(s, d, schedule_type=schedule_type, schedule_config=config))
     assert r.status_code == 201, r.text
@@ -757,7 +754,7 @@ def test_create_accepts_a_valid_schedule_config(client, user, schedule_type, con
 
 
 def test_update_rejects_a_bad_schedule_config(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     r = client.patch(f"/pipelines/{created['id']}", json={"schedule_config": {"interval_seconds": "1h"}})
@@ -766,7 +763,7 @@ def test_update_rejects_a_bad_schedule_config(client, user):
 
 
 def test_update_validates_the_config_against_a_new_schedule_type(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     r = client.patch(f"/pipelines/{created['id']}", json={"schedule_type": "SLA_DRIVEN"})
@@ -779,7 +776,7 @@ def test_update_validates_the_config_against_a_new_schedule_type(client, user):
 def test_create_requires_a_cursor_column_for_incremental(client, user):
     # Update enforced this but create didn't, so the pipeline was stored and every run
     # ended CONFIG_ERROR (and even a description-only PATCH then failed).
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     r = client.post("/pipelines", json=_payload(s, d, read_config=None))
     assert r.status_code == 400
@@ -787,7 +784,7 @@ def test_create_requires_a_cursor_column_for_incremental(client, user):
 
 
 def test_create_rejects_an_empty_stream(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     r = client.post("/pipelines", json=_payload(s, d, stream="  "))
     assert r.status_code == 400
@@ -810,7 +807,7 @@ def test_delete_disables_the_pipeline_before_touching_the_destination(client, us
     # Between the "no active run" check and the row delete the scheduler could queue a run
     # and a worker start it, recreating the table this delete just dropped.
     dest = _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     seen = {}
@@ -823,7 +820,7 @@ def test_delete_disables_the_pipeline_before_touching_the_destination(client, us
 def test_an_aborted_delete_restores_the_pipeline_status(client, user, api_engine, mocker):
     dest = _fake_dest(mocker)
     dest.drop_final_table.side_effect = RuntimeError("permission denied")
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     assert client.delete(f"/pipelines/{created['id']}?drop_destination_table=true").status_code == 502
@@ -836,7 +833,7 @@ def test_an_aborted_delete_restores_the_pipeline_status(client, user, api_engine
 
 def test_delete_aborts_if_a_run_started_during_cleanup(client, user, api_engine, mocker):
     dest = _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     dest.drop_staging_table.side_effect = lambda staging: _run_row(
@@ -863,7 +860,7 @@ def test_an_unexpected_error_during_delete_restores_the_pipeline_status(client, 
     # (schedule stopped, manual runs refused) although nothing had been deleted.
     _fake_dest(mocker)
     mocker.patch("dataroute.api.pipelines._assert_table_not_shared", side_effect=RuntimeError("db hiccup"))
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     with pytest.raises(RuntimeError):
@@ -875,7 +872,7 @@ def test_delete_aborts_if_the_pipeline_was_enabled_during_cleanup(client, user, 
     # `enable` is allowed from DISABLED, so a second request could reopen the door mid-delete.
     # The delete must notice, abort, and leave the status the other request set.
     dest = _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     assert client.post(f"/pipelines/{created['id']}/pause").status_code == 200
@@ -891,7 +888,7 @@ def test_a_failing_source_close_does_not_fail_a_completed_delete(client, user, m
     fake_src.drop_slots = mocker.Mock(return_value={})
     fake_src.close = mocker.Mock(side_effect=RuntimeError("connection dropped"))
     mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post(
         "/pipelines", json=_payload(s, d, read_strategy="CDC", write_mode="MERGE", read_config=None),
@@ -906,7 +903,7 @@ def test_delete_aborts_if_the_pipeline_was_enabled_while_the_destination_was_clo
     # The "was it changed" check ran before dest.close(), which is a network round trip, so an
     # enable landing after it went unnoticed and the delete went on over a re-opened pipeline.
     dest = _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     assert client.post(f"/pipelines/{created['id']}/pause").status_code == 200
@@ -925,7 +922,7 @@ def test_delete_of_a_pipeline_removed_meanwhile_is_a_404(client, user, api_engin
     from dataroute.db.models.pipeline import Pipeline
 
     dest = _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
 
@@ -943,7 +940,7 @@ def test_a_failure_removing_the_rows_restores_the_pipeline_status(client, user, 
     # pipeline DISABLED, with its schedule stopped and nothing deleted.
     _fake_dest(mocker)
     mocker.patch("dataroute.api.pipelines._delete_rows", side_effect=RuntimeError("db down"))
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
 
@@ -959,7 +956,7 @@ def test_status_changes_lock_the_pipeline_row(client, user, mocker):
     from sqlalchemy.orm import Session
     from dataroute.db.models.pipeline import Pipeline
 
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     get = mocker.spy(Session, "get")
@@ -975,7 +972,7 @@ def test_status_changes_lock_the_pipeline_row(client, user, mocker):
 ])
 def test_update_rejects_an_explicit_null_for_a_required_field(client, user, field):
     # L-07: schedule_type=null was a 500 (an unpacking error) and name=null a misleading 409.
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     r = client.patch(f"/pipelines/{p['id']}", json={field: None})
     assert r.status_code == 422
@@ -986,7 +983,7 @@ def test_update_rejects_an_explicit_null_for_a_required_field(client, user, fiel
 @pytest.mark.parametrize("action", ["pause", "resume"])
 def test_pause_and_resume_cannot_bring_back_a_disabled_pipeline(client, user, action):
     # L-08: pause on a DISABLED pipeline set PAUSED, which allows manual runs again.
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     client.post(f"/pipelines/{p['id']}/disable")
     r = client.post(f"/pipelines/{p['id']}/{action}")
@@ -996,7 +993,7 @@ def test_pause_and_resume_cannot_bring_back_a_disabled_pipeline(client, user, ac
 
 
 def test_enable_does_not_unpause_a_paused_pipeline(client, user):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     client.post(f"/pipelines/{p['id']}/pause")
     assert client.post(f"/pipelines/{p['id']}/enable").status_code == 409
@@ -1033,7 +1030,7 @@ def _validate(client, src, dst, **over):
 def test_preflight_checks_the_source_key_against_the_live_table(client, user, live_pg):
     # UX-05: pre-flight only checked the strategy matrix, so a non-unique primary key
     # "passed" and the first run ended CONFIG_ERROR.
-    _login(client, user)
+    login(client, user)
     src, dst = _live_pair(client, live_pg, "CREATE TABLE people (id int PRIMARY KEY, name text)")
     assert _validate(client, src, dst) == {"valid": True, "errors": []}
     bad = _validate(client, src, dst, primary_key_columns=["name"])
@@ -1042,7 +1039,7 @@ def test_preflight_checks_the_source_key_against_the_live_table(client, user, li
 
 
 def test_preflight_reports_a_missing_table_and_cursor(client, user, live_pg):
-    _login(client, user)
+    login(client, user)
     src, dst = _live_pair(client, live_pg, "CREATE TABLE people (id int PRIMARY KEY, name text)")
     assert "not found" in _validate(client, src, dst, stream="nobody")["errors"][0]
     bad = _validate(client, src, dst, read_strategy="INCREMENTAL",
@@ -1053,7 +1050,7 @@ def test_preflight_reports_a_missing_table_and_cursor(client, user, live_pg):
 def test_preflight_checks_cdc_prerequisites(client, user, live_pg):
     # The CDC pipeline in the UX review "passed" against a server with wal_level=replica
     # and failed on its first run.
-    _login(client, user)
+    login(client, user)
     src, dst = _live_pair(client, live_pg, "CREATE TABLE people (id int PRIMARY KEY, name text)")
     bad = _validate(client, src, dst, read_strategy="CDC")
     assert bad["valid"] is False
@@ -1061,7 +1058,7 @@ def test_preflight_checks_cdc_prerequisites(client, user, live_pg):
 
 
 def test_preflight_reports_an_unreachable_source(client, user):
-    _login(client, user)
+    login(client, user)
     cfg = {"host": "127.0.0.1", "port": 1, "dbname": "d", "user": "u", "password": "p"}
     src = client.post("/connections", json={
         "name": "down", "roles": ["source"], "connector": "postgres", "config": cfg}).json()["id"]
@@ -1081,7 +1078,7 @@ def test_pipelines_carry_their_latest_run(client, user, api_engine):
     from dataroute.db.models.pipeline_run import PipelineRun
     from dataroute.enums import RunStatus
 
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     busy = client.post("/pipelines", json=_payload(s, d, name="busy", stream="busy_t")).json()
     idle = client.post("/pipelines", json=_payload(s, d, name="idle", stream="idle_t")).json()
@@ -1120,7 +1117,7 @@ def _add_run(api_engine, user, pipeline_id, status, queued_at, completed_at=None
 def test_a_scheduled_pipeline_reports_when_it_runs_next(client, user, api_engine):
     from datetime import datetime, timedelta, timezone
 
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     p = client.post("/pipelines", json=_payload(s, d)).json()
     done = datetime(2030, 1, 1, 12, 0, tzinfo=timezone.utc)
@@ -1132,7 +1129,7 @@ def test_a_scheduled_pipeline_reports_when_it_runs_next(client, user, api_engine
 
 
 def test_a_pipeline_that_never_ran_is_due_at_its_creation(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     p = client.post("/pipelines", json=_payload(s, d)).json()
 
@@ -1144,7 +1141,7 @@ def test_a_pipeline_that_never_ran_is_due_at_its_creation(client, user):
 def test_a_failed_run_with_retries_left_reports_the_retry(client, user, api_engine):
     from datetime import datetime, timezone
 
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     p = client.post("/pipelines", json=_payload(s, d)).json()
     failed = datetime(2030, 1, 1, 12, 0, tzinfo=timezone.utc)
@@ -1157,7 +1154,7 @@ def test_a_failed_run_with_retries_left_reports_the_retry(client, user, api_engi
 
 
 def test_next_run_is_listed_with_the_pipelines(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     client.post("/pipelines", json=_payload(s, d))
 
@@ -1167,7 +1164,7 @@ def test_next_run_is_listed_with_the_pipelines(client, user):
 def test_there_is_no_next_run_for_a_paused_manual_or_running_pipeline(client, user, api_engine):
     from datetime import datetime, timezone
 
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     paused = client.post("/pipelines", json=_payload(s, d, name="paused", stream="paused_t")).json()
     _set_status(api_engine, paused["id"], "PAUSED")
@@ -1190,7 +1187,7 @@ def _source_with(client, name, **config):
 
 
 def test_a_pipeline_can_name_a_namespace_its_connection_leaves_unset(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     r = client.post("/pipelines", json=_payload(
@@ -1201,7 +1198,7 @@ def test_a_pipeline_can_name_a_namespace_its_connection_leaves_unset(client, use
 
 
 def test_a_pipeline_namespace_that_differs_from_its_connections_is_refused(client, user):
-    _login(client, user)
+    login(client, user)
     _, d = _connections(client)
     pinned = _source_with(client, "pinned", schema="archive")
 
@@ -1213,7 +1210,7 @@ def test_a_pipeline_namespace_that_differs_from_its_connections_is_refused(clien
 
 
 def test_the_same_namespace_as_the_connections_is_accepted(client, user):
-    _login(client, user)
+    login(client, user)
     _, d = _connections(client)
     pinned = _source_with(client, "pinned", schema="sales")
 
@@ -1225,7 +1222,7 @@ def test_the_same_namespace_as_the_connections_is_accepted(client, user):
 
 @pytest.mark.parametrize("bad", ["", "  ", 5, ["a"], None])
 def test_a_namespace_must_be_a_non_empty_string(client, user, bad):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     r = client.post("/pipelines", json=_payload(
@@ -1238,7 +1235,7 @@ def test_a_namespace_must_be_a_non_empty_string(client, user, bad):
 def test_editing_a_pipeline_without_naming_the_namespace_keeps_it(client, user):
     # The edit form sends read_config with only the cursor; replacing it wholesale would
     # drop the namespace, and the pipeline would start reading the connection's default.
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     made = client.post("/pipelines", json=_payload(
         s, d, read_config={"cursor_column": "updated_at", "namespace": "sales"})).json()
@@ -1250,7 +1247,7 @@ def test_editing_a_pipeline_without_naming_the_namespace_keeps_it(client, user):
 
 
 def test_a_pipelines_namespace_cannot_be_changed(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     made = client.post("/pipelines", json=_payload(
         s, d, read_config={"cursor_column": "updated_at", "namespace": "sales"})).json()
@@ -1263,7 +1260,7 @@ def test_a_pipelines_namespace_cannot_be_changed(client, user):
 
 
 def test_a_namespace_cannot_be_added_to_an_existing_pipeline(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     made = client.post("/pipelines", json=_payload(s, d)).json()
 
@@ -1274,7 +1271,7 @@ def test_a_namespace_cannot_be_added_to_an_existing_pipeline(client, user):
 
 
 def test_preflight_looks_for_the_table_in_the_chosen_namespace(client, user, live_pg):
-    _login(client, user)
+    login(client, user)
     src, dst = _live_pair(
         client, live_pg,
         "CREATE SCHEMA sales; CREATE TABLE sales.people (id int PRIMARY KEY, name text)",
@@ -1287,7 +1284,7 @@ def test_preflight_looks_for_the_table_in_the_chosen_namespace(client, user, liv
 
 
 def test_preflight_refuses_a_namespace_that_differs_from_the_connections(client, user, live_pg):
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json={
         "name": "pinned", "roles": ["source"], "connector": "postgres",
         "config": {**live_pg, "schema": "public"},
@@ -1311,7 +1308,7 @@ def _dest_with(client, name, **config):
 
 
 def test_a_pipeline_can_say_where_it_writes(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     r = client.post("/pipelines", json=_payload(
@@ -1324,7 +1321,7 @@ def test_a_pipeline_can_say_where_it_writes(client, user):
 
 
 def test_a_pipeline_without_a_target_has_none(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     assert client.post("/pipelines", json=_payload(s, d)).json()["target_config"] is None
@@ -1332,7 +1329,7 @@ def test_a_pipeline_without_a_target_has_none(client, user):
 
 @pytest.mark.parametrize("bad", [{"unknown": "x"}, {"table": ""}, {"namespace": 5}])
 def test_a_target_the_destination_does_not_accept_is_refused(client, user, bad):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     r = client.post("/pipelines", json=_payload(s, d, target_config=bad))
@@ -1342,7 +1339,7 @@ def test_a_target_the_destination_does_not_accept_is_refused(client, user, bad):
 
 
 def test_a_target_namespace_that_differs_from_the_destination_connections_is_refused(client, user):
-    _login(client, user)
+    login(client, user)
     s, _ = _connections(client)
     pinned = _dest_with(client, "pinned-dst", schema="public")
 
@@ -1353,7 +1350,7 @@ def test_a_target_namespace_that_differs_from_the_destination_connections_is_ref
 
 
 def test_two_pipelines_cannot_write_the_same_destination_table(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     first = client.post("/pipelines", json=_payload(s, d, name="first")).json()
 
@@ -1365,7 +1362,7 @@ def test_two_pipelines_cannot_write_the_same_destination_table(client, user):
 
 
 def test_the_same_table_name_in_another_namespace_is_a_different_destination_table(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     client.post("/pipelines", json=_payload(s, d, name="a", target_config={"namespace": "sales"}))
 
@@ -1375,7 +1372,7 @@ def test_the_same_table_name_in_another_namespace_is_a_different_destination_tab
 
 
 def test_another_table_name_in_the_same_namespace_is_fine(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     client.post("/pipelines", json=_payload(s, d, name="a"))
 
@@ -1387,7 +1384,7 @@ def test_another_table_name_in_the_same_namespace_is_fine(client, user):
 def test_an_explicit_target_that_equals_an_earlier_pipelines_default_collides(client, user):
     # The first pipeline has no target_config: it writes public.<stream>. Naming that same
     # place explicitly must not slip past the check.
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     client.post("/pipelines", json=_payload(s, d, name="legacy"))
 
@@ -1399,7 +1396,7 @@ def test_an_explicit_target_that_equals_an_earlier_pipelines_default_collides(cl
 
 
 def test_a_destination_connection_to_another_database_is_a_different_place(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     other = _dest_with(client, "other-dst", dbname="elsewhere")
     client.post("/pipelines", json=_payload(s, d, name="a"))
@@ -1411,7 +1408,7 @@ def test_another_connection_to_the_same_database_is_the_same_place(client, user)
     # #129: the check compared only pipelines on one connection, so a second connection to the
     # same database (made per team, or again under another name) let two pipelines write one
     # table. Host case and a port left at its default don't make it another database.
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     again = _dest_with(client, "dw-again", host=" H ", port=5432)
     assert client.post("/pipelines", json=_payload(s, d, name="a")).status_code == 201
@@ -1428,7 +1425,7 @@ def test_another_connection_to_the_same_database_is_the_same_place(client, user)
 
 
 def test_a_connection_fixed_namespace_counts_for_the_collision(client, user):
-    _login(client, user)
+    login(client, user)
     s, _ = _connections(client)
     pinned = _dest_with(client, "pinned-dst", schema="sales")
     client.post("/pipelines", json=_payload(s, pinned, name="a"))
@@ -1440,7 +1437,7 @@ def test_a_connection_fixed_namespace_counts_for_the_collision(client, user):
 
 
 def test_preflight_reports_a_colliding_target(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     client.post("/pipelines", json=_payload(s, d, name="first", stream="people"))
 
@@ -1450,7 +1447,7 @@ def test_preflight_reports_a_colliding_target(client, user):
 
 
 def test_preflight_reports_a_destination_namespace_that_does_not_exist(client, user, live_pg):
-    _login(client, user)
+    login(client, user)
     src, dst = _live_pair(client, live_pg, "CREATE TABLE people (id int PRIMARY KEY, name text)")
 
     missing = _validate(client, src, dst, target_config={"namespace": "nope", "table": "people_copy"})
@@ -1462,7 +1459,7 @@ def test_preflight_reports_a_destination_namespace_that_does_not_exist(client, u
 
 
 def test_a_target_cannot_be_changed_after_the_pipeline_exists(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     made = client.post("/pipelines", json=_payload(
         s, d, target_config={"namespace": "sales"})).json()
@@ -1482,7 +1479,7 @@ def _delete_with_spy(client, mocker, pipeline_id):
 
 
 def test_delete_drops_the_table_the_pipeline_wrote_in_its_target_namespace(client, user, mocker):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     made = client.post("/pipelines", json=_payload(
         s, d, target_config={"namespace": "archive", "table": "orders_copy"})).json()
@@ -1496,7 +1493,7 @@ def test_delete_drops_the_table_the_pipeline_wrote_in_its_target_namespace(clien
 
 def test_delete_may_drop_a_table_another_pipeline_shares_the_stream_name_of(client, user, mocker):
     # Same stream, different destination tables: nothing else writes this one.
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     client.post("/pipelines", json=_payload(s, d, name="a"))
     made = client.post("/pipelines", json=_payload(
@@ -1521,7 +1518,7 @@ def _unregister_destination(api_engine, connection_id):
 def test_a_pipeline_whose_destination_connector_is_gone_can_still_be_deleted(
     client, user, api_engine
 ):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     made = client.post("/pipelines", json=_payload(s, d)).json()
     _unregister_destination(api_engine, d)
@@ -1536,7 +1533,7 @@ def test_a_pipeline_whose_destination_connector_is_gone_can_still_be_deleted(
 def test_dropping_the_table_of_a_pipeline_whose_connector_is_gone_fails_and_keeps_it(
     client, user, api_engine
 ):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     made = client.post("/pipelines", json=_payload(s, d)).json()
     _unregister_destination(api_engine, d)
@@ -1548,7 +1545,7 @@ def test_dropping_the_table_of_a_pipeline_whose_connector_is_gone_fails_and_keep
 
 
 def test_a_pipeline_reports_where_it_writes_by_default(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     made = client.post("/pipelines", json=_payload(s, d)).json()
@@ -1559,7 +1556,7 @@ def test_a_pipeline_reports_where_it_writes_by_default(client, user):
 
 
 def test_a_pipeline_reports_the_target_it_was_given(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     made = client.post("/pipelines", json=_payload(
@@ -1569,7 +1566,7 @@ def test_a_pipeline_reports_the_target_it_was_given(client, user):
 
 
 def test_the_connections_own_schema_is_where_it_writes_when_the_target_names_none(client, user):
-    _login(client, user)
+    login(client, user)
     s, _ = _connections(client)
     pinned = _dest_with(client, "pinned-dst", schema="warehouse")
 
@@ -1579,7 +1576,7 @@ def test_the_connections_own_schema_is_where_it_writes_when_the_target_names_non
 
 
 def test_the_list_reports_it_for_every_pipeline(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     other = _dest_with(client, "other-dst", schema="dst2")
     client.post("/pipelines", json=_payload(s, d, name="a", stream="a_t"))
@@ -1594,7 +1591,7 @@ def test_the_list_reports_it_for_every_pipeline(client, user):
 
 
 def test_a_pipeline_whose_destination_connector_is_gone_still_lists(client, user, api_engine):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     made = client.post("/pipelines", json=_payload(s, d)).json()
     _unregister_destination(api_engine, d)
@@ -1606,7 +1603,7 @@ def test_a_pipeline_whose_destination_connector_is_gone_still_lists(client, user
 
 
 def test_a_pipeline_reports_where_it_reads_by_default(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     made = client.post("/pipelines", json=_payload(s, d)).json()
@@ -1617,7 +1614,7 @@ def test_a_pipeline_reports_where_it_reads_by_default(client, user):
 
 
 def test_a_pipeline_reports_the_connector_at_each_end(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     made = client.post("/pipelines", json=_payload(s, d)).json()
@@ -1630,7 +1627,7 @@ def test_a_pipeline_reports_the_connector_at_each_end(client, user):
 def test_a_pipeline_names_the_connection_at_each_end(client, user):
     # A page naming the route can't list connections: pipelines:view doesn't imply
     # connections:view (#138).
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     made = client.post("/pipelines", json=_payload(s, d)).json()
@@ -1641,7 +1638,7 @@ def test_a_pipeline_names_the_connection_at_each_end(client, user):
 
 
 def test_a_pipeline_reports_the_namespace_it_was_given_to_read(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     made = client.post("/pipelines", json=_payload(
@@ -1651,7 +1648,7 @@ def test_a_pipeline_reports_the_namespace_it_was_given_to_read(client, user):
 
 
 def test_the_source_connections_own_schema_is_where_it_reads(client, user):
-    _login(client, user)
+    login(client, user)
     _, d = _connections(client)
     pinned = _source_with(client, "pinned", schema="archive")
 
@@ -1661,7 +1658,7 @@ def test_the_source_connections_own_schema_is_where_it_reads(client, user):
 
 
 def test_the_list_reports_where_each_pipeline_reads(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     pinned = _source_with(client, "pinned", schema="archive")
     client.post("/pipelines", json=_payload(s, d, name="a", stream="a_t"))
@@ -1676,7 +1673,7 @@ def test_the_list_reports_where_each_pipeline_reads(client, user):
 
 
 def test_a_destination_table_name_over_the_destinations_limit_is_refused(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     r = client.post("/pipelines", json=_payload(s, d, target_config={"table": "t" * 64}))
@@ -1687,7 +1684,7 @@ def test_a_destination_table_name_over_the_destinations_limit_is_refused(client,
 
 def test_a_delta_folder_the_destination_cant_take_is_refused_on_create(client, user):
     # The source table's name is the folder by default, and isn't checked by target_config.
-    _login(client, user)
+    login(client, user)
     s, _ = _connections(client)
     lake = client.post("/connections", json={
         "name": "lake", "roles": ["destination"], "connector": "azureblob",
@@ -1707,7 +1704,7 @@ def test_a_delta_folder_the_destination_cant_take_is_refused_on_create(client, u
 
 
 def test_the_limit_counts_bytes_not_characters_in_the_api_too(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     too_long = client.post("/pipelines", json=_payload(s, d, name="a", target_config={"table": "é" * 32}))
@@ -1718,7 +1715,7 @@ def test_the_limit_counts_bytes_not_characters_in_the_api_too(client, user):
 
 
 def test_a_table_of_exactly_the_limit_is_accepted(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     assert client.post("/pipelines", json=_payload(
@@ -1728,7 +1725,7 @@ def test_a_table_of_exactly_the_limit_is_accepted(client, user):
 def test_a_long_source_table_needs_a_destination_name_that_fits(client, user):
     # A SQL Server table can have 128 characters; Postgres would cut the default (the source
     # name) at 63 and silently merge two long names that share a prefix.
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     long_stream = "s" * 100
 
@@ -1743,7 +1740,7 @@ def test_a_long_source_table_needs_a_destination_name_that_fits(client, user):
 
 
 def test_a_destination_schema_over_the_limit_is_refused(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     r = client.post("/pipelines", json=_payload(s, d, target_config={"namespace": "n" * 64}))
@@ -1752,7 +1749,7 @@ def test_a_destination_schema_over_the_limit_is_refused(client, user):
 
 
 def test_preflight_reports_a_name_over_the_limit(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
 
     got = _validate(client, s, d, stream="s" * 100, target_config=None)
@@ -1763,7 +1760,7 @@ def test_preflight_reports_a_name_over_the_limit(client, user):
 
 def test_a_pipeline_made_before_the_limit_still_lists(client, user, api_engine):
     # Existing pipelines may already have a name Postgres truncated; they are not touched.
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     made = client.post("/pipelines", json=_payload(s, d, name="short", stream="short_t")).json()
     from sqlalchemy.orm import Session
@@ -1781,14 +1778,14 @@ def test_a_pipeline_made_before_the_limit_still_lists(client, user, api_engine):
 
 
 def test_a_pipeline_without_a_time_limit_of_its_own_returns_none(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     body = client.post("/pipelines", json=_payload(s, d)).json()
     assert body["run_timeout_seconds"] is None
 
 
 def test_a_pipeline_can_be_created_with_its_own_time_limit(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     r = client.post("/pipelines", json=_payload(s, d, run_timeout_seconds=7200))
     assert r.status_code == 201, r.text
@@ -1797,14 +1794,14 @@ def test_a_pipeline_can_be_created_with_its_own_time_limit(client, user):
 
 @pytest.mark.parametrize("value", [59, 30 * 86_400 + 1, "3600", 3600.5, True])
 def test_a_time_limit_outside_a_minute_to_30_days_or_not_an_integer_is_refused(client, user, value):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     r = client.post("/pipelines", json=_payload(s, d, run_timeout_seconds=value))
     assert r.status_code == 422
 
 
 def test_a_time_limit_can_be_set_kept_and_cleared_back_to_the_default(client, user):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     url = f"/pipelines/{p['id']}"
     assert client.patch(url, json={"run_timeout_seconds": 3600}).json()["run_timeout_seconds"] == 3600
@@ -1814,7 +1811,7 @@ def test_a_time_limit_can_be_set_kept_and_cleared_back_to_the_default(client, us
 
 def test_a_time_limit_edit_is_allowed_during_an_active_run(client, user, api_engine):
     # A run already under way keeps the limit it started with, like a schedule edit.
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     _mark_running(api_engine, p["id"], user.tenant_id)
     res = client.patch(f"/pipelines/{p['id']}", json={"run_timeout_seconds": 600})
@@ -1823,14 +1820,14 @@ def test_a_time_limit_edit_is_allowed_during_an_active_run(client, user, api_eng
 
 # #128: max_retries and retry_delay_seconds were fixed at 3 and 60 s for every pipeline.
 def test_a_pipeline_starts_with_three_retries_a_minute_apart(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     body = client.post("/pipelines", json=_payload(s, d)).json()
     assert (body["max_retries"], body["retry_delay_seconds"]) == (3, 60)
 
 
 def test_a_pipeline_can_be_created_with_its_own_retries(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     r = client.post("/pipelines", json=_payload(s, d, max_retries=0, retry_delay_seconds=300))
     assert r.status_code == 201, r.text
@@ -1844,7 +1841,7 @@ def test_a_pipeline_can_be_created_with_its_own_retries(client, user):
      {"retry_delay_seconds": 0}, {"retry_delay_seconds": 3601}, {"retry_delay_seconds": 60.5}],
 )
 def test_retries_outside_their_bounds_or_not_integers_are_refused(client, user, over):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     assert client.post("/pipelines", json=_payload(s, d, **over)).status_code == 422
     p = client.post("/pipelines", json=_payload(s, d)).json()
@@ -1856,7 +1853,7 @@ def test_retries_outside_their_bounds_or_not_integers_are_refused(client, user, 
 
 def test_a_last_retry_waiting_more_than_a_day_is_refused(client, user):
     # 600 s doubled nine times is 307,200 s, over three days.
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     r = client.post("/pipelines", json=_payload(s, d, max_retries=10, retry_delay_seconds=600))
     assert r.status_code == 400
@@ -1866,7 +1863,7 @@ def test_a_last_retry_waiting_more_than_a_day_is_refused(client, user):
 
 
 def test_a_retry_edit_is_checked_against_the_saved_other_half(client, user):
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     url = f"/pipelines/{p['id']}"
     assert client.patch(url, json={"retry_delay_seconds": 3600}).status_code == 200
@@ -1879,7 +1876,7 @@ def test_a_retry_edit_is_checked_against_the_saved_other_half(client, user):
 
 def test_a_retry_edit_is_allowed_during_an_active_run(client, user, api_engine):
     # Read when a run fails, not by the run under way: like the schedule, not a behavior change.
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     _mark_running(api_engine, p["id"], user.tenant_id)
     assert client.patch(f"/pipelines/{p['id']}", json={"max_retries": 1, "retry_delay_seconds": 30}).status_code == 200
@@ -1900,7 +1897,7 @@ _CSV = {"file_format": "csv", "csv_delimiter": "semicolon", "csv_header": True, 
 
 
 def test_a_pipeline_keeps_the_read_options_its_source_takes(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _blob_connections(client)
     body = _payload(s, d, read_config={"cursor_column": "_file_modified_at", "options": _CSV})
     res = client.post("/pipelines", json=body)
@@ -1913,7 +1910,7 @@ def test_a_pipeline_keeps_the_read_options_its_source_takes(client, user):
     ({"file_format": "csv", "csv_delimiter": "custom"}, "csv_custom_delimiter"),
 ])
 def test_read_options_the_source_refuses_are_refused_on_create_and_in_pre_flight(client, user, options, match):
-    _login(client, user)
+    login(client, user)
     s, d = _blob_connections(client)
     body = _payload(s, d, read_config={"cursor_column": "_file_modified_at", "options": options})
     res = client.post("/pipelines", json=body)
@@ -1924,7 +1921,7 @@ def test_read_options_the_source_refuses_are_refused_on_create_and_in_pre_flight
 
 
 def test_a_source_that_takes_no_read_options_refuses_them(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     res = client.post("/pipelines", json=_payload(s, d, read_config={"cursor_column": "updated_at", "options": {}}))
     assert res.status_code == 400
@@ -1934,7 +1931,7 @@ def test_a_source_that_takes_no_read_options_refuses_them(client, user):
 def test_read_options_are_fixed_once_the_pipeline_exists(client, user):
     # They decide the columns, as the stream does: changed, the destination would keep the old
     # columns beside the new ones.
-    _login(client, user)
+    login(client, user)
     s, d = _blob_connections(client)
     p = client.post(
         "/pipelines", json=_payload(s, d, read_config={"cursor_column": "_file_modified_at", "options": _CSV})
@@ -1954,7 +1951,7 @@ def test_read_options_are_fixed_once_the_pipeline_exists(client, user):
 def test_a_read_option_marked_editable_changes_on_update_and_the_others_stay_fixed(client, user):
     # How new files are found decides no column, and an existing pipeline must be able to turn
     # the change feed on without being made again, which would read every file again.
-    _login(client, user)
+    login(client, user)
     s, d = _blob_connections(client)
     p = client.post(
         "/pipelines", json=_payload(s, d, read_config={"cursor_column": "_file_modified_at", "options": _CSV})
@@ -1988,7 +1985,7 @@ def test_a_read_option_marked_editable_changes_on_update_and_the_others_stay_fix
 
 
 def test_a_pipeline_stops_on_a_type_change_unless_set_to_rebuild(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     stops = client.post("/pipelines", json=_payload(s, d)).json()
     assert stops["type_change"] == "STOP"
@@ -2002,7 +1999,7 @@ def test_a_pipeline_stops_on_a_type_change_unless_set_to_rebuild(client, user):
 
 def test_the_type_change_policy_is_a_behavior_edit(client, user, api_engine):
     # Rebuild changes destination columns, so it is edited like the write mode: not mid-run.
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     res = client.patch(f"/pipelines/{p['id']}", json={"type_change": "REBUILD"})
     assert res.status_code == 200
@@ -2023,7 +2020,7 @@ def test_a_pipeline_and_its_runs_show_what_changed_in_the_destination(client, us
     from dataroute.db.models.pipeline_run import PipelineRun
     from dataroute.enums import RunStatus
 
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     changes = [{"column": "legacy", "change": "no_longer_in_source"}]
     with Session(api_engine) as s:
@@ -2040,7 +2037,7 @@ def test_a_pipeline_and_its_runs_show_what_changed_in_the_destination(client, us
 
 
 def test_the_catalog_describes_each_type_change_policy(client, user):
-    _login(client, user)
+    login(client, user)
     options = client.get("/catalog/options").json()
     assert [o["value"] for o in options["type_change_policies"]] == ["STOP", "REBUILD"]
     assert all(o["description"] for o in options["type_change_policies"])
@@ -2057,7 +2054,7 @@ def _both(client):
 
 
 def test_a_connection_is_used_only_in_the_roles_it_has(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     r = client.post("/pipelines", json=_payload(d, s))
     assert r.status_code == 400
@@ -2067,7 +2064,7 @@ def test_a_connection_is_used_only_in_the_roles_it_has(client, user):
 
 
 def test_a_both_connection_can_be_both_ends_of_a_pipeline(client, user):
-    _login(client, user)
+    login(client, user)
     both = _both(client)
     r = client.post("/pipelines", json=_payload(both, both, target_config={"namespace": "warehouse"}))
     assert r.status_code == 201, r.text
@@ -2079,7 +2076,7 @@ def test_a_both_connection_can_be_both_ends_of_a_pipeline(client, user):
 def test_a_pipeline_never_writes_onto_the_table_it_reads(client, user, target):
     # By default the target is the source's namespace and the stream's name: on one connection,
     # the very table the pipeline reads.
-    _login(client, user)
+    login(client, user)
     both = _both(client)
     r = client.post("/pipelines", json=_payload(both, both, target_config=target))
     assert r.status_code == 400
@@ -2098,7 +2095,7 @@ def test_a_pipeline_never_writes_onto_the_table_it_reads(client, user, target):
 
 def test_a_pipeline_never_writes_onto_the_table_it_reads_through_another_connection(client, user):
     # #129: the check ran only when one connection was both ends.
-    _login(client, user)
+    login(client, user)
     s, _ = _connections(client)
     same = _dest_with(client, "same-db", dbname="d")
     r = client.post("/pipelines", json=_payload(s, same))
@@ -2109,14 +2106,14 @@ def test_a_pipeline_never_writes_onto_the_table_it_reads_through_another_connect
 
 
 def test_a_pipeline_without_a_row_cap_returns_none_and_no_backfill(client, user):
-    _login(client, user)
+    login(client, user)
     body = _make(client)
     assert body["max_rows_per_run"] is None
     assert body["backfill"] is None
 
 
 def test_an_incremental_pipeline_can_cap_its_rows_per_run(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     r = client.post("/pipelines", json=_payload(s, d, max_rows_per_run=1_000_000))
     assert r.status_code == 201, r.text
@@ -2125,13 +2122,13 @@ def test_an_incremental_pipeline_can_cap_its_rows_per_run(client, user):
 
 @pytest.mark.parametrize("value", [0, -1, 2**31, "1000", 10.5, True])
 def test_a_row_cap_below_one_or_not_an_integer_is_refused(client, user, value):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     assert client.post("/pipelines", json=_payload(s, d, max_rows_per_run=value)).status_code == 422
 
 
 def test_a_row_cap_is_refused_on_a_full_load_on_create_update_and_in_pre_flight(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     body = _payload(s, d, read_strategy="FULL_LOAD", read_config=None, max_rows_per_run=1000)
     res = client.post("/pipelines", json=body)
@@ -2147,7 +2144,7 @@ def test_a_row_cap_is_refused_on_a_full_load_on_create_update_and_in_pre_flight(
 def test_a_row_cap_can_be_set_kept_and_cleared(client, user, api_engine):
     # Not a behavior change, as a time limit isn't: allowed during a run, and the next run reads
     # with whatever cap is set then.
-    _login(client, user)
+    login(client, user)
     p = _make(client)
     url = f"/pipelines/{p['id']}"
     _mark_running(api_engine, p["id"], user.tenant_id)
@@ -2157,7 +2154,7 @@ def test_a_row_cap_can_be_set_kept_and_cleared(client, user, api_engine):
 
 
 def test_a_delta_table_cant_be_read_in_capped_runs(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _blob_connections(client)
     body = _payload(s, d, read_config={"cursor_column": "_file_modified_at", "options": {"file_format": "delta"}},
                     max_rows_per_run=1000)
@@ -2173,7 +2170,7 @@ def test_a_pipeline_mid_backfill_reports_it_and_its_next_chunk(client, user, api
 
     from dataroute.db.models.pipeline import Pipeline
 
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     p = client.post("/pipelines", json=_payload(s, d, max_rows_per_run=1000)).json()
     done = datetime(2030, 1, 1, 12, 0, tzinfo=timezone.utc)
@@ -2212,7 +2209,7 @@ def test_the_schema_is_sampled_to_set_up_and_saved_to_edit(client, user, api_eng
     fake_src.discover = discover
     mocker.patch("dataroute.api.connections._connected_source", return_value=fake_src)
     _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     discovery = {"from": "2026-10-29T10:00:00+00:00", "columns": {"id": "integer"}}
@@ -2254,7 +2251,7 @@ def test_the_edit_form_gets_no_saved_columns_from_before_a_move(client, user, ap
     fake_src.discover = discover
     mocker.patch("dataroute.api.connections._connected_source", return_value=fake_src)
     _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
     now = datetime.now(timezone.utc)
@@ -2289,7 +2286,7 @@ def test_the_create_check_reads_the_source_from_a_sample_as_the_wizard_did(clien
     mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
     mocker.patch("dataroute.api.pipelines.validate_source_stream")
     _fake_dest(mocker)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     _validate(client, s, d)
     assert seen == [DiscoveryMode.SAMPLE]
@@ -2298,7 +2295,7 @@ def test_the_create_check_reads_the_source_from_a_sample_as_the_wizard_did(clien
 @pytest.mark.parametrize("name", ["", "   ", "x" * 256])
 def test_a_pipeline_name_is_1_to_255_characters_once_trimmed(client, user, name):
     # A blank name was stored and listed as an empty link; one past 255 was a 500 on Postgres.
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     assert client.post("/pipelines", json=_payload(s, d, name=name)).status_code == 422
     created = client.post("/pipelines", json=_payload(s, d, name="  orders  "))
@@ -2308,7 +2305,7 @@ def test_a_pipeline_name_is_1_to_255_characters_once_trimmed(client, user, name)
 
 
 def test_a_stream_longer_than_its_column_is_refused(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     assert client.post("/pipelines", json=_payload(s, d, stream="x" * 256)).status_code == 422
 
@@ -2317,7 +2314,7 @@ _CHOSEN = {"cursor_column": "updated_at", "columns": ["id", "name", "updated_at"
 
 
 def test_a_pipeline_copies_the_columns_it_names(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     r = client.post("/pipelines", json=_payload(s, d, read_config=_CHOSEN))
     assert r.status_code == 201, r.text
@@ -2325,7 +2322,7 @@ def test_a_pipeline_copies_the_columns_it_names(client, user):
 
 
 def test_an_edit_can_change_the_columns_but_never_drop_the_key(client, user):
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     p = client.post("/pipelines", json=_payload(s, d)).json()
     r = client.patch(f"/pipelines/{p['id']}", json={"read_config": {"cursor_column": "updated_at", "columns": ["name"]}})
@@ -2341,7 +2338,7 @@ def test_an_edit_can_change_the_columns_but_never_drop_the_key(client, user):
 
 def test_a_pipeline_reading_json_whole_copies_every_column(client, user):
     # Its one data column is the payload: leaving it out would copy only where each row came from.
-    _login(client, user)
+    login(client, user)
     s, d = _blob_connections(client)
     options = {"file_format": "json", "json_columns": "payload"}
     chosen = {"cursor_column": "_file_modified_at", "options": options,
@@ -2360,7 +2357,7 @@ def test_a_pipeline_reading_json_whole_copies_every_column(client, user):
 
 @pytest.mark.parametrize("options", ["invalid", ["invalid"]])
 def test_a_column_list_with_malformed_read_options_is_refused_not_a_500(client, user, options):
-    _login(client, user)
+    login(client, user)
     s, d = _blob_connections(client)
     body = _payload(s, d, read_config={"cursor_column": "_file_modified_at", "options": options,
                                        "columns": ["_file", "_file_row", "_file_modified_at"]},
@@ -2378,7 +2375,7 @@ def test_pre_flight_refuses_a_column_the_source_does_not_have(client, user, mock
         stream="orders", columns={"id": "integer", "updated_at": "timestamptz"}, not_null={"id"}, primary_key=["id"],
     )
     mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
-    _login(client, user)
+    login(client, user)
     s, d = _connections(client)
     body = {k: v for k, v in _payload(s, d, read_config=_CHOSEN).items() if k != "name"}
     r = client.post("/pipelines/validate", json=body).json()

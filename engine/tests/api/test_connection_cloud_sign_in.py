@@ -11,6 +11,7 @@ from dataroute.db.models.connection import Connection
 from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User
 from dataroute.errors import CloudError
+from tests.api.conftest import login
 
 AZURE = {"directory_id": "11111111-2222-3333-4444-555555555555", "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
 AWS = {"access_key_id": "AKIAIOSFODNN7EXAMPLE", "region": "eu-west-1"}
@@ -18,14 +19,10 @@ AZURE_CFG = {"host": "prod.postgres.database.azure.com", "dbname": "app", "user"
 RDS_CFG = {"host": "prod.abc123.eu-west-1.rds.amazonaws.com", "dbname": "app", "user": "dataroute", "sslmode": "require"}
 
 
-def _login(client, who):
-    assert client.post("/auth/login", json={"email": who.email, "password": who.password}).status_code == 200
-
-
 @pytest.fixture
 def admin(new_client, user):
     c = new_client()
-    _login(c, user)
+    login(c, user)
     return c
 
 

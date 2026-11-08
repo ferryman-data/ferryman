@@ -137,3 +137,10 @@ def new_client(api_engine, fernet_key):
 @pytest.fixture
 def client(new_client):
     return new_client()
+
+
+def login(client, who) -> None:
+    # Signs a user in, and fails at once if that didn't work: a test that then expects a refusal
+    # would otherwise pass on the 401 of a client nobody signed in.
+    r = client.post("/auth/login", json={"email": who.email, "password": who.password})
+    assert r.status_code == 200, r.text

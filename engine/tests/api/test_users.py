@@ -7,10 +7,7 @@ from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User
 from dataroute.api.security import hash_password
 from dataroute.enums import UserRole
-
-
-def _login(client, u):
-    client.post("/auth/login", json={"email": u.email, "password": u.password})
+from tests.api.conftest import login
 
 
 def test_admin_routes_require_auth(client):
@@ -19,7 +16,7 @@ def test_admin_routes_require_auth(client):
 
 
 def test_members_are_forbidden_from_every_admin_route(client, member, user):
-    _login(client, member)
+    login(client, member)
     assert client.get("/users").status_code == 403
     assert client.post(
         "/users", json={"email": "x@y.com", "password": "password-1", "role": "MEMBER"}
@@ -29,7 +26,7 @@ def test_members_are_forbidden_from_every_admin_route(client, member, user):
 
 
 def test_me_reports_the_role(client, user):
-    _login(client, user)
+    login(client, user)
     assert client.get("/me").json()["role"] == "ADMIN"
 
 
@@ -44,13 +41,13 @@ def test_admin_lists_only_their_own_tenant(client, user, member, api_engine):
         ))
         s.commit()
 
-    _login(client, user)
+    login(client, user)
     emails = [u["email"] for u in client.get("/users").json()]
     assert set(emails) == {"a@b.com", "member@b.com"}
 
 
 def test_create_user_can_then_log_in(client, user):
-    _login(client, user)
+    login(client, user)
     created = client.post(
         "/users", json={"email": "new@b.com", "password": "s3cret-pass", "role": "MEMBER"}
     )
@@ -64,14 +61,14 @@ def test_create_user_can_then_log_in(client, user):
 
 
 def test_create_duplicate_email_conflicts(client, user):
-    _login(client, user)
+    login(client, user)
     assert client.post(
         "/users", json={"email": "a@b.com", "password": "password-1", "role": "MEMBER"}
     ).status_code == 409
 
 
 def test_an_email_is_stored_trimmed_and_lowercase_so_case_makes_no_second_user(client, user):
-    _login(client, user)
+    login(client, user)
     created = client.post(
         "/users", json={"email": " New.Person@B.com ", "password": "password-1", "role": "MEMBER"}
     )
@@ -86,7 +83,7 @@ def test_an_email_is_stored_trimmed_and_lowercase_so_case_makes_no_second_user(c
 
 
 def test_an_admin_resets_a_password_and_sets_a_role(client, user, member):
-    _login(client, user)
+    login(client, user)
     res = client.patch(f"/users/{member.id}", json={"password": "new-password"})
     assert res.status_code == 200
     res = client.put(f"/users/{member.id}/role", json={"role": "ADMIN"})
@@ -100,7 +97,7 @@ def test_an_admin_resets_a_password_and_sets_a_role(client, user, member):
 
 
 def test_an_unknown_role_is_refused(client, user, member):
-    _login(client, user)
+    login(client, user)
     assert client.put(f"/users/{member.id}/role", json={"role": "SUPERUSER"}).status_code == 400
     assert client.post(
         "/users", json={"email": "x@b.com", "password": "password-1", "role": "SUPERUSER"}
@@ -108,21 +105,21 @@ def test_an_unknown_role_is_refused(client, user, member):
 
 
 def test_cannot_change_your_own_role(client, user, member):
-    _login(client, user)
+    login(client, user)
     res = client.put(f"/users/{user.id}/role", json={"role": "MEMBER"})
     assert res.status_code == 409
     assert "own role" in res.json()["detail"].lower()
 
 
 def test_an_admin_cannot_reset_their_own_password_without_the_current_one(client, user):
-    _login(client, user)
+    login(client, user)
     r = client.patch(f"/users/{user.id}", json={"password": "a-new-password"})
     assert r.status_code == 409
     assert "Change password" in r.json()["detail"]
 
 
 def test_cannot_delete_yourself(client, user, member):
-    _login(client, user)
+    login(client, user)
     res = client.delete(f"/users/{user.id}")
     assert res.status_code == 409
     assert "yourself" in res.json()["detail"].lower()
@@ -132,7 +129,7 @@ def test_at_least_one_admin_always_remains(client, user, member):
     # The self-guards and the not-more-powerful rule make a dedicated "last admin" check
     # unnecessary: whoever acts holds everything the target holds and cannot demote or delete
     # themselves, so any operation on another user leaves someone with that power.
-    _login(client, user)
+    login(client, user)
 
     # Promote, then demote another user: the actor stays an admin throughout.
     assert client.put(f"/users/{member.id}/role", json={"role": "ADMIN"}).status_code == 200
@@ -160,7 +157,7 @@ def test_patch_and_delete_are_tenant_scoped(client, user, api_engine):
         s.commit()
         outsider_id = outsider.id
 
-    _login(client, user)
+    login(client, user)
     assert client.patch(f"/users/{outsider_id}", json={"password": "new-password"}).status_code == 404
     assert client.put(f"/users/{outsider_id}/role", json={"role": "ADMIN"}).status_code == 404
     assert client.delete(f"/users/{outsider_id}").status_code == 404
@@ -174,14 +171,14 @@ def test_patch_and_delete_are_tenant_scoped(client, user, api_engine):
 ])
 def test_create_user_rejects_an_unusable_email_or_password(client, user, body):
     # L-10: an empty email and password were accepted (201).
-    _login(client, user)
+    login(client, user)
     assert client.post("/users", json={**body, "role": "MEMBER"}).status_code == 422
 
 
 @pytest.mark.parametrize("password", ["", "short"])
 def test_password_reset_rejects_an_unusable_password(client, user, member, password):
     # L-10: "" was silently ignored with a 200, so the admin believed it was reset.
-    _login(client, user)
+    login(client, user)
     assert client.patch(f"/users/{member.id}", json={"password": password}).status_code == 422
 
 
@@ -199,7 +196,7 @@ def test_an_admin_reset_ends_a_session_a_password_change_made_meanwhile(client, 
             s.commit()
         return real_hash(password)
 
-    _login(client, user)
+    login(client, user)
     mocker.patch.object(users_svc, "hash_password", side_effect=change_meanwhile)
     assert client.patch(f"/users/{member.id}", json={"password": "a-new-password"}).status_code == 200
     with Session(api_engine) as s:

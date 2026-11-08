@@ -11,7 +11,8 @@ from dataroute.api.throttle import KeyRateLimit
 from dataroute.config import Settings
 from dataroute.db.models.audit import AuditEvent
 
-from tests.api.test_api_keys import _bearer, _create, _key, _login
+from tests.api.test_api_keys import _bearer, _create, _key
+from tests.api.conftest import login
 
 
 def _from(new_client, host, app=None):
@@ -69,14 +70,14 @@ def test_entries_are_kept_as_written_ranges_without_repeats(client, user):
 
 @pytest.mark.parametrize("entry", ["nope", "", "10.0.0.0/33", "*"])
 def test_an_entry_that_is_not_an_address_or_range_is_refused(client, user, entry):
-    _login(client, user)
+    login(client, user)
     r = _create(client, allowed_ips=[entry])
     assert r.status_code == 400
     assert "Not an address or range" in r.json()["detail"]
 
 
 def test_the_list_is_bounded(client, user):
-    _login(client, user)
+    login(client, user)
     assert _create(client, allowed_ips=[f"10.0.{i}.0/24" for i in range(101)]).status_code == 422
 
 
@@ -99,13 +100,13 @@ def test_nobody_opens_up_a_key_that_holds_more_than_they_do(client, new_client, 
     from tests.api.test_connection_access import _user_with_role
 
     maker = new_client()
-    _login(maker, _user_with_role(api_engine, user.tenant_id, role["id"], "maker@b.com"))
+    login(maker, _user_with_role(api_engine, user.tenant_id, role["id"], "maker@b.com"))
     r = maker.patch(f"/api-keys/{key['id']}", json={"allowed_ips": []})
     assert r.status_code == 403
 
 
 def test_another_tenant_s_key_cannot_be_changed(client, user, new_client):
-    _login(client, user)
+    login(client, user)
     assert client.patch(f"/api-keys/{uuid.uuid4()}", json={"allowed_ips": []}).status_code == 404
 
 

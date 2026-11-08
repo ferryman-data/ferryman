@@ -10,12 +10,9 @@ from dataroute.db.models.alert import AlertChannel, AlertDelivery
 from dataroute.db.models.audit import AuditEvent
 from dataroute.db.models.secret import Secret
 from dataroute.db.models.tenant import Tenant
+from tests.api.conftest import login
 
 URL = "https://hooks.example.com/services/T1/B2/s3cret"
-
-
-def _login(client, who):
-    client.post("/auth/login", json={"email": who.email, "password": who.password})
 
 
 def _create(client, **over):
@@ -28,13 +25,13 @@ def test_alert_channels_need_a_login(client):
 
 
 def test_a_member_cannot_see_or_add_channels(client, member):
-    _login(client, member)
+    login(client, member)
     assert client.get("/alerts/channels").status_code == 403
     assert _create(client).status_code == 403
 
 
 def test_create_stores_the_url_encrypted_and_never_returns_it(client, user, api_engine, fernet_key):
-    _login(client, user)
+    login(client, user)
     r = _create(client)
     assert r.status_code == 201
     body = r.json()
@@ -48,32 +45,32 @@ def test_create_stores_the_url_encrypted_and_never_returns_it(client, user, api_
 
 
 def test_only_https_urls_are_accepted(client, user):
-    _login(client, user)
+    login(client, user)
     r = _create(client, url="http://hooks.example.com/x")
     assert r.status_code == 400
     assert "https://" in r.json()["detail"]
 
 
 def test_a_link_local_url_is_refused(client, user):
-    _login(client, user)
+    login(client, user)
     r = _create(client, url="https://169.254.169.254/latest")
     assert r.status_code == 400
     assert "link-local" in r.json()["detail"]
 
 
 def test_an_unknown_format_is_refused(client, user):
-    _login(client, user)
+    login(client, user)
     assert _create(client, format="teams").status_code == 422
 
 
 def test_a_second_channel_with_the_same_name_is_a_409(client, user):
-    _login(client, user)
+    login(client, user)
     assert _create(client).status_code == 201
     assert _create(client).status_code == 409
 
 
 def test_update_without_a_url_keeps_the_stored_one(client, user, api_engine, fernet_key):
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     r = client.patch(f"/alerts/channels/{cid}", json={"enabled": False, "format": "json"})
     assert r.status_code == 200
@@ -84,7 +81,7 @@ def test_update_without_a_url_keeps_the_stored_one(client, user, api_engine, fer
 
 
 def test_a_new_url_replaces_the_old_secret(client, user, api_engine):
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     with Session(api_engine) as s:
         old = s.get(AlertChannel, uuid.UUID(cid)).url_secret_id
@@ -96,7 +93,7 @@ def test_a_new_url_replaces_the_old_secret(client, user, api_engine):
 
 
 def test_delete_removes_the_channel_and_its_secret(client, user, api_engine):
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     assert client.delete(f"/alerts/channels/{cid}").status_code == 204
     with Session(api_engine) as s:
@@ -105,7 +102,7 @@ def test_delete_removes_the_channel_and_its_secret(client, user, api_engine):
 
 
 def test_another_tenant_s_channel_is_a_404(client, user, api_engine):
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     with Session(api_engine) as s:
         s.execute(sa.update(AlertChannel).values(tenant_id=_other_tenant(s)))
@@ -118,7 +115,7 @@ def test_another_tenant_s_channel_is_a_404(client, user, api_engine):
 
 def test_a_malformed_channel_id_is_a_422(client, user):
     # #135: parsed by hand into a 404, where every other route lets FastAPI answer 422.
-    _login(client, user)
+    login(client, user)
     assert client.patch("/alerts/channels/nope", json={"enabled": False}).status_code == 422
     assert client.delete("/alerts/channels/nope").status_code == 422
     assert client.post("/alerts/channels/nope/test").status_code == 422
@@ -133,7 +130,7 @@ def _other_tenant(s):
 
 def test_a_test_alert_is_sent_now_and_recorded(client, user, api_engine, mocker):
     post = mocker.patch("dataroute.alerts.post")
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     r = client.post(f"/alerts/channels/{cid}/test")
     assert r.json() == {"ok": True, "error": None}
@@ -145,7 +142,7 @@ def test_a_test_alert_is_sent_now_and_recorded(client, user, api_engine, mocker)
 def test_a_turned_off_channel_sends_no_test_alert(client, user, mocker):
     # The SPA disables the button; the API refuses too, so a key or a script can't send one.
     post = mocker.patch("dataroute.alerts.post")
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     client.patch(f"/alerts/channels/{cid}", json={"enabled": False})
     r = client.post(f"/alerts/channels/{cid}/test")
@@ -157,7 +154,7 @@ def test_a_turned_off_channel_sends_no_test_alert(client, user, mocker):
 
 def test_a_failed_test_alert_says_why(client, user, mocker):
     mocker.patch("dataroute.alerts.post", side_effect=SendError("The webhook answered HTTP 404", retry=False))
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     assert client.post(f"/alerts/channels/{cid}/test").json() == {
         "ok": False, "error": "The webhook answered HTTP 404",
@@ -179,7 +176,7 @@ def test_deliveries_are_the_tenant_s_newest_first(client, user, api_engine):
                 status="sent", attempts=1, next_attempt_at=when, created_at=when,
             ))
         s.commit()
-    _login(client, user)
+    login(client, user)
     page = client.get("/alerts/deliveries").json()
     assert page["total"] == 2
     assert [d["text"] for d in page["items"]] == ["newer", "older"]
@@ -212,12 +209,12 @@ def test_a_delivery_says_whether_its_pipeline_still_exists(client, user, api_eng
                 status="sent", attempts=1, next_attempt_at=when, created_at=when, pipeline_id=pid, pipeline_name=name,
             ))
         s.commit()
-    _login(client, user)
+    login(client, user)
     exists = {d["text"]: d["pipeline_exists"] for d in client.get("/alerts/deliveries").json()["items"]}
     assert exists == {"kept": True, "gone": False, "None": False}
 
 def test_channel_changes_are_audited_by_field_name(client, user, api_engine):
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     client.patch(f"/alerts/channels/{cid}", json={"url": "https://other.example.com/hook"})
     client.delete(f"/alerts/channels/{cid}")
@@ -233,14 +230,14 @@ def test_channel_changes_are_audited_by_field_name(client, user, api_engine):
 
 
 def test_a_url_that_could_never_be_sent_is_refused(client, user):
-    _login(client, user)
+    login(client, user)
     for url in ("https://exa mple.com/hook", "https://hooks.example.com:port/x"):
         r = _create(client, url=url)
         assert r.status_code == 400, url
 
 
 def test_a_test_of_a_url_stored_under_another_key_says_so(client, user, api_engine):
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     with Session(api_engine) as s:
         channel = s.get(AlertChannel, uuid.UUID(cid))
@@ -255,7 +252,7 @@ def test_a_test_of_a_url_stored_under_another_key_says_so(client, user, api_engi
 
 
 def test_a_channel_name_of_only_spaces_is_refused_and_one_with_spaces_is_trimmed(client, user):
-    _login(client, user)
+    login(client, user)
     assert _create(client, name="   ").status_code == 422
     created = _create(client, name="  ops  ")
     assert created.status_code == 201, created.text

@@ -17,10 +17,7 @@ from dataroute.db.models.user import User
 from dataroute.api.security import hash_password
 
 from tests.api.test_runs import _seed_pipeline_only
-
-
-def _login(client, who):
-    assert client.post("/auth/login", json={"email": who.email, "password": who.password}).status_code == 200
+from tests.api.conftest import login
 
 
 def _create(client, **over):
@@ -29,7 +26,7 @@ def _create(client, **over):
 
 
 def _key(client, user, **over):
-    _login(client, user)
+    login(client, user)
     r = _create(client, **over)
     assert r.status_code == 201, r.text
     return r.json()
@@ -168,7 +165,7 @@ def test_a_key_has_no_profile(client, bare_client, user):
 
 @pytest.mark.parametrize("never", ["users:view", "roles:view", "api_keys:view"])
 def test_a_key_can_never_be_given_identity_permissions(client, user, never):
-    _login(client, user)
+    login(client, user)
     r = _create(client, permissions=["pipelines:view", "runs:view", never])
     assert r.status_code == 400
     assert never in r.json()["detail"]
@@ -186,14 +183,14 @@ def test_a_key_tampered_to_hold_identity_permissions_still_cannot_use_them(clien
 
 
 def test_a_key_must_hold_what_its_permissions_need(client, user):
-    _login(client, user)
+    login(client, user)
     r = _create(client, permissions=["pipelines:operate"])
     assert r.status_code == 400
     assert "pipelines:operate requires pipelines:view" in r.json()["detail"]
 
 
 def test_a_key_needs_a_permission(client, user):
-    _login(client, user)
+    login(client, user)
     assert _create(client, permissions=[]).status_code == 400
 
 
@@ -210,7 +207,7 @@ def test_nobody_gives_a_key_more_than_they_hold(client, user, api_engine):
             password_hash=hash_password("pw"), role=str(role.id),
         ))
         s.commit()
-    _login(client, SimpleNamespace(email="maker@b.com", password="pw"))
+    login(client, SimpleNamespace(email="maker@b.com", password="pw"))
     assert _create(client).status_code == 201
     r = _create(client, name="wider", permissions=["pipelines:view", "pipelines:delete", "runs:view"])
     assert r.status_code == 403
@@ -219,7 +216,7 @@ def test_nobody_gives_a_key_more_than_they_hold(client, user, api_engine):
 
 @pytest.mark.parametrize("days", [0, 366, "90"])
 def test_expiry_is_one_day_to_a_year(client, user, days):
-    _login(client, user)
+    login(client, user)
     assert _create(client, expires_in_days=days).status_code == 422
 
 
@@ -232,7 +229,7 @@ def test_expiry_defaults_to_ninety_days(client, user):
 
 @pytest.mark.parametrize("name", ["", "   ", "x" * 101])
 def test_a_name_is_1_to_100_characters_once_trimmed(client, user, name):
-    _login(client, user)
+    login(client, user)
     assert _create(client, name=name).status_code == 422
     assert _key(client, user, name="  ci  ")["name"] == "ci"
 
@@ -283,13 +280,13 @@ def test_whoever_rotates_becomes_the_creator_and_must_hold_what_the_key_holds(cl
         ))
         s.commit()
     client.post("/auth/logout")
-    _login(client, SimpleNamespace(email="rot@b.com", password="pw"))
+    login(client, SimpleNamespace(email="rot@b.com", password="pw"))
     r = client.post(f"/api-keys/{created['id']}/rotate", json={})
     assert r.status_code == 403
     assert "pipelines:delete" in r.json()["detail"]
     narrow = _create(client, name="narrow").json()
     client.post("/auth/logout")
-    _login(client, user)
+    login(client, user)
     assert client.post(f"/api-keys/{narrow['id']}/rotate", json={}).json()["created_by"] == user.email
 
 
@@ -312,7 +309,7 @@ def test_the_list_says_who_made_each_key_by_id_too(client, user):
 
 
 def test_a_member_cannot_see_or_make_keys(client, member):
-    _login(client, member)
+    login(client, member)
     assert client.get("/api-keys").status_code == 403
     assert _create(client).status_code == 403
 
@@ -358,7 +355,7 @@ def test_what_a_key_does_is_audited_under_its_own_name(client, bare_client, user
 
 
 def test_the_audit_page_names_the_actor_s_kind(client, user):
-    _login(client, user)
+    login(client, user)
     (event,) = client.get("/audit", params={"action": "auth.login"}).json()["items"]
     assert (event["actor_kind"], event["actor_name"]) == ("user", user.email)
 
@@ -432,7 +429,7 @@ def test_a_key_over_its_rate_limit_is_told_when_to_retry(client, bare_client, us
 
 
 def test_the_form_lists_only_what_a_key_may_hold(client, user):
-    _login(client, user)
+    login(client, user)
     offered = {p["permission"] for p in client.get("/api-keys/permissions").json()}
     assert "pipelines:view" in offered
     assert not offered & {"users:view", "roles:view", "api_keys:view"}

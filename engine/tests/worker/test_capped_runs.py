@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 import sqlalchemy as sa
 
-from dataroute.connectors.base import BaseSource, SchemaChanges, SourceSchema, WriteResult
+from dataroute.connectors.base import BaseSource, SchemaChanges, SourceSchema
 from dataroute.connectors.validation import validate_row_cap
 from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
@@ -24,6 +24,7 @@ from dataroute.errors import PipelineConfigError
 from dataroute.records import Record
 from dataroute.scheduler.evaluator import upcoming_run
 from dataroute.worker.executor import RunExecutor
+from tests.worker.conftest import fake_destination
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -88,17 +89,6 @@ class _OrderedSource(BaseSource):
         pass
 
 
-def _dst(refill=None):
-    dst = MagicMock()
-    dst.supported_write_modes = [WriteMode.APPEND, WriteMode.MERGE, WriteMode.REPLACE]
-    dst.supported_delete_strategies = [DeleteStrategy.IGNORE]
-    dst.namespace_key = None
-    dst.namespace_creatable = False
-    dst.target_schema = {}
-    dst.prepare_staging_table.return_value = SchemaChanges(refill=refill or [])
-    dst.merge_to_final.side_effect = lambda *a, **kw: WriteResult(records_written=0, records_skipped=0, bytes_written=0)
-    return dst
-
 
 def _rows(n):
     # Two rows share each cursor value, so a chunk boundary falls inside a tie.
@@ -133,7 +123,7 @@ def _run_once(session, pipeline, source, dst=None):
     session.commit()
     registry = MagicMock()
     registry.get_source.return_value = source
-    registry.get_destination.return_value = dst or _dst()
+    registry.get_destination.return_value = dst or fake_destination()
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
     session.refresh(run)
     session.refresh(pipeline)
@@ -307,7 +297,7 @@ def test_a_refill_reads_in_full_uncapped(session, tenant):
     pipeline = _pipeline(session, tenant, cap=4)
     source = _OrderedSource(_rows(10))
     _run_once(session, pipeline, source)
-    run = _run_once(session, pipeline, source, dst=_dst(refill=["updated_at"]))
+    run = _run_once(session, pipeline, source, dst=fake_destination(SchemaChanges(refill=["updated_at"])))
     state = source.states[1]
     assert "row_limit" not in state and "resume" not in state and state["cursor_value"] is None
     assert run.records_extracted == 10 and "resume" not in run.checkpoint_data
@@ -385,7 +375,7 @@ def test_a_run_refuses_a_cap_its_source_cant_honor(session, tenant):
     session.commit()
     registry = MagicMock()
     registry.get_source.return_value = source
-    registry.get_destination.return_value = _dst()
+    registry.get_destination.return_value = fake_destination()
     RunExecutor(session=session, registry=registry, worker_id="w0").execute(run.id)
     session.refresh(run)
     assert run.status == RunStatus.CONFIG_ERROR and "can't stop a read" in run.error_message

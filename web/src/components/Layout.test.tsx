@@ -5,8 +5,28 @@ import Layout, { navItemsFor, navSectionsFor } from './Layout'
 import * as auth from '../auth/AuthContext'
 import contract from '../auth/permissions.contract.json'
 import { ToastProvider } from '../toast/ToastContext'
+import type { User } from '../api/client'
+import { signInAs } from '../test/signIn'
 
 afterEach(() => vi.restoreAllMocks())
+
+// Renders the shell for a signed-in user (test/signIn); a test that needs sign-out to fail passes
+// its own.
+function renderShell(
+  who: Parameters<typeof signInAs>[0] = 'ADMIN',
+  over: Partial<User> = {},
+  logout?: () => Promise<void>,
+) {
+  signInAs(who, over)
+  if (logout) vi.mocked(auth.useAuth).mockReturnValue({ ...auth.useAuth(), logout })
+  return render(
+    <MemoryRouter>
+      <ToastProvider>
+        <Layout />
+      </ToastProvider>
+    </MemoryRouter>,
+  )
+}
 
 const labels = (permissions: string[]) => navItemsFor(permissions).map((n) => n.label)
 const ROLE = contract.roles
@@ -82,22 +102,7 @@ describe('navSectionsFor', () => {
 })
 
 describe('Layout sections', () => {
-  function shell(permissions: string[]) {
-    vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'MEMBER', permissions },
-      loading: false,
-      login: vi.fn(),
-      logout: vi.fn(),
-      reload: vi.fn(),
-    } as never)
-    return render(
-      <MemoryRouter>
-        <ToastProvider>
-          <Layout />
-        </ToastProvider>
-      </MemoryRouter>,
-    )
-  }
+  const shell = (permissions: string[]) => renderShell(permissions)
 
   it("lists each section's links under its heading", () => {
     shell(ROLE.ADMIN)
@@ -124,20 +129,7 @@ describe('Layout sign out', () => {
   it('reports a failed sign-out instead of failing silently', async () => {
     // L-28: a rejected logout was an unhandled rejection; the user stayed signed in with
     // no feedback.
-    vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN', permissions: contract.roles.ADMIN },
-      loading: false,
-      login: vi.fn(),
-      logout: vi.fn().mockRejectedValue(new Error('gateway timeout')),
-      reload: vi.fn(),
-    } as never)
-    render(
-      <MemoryRouter>
-        <ToastProvider>
-          <Layout />
-        </ToastProvider>
-      </MemoryRouter>,
-    )
+    renderShell('ADMIN', {}, vi.fn().mockRejectedValue(new Error('gateway timeout')))
     fireEvent.click(screen.getByText('Sign out'))
     expect(await screen.findByText(/Sign out failed: gateway timeout/)).toBeInTheDocument()
   })
@@ -146,27 +138,7 @@ describe('Layout sign out', () => {
 describe('Layout footer', () => {
   it('names the tenant above the signed-in user', () => {
     // UX-35: the IA spec puts the team in the sidebar footer; it showed only the email.
-    vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: {
-        id: 'u1',
-        email: 'a@b.com',
-        tenant_id: 't',
-        role: 'ADMIN',
-        tenant_name: 'acme',
-        permissions: contract.roles.ADMIN,
-      },
-      loading: false,
-      login: vi.fn(),
-      logout: vi.fn(),
-      reload: vi.fn(),
-    } as never)
-    render(
-      <MemoryRouter>
-        <ToastProvider>
-          <Layout />
-        </ToastProvider>
-      </MemoryRouter>,
-    )
+    renderShell('ADMIN', { tenant_name: 'acme' })
     const who = screen.getByText('acme').closest('.who')
     expect(who?.textContent).toBe('acmea@b.com')
   })
@@ -176,20 +148,7 @@ describe('Layout skip link', () => {
   it('offers a skip link to the main content as the first stop', () => {
     // UX-04: seven tab stops (nav, theme toggle, sign out) came before the content on
     // every page.
-    vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN', permissions: contract.roles.ADMIN },
-      loading: false,
-      login: vi.fn(),
-      logout: vi.fn(),
-      reload: vi.fn(),
-    } as never)
-    const { container } = render(
-      <MemoryRouter>
-        <ToastProvider>
-          <Layout />
-        </ToastProvider>
-      </MemoryRouter>,
-    )
+    const { container } = renderShell()
     const first = container.querySelector('a, button') as HTMLAnchorElement
     expect(first).toHaveTextContent('Skip to content')
     expect(first.getAttribute('href')).toBe('#main')
@@ -198,22 +157,7 @@ describe('Layout skip link', () => {
 })
 
 describe('Layout mobile menu', () => {
-  function shell() {
-    vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN', permissions: contract.roles.ADMIN },
-      loading: false,
-      login: vi.fn(),
-      logout: vi.fn(),
-      reload: vi.fn(),
-    } as never)
-    return render(
-      <MemoryRouter>
-        <ToastProvider>
-          <Layout />
-        </ToastProvider>
-      </MemoryRouter>,
-    )
-  }
+  const shell = () => renderShell()
   const toggle = () => screen.getByRole('button', { name: /menu/i })
   const sidebar = () => document.querySelector('aside.sidebar') as HTMLElement
 
@@ -284,22 +228,7 @@ describe('Layout mobile menu', () => {
 })
 
 describe('Layout mobile menu focus', () => {
-  function shell() {
-    vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN', permissions: contract.roles.ADMIN },
-      loading: false,
-      login: vi.fn(),
-      logout: vi.fn(),
-      reload: vi.fn(),
-    } as never)
-    return render(
-      <MemoryRouter>
-        <ToastProvider>
-          <Layout />
-        </ToastProvider>
-      </MemoryRouter>,
-    )
-  }
+  const shell = () => renderShell()
   const toggle = () => screen.getByRole('button', { name: /menu/i })
   const main = () => document.querySelector('main') as HTMLElement
   const sidebarControls = () => [
@@ -382,20 +311,7 @@ describe('Layout rail', () => {
       addEventListener: () => {},
       removeEventListener: () => {},
     }))
-    vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: { id: 'u1', email: 'a@b.com', tenant_id: 't', role: 'ADMIN', permissions: contract.roles.ADMIN },
-      loading: false,
-      login: vi.fn(),
-      logout: vi.fn(),
-      reload: vi.fn(),
-    } as never)
-    return render(
-      <MemoryRouter>
-        <ToastProvider>
-          <Layout />
-        </ToastProvider>
-      </MemoryRouter>,
-    )
+    return renderShell()
   }
   afterEach(() => vi.unstubAllGlobals())
 
@@ -424,51 +340,13 @@ describe('Layout rail', () => {
 
 describe('Layout change password', () => {
   it('opens the dialog from the sidebar footer', () => {
-    vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: {
-        id: 'u1',
-        email: 'a@b.com',
-        tenant_id: 't',
-        role: 'MEMBER',
-        permissions: contract.roles.MEMBER,
-      },
-      loading: false,
-      login: vi.fn(),
-      logout: vi.fn(),
-      reload: vi.fn(),
-    } as never)
-    render(
-      <MemoryRouter>
-        <ToastProvider>
-          <Layout />
-        </ToastProvider>
-      </MemoryRouter>,
-    )
+    renderShell('MEMBER')
     fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
     expect(screen.getByRole('dialog', { name: 'Change password' })).toBeInTheDocument()
   })
 
   it('closes the drawer first, and hands focus back to the menu button', () => {
-    vi.spyOn(auth, 'useAuth').mockReturnValue({
-      user: {
-        id: 'u1',
-        email: 'a@b.com',
-        tenant_id: 't',
-        role: 'MEMBER',
-        permissions: contract.roles.MEMBER,
-      },
-      loading: false,
-      login: vi.fn(),
-      logout: vi.fn(),
-      reload: vi.fn(),
-    } as never)
-    render(
-      <MemoryRouter>
-        <ToastProvider>
-          <Layout />
-        </ToastProvider>
-      </MemoryRouter>,
-    )
+    renderShell('MEMBER')
     fireEvent.click(screen.getByRole('button', { name: 'Open menu' }))
     fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
     const toggle = screen.getByRole('button', { name: 'Open menu' })

@@ -4,11 +4,7 @@ from sqlalchemy.orm import Session
 
 from dataroute.api.security import hash_password
 from dataroute.db.models.user import User
-
-
-def _login(client, who):
-    r = client.post("/auth/login", json={"email": who.email, "password": who.password})
-    assert r.status_code == 200, r.text
+from tests.api.conftest import login
 
 
 def _add_user(api_engine, tenant, email, role_key, password="pw-12345678"):
@@ -27,11 +23,11 @@ def _role(client, name, permissions):
 
 
 def _as(role_perms, client, user, new_client, api_engine, tenant, email="limited@x.com"):
-    _login(client, user)
+    login(client, user)
     role = _role(client, f"Role for {email}", role_perms)
     who = _add_user(api_engine, tenant, email, role["id"])
     c = new_client()
-    _login(c, who)
+    login(c, who)
     return c, who, role
 
 
@@ -79,7 +75,7 @@ def test_a_user_manager_may_hand_out_a_role_that_allows_no_more_than_their_own(c
 
 
 def test_a_custom_role_can_be_assigned_by_an_admin_and_shows_by_name(client, user, member):
-    _login(client, user)
+    login(client, user)
     role = _role(client, "Operators", ("pipelines:view", "runs:view", "pipelines:operate"))
     r = client.put(f"/users/{member.id}/role", json={"role": role["id"]})
     assert r.status_code == 200

@@ -8,12 +8,9 @@ from dataroute.db.models.connection import Connection
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
+from tests.api.conftest import login
 
 NOW = datetime.now(timezone.utc)
-
-
-def _login(client, who):
-    assert client.post("/auth/login", json={"email": who.email, "password": who.password}).status_code == 200
 
 
 def _pipeline(api_engine, tenant_id):
@@ -92,7 +89,7 @@ def test_pausing_cancels_what_the_scheduler_queued_but_not_a_manual_run(client, 
     # #127: a paused pipeline kept its queued retry, which then ran.
     pid = _pipeline(api_engine, user.tenant_id)
     retry = _retry(api_engine, user.tenant_id, pid)
-    _login(client, user)
+    login(client, user)
 
     assert client.post(f"/pipelines/{pid}/pause").status_code == 200
 
@@ -106,7 +103,7 @@ def test_a_waiting_retry_no_longer_blocks_a_restart_and_is_replaced(client, user
     # #126: a retry waiting out its backoff read as "a run in progress".
     pid = _pipeline(api_engine, user.tenant_id)
     retry = _retry(api_engine, user.tenant_id, pid)
-    _login(client, user)
+    login(client, user)
 
     r = client.put(f"/pipelines/{pid}/restart", json={"from": "start"})
 
@@ -117,7 +114,7 @@ def test_a_waiting_retry_no_longer_blocks_a_restart_and_is_replaced(client, user
 def test_a_waiting_retry_is_replaced_by_run_now(client, user, api_engine):
     pid = _pipeline(api_engine, user.tenant_id)
     retry = _retry(api_engine, user.tenant_id, pid)
-    _login(client, user)
+    login(client, user)
 
     r = client.post(f"/pipelines/{pid}/runs")
 
@@ -128,7 +125,7 @@ def test_a_waiting_retry_is_replaced_by_run_now(client, user, api_engine):
 def test_a_waiting_retry_no_longer_blocks_a_behavior_edit(client, user, api_engine):
     pid = _pipeline(api_engine, user.tenant_id)
     retry = _retry(api_engine, user.tenant_id, pid)
-    _login(client, user)
+    login(client, user)
 
     r = client.patch(f"/pipelines/{pid}", json={"type_change": "REBUILD"})
 
@@ -140,7 +137,7 @@ def test_a_waiting_retry_no_longer_blocks_a_delete(client, user, api_engine, moc
     pid = _pipeline(api_engine, user.tenant_id)
     _retry(api_engine, user.tenant_id, pid)
     mocker.patch("dataroute.api.pipelines._connected_destination", return_value=mocker.Mock())
-    _login(client, user)
+    login(client, user)
 
     r = client.delete(f"/pipelines/{pid}")
 
@@ -161,7 +158,7 @@ def test_a_retry_that_falls_due_while_a_delete_cleans_up_goes_with_the_pipeline(
         return mocker.Mock()
 
     mocker.patch("dataroute.api.pipelines._connected_destination", side_effect=destination_work)
-    _login(client, user)
+    login(client, user)
 
     r = client.delete(f"/pipelines/{pid}")
 
@@ -174,7 +171,7 @@ def test_a_run_a_worker_may_take_now_still_blocks(client, user, api_engine):
     # Due, so a worker can claim it at any moment: still a run in progress.
     pid = _pipeline(api_engine, user.tenant_id)
     due = _run(api_engine, user.tenant_id, pid, scheduled_for=NOW - timedelta(minutes=1))
-    _login(client, user)
+    login(client, user)
 
     r = client.put(f"/pipelines/{pid}/restart", json={"from": "start"})
 

@@ -9,15 +9,12 @@ from dataroute.db.models.audit import AuditEvent
 from dataroute.db.models.cloud_credential import CloudCredential
 from dataroute.db.models.secret import Secret
 from dataroute.errors import CloudError
+from tests.api.conftest import login
 
 DIRECTORY = "11111111-2222-3333-4444-555555555555"
 CLIENT = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 AZURE = {"directory_id": DIRECTORY, "client_id": CLIENT}
 AWS = {"access_key_id": "AKIAIOSFODNN7EXAMPLE", "region": "eu-west-1"}
-
-
-def _login(client, who):
-    client.post("/auth/login", json={"email": who.email, "password": who.password})
 
 
 def _create(client, **over):
@@ -30,13 +27,13 @@ def test_cloud_credentials_need_a_login(client):
 
 
 def test_a_member_cannot_see_or_add_cloud_credentials(client, member):
-    _login(client, member)
+    login(client, member)
     assert client.get("/cloud-credentials").status_code == 403
     assert _create(client).status_code == 403
 
 
 def test_create_stores_the_secret_encrypted_and_never_returns_it(client, user, api_engine, fernet_key):
-    _login(client, user)
+    login(client, user)
     r = _create(client)
     assert r.status_code == 201, r.text
     body = r.json()
@@ -52,14 +49,14 @@ def test_create_stores_the_secret_encrypted_and_never_returns_it(client, user, a
 
 
 def test_a_new_credential_is_for_admins_only_until_roles_are_listed(client, user):
-    _login(client, user)
+    login(client, user)
     assert _create(client).json()["access_roles"] == []
     opened = _create(client, name="shared", access_roles=["MEMBER"]).json()
     assert opened["access_roles"] == ["MEMBER"]
 
 
 def test_access_roles_must_be_known_roles(client, user):
-    _login(client, user)
+    login(client, user)
     assert _create(client, access_roles=["nope"]).status_code == 400
     assert "Admin always has access" in _create(client, access_roles=["ADMIN"]).json()["detail"]
     keys = [o["key"] for o in client.get("/cloud-credentials/access-roles").json()]
@@ -67,7 +64,7 @@ def test_access_roles_must_be_known_roles(client, user):
 
 
 def test_an_aws_credential_keeps_its_region_and_optional_role(client, user):
-    _login(client, user)
+    login(client, user)
     role = "arn:aws:iam::123456789012:role/dataroute"
     r = _create(client, name="aws", provider="aws", settings={**AWS, "role_arn": role})
     assert r.status_code == 201, r.text
@@ -78,7 +75,7 @@ def test_an_aws_credential_keeps_its_region_and_optional_role(client, user):
 
 
 def test_settings_are_checked_per_cloud(client, user):
-    _login(client, user)
+    login(client, user)
     cases = [
         ("azure", {**AZURE, "client_id": "not-a-guid"}, "client_id"),
         ("azure", {"client_id": CLIENT}, "directory_id is required"),
@@ -94,19 +91,19 @@ def test_settings_are_checked_per_cloud(client, user):
 
 
 def test_a_directory_can_be_named_by_its_domain(client, user):
-    _login(client, user)
+    login(client, user)
     r = _create(client, settings={**AZURE, "directory_id": "contoso.onmicrosoft.com"})
     assert r.status_code == 201, r.text
 
 
 def test_names_are_unique(client, user):
-    _login(client, user)
+    login(client, user)
     assert _create(client).status_code == 201
     assert _create(client).status_code == 409
 
 
 def test_changing_the_client_id_needs_the_secret_again(client, user):
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     other = {**AZURE, "client_id": "ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee"}
     r = client.patch(f"/cloud-credentials/{cid}", json={"settings": other})
@@ -118,7 +115,7 @@ def test_changing_the_client_id_needs_the_secret_again(client, user):
 
 
 def test_a_region_or_role_changes_without_the_secret(client, user):
-    _login(client, user)
+    login(client, user)
     cid = _create(client, provider="aws", settings=AWS).json()["id"]
     moved = {**AWS, "region": "us-east-1", "role_arn": "arn:aws:iam::123456789012:role/r"}
     r = client.patch(f"/cloud-credentials/{cid}", json={"settings": moved})
@@ -127,7 +124,7 @@ def test_a_region_or_role_changes_without_the_secret(client, user):
 
 
 def test_a_new_secret_replaces_the_old_one(client, user, api_engine, fernet_key):
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     with Session(api_engine) as s:
         old = s.get(CloudCredential, uuid.UUID(cid)).secret_id
@@ -139,7 +136,7 @@ def test_a_new_secret_replaces_the_old_one(client, user, api_engine, fernet_key)
 
 
 def test_access_roles_change_and_omitted_ones_are_kept(client, user):
-    _login(client, user)
+    login(client, user)
     cid = _create(client, access_roles=["MEMBER"]).json()["id"]
     assert client.patch(f"/cloud-credentials/{cid}", json={"name": "renamed"}).json()["access_roles"] == ["MEMBER"]
     assert client.patch(f"/cloud-credentials/{cid}", json={"access_roles": None}).json()["access_roles"] is None
@@ -147,7 +144,7 @@ def test_access_roles_change_and_omitted_ones_are_kept(client, user):
 
 
 def test_delete_removes_the_credential_and_its_secret(client, user, api_engine):
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     with Session(api_engine) as s:
         secret_id = s.get(CloudCredential, uuid.UUID(cid)).secret_id
@@ -172,7 +169,7 @@ def test_another_tenant_s_credential_is_not_found(client, user, api_engine, tena
         s.add(row)
         s.commit()
         theirs = row.id
-    _login(client, user)
+    login(client, user)
     assert client.get(f"/cloud-credentials/{theirs}").status_code == 404
     assert client.delete(f"/cloud-credentials/{theirs}").status_code == 404
     assert client.get("/cloud-credentials").json() == []
@@ -180,7 +177,7 @@ def test_another_tenant_s_credential_is_not_found(client, user, api_engine, tena
 
 def test_a_malformed_credential_id_is_a_422(client, user):
     # #135: parsed by hand into a 404, where every other route lets FastAPI answer 422.
-    _login(client, user)
+    login(client, user)
     assert client.get("/cloud-credentials/nope").status_code == 422
     assert client.delete("/cloud-credentials/nope").status_code == 422
 
@@ -193,7 +190,7 @@ def test_the_test_signs_in_with_the_stored_secret(client, user, monkeypatch):
         return f"App {settings['client_id']} in directory {settings['directory_id']}"
 
     monkeypatch.setattr(cloud, "sign_in_as", fake)
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     r = client.post(f"/cloud-credentials/{cid}/test")
     assert r.status_code == 200
@@ -206,7 +203,7 @@ def test_a_refused_sign_in_reports_the_cloud_s_reason(client, user, monkeypatch)
         raise CloudError("Microsoft Entra refused the sign-in: AADSTS7000215: Invalid client secret provided.")
 
     monkeypatch.setattr(cloud, "sign_in_as", refuse)
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     body = client.post(f"/cloud-credentials/{cid}/test").json()
     assert body["ok"] is False and body["identity"] is None
@@ -214,7 +211,7 @@ def test_a_refused_sign_in_reports_the_cloud_s_reason(client, user, monkeypatch)
 
 
 def test_a_secret_under_a_replaced_key_asks_to_be_entered_again(client, user, api_engine):
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     with Session(api_engine) as s:
         row = s.get(CloudCredential, uuid.UUID(cid))
@@ -226,7 +223,7 @@ def test_a_secret_under_a_replaced_key_asks_to_be_entered_again(client, user, ap
 
 
 def test_changes_are_audited_by_field_name_never_value(client, user, api_engine):
-    _login(client, user)
+    login(client, user)
     cid = _create(client).json()["id"]
     client.patch(f"/cloud-credentials/{cid}", json={"secret": "rotated", "name": "renamed"})
     client.delete(f"/cloud-credentials/{cid}")
@@ -244,7 +241,7 @@ def test_changes_are_audited_by_field_name_never_value(client, user, api_engine)
 
 
 def test_a_name_of_only_spaces_is_refused_and_one_with_spaces_is_trimmed(client, user):
-    _login(client, user)
+    login(client, user)
     assert _create(client, name="   ").status_code == 422
     created = _create(client, name="  prod  ")
     assert created.status_code == 201, created.text
