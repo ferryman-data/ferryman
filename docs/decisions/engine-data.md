@@ -600,5 +600,8 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
   - A partitioned Postgres table measured 0 bytes: its rows are in its partitions. Its size is now theirs (`pg_partition_tree`, which lists nothing for a table that isn't partitioned).
   - A Postgres primary key with `INCLUDE` columns listed them as key columns; the key is the first `indnkeyatts`, as the destination's other key queries read it.
   - A SQL Server CLR column (`geography`, `geometry`, `hierarchyid`) has a `system_type_id` that `TYPE_NAME` can't name, and describing the table failed; it is named by `user_type_id`.
+  - Naming a table's pipeline took every pipeline `places.targets_on` finds, whose database match folds case to refuse collisions: Postgres's `warehouse` and `WAREHOUSE` are two databases, and a table in one was linked to a pipeline writing the other. The Catalog keeps only those on the exact database (`database_of(..., exact=True)`).
+  - A Delta table whose log couldn't be read failed the whole container's listing. It is listed unmarked, and says why when opened.
+  - **Not done:** a case-sensitive SQL Server database holding `Orders` beside a pipeline's `orders` links both to that pipeline, as `same_place` compares SQL Server names without case everywhere. Telling them apart takes the database's collation, for a database DataRoute itself treats as case-insensitive.
   - **Not done:** listing a Delta table at a container's top (`_tables`' `""`). DataRoute never writes one there, and the Blob Storage source refuses to read a container that is one, so it would be a table with no name in a tree of things DataRoute can use.
 

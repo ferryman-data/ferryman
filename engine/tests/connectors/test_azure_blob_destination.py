@@ -810,6 +810,16 @@ def test_the_catalog_lists_a_containers_delta_tables_and_marks_the_ones_datarout
     assert [(t.name, t.dataroute, t.rows) for t in tables] == [("raw/plain", False, None), ("users", True, None)]
 
 
+def test_a_delta_table_the_catalog_cannot_read_never_hides_the_others(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    lake.container_client.upload_blob("broken/_delta_log/00000000000000000000.json", b"not a commit")
+    dest = _dest(lake)
+    tables, _ = dest.list_tables("data")
+    assert [(t.name, t.dataroute) for t in tables] == [("broken", False), ("users", True)]
+    with pytest.raises(PipelineConfigError, match="Couldn't read the Delta table broken"):
+        dest.describe_table("data", "broken")
+
+
 def test_the_catalog_describes_a_delta_table_and_knows_one_it_lacks(lake):
     _load(lake, [_rec({"id": 1, "name": "Ada"})])
     dest = _dest(lake)

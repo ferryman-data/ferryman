@@ -364,7 +364,12 @@ class AzureBlobDestination(BaseDestination):
         folders = sorted(t for t in _tables(blob.name for blob in blobs) if t)
         tables = []
         for folder in folders:
-            table = self._catalog_table(namespace, folder)
+            # A table whose log can't be read (a newer protocol, a damaged log) is still listed,
+            # unmarked, and says why when opened: it never hides the rest.
+            try:
+                table = self._catalog_table(namespace, folder)
+            except PipelineConfigError:
+                table = None
             names = set() if table is None else {f.name for f in table.schema().fields}
             tables.append(CatalogTable(name=folder, dataroute=set(_CURATED) <= names))
         return tables, len(blobs) >= _CATALOG_LIST_LIMIT
