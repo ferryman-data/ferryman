@@ -84,10 +84,10 @@ def _pipeline(session, tenant):
     return p
 
 
-def _run_once(session, pipeline, source, dst=None):
+def _run_once(session, pipeline, source, dst=None, queued_at=None):
     run = PipelineRun(
         id=uuid.uuid4(), tenant_id=pipeline.tenant_id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
-        queued_at=datetime.now(timezone.utc), worker_id="w0", claim_token=uuid.uuid4(),
+        queued_at=queued_at or datetime.now(timezone.utc), worker_id="w0", claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()
@@ -239,3 +239,18 @@ def test_a_run_without_the_place_drops_the_last_one_too(session, tenant):
     session.refresh(first)
     assert "discovery" not in first.checkpoint_data
     assert second.checkpoint_data["discovery"] == PLACE_2
+
+
+def test_a_run_queued_before_the_latest_checkpoint_leaves_that_one_its_place(session, tenant):
+    # The API and the scheduler stamp queued_at by their own clocks: a run can finish after one
+    # queued later by the other clock, whose checkpoint the readers still take as the latest.
+    pipeline = _pipeline(session, tenant)
+    source = _FindingSource([PLACE_1, PLACE_2, PLACE_1])
+    now = datetime.now(timezone.utc)
+    oldest = _run_once(session, pipeline, source, queued_at=now - timedelta(hours=2))
+    latest = _run_once(session, pipeline, source, queued_at=now)
+    _run_once(session, pipeline, source, queued_at=now - timedelta(hours=1))
+    session.refresh(latest)
+    session.refresh(oldest)
+    assert latest.checkpoint_data["discovery"] == PLACE_2
+    assert "discovery" not in oldest.checkpoint_data
