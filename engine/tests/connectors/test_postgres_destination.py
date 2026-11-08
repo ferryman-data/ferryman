@@ -608,19 +608,24 @@ def test_tighten_not_null_when_final_clean(pg_config):
     assert _not_null(pg_config, "users", "name") is True
 
 
-def test_tighten_not_null_with_existing_nulls_raises(pg_config):
+def test_a_not_null_column_with_empty_rows_waits_for_them_to_be_filled(pg_config):
+    # Rows not read since it was empty (a column copied again, #210): every run ended CONFIG_ERROR
+    # here, before the read that would fill them.
     _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)")
-    _exec(pg_config, "INSERT INTO users VALUES (1, NULL)")  # existing NULL
+    _exec(pg_config, "INSERT INTO users VALUES (1, NULL)")
     schema = SourceSchema(
         stream="users", columns={"id": "integer", "name": "text"}, not_null={"id", "name"},
     )
     dest = PostgresDestination()
     dest.connect(pg_config)
     try:
-        with pytest.raises(PipelineConfigError, match="NOT NULL"):
-            dest.prepare_staging_table(STAGING, "users", schema, ["id"])
+        dest.prepare_staging_table(STAGING, "users", schema, ["id"])
+        assert _not_null(pg_config, "users", "name") is False
+        _exec(pg_config, "UPDATE users SET name = 'a'")
+        dest.prepare_staging_table(STAGING, "users", schema, ["id"])
     finally:
         dest.close()
+    assert _not_null(pg_config, "users", "name") is True
 
 
 def test_loosen_not_null_when_source_nullable(pg_config):
