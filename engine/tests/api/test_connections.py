@@ -9,6 +9,7 @@ from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User
 from dataroute.enums import UserRole
 from dataroute.secrets import DbSecretResolver
+from tests.api.conftest import login
 
 _PG = {
     "name": "prod-pg",
@@ -23,17 +24,13 @@ _PG = {
 _WH = {**_PG, "name": "wh", "roles": ["destination"], "config": {**_PG["config"], "dbname": "dw"}}
 
 
-def _login(client, user):
-    client.post("/auth/login", json={"email": user.email, "password": user.password})
-
-
 def test_connections_require_auth(client):
     assert client.get("/connections").status_code == 401
     assert client.post("/connections", json=_PG).status_code == 401
 
 
 def test_create_connection_encrypts_secret(client, user):
-    _login(client, user)
+    login(client, user)
     r = client.post("/connections", json=_PG)
     assert r.status_code == 201, r.text
     body = r.json()
@@ -47,7 +44,7 @@ def test_create_connection_encrypts_secret(client, user):
 
 
 def test_created_secret_decrypts_via_db_resolver(client, user, api_engine, fernet_key):
-    _login(client, user)
+    login(client, user)
     body = client.post("/connections", json=_PG).json()
     kv_ref = body["config"]["password"][len("kv:"):]
     with Session(api_engine) as s:
@@ -55,7 +52,7 @@ def test_created_secret_decrypts_via_db_resolver(client, user, api_engine, ferne
 
 
 def test_list_and_get_connection(client, user):
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     listed = client.get("/connections").json()
     assert any(c["id"] == created["id"] for c in listed)
@@ -65,7 +62,7 @@ def test_list_and_get_connection(client, user):
 
 
 def test_create_connection_invalid_config_rejected(client, user):
-    _login(client, user)
+    login(client, user)
     bad = {**_PG, "config": {"host": "h"}}  # missing required dbname/user
     r = client.post("/connections", json=bad)
     assert r.status_code == 400
@@ -73,14 +70,14 @@ def test_create_connection_invalid_config_rejected(client, user):
 
 
 def test_delete_connection(client, user):
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     assert client.delete(f"/connections/{created['id']}").status_code == 204
     assert client.get(f"/connections/{created['id']}").status_code == 404
 
 
 def test_get_missing_connection_404(client, user):
-    _login(client, user)
+    login(client, user)
     assert client.get(f"/connections/{uuid.uuid4()}").status_code == 404
 
 
@@ -93,13 +90,13 @@ def test_update_requires_auth(client):
 
 
 def test_update_missing_connection_404(client, user):
-    _login(client, user)
+    login(client, user)
     r = client.patch(f"/connections/{uuid.uuid4()}", json={"name": "x", "config": _PG["config"]})
     assert r.status_code == 404
 
 
 def test_update_renames_and_keeps_secret(client, user):
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     kept_secret = created["config"]["password"]  # kv: ref
     r = client.patch(
@@ -118,7 +115,7 @@ def test_update_renames_and_keeps_secret(client, user):
 def test_update_changing_settings_requires_reentering_the_secret(client, user):
     # Otherwise anyone who can edit a connection points its host at a server they run and
     # receives the stored password on the next /test or run.
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     r = client.patch(
         f"/connections/{created['id']}",
@@ -130,7 +127,7 @@ def test_update_changing_settings_requires_reentering_the_secret(client, user):
 
 
 def test_update_settings_with_a_reentered_secret(client, user):
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     r = client.patch(
         f"/connections/{created['id']}",
@@ -143,7 +140,7 @@ def test_update_settings_with_a_reentered_secret(client, user):
 
 def test_update_treats_unset_empty_and_null_alike(client, user):
     # The SPA drops empty optionals, so a stored null/"" comes back omitted.
-    _login(client, user)
+    login(client, user)
     created = client.post(
         "/connections", json={**_PG, "config": {**_PG["config"], "schema": ""}}
     ).json()
@@ -159,7 +156,7 @@ def test_update_ignores_undeclared_keys(client, user, api_engine):
 
     from dataroute.db.models.connection import Connection
 
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     with Session(api_engine) as s:
         s.execute(
@@ -173,7 +170,7 @@ def test_update_ignores_undeclared_keys(client, user, api_engine):
 
 
 def test_update_keeps_existing_secret_decryptable(client, user, api_engine, fernet_key):
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     updated = client.patch(
         f"/connections/{created['id']}",
@@ -185,7 +182,7 @@ def test_update_keeps_existing_secret_decryptable(client, user, api_engine, fern
 
 
 def test_update_replaces_secret_with_new_plaintext(client, user, api_engine, fernet_key):
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     old_ref = created["config"]["password"]
     r = client.patch(
@@ -224,7 +221,7 @@ def _with_password(ref):
 def test_create_rejects_another_tenants_secret_ref(client, user, api_engine, new_client):
     other = _other_tenant_client(api_engine, new_client)
     their_ref = other.post("/connections", json=_PG).json()["config"]["password"]
-    _login(client, user)
+    login(client, user)
     r = client.post("/connections", json=_with_password(their_ref))
     assert r.status_code == 400
     assert "secret reference" in r.text
@@ -232,14 +229,14 @@ def test_create_rejects_another_tenants_secret_ref(client, user, api_engine, new
 
 def test_create_rejects_any_secret_ref(client, user):
     # A ref can only ever come from this connection's own stored value; on create there is none.
-    _login(client, user)
+    login(client, user)
     own_ref = client.post("/connections", json=_PG).json()["config"]["password"]
     r = client.post("/connections", json={**_with_password(own_ref), "name": "copy"})
     assert r.status_code == 400
 
 
 def test_update_rejects_a_ref_copied_from_another_connection(client, user):
-    _login(client, user)
+    login(client, user)
     admin_conn = client.post("/connections", json=_PG).json()
     mine = client.post("/connections", json={**_PG, "name": "mine"}).json()
     r = client.patch(
@@ -252,7 +249,7 @@ def test_update_rejects_a_ref_copied_from_another_connection(client, user):
 def test_secret_ref_in_a_non_secret_field_is_never_decrypted(client, user):
     # host = another connection's password ref: before the fix /test answered
     # 'could not translate host name "s3cret"'.
-    _login(client, user)
+    login(client, user)
     victim = client.post("/connections", json=_PG).json()
     probe = client.post(
         "/connections",
@@ -267,7 +264,7 @@ def test_secret_ref_in_a_non_secret_field_is_never_decrypted(client, user):
 
 
 def test_update_invalid_config_rejected(client, user):
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     r = client.patch(
         f"/connections/{created['id']}",
@@ -283,7 +280,7 @@ def test_update_invalid_config_rejected(client, user):
 def test_test_endpoint_reports_failure(client, user):
     # exercises the full path incl. secret resolution: stored kv password is decrypted,
     # then the connect to an unreachable host fails -> ok:false (not a 500).
-    _login(client, user)
+    login(client, user)
     down = {
         "name": "down", "roles": ["source"], "connector": "postgres",
         "config": {"host": "127.0.0.1", "port": 1, "dbname": "d", "user": "u", "password": "pw"},
@@ -297,7 +294,7 @@ def test_test_endpoint_reports_failure(client, user):
 
 
 def test_streams_is_source_only(client, user):
-    _login(client, user)
+    login(client, user)
     dest = {
         "name": "wh", "roles": ["destination"], "connector": "postgres",
         "config": {"host": "h", "dbname": "d", "user": "u", "password": "pw"},
@@ -315,7 +312,7 @@ def test_streams_and_schema_live(client, user, live_pg):
         cur.execute("CREATE TABLE widgets (id int PRIMARY KEY, name text NOT NULL)")
     conn.close()
 
-    _login(client, user)
+    login(client, user)
     created = client.post(
         "/connections",
         json={"name": "live", "roles": ["source"], "connector": "postgres", "config": dict(live_pg)},
@@ -348,7 +345,7 @@ def _live_conn(client, live_pg, role="source", name="live", **extra):
 
 def test_namespaces_of_a_destination_can_be_listed(client, user, live_pg):
     _live_exec(live_pg, "CREATE SCHEMA warehouse")
-    _login(client, user)
+    login(client, user)
     dst = _live_conn(client, live_pg, role="destination", name="wh")
 
     assert client.get(f"/connections/{dst}/namespaces").json() == {
@@ -362,7 +359,7 @@ def test_namespaces_of_a_destination_are_read_through_the_namespace_only_connect
 
     ns_only = mocker.spy(PostgresDestination, "connect_for_namespaces")
     plain = mocker.spy(PostgresDestination, "connect")
-    _login(client, user)
+    login(client, user)
     dst = _live_conn(client, live_pg, role="destination", name="wh")
 
     client.get(f"/connections/{dst}/namespaces")
@@ -373,7 +370,7 @@ def test_namespaces_of_a_destination_are_read_through_the_namespace_only_connect
 
 
 def test_a_namespace_can_be_created_on_a_destination(client, user, live_pg):
-    _login(client, user)
+    login(client, user)
     dst = _live_conn(client, live_pg, role="destination", name="wh")
 
     r = client.post(f"/connections/{dst}/namespaces", json={"name": "sales"})
@@ -387,7 +384,7 @@ def test_a_namespace_can_be_created_on_a_destination(client, user, live_pg):
 
 @pytest.mark.parametrize("bad", ["", "   ", "pg_catalog", "information_schema", "a" * 64])
 def test_a_reserved_or_unusable_namespace_name_is_refused(client, user, live_pg, bad):
-    _login(client, user)
+    login(client, user)
     dst = _live_conn(client, live_pg, role="destination", name="wh")
 
     r = client.post(f"/connections/{dst}/namespaces", json={"name": bad})
@@ -397,7 +394,7 @@ def test_a_reserved_or_unusable_namespace_name_is_refused(client, user, live_pg,
 
 
 def test_a_source_cannot_have_a_namespace_created(client, user, live_pg):
-    _login(client, user)
+    login(client, user)
     src = _live_conn(client, live_pg)
 
     r = client.post(f"/connections/{src}/namespaces", json={"name": "sales"})
@@ -409,7 +406,7 @@ def test_a_destination_that_cannot_create_namespaces_says_so(client, user, live_
     from dataroute.connectors.destinations.postgres import PostgresDestination
 
     mocker.patch.object(PostgresDestination, "namespace_creatable", False)
-    _login(client, user)
+    login(client, user)
     dst = _live_conn(client, live_pg, role="destination", name="wh")
 
     r = client.post(f"/connections/{dst}/namespaces", json={"name": "sales"})
@@ -435,7 +432,7 @@ def _live_pipeline(client, src, dst, stream, name, read_config=None):
 
 def test_namespaces_lists_the_schemas_a_source_has(client, user, live_pg):
     _live_exec(live_pg, "CREATE SCHEMA sales", "CREATE SCHEMA archive")
-    _login(client, user)
+    login(client, user)
     src = _live_conn(client, live_pg)
 
     got = client.get(f"/connections/{src}/namespaces").json()
@@ -449,7 +446,7 @@ def test_streams_are_scoped_to_the_chosen_namespace(client, user, live_pg):
         "CREATE TABLE sales.orders (id int PRIMARY KEY)",
         "CREATE TABLE archive.old_orders (id int PRIMARY KEY)",
     )
-    _login(client, user)
+    login(client, user)
     src = _live_conn(client, live_pg)
 
     sales = client.get(f"/connections/{src}/streams", params={"namespace": "sales"}).json()
@@ -463,7 +460,7 @@ def test_a_connection_with_its_own_namespace_lists_that_one(client, user, live_p
     _live_exec(
         live_pg, "CREATE SCHEMA sales", "CREATE TABLE sales.orders (id int PRIMARY KEY)",
     )
-    _login(client, user)
+    login(client, user)
     src = _live_conn(client, live_pg, schema="sales")
 
     assert client.get(f"/connections/{src}/streams").json()["streams"] == ["orders"]
@@ -472,7 +469,7 @@ def test_a_connection_with_its_own_namespace_lists_that_one(client, user, live_p
 
 
 def test_a_namespace_that_differs_from_the_connections_is_refused(client, user, live_pg):
-    _login(client, user)
+    login(client, user)
     src = _live_conn(client, live_pg, schema="sales")
 
     r = client.get(f"/connections/{src}/streams", params={"namespace": "archive"})
@@ -486,7 +483,7 @@ def test_a_streams_columns_are_read_from_the_chosen_namespace(client, user, live
         live_pg, "CREATE SCHEMA sales",
         "CREATE TABLE sales.orders (id int PRIMARY KEY, total numeric NOT NULL)",
     )
-    _login(client, user)
+    login(client, user)
     src = _live_conn(client, live_pg)
 
     r = client.get(f"/connections/{src}/streams/orders/schema", params={"namespace": "sales"})
@@ -501,7 +498,7 @@ def test_a_streams_schema_carries_the_sources_own_primary_key(client, user, live
         "CREATE TABLE keyed (a int, b int, note text, PRIMARY KEY (b, a))",
         "CREATE TABLE unkeyed (a int, note text)",
     )
-    _login(client, user)
+    login(client, user)
     src = _live_conn(client, live_pg)
 
     keyed = client.get(f"/connections/{src}/streams/keyed/schema").json()
@@ -515,7 +512,7 @@ def test_a_stream_name_with_a_slash_reaches_its_schema(client, user, live_pg):
     # A folder of files is "sales/2026"; a table may be named so too. The route took only a
     # name without one, so such a stream's schema answered 404.
     _live_exec(live_pg, 'CREATE TABLE "eu/orders" (id int PRIMARY KEY)')
-    _login(client, user)
+    login(client, user)
     src = _live_conn(client, live_pg)
 
     r = client.get(f"/connections/{src}/streams/eu%2Forders/schema")
@@ -531,7 +528,7 @@ def test_a_streams_schema_takes_the_read_options_a_pipeline_would_give(client, u
     # A folder's columns depend on its file settings, so the wizard asks with them; a source
     # that takes none refuses them, and text that isn't a JSON object is refused before connecting.
     _live_exec(live_pg, "CREATE TABLE plain (id int PRIMARY KEY)")
-    _login(client, user)
+    login(client, user)
     src = _live_conn(client, live_pg)
 
     took_none = client.get(f"/connections/{src}/streams/plain/schema", params={"options": '{"file_format": "csv"}'})
@@ -550,7 +547,7 @@ def test_streams_report_which_ones_already_have_a_pipeline(client, user, live_pg
         "CREATE TABLE sales.items (id int PRIMARY KEY)",
         "CREATE TABLE archive.orders (id int PRIMARY KEY)",
     )
-    _login(client, user)
+    login(client, user)
     src = _live_conn(client, live_pg)
     dst = _live_conn(client, live_pg, role="destination", name="wh")
     made = _live_pipeline(client, src, dst, "orders", "sales-orders", {"namespace": "sales"})
@@ -569,7 +566,7 @@ def test_a_pipeline_without_a_namespace_counts_as_the_connections_default(client
         "CREATE TABLE people (id int PRIMARY KEY)",
         "CREATE TABLE sales.orders (id int PRIMARY KEY)",
     )
-    _login(client, user)
+    login(client, user)
     open_src = _live_conn(client, live_pg, name="open")
     sales_src = _live_conn(client, live_pg, name="pinned", schema="sales")
     dst = _live_conn(client, live_pg, role="destination", name="wh", dbname="dw")
@@ -585,7 +582,7 @@ def test_a_pipeline_without_a_namespace_counts_as_the_connections_default(client
 
 def test_another_connections_pipelines_do_not_count(client, user, live_pg):
     _live_exec(live_pg, "CREATE TABLE people (id int PRIMARY KEY)")
-    _login(client, user)
+    login(client, user)
     one = _live_conn(client, live_pg, name="one")
     two = _live_conn(client, live_pg, name="two")
     dst = _live_conn(client, live_pg, role="destination", name="wh", dbname="dw")
@@ -607,7 +604,7 @@ def test_delete_refuses_a_connection_pipelines_use(client, user):
     # M-05: the FK violation surfaced as a raw 500 on Postgres (SQLite tests don't enforce
     # FKs, so the suite never saw it), while the SPA dialog promised the pipelines would
     # merely "stop working".
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     dst = client.post("/connections", json=_WH).json()
     _pipeline_using(client, src["id"], dst["id"])
@@ -629,7 +626,7 @@ def test_delete_maps_a_racing_reference_to_409(client, user, api_engine, mocker)
 
     with api_engine.connect() as conn:
         conn.exec_driver_sql("PRAGMA foreign_keys=ON")
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     dst = client.post("/connections", json=_WH).json()
     _pipeline_using(client, src["id"], dst["id"])
@@ -650,7 +647,7 @@ def _secret_count(api_engine):
 def test_rotated_and_deleted_secrets_are_removed(client, user, api_engine):
     # M-07: every rotation left the old ciphertext behind and deleting a connection kept
     # all of them, so a removed password stayed decryptable indefinitely.
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     for pw in ("second", "third"):
         r = client.patch(
@@ -668,7 +665,7 @@ def test_a_secret_still_referenced_elsewhere_is_kept(client, user, api_engine):
     # Rows from before refs were tied to their connection may share one.
     from dataroute.db.models.connection import Connection
 
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     with Session(api_engine) as s:
         s.add(Connection(
@@ -692,7 +689,7 @@ def _set_password(api_engine, conn_id, value):
 
 def test_test_reports_an_unresolvable_secret_instead_of_500(client, user, api_engine):
     # L-06: resolution ran outside the try, so /test answered 500 where /streams said 400.
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     _set_password(api_engine, created["id"], f"kv:{uuid.uuid4().hex}")
     r = client.post(f"/connections/{created['id']}/test")
@@ -710,7 +707,7 @@ def test_test_resolves_secrets_the_way_the_worker_does(client, user, api_engine,
     monkeypatch.setattr(PostgresSource, "connect", lambda self, config: seen.update(config))
     monkeypatch.setattr(PostgresSource, "close", lambda self: None)
     monkeypatch.setenv("DATAROUTE_SECRET_LEGACY_PW", "from-env")
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     _set_password(api_engine, created["id"], "kv:legacy_pw")
     r = client.post(f"/connections/{created['id']}/test")
@@ -720,7 +717,7 @@ def test_test_resolves_secrets_the_way_the_worker_does(client, user, api_engine,
 
 def test_update_without_a_secret_keeps_the_stored_one(client, user):
     # L-09: PATCH behaved like PUT; omitting the password deleted it.
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     config = {k: v for k, v in created["config"].items() if k != "password"}
     r = client.patch(f"/connections/{created['id']}", json={"name": "renamed", "config": config})
@@ -729,7 +726,7 @@ def test_update_without_a_secret_keeps_the_stored_one(client, user):
 
 
 def test_update_without_a_secret_after_changing_a_setting_must_reenter_it(client, user):
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     config = {k: v for k, v in created["config"].items() if k != "password"}
     r = client.patch(
@@ -740,7 +737,7 @@ def test_update_without_a_secret_after_changing_a_setting_must_reenter_it(client
 
 
 def test_targets_lists_what_pipelines_write_on_a_destination(client, user, live_pg):
-    _login(client, user)
+    login(client, user)
     src = _live_conn(client, live_pg)
     dst = _live_conn(client, live_pg, role="destination", name="wh", dbname="dw")
     legacy = _live_pipeline(client, src, dst, "people", "legacy")
@@ -762,7 +759,7 @@ def test_targets_lists_what_pipelines_write_on_a_destination(client, user, live_
 
 
 def test_targets_leaves_out_other_destinations(client, user, live_pg):
-    _login(client, user)
+    login(client, user)
     src = _live_conn(client, live_pg)
     one = _live_conn(client, live_pg, role="destination", name="one", dbname="dw")
     two = _live_conn(client, live_pg, role="destination", name="two", dbname="other")
@@ -774,7 +771,7 @@ def test_targets_leaves_out_other_destinations(client, user, live_pg):
 def test_targets_counts_every_connection_to_the_same_database(client, user, live_pg):
     # A second connection to one database, made per team or again under another name, writes
     # the same tables: the wizard marks them taken through either (#129).
-    _login(client, user)
+    login(client, user)
     src = _live_conn(client, live_pg)
     one = _live_conn(client, live_pg, role="destination", name="one", dbname="dw")
     two = _live_conn(client, live_pg, role="destination", name="two", dbname="dw", host=live_pg["host"].upper())
@@ -787,7 +784,7 @@ def test_targets_counts_every_connection_to_the_same_database(client, user, live
 
 def test_connections_to_one_database_share_a_database_key(client, user):
     # The wizard compares it to tell a pipeline's ends share a database (#129), without the rule.
-    _login(client, user)
+    login(client, user)
     pg = client.post("/connections", json=_PG).json()
     again = client.post("/connections", json={**_WH, "name": "again", "config": {**_PG["config"], "host": " H "}}).json()
     other = client.post("/connections", json=_WH).json()
@@ -799,7 +796,7 @@ def test_connections_to_one_database_share_a_database_key(client, user):
 def test_a_connection_says_where_it_points_in_its_connectors_own_settings(client, user):
     # A list showed host or server, and a schema, for every connector, so a Blob Storage
     # connection (account, container) showed neither (#139).
-    _login(client, user)
+    login(client, user)
     pg = client.post("/connections", json={**_PG, "config": {**_PG["config"], "schema": "sales"}}).json()
     plain = client.post("/connections", json=_WH).json()
     lake = client.post("/connections", json={
@@ -815,7 +812,7 @@ def test_a_connection_says_where_it_points_in_its_connectors_own_settings(client
 
 
 def test_targets_is_destination_only(client, user, live_pg):
-    _login(client, user)
+    login(client, user)
     src = _live_conn(client, live_pg)
 
     assert client.get(f"/connections/{src}/targets").status_code == 400
@@ -829,7 +826,7 @@ def test_targets_needs_a_login(client):
 
 
 def test_a_connection_can_be_both_a_source_and_a_destination(client, user):
-    _login(client, user)
+    login(client, user)
     r = client.post("/connections", json={**_PG, "roles": ["destination", "source", "source"]})
     assert r.status_code == 201, r.text
     assert r.json()["roles"] == ["source", "destination"]
@@ -837,7 +834,7 @@ def test_a_connection_can_be_both_a_source_and_a_destination(client, user):
 
 
 def test_a_connection_has_at_least_one_role(client, user):
-    _login(client, user)
+    login(client, user)
     assert client.post("/connections", json={**_PG, "roles": []}).status_code == 422
     assert client.post("/connections", json={**_PG, "roles": ["sink"]}).status_code == 422
 
@@ -845,7 +842,7 @@ def test_a_connection_has_at_least_one_role(client, user):
 def test_a_both_connection_takes_each_role_s_settings(client, user):
     # page_size is the SQL Server source's alone: a destination refuses it, a both connection
     # keeps it (and the destination never sees it, validation.settings_for).
-    _login(client, user)
+    login(client, user)
     sql = {"name": "sql", "connector": "azuresql", "config": {
         "server": "s", "database": "d", "user": "u", "password": "p", "page_size": 500,
     }}
@@ -856,7 +853,7 @@ def test_a_both_connection_takes_each_role_s_settings(client, user):
 
 
 def test_a_role_can_be_added_without_re_entering_the_password(client, user):
-    _login(client, user)
+    login(client, user)
     created = client.post("/connections", json=_PG).json()
     r = client.patch(f"/connections/{created['id']}", json={
         "name": "prod-pg", "roles": ["source", "destination"], "config": created["config"],
@@ -870,7 +867,7 @@ def test_a_role_can_be_added_without_re_entering_the_password(client, user):
 
 
 def test_a_role_pipelines_use_cannot_be_taken_away(client, user):
-    _login(client, user)
+    login(client, user)
     both = client.post("/connections", json={**_PG, "roles": ["source", "destination"]}).json()
     dst = client.post("/connections", json=_WH).json()
     _pipeline_using(client, both["id"], dst["id"])
@@ -892,7 +889,7 @@ def test_a_role_pipelines_use_cannot_be_taken_away(client, user):
 
 
 def test_a_both_connection_names_the_role_whose_namespaces_it_lists(client, user):
-    _login(client, user)
+    login(client, user)
     both = client.post("/connections", json={**_PG, "roles": ["source", "destination"]}).json()
     src = client.post("/connections", json={**_PG, "name": "src"}).json()
     r = client.get(f"/connections/{both['id']}/namespaces")
@@ -905,7 +902,7 @@ def test_a_both_connection_names_the_role_whose_namespaces_it_lists(client, user
 
 
 def test_a_both_connection_is_tested_as_each_role(client, user, mocker):
-    _login(client, user)
+    login(client, user)
     both = client.post("/connections", json={**_PG, "roles": ["source", "destination"]}).json()
     tried = []
     mocker.patch(
@@ -924,7 +921,7 @@ def test_a_both_connection_is_tested_as_each_role(client, user, mocker):
 
 @pytest.mark.parametrize("name", ["", "   ", "x" * 256])
 def test_a_connection_name_is_1_to_255_characters_once_trimmed(client, user, name):
-    _login(client, user)
+    login(client, user)
     assert client.post("/connections", json={**_PG, "name": name}).status_code == 422
     created = client.post("/connections", json={**_PG, "name": "  prod  "})
     assert created.status_code == 201, created.text
@@ -935,7 +932,7 @@ def test_a_connection_name_is_1_to_255_characters_once_trimmed(client, user, nam
 
 def test_two_connections_cannot_share_a_name(client, user):
     # The wizard's pickers and the pipeline page show connections by name alone.
-    _login(client, user)
+    login(client, user)
     assert client.post("/connections", json=_PG).status_code == 201
     r = client.post("/connections", json=_PG)
     assert (r.status_code, r.json()["detail"]) == (409, "A connection named prod-pg already exists")
@@ -972,7 +969,7 @@ def _repoint(client, conn, **settings):
 
 def test_moving_a_destination_restarts_its_pipelines_from_the_beginning(client, user, api_engine):
     # Their watermarks describe the old database: the new one would get only rows past them.
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     inc = _pipeline_on(client, src["id"], wh["id"], "inc")
@@ -999,7 +996,7 @@ def test_moving_a_destination_restarts_its_pipelines_from_the_beginning(client, 
 
 
 def test_a_new_default_schema_moves_the_pipelines_that_follow_it(client, user):
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     inc = _pipeline_on(client, src["id"], wh["id"], "inc")
@@ -1010,7 +1007,7 @@ def test_a_new_default_schema_moves_the_pipelines_that_follow_it(client, user):
 
 
 def test_an_edit_that_moves_nothing_restarts_nothing(client, user):
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     inc = _pipeline_on(client, src["id"], wh["id"], "inc")
@@ -1026,7 +1023,7 @@ def test_an_edit_that_moves_nothing_restarts_nothing(client, user):
 
 
 def test_moving_onto_a_table_another_pipeline_writes_is_refused(client, user):
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     wh2 = client.post("/connections", json={**_WH, "name": "wh2", "config": {**_WH["config"], "dbname": "dw2"}}).json()
@@ -1042,7 +1039,7 @@ def test_moving_onto_a_table_another_pipeline_writes_is_refused(client, user):
 
 
 def test_moving_a_destination_onto_the_table_its_pipeline_reads_is_refused(client, user):
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     _pipeline_on(client, src["id"], wh["id"], "inc")
@@ -1061,7 +1058,7 @@ def test_a_move_marks_every_pipeline_it_moves_and_a_dry_run_marks_none(client, u
 
     from dataroute.db.models.pipeline import Pipeline
 
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     other_wh = client.post("/connections", json={**_WH, "name": "other-wh"}).json()
@@ -1092,7 +1089,7 @@ def test_a_move_replaces_a_retry_waiting_out_its_backoff(client, user, api_engin
     from dataroute.db.models.pipeline_run import PipelineRun
     from dataroute.enums import RunStatus
 
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     inc = _pipeline_on(client, src["id"], wh["id"], "inc")
@@ -1116,7 +1113,7 @@ def test_a_move_waits_for_a_run_in_progress(client, user, api_engine):
     from dataroute.db.models.pipeline_run import PipelineRun
     from dataroute.enums import RunStatus
 
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     inc = _pipeline_on(client, src["id"], wh["id"], "inc")
@@ -1140,7 +1137,7 @@ def test_moving_a_cdc_source_drops_its_slot_on_the_old_server(client, user, mock
     connected = mocker.patch.object(PostgresSource, "connect")
     cleanup = mocker.patch.object(PostgresSource, "drop_slots", return_value={})
     mocker.patch.object(PostgresSource, "close")
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     cdc = _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC")
@@ -1165,7 +1162,7 @@ def test_a_slot_the_old_server_would_not_drop_is_a_warning(client, user, mocker)
 
     mocker.patch.object(PostgresSource, "connect")
     mocker.patch.object(PostgresSource, "close")
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     cdc = _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC")
@@ -1190,7 +1187,7 @@ def test_an_old_server_that_cannot_be_reached_leaves_a_warning_and_the_change_sa
 
     mocker.patch.object(PostgresSource, "connect", side_effect=ConnectionError("could not connect to server"))
     mocker.patch.object(PostgresSource, "close")
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     cdc = _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC")
@@ -1212,7 +1209,7 @@ def test_a_dry_run_says_what_a_change_would_restart_and_saves_nothing(client, us
     from dataroute.connectors.sources.postgres import PostgresSource
 
     connected = mocker.patch.object(PostgresSource, "connect")
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     cdc = _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC")
@@ -1236,7 +1233,7 @@ def test_a_dry_run_says_what_a_change_would_restart_and_saves_nothing(client, us
 
 
 def test_a_dry_run_refuses_what_saving_would(client, user):
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     _pipeline_on(client, src["id"], wh["id"], "inc")
@@ -1254,7 +1251,7 @@ def test_a_dry_run_refuses_what_saving_would(client, user):
 def test_an_edit_that_would_stop_a_pipeline_naming_its_own_schema_is_refused(client, user):
     # Copilot on #159: the pipeline names sales, so setting the connection to archive moved
     # nothing, and every run would have ended CONFIG_ERROR.
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     _pipeline_on(client, src["id"], wh["id"], "inc", read_config={"cursor_column": "updated_at", "namespace": "sales"})
@@ -1274,7 +1271,7 @@ def test_a_save_must_restart_exactly_the_pipelines_confirmed(client, user, api_e
 
     from dataroute.db.models.audit import AuditEvent
 
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     inc = _pipeline_on(client, src["id"], wh["id"], "inc")
@@ -1296,7 +1293,7 @@ def test_a_save_must_restart_exactly_the_pipelines_confirmed(client, user, api_e
 
 def test_a_database_name_that_differs_only_in_case_is_another_database(client, user):
     # Postgres's database names are case-sensitive: Copilot on #159.
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     inc = _pipeline_on(client, src["id"], wh["id"], "inc")
@@ -1312,7 +1309,7 @@ def test_a_cdc_source_moved_to_another_schema_keeps_its_slot(client, user, mocke
     from dataroute.connectors.sources.postgres import PostgresSource
 
     connected = mocker.patch.object(PostgresSource, "connect")
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     cdc = _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC")
@@ -1326,7 +1323,7 @@ def test_a_cdc_source_moved_to_another_schema_keeps_its_slot(client, user, mocke
 def test_a_move_forgets_the_columns_the_old_place_was_missing(client, user, api_engine):
     from dataroute.db.models.pipeline import Pipeline
 
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     full = _pipeline_on(client, src["id"], wh["id"], "full", strategy="FULL_LOAD")
@@ -1341,7 +1338,7 @@ def test_a_move_forgets_the_columns_the_old_place_was_missing(client, user, api_
 
 
 def test_a_move_s_restart_cannot_be_canceled_or_swapped_for_a_past_run(client, user):
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     inc = _pipeline_on(client, src["id"], wh["id"], "inc")
@@ -1364,7 +1361,7 @@ def test_a_move_cleans_up_after_every_source_pipeline_but_warns_only_for_cdc(cli
 
     connected = mocker.patch.object(PostgresSource, "connect", side_effect=ConnectionError("gone"))
     mocker.patch.object(PostgresSource, "close")
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     inc = _pipeline_on(client, src["id"], wh["id"], "inc")
@@ -1378,7 +1375,7 @@ def test_a_move_cleans_up_after_every_source_pipeline_but_warns_only_for_cdc(cli
 
 def test_a_source_without_replication_slots_never_says_it_drops_one(client, user):
     # Blob Storage's CDC reads Delta's change feed.
-    _login(client, user)
+    login(client, user)
     lake = client.post("/connections", json={
         "name": "lake", "roles": ["source"], "connector": "azureblob",
         "config": {"account": "lakeacct", "container": "raw", "sas_token": "sv=1&sig=x"},
@@ -1396,7 +1393,7 @@ def test_a_source_without_replication_slots_never_says_it_drops_one(client, user
 def test_a_move_forgets_a_capped_pass_in_progress(client, user, api_engine):
     from dataroute.db.models.pipeline import Pipeline
 
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     inc = _pipeline_on(client, src["id"], wh["id"], "inc")
@@ -1412,7 +1409,7 @@ def test_a_move_forgets_a_capped_pass_in_progress(client, user, api_engine):
 
 def test_a_move_says_when_a_restart_deletes_rows_the_new_source_lacks(client, user):
     # CDC with HARD_DELETE: its restart snapshots the new source whole (Copilot on #159).
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC", delete_strategy="HARD_DELETE")
@@ -1426,7 +1423,7 @@ def test_a_move_says_when_a_restart_deletes_rows_the_new_source_lacks(client, us
 
 def test_a_move_onto_a_name_the_destination_would_cut_is_refused(client, user):
     # Postgres cuts names at 63 bytes, so the collision check would compare the wrong name.
-    _login(client, user)
+    login(client, user)
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     _pipeline_on(client, src["id"], wh["id"], "inc")

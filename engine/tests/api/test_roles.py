@@ -8,11 +8,7 @@ from dataroute.api.security import hash_password
 from dataroute.db.models.audit import AuditEvent
 from dataroute.db.models.tenant import Tenant
 from dataroute.db.models.user import User
-
-
-def _login(client, who):
-    r = client.post("/auth/login", json={"email": who.email, "password": who.password})
-    assert r.status_code == 200, r.text
+from tests.api.conftest import login
 
 
 def _role(client, name="Operators", permissions=("pipelines:view", "runs:view"), **extra):
@@ -35,7 +31,7 @@ def test_roles_need_a_login(client):
 
 
 def test_the_built_in_roles_are_listed_first_and_locked(client, user, member):
-    _login(client, user)
+    login(client, user)
     roles = client.get("/roles").json()
     assert [r["id"] for r in roles[:2]] == ["ADMIN", "MEMBER"]
     assert all(r["builtin"] for r in roles[:2])
@@ -46,14 +42,14 @@ def test_the_built_in_roles_are_listed_first_and_locked(client, user, member):
 
 
 def test_a_member_cannot_see_roles_or_change_them(client, member):
-    _login(client, member)
+    login(client, member)
     assert client.get("/roles").status_code == 403
     assert _role(client).status_code == 403
     assert client.get("/roles/permissions").status_code == 403
 
 
 def test_the_permission_catalog_explains_each_permission_and_what_it_needs(client, user):
-    _login(client, user)
+    login(client, user)
     catalog = client.get("/roles/permissions").json()
     by_key = {c["permission"]: c for c in catalog}
     assert by_key["pipelines:delete"]["implies"] == ["pipelines:view", "runs:view"] or set(
@@ -63,7 +59,7 @@ def test_the_permission_catalog_explains_each_permission_and_what_it_needs(clien
 
 
 def test_creating_a_role(client, user):
-    _login(client, user)
+    login(client, user)
     r = _role(client, "Operators", ("pipelines:view", "runs:view", "pipelines:operate"), description="On call")
     assert r.status_code == 201, r.text
     body = r.json()
@@ -74,21 +70,21 @@ def test_creating_a_role(client, user):
 
 
 def test_a_role_must_hold_what_each_of_its_permissions_needs(client, user):
-    _login(client, user)
+    login(client, user)
     r = _role(client, "Deleters", ("pipelines:delete",))
     assert r.status_code == 400
     assert "pipelines:delete requires" in r.json()["detail"]
 
 
 def test_an_unknown_permission_is_refused(client, user):
-    _login(client, user)
+    login(client, user)
     r = _role(client, "Odd", ("pipelines:view", "runs:view", "pipelines:fly"))
     assert r.status_code == 400 and "pipelines:fly" in r.json()["detail"]
 
 
 @pytest.mark.parametrize("name", ["", "   ", "x" * 61])
 def test_a_name_is_1_to_60_characters_once_trimmed(client, user, name):
-    _login(client, user)
+    login(client, user)
     assert _role(client, name).status_code == 422
     role = _role(client, "  Operators  ").json()
     assert role["name"] == "Operators"
@@ -97,18 +93,18 @@ def test_a_name_is_1_to_60_characters_once_trimmed(client, user, name):
 
 @pytest.mark.parametrize("name", ["admin", "Member", "ADMIN"])
 def test_a_built_in_role_s_name_is_refused(client, user, name):
-    _login(client, user)
+    login(client, user)
     assert _role(client, name).status_code == 409
 
 
 def test_a_name_is_unique_per_tenant_ignoring_case(client, user):
-    _login(client, user)
+    login(client, user)
     assert _role(client, "Operators").status_code == 201
     assert _role(client, "operators").status_code == 409
 
 
 def test_the_same_name_can_exist_in_another_tenant(client, user, new_client, api_engine):
-    _login(client, user)
+    login(client, user)
     assert _role(client, "Operators").status_code == 201
     with Session(api_engine) as s:
         other = Tenant(id=uuid.uuid4(), name="other")
@@ -124,7 +120,7 @@ def test_the_same_name_can_exist_in_another_tenant(client, user, new_client, api
 
 
 def test_one_tenant_cannot_read_or_touch_anothers_role(client, user, new_client, api_engine):
-    _login(client, user)
+    login(client, user)
     role_id = _role(client, "Operators").json()["id"]
     with Session(api_engine) as s:
         other = Tenant(id=uuid.uuid4(), name="other")
@@ -140,11 +136,11 @@ def test_one_tenant_cannot_read_or_touch_anothers_role(client, user, new_client,
 
 
 def test_editing_a_role_changes_what_its_users_may_do_at_once(client, user, new_client, api_engine, tenant):
-    _login(client, user)
+    login(client, user)
     role = _role(client, "Viewers", ("pipelines:view", "runs:view")).json()
     viewer = _add_user(api_engine, tenant, "viewer@x.com", role["id"])
     vc = new_client()
-    _login(vc, viewer)
+    login(vc, viewer)
     assert vc.get("/pipelines").status_code == 200
     assert vc.post("/pipelines/validate", json={}).status_code == 403
 
@@ -155,11 +151,11 @@ def test_editing_a_role_changes_what_its_users_may_do_at_once(client, user, new_
 
 
 def test_a_custom_role_grants_exactly_its_permissions(client, user, new_client, api_engine, tenant):
-    _login(client, user)
+    login(client, user)
     role = _role(client, "Operators", ("pipelines:view", "runs:view", "pipelines:operate")).json()
     op = _add_user(api_engine, tenant, "op@x.com", role["id"])
     oc = new_client()
-    _login(oc, op)
+    login(oc, op)
     me = oc.get("/me").json()
     assert sorted(me["permissions"]) == ["pipelines:operate", "pipelines:view", "runs:view"]
     assert me["role_name"] == "Operators"
@@ -171,13 +167,13 @@ def test_a_custom_role_grants_exactly_its_permissions(client, user, new_client, 
 def test_a_user_whose_role_was_removed_holds_nothing(client, user, new_client, api_engine, tenant):
     ghost = _add_user(api_engine, tenant, "ghost@x.com", str(uuid.uuid4()))
     gc = new_client()
-    _login(gc, ghost)
+    login(gc, ghost)
     assert gc.get("/me").json()["permissions"] == []
     assert gc.get("/pipelines").status_code == 403
 
 
 def test_updating_a_role(client, user):
-    _login(client, user)
+    login(client, user)
     role = _role(client).json()
     r = client.patch(f"/roles/{role['id']}", json={"name": "Watchers", "description": "x",
                      "permissions": ["runs:view"]})
@@ -186,7 +182,7 @@ def test_updating_a_role(client, user):
 
 
 def test_an_update_is_checked_like_a_create(client, user):
-    _login(client, user)
+    login(client, user)
     role = _role(client).json()
     assert client.patch(f"/roles/{role['id']}", json={"permissions": ["pipelines:delete"]}).status_code == 400
     assert client.patch(f"/roles/{role['id']}", json={"name": "member"}).status_code == 409
@@ -196,14 +192,14 @@ def test_an_update_is_checked_like_a_create(client, user):
 
 
 def test_the_built_in_roles_cannot_be_changed_or_deleted(client, user):
-    _login(client, user)
+    login(client, user)
     for key in ("ADMIN", "MEMBER"):
         assert client.patch(f"/roles/{key}", json={"permissions": ["runs:view"]}).status_code == 409
         assert client.delete(f"/roles/{key}").status_code == 409
 
 
 def test_a_role_in_use_cannot_be_deleted(client, user, api_engine, tenant):
-    _login(client, user)
+    login(client, user)
     role = _role(client).json()
     _add_user(api_engine, tenant, "a@x.com", role["id"])
     _add_user(api_engine, tenant, "b@x.com", role["id"])
@@ -213,7 +209,7 @@ def test_a_role_in_use_cannot_be_deleted(client, user, api_engine, tenant):
 
 
 def test_an_unused_role_can_be_deleted(client, user):
-    _login(client, user)
+    login(client, user)
     role = _role(client).json()
     assert client.delete(f"/roles/{role['id']}").status_code == 204
     assert all(r["id"] != role["id"] for r in client.get("/roles").json())
@@ -221,7 +217,7 @@ def test_an_unused_role_can_be_deleted(client, user):
 
 
 def test_an_unknown_role_is_a_404(client, user):
-    _login(client, user)
+    login(client, user)
     assert client.patch(f"/roles/{uuid.uuid4()}", json={"name": "x"}).status_code == 404
     assert client.patch("/roles/not-a-role", json={"name": "x"}).status_code == 404
 
@@ -229,11 +225,11 @@ def test_an_unknown_role_is_a_404(client, user):
 # --- who may grant what -------------------------------------------------
 
 def _roles_admin(api_engine, tenant, client, user, new_client, perms):
-    _login(client, user)
+    login(client, user)
     role = _role(client, "Role admins", perms).json()
     who = _add_user(api_engine, tenant, "ra@x.com", role["id"])
     c = new_client()
-    _login(c, who)
+    login(c, who)
     return c, role
 
 
@@ -272,7 +268,7 @@ def test_you_cannot_edit_the_role_you_hold(client, user, new_client, api_engine,
 # --- audit ---------------------------------------------------------------
 
 def test_role_changes_are_recorded_by_name(client, user, api_engine):
-    _login(client, user)
+    login(client, user)
     role = _role(client, "Operators").json()
     client.patch(f"/roles/{role['id']}", json={"name": "Ops", "permissions": ["runs:view"]})
     client.delete(f"/roles/{role['id']}")
@@ -288,5 +284,5 @@ def test_role_changes_are_recorded_by_name(client, user, api_engine):
 
 def test_a_description_longer_than_its_column_is_refused(client, user):
     # It was a 500 on Postgres, whose column holds 255 characters.
-    _login(client, user)
+    login(client, user)
     assert _role(client, description="x" * 256).status_code == 422

@@ -5,10 +5,7 @@ from pathlib import Path
 import pytest
 
 from dataroute.enums import DeleteStrategy, ReadStrategy, WriteMode
-
-
-def _login(client, user):
-    client.post("/auth/login", json={"email": user.email, "password": user.password})
+from tests.api.conftest import login
 
 
 def test_catalog_requires_auth(client):
@@ -17,7 +14,7 @@ def test_catalog_requires_auth(client):
 
 
 def test_catalog_connectors(client, user):
-    _login(client, user)
+    login(client, user)
     data = client.get("/catalog/connectors").json()
     by = {(c["name"], c["role"]): c for c in data}
     assert ("postgres", "source") in by
@@ -34,7 +31,7 @@ def test_catalog_connectors(client, user):
 
 
 def test_catalog_publishes_what_a_source_calls_its_namespace(client, user):
-    _login(client, user)
+    login(client, user)
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
 
     assert by[("postgres", "source")]["namespace"] == {
@@ -48,7 +45,7 @@ def test_catalog_publishes_what_a_source_calls_its_namespace(client, user):
 
 
 def test_catalog_publishes_which_clouds_sign_in_and_what_they_replace(client, user):
-    _login(client, user)
+    login(client, user)
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
     for role in ("source", "destination"):
         assert by[("postgres", role)]["cloud_sign_in"] == ["azure", "aws"]
@@ -61,7 +58,7 @@ def test_catalog_publishes_which_clouds_sign_in_and_what_they_replace(client, us
 
 
 def test_catalog_publishes_a_destinations_namespace_and_target_settings(client, user):
-    _login(client, user)
+    login(client, user)
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
 
     dst = by[("postgres", "destination")]
@@ -74,7 +71,7 @@ def test_catalog_publishes_a_destinations_namespace_and_target_settings(client, 
 
 
 def test_catalog_publishes_the_delta_destination_on_blob_storage(client, user):
-    _login(client, user)
+    login(client, user)
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
 
     dst = by[("azureblob", "destination")]
@@ -87,7 +84,7 @@ def test_catalog_publishes_the_delta_destination_on_blob_storage(client, user):
 
 
 def test_catalog_publishes_how_long_a_destination_name_may_be(client, user):
-    _login(client, user)
+    login(client, user)
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
 
     assert by[("postgres", "destination")]["max_name_bytes"] == 63
@@ -102,14 +99,14 @@ def test_a_source_without_a_namespace_publishes_none(client, user, mocker):
     from dataroute.connectors.sources.postgres import PostgresSource
 
     mocker.patch.object(PostgresSource, "namespace_key", None)
-    _login(client, user)
+    login(client, user)
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
 
     assert "namespace" not in by[("postgres", "source")]
 
 
 def test_catalog_names_each_connector_by_its_product(client, user):
-    _login(client, user)
+    login(client, user)
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
 
     assert by[("postgres", "source")]["display_name"] == "PostgreSQL"
@@ -121,14 +118,14 @@ def test_a_connector_without_a_display_name_is_shown_by_its_key(client, user, mo
     from dataroute.connectors.sources.postgres import PostgresSource
 
     mocker.patch.object(PostgresSource, "display_name", "")
-    _login(client, user)
+    login(client, user)
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
 
     assert by[("postgres", "source")]["display_name"] == "postgres"
 
 
 def test_catalog_options(client, user):
-    _login(client, user)
+    login(client, user)
     opts = client.get("/catalog/options").json()
     rs = {o["value"] for o in opts["read_strategies"]}
     assert {"FULL_LOAD", "INCREMENTAL", "CDC"} <= rs
@@ -186,7 +183,7 @@ def _validation_allows(read, write, delete):
 
 
 def test_matrix_contract_matches_catalog_and_validation(client, user):
-    _login(client, user)
+    login(client, user)
     live = {
         "constraints": client.get("/catalog/options").json()["constraints"],
         "combinations": [
@@ -214,7 +211,7 @@ def test_primary_key_requirement_is_published_and_enforced(client, user):
     from dataroute.connectors.validation import validate_capabilities
     from dataroute.errors import PipelineConfigError
 
-    _login(client, user)
+    login(client, user)
     assert client.get("/catalog/options").json()["constraints"]["primary_key_required"] is True
 
     pipeline = SimpleNamespace(
@@ -235,7 +232,7 @@ def test_primary_key_requirement_is_published_and_enforced(client, user):
 # UX-19: CDC was offered for any Postgres source with nothing about what the source needs, and
 # the review's CDC pipeline failed its first run for exactly that reason.
 def test_cdc_sources_publish_their_prerequisites(client, user):
-    _login(client, user)
+    login(client, user)
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
     notes = " ".join(by[("postgres", "source")]["cdc_prerequisites"])
     for needle in ("wal_level", "wal2json", "REPLICATION", "output_plugin_libraries"):
@@ -259,7 +256,7 @@ def test_options_give_the_deployments_default_run_time_limit(client, user, monke
 
 def test_catalog_publishes_what_a_pipeline_sets_on_how_a_source_reads(client, user):
     # A folder's file format and CSV settings are a pipeline's, not the connection's.
-    _login(client, user)
+    login(client, user)
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
     blob = by[("azureblob", "source")]
     assert {"file_format", "csv_delimiter", "csv_header", "csv_quote", "csv_encoding"} <= set(
@@ -272,7 +269,7 @@ def test_catalog_publishes_what_a_pipeline_sets_on_how_a_source_reads(client, us
 def test_a_connector_that_is_both_has_an_entry_for_a_connection_that_is_both(client, user):
     # The connection form shows one set of settings for a connection that is both; a connector
     # with one role has no such entry.
-    _login(client, user)
+    login(client, user)
     entries = client.get("/catalog/connectors").json()
     by = {(c["name"], c["role"]): c for c in entries}
     both = by[("azuresql", "both")]
@@ -289,7 +286,7 @@ def test_a_connector_that_is_both_has_an_entry_for_a_connection_that_is_both(cli
 def test_catalog_says_which_databases_take_names_in_any_case(client, user):
     # #158: the wizard compares a typed table with the ones taken, and with the one it reads, as
     # the database does; SQL Server's default collation folds case.
-    _login(client, user)
+    login(client, user)
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
     assert by[("azuresql", "source")]["names_ignore_case"] is True
     assert by[("azuresql", "destination")]["names_ignore_case"] is True

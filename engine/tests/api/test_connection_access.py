@@ -7,12 +7,9 @@ from sqlalchemy.orm import Session
 from dataroute.api.security import hash_password
 from dataroute.db.models.audit import AuditEvent
 from dataroute.db.models.user import User
+from tests.api.conftest import login
 
 CFG = {"host": "h", "dbname": "d", "user": "u", "password": "p"}
-
-
-def _login(client, who):
-    assert client.post("/auth/login", json={"email": who.email, "password": who.password}).status_code == 200
 
 
 def _connection(client, role="source", access_roles=..., name=None):
@@ -46,14 +43,14 @@ def _user_with_role(api_engine, tenant_id, role: str, email: str):
 @pytest.fixture
 def admin(new_client, user):
     c = new_client()
-    _login(c, user)
+    login(c, user)
     return c
 
 
 @pytest.fixture
 def as_member(new_client, member):
     c = new_client()
-    _login(c, member)
+    login(c, member)
     return c
 
 
@@ -91,7 +88,7 @@ def test_testing_a_connection_is_gated_too(admin, new_client, api_engine, tenant
     role = admin.post("/roles", json={"name": "testers", "permissions": ["connections:view", "connections:test"]})
     assert role.status_code == 201, role.text
     tester = new_client()
-    _login(tester, _user_with_role(api_engine, tenant.id, role.json()["id"], "tester@b.com"))
+    login(tester, _user_with_role(api_engine, tenant.id, role.json()["id"], "tester@b.com"))
     conn = _connection(admin, access_roles=[])
     assert tester.post(f"/connections/{conn['id']}/test").status_code == 403
 
@@ -110,7 +107,7 @@ def test_a_member_can_neither_edit_nor_delete_a_connection_they_cannot_use(new_c
     })
     assert role.status_code == 201, role.text
     editor = new_client()
-    _login(editor, _user_with_role(api_engine, tenant.id, role.json()["id"], "editor@b.com"))
+    login(editor, _user_with_role(api_engine, tenant.id, role.json()["id"], "editor@b.com"))
     conn = _connection(admin, access_roles=["MEMBER"])
     assert editor.patch(f"/connections/{conn['id']}", json={"name": "x", "config": CFG}).status_code == 403
     assert editor.delete(f"/connections/{conn['id']}").status_code == 403
@@ -188,7 +185,7 @@ def test_dropping_the_destination_table_needs_the_destination(new_client, admin,
         "pipelines:view", "pipelines:delete", "runs:view", "connections:view",
     ]}).json()
     cleaner = new_client()
-    _login(cleaner, _user_with_role(api_engine, tenant.id, role["id"], "cleaner@b.com"))
+    login(cleaner, _user_with_role(api_engine, tenant.id, role["id"], "cleaner@b.com"))
     src = _connection(admin)
     dst = _connection(admin, role="destination", access_roles=[])
     p = _pipeline(admin, src["id"], dst["id"])
@@ -235,7 +232,7 @@ def test_a_key_lists_only_connections_its_maker_can_use(admin, new_client, api_e
     ]})
     assert role.status_code == 201, role.text
     maker = new_client()
-    _login(maker, _user_with_role(api_engine, tenant.id, role.json()["id"], "maker@b.com"))
+    login(maker, _user_with_role(api_engine, tenant.id, role.json()["id"], "maker@b.com"))
     secret = _connection(admin, access_roles=[])
     r = maker.post("/api-keys", json={"name": "k", "permissions": ["connections:view"], "connection_ids": [secret["id"]]})
     assert r.status_code == 403
@@ -257,7 +254,7 @@ def test_a_change_that_restarts_pipelines_needs_pipelines_update(admin, new_clie
         "name": "Connection editors", "permissions": ["connections:view", "connections:use", "connections:update"],
     }).json()
     editor = new_client()
-    _login(editor, _user_with_role(api_engine, tenant.id, role["id"], "ed@x.com"))
+    login(editor, _user_with_role(api_engine, tenant.id, role["id"], "ed@x.com"))
     src, dst = _connection(admin), _connection(admin, role="destination")
     _pipeline(admin, src["id"], dst["id"])
     r = admin.post("/pipelines", json={

@@ -16,10 +16,7 @@ from dataroute.enums import (
     ScheduleType,
     WriteMode,
 )
-
-
-def _login(client, user):
-    client.post("/auth/login", json={"email": user.email, "password": user.password})
+from tests.api.conftest import login
 
 
 def _seed(api_engine, tenant_id):
@@ -57,7 +54,7 @@ def test_runs_require_auth(client):
 
 def test_list_runs_tenant_scoped_and_ordered(client, user, api_engine):
     pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
-    _login(client, user)
+    login(client, user)
     runs = client.get("/runs").json()["items"]
     assert [r["id"] for r in runs] == [recent_id, old_id]  # most recent first
     # Named, since runs:view doesn't imply pipelines:view, which listing pipelines needs (#138).
@@ -69,14 +66,14 @@ def test_list_runs_tenant_scoped_and_ordered(client, user, api_engine):
 
 def test_list_runs_status_filter(client, user, api_engine):
     pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
-    _login(client, user)
+    login(client, user)
     failed = client.get("/runs?status=FAILED").json()["items"]
     assert [r["id"] for r in failed] == [recent_id]
 
 
 def test_pipeline_runs(client, user, api_engine):
     pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
-    _login(client, user)
+    login(client, user)
     runs = client.get(f"/pipelines/{pid}/runs").json()["items"]
     assert {r["id"] for r in runs} == {old_id, recent_id}
     assert client.get(f"/pipelines/{uuid.uuid4()}/runs").status_code == 404
@@ -108,7 +105,7 @@ def test_trigger_run_requires_auth(client, user, api_engine):
 
 def test_trigger_run_queues_unscheduled_run(client, user, api_engine):
     pid = _seed_pipeline_only(api_engine, user.tenant_id)
-    _login(client, user)
+    login(client, user)
 
     res = client.post(f"/pipelines/{pid}/runs")
     assert res.status_code == 201
@@ -128,7 +125,7 @@ def test_trigger_run_queues_unscheduled_run(client, user, api_engine):
 
 def test_trigger_run_rejects_when_run_active(client, user, api_engine):
     pid = _seed_pipeline_only(api_engine, user.tenant_id)
-    _login(client, user)
+    login(client, user)
     with Session(api_engine) as s:
         s.add(PipelineRun(
             id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(pid),
@@ -143,18 +140,18 @@ def test_trigger_run_rejects_when_run_active(client, user, api_engine):
 
 def test_trigger_run_allowed_while_paused(client, user, api_engine):
     pid = _seed_pipeline_only(api_engine, user.tenant_id, status=PipelineStatus.PAUSED)
-    _login(client, user)
+    login(client, user)
     assert client.post(f"/pipelines/{pid}/runs").status_code == 201
 
 
 def test_trigger_run_unknown_pipeline_404(client, user):
-    _login(client, user)
+    login(client, user)
     assert client.post(f"/pipelines/{uuid.uuid4()}/runs").status_code == 404
 
 
 def test_runs_page_reports_total_and_window(client, user, api_engine):
     pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
-    _login(client, user)
+    login(client, user)
 
     first = client.get("/runs?limit=1").json()
     assert first["total"] == 2  # the whole filtered set, not the page
@@ -167,7 +164,7 @@ def test_runs_page_reports_total_and_window(client, user, api_engine):
 
 def test_runs_total_reflects_the_status_filter(client, user, api_engine):
     _seed(api_engine, user.tenant_id)
-    _login(client, user)
+    login(client, user)
     page = client.get("/runs?status=FAILED").json()
     assert page["total"] == 1
     assert len(page["items"]) == 1
@@ -175,7 +172,7 @@ def test_runs_total_reflects_the_status_filter(client, user, api_engine):
 
 def test_runs_offset_past_the_end_is_an_empty_page(client, user, api_engine):
     _seed(api_engine, user.tenant_id)
-    _login(client, user)
+    login(client, user)
     page = client.get("/runs?offset=500").json()
     assert page["items"] == []
     assert page["total"] == 2
@@ -183,7 +180,7 @@ def test_runs_offset_past_the_end_is_an_empty_page(client, user, api_engine):
 
 def test_pipeline_runs_paginate(client, user, api_engine):
     pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
-    _login(client, user)
+    login(client, user)
     page = client.get(f"/pipelines/{pid}/runs?limit=1&offset=1").json()
     assert page["total"] == 2
     assert [r["id"] for r in page["items"]] == [old_id]
@@ -191,7 +188,7 @@ def test_pipeline_runs_paginate(client, user, api_engine):
 
 def test_pipeline_runs_filter_by_status(client, user, api_engine):
     pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
-    _login(client, user)
+    login(client, user)
     page = client.get(f"/pipelines/{pid}/runs?status=FAILED").json()
     assert page["total"] == 1
     assert [r["id"] for r in page["items"]] == [recent_id]
@@ -199,7 +196,7 @@ def test_pipeline_runs_filter_by_status(client, user, api_engine):
 
 def test_trigger_run_rejected_while_disabled(client, user, api_engine):
     pid = _seed_pipeline_only(api_engine, user.tenant_id, status=PipelineStatus.DISABLED)
-    _login(client, user)
+    login(client, user)
     res = client.post(f"/pipelines/{pid}/runs")
     assert res.status_code == 409
     assert "disabled" in res.json()["detail"].lower()
@@ -208,7 +205,7 @@ def test_trigger_run_rejected_while_disabled(client, user, api_engine):
 def test_trigger_run_still_allowed_while_paused(client, user, api_engine):
     # Guards the distinction: pause stops the schedule, disable stops everything.
     pid = _seed_pipeline_only(api_engine, user.tenant_id, status=PipelineStatus.PAUSED)
-    _login(client, user)
+    login(client, user)
     assert client.post(f"/pipelines/{pid}/runs").status_code == 201
 
 
@@ -218,7 +215,7 @@ def test_trigger_losing_the_race_is_a_409_not_a_500(client, user, api_engine, mo
     # its insert; the one-active-run index then rejects ours.
     from sqlalchemy.orm import Session
 
-    _login(client, user)
+    login(client, user)
     pipeline_id = _seed_pipeline_only(api_engine, user.tenant_id)
     original = Session.scalar
     raced = {"done": False}
@@ -271,7 +268,7 @@ def test_cancel_a_running_run_revokes_its_claim(client, user, api_engine):
     from dataroute.db.models.run_claim import RunClaim
 
     run_id = _active_run(api_engine, user, status="RUNNING", claimed=True)
-    _login(client, user)
+    login(client, user)
     r = client.post(f"/runs/{run_id}/cancel")
     assert r.status_code == 200, r.text
     body = r.json()
@@ -289,14 +286,14 @@ def test_cancel_records_the_finish_for_alerts_in_its_transaction(client, user, a
     # #135: every writer of a terminal status calls record_run_finished; cancel didn't.
     recorded = mocker.patch("dataroute.api.runs.record_run_finished")
     run_id = _active_run(api_engine, user, status="RUNNING", claimed=True)
-    _login(client, user)
+    login(client, user)
     assert client.post(f"/runs/{run_id}/cancel").status_code == 200
     (call,) = recorded.call_args_list
     assert call.args[1] == run_id
 
 def test_cancel_a_finished_run_is_409(client, user, api_engine):
     run_id = _active_run(api_engine, user, status="SUCCEEDED")
-    _login(client, user)
+    login(client, user)
     assert client.post(f"/runs/{run_id}/cancel").status_code == 409
 
 
@@ -309,7 +306,7 @@ def test_cancel_another_tenants_run_is_404(client, user, api_engine):
         s.commit()
         other_id = other.id
     run_id = _active_run(api_engine, SimpleNamespace(tenant_id=other_id))
-    _login(client, user)
+    login(client, user)
     assert client.post(f"/runs/{run_id}/cancel").status_code == 404
 
 
@@ -352,7 +349,7 @@ def test_failed_run_reports_the_queued_retry(client, user, api_engine):
     failed, retry = _retry_fixture(
         api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None), (RunStatus.QUEUED, 2, 120)]
     )
-    _login(client, user)
+    login(client, user)
     runs = _by_id(client)
     assert runs[failed]["max_attempts"] == 3
     assert runs[failed]["retry"] == "retried"
@@ -365,7 +362,7 @@ def test_failed_run_whose_retry_already_ran_has_no_next_time(client, user, api_e
     failed, _ = _retry_fixture(
         api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None), (RunStatus.SUCCEEDED, 2, None)]
     )
-    _login(client, user)
+    login(client, user)
     run = _by_id(client)[failed]
     assert run["retry"] == "retried"
     assert run["next_attempt_at"] is None
@@ -373,13 +370,13 @@ def test_failed_run_whose_retry_already_ran_has_no_next_time(client, user, api_e
 
 def test_latest_failed_run_of_an_active_pipeline_is_pending(client, user, api_engine):
     (failed,) = _retry_fixture(api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None)])
-    _login(client, user)
+    login(client, user)
     assert _by_id(client)[failed]["retry"] == "pending"
 
 
 def test_failed_run_past_max_retries_is_exhausted(client, user, api_engine):
     (failed,) = _retry_fixture(api_engine, user.tenant_id, [(RunStatus.FAILED, 3, None)])
-    _login(client, user)
+    login(client, user)
     assert _by_id(client)[failed]["retry"] == "exhausted"
 
 
@@ -387,7 +384,7 @@ def test_failed_run_of_a_paused_pipeline_is_not_retried(client, user, api_engine
     (failed,) = _retry_fixture(
         api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None)], pipeline_status=PipelineStatus.PAUSED
     )
-    _login(client, user)
+    login(client, user)
     assert _by_id(client)[failed]["retry"] == "inactive"
 
 
@@ -395,7 +392,7 @@ def test_failed_run_followed_by_an_unrelated_run_is_superseded(client, user, api
     failed, _ = _retry_fixture(
         api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None), (RunStatus.SUCCEEDED, 1, None)]
     )
-    _login(client, user)
+    login(client, user)
     assert _by_id(client)[failed]["retry"] == "superseded"
 
 
@@ -408,7 +405,7 @@ def test_retry_matches_the_attempt_that_followed_this_run(client, user, api_engi
          (RunStatus.FAILED, 1, None), (RunStatus.QUEUED, 2, 300)],
         max_retries=1,
     )
-    _login(client, user)
+    login(client, user)
     runs = _by_id(client)
     assert runs[first]["retry"] == "retried"
     assert runs[first]["next_attempt_at"] is None
@@ -423,7 +420,7 @@ def test_a_queued_retry_is_still_retried_after_the_retries_are_lowered(client, u
     failed, retry = _retry_fixture(
         api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None), (RunStatus.QUEUED, 2, 120)], max_retries=0
     )
-    _login(client, user)
+    login(client, user)
     runs = _by_id(client)
     assert runs[failed]["retry"] == "retried"
     assert runs[failed]["next_attempt_at"] == runs[retry]["scheduled_for"]
@@ -434,7 +431,7 @@ def test_a_run_past_lowered_retries_has_no_attempt_total(client, user, api_engin
     first, fourth = _retry_fixture(
         api_engine, user.tenant_id, [(RunStatus.FAILED, 1, None), (RunStatus.FAILED, 4, None)], max_retries=0
     )
-    _login(client, user)
+    login(client, user)
     runs = _by_id(client)
     assert runs[first]["max_attempts"] == 1
     assert runs[fourth]["max_attempts"] is None
@@ -464,7 +461,7 @@ def test_runs_page_queries_do_not_grow_with_its_failed_runs(client, user, api_en
         api_engine, user.tenant_id,
         [(RunStatus.FAILED, 1, None), (RunStatus.FAILED, 2, None)] * 40, max_retries=5,
     )
-    _login(client, user)
+    login(client, user)
     assert _statements_for_runs_page(client, api_engine, 80) == _statements_for_runs_page(client, api_engine, 2)
 
 def _add_runs(api_engine, tenant_id, pipeline_id, *runs):
@@ -497,7 +494,7 @@ def test_pipeline_stats_total_successful_runs_only(client, user, api_engine):
         (10, RunStatus.FAILED, 999, None),            # partial extract, read again by its retry
         (5, RunStatus.SUCCEEDED, 7, (1, 6, 0)),
     )
-    _login(client, user)
+    login(client, user)
     body = client.get(f"/pipelines/{pid}/stats").json()
     assert {k: v for k, v in body.items() if k not in ("changes_counted_since", "counted_since")} == {
         "succeeded_runs": 3,
@@ -517,7 +514,7 @@ def test_pipeline_stats_total_successful_runs_only(client, user, api_engine):
 
 def test_pipeline_stats_of_a_pipeline_without_runs_are_zero(client, user, api_engine):
     pid = _seed_pipeline_only(api_engine, user.tenant_id)
-    _login(client, user)
+    login(client, user)
     assert client.get(f"/pipelines/{pid}/stats").json() == {
         "succeeded_runs": 0, "records_read": 0, "records_inserted": 0,
         "records_updated": 0, "records_deleted": 0, "counted_since": None,
@@ -532,14 +529,14 @@ def test_pipeline_stats_of_another_tenants_pipeline_is_404(client, user, api_eng
         s.commit()
         other_id = other.id
     pid = _seed_pipeline_only(api_engine, other_id)
-    _login(client, user)
+    login(client, user)
     assert client.get(f"/pipelines/{pid}/stats").status_code == 404
 
 
 def test_runs_carry_the_change_counts(client, user, api_engine):
     pid = _seed_pipeline_only(api_engine, user.tenant_id)
     _add_runs(api_engine, user.tenant_id, pid, (1, RunStatus.SUCCEEDED, 5, (3, 2, 1)))
-    _login(client, user)
+    login(client, user)
     run = client.get(f"/pipelines/{pid}/runs").json()["items"][0]
     assert (run["records_inserted"], run["records_updated"], run["records_deleted"]) == (3, 2, 1)
 
@@ -562,7 +559,7 @@ def test_run_stats_total_the_tenants_successful_runs_across_its_pipelines(client
     _add_runs(api_engine, user.tenant_id, first, (10, RunStatus.FAILED, 999, None))
     _add_runs(api_engine, user.tenant_id, second, (5, RunStatus.SUCCEEDED, 7, (1, 6, 0)))
     _add_runs(api_engine, other_id, theirs, (5, RunStatus.SUCCEEDED, 1000, (1000, 0, 0)))
-    _login(client, user)
+    login(client, user)
     body = client.get("/runs/stats").json()
     assert {k: v for k, v in body.items() if k not in ("changes_counted_since", "counted_since")} == {
         "succeeded_runs": 3,
@@ -605,7 +602,7 @@ def test_a_folder_s_files_read_show_as_how_many(client, user, api_engine):
     # A busy folder's list runs to thousands of files a run, sent on every poll of a run list (#207).
     discovery = {"newest": "2026-11-07T12:00:00+00:00", "seen": _SEEN, "from": "2026-11-07T11:00:00+00:00"}
     pid = _seed_checkpoint(api_engine, user.tenant_id, "azureblob", {**_WATERMARK, "discovery": discovery})
-    _login(client, user)
+    login(client, user)
     for url in ("/runs", f"/pipelines/{pid}/runs"):
         [run] = [r for r in client.get(url).json()["items"] if r["pipeline_id"] == pid]
         assert run["checkpoint_data"] == {
@@ -616,20 +613,20 @@ def test_a_folder_s_files_read_show_as_how_many(client, user, api_engine):
 
 def test_a_source_without_a_summary_shows_its_discovery_whole(client, user, api_engine):
     pid = _seed_checkpoint(api_engine, user.tenant_id, "postgres", {**_WATERMARK, "discovery": {"from": "x"}})
-    _login(client, user)
+    login(client, user)
     [run] = client.get(f"/pipelines/{pid}/runs").json()["items"]
     assert run["checkpoint_data"]["discovery"] == {"from": "x"}
 
 
 def test_a_connector_no_longer_installed_shows_no_discovery(client, user, api_engine):
     pid = _seed_checkpoint(api_engine, user.tenant_id, "gone", {**_WATERMARK, "discovery": {"seen": _SEEN}})
-    _login(client, user)
+    login(client, user)
     [run] = client.get(f"/pipelines/{pid}/runs").json()["items"]
     assert run["checkpoint_data"] == _WATERMARK
 
 
 def test_a_checkpoint_without_discovery_shows_as_it_is(client, user, api_engine):
     pid = _seed_checkpoint(api_engine, user.tenant_id, "azureblob", _WATERMARK)
-    _login(client, user)
+    login(client, user)
     [run] = client.get(f"/pipelines/{pid}/runs").json()["items"]
     assert run["checkpoint_data"] == _WATERMARK
