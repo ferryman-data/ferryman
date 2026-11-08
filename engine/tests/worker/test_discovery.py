@@ -241,16 +241,25 @@ def test_a_run_without_the_place_drops_the_last_one_too(session, tenant):
     assert second.checkpoint_data["discovery"] == PLACE_2
 
 
-def test_a_run_queued_before_the_latest_checkpoint_leaves_that_one_its_place(session, tenant):
+def test_a_run_queued_before_the_latest_checkpoint_keeps_no_place_and_leaves_that_one_s(session, tenant):
     # The API and the scheduler stamp queued_at by their own clocks: a run can finish after one
     # queued later by the other clock, whose checkpoint the readers still take as the latest.
     pipeline = _pipeline(session, tenant)
-    source = _FindingSource([PLACE_1, PLACE_2, PLACE_1])
+    source = _FindingSource([PLACE_1, PLACE_2, PLACE_1, PLACE_2])
     now = datetime.now(timezone.utc)
     oldest = _run_once(session, pipeline, source, queued_at=now - timedelta(hours=2))
     latest = _run_once(session, pipeline, source, queued_at=now)
-    _run_once(session, pipeline, source, queued_at=now - timedelta(hours=1))
+    behind = _run_once(session, pipeline, source, queued_at=now - timedelta(hours=1))
     session.refresh(latest)
     session.refresh(oldest)
     assert latest.checkpoint_data["discovery"] == PLACE_2
+    assert "discovery" not in behind.checkpoint_data
+    assert behind.checkpoint_data["cursor_value"] == T0.isoformat()
     assert "discovery" not in oldest.checkpoint_data
+    # A run queued after them all takes the latest one's, and no other copy is left.
+    newer = _run_once(session, pipeline, source, queued_at=now + timedelta(hours=1))
+    for run in (oldest, latest, behind):
+        session.refresh(run)
+    assert newer.checkpoint_data["discovery"] == PLACE_2
+    assert "discovery" not in latest.checkpoint_data
+    assert source.given == [None, PLACE_1, PLACE_2, PLACE_2]
