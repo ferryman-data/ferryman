@@ -2099,3 +2099,17 @@ def test_an_old_primary_key_something_depends_on_is_a_config_error(pg_config):
     with pytest.raises(PipelineConfigError, match=r"public\.users's primary key \(id\).*foreign key"):
         _key_merge(pg_config, ["id", "region"], [{"id": 1, "region": "us", "name": "b"}], not_null={"id", "region"})
     assert _primary_key(pg_config, "users") == "PRIMARY KEY (id)"
+
+
+def test_a_column_missing_from_staging_keeps_its_values(pg_config):
+    # One the pipeline stopped copying (#210), or that left the source: a row updated without it
+    # keeps its value, and a row inserted since has none.
+    wide = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "secret": "text"})
+    first = Record(stream="users", data={"id": 1, "name": "Ada", "secret": "s1"}, extracted_at=datetime.now(timezone.utc))
+    for schema, records in ((wide, [first]), (SCHEMA, [_rec(1, "Ann"), _rec(2, "Bo")])):
+        dest = _prepared_dest(pg_config, records, schema=schema)
+        try:
+            dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+        finally:
+            dest.close()
+    assert _rows(pg_config, "SELECT id, name, secret FROM users ORDER BY id") == [(1, "Ann", "s1"), (2, "Bo", None)]

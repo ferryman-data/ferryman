@@ -873,3 +873,12 @@ def test_an_index_under_the_key_index_s_name_that_can_t_hold_the_key_is_replaced
     assert _sql(cfg, "SELECT is_unique FROM sys.indexes WHERE object_id = OBJECT_ID(?) AND name = ?",
                 f"{cfg['schema']}.users", index) == [(True,)]
 
+
+
+def test_a_column_missing_from_staging_keeps_its_values(cfg):
+    # One the pipeline stopped copying (#210), or that left the source: a row updated without it
+    # keeps its value, and a row inserted since has none.
+    wide = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "secret": "text"})
+    _load(cfg, [_rec({"id": 1, "name": "Ada", "secret": "s1"})], schema=wide)
+    _load(cfg, [_rec({"id": 1, "name": "Ann"}), _rec({"id": 2, "name": "Bo"})])
+    assert sorted(_sql(cfg, "SELECT id, name, secret FROM {s}.users")) == [(1, "Ann", "s1"), (2, "Bo", None)]

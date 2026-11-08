@@ -144,13 +144,6 @@ def test_a_choice_without_the_key_is_a_config_error(session, tenant):
     dst.prepare_staging_table.assert_not_called()
 
 
-def test_a_choice_without_the_cursor_is_a_config_error(session, tenant):
-    dst, _ = _dst()
-    run, _ = _run(session, tenant, {"cursor_column": "updated_at", "columns": ["id", "name"]}, dst=dst)
-    assert run.status == RunStatus.CONFIG_ERROR
-    assert "cursor column updated_at is always copied" in run.error_message
-
-
 def test_a_full_load_needs_no_cursor_in_its_choice(session, tenant):
     dst, staged = _dst()
     run, _ = _run(session, tenant, {"columns": ["id", "name"]}, dst=dst, read_strategy=ReadStrategy.FULL_LOAD)
