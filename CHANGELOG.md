@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.14.2](https://github.com/nathan-sauer/DataRoute/compare/v0.14.1...v0.14.2) (2026-11-08)
+
+
+### Bug fixes
+
+* copy every column in payload mode, and offer the refill restart only where it fills ([b85bc18](https://github.com/nathan-sauer/DataRoute/commit/b85bc186c2ee22bda6b50ce0174f920967b90b02))
+* read a Blob Storage file with a column the newest files lack when a column list leaves it out ([5654629](https://github.com/nathan-sauer/DataRoute/commit/5654629194fd7d864b296d614bfaba41fc0b65ae))
+* refuse a column list with malformed read options instead of answering 500 ([2cdcedd](https://github.com/nathan-sauer/DataRoute/commit/2cdceddbf7c8f139705db58bca5f6f6c12b12d9c))
+* say a column copied again stays empty in old rows only under APPEND ([2bb0f59](https://github.com/nathan-sauer/DataRoute/commit/2bb0f590c1ff99107cd5c9fa9d8142d753c50059))
+* say what a restart from the beginning does where the edit form offers one ([adeaa47](https://github.com/nathan-sauer/DataRoute/commit/adeaa47e215753470d9a4c807ed46e47c00864b5))
+* type only the copied columns of a Blob Storage row, so one left out never fails a run ([1695cee](https://github.com/nathan-sauer/DataRoute/commit/1695cee882f6cc1b300fd641e7ae64814ff967a6))
+* wait for a NOT NULL column's empty rows to be filled instead of failing every run ([39f8250](https://github.com/nathan-sauer/DataRoute/commit/39f8250f2350f665adccd6ac5c50717fdb1b184f))
+
+
+### Performance
+
+* work out a Blob Storage read's copied columns once a read, not once a row ([2279e5f](https://github.com/nathan-sauer/DataRoute/commit/2279e5f4f8fe1a95a1606a68ed581f074dab81ab))
+
 ## [0.14.1](https://github.com/nathan-sauer/DataRoute/compare/v0.14.0...v0.14.1) (2026-11-08)
 
 
