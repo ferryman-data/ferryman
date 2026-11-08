@@ -13,6 +13,8 @@ from dataroute.api.schemas import (
     ConnectionTestOut,
     ConnectionUpdate,
     ConnectionUpdatedOut,
+    DestinationTableInfoOut,
+    DestinationTablesOut,
     StreamSchemaOut,
     NamespaceCreate,
     NamespacesOut,
@@ -141,6 +143,38 @@ def targets(
     db=Depends(get_session),
 ):
     return {"targets": svc.list_targets_for(db, actor.tenant_id, conn_id)}
+
+
+# The Catalog (#214): what a destination namespace holds now, metadata only. It uses the
+# connection's credentials, so it is gated as the other lookups are; the pipelines writing each
+# table are named only to someone who may view pipelines.
+@router.get("/connections/{conn_id}/tables", response_model=DestinationTablesOut)
+def destination_tables(
+    conn_id: uuid.UUID,
+    namespace: str,
+    actor=Depends(require("connections:use")),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    access.require_use(db, actor, conn_id)
+    return svc.list_destination_tables(
+        db, fernet, actor.tenant_id, conn_id, namespace, "pipelines:view" in actor.permissions
+    )
+
+
+@router.get("/connections/{conn_id}/table", response_model=DestinationTableInfoOut)
+def destination_table(
+    conn_id: uuid.UUID,
+    namespace: str,
+    name: str,
+    actor=Depends(require("connections:use")),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    access.require_use(db, actor, conn_id)
+    return svc.describe_destination_table(
+        db, fernet, actor.tenant_id, conn_id, namespace, name, "pipelines:view" in actor.permissions
+    )
 
 
 @router.post("/connections/{conn_id}/namespaces", response_model=NamespacesOut, status_code=201)

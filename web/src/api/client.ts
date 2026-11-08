@@ -136,6 +136,35 @@ export interface ConnectorCatalogEntry {
 
 export type ConnectionRole = 'source' | 'destination'
 
+// A table in a destination namespace, as the Catalog lists it (#214): `dataroute` when it has
+// DataRoute's two curated columns, `pipeline` the one writing it (looked up only when
+// `pipelines_shown`), `rows` the database's own estimate.
+export interface DestinationTable {
+  name: string
+  dataroute: boolean
+  rows: number | null
+  pipeline: { id: string; name: string } | null
+}
+
+export interface DestinationTables {
+  tables: DestinationTable[]
+  // The listing was bounded and cut short (a Blob Storage container).
+  cut: boolean
+  pipelines_shown: boolean
+}
+
+export interface DestinationTableInfo {
+  namespace: string
+  name: string
+  columns: { name: string; type: string; nullable: boolean }[]
+  key: string[]
+  rows: number | null
+  bytes: number | null
+  dataroute: boolean
+  pipeline: { id: string; name: string } | null
+  pipelines_shown: boolean
+}
+
 export interface Connection {
   id: string
   name: string
@@ -692,6 +721,17 @@ export const api = {
     request<{ namespaces: string[] }>(
       'GET',
       `/connections/${connId}/namespaces?role=${encodeURIComponent(role)}`,
+    ),
+  // The Catalog: a destination namespace's tables, and one table, metadata only.
+  listDestinationTables: (connId: string, namespace: string) =>
+    request<DestinationTables>(
+      'GET',
+      `/connections/${connId}/tables?namespace=${encodeURIComponent(namespace)}`,
+    ),
+  describeDestinationTable: (connId: string, namespace: string, name: string) =>
+    request<DestinationTableInfo>(
+      'GET',
+      `/connections/${connId}/table?namespace=${encodeURIComponent(namespace)}&name=${encodeURIComponent(name)}`,
     ),
   // `pipelines` names the streams that already have a pipeline in this namespace.
   listStreams: (connId: string, namespace?: string) =>

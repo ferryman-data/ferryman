@@ -542,3 +542,17 @@ def _delta_reason(exc: Exception) -> str:
     causes = [" ".join(part.split()) for part in text.removeprefix("Kernel error -> ").split("↳")]
     chain = ": ".join(c for c in causes if c) or type(exc).__name__
     return re.sub(r"(https?://[^\s?]+)\?\S*", r"\1", chain)
+
+
+# A Delta table is a folder holding this; the source and the destination both find tables by it.
+_DELTA_LOG = "_delta_log/"
+
+
+def _tables(names) -> set[str]:
+    # The Delta tables among these paths: each folder holding a _delta_log, "" for the top.
+    tables = set()
+    for name in names:
+        table, marker, _ = ("/" + name).partition("/" + _DELTA_LOG)
+        if marker:
+            tables.add(table.lstrip("/"))
+    return tables

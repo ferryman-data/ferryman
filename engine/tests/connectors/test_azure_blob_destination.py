@@ -209,8 +209,8 @@ def lake(azurite, mocker):
     on_storage = {"account_name": account, "azure_storage_endpoint": endpoint, "allow_http": "true"}
     location = AzureBlobDestination._location
 
-    def emulated(self, folder):
-        found, options = location(self, folder)
+    def emulated(self, folder, named=None):
+        found, options = location(self, folder, named)
         assert (found, options["sas_token"]) == (f"az://data/{folder}", sas)
         return f"az://{container}/{folder}", {**options, **on_storage}
 
@@ -795,3 +795,38 @@ def test_a_column_missing_from_staging_keeps_its_values(lake):
     _load(lake, [_rec({"id": 1, "name": "Ada", "secret": "s1"})], schema=wide)
     _load(lake, [_rec({"id": 1, "name": "Ann"}), _rec({"id": 2, "name": "Bo"})])
     assert _rows(lake, columns=("id", "name", "secret")) == [(1, "Ann", "s1"), (2, "Bo", None)]
+
+
+# --- the catalog (#214) -------------------------------------------------------------------------
+
+
+def test_the_catalog_lists_a_containers_delta_tables_and_marks_the_ones_dataroute_made(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    write_deltalake(lake.uri("raw/plain"), pa.table({"id": [1]}), storage_options=lake.options)
+    lake.container_client.upload_blob("loose/a.csv", b"id\n1\n")
+    dest = _dest(lake)
+    tables, cut = dest.list_tables("data")
+    assert cut is False
+    assert [(t.name, t.dataroute, t.rows) for t in tables] == [("raw/plain", False, None), ("users", True, None)]
+
+
+def test_a_delta_table_the_catalog_cannot_read_never_hides_the_others(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    lake.container_client.upload_blob("broken/_delta_log/00000000000000000000.json", b"not a commit")
+    dest = _dest(lake)
+    tables, _ = dest.list_tables("data")
+    assert [(t.name, t.dataroute) for t in tables] == [("broken", False), ("users", True)]
+    with pytest.raises(PipelineConfigError, match="Couldn't read the Delta table broken"):
+        dest.describe_table("data", "broken")
+
+
+def test_the_catalog_describes_a_delta_table_and_knows_one_it_lacks(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    dest = _dest(lake)
+    table = dest.describe_table("data", "users")
+    assert dest.describe_table("data", "gone") is None
+    assert [(c.name, c.type, c.nullable) for c in table.columns] == [
+        ("id", "integer", False), ("name", "string", True),
+        ("_extracted_at", "timestamp", False), ("_deleted_at", "timestamp", True),
+    ]
+    assert (table.key, table.rows, table.bytes, table.dataroute) == ([], None, None, True)

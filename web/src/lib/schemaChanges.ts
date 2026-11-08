@@ -15,9 +15,9 @@ export function schemaChangeText(c: SchemaChange): string {
     case 'no_longer_in_source':
       return `${c.column} is no longer in the source: kept, empty in new rows`
     case 'not_null_set':
-      return `${c.column} no longer accepts empty values, as at the source`
+      return `${c.column} no longer allows nulls, as at the source`
     case 'not_null_dropped':
-      return `${c.column} accepts empty values, as at the source`
+      return `${c.column} allows nulls, as at the source`
     case 'key_replaced':
       return `Replaced the table's primary key (${c.from}) with a unique key on (${c.to}), the pipeline's key`
     default:

@@ -481,6 +481,42 @@ class TargetsOut(BaseModel):
     targets: list[WrittenTargetOut]
 
 
+class DestinationTableOut(BaseModel):
+    # A table in a destination namespace, as the Catalog lists it (#214): `dataroute` when it has
+    # DataRoute's curated columns, `pipeline` the one writing it, `rows` the database's estimate.
+    name: str
+    dataroute: bool
+    rows: int | None
+    pipeline: TakenStreamOut | None
+
+
+class DestinationTablesOut(BaseModel):
+    tables: list[DestinationTableOut]
+    # The listing was bounded and cut short (Blob Storage).
+    cut: bool
+    # Whether `pipeline` was looked up: only for someone who may view pipelines, so a table
+    # with none is "no pipeline" only when this is true.
+    pipelines_shown: bool
+
+
+class DestinationColumnOut(BaseModel):
+    name: str
+    type: str
+    nullable: bool
+
+
+class DestinationTableInfoOut(BaseModel):
+    namespace: str
+    name: str
+    columns: list[DestinationColumnOut]
+    key: list[str]
+    rows: int | None
+    bytes: int | None
+    dataroute: bool
+    pipeline: TakenStreamOut | None
+    pipelines_shown: bool
+
+
 class StreamSchemaOut(BaseModel):
     stream: str
     columns: dict[str, str]

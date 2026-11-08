@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from dataroute import cloud
 from dataroute.api.cloud_credentials import can_attach
 from dataroute.api.connection_access import check_access_roles, require_use
-from dataroute.api.places import assert_not_its_source, moved, others_writing, target_label, targets_on
+from dataroute.api.places import assert_not_its_source, moved, others_writing, same_name, target_label, targets_on
 from dataroute.api.principal import Principal
 from dataroute.connectors.base import BaseSource
 from dataroute.connectors.registry import get_registry
@@ -718,6 +718,80 @@ def list_targets_for(session, tenant_id, conn_id) -> list[dict]:
         {"namespace": namespace, "table": table, "pipeline": {"id": str(pid), "name": name}}
         for pid, name, _, namespace, table in targets_on(session, dst, row)
     ]
+
+
+def _destination_catalog(session, fernet, tenant_id, conn_id, read, with_pipelines):
+    # The Catalog's reads of a destination (#214), metadata only, through a connection that can't
+    # write (connect_for_namespaces); then the pipelines writing each table, from the control
+    # plane, for someone who may view them.
+    row = _find_row(session, tenant_id, conn_id)
+    if "destination" not in row.roles:
+        raise HTTPException(status_code=400, detail="Only destination connections have a catalog")
+    info = get_connection(session, tenant_id, conn_id)
+    dst = None
+    try:
+        dst = _connect(session, fernet, tenant_id, info, "destination", namespaces_only=True)
+        found = read(dst)
+    except HTTPException:
+        raise
+    except PipelineConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not read the destination: {exc}")
+    finally:
+        if dst is not None:
+            try:
+                dst.close()
+            except Exception:
+                pass
+    written = targets_on(session, dst, row) if with_pipelines else []
+
+    # Narrowed to the namespace once: a schema's listing checks each table against its own
+    # schema's pipelines, not every one on the database.
+    in_namespace: dict = {}
+
+    def pipeline_of(namespace, table):
+        if namespace not in in_namespace:
+            in_namespace[namespace] = [(pid, name, tbl) for pid, name, _, ns, tbl in written if same_name(dst, ns, namespace)]
+        for pid, name, tbl in in_namespace[namespace]:
+            if same_name(dst, tbl, table):
+                return {"id": str(pid), "name": name}
+        return None
+
+    return found, pipeline_of
+
+
+def list_destination_tables(session, fernet, tenant_id, conn_id, namespace, with_pipelines) -> dict:
+    (tables, cut), pipeline_of = _destination_catalog(
+        session, fernet, tenant_id, conn_id, lambda dst: dst.list_tables(namespace), with_pipelines
+    )
+    return {
+        "tables": [
+            {"name": t.name, "dataroute": t.dataroute, "rows": t.rows, "pipeline": pipeline_of(namespace, t.name)}
+            for t in tables
+        ],
+        "cut": cut,
+        "pipelines_shown": with_pipelines,
+    }
+
+
+def describe_destination_table(session, fernet, tenant_id, conn_id, namespace, table, with_pipelines) -> dict:
+    found, pipeline_of = _destination_catalog(
+        session, fernet, tenant_id, conn_id, lambda dst: dst.describe_table(namespace, table), with_pipelines
+    )
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"{namespace} has no table {table}")
+    return {
+        "namespace": namespace,
+        "name": table,
+        "columns": [{"name": c.name, "type": c.type, "nullable": c.nullable} for c in found.columns],
+        "key": found.key,
+        "rows": found.rows,
+        "bytes": found.bytes,
+        "dataroute": found.dataroute,
+        "pipeline": pipeline_of(namespace, table),
+        "pipelines_shown": with_pipelines,
+    }
 
 
 def _noun(src, info) -> str:

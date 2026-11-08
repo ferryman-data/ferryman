@@ -76,6 +76,19 @@ An `INCREMENTAL` pipeline reads everything past its watermark in one run, so its
 
 A capped read goes in cursor order, then primary key order. Add an index on the cursor column then the key (`(updated_at, id)`), or each part sorts the rest of the table; see [known limits](./limits.md).
 
+## Catalog
+
+**Catalog** shows what each destination holds now, metadata only, never a row:
+
+- **The tree:** each kind of database that has a destination connection (PostgreSQL, SQL Server, Azure Blob Storage), its connections, their schemas or containers, their tables and each table's columns. A level is read from the destination when you open it, so it shows what is there, not what DataRoute expects.
+- **The details** beside the tree show the level you choose: a connection's server and the tables DataRoute writes there; a schema's tables; a table's columns (type, whether it allows nulls, its primary key), its estimated rows and size, the pipeline writing it, where that pipeline reads and how its last run went.
+- **What each table is to DataRoute:** the pipeline writing it is named, from DataRoute's own records. **No pipeline** marks a table with DataRoute's two columns (`_extracted_at`, `_deleted_at`) that no pipeline writes: usually one kept when its pipeline was deleted without dropping its table. Someone else's table could have the same columns, so it is a strong hint, not proof. Every other table is the database's own. **Only tables DataRoute writes or wrote** hides those.
+- **Row counts and sizes** are the database's own estimates (PostgreSQL's statistics, SQL Server's partition counts), never a count of the table, and a table never analyzed has none. SQL Server shows no size, which needs a permission a destination's login seldom has; a Delta table shows neither.
+- **Who sees it:** anyone who may use connections, for the connections they may use; a restricted one is listed, marked **Restricted**, and never read. The pipelines writing each table are named only to someone who may view pipelines; anyone else sees **DataRoute table** for a table with DataRoute's columns.
+- **Blob Storage:** a container's tables are its folders holding a Delta table. The Catalog looks through its first 50,000 files, as the folder picker does, and says so when a container has more. On the control-plane database the schema holding DataRoute's own tables is never shown.
+
+![The Catalog: a destination's schemas and tables, one table's columns and the pipeline writing it](./screenshots/catalog.png)
+
 ## Runs
 
 **Runs** lists every run, newest first, filterable by pipeline and status. A run in progress shows its stage and a live count of rows read. A failed run leads with its error and says whether another attempt is coming; the full traceback is one click away. A run's details list what it changed in the destination table: columns added, widened, converted or kept, and columns no longer in the source. A run can be canceled while it is queued or running (a merge already under way still commits). A `CONFIG_ERROR` means the pipeline or a connection needs fixing; it is never retried.

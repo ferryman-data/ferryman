@@ -24,6 +24,8 @@ EXPECTED = {
     ("GET", "/connections/{conn_id}/streams/{stream:path}/schema"): {"connections:use"},
     ("GET", "/connections/{conn_id}/namespaces"): {"connections:use"},
     ("GET", "/connections/{conn_id}/targets"): {"connections:use", "pipelines:view"},
+    ("GET", "/connections/{conn_id}/tables"): {"connections:use"},
+    ("GET", "/connections/{conn_id}/table"): {"connections:use"},
     ("POST", "/connections/{conn_id}/namespaces"): {"connections:use", "pipelines:create"},
     ("POST", "/pipelines"): {"pipelines:create", "connections:use"},
     ("POST", "/pipelines/validate"): {"pipelines:create", "connections:use"},

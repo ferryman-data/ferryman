@@ -2118,3 +2118,99 @@ def test_a_column_missing_from_staging_keeps_its_values(pg_config):
         finally:
             dest.close()
     assert _rows(pg_config, "SELECT id, name, secret FROM users ORDER BY id") == [(1, "Ann", "s1"), (2, "Bo", None)]
+
+
+# --- the catalog (#214) -------------------------------------------------------------------------
+
+
+def _catalog(pg_config):
+    dest = PostgresDestination()
+    dest.connect_for_namespaces(dict(pg_config))
+    return dest
+
+
+def test_the_catalog_lists_a_schemas_tables_and_marks_the_ones_dataroute_made(pg_config):
+    dest = PostgresDestination()
+    dest.connect({**pg_config, "schema": "public"})
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(STAGING, iter([_rec(1, "a"), _rec(2, "b")]))
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    # Another table, a partitioned one with its partition, and a staging table left by a run.
+    _exec(
+        pg_config,
+        "CREATE TABLE public.notes (id int)",
+        "CREATE TABLE public.events (id int, at date) PARTITION BY RANGE (at)",
+        "CREATE TABLE public.events_2026 PARTITION OF public.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+        f"CREATE TABLE public.{STAGING}_other (id int)",
+        "ANALYZE public.users",
+    )
+    dest = _catalog(pg_config)
+    try:
+        tables, cut = dest.list_tables("public")
+    finally:
+        dest.close()
+    assert cut is False
+    by_name = {t.name: t for t in tables}
+    assert sorted(by_name) == ["events", "notes", "users"]
+    assert by_name["users"].dataroute is True and by_name["notes"].dataroute is False
+    assert by_name["users"].rows == 2
+    assert by_name["notes"].rows is None  # never analyzed
+
+
+def test_the_catalog_describes_a_table_and_knows_one_it_lacks(pg_config):
+    _exec(
+        pg_config,
+        "CREATE TABLE public.orders (region text, id int, note varchar(20), PRIMARY KEY (id, region))",
+        "INSERT INTO public.orders VALUES ('eu', 1, NULL)",
+        "ANALYZE public.orders",
+    )
+    dest = _catalog(pg_config)
+    try:
+        table = dest.describe_table("public", "orders")
+        assert dest.describe_table("public", "gone") is None
+    finally:
+        dest.close()
+    assert [(c.name, c.type, c.nullable) for c in table.columns] == [
+        ("region", "text", False), ("id", "integer", False), ("note", "character varying(20)", True),
+    ]
+    assert table.key == ["id", "region"]  # the key's order, not the table's
+    assert table.rows == 1 and table.bytes > 0 and table.dataroute is False
+
+
+def test_the_catalog_reads_include_keys_not_null_domains_and_partitioned_sizes(pg_config):
+    _exec(
+        pg_config,
+        "CREATE DOMAIN public.required_text AS text NOT NULL",
+        "CREATE TABLE public.notes (id int, note public.required_text, PRIMARY KEY (id) INCLUDE (note))",
+        "CREATE TABLE public.events (id int, at date, payload text) PARTITION BY RANGE (at)",
+        "CREATE TABLE public.events_2026 PARTITION OF public.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+        "INSERT INTO public.events SELECT g, '2026-06-01', repeat('x', 200) FROM generate_series(1, 500) g",
+    )
+    dest = _catalog(pg_config)
+    try:
+        notes = dest.describe_table("public", "notes")
+        events = dest.describe_table("public", "events")
+    finally:
+        dest.close()
+    assert notes.key == ["id"]
+    # A column of a NOT NULL domain refuses nulls, though its own attnotnull is false.
+    assert [(c.name, c.nullable) for c in notes.columns] == [("id", False), ("note", False)]
+    # Its rows live in its partition: measured on the parent alone it was 0 bytes.
+    assert events.bytes > 8192
+
+
+def test_the_catalog_never_shows_where_dataroutes_own_tables_live(pg_config, monkeypatch):
+    _as_control_plane(monkeypatch, pg_config, allow=True)
+    _exec(pg_config, "CREATE TABLE dst.facts (id int)")
+    dest = _catalog(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="DataRoute's own tables"):
+            dest.list_tables("public")
+        with pytest.raises(PipelineConfigError, match="DataRoute's own tables"):
+            dest.describe_table("public", "alembic_version")
+        assert [t.name for t in dest.list_tables("dst")[0]] == ["facts"]
+    finally:
+        dest.close()

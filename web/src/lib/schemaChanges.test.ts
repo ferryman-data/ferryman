@@ -20,8 +20,8 @@ describe('schemaChangeText', () => {
       { column: 'legacy', change: 'no_longer_in_source' },
       'legacy is no longer in the source: kept, empty in new rows',
     ],
-    [{ column: 'nn', change: 'not_null_set' }, 'nn no longer accepts empty values, as at the source'],
-    [{ column: 'nn', change: 'not_null_dropped' }, 'nn accepts empty values, as at the source'],
+    [{ column: 'nn', change: 'not_null_set' }, 'nn no longer allows nulls, as at the source'],
+    [{ column: 'nn', change: 'not_null_dropped' }, 'nn allows nulls, as at the source'],
     [
       { column: 'id, region', change: 'key_replaced', from: 'id', to: 'id, region' },
       "Replaced the table's primary key (id) with a unique key on (id, region), the pipeline's key",

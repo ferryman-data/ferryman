@@ -901,3 +901,50 @@ def test_a_not_null_column_copied_again_waits_for_its_empty_rows_to_be_filled(cf
     _load(cfg, [_rec({"id": 2, "name": "Bo", "secret": "s2"})], schema=wide)
     _load(cfg, [], schema=wide)
     assert not nullable()
+
+
+# --- the catalog (#214) -------------------------------------------------------------------------
+
+
+def test_the_catalog_lists_a_schemas_tables_and_marks_the_ones_dataroute_made(cfg):
+    _load(cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
+    _sql(cfg, "CREATE TABLE {s}.notes (id int)")
+    _sql(cfg, f"CREATE TABLE {{s}}.{STAGING}_other (id int)")
+    dest = _dest(cfg)
+    try:
+        tables, cut = dest.list_tables(cfg["schema"])
+    finally:
+        dest.close()
+    assert cut is False
+    by_name = {t.name: t for t in tables}
+    assert sorted(by_name) == ["notes", "users"]
+    assert by_name["users"].dataroute is True and by_name["notes"].dataroute is False
+    assert by_name["users"].rows == 2 and by_name["notes"].rows == 0
+
+
+def test_the_catalog_describes_a_table_and_knows_one_it_lacks(cfg):
+    _sql(cfg, "CREATE TABLE {s}.orders (region nvarchar(10) NOT NULL, id int NOT NULL, note varchar(20) NULL, "
+              "CONSTRAINT pk_orders PRIMARY KEY (id, region))")
+    _sql(cfg, "INSERT INTO {s}.orders VALUES (N'eu', 1, NULL)")
+    dest = _dest(cfg)
+    try:
+        table = dest.describe_table(cfg["schema"], "orders")
+        assert dest.describe_table(cfg["schema"], "gone") is None
+    finally:
+        dest.close()
+    assert [(c.name, c.type, c.nullable) for c in table.columns] == [
+        ("region", "nvarchar(10)", False), ("id", "int", False), ("note", "varchar(20)", True),
+    ]
+    assert table.key == ["id", "region"]
+    assert table.rows == 1 and table.bytes is None and table.dataroute is False
+
+
+def test_the_catalog_names_a_clr_type_column(cfg):
+    # geography, geometry and hierarchyid share one system_type_id, which TYPE_NAME can't name.
+    _sql(cfg, "CREATE TABLE {s}.places (id int NOT NULL PRIMARY KEY, spot geography NULL, node hierarchyid NULL)")
+    dest = _dest(cfg)
+    try:
+        table = dest.describe_table(cfg["schema"], "places")
+    finally:
+        dest.close()
+    assert [(c.name, c.type) for c in table.columns] == [("id", "int"), ("spot", "geography"), ("node", "hierarchyid")]

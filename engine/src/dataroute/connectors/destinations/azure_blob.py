@@ -15,14 +15,19 @@ from typing import Iterator
 from dataroute import cloud
 from dataroute.connectors.base import (
     BaseDestination,
+    CatalogColumn,
+    CatalogTable,
     SchemaChanges,
     SourceSchema,
+    TableDescription,
     WriteResult,
 )
 from dataroute.connectors.blob import (
+    _DELTA_LOG,
     _BlobService,
     _delta_reason,
     _Refused,
+    _tables,
     delta_options,
     parse_account,
     parse_sas,
@@ -41,7 +46,9 @@ _LOCK_FILE = ".lock"
 _CURATED_TS = "_extracted_at"
 _CURATED_DELETED = "_deleted_at"
 _CURATED = (_CURATED_TS, _CURATED_DELETED)
-_DELTA_LOG = "_delta_log/"
+# How many blob names the catalog lists in a container to find its Delta tables, as the Blob
+# Storage source's folder picker does: a container can hold millions of files.
+_CATALOG_LIST_LIMIT = 50_000
 
 # A rebuild's markers, in the column's Delta metadata: committed with the rewrite that makes the
 # column, so a run that dies after it still finds them. An empty value is no marker.
@@ -350,9 +357,54 @@ class AzureBlobDestination(BaseDestination):
                 raise _Refused(f"{exc}. This sign-in can't list the account's containers: set Container on the connection", 403) from exc
             raise
 
-    # Where a table lives and how delta-rs signs in to it; the tests point it at an emulator.
-    def _location(self, folder: str) -> tuple[str, dict]:
-        return f"az://{self._require_container()}/{folder}", delta_options(
+    def list_tables(self, namespace: str) -> tuple[list[CatalogTable], bool]:
+        # A container's tables are its folders holding a _delta_log. Whether DataRoute made one
+        # takes its schema, read from the log alone (without_files); no row count is kept.
+        blobs, _ = self._service.blobs(namespace, "", limit=_CATALOG_LIST_LIMIT)
+        folders = sorted(t for t in _tables(blob.name for blob in blobs) if t)
+        tables = []
+        for folder in folders:
+            # A table whose log can't be read (a newer protocol, a damaged log) is still listed,
+            # unmarked, and says why when opened: it never hides the rest.
+            try:
+                table = self._catalog_table(namespace, folder)
+            except PipelineConfigError:
+                table = None
+            names = set() if table is None else {f.name for f in table.schema().fields}
+            tables.append(CatalogTable(name=folder, dataroute=set(_CURATED) <= names))
+        return tables, len(blobs) >= _CATALOG_LIST_LIMIT
+
+    def describe_table(self, namespace: str, table: str) -> TableDescription | None:
+        import pyarrow as pa
+
+        found = self._catalog_table(namespace, table.strip("/"))
+        if found is None:
+            return None
+        schema = pa.schema(found.schema().to_arrow())
+        # A Delta table has no primary key: the pipeline's key is DataRoute's, not the table's.
+        return TableDescription(
+            columns=[CatalogColumn(name=f.name, type=_type_name(f.type), nullable=f.nullable) for f in schema],
+            key=[], dataroute=set(_CURATED) <= set(schema.names),
+        )
+
+    def _catalog_table(self, container: str, folder: str):
+        from deltalake import DeltaTable
+        from deltalake.exceptions import DeltaError, TableNotFoundError
+
+        uri, options = self._location(folder, container)
+        try:
+            return DeltaTable(uri, storage_options=options, without_files=True)
+        except TableNotFoundError:
+            return None
+        except DeltaError as exc:
+            raise PipelineConfigError(f"Couldn't read the Delta table {folder}: {_delta_reason(exc)}") from None
+        except OSError as exc:
+            raise ConnectionError(f"Could not reach the Delta table {folder} on Azure Storage: {_delta_reason(exc)}") from None
+
+    # Where a table lives and how delta-rs signs in to it; the tests point it at an emulator. The
+    # catalog names its container; a write takes the connection's.
+    def _location(self, folder: str, container: str | None = None) -> tuple[str, dict]:
+        return f"az://{container or self._require_container()}/{folder}", delta_options(
             self._account, self._sas, self.cloud_token, "Delta writer"
         )
 

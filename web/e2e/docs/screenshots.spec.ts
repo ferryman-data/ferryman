@@ -216,6 +216,15 @@ test('the guide screenshots', async ({ page, baseURL }) => {
   await expect(page.locator('.row-detail')).toBeVisible()
   await shoot(page, 'runs')
 
+  // The Catalog, down to a table a pipeline writes.
+  await page.goto('/catalog')
+  const tree = page.getByRole('navigation', { name: 'Destinations' })
+  await tree.getByRole('button', { name: 'Warehouse', exact: true }).click()
+  await tree.getByRole('button', { name: 'dst', exact: true }).click()
+  await tree.getByRole('button', { name: 'orders', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Details' }).getByText('Last run')).toBeVisible()
+  await shoot(page, 'catalog', true)
+
   for (const [path, heading, name] of [
     ['/admin/alerts', 'Alerts', 'alerts'],
     ['/admin/users', 'Users', 'users'],

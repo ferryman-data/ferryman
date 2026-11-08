@@ -70,6 +70,35 @@ class WriteResult:
     records_deleted: int | None = None
 
 
+@dataclass
+class CatalogTable:
+    # A table a destination namespace holds, as the catalog lists it (#214). `dataroute`: it has
+    # both of DataRoute's curated columns, so DataRoute made it, a strong hint but not proof.
+    # `rows` is the database's own estimate, None when it has none.
+    name: str
+    dataroute: bool
+    rows: int | None = None
+
+
+@dataclass
+class CatalogColumn:
+    name: str
+    type: str
+    nullable: bool
+
+
+@dataclass
+class TableDescription:
+    # One destination table as it is now: columns in table order, the primary key's columns,
+    # whether it has DataRoute's curated columns (as CatalogTable), and the database's estimates
+    # of its rows and size, None when it has none.
+    columns: list[CatalogColumn]
+    key: list[str]
+    dataroute: bool
+    rows: int | None = None
+    bytes: int | None = None
+
+
 class BaseSource(ABC):
     name: str
     # The product name people pick a connector by ("PostgreSQL"); `name` is the stable key
@@ -267,6 +296,15 @@ class BaseDestination(ABC):
 
     def create_namespace(self, name: str) -> None:
         raise PipelineConfigError(f"{self.name} cannot create a namespace")
+
+    # The catalog (#214), on an instance connected with connect_for_namespaces: what a namespace
+    # holds, metadata only, never a row. list_tables returns the tables and whether the list was
+    # cut short (a listing it bounds). describe_table returns None for a table it doesn't have.
+    def list_tables(self, namespace: str) -> tuple[list[CatalogTable], bool]:
+        raise PipelineConfigError(f"{self.display_name or self.name} can't list its tables")
+
+    def describe_table(self, namespace: str, table: str) -> TableDescription | None:
+        raise PipelineConfigError(f"{self.display_name or self.name} can't describe a table")
 
     @abstractmethod
     def connect(self, config: dict) -> None: ...

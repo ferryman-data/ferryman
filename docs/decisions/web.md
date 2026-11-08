@@ -595,3 +595,17 @@ Issue #105, from the 2026-10-27 audit.
 - **Rail:** the heading is visually hidden like a link's label, never removed, and every section after the first starts with a `--border` divider, the same token as the lines under the brand and above the account actions. Over the honeycomb bloom at the top the divider is faint, as the brand's line is; the larger gap still sets the sections apart.
 - **Height:** the headings add about 130px. At 1440 × 900 an admin's nav is 492px tall. The nav now scrolls on its own (`overflow-y: auto`, `min-height: 0`) when the window is short, so the account actions below stay in view: at 640px tall the links scroll and Sign out stays put. Before, nothing scrolled, and the full list happened to fit.
 - **Screenshots:** every guide shot showing the sidebar was retaken (`npm run screenshots`); the sign-in shot changed only by antialiasing and was kept.
+
+## The Catalog page (2026-11-08)
+
+- **Pattern:** a split pane. The tree on the left browses, the pane on the right shows the chosen level without leaving the page. Each node has two buttons: its name, which chooses and opens it, and a chevron, which only opens or closes it. Up and Down move between the names, Right and Left open and close.
+- **Each level is read when it opens** and kept for the visit; a failure stays on its node (`role="alert"`), and the rest of the tree works. Opening it again reads it again.
+- **Labels:** the server's `dataroute` and `pipeline`, through `tableMark`. "No pipeline" only when `pipelines_shown`; otherwise "DataRoute table".
+- **Narrow:** below 1024px the tree stacks above the pane. Choosing a table there scrolls the pane into view; choosing a connection or schema doesn't, since it opens in the tree, where the user is.
+- **Headings:** the chosen node is the pane's card title (`h2`); its sections (Columns, Tables DataRoute writes here) are `h2.label`.
+- **Copilot's review of #218:** a restricted connection's "Tables DataRoute writes here" now loads (from the control plane, not through the connection); a table's pane keeps the neutral "DataRoute table" mark when pipelines aren't shown; the pipeline's facts are keyed by its id, so going back to a table already described never shows the other table's pipeline.
+- **Its third review:** a level opened by its chevron and then chosen while it loaded was asked for twice, and an older failure could land on a newer answer. A level loading or loaded isn't asked for again; one that failed is (`inFlightOrLoaded`), and so are a connection's targets.
+- **Its fifth review:** the name button opens a node as well as choosing it, so it carries `aria-expanded` too, as the chevron does; a node that can't open (a restricted connection) carries none.
+- **Its second review:** "Only the first tables found are listed" sits outside the node's list, so a listing cut short says so when the filter or an empty answer leaves nothing in it.
+- **Allow nulls:** a table's columns say whether each allows nulls in the databases' own word, under **Allow nulls**, with a check for yes and nothing shown for no (a visually hidden "No" for assistive tech). The first version said "Empty values: Allowed / Not allowed", the wording the run details use for a schema change; in a catalog of database tables the user wanted the convention people read in database tools.
+
