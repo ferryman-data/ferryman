@@ -23,6 +23,8 @@ import {
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
 import { useCan } from '../auth/permissions'
+import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
+import { fromBeginningText } from '../lib/restart'
 
 // No connector catalog yet: one array, as in Wizard.tsx.
 const NO_STRATEGIES: string[] = []
@@ -229,6 +231,36 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
       ? [savedCursor]
       : []
   const cursor = cursorColumn || (cursorColumns?.length === 1 ? cursorColumns[0] : '')
+  // The columns copied as saved (#210); null for every one, any the source adds later too.
+  const savedColumns = (pipeline.read_config as { columns?: string[] } | null)?.columns ?? null
+  // What the user unticked, once they change a box; until then the saved choice stands.
+  const [leftOutEdit, setLeftOutEdit] = useState<string[] | null>(null)
+  const columnNames = Object.keys(columns)
+  const leftOut = leftOutEdit ?? (savedColumns ? columnNames.filter((c) => !savedColumns.includes(c)) : [])
+  // A key column can be the cursor too: each is listed once.
+  const alwaysCopied = [
+    ...new Set([...primaryKey, ...(readStrategy === 'INCREMENTAL' && cursor ? [cursor] : [])]),
+  ]
+  const copied = copiedColumns(columnNames, leftOut, alwaysCopied)
+  // Blob Storage's payload mode reads each JSON row whole into one column: nothing to leave out.
+  const wholeJson = savedReadOptions?.json_columns === 'payload'
+  // Untouched, the saved list goes back as it was, with a new key or cursor added: rebuilt from the
+  // columns the table has now, it would turn into "every column" once the source dropped the ones
+  // left out.
+  const columnsSent = wholeJson
+    ? undefined
+    : leftOutEdit !== null
+      ? columnsChoice(columnNames, leftOut, alwaysCopied)
+      : savedColumns
+        ? [...savedColumns, ...alwaysCopied.filter((c) => !savedColumns.includes(c))]
+        : undefined
+  // Columns copied again after being left out: the rows already copied have none of their values.
+  const copiedAgain = savedColumns && schemaKnown ? copied.filter((c) => !savedColumns.includes(c)) : []
+  const [refill, setRefill] = useState(false)
+  // A re-read fills them under MERGE, which updates a row it has; a full load re-reads every run
+  // (REPLACE, only offered with it, rewrites every row). APPEND never touches a row it has.
+  const offerRefill = copiedAgain.length > 0 && readStrategy !== 'FULL_LOAD' && writeMode === 'MERGE'
+  const unfilled = copiedAgain.length > 0 && writeMode === 'APPEND'
 
   const canSave =
     Boolean(name.trim()) &&
@@ -244,6 +276,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     const config: Record<string, unknown> = {}
     if (readStrategy === 'INCREMENTAL') config.cursor_column = cursor
     if (Object.keys(readOptionsEdit).length > 0) config.options = readOptionsEdit
+    if (columnsSent) config.columns = columnsSent
     return Object.keys(config).length > 0 ? config : null
   }
 
@@ -274,6 +307,17 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         retry_delay_seconds: retryDelaySeconds,
       })
       toast.success(`${name}: pipeline updated`)
+      if (offerRefill && refill) {
+        // Saved already: a run that started in between refuses the restart, which is then set from
+        // the pipeline's page once it ends.
+        await api
+          .setRestart(pipeline.id, { from: 'start' })
+          .catch((err) =>
+            toast.error(
+              `${name}: saved, but not set to restart from the beginning: ${err instanceof Error ? err.message : err}. Restart it from its page.`,
+            ),
+          )
+      }
       onSaved()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save pipeline')
@@ -355,12 +399,40 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
               primaryKey={primaryKey}
               primaryKeyLocked={keyLocked}
               onTogglePk={togglePk}
+              copied={wholeJson ? undefined : copied}
+              copyLocked={alwaysCopied}
+              onToggleCopy={(col) => setLeftOutEdit(toggled(leftOut, col))}
+              everyColumn={columnsSent === undefined}
             />
           ) : (
             <div className="key-field">
               <div className="label">Primary key — the dedup key</div>
               <p className="mono">{pipeline.primary_key_columns.join(', ')}</p>
             </div>
+          )}
+          {unfilled && (
+            <p className="muted small" role="status">
+              The rows already copied stay without {copiedAgain.join(', ')}: only a MERGE fills a row it
+              already has.
+            </p>
+          )}
+          {offerRefill && (
+            <label className="toggle-field">
+              Restart from the beginning after saving, so the rows already copied get {copiedAgain.join(', ')}
+              . {fromBeginningText(readStrategy, deleteStrategy)}
+              <span className="switch">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label="Restart from the beginning after saving"
+                  checked={refill}
+                  onChange={(e) => setRefill(e.target.checked)}
+                />
+                <span className="track" aria-hidden>
+                  <span className="knob" />
+                </span>
+              </span>
+            </label>
           )}
           {schemaNotices.map((n) => (
             <p key={n} className="error small" role="status">

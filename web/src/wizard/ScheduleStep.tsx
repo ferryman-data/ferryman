@@ -24,6 +24,8 @@ interface Props {
   deleteStrategy: string
   typeChange: string
   primaryKey: string[]
+  // The columns copied when some are left out; null: every column, any added later too.
+  copiedColumns: string[] | null
   validation: ValidateResult | null
   validationWarning: string | null
   onScheduleType: (v: string) => void
@@ -91,6 +93,12 @@ export default function ScheduleStep(p: Props) {
           <div>
             <dt className="muted">Primary key</dt>
             <dd className="mono">{p.primaryKey.join(', ')}</dd>
+          </div>
+          <div>
+            <dt className="muted">Columns</dt>
+            <dd className={p.copiedColumns ? 'mono' : undefined}>
+              {p.copiedColumns ? p.copiedColumns.join(', ') : 'Every column, and any the source adds later'}
+            </dd>
           </div>
           <div>
             <dt className="muted">Schedule</dt>

@@ -19,9 +19,11 @@ from dataroute.connectors.validation import (
     apply_read_options,
     check_name_lengths,
     check_target_table,
+    chosen_columns_problem,
     effective_source,
     effective_target,
     validate_capabilities,
+    validate_chosen_columns,
     validate_row_cap,
     validate_source_stream,
     validate_target_config,
@@ -116,12 +118,16 @@ _SCHEDULE_CONFIGS = {
 }
 
 
-def _check_read_config(read_strategy: ReadStrategy, read_config: dict | None) -> None:
+def _check_read_config(read_strategy: ReadStrategy, read_config: dict | None, primary_key: list[str]) -> None:
     if read_strategy == ReadStrategy.INCREMENTAL and not (read_config or {}).get("cursor_column"):
         raise HTTPException(
             status_code=400,
             detail="read_config.cursor_column is required for INCREMENTAL pipelines",
         )
+    try:
+        validate_chosen_columns(read_config, read_strategy, primary_key)
+    except PipelineConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 def _check_namespace(src, src_row, read_config: dict | None) -> None:
@@ -400,7 +406,7 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
     src_row = _config_row(session, tenant_id, payload.source_connection_id, "source")
     try:
         # Every check create makes on what was sent, so pre-flight never passes a body create refuses.
-        _check_read_config(read_strategy, payload.read_config)
+        _check_read_config(read_strategy, payload.read_config, payload.primary_key_columns)
         _check_namespace(src, src_row, payload.read_config)
         _check_read_options(src, payload.read_config)
         if schedule_type:
@@ -468,7 +474,11 @@ def _source_stream_problem(session, fernet, tenant_id, payload, spec) -> str | N
         )
         # The wizard's check, against the same sample its columns came from.
         src.discovery_mode = DiscoveryMode.SAMPLE
-        validate_source_stream(pipeline, src, src.discover(payload.stream))
+        schema = src.discover(payload.stream)
+        validate_source_stream(pipeline, src, schema)
+        missing = chosen_columns_problem(pipeline, schema)
+        if missing:
+            return missing
     except PipelineConfigError as exc:
         return str(exc)
     except Exception as exc:
@@ -518,7 +528,7 @@ def create_pipeline(session, tenant_id, payload) -> dict:
         raise HTTPException(status_code=400, detail=str(exc))
     if not payload.stream.strip():
         raise HTTPException(status_code=400, detail="stream is required")
-    _check_read_config(read_strategy, payload.read_config)
+    _check_read_config(read_strategy, payload.read_config, payload.primary_key_columns)
     src_row = _config_row(session, tenant_id, payload.source_connection_id, "source")
     _check_namespace(src, src_row, payload.read_config)
     _check_read_options(src, payload.read_config)
@@ -675,7 +685,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         patch.get("max_retries", row.max_retries), patch.get("retry_delay_seconds", row.retry_delay_seconds)
     )
 
-    _check_read_config(read_strategy, merged["read_config"])
+    _check_read_config(read_strategy, merged["read_config"], merged["primary_key_columns"])
 
     row.read_strategy = read_strategy
     row.write_mode = write_mode

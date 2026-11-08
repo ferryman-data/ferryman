@@ -192,7 +192,7 @@ function pick(group: string, value: string) {
   fireEvent.click(el as HTMLElement)
 }
 
-const keyBox = () => document.querySelector('table input[type=checkbox]') as HTMLInputElement
+const keyBox = () => document.querySelector('table input[aria-label$="in primary key"]') as HTMLInputElement
 const nextButton = () => screen.getByText('Next') as HTMLButtonElement
 
 async function toKeyStep(sourceName = 'pg-src') {
@@ -405,7 +405,9 @@ describe('Wizard going Back to change the route', () => {
       return { stream: s, columns: { id: 'integer', name: 'text' }, not_null: [] }
     })
     await toKeyStep()
-    await waitFor(() => expect(document.querySelectorAll('table input[type=checkbox]').length).toBe(2))
+    await waitFor(() =>
+      expect(document.querySelectorAll('table input[aria-label$="in primary key"]').length).toBe(2),
+    )
 
     fireEvent.click(screen.getByText('Back'))
     await screen.findByText('Route')
@@ -413,7 +415,7 @@ describe('Wizard going Back to change the route', () => {
     fireEvent.click(nextButton())
     await screen.findByText('Columns & key')
 
-    expect(document.querySelectorAll('table input[type=checkbox]').length).toBe(0)
+    expect(document.querySelectorAll('table input[aria-label$="in primary key"]').length).toBe(0)
   })
 
   it('moves the read strategy to one the new source supports', async () => {
@@ -423,7 +425,9 @@ describe('Wizard going Back to change the route', () => {
 
   it('clears the primary key chosen for the previous table', async () => {
     await chooseCdcThenSwitchToAzure()
-    const boxes = [...document.querySelectorAll<HTMLInputElement>('table input[type=checkbox]')]
+    const boxes = [
+      ...document.querySelectorAll<HTMLInputElement>('table input[aria-label$="in primary key"]'),
+    ]
     expect(boxes.some((b) => b.checked)).toBe(false)
     expect(nextButton().disabled).toBe(true)
   })
@@ -973,7 +977,9 @@ describe('Wizard column checks', () => {
     )
     renderWizard('/pipelines/new?step=2')
     await screen.findByText('Columns & key')
-    await waitFor(() => expect(document.querySelectorAll('table input[type=checkbox]').length).toBe(2))
+    await waitFor(() =>
+      expect(document.querySelectorAll('table input[aria-label$="in primary key"]').length).toBe(2),
+    )
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText('Pick primary-key columns from this table.')).toBeInTheDocument()
   })
@@ -1085,7 +1091,9 @@ describe('Wizard source namespace', () => {
     fireEvent.click(screen.getByText('Next'))
     await screen.findByText('Columns & key')
 
-    expect(document.querySelector<HTMLInputElement>('table input[type=checkbox]')?.checked).toBe(false)
+    expect(
+      document.querySelector<HTMLInputElement>('table input[aria-label$="in primary key"]')?.checked,
+    ).toBe(false)
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
   })
 
@@ -1822,7 +1830,9 @@ describe('Wizard source primary key', () => {
     primary_key,
   })
 
-  const boxes = () => [...document.querySelectorAll<HTMLInputElement>('table input[type=checkbox]')]
+  const boxes = () => [
+    ...document.querySelectorAll<HTMLInputElement>('table input[aria-label$="in primary key"]'),
+  ]
   const next = () => screen.getByText('Next') as HTMLButtonElement
 
   async function toKey() {
@@ -1949,5 +1959,38 @@ describe('Wizard type changes', () => {
     fireEvent.click(screen.getByText('Create pipeline'))
     await waitFor(() => expect(create).toHaveBeenCalled())
     expect(create.mock.calls[0][0]).toMatchObject({ type_change: 'REBUILD' })
+  })
+})
+
+describe('Wizard column choice (#210)', () => {
+  async function createWith(untick: string[] = []) {
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await toKeyStep()
+    await waitFor(() => expect(keyBox()).toBeTruthy())
+    for (const c of untick) fireEvent.click(screen.getByRole('checkbox', { name: `copy ${c}` }))
+    await pickKeyAndGoOn()
+    await screen.findByText('Behavior')
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.click(nextButton())
+    const button = (await screen.findByText('Create pipeline')) as HTMLButtonElement
+    await waitFor(() => expect(button.disabled).toBe(false))
+    fireEvent.click(button)
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    return create.mock.calls[0][0]
+  }
+
+  it('sends no column list while every column is copied, so one added later is copied too', async () => {
+    const body = await createWith()
+    expect((body.read_config as { columns?: string[] } | null)?.columns).toBeUndefined()
+  })
+
+  it('sends the columns copied once one is left out', async () => {
+    const body = await createWith(['name'])
+    expect((body.read_config as { columns?: string[] }).columns).toEqual(['id'])
+  })
+
+  it('copies the key even when its box was unticked before it became the key', async () => {
+    const body = await createWith(['id', 'name'])
+    expect((body.read_config as { columns?: string[] }).columns).toEqual(['id'])
   })
 })

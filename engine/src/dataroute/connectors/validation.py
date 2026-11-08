@@ -376,6 +376,45 @@ def validate_source_primary_key(pipeline, source: BaseSource, schema: SourceSche
         )
 
 
+def chosen_columns(read_config: dict | None) -> list[str] | None:
+    # The source columns a pipeline copies (#210); None for every one the source has, a column it
+    # adds later included.
+    return (read_config or {}).get("columns")
+
+
+def validate_chosen_columns(read_config: dict | None, read_strategy, primary_key: list[str]) -> None:
+    # A pipeline that names its columns copies only those, but never without its key, which every
+    # write dedups on, nor an INCREMENTAL one without its cursor, which moves its watermark.
+    columns = chosen_columns(read_config)
+    if columns is None:
+        return
+    if not isinstance(columns, list) or not columns or not all(isinstance(c, str) and c for c in columns):
+        raise PipelineConfigError("read_config.columns must be a non-empty list of column names")
+    options = read_config.get("options")
+    # Options that aren't an object are refused by the read-options check, not here.
+    if isinstance(options, dict) and options.get("json_columns") == "payload":
+        # Each row is one JSON object in one column: leaving that out would copy only which file
+        # the row came from.
+        raise PipelineConfigError("A pipeline reading each JSON row whole, as one payload column, copies every column")
+    if len(set(columns)) != len(columns):
+        raise PipelineConfigError("read_config.columns names a column more than once")
+    key = [c for c in primary_key if c not in columns]
+    if key:
+        raise PipelineConfigError(f"The primary key column {key[0]} is always copied: it can't be left out")
+    cursor = read_config.get("cursor_column") if read_strategy == ReadStrategy.INCREMENTAL else None
+    if cursor and cursor not in columns:
+        raise PipelineConfigError(f"The cursor column {cursor} is always copied: it can't be left out")
+
+
+def chosen_columns_problem(pipeline, schema: SourceSchema) -> str | None:
+    # Setting a pipeline up: a column chosen that the source doesn't have. A run takes the chosen
+    # columns the source still has, as it keeps going when a column leaves the source.
+    missing = [c for c in chosen_columns(pipeline.read_config) or [] if c not in schema.columns]
+    if missing:
+        return f"{pipeline.stream} has no column {missing[0]}"
+    return None
+
+
 def validate_source_stream(pipeline, source: BaseSource, schema: SourceSchema) -> None:
     # Every check that needs the live source, in one place: the worker runs it before any
     # staging table is created, and /pipelines/validate runs it so the wizard's pre-flight

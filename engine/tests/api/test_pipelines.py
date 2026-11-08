@@ -95,6 +95,19 @@ def test_validate_refuses_what_create_refuses(client, user):
         ({"schedule_type": "MANUAL"}, "schedule_config must be empty for MANUAL pipelines"),
         ({"schedule_type": None}, "schedule_config needs its schedule_type"),
         ({"max_retries": 10, "retry_delay_seconds": 600}, "With 10 retries and 600 s before the first"),
+        (
+            {"read_config": {"cursor_column": "updated_at", "columns": ["updated_at"]}},
+            "The primary key column id is always copied",
+        ),
+        (
+            {"read_config": {"cursor_column": "updated_at", "columns": ["id"]}},
+            "The cursor column updated_at is always copied",
+        ),
+        (
+            {"read_config": {"cursor_column": "updated_at", "columns": ["id", "updated_at", "id"]}},
+            "read_config.columns names a column more than once",
+        ),
+        ({"read_config": {"cursor_column": "updated_at", "columns": []}}, "read_config.columns must be a non-empty list"),
     ]
     for over, error in cases:
         body = {**base, **over}
@@ -2298,3 +2311,79 @@ def test_a_stream_longer_than_its_column_is_refused(client, user):
     _login(client, user)
     s, d = _connections(client)
     assert client.post("/pipelines", json=_payload(s, d, stream="x" * 256)).status_code == 422
+
+
+_CHOSEN = {"cursor_column": "updated_at", "columns": ["id", "name", "updated_at"]}
+
+
+def test_a_pipeline_copies_the_columns_it_names(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    r = client.post("/pipelines", json=_payload(s, d, read_config=_CHOSEN))
+    assert r.status_code == 201, r.text
+    assert r.json()["read_config"] == _CHOSEN
+
+
+def test_an_edit_can_change_the_columns_but_never_drop_the_key(client, user):
+    _login(client, user)
+    s, d = _connections(client)
+    p = client.post("/pipelines", json=_payload(s, d)).json()
+    r = client.patch(f"/pipelines/{p['id']}", json={"read_config": {"cursor_column": "updated_at", "columns": ["name"]}})
+    assert r.status_code == 400
+    assert r.json()["detail"].startswith("The primary key column id is always copied")
+    r = client.patch(f"/pipelines/{p['id']}", json={"read_config": _CHOSEN})
+    assert r.status_code == 200, r.text
+    assert r.json()["read_config"] == _CHOSEN
+    # Every column again, a column the source adds later included.
+    r = client.patch(f"/pipelines/{p['id']}", json={"read_config": {"cursor_column": "updated_at"}})
+    assert r.json()["read_config"] == {"cursor_column": "updated_at"}
+
+
+def test_a_pipeline_reading_json_whole_copies_every_column(client, user):
+    # Its one data column is the payload: leaving it out would copy only where each row came from.
+    _login(client, user)
+    s, d = _blob_connections(client)
+    options = {"file_format": "json", "json_columns": "payload"}
+    chosen = {"cursor_column": "_file_modified_at", "options": options,
+              "columns": ["_file", "_file_row", "_file_modified_at"]}
+    body = _payload(s, d, read_config=chosen, primary_key_columns=["_file", "_file_row"])
+    r = client.post("/pipelines", json=body)
+    assert r.status_code == 400
+    assert "copies every column" in r.json()["detail"]
+    body["read_config"] = {"cursor_column": "_file_modified_at", "options": options}
+    p = client.post("/pipelines", json=body)
+    assert p.status_code == 201, p.text
+    r = client.patch(f"/pipelines/{p.json()['id']}", json={"read_config": {k: v for k, v in chosen.items() if k != "options"}})
+    assert r.status_code == 400
+    assert "copies every column" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("options", ["invalid", ["invalid"]])
+def test_a_column_list_with_malformed_read_options_is_refused_not_a_500(client, user, options):
+    _login(client, user)
+    s, d = _blob_connections(client)
+    body = _payload(s, d, read_config={"cursor_column": "_file_modified_at", "options": options,
+                                       "columns": ["_file", "_file_row", "_file_modified_at"]},
+                    primary_key_columns=["_file", "_file_row"])
+    assert client.post("/pipelines", json=body).status_code in (400, 422)
+    check = client.post("/pipelines/validate", json=body)
+    assert check.status_code in (200, 422) and (check.status_code == 422 or check.json()["valid"] is False)
+
+
+def test_pre_flight_refuses_a_column_the_source_does_not_have(client, user, mocker):
+    from dataroute.connectors.base import SourceSchema
+
+    fake_src = mocker.Mock()
+    fake_src.discover.return_value = SourceSchema(
+        stream="orders", columns={"id": "integer", "updated_at": "timestamptz"}, not_null={"id"}, primary_key=["id"],
+    )
+    mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
+    _login(client, user)
+    s, d = _connections(client)
+    body = {k: v for k, v in _payload(s, d, read_config=_CHOSEN).items() if k != "name"}
+    r = client.post("/pipelines/validate", json=body).json()
+    assert r["valid"] is False
+    assert "orders has no column name" in r["errors"]
+    body["read_config"] = {"cursor_column": "updated_at", "columns": ["id", "updated_at"]}
+    errors = client.post("/pipelines/validate", json=body).json()["errors"]
+    assert not [e for e in errors if "has no column" in e], errors

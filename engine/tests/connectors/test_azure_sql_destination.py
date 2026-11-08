@@ -873,3 +873,31 @@ def test_an_index_under_the_key_index_s_name_that_can_t_hold_the_key_is_replaced
     assert _sql(cfg, "SELECT is_unique FROM sys.indexes WHERE object_id = OBJECT_ID(?) AND name = ?",
                 f"{cfg['schema']}.users", index) == [(True,)]
 
+
+
+def test_a_column_missing_from_staging_keeps_its_values(cfg):
+    # One the pipeline stopped copying (#210), or that left the source: a row updated without it
+    # keeps its value, and a row inserted since has none.
+    wide = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "secret": "text"})
+    _load(cfg, [_rec({"id": 1, "name": "Ada", "secret": "s1"})], schema=wide)
+    _load(cfg, [_rec({"id": 1, "name": "Ann"}), _rec({"id": 2, "name": "Bo"})])
+    assert sorted(_sql(cfg, "SELECT id, name, secret FROM {s}.users")) == [(1, "Ann", "s1"), (2, "Bo", None)]
+
+
+def test_a_not_null_column_copied_again_waits_for_its_empty_rows_to_be_filled(cfg):
+    # Copied again (#210) with rows inserted while it was left out: every run ended CONFIG_ERROR
+    # setting it NOT NULL, before the read that would fill them.
+    def nullable():
+        return _sql(cfg, "SELECT is_nullable FROM sys.columns WHERE object_id = OBJECT_ID('{s}.users') "
+                         "AND name = 'secret'")[0][0]
+
+    wide = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "secret": "text"},
+                        not_null={"id", "secret"})
+    _load(cfg, [_rec({"id": 1, "name": "Ada", "secret": "s1"})], schema=wide)
+    assert not nullable()
+    _load(cfg, [_rec({"id": 2, "name": "Bo"})])
+    _load(cfg, [_rec({"id": 1, "name": "Ada", "secret": "s1"})], schema=wide)
+    assert nullable()
+    _load(cfg, [_rec({"id": 2, "name": "Bo", "secret": "s2"})], schema=wide)
+    _load(cfg, [], schema=wide)
+    assert not nullable()

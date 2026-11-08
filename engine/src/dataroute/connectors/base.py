@@ -120,6 +120,10 @@ class BaseSource(ABC):
     # The last run's discovery_checkpoint(), set by the executor on this instance before
     # discover(), as read_options is; None for a first run, after a restart, or a refill.
     discovery_position: dict | None = None
+    # The columns this run copies (#210), set by the executor before extract(): the pipeline's
+    # chosen ones the source still has, or None for every column. A source may read only these;
+    # the executor drops any other a record carries.
+    copied_columns: list[str] | None = None
     # How discover() may find the columns, set by the API before it (DiscoveryMode); a run's is RUN.
     discovery_mode: DiscoveryMode = DiscoveryMode.RUN
     # Those settings, checked, set by validation.apply_read_options on this instance before
