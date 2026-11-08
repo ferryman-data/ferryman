@@ -28,6 +28,7 @@ import {
 import { useLatestRequest } from '../lib/latest'
 import { loadFailed } from '../lib/errors'
 import { clearDraft, loadDraft, saveDraft } from './draft'
+import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
 
 // No source picked yet: one array, so the effect that reads it doesn't run on every render.
 const NO_STRATEGIES: string[] = []
@@ -91,6 +92,12 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [columnsSampled, setColumnsSampled] = useState(false)
   const cursorChoices = cursorColumns ?? Object.keys(columns)
   const cursor = cursorColumn || (cursorColumns?.length === 1 ? cursorColumns[0] : '')
+  // The columns the user unticked (#210); the key and the cursor are copied whatever this holds.
+  const [leftOutEdit, setLeftOutEdit] = useState<string[]>(draft.leftOut ?? [])
+  const alwaysCopied = [...primaryKey, ...(readStrategy === 'INCREMENTAL' && cursor ? [cursor] : [])]
+  const columnNames = Object.keys(columns)
+  const copied = copiedColumns(columnNames, leftOutEdit, alwaysCopied)
+  const columnsSent = columnsChoice(columnNames, leftOutEdit, alwaysCopied)
   const [scheduleType, setScheduleType] = useState(draft.scheduleType ?? 'FIXED_INTERVAL')
   const [intervalSeconds, setIntervalSeconds] = useState(draft.intervalSeconds ?? 900)
   const [slaSeconds, setSlaSeconds] = useState(draft.slaSeconds ?? 3600)
@@ -122,6 +129,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       deleteStrategy,
       typeChange,
       primaryKey,
+      leftOut: leftOutEdit,
       scheduleType,
       intervalSeconds,
       slaSeconds,
@@ -143,6 +151,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     destTableEdit,
     readStrategy,
     cursorColumn,
+    leftOutEdit,
     writeMode,
     deleteStrategy,
     typeChange,
@@ -381,6 +390,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (readStrategy === 'INCREMENTAL') config.cursor_column = cursor
     if (chosenNamespace) config.namespace = chosenNamespace
     if (readOptions && Object.keys(readOptions).length > 0) config.options = readOptions
+    if (columnsSent) config.columns = columnsSent
     return Object.keys(config).length > 0 ? config : null
   }
 
@@ -437,6 +447,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setStreams(null)
     setTaken({})
     setPkEdit([])
+    setLeftOutEdit([])
     setSourceKey([])
     setCursorColumns(null)
     setNoCdc(false)
@@ -527,6 +538,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setStreams(null)
     setTaken({})
     setPkEdit([])
+    setLeftOutEdit([])
     setSourceKey([])
     setCursorColumns(null)
     setNoCdc(false)
@@ -540,6 +552,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     resetTargetEdits()
     setColumns({})
     setPkEdit([])
+    setLeftOutEdit([])
     setSourceKey([])
     setCursorColumns(null)
     setNoCdc(false)
@@ -561,6 +574,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (readSchema.properties?.[key]?.['x-editable']) return
     setColumns({})
     setPkEdit([])
+    setLeftOutEdit([])
     setSourceKey([])
     setCursorColumns(null)
     setNoCdc(false)
@@ -682,6 +696,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
 
   const togglePk = (col: string) =>
     setPkEdit((pk) => (pk.includes(col) ? pk.filter((c) => c !== col) : [...pk, col]))
+  const toggleCopy = (col: string) => setLeftOutEdit((leftOut) => toggled(leftOut, col))
 
   // The first unmet requirement, in the order the step shows its fields, so a disabled button
   // says why (it went dim with no explanation).
@@ -836,6 +851,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           primaryKey={primaryKey}
           primaryKeyLocked={sourceKey.length > 0}
           onTogglePk={togglePk}
+          copied={copied}
+          copyLocked={alwaysCopied}
+          onToggleCopy={toggleCopy}
         />
       )}
       {step === 2 && options && (
@@ -879,6 +897,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           deleteStrategy={deleteStrategy}
           typeChange={typeChange}
           primaryKey={primaryKey}
+          copiedColumns={columnsSent ?? null}
           validation={validation}
           validationWarning={validationWarning}
           onScheduleType={setScheduleType}

@@ -533,3 +533,28 @@ def test_drop_slots_counts_a_slot_another_cleanup_dropped_first_as_dropped(pg_co
         src.close()
         _drop_all_slots(pg_config)
 
+
+
+def test_a_run_reads_only_the_columns_it_copies(pg_config):
+    # The rest never leave the database (#210): a full read, an incremental one and a capped one.
+    _exec(pg_config, "CREATE TABLE people (id int PRIMARY KEY, name text, secret text, updated_at int)")
+    _exec(pg_config, "INSERT INTO people VALUES (1, 'Alice', 's1', 10), (2, 'Bob', 's2', 20)")
+    src = PostgresSource()
+    src.connect(pg_config)
+    src.copied_columns = ["id", "name", "updated_at"]
+    try:
+        full = [r.data for r in src.extract("people", None)]
+        since = [r.data for r in src.extract("people", {"cursor_column": "updated_at", "cursor_value": 15})]
+        capped = [
+            r.data for r in src.extract(
+                "people",
+                {"cursor_column": "updated_at", "cursor_value": None, "row_limit": 1, "key_columns": ["id"]},
+            )
+        ]
+    finally:
+        src.close()
+    assert sorted(full, key=lambda d: d["id"]) == [
+        {"id": 1, "name": "Alice", "updated_at": 10}, {"id": 2, "name": "Bob", "updated_at": 20},
+    ]
+    assert since == [{"id": 2, "name": "Bob", "updated_at": 20}]
+    assert capped == [{"id": 1, "name": "Alice", "updated_at": 10}]

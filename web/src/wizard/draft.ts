@@ -14,6 +14,8 @@ export type WizardDraft = {
   deleteStrategy: string
   typeChange: string
   primaryKey: string[]
+  // The columns the user unticked: the pipeline copies the rest.
+  leftOut: string[]
   scheduleType: string
   intervalSeconds: number
   slaSeconds: number
@@ -45,6 +47,7 @@ const KINDS: Record<keyof WizardDraft, 'string' | 'number' | 'number?' | 'boolea
     deleteStrategy: 'string',
     typeChange: 'string',
     primaryKey: 'strings',
+    leftOut: 'strings',
     scheduleType: 'string',
     intervalSeconds: 'number',
     slaSeconds: 'number',

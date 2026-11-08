@@ -5,17 +5,32 @@ interface Props {
   // The selection is shown but can't be changed (a key the source defines).
   locked?: boolean
   onToggle?: (col: string) => void
+  // Which columns are copied (#210), with a box of their own; those in copyLocked always are.
+  copied?: string[]
+  copyLocked?: string[]
+  onToggleCopy?: (col: string) => void
 }
 
-export default function ColumnTable({ columns, selectable, selected = [], locked, onToggle }: Props) {
+export default function ColumnTable({
+  columns,
+  selectable,
+  selected = [],
+  locked,
+  onToggle,
+  copied,
+  copyLocked = [],
+  onToggleCopy,
+}: Props) {
   const names = Object.keys(columns)
   if (names.length === 0) return null
+  const copying = copied !== undefined && onToggleCopy !== undefined
   return (
     <div className="table-scroll">
       <table className="grid col-table">
         <thead>
           <tr>
-            {selectable && <th className="check" />}
+            {selectable && <th className="check">{copying && 'Key'}</th>}
+            {copying && <th className="check">Copy</th>}
             <th>Column</th>
             <th>Type</th>
           </tr>
@@ -35,6 +50,18 @@ export default function ColumnTable({ columns, selectable, selected = [], locked
                     disabled={locked}
                     aria-label={`use ${c} in primary key`}
                     onChange={() => !locked && onToggle?.(c)}
+                    onClick={(e) => e.stopPropagation()}
+                  />
+                </td>
+              )}
+              {copying && (
+                <td className="check">
+                  <input
+                    type="checkbox"
+                    checked={copied.includes(c)}
+                    disabled={copyLocked.includes(c)}
+                    aria-label={`copy ${c}`}
+                    onChange={() => !copyLocked.includes(c) && onToggleCopy(c)}
                     onClick={(e) => e.stopPropagation()}
                   />
                 </td>

@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import logging
 import time as time_module
@@ -17,7 +18,9 @@ from dataroute.connectors.registry import ConnectorRegistry
 from dataroute.connectors.validation import (
     apply_namespace,
     apply_read_options,
+    chosen_columns,
     validate_capabilities,
+    validate_chosen_columns,
     validate_row_cap,
     validate_connector_config,
     validate_source_stream,
@@ -114,6 +117,16 @@ def _serialize_cursor(value: object) -> object:
         # Postgres's bytea hex literal; a source with binary cursors converts it back.
         return "\\x" + value.hex()
     return value
+
+
+def _copied(schema, columns: list[str] | None):
+    # What a run copies of the source's schema: the chosen columns it still has (#210), or all.
+    if columns is None:
+        return schema
+    keep = [c for c in schema.columns if c in set(columns)]
+    return dataclasses.replace(
+        schema, columns={c: schema.columns[c] for c in keep}, not_null=schema.not_null & set(keep)
+    )
 
 
 def _full_read(pipeline: Pipeline, state: dict | None) -> dict | None:
@@ -251,6 +264,7 @@ class RunExecutor:
             connectors.extend([source, destination])
             validate_capabilities(pipeline, source, destination)
             validate_row_cap(pipeline, source)
+            validate_chosen_columns(pipeline.read_config, pipeline.read_strategy, pipeline.primary_key_columns)
             validate_target_config(destination, pipeline.target_config)
             apply_read_options(source, pipeline.read_config)
             target = pipeline.target_config or {}
@@ -283,10 +297,17 @@ class RunExecutor:
             source.discovery_position = (state or {}).get("discovery")
             schema = source.discover(pipeline.stream)
             validate_source_stream(pipeline, source, schema)
+            # Only the chosen columns are staged, so the destination writes no other (#210): a
+            # column left out keeps the values it has, and a row inserted from now on has none.
+            keep = chosen_columns(pipeline.read_config)
+            copied = _copied(schema, keep)
+            source.copied_columns = list(copied.columns) if keep is not None else None
             prepared = destination.prepare_staging_table(
-                staging_table, target_table, schema, pipeline.primary_key_columns,
+                staging_table, target_table, copied, pipeline.primary_key_columns,
                 type_change=pipeline.type_change,
             )
+            # A column left out is still the source's: not one it no longer has.
+            gone = [c for c in prepared.not_in_source if c not in schema.columns]
             if prepared.refill:
                 # A rebuilt column is NULL in the rows that existed before its type changed:
                 # this run reads the source in full, as a restart from the beginning would,
@@ -296,15 +317,15 @@ class RunExecutor:
             known_missing = set(pipeline.columns_not_in_source or [])
             schema_changes = list(prepared.changes) + [
                 {"column": c, "change": "no_longer_in_source"}
-                for c in prepared.not_in_source if c not in known_missing
+                for c in gone if c not in known_missing
             ]
-            if set(prepared.not_in_source) != known_missing:
+            if set(gone) != known_missing:
                 # Committed with the run's RUNNING status below, and rolled back with it if the
                 # claim was lost.
                 self._session.execute(
                     sa.update(Pipeline)
                     .where(Pipeline.id == pipeline.id)
-                    .values(columns_not_in_source=prepared.not_in_source or None)
+                    .values(columns_not_in_source=gone or None)
                     .execution_options(synchronize_session=False)
                 )
             self._housekeep(
@@ -326,7 +347,12 @@ class RunExecutor:
             pk_cols = pipeline.primary_key_columns
             max_cursor = None
 
+            kept = set(keep) if keep is not None else None
             for raw_record in source.extract(pipeline.stream, state):
+                if kept is not None:
+                    raw_record = dataclasses.replace(
+                        raw_record, data={k: v for k, v in raw_record.data.items() if k in kept}
+                    )
                 # Per record, not per batch: both are flag reads, and a source that trickles
                 # rows would otherwise keep a revoked or stopping run going until a batch fills.
                 if heartbeat is not None and heartbeat.lost:

@@ -30,6 +30,7 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
     deleteStrategy: 'SOFT_DELETE',
     typeChange: 'REBUILD',
     primaryKey: ['id', 'region'],
+    copiedColumns: null,
     validation: null,
     validationWarning: null,
     onScheduleType: vi.fn(),
@@ -57,6 +58,20 @@ describe('ScheduleStep summary', () => {
     expect(summary).toContain('SOFT_DELETE')
     expect(summary).toContain('REBUILD')
     expect(summary).toContain('id, region')
+  })
+
+  const columnsCell = () =>
+    [...document.querySelectorAll('.summary dt')].find((d) => d.textContent === 'Columns')?.nextElementSibling
+      ?.textContent
+
+  it('says every column is copied, any added later too, when none is left out', () => {
+    setup()
+    expect(columnsCell()).toBe('Every column, and any the source adds later')
+  })
+
+  it('names the columns copied when some are left out', () => {
+    setup({ copiedColumns: ['id', 'region', 'total'] })
+    expect(columnsCell()).toBe('id, region, total')
   })
 
   // UX-28: the summary read "FIXED_INTERVAL · 900s" right under a picker that says 15m.

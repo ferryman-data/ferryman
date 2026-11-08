@@ -8,6 +8,9 @@ function setup(over: Partial<Parameters<typeof KeyStep>[0]> = {}) {
     primaryKey: [] as string[],
     primaryKeyLocked: false,
     onTogglePk: vi.fn(),
+    copied: ['id', 'updated_at'],
+    copyLocked: [] as string[],
+    onToggleCopy: vi.fn(),
     ...over,
   }
   render(<KeyStep {...props} />)
@@ -37,11 +40,39 @@ describe('KeyStep', () => {
 
   it("shows the source's key as fixed and says where it came from", () => {
     const props = setup({ primaryKey: ['id'], primaryKeyLocked: true })
-    const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[]
+    const boxes = screen.getAllByRole('checkbox', { name: /in primary key$/ }) as HTMLInputElement[]
     expect(boxes.map((b) => b.checked)).toEqual([true, false])
     expect(boxes.every((b) => b.disabled)).toBe(true)
     expect(screen.getByText(/taken from the source/i)).toBeInTheDocument()
     fireEvent.click(screen.getByText('updated_at'))
     expect(props.onTogglePk).not.toHaveBeenCalled()
+  })
+
+  it('copies every column until one is unticked, and says one added later is copied too', () => {
+    const props = setup()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /Every column is copied, and any the source adds later/,
+    )
+    fireEvent.click(screen.getByRole('checkbox', { name: 'copy updated_at' }))
+    expect(props.onToggleCopy).toHaveBeenCalledWith('updated_at')
+    expect(props.onTogglePk).not.toHaveBeenCalled()
+  })
+
+  it('says how many are copied once one is left out', () => {
+    setup({ copied: ['id'] })
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /1 of 2 columns are copied; one the source adds later isn't/,
+    )
+    expect((screen.getByRole('checkbox', { name: 'copy updated_at' }) as HTMLInputElement).checked).toBe(
+      false,
+    )
+  })
+
+  it('keeps the key and the cursor copied', () => {
+    const props = setup({ primaryKey: ['id'], copyLocked: ['id', 'updated_at'] })
+    const id = screen.getByRole('checkbox', { name: 'copy id' }) as HTMLInputElement
+    expect(id.checked && id.disabled).toBe(true)
+    fireEvent.click(id)
+    expect(props.onToggleCopy).not.toHaveBeenCalled()
   })
 })

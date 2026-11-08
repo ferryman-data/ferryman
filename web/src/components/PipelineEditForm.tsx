@@ -23,6 +23,7 @@ import {
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
 import { useCan } from '../auth/permissions'
+import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
 
 // No connector catalog yet: one array, as in Wizard.tsx.
 const NO_STRATEGIES: string[] = []
@@ -229,6 +230,27 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
       ? [savedCursor]
       : []
   const cursor = cursorColumn || (cursorColumns?.length === 1 ? cursorColumns[0] : '')
+  // The columns copied as saved (#210); null for every one, any the source adds later too.
+  const savedColumns = (pipeline.read_config as { columns?: string[] } | null)?.columns ?? null
+  // What the user unticked, once they change a box; until then the saved choice stands.
+  const [leftOutEdit, setLeftOutEdit] = useState<string[] | null>(null)
+  const columnNames = Object.keys(columns)
+  const leftOut = leftOutEdit ?? (savedColumns ? columnNames.filter((c) => !savedColumns.includes(c)) : [])
+  const alwaysCopied = [...primaryKey, ...(readStrategy === 'INCREMENTAL' && cursor ? [cursor] : [])]
+  const copied = copiedColumns(columnNames, leftOut, alwaysCopied)
+  // Untouched, the saved list goes back as it was, with a new key or cursor added: rebuilt from the
+  // columns the table has now, it would turn into "every column" once the source dropped the ones
+  // left out.
+  const columnsSent =
+    leftOutEdit !== null
+      ? columnsChoice(columnNames, leftOut, alwaysCopied)
+      : savedColumns
+        ? [...savedColumns, ...alwaysCopied.filter((c) => !savedColumns.includes(c))]
+        : undefined
+  // Columns copied again after being left out: the rows already copied have none of their values.
+  const copiedAgain = savedColumns && schemaKnown ? copied.filter((c) => !savedColumns.includes(c)) : []
+  const [refill, setRefill] = useState(false)
+  const offerRefill = copiedAgain.length > 0 && readStrategy !== 'FULL_LOAD'
 
   const canSave =
     Boolean(name.trim()) &&
@@ -244,6 +266,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     const config: Record<string, unknown> = {}
     if (readStrategy === 'INCREMENTAL') config.cursor_column = cursor
     if (Object.keys(readOptionsEdit).length > 0) config.options = readOptionsEdit
+    if (columnsSent) config.columns = columnsSent
     return Object.keys(config).length > 0 ? config : null
   }
 
@@ -273,6 +296,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         max_retries: maxRetries,
         retry_delay_seconds: retryDelaySeconds,
       })
+      if (offerRefill && refill) await api.setRestart(pipeline.id, { from: 'start' })
       toast.success(`${name}: pipeline updated`)
       onSaved()
     } catch (err) {
@@ -355,12 +379,32 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
               primaryKey={primaryKey}
               primaryKeyLocked={keyLocked}
               onTogglePk={togglePk}
+              copied={copied}
+              copyLocked={alwaysCopied}
+              onToggleCopy={(col) => setLeftOutEdit(toggled(leftOut, col))}
             />
           ) : (
             <div className="key-field">
               <div className="label">Primary key — the dedup key</div>
               <p className="mono">{pipeline.primary_key_columns.join(', ')}</p>
             </div>
+          )}
+          {offerRefill && (
+            <label className="toggle-field">
+              Restart from the beginning after saving, so the rows already copied get {copiedAgain.join(', ')}
+              <span className="switch">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label="Restart from the beginning after saving"
+                  checked={refill}
+                  onChange={(e) => setRefill(e.target.checked)}
+                />
+                <span className="track" aria-hidden>
+                  <span className="knob" />
+                </span>
+              </span>
+            </label>
           )}
           {schemaNotices.map((n) => (
             <p key={n} className="error small" role="status">
