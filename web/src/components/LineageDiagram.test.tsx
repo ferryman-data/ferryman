@@ -100,6 +100,28 @@ describe('LineageDiagram', () => {
     expect(card('refunds')).toHaveClass('on')
   })
 
+  it('redraws its lines when any card changes size, not only the whole diagram', () => {
+    const observed: Element[] = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe(el: Element) {
+          observed.push(el)
+        }
+        disconnect() {}
+      },
+    )
+    try {
+      draw(tableLineage(pipelines, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
+      const cards = screen.getAllByRole('listitem')
+      expect(cards).toHaveLength(6)
+      for (const card of cards) expect(observed).toContain(card)
+      expect(observed).toContain(document.querySelector('.lineage'))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('draws the lines for sight only', () => {
     draw(connectionLineage(pipelines), ['Read from', 'Written to'])
     expect(document.querySelector('svg.lineage-lines')).toHaveAttribute('aria-hidden', 'true')

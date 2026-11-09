@@ -53,13 +53,15 @@ export default function LineageDiagram({
     )
   }, [lineage])
 
-  // Drawn after layout, and again whenever the diagram's size changes (a window resized, a font
-  // loaded, a name wrapping onto another line).
+  // Drawn after layout, and again whenever the diagram or any card changes size (a window resized,
+  // a font loaded, a name wrapping onto another line). A card in a shorter column can grow while
+  // the diagram, as tall as its tallest column, stays the same size, and still move its lines.
   useLayoutEffect(() => {
     const frame = requestAnimationFrame(measure)
     if (typeof ResizeObserver === 'undefined' || !box.current) return () => cancelAnimationFrame(frame)
     const observer = new ResizeObserver(() => measure())
     observer.observe(box.current)
+    for (const card of cards.current.values()) observer.observe(card)
     return () => {
       cancelAnimationFrame(frame)
       observer.disconnect()
