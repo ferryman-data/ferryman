@@ -20,6 +20,20 @@ export default defineConfig({
   // Every other dead link fails the build; links to the local stack (localhost:5180) are meant.
   ignoreDeadLinks: 'localhostLinks',
   lastUpdated: false,
+  markdown: {
+    // CHANGELOG.md is written from commit messages, which are text: an angle-bracketed word in
+    // one (FERRYMAN_SECRET_<NAME>) is shown as written, never read as HTML, which Vue then fails
+    // to compile.
+    config(md) {
+      for (const rule of ['html_inline', 'html_block'] as const) {
+        const render = md.renderer.rules[rule]!
+        md.renderer.rules[rule] = (tokens, idx, options, env, self) =>
+          env.relativePath === 'changelog.md'
+            ? md.utils.escapeHtml(tokens[idx].content)
+            : render(tokens, idx, options, env, self)
+      }
+    },
+  },
   themeConfig: {
     search: { provider: 'local' },
     nav: [{ text: `v${version}`, link: '/changelog' }],

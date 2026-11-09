@@ -303,3 +303,10 @@ Issue #106, from the 2026-10-27 audit.
 - **What else moved:** Playwright now needs Node 20 or later (CI's `e2e` job runs 22), and it dropped its nested optional `fsevents`, which only macOS used.
 - **Now:** `e2e` runs on `ubuntu-latest` again, like every other job.
 - **Checked locally:** all 23 specs pass and the screenshot spec loads. The sandbox can't download build 1248, so the local run used its pre-installed build 1243 through `executablePath`; CI's run is the first on build 1248 and on 26.04. On a developer machine, `npx playwright install chromium` after `npm ci` fetches the matching build, as the README says.
+
+## The changelog page shows commit text as written (2026-11-09)
+
+- **Found:** the release PR for 0.17.0 failed CI's `docs` job: `changelog.md (12:17): Element is missing end tag.` The rename's `BREAKING CHANGE:` footer named `FERRYMAN_SECRET_<NAME>`, release-please copied it into `CHANGELOG.md`, and the guide includes that file, so Vue read `<NAME>` as an element (as with `<name>` on 2026-10-28). The release would have failed the same way publishing the guide.
+- **Not fixable at the source:** the commit was on `master`, and release-please rewrites `CHANGELOG.md` on its branch each time it updates the PR.
+- **Fixed in the guide:** on the changelog page only, markdown-it's `html_inline` and `html_block` render their text escaped (`.vitepress/config.mts`), since a commit message is text, never markup. Other pages keep HTML.
+- **Checked:** the guide built from the release branch's `CHANGELOG.md` failed before the change and builds after it, showing `FERRYMAN_SECRET_&lt;NAME&gt;`; it builds from `master`'s too.
