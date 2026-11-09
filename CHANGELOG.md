@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.17.0](https://github.com/ferryman-data/ferryman/compare/v0.16.1...v0.17.0) (2026-11-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* DataRoute is now Ferryman. Before upgrading:
+    - Rename every DATAROUTE_* variable to FERRYMAN_* on the API, the workers, the scheduler and the
+      migration step, env-backed secrets included (DATAROUTE_SECRET_<NAME> becomes
+      FERRYMAN_SECRET_<NAME>). The old names are never read, and a process that finds one set refuses
+      to start and names it.
+    - Pull ghcr.io/ferryman-data/ferryman-{api,worker,scheduler,web}; ghcr.io/nathan-sauer/dataroute-*
+      gets no new releases.
+    - Prometheus metrics are renamed from dataroute_* to ferryman_*: update dashboards, alert rules and
+      recording rules.
+    - The commands are ferryman-worker, ferryman-scheduler, ferryman-api and ferryman-rotate-secrets;
+      log records come from the ferryman.* loggers.
+    - The Catalog API's table field `dataroute` is now `ferryman`.
+    - AWS cloud credentials assume their role with RoleSessionName "ferryman": update any trust policy
+      that tests sts:RoleSessionName.
+    - Alert messages start with "Ferryman:" and are sent with User-Agent Ferryman-alerts.
+    - The guide moves to https://ferryman-data.github.io/ferryman/.
+    - The local compose stack's control-plane database is now `ferryman`; Running locally says how to
+      keep an existing volume.
+
+### Features
+
+* rename the product to Ferryman ([f90aa1b](https://github.com/ferryman-data/ferryman/commit/f90aa1be5162fcb90421a93e0534a926d8c45424))
+
 ## [0.16.1](https://github.com/nathan-sauer/DataRoute/compare/v0.16.0...v0.16.1) (2026-11-09)
 
 
