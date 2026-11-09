@@ -1,4 +1,4 @@
-import type { FlowPipeline, FlowWindow } from '../api/client'
+import type { FlowPipeline, FlowWindow, Place } from '../api/client'
 import { isActive, statusLabel } from './runs'
 import { placeText } from './target'
 
@@ -42,6 +42,12 @@ export const writesText = (p: FlowPipeline) =>
   placeText(p.writes_to.namespace, p.writes_to.table, p.writes_to.separator)
 
 const connectionName = (name: string | null) => name ?? 'Unknown connection'
+
+// A table's identity on one side of the diagram: its connection, namespace and name kept apart.
+// Joined for display they can coincide: `sales` + `orders.archive` and `sales.orders` + `archive`
+// are both `sales.orders.archive`.
+const tableKey = (side: 'source' | 'destination', connectionId: string, place: Place) =>
+  JSON.stringify([side, connectionId, place.namespace, place.table])
 
 // One card of the diagram. A connection opens to its tables, a pipeline links to its page, a
 // table is only shown.
@@ -170,14 +176,14 @@ export function tableLineage(pipelines: FlowPipeline[], connectionId: string): L
   const links: LineageLink[] = []
   for (const p of pipelinesOf(pipelines, connectionId)) {
     const ends = [
-      [sources, 'source', p.source_connection_id, p.source_connection_name, p.source_connector, readsText(p)],
+      [sources, 'source', p.source_connection_id, p.source_connection_name, p.source_connector, p.reads_from],
       [
         destinations,
         'destination',
         p.destination_connection_id,
         p.destination_connection_name,
         p.destination_connector,
-        writesText(p),
+        p.writes_to,
       ],
     ] as const
     for (const [column, side, id, connection, connector, place] of ends)
@@ -185,8 +191,8 @@ export function tableLineage(pipelines: FlowPipeline[], connectionId: string): L
         column,
         {
           kind: 'table',
-          key: `${side}|${id}|${place}`,
-          name: place,
+          key: tableKey(side, id, place),
+          name: placeText(place.namespace, place.table, place.separator),
           connector,
           connection: connectionName(connection),
           side,
@@ -207,8 +213,8 @@ export function tableLineage(pipelines: FlowPipeline[], connectionId: string): L
       rows: p.rows,
     })
     const failing = s.tone === 'fail'
-    links.push({ from: `source|${p.source_connection_id}|${readsText(p)}`, to: key, failing })
-    links.push({ from: key, to: `destination|${p.destination_connection_id}|${writesText(p)}`, failing })
+    links.push({ from: tableKey('source', p.source_connection_id, p.reads_from), to: key, failing })
+    links.push({ from: key, to: tableKey('destination', p.destination_connection_id, p.writes_to), failing })
   }
   return { columns: ordered([sources, middle, destinations], links), links }
 }

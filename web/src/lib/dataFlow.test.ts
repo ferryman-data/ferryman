@@ -21,6 +21,9 @@ const pipe = (over: Partial<FlowPipeline> & { id: string }): FlowPipeline => ({
 
 const run = (status: string) => ({ id: 'r', status, queued_at: null, completed_at: null })
 const names = (column: { name: string }[]) => column.map((n) => n.name)
+// A table card's key, as the lineage makes it: its side, connection, namespace and name apart.
+const table = (side: string, connection: string, namespace: string, name: string) =>
+  JSON.stringify([side, connection, namespace, name])
 
 describe('standing', () => {
   it('says a paused or disabled pipeline first, then how its last run went', () => {
@@ -117,8 +120,8 @@ describe('tableLineage', () => {
     ])
     expect(names(written)).toEqual(['dst.orders'])
     expect(lineage.links).toEqual([
-      { from: 'source|src|sales.orders', to: 'pipeline|orders', failing: false },
-      { from: 'pipeline|orders', to: 'destination|wh|dst.orders', failing: false },
+      { from: table('source', 'src', 'sales', 'orders'), to: 'pipeline|orders', failing: false },
+      { from: 'pipeline|orders', to: table('destination', 'wh', 'dst', 'orders'), failing: false },
     ])
   })
 
@@ -138,6 +141,18 @@ describe('tableLineage', () => {
     )
     expect(names(lineage.columns[0])).toContain('dst.t')
     expect(names(lineage.columns[2])).toContain('dst.t')
+  })
+
+  it('keeps apart two tables whose names read the same once joined', () => {
+    const lineage = tableLineage(
+      [
+        pipe({ id: 'a', reads_from: { namespace: 'sales', table: 'orders.archive', separator: '.' } }),
+        pipe({ id: 'b', reads_from: { namespace: 'sales.orders', table: 'archive', separator: '.' } }),
+      ],
+      'src',
+    )
+    expect(names(lineage.columns[0])).toEqual(['sales.orders.archive', 'sales.orders.archive'])
+    expect(lineage.columns[0].map((n) => n.kind === 'table' && n.pipelines)).toEqual([1, 1])
   })
 
   it('joins a table two pipelines read to both, and counts them', () => {
@@ -165,12 +180,10 @@ describe('pathOf', () => {
       [pipe({ id: 'a' }), pipe({ id: 'b', reads_from: { namespace: 'sales', table: 'a' } })],
       'src',
     )
-    expect([...pathOf(lineage, 'pipeline|a')].sort()).toEqual([
-      'destination|wh|dst.a',
-      'pipeline|a',
-      'source|src|sales.a',
-    ])
-    expect(pathOf(lineage, 'source|src|sales.a').size).toBe(5)
+    expect([...pathOf(lineage, 'pipeline|a')].sort()).toEqual(
+      [table('destination', 'wh', 'dst', 'a'), 'pipeline|a', table('source', 'src', 'sales', 'a')].sort(),
+    )
+    expect(pathOf(lineage, table('source', 'src', 'sales', 'a')).size).toBe(5)
   })
 })
 
