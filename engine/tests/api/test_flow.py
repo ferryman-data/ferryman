@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from dataroute.db.models.connection import Connection
@@ -8,6 +9,7 @@ from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.db.models.tenant import Tenant
 from dataroute.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
+from dataroute.api import flow as flow_service
 from tests.api.conftest import login
 
 
@@ -112,3 +114,27 @@ def test_flow_says_where_the_totals_start_only_inside_the_window(client, user, a
 def test_flow_refuses_another_window(client, user):
     login(client, user)
     assert client.get("/flow", params={"window": "1y"}).status_code == 422
+
+
+def test_flow_counts_a_run_that_finishes_while_it_is_read(client, user, api_engine, monkeypatch):
+    # A run reported as finished must have its rows in the totals: the page stops asking once
+    # nothing is in flight, so rows missing then stay missing.
+    pid = _pipeline(api_engine, user.tenant_id)
+    _runs(api_engine, user.tenant_id, pid, (1, RunStatus.RUNNING, None))
+    reads_latest = flow_service._latest_runs
+
+    def finishing_meanwhile(session, ids):
+        session.execute(
+            update(PipelineRun)
+            .where(PipelineRun.pipeline_id == pid)
+            .values(status=RunStatus.SUCCEEDED, records_extracted=50)
+        )
+        session.flush()
+        return reads_latest(session, ids)
+
+    monkeypatch.setattr(flow_service, "_latest_runs", finishing_meanwhile)
+    login(client, user)
+    [p] = _flow(client)["pipelines"]
+    assert p["last_run"]["status"] == "SUCCEEDED"
+    assert (p["rows"], p["succeeded_runs"]) == (50, 1)
+
