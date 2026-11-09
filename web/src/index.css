@@ -124,6 +124,8 @@
   --danger: #ff6b6b;
   --info: #54c7ec;
   --code-bg: #08090b;
+  /* The Data flow diagram's canvas: below the cards on it, as the page is below a card. */
+  --canvas: var(--bg);
 
   /* Radii: tags 4, controls 6, containers and overlays 8, dots and switches full. */
   --radius-sm: 4px;
@@ -205,6 +207,8 @@
   --danger: #d62323; /* ≥4.5:1 on --surface-2 */
   --info: #0369a1;
   --code-bg: #f2f2ee;
+  /* White cards on the near-white page don't stand out: the canvas is the second surface. */
+  --canvas: var(--surface-2);
 
   --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.05);
   --shadow: 0 1px 3px rgba(24, 24, 27, 0.08);
@@ -2722,6 +2726,13 @@ td.empty .empty-action {
   display: grid;
   column-gap: var(--space-12);
   min-width: 0;
+  padding: var(--space-5) var(--space-6) var(--space-6);
+  background-color: var(--canvas);
+  /* A faint dot grid: the canvas the cards are laid on. */
+  background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
+  background-size: var(--space-4) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
 }
 .lineage.cols-2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2769,15 +2780,30 @@ td.empty .empty-action {
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border-container);
-  border-left-width: 2px;
+  border-left-width: 3px;
   border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
   font: inherit;
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   text-align: left;
 }
-.lineage-card.fail {
+.lineage-card.fail,
+.lineage-card.tone-fail {
   border-left-color: var(--danger);
+}
+/* A pipeline's edge is its status's color, as its status dot is; the words say it too. */
+.lineage-card.tone-ok {
+  border-left-color: var(--ok);
+}
+.lineage-card.tone-paused {
+  border-left-color: var(--warn);
+}
+.lineage-card.tone-running {
+  border-left-color: var(--info);
+}
+.lineage-card.tone-idle {
+  border-left-color: var(--border-strong);
 }
 .lineage-card.action,
 .lineage-card.clickable {
@@ -2787,8 +2813,18 @@ td.empty .empty-action {
   background: var(--highlight);
   border-color: var(--border-strong);
 }
-.lineage-card.fail.on {
+.lineage-card.fail.on,
+.lineage-card.tone-fail.on {
   border-left-color: var(--danger);
+}
+.lineage-card.tone-ok.on {
+  border-left-color: var(--ok);
+}
+.lineage-card.tone-paused.on {
+  border-left-color: var(--warn);
+}
+.lineage-card.tone-running.on {
+  border-left-color: var(--info);
 }
 .lineage-name {
   display: flex;
@@ -2797,6 +2833,22 @@ td.empty .empty-action {
   min-width: 0;
   font-weight: var(--fw-medium);
   overflow-wrap: anywhere;
+}
+/* What the card is, in a small tinted square: the connector's kind, or a pipeline. */
+.lineage-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--h-xs);
+  height: var(--h-xs);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+.lineage-icon .connector-icon {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
 }
 .lineage-meta {
   display: flex;
@@ -2826,8 +2878,20 @@ td.empty .empty-action {
   stroke: var(--text);
   stroke-width: 2;
 }
-.lineage-link.fail.on {
+.lineage-link.fail-on {
   stroke: var(--danger);
+  stroke-dasharray: 6 4;
+  stroke-width: 2;
+}
+.lineage-marker {
+  fill: var(--muted);
+}
+.lineage-marker.fail,
+.lineage-marker.fail-on {
+  fill: var(--danger);
+}
+.lineage-marker.on {
+  fill: var(--text);
 }
 .chart-legend .line-swatch {
   width: var(--space-4);

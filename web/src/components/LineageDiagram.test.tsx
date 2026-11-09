@@ -122,6 +122,37 @@ describe('LineageDiagram', () => {
     }
   })
 
+  it("edges each pipeline's card in its status's tone, beside the status in words", () => {
+    draw(tableLineage(pipelines, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
+    const card = (name: string) => screen.getByRole('link', { name }).closest('.lineage-card')!
+    expect(card('orders')).toHaveClass('tone-ok')
+    expect(card('refunds')).toHaveClass('tone-fail')
+    expect(within(card('refunds') as HTMLElement).getByText('Failed')).toBeInTheDocument()
+  })
+
+  it("ends each line in an arrowhead the diagram defines, in the line's own kind", () => {
+    const box = { left: 0, top: 0, right: 100, bottom: 40, width: 100, height: 40, x: 0, y: 0 }
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ ...box, toJSON: () => box })
+    vi.stubGlobal('requestAnimationFrame', (run: () => void) => {
+      run()
+      return 0
+    })
+    try {
+      draw(tableLineage(pipelines, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
+      const lines = [...document.querySelectorAll<SVGPathElement>('path.lineage-link')]
+      expect(lines).toHaveLength(4)
+      for (const line of lines) {
+        const id = line.getAttribute('marker-end')!.match(/^url\(#(.+)\)$/)![1]
+        const marker = document.getElementById(id)!
+        expect(marker.tagName.toLowerCase()).toBe('marker')
+        expect(marker).toHaveClass(line.classList.contains('fail') ? 'fail' : 'lineage-marker')
+      }
+      expect(lines.filter((l) => l.classList.contains('fail'))).toHaveLength(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('draws the lines for sight only', () => {
     draw(connectionLineage(pipelines), ['Read from', 'Written to'])
     expect(document.querySelector('svg.lineage-lines')).toHaveAttribute('aria-hidden', 'true')
