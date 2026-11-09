@@ -107,13 +107,25 @@ function add<T extends LineageNode>(column: Column, node: T, merge: (found: T) =
 // lines between them cross as little as one pass can make them.
 function ordered(columns: Column[], links: LineageLink[]): LineageNode[][] {
   const placed = new Map<string, number>()
-  return columns.map((column, i) => {
-    const at = (n: LineageNode) => {
-      if (i === 0) return 0
-      const from = links.filter((l) => l.to === n.key).map((l) => placed.get(l.from) ?? 0)
-      return from.length ? from.reduce((a, b) => a + b, 0) / from.length : 0
+  return columns.map((column) => {
+    // Each card's mean place among the cards it is joined from, worked out in one pass over the
+    // links, so the sort compares numbers it looks up rather than scanning the links each time.
+    const sums = new Map<string, { total: number; count: number }>()
+    for (const l of links) {
+      const from = placed.get(l.from)
+      if (from === undefined || !column.has(l.to)) continue
+      const sum = sums.get(l.to) ?? { total: 0, count: 0 }
+      sums.set(l.to, { total: sum.total + from, count: sum.count + 1 })
     }
-    const nodes = [...column.values()].sort((a, b) => at(a) - at(b) || a.name.localeCompare(b.name))
+    const at = new Map(
+      [...column.keys()].map((key) => {
+        const sum = sums.get(key)
+        return [key, sum ? sum.total / sum.count : 0]
+      }),
+    )
+    const nodes = [...column.values()].sort(
+      (a, b) => at.get(a.key)! - at.get(b.key)! || a.name.localeCompare(b.name),
+    )
     nodes.forEach((n, index) => placed.set(n.key, index))
     return nodes
   })
