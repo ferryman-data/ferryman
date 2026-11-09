@@ -925,7 +925,7 @@ def test_the_catalog_lists_a_schemas_tables_and_marks_the_ones_dataroute_made(cf
 def test_the_catalog_describes_a_table_and_knows_one_it_lacks(cfg):
     _sql(cfg, "CREATE TABLE {s}.orders (region nvarchar(10) NOT NULL, id int NOT NULL, note varchar(20) NULL, "
               "total numeric(10,2) NULL, price decimal(8,3) NULL, CONSTRAINT pk_orders PRIMARY KEY (id, region))")
-    _sql(cfg, "INSERT INTO {s}.orders VALUES (N'eu', 1, NULL)")
+    _sql(cfg, "INSERT INTO {s}.orders (region, id, note) VALUES (N'eu', 1, NULL)")
     dest = _dest(cfg)
     try:
         table = dest.describe_table(cfg["schema"], "orders")
