@@ -73,7 +73,10 @@ export default function DataFlow() {
     requestAnimationFrame(() => heading.current?.focus())
   }
 
-  const pipelines = flow?.pipelines ?? null
+  // An answer for another window is never shown under this one's name: until this window's
+  // arrives, or if it fails, there is none.
+  const current = flow?.window === flowWindow ? flow : null
+  const pipelines = current?.pipelines ?? null
   // A connection no pipeline uses any more (or a stale link) shows every connection instead.
   const connection =
     chosen && pipelines
@@ -153,8 +156,8 @@ export default function DataFlow() {
           Rows are those successful runs read {windowLabel}. A full load reads its whole table on every run,
           so its count stays high when nothing changed. Point at or focus a card to follow its lines.
           {!focus && ' Choose a connection to see its tables and pipelines.'}
-          {flow?.counted_since &&
-            ` The oldest run kept is from ${shortWhen(flow.counted_since)}: the totals start there.`}
+          {current?.counted_since &&
+            ` The oldest run kept is from ${shortWhen(current.counted_since)}: the totals start there.`}
         </p>
         {lineage &&
           lineage.columns[0].length > 0 &&

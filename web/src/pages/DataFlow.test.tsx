@@ -98,6 +98,20 @@ describe('DataFlow', () => {
     expect(screen.getByText(/Rows are those successful runs read in the last 7 days\./)).toBeInTheDocument()
   })
 
+  it("never shows one window's rows under another's name, even when the new one fails", async () => {
+    const call = open()
+    await waitFor(() => expect(names()).toHaveLength(3))
+    call.mockRejectedValue(new ApiError(500, 'boom'))
+    fireEvent.click(screen.getByLabelText('Window'))
+    const week = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
+      (o) => o.querySelector('.select-label')?.textContent === 'Last 7 days',
+    )
+    fireEvent.click(week!)
+    expect(await screen.findByText(/boom/)).toBeInTheDocument()
+    expect(screen.queryByText('1,500')).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Read from' })).toBeNull()
+  })
+
   it("shows a chosen connection's pipelines, and goes back to every connection", async () => {
     open('/flow?connection=lake')
     await waitFor(() => expect(names()).toEqual(['files']))
