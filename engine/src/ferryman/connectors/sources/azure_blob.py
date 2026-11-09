@@ -4,7 +4,6 @@ import io
 import itertools
 import json
 import logging
-import math
 import posixpath
 import re
 import threading
@@ -33,6 +32,7 @@ from ferryman.connectors.blob import (
     parse_sas,
 )
 from ferryman.connectors.endpoints import check_endpoint
+from ferryman.connectors.json_values import _fit, _json_text, _json_type, _wider
 from ferryman.enums import DiscoveryMode, Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -94,7 +94,6 @@ _FEED_SETTLE = timedelta(minutes=30)
 # listing a folder of 465,000 files took 4.5 minutes, and the wizard asked for it on every change.
 _SETUP_NAMES = 5000
 _FEED_LOOKBACK = timedelta(hours=2)
-_INT_RANGES = {"smallint": 1 << 15, "integer": 1 << 31, "bigint": 1 << 63}
 
 
 log = logging.getLogger(__name__)
@@ -181,109 +180,6 @@ class _RangeFile(io.RawIOBase):
         buffer[: len(data)] = data
         self._pos += len(data)
         return len(data)
-
-
-def _json_text(value) -> str:
-    # JSON as written by hand: json.dumps can't keep a Decimal a number, and parsing JSON Lines
-    # with Decimals is what keeps 0.1 from becoming 0.1000000000000000055. U+0000 is dropped,
-    # since Postgres's jsonb refuses it.
-    if isinstance(value, dict):
-        return "{" + ",".join(f"{_json_text(str(k))}:{_json_text(v)}" for k, v in value.items()) + "}"
-    if isinstance(value, (list, tuple)):
-        return "[" + ",".join(_json_text(v) for v in value) + "]"
-    if value is None or isinstance(value, bool):
-        return json.dumps(value)
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, Decimal):
-        return str(value) if value.is_finite() else json.dumps(str(value))
-    if isinstance(value, float):
-        return json.dumps(value) if math.isfinite(value) else json.dumps(str(value))
-    if isinstance(value, (datetime, date, time)):
-        return json.dumps(value.isoformat())
-    if isinstance(value, bytes):
-        return json.dumps("\\x" + value.hex())
-    return json.dumps(str(value).replace("\x00", ""))
-
-
-def _base(pg_type: str) -> str:
-    return pg_type.split("(")[0]
-
-
-_INTEGERS = ("smallint", "integer", "bigint")
-_FLOATS = ("real", "double precision")
-
-
-def _wider(a: str | None, b: str | None) -> str | None:
-    # The type that holds both, when files disagree; text when nothing narrower does.
-    if a is None or a == b:
-        return b
-    if b is None:
-        return a
-    ba, bb = _base(a), _base(b)
-    if ba in _INTEGERS and bb in _INTEGERS:
-        return max(ba, bb, key=_INTEGERS.index)
-    numbers = (*_INTEGERS, "numeric")
-    if ba in numbers and bb in numbers:
-        return "numeric"
-    if ba in (*numbers, *_FLOATS) and bb in (*numbers, *_FLOATS):
-        return "double precision"
-    return "text"
-
-
-def _json_type(value) -> str | None:
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return "boolean"
-    if isinstance(value, int):
-        return "bigint" if -(1 << 63) <= value < (1 << 63) else "numeric"
-    if isinstance(value, Decimal):
-        return "numeric"
-    if isinstance(value, str):
-        return "text"
-    return "jsonb"
-
-
-def _fit(value, pg_type: str):
-    # The value as the column's type takes it; ValueError when it doesn't fit, which a file
-    # outside the sampled ones can do.
-    if value is None:
-        return None
-    base = _base(pg_type)
-    if base == "text":
-        if isinstance(value, str):
-            return value
-        if isinstance(value, (datetime, date, time)):
-            return value.isoformat()
-        if isinstance(value, bytes):
-            return "\\x" + value.hex()
-        return _json_text(value)
-    if base == "jsonb":
-        return JsonText(_json_text(value))
-    if isinstance(value, bool):
-        if base == "boolean":
-            return value
-        raise ValueError
-    if base in _INT_RANGES:
-        if isinstance(value, int) and -_INT_RANGES[base] <= value < _INT_RANGES[base]:
-            return value
-        raise ValueError
-    if base == "numeric" and isinstance(value, (int, Decimal)):
-        return value
-    if base in _FLOATS and isinstance(value, (int, float, Decimal)):
-        return value
-    if base == "timestamp with time zone" and isinstance(value, datetime) and value.tzinfo is not None:
-        return value
-    if base == "timestamp without time zone" and isinstance(value, datetime) and value.tzinfo is None:
-        return value
-    if base == "date" and isinstance(value, date) and not isinstance(value, datetime):
-        return value
-    if base == "time without time zone" and isinstance(value, time):
-        return value
-    if base == "bytea" and isinstance(value, bytes):
-        return value
-    raise ValueError
 
 
 def _no_constants(name: str):
