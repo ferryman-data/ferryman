@@ -495,100 +495,6 @@ wheels = [
 ]
 
 [[package]]
-name = "ferryman-engine"
-version = "0.16.1"
-source = { editable = "." }
-dependencies = [
-    { name = "alembic" },
-    { name = "cryptography" },
-    { name = "jsonschema" },
-    { name = "prometheus-client" },
-    { name = "psycopg2-binary" },
-    { name = "pydantic-settings" },
-    { name = "sqlalchemy" },
-]
-
-[package.optional-dependencies]
-api = [
-    { name = "argon2-cffi" },
-    { name = "fastapi" },
-    { name = "itsdangerous" },
-    { name = "uvicorn", extra = ["standard"] },
-]
-aws = [
-    { name = "botocore" },
-]
-azureblob = [
-    { name = "deltalake" },
-    { name = "fastavro" },
-    { name = "pyarrow" },
-    { name = "urllib3" },
-]
-azuresql = [
-    { name = "pyodbc" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "argon2-cffi" },
-    { name = "azure-storage-blob" },
-    { name = "botocore" },
-    { name = "deltalake" },
-    { name = "fastapi" },
-    { name = "fastavro" },
-    { name = "httpx" },
-    { name = "hypothesis" },
-    { name = "itsdangerous" },
-    { name = "pyarrow" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "pytest-mock" },
-    { name = "testcontainers" },
-    { name = "uvicorn", extra = ["standard"] },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "alembic", specifier = ">=1.13" },
-    { name = "argon2-cffi", marker = "extra == 'api'", specifier = ">=25.1.0" },
-    { name = "botocore", marker = "extra == 'aws'", specifier = ">=1.35" },
-    { name = "cryptography", specifier = ">=48.0.0" },
-    { name = "deltalake", marker = "extra == 'azureblob'", specifier = ">=1.6" },
-    { name = "fastapi", marker = "extra == 'api'", specifier = ">=0.136.3" },
-    { name = "fastavro", marker = "extra == 'azureblob'", specifier = ">=1.9" },
-    { name = "itsdangerous", marker = "extra == 'api'", specifier = ">=2.2.0" },
-    { name = "jsonschema", specifier = ">=4.26.0" },
-    { name = "prometheus-client", specifier = ">=0.21" },
-    { name = "psycopg2-binary", specifier = ">=2.9" },
-    { name = "pyarrow", marker = "extra == 'azureblob'", specifier = ">=17" },
-    { name = "pydantic-settings", specifier = ">=2.4" },
-    { name = "pyodbc", marker = "extra == 'azuresql'", specifier = ">=5.0" },
-    { name = "sqlalchemy", specifier = ">=2.0" },
-    { name = "urllib3", marker = "extra == 'azureblob'", specifier = ">=2.2" },
-    { name = "uvicorn", extras = ["standard"], marker = "extra == 'api'", specifier = ">=0.48.0" },
-]
-provides-extras = ["azuresql", "api", "aws", "azureblob"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "argon2-cffi", specifier = ">=25.1.0" },
-    { name = "azure-storage-blob", specifier = ">=12.20" },
-    { name = "botocore", specifier = ">=1.35" },
-    { name = "deltalake", specifier = ">=1.6" },
-    { name = "fastapi", specifier = ">=0.136.3" },
-    { name = "fastavro", specifier = ">=1.9" },
-    { name = "httpx", specifier = ">=0.28.1" },
-    { name = "hypothesis", specifier = ">=6.155.1" },
-    { name = "itsdangerous", specifier = ">=2.2.0" },
-    { name = "pyarrow", specifier = ">=17" },
-    { name = "pytest", specifier = ">=8.0" },
-    { name = "pytest-cov", specifier = ">=5.0" },
-    { name = "pytest-mock", specifier = ">=3.12" },
-    { name = "testcontainers", specifier = ">=4.14.2" },
-    { name = "uvicorn", extras = ["standard"], specifier = ">=0.48.0" },
-]
-
-[[package]]
 name = "deltalake"
 version = "1.6.6"
 source = { registry = "https://pypi.org/simple" }
@@ -687,6 +593,100 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/e8/bb/f11d2f30748b3c1fa081b1ea4affdb3d4ccb9e6fab29918fd4ffee6242f6/fastavro-1.13.1-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:ffa147df1278b8a849586da1f2b520e856e78ea797edc4c974c8bb1e6b4bfd66", size = 3499046, upload-time = "2026-10-08T00:29:25.56Z" },
     { url = "https://files.pythonhosted.org/packages/90/ac/8cceb95481e5dfd5aa51897d18ded758aeb1c1066dce63cdccdaf3c2a43d/fastavro-1.13.1-cp315-cp315-win_amd64.whl", hash = "sha256:90049246bc000da01715194e038da1121a24288c702a8482cc660069a41aacba", size = 474394, upload-time = "2026-10-08T00:29:27.088Z" },
     { url = "https://files.pythonhosted.org/packages/2c/79/d30c3781c4ab25cd28e9ecb595005210b7dcefe012a7e8ee40557ac58b98/fastavro-1.13.1-cp315-cp315-win_arm64.whl", hash = "sha256:f59980a60ecc1bce5a9a0f95116bd05928936514f199e127770b7afc7d423842", size = 436781, upload-time = "2026-10-08T00:29:28.214Z" },
+]
+
+[[package]]
+name = "ferryman-engine"
+version = "0.17.0"
+source = { editable = "." }
+dependencies = [
+    { name = "alembic" },
+    { name = "cryptography" },
+    { name = "jsonschema" },
+    { name = "prometheus-client" },
+    { name = "psycopg2-binary" },
+    { name = "pydantic-settings" },
+    { name = "sqlalchemy" },
+]
+
+[package.optional-dependencies]
+api = [
+    { name = "argon2-cffi" },
+    { name = "fastapi" },
+    { name = "itsdangerous" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+aws = [
+    { name = "botocore" },
+]
+azureblob = [
+    { name = "deltalake" },
+    { name = "fastavro" },
+    { name = "pyarrow" },
+    { name = "urllib3" },
+]
+azuresql = [
+    { name = "pyodbc" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "argon2-cffi" },
+    { name = "azure-storage-blob" },
+    { name = "botocore" },
+    { name = "deltalake" },
+    { name = "fastapi" },
+    { name = "fastavro" },
+    { name = "httpx" },
+    { name = "hypothesis" },
+    { name = "itsdangerous" },
+    { name = "pyarrow" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "pytest-mock" },
+    { name = "testcontainers" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alembic", specifier = ">=1.13" },
+    { name = "argon2-cffi", marker = "extra == 'api'", specifier = ">=25.1.0" },
+    { name = "botocore", marker = "extra == 'aws'", specifier = ">=1.35" },
+    { name = "cryptography", specifier = ">=48.0.0" },
+    { name = "deltalake", marker = "extra == 'azureblob'", specifier = ">=1.6" },
+    { name = "fastapi", marker = "extra == 'api'", specifier = ">=0.136.3" },
+    { name = "fastavro", marker = "extra == 'azureblob'", specifier = ">=1.9" },
+    { name = "itsdangerous", marker = "extra == 'api'", specifier = ">=2.2.0" },
+    { name = "jsonschema", specifier = ">=4.26.0" },
+    { name = "prometheus-client", specifier = ">=0.21" },
+    { name = "psycopg2-binary", specifier = ">=2.9" },
+    { name = "pyarrow", marker = "extra == 'azureblob'", specifier = ">=17" },
+    { name = "pydantic-settings", specifier = ">=2.4" },
+    { name = "pyodbc", marker = "extra == 'azuresql'", specifier = ">=5.0" },
+    { name = "sqlalchemy", specifier = ">=2.0" },
+    { name = "urllib3", marker = "extra == 'azureblob'", specifier = ">=2.2" },
+    { name = "uvicorn", extras = ["standard"], marker = "extra == 'api'", specifier = ">=0.48.0" },
+]
+provides-extras = ["azuresql", "api", "aws", "azureblob"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "argon2-cffi", specifier = ">=25.1.0" },
+    { name = "azure-storage-blob", specifier = ">=12.20" },
+    { name = "botocore", specifier = ">=1.35" },
+    { name = "deltalake", specifier = ">=1.6" },
+    { name = "fastapi", specifier = ">=0.136.3" },
+    { name = "fastavro", specifier = ">=1.9" },
+    { name = "httpx", specifier = ">=0.28.1" },
+    { name = "hypothesis", specifier = ">=6.155.1" },
+    { name = "itsdangerous", specifier = ">=2.2.0" },
+    { name = "pyarrow", specifier = ">=17" },
+    { name = "pytest", specifier = ">=8.0" },
+    { name = "pytest-cov", specifier = ">=5.0" },
+    { name = "pytest-mock", specifier = ">=3.12" },
+    { name = "testcontainers", specifier = ">=4.14.2" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.48.0" },
 ]
 
 [[package]]
