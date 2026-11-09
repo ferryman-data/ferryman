@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.16.0](https://github.com/nathan-sauer/DataRoute/compare/v0.15.1...v0.16.0) (2026-11-09)
+
+
+### Features
+
+* show how data flows from sources through pipelines to destinations ([f00f2ef](https://github.com/nathan-sauer/DataRoute/commit/f00f2ef72b9b3f7047a4d36fafdf3bfaf78c3fab)), closes [#212](https://github.com/nathan-sauer/DataRoute/issues/212)
+
+
+### Bug fixes
+
+* count a run in Data flow's totals whenever it is shown finished ([1a24f5a](https://github.com/nathan-sauer/DataRoute/commit/1a24f5aa6f5ec4550674573d0d740598a290cc0d))
+* follow a run in flight on the Data flow page ([a274d39](https://github.com/nathan-sauer/DataRoute/commit/a274d394b95fba473b88fe1bbf0ed73383558b72))
+* keep Data flow tables apart whose names read the same once joined ([eb664ff](https://github.com/nathan-sauer/DataRoute/commit/eb664ffdd022678ab8e27a674c61384a473f0e3c))
+* never show one window's Data flow totals under another's name ([1a3a645](https://github.com/nathan-sauer/DataRoute/commit/1a3a64542f204f7980dbcaffa91cd51605d6a4d0))
+* open Data flow's table while it loads or there are no pipelines ([0d085c2](https://github.com/nathan-sauer/DataRoute/commit/0d085c2a475f5449e9f7e2052f7050367e0b01bd))
+* redraw Data flow lines when any card changes size ([d26546e](https://github.com/nathan-sauer/DataRoute/commit/d26546e1046f1edb712004595b2b380d0da4892b))
+* say where Data flow totals start though an idle pipeline keeps an older run ([428657e](https://github.com/nathan-sauer/DataRoute/commit/428657e00c5f89ef2d502b39e8ec9117f8c051b7))
+* say where Data flow's kept run history starts, not that totals start there ([14c5265](https://github.com/nathan-sauer/DataRoute/commit/14c52657b57aecd2f8bf55d915189cf7a41193d1))
+* show a queued Data flow pipeline as Queued, not Running ([e68dd33](https://github.com/nathan-sauer/DataRoute/commit/e68dd33fd74c068a91d1deb13b5ee78c0f89254a))
+
+
+### Performance
+
+* build Data flow's neighbor lists in place, and walk a path once per card ([ffbe613](https://github.com/nathan-sauer/DataRoute/commit/ffbe613076308469777cf4812a4f4449ab06cea3))
+* order Data flow's cards in one pass over the links ([ade03ed](https://github.com/nathan-sauer/DataRoute/commit/ade03eda165b880ed3201a6c75bcdd03fac5394d))
+* walk a Data flow card's path over its neighbors only ([2845b9d](https://github.com/nathan-sauer/DataRoute/commit/2845b9dc11749c505cd48c81299c61bc4743d948))
+
 ## [0.15.1](https://github.com/nathan-sauer/DataRoute/compare/v0.15.0...v0.15.1) (2026-11-09)
 
 
