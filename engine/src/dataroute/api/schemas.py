@@ -381,6 +381,34 @@ class RunOut(BaseModel):
     schema_changes: list[dict] | None = None
 
 
+class FlowPipelineOut(BaseModel):
+    id: str
+    name: str
+    status: str
+    last_run: LastRunOut | None = None
+    source_connection_id: str
+    source_connection_name: str | None = None
+    source_connector: str | None = None
+    destination_connection_id: str
+    destination_connection_name: str | None = None
+    destination_connector: str | None = None
+    reads_from: PlaceOut
+    writes_to: PlaceOut
+    # Successful runs queued in the window, and the rows they read.
+    succeeded_runs: int
+    rows: int
+
+
+class DataFlowOut(BaseModel):
+    window: Literal["24h", "7d", "30d"]
+    since: str
+    # Set when the run history kept starts inside the window: besides each pipeline's latest runs,
+    # which retention keeps whatever their age, no run before it is kept, so rows moved before it
+    # may be missing from the totals.
+    history_from: str | None
+    pipelines: list[FlowPipelineOut]
+
+
 class RunStatsOut(BaseModel):
     succeeded_runs: int
     records_read: int

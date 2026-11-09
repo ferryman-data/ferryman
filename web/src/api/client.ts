@@ -446,6 +446,36 @@ export interface RunStats {
   changes_counted_since: string | null
 }
 
+export type FlowWindow = '24h' | '7d' | '30d'
+
+// One pipeline on the Data flow page: where it reads and writes, how it stands, and the rows its
+// successful runs read in the window (as the record totals count them).
+export interface FlowPipeline {
+  id: string
+  name: string
+  status: string
+  last_run: { id: string; status: string; queued_at: string | null; completed_at: string | null } | null
+  source_connection_id: string
+  source_connection_name: string | null
+  source_connector: string | null
+  destination_connection_id: string
+  destination_connection_name: string | null
+  destination_connector: string | null
+  reads_from: Place
+  writes_to: Place
+  succeeded_runs: number
+  rows: number
+}
+
+export interface DataFlow {
+  window: FlowWindow
+  since: string
+  // Set when the run history kept starts inside the window: besides each pipeline's latest runs,
+  // no run before it is kept, so rows moved before it may be missing from the totals.
+  history_from: string | null
+  pipelines: FlowPipeline[]
+}
+
 export type CloudProvider = 'azure' | 'aws'
 
 // An organization's sign-in to a cloud, which connections can use. Its secret (Azure's client
@@ -787,6 +817,7 @@ export const api = {
   },
   pipelineStats: (id: string) => request<RunStats>('GET', `/pipelines/${id}/stats`),
   runStats: () => request<RunStats>('GET', '/runs/stats'),
+  dataFlow: (window: FlowWindow) => request<DataFlow>('GET', `/flow?window=${window}`),
   pipelineRuns: (id: string, params?: { status?: string; limit?: number; offset?: number }) => {
     const q = new URLSearchParams()
     if (params?.status) q.set('status', params.status)

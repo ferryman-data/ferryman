@@ -33,7 +33,7 @@ const ROLE = contract.roles
 
 describe('navItemsFor', () => {
   it('shows a section only to someone who may view it', () => {
-    expect(labels(['pipelines:view'])).toEqual(['Overview', 'Pipelines'])
+    expect(labels(['pipelines:view'])).toEqual(['Overview', 'Pipelines', 'Data flow'])
     expect(labels(['connections:view'])).toEqual(['Overview', 'Connections'])
     expect(labels(['runs:view'])).toEqual(['Overview', 'Runs'])
     expect(labels(['users:view'])).toEqual(['Overview', 'Users'])
@@ -56,7 +56,14 @@ describe('navItemsFor', () => {
   })
 
   it('gives a member the working sections and no admin ones', () => {
-    expect(labels(ROLE.MEMBER)).toEqual(['Overview', 'Pipelines', 'Connections', 'Runs', 'Catalog'])
+    expect(labels(ROLE.MEMBER)).toEqual([
+      'Overview',
+      'Pipelines',
+      'Connections',
+      'Runs',
+      'Catalog',
+      'Data flow',
+    ])
   })
 
   it('gives an admin everything', () => {
@@ -66,6 +73,7 @@ describe('navItemsFor', () => {
       'Connections',
       'Runs',
       'Catalog',
+      'Data flow',
       'Alerts',
       'Audit log',
       'Users',
@@ -84,7 +92,7 @@ describe('navSectionsFor', () => {
     expect(sections(ROLE.ADMIN)).toEqual([
       [null, ['Overview']],
       ['Data', ['Pipelines', 'Connections', 'Runs', 'Catalog']],
-      ['Monitoring', ['Alerts', 'Audit log']],
+      ['Monitoring', ['Data flow', 'Alerts', 'Audit log']],
       ['Access', ['Users', 'Roles', 'API keys']],
       ['Settings', ['Organization']],
     ])
@@ -94,6 +102,7 @@ describe('navSectionsFor', () => {
     expect(sections(ROLE.MEMBER)).toEqual([
       [null, ['Overview']],
       ['Data', ['Pipelines', 'Connections', 'Runs', 'Catalog']],
+      ['Monitoring', ['Data flow']],
     ])
     expect(sections(['audit:view'])).toEqual([
       [null, ['Overview']],
@@ -119,7 +128,7 @@ describe('Layout sections', () => {
   it('shows no heading for a section the user may see none of', () => {
     shell(ROLE.MEMBER)
     expect(screen.getByRole('list', { name: 'Data' })).toBeInTheDocument()
-    for (const name of ['Monitoring', 'Access', 'Settings']) {
+    for (const name of ['Access', 'Settings']) {
       expect(screen.queryByText(name)).toBeNull()
       expect(screen.queryByRole('list', { name })).toBeNull()
     }

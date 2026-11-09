@@ -13,6 +13,7 @@ import ConnectionNew from './pages/ConnectionNew'
 import ConnectionEdit from './pages/ConnectionEdit'
 import Runs from './pages/Runs'
 import Catalog from './pages/Catalog'
+import DataFlow from './pages/DataFlow'
 import AdminUsers from './pages/AdminUsers'
 import AdminRoles from './pages/AdminRoles'
 import RoleNew from './pages/RoleNew'
@@ -56,6 +57,7 @@ export default function App() {
         <Route path="/connections/:id/edit" element={guard('connections:update', <ConnectionEdit />)} />
         <Route path="/runs" element={guard('runs:view', <Runs />)} />
         <Route path="/catalog" element={guard('connections:use', <Catalog />)} />
+        <Route path="/flow" element={guard('pipelines:view', <DataFlow />)} />
         <Route path="/admin/users" element={guard('users:view', <AdminUsers />)} />
         <Route path="/admin/roles" element={guard('roles:view', <AdminRoles />)} />
         <Route path="/admin/roles/new" element={guard('roles:create', <RoleNew />)} />

@@ -225,6 +225,20 @@ test('the guide screenshots', async ({ page, baseURL }) => {
   await expect(page.getByRole('region', { name: 'Details' }).getByText('Last run')).toBeVisible()
   await shoot(page, 'catalog', true)
 
+  // Data flow: the demo database's tables, the pipelines reading them and the tables they write.
+  // Taken while the failing pipeline shows Failed, between its retries, not running one of them.
+  await page.goto('/flow')
+  await page.getByRole('button', { name: /^Demo database: / }).click()
+  const flowing = page.getByRole('list', { name: 'Pipelines' })
+  await expect(async () => {
+    await page.reload()
+    await expect(flowing.getByRole('listitem').filter({ hasText: 'Customers to archive' })).toContainText(
+      'Failed',
+      { timeout: 2_000 },
+    )
+  }).toPass({ timeout: 120_000 })
+  await shoot(page, 'data-flow')
+
   for (const [path, heading, name] of [
     ['/admin/alerts', 'Alerts', 'alerts'],
     ['/admin/users', 'Users', 'users'],

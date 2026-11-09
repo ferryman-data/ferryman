@@ -2715,6 +2715,149 @@ td.empty .empty-action {
   font-variant-numeric: tabular-nums;
 }
 
+/* Data flow (#212): a lineage diagram. Cards in columns, lines drawn behind them in an SVG the
+   size of the diagram. A failing pipeline's lines are dashed --danger, its status said in words. */
+.lineage {
+  position: relative;
+  display: grid;
+  column-gap: var(--space-12);
+  min-width: 0;
+}
+.lineage.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* Two columns as wide as three would be: the lines between them don't need half the card. */
+  column-gap: 25%;
+}
+.lineage.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.lineage-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+.lineage-col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.lineage-head {
+  margin: 0 0 var(--space-3);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--muted);
+}
+.lineage-col ul {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lineage-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-3);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-container);
+  border-left-width: 2px;
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  text-align: left;
+}
+.lineage-card.fail {
+  border-left-color: var(--danger);
+}
+.lineage-card.action,
+.lineage-card.clickable {
+  cursor: pointer;
+}
+.lineage-card.on {
+  background: var(--highlight);
+  border-color: var(--border-strong);
+}
+.lineage-card.fail.on {
+  border-left-color: var(--danger);
+}
+.lineage-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
+}
+.lineage-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--text-2);
+}
+.lineage-figure {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--text-2);
+}
+.lineage-link {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+.lineage-link.fail {
+  stroke: var(--danger);
+  stroke-dasharray: 6 4;
+}
+.lineage-link.on {
+  stroke: var(--text);
+  stroke-width: 2;
+}
+.lineage-link.fail.on {
+  stroke: var(--danger);
+}
+.chart-legend .line-swatch {
+  width: var(--space-4);
+  border-top: 2px solid var(--muted);
+}
+.chart-legend .line-swatch.fail {
+  border-top-style: dashed;
+  border-top-color: var(--danger);
+}
+/* Focused by code when the diagram changes level (for screen readers); it isn't interactive. */
+.chart-title:focus {
+  /* stylelint-disable-next-line declaration-property-value-disallowed-list -- tabindex=-1, focused by code when the Data flow diagram changes level */
+  outline: none;
+}
+.flow-back {
+  margin: 0;
+}
+.flow-back .back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--text-2);
+}
+.flow-back .back svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
 @keyframes pulse {
   0%,
   100% {

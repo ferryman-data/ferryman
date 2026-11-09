@@ -66,11 +66,12 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Regenerate both from the engine; never edit them by hand.
 - **Permissions in the UI:**
   - Hide what the user can't do. The API is the boundary.
-  - Every route names its permission (`RequirePermission`), and the menu comes from `navItemsFor`, grouped by `navSectionsFor`: Overview, then Data (Pipelines, Connections, Runs, Catalog), Monitoring (Alerts, Audit log), Access (Users, Roles, API keys) and Settings (Organization). A section none of whose links the user may see is left out, heading and all.
+  - Every route names its permission (`RequirePermission`), and the menu comes from `navItemsFor`, grouped by `navSectionsFor`: Overview, then Data (Pipelines, Connections, Runs, Catalog), Monitoring (Data flow, Alerts, Audit log), Access (Users, Roles, API keys) and Settings (Organization). A section none of whose links the user may see is left out, heading and all.
   - Each section is a list named by its heading (`aria-labelledby`), and the heading is not a heading element, which would put four `h2`s before every page's `h1`. In the rail the heading becomes a divider, visually hidden, never removed.
   - A page that calls `useCan` needs `signInAs` in its test.
 - Column existence is `Object.hasOwn(columns, name)`, never `in`.
 - **Catalog** (`pages/Catalog.tsx`, a split pane): a tree of destination connections grouped by connector (`lib/destinationCatalog.ts:destinationGroups`), down to tables, which are leaves (a table's columns are in the pane only), each level read when it opens and kept, its failure shown on its own node; the pane shows the chosen level. A table's mark is `tableMark`: "No pipeline" only when the server says it looked pipelines up (`pipelines_shown`). An unusable connection is listed, Restricted, never read. Below 1024px the tree stacks above the pane, and choosing a table scrolls the pane into view.
+- **Data flow** (`pages/DataFlow.tsx`, a lineage diagram in `components/LineageDiagram.tsx`): the server's rows per pipeline (`GET /flow`), laid out by `lib/dataFlow.ts`: connections first (`connectionLineage`), then one connection's tables and pipelines (`tableLineage`, `?connection=`). Fixed columns, a place read and written being a card on each side, never a loop; each column ordered beside what it joins (`ordered`). Cards are HTML (a connection a button, a pipeline's name a link, a table text), lines an `aria-hidden` SVG measured from the cards' layout and again on resize. Status in words on the card; a failing pipeline's lines dashed `--danger`. Below 640px the table replaces the diagram.
 
 ## Wizard and forms
 
@@ -153,7 +154,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Up to 640px a list table is cards: every cell but the first, the actions and `card-hide` cells carries a `data-label` equal to its header (`test/cards.ts:expectCardLabels`). The primary-key picker (`col-table`) stays a table.
 - **Drawer:** up to 1023px the sidebar is a drawer. `DRAWER_QUERY` in `Layout.tsx` and the CSS media query must agree.
 - **Rail:** from 1024 to 1279px the sidebar is a 56px rail of icons, each link named by a `Tooltip` beside it (`side="right"`, `names`); its labels are visually hidden, never removed. `RAIL_QUERY` and its media query must agree.
-- **Charts:** use Recharts, lazy-loaded, with `--chart-1…7`. Every chart has a text legend and a "View as table". Never color alone.
+- **Charts:** use Recharts, lazy-loaded, with `--chart-1…7`. Every chart has a text legend and a "View as table". Never color alone. A diagram of things and how they connect (Data flow) is HTML cards with SVG lines, not a chart, under the same legend, table and color rules.
 - Mockups render in the app's real fonts: start with the Google Fonts `<link>` from `index.html`, use token values, and check with CDP `CSS.getPlatformFontsForNode`.
 
 ## Design system (`src/index.css`; why: `docs/decisions/design-system.md`)
