@@ -19,9 +19,10 @@ import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
 import { listStatus } from '../lib/listState'
-import { shortWhen } from '../lib/runs'
+import { isActive, shortWhen } from '../lib/runs'
 import { routeEndText } from '../lib/target'
 import { useMatches } from '../lib/useMatches'
+import { usePolling } from '../lib/usePolling'
 
 // Below this the diagram's columns of cards can't sit side by side; the table shows instead. The
 // same breakpoint as the list tables' cards.
@@ -38,6 +39,7 @@ export default function DataFlow() {
   const flowWindow = isWindow(params.get('window')) ? (params.get('window') as FlowWindow) : '24h'
   const chosen = params.get('connection')
   const [flow, setFlow] = useState<Flow | null>(null)
+  const [refresh, setRefresh] = useState(0)
   const [error, setErrorFor] = useErrorSlots()
   const beginRequest = useLatestRequest()
   const phone = useMatches(PHONE_QUERY)
@@ -55,7 +57,7 @@ export default function DataFlow() {
       .catch((e) => {
         if (isCurrent()) setErrorFor('flow', loadFailed('the data flow', e))
       })
-  }, [flowWindow, beginRequest, setErrorFor])
+  }, [flowWindow, refresh, beginRequest, setErrorFor])
 
   const set = (changes: Record<string, string | null>) => {
     const next = new URLSearchParams(params)
@@ -77,6 +79,12 @@ export default function DataFlow() {
   // arrives, or if it fails, there is none.
   const current = flow?.window === flowWindow ? flow : null
   const pipelines = current?.pipelines ?? null
+
+  // Follow a queued or running pipeline without a reload; stops once none is in flight.
+  usePolling(
+    () => setRefresh((n) => n + 1),
+    (pipelines ?? []).some((p) => p.last_run != null && isActive(p.last_run.status)),
+  )
   // A connection no pipeline uses any more (or a stale link) shows every connection instead.
   const connection =
     chosen && pipelines

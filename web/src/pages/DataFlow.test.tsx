@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type DataFlow as Flow, type FlowPipeline } from '../api/client'
 import { expectCardLabels } from '../test/cards'
 import DataFlow from './DataFlow'
@@ -159,5 +159,40 @@ describe('DataFlow', () => {
     expect(await screen.findByText(/The diagram needs a wider screen/)).toBeInTheDocument()
     expect(document.querySelector('details.chart-table')).toHaveAttribute('open')
     expect(document.querySelector('.lineage')).toBeNull()
+  })
+})
+
+describe('DataFlow follows a run in flight', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const tick = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
+  const running = { id: 'r', status: 'RUNNING', queued_at: null, completed_at: null }
+
+  it('asks again while a pipeline shown is running, and stops once none is', async () => {
+    const call = vi
+      .spyOn(api, 'dataFlow')
+      .mockResolvedValueOnce(flow({ pipelines: [pipe({ id: 'orders', rows: 0, last_run: running })] }))
+      .mockResolvedValue(flow({ pipelines: [pipe({ id: 'orders', rows: 1500 })] }))
+    render(
+      <MemoryRouter initialEntries={['/flow']}>
+        <Routes>
+          <Route path="/flow" element={<DataFlow />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(within(screen.getByRole('table')).getByText('Running')).toBeInTheDocument())
+    await tick(3000)
+    await waitFor(() => expect(within(screen.getByRole('table')).getByText('Succeeded')).toBeInTheDocument())
+    expect(within(screen.getByRole('table')).getByText('1,500')).toBeInTheDocument()
+    const calls = call.mock.calls.length
+    await tick(9000)
+    expect(call).toHaveBeenCalledTimes(calls)
   })
 })
