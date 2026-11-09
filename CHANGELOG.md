@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.1](https://github.com/nathan-sauer/DataRoute/compare/v0.16.0...v0.16.1) (2026-11-09)
+
+
+### Design
+
+* give the Data flow diagram depth: a canvas, kinds of card and arrowheads ([ca96820](https://github.com/nathan-sauer/DataRoute/commit/ca96820165b0355916294566cc67b0ced597d83d))
+
 ## [0.16.0](https://github.com/nathan-sauer/DataRoute/compare/v0.15.1...v0.16.0) (2026-11-09)
 
 
