@@ -30,7 +30,7 @@ const pipe = (over: Partial<FlowPipeline> & { id: string }): FlowPipeline => ({
 const flow = (over: Partial<Flow> = {}): Flow => ({
   window: '24h',
   since: '2026-11-08T10:00:00Z',
-  counted_since: null,
+  history_from: null,
   pipelines: [
     pipe({ id: 'orders' }),
     pipe({
@@ -129,10 +129,12 @@ describe('DataFlow', () => {
     expect(screen.queryByRole('button', { name: 'All connections' })).toBeNull()
   })
 
-  it('says where the totals start when the oldest run kept is inside the window', async () => {
-    open('/flow', flow({ counted_since: '2026-11-08T15:00:00Z' }))
+  it('says when the run history kept starts inside the window, and what that may leave out', async () => {
+    open('/flow', flow({ history_from: '2026-11-08T15:00:00Z' }))
     expect(
-      await screen.findByText(/The oldest run kept is from .*: the totals start there\./),
+      await screen.findByText(
+        /Run history starts .*, besides each pipeline's latest run: rows moved before then may be missing\./,
+      ),
     ).toBeInTheDocument()
   })
 

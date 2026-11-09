@@ -103,8 +103,8 @@ def test_flow_says_where_the_totals_start_only_inside_the_window(client, user, a
     _runs(api_engine, user.tenant_id, pid, (48, RunStatus.FAILED, None))
     login(client, user)
     body = _flow(client)
-    assert body["window"] == "24h" and body["counted_since"] is None
-    started = datetime.fromisoformat(_flow(client, "7d")["counted_since"])
+    assert body["window"] == "24h" and body["history_from"] is None
+    started = datetime.fromisoformat(_flow(client, "7d")["history_from"])
     expected = datetime.now(timezone.utc) - timedelta(hours=48)
     assert abs(started - expected) < timedelta(minutes=1)
     since = datetime.fromisoformat(body["since"])
@@ -150,6 +150,6 @@ def test_flow_says_where_purging_stopped_though_an_idle_pipeline_keeps_an_older_
         (5 * 24, RunStatus.SUCCEEDED, 1), (3 * 24, RunStatus.SUCCEEDED, 1), (24, RunStatus.SUCCEEDED, 1),
     )
     login(client, user)
-    started = datetime.fromisoformat(_flow(client, "30d")["counted_since"])
+    started = datetime.fromisoformat(_flow(client, "30d")["history_from"])
     assert abs(started - (datetime.now(timezone.utc) - timedelta(days=5))) < timedelta(minutes=1)
-    assert _flow(client, "24h")["counted_since"] is None
+    assert _flow(client, "24h")["history_from"] is None

@@ -164,8 +164,8 @@ export default function DataFlow() {
           Rows are those successful runs read {windowLabel}. A full load reads its whole table on every run,
           so its count stays high when nothing changed. Point at or focus a card to follow its lines.
           {!focus && ' Choose a connection to see its tables and pipelines.'}
-          {current?.counted_since &&
-            ` The oldest run kept is from ${shortWhen(current.counted_since)}: the totals start there.`}
+          {current?.history_from &&
+            ` Run history starts ${shortWhen(current.history_from)}, besides each pipeline's latest run: rows moved before then may be missing.`}
         </p>
         {lineage &&
           lineage.columns[0].length > 0 &&

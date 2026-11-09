@@ -99,7 +99,7 @@ A capped read goes in cursor order, then primary key order. Add an index on the 
 - **Failing:** a pipeline whose last run failed has a red edge and dashed red lines, and says so in words.
 - **Following a path:** point at or focus a card to light it and everything upstream and downstream of it.
 - **View as table** lists every pipeline shown, with where it reads and writes, its status, its successful runs and rows; on a phone the table shows instead of the diagram.
-- **Totals start** at the oldest run kept: when [run retention](./operations.md) has removed runs inside the window, or the deployment is younger than it, the page says from when.
+- **Run history:** when [run retention](./operations.md) has removed runs inside the window, or the deployment is younger than it, the page says when the history kept starts. Retention keeps each pipeline's latest run whatever its age, and those are counted; rows other runs moved before that date may be missing.
 - **Who sees it:** anyone who may view pipelines.
 
 ![Data flow: a connection's tables, the pipelines between them, their status and the rows they moved](./screenshots/data-flow.png)

@@ -470,8 +470,9 @@ export interface FlowPipeline {
 export interface DataFlow {
   window: FlowWindow
   since: string
-  // Set when the oldest run kept is inside the window: the totals start there.
-  counted_since: string | null
+  // Set when the run history kept starts inside the window: besides each pipeline's latest runs,
+  // no run before it is kept, so rows moved before it may be missing from the totals.
+  history_from: string | null
   pipelines: FlowPipeline[]
 }
 

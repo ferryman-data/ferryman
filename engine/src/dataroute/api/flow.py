@@ -11,7 +11,7 @@ from dataroute.retention import _protected_runs
 WINDOWS = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 
 
-def _oldest_counted(session, tenant_id):
+def _history_from(session, tenant_id):
     # Where the run history still kept starts. Retention keeps each pipeline's latest run and its
     # latest checkpoint run whatever their age (retention._protected_runs), so an idle pipeline's
     # can be far older than what was purged; the oldest of the other runs is where purging
@@ -52,7 +52,7 @@ def data_flow(session, tenant_id, window: str) -> dict:
             .group_by(PipelineRun.pipeline_id)
         )
     }
-    oldest = _oldest_counted(session, tenant_id)
+    oldest = _history_from(session, tenant_id)
     places = _places(session, pipelines)
     items = []
     for p in pipelines:
@@ -77,6 +77,6 @@ def data_flow(session, tenant_id, window: str) -> dict:
     return {
         "window": window,
         "since": since.isoformat(),
-        "counted_since": oldest.isoformat() if oldest is not None and oldest > since else None,
+        "history_from": oldest.isoformat() if oldest is not None and oldest > since else None,
         "pipelines": items,
     }

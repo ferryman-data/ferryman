@@ -402,8 +402,10 @@ class FlowPipelineOut(BaseModel):
 class DataFlowOut(BaseModel):
     window: Literal["24h", "7d", "30d"]
     since: str
-    # Set when the oldest run kept is inside the window: the totals start there.
-    counted_since: str | None
+    # Set when the run history kept starts inside the window: besides each pipeline's latest runs,
+    # which retention keeps whatever their age, no run before it is kept, so rows moved before it
+    # may be missing from the totals.
+    history_from: str | None
     pipelines: list[FlowPipelineOut]
 
 
