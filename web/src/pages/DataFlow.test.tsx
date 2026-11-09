@@ -136,9 +136,27 @@ describe('DataFlow', () => {
     ).toBeInTheDocument()
   })
 
-  it('says there are no pipelines yet only after an empty answer', async () => {
+  it('says there are no pipelines yet only after an empty answer, with the table open to say it', async () => {
     open('/flow', flow({ pipelines: [] }))
     expect(await screen.findByText('No pipelines yet')).toBeInTheDocument()
+    expect(document.querySelector('details.chart-table')).toHaveAttribute('open')
+  })
+
+  it('keeps the table open while loading, and closes it once the diagram can show', async () => {
+    let answer: (f: Flow) => void = () => {}
+    vi.spyOn(api, 'dataFlow').mockReturnValue(new Promise<Flow>((resolve) => (answer = resolve)))
+    render(
+      <MemoryRouter initialEntries={['/flow']}>
+        <Routes>
+          <Route path="/flow" element={<DataFlow />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Loading…')).toBeVisible()
+    expect(document.querySelector('details.chart-table')).toHaveAttribute('open')
+    await act(async () => answer(flow()))
+    expect(screen.getByRole('list', { name: 'Read from' })).toBeInTheDocument()
+    expect(document.querySelector('details.chart-table')).not.toHaveAttribute('open')
   })
 
   it('shows a failed load, with no empty row', async () => {

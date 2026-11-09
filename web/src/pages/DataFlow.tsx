@@ -179,7 +179,9 @@ export default function DataFlow() {
               onOpenConnection={show}
             />
           ))}
-        <details className="chart-table" open={phone || undefined}>
+        {/* Open on a phone, where it replaces the diagram, and while there is nothing to draw:
+            loading, or no pipelines, said only in the table. */}
+        <details className="chart-table" open={phone || listStatus(rows, error) !== null || undefined}>
           <summary>View as table</summary>
           <div className="table-scroll">
             <table className="grid">
