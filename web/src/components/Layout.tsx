@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useTheme } from '../theme'
+import { useMatches } from '../lib/useMatches'
 import { useToast } from '../toast/ToastContext'
 import ChangePasswordDialog from './ChangePasswordDialog'
 import Tooltip from './Tooltip'
@@ -63,6 +64,15 @@ const NAV: NavItem[] = [
     needs: 'connections:use',
     section: 'Data',
     d: 'M4 6.5c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6.5v11c0 1.7 3.6 3 8 3s8-1.3 8-3v-11M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+  },
+  // Rows moved by each pipeline: pipelines:view implies runs:view, which the route also asks for.
+  {
+    to: '/flow',
+    label: 'Data flow',
+    end: false,
+    needs: 'pipelines:view',
+    section: 'Monitoring',
+    d: 'M3.5 6.5H8c4.5 0 3.5 11 8 11h4.5M3.5 17.5H8c4.5 0 3.5-11 8-11h4.5',
   },
   {
     to: '/admin/alerts',
@@ -139,18 +149,6 @@ const DRAWER_QUERY = '(max-width: 1023px)'
 // Between the drawer and 1280px the sidebar is a rail of icons, so a table keeps the width it has
 // at 1280; the same breakpoint as index.css.
 const RAIL_QUERY = '(min-width: 1024px) and (max-width: 1279px)'
-
-function useMatches(query: string) {
-  return useSyncExternalStore(
-    (onChange) => {
-      if (typeof window.matchMedia !== 'function') return () => {}
-      const list = window.matchMedia(query)
-      list.addEventListener('change', onChange)
-      return () => list.removeEventListener('change', onChange)
-    },
-    () => typeof window.matchMedia === 'function' && window.matchMedia(query).matches,
-  )
-}
 
 const SIGN_OUT_ICON = 'M10 4.5H5.5v15H10M14 8l4 4-4 4M18 12H9'
 const PASSWORD_ICON = 'M8 11V8a4 4 0 1 1 8 0v3M5.5 11h13v9.5h-13zM12 15v2'
