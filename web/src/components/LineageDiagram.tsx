@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { count, pathOf, TONE_CLASS, type Lineage, type LineageNode } from '../lib/dataFlow'
 import ConnectorIcon from './ConnectorIcon'
@@ -34,7 +34,8 @@ export default function LineageDiagram({
   const [paths, setPaths] = useState<Path[]>([])
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [active, setActive] = useState<string | null>(null)
-  const lit = active ? pathOf(lineage, active) : null
+  // Walked once per card pointed at, not on every render while it is.
+  const lit = useMemo(() => (active ? pathOf(lineage, active) : null), [lineage, active])
 
   const measure = useCallback(() => {
     const frame = box.current?.getBoundingClientRect()

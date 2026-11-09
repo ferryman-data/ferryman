@@ -239,9 +239,14 @@ export function pathOf(lineage: Lineage, key: string): Set<string> {
   // card and link once rather than scanning every link from every card.
   const next = new Map<string, string[]>()
   const previous = new Map<string, string[]>()
+  const add = (map: Map<string, string[]>, card: string, neighbor: string) => {
+    const list = map.get(card)
+    if (list) list.push(neighbor)
+    else map.set(card, [neighbor])
+  }
   for (const l of lineage.links) {
-    next.set(l.from, [...(next.get(l.from) ?? []), l.to])
-    previous.set(l.to, [...(previous.get(l.to) ?? []), l.from])
+    add(next, l.from, l.to)
+    add(previous, l.to, l.from)
   }
   const seen = new Set([key])
   for (const neighbors of [next, previous]) {
