@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.15.1](https://github.com/nathan-sauer/DataRoute/compare/v0.15.0...v0.15.1) (2026-11-09)
+
+
+### Bug fixes
+
+* name Delta and SQL Server column types in the Catalog as their own databases do ([fe5f3f6](https://github.com/nathan-sauer/DataRoute/commit/fe5f3f670befec5b20e135950b02edd66361e5af))
+
+
+### Design
+
+* end the Catalog's tree at tables, with a table's columns in its details only ([6b7f961](https://github.com/nathan-sauer/DataRoute/commit/6b7f96161fa9864080ec5123e97d88e8d1c91c7d))
+* show Postgres column types in the Catalog by their short names (varchar, timestamptz) ([e4fec76](https://github.com/nathan-sauer/DataRoute/commit/e4fec760b93baacfbcdb0f2d55a09acf2e96ac51))
+
 ## [0.15.0](https://github.com/nathan-sauer/DataRoute/compare/v0.14.2...v0.15.0) (2026-11-08)
 
 
