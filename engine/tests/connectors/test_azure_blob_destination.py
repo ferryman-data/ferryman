@@ -820,6 +820,21 @@ def test_a_delta_table_the_catalog_cannot_read_never_hides_the_others(lake):
         dest.describe_table("data", "broken")
 
 
+def test_the_catalog_names_delta_types_as_the_tables_own_schema_does(lake):
+    nested = pa.table({
+        "id": pa.array([1], pa.int64()),
+        "tags": pa.array([[1, 2]], pa.list_(pa.int32())),
+        "attrs": pa.array([[("a", 1.5)]], pa.map_(pa.string(), pa.float64())),
+        "spot": pa.array([{"x": 1, "y": "b"}], pa.struct([("x", pa.int16()), ("y", pa.string())])),
+    })
+    write_deltalake(lake.uri("nested"), nested, storage_options=lake.options)
+    table = _dest(lake).describe_table("data", "nested")
+    assert [(c.name, c.type) for c in table.columns] == [
+        ("id", "long"), ("tags", "array<integer>"), ("attrs", "map<string,double>"),
+        ("spot", "struct<x:short,y:string>"),
+    ]
+
+
 def test_the_catalog_describes_a_delta_table_and_knows_one_it_lacks(lake):
     _load(lake, [_rec({"id": 1, "name": "Ada"})])
     dest = _dest(lake)

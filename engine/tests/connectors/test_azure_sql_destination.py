@@ -924,7 +924,7 @@ def test_the_catalog_lists_a_schemas_tables_and_marks_the_ones_dataroute_made(cf
 
 def test_the_catalog_describes_a_table_and_knows_one_it_lacks(cfg):
     _sql(cfg, "CREATE TABLE {s}.orders (region nvarchar(10) NOT NULL, id int NOT NULL, note varchar(20) NULL, "
-              "CONSTRAINT pk_orders PRIMARY KEY (id, region))")
+              "total numeric(10,2) NULL, price decimal(8,3) NULL, CONSTRAINT pk_orders PRIMARY KEY (id, region))")
     _sql(cfg, "INSERT INTO {s}.orders VALUES (N'eu', 1, NULL)")
     dest = _dest(cfg)
     try:
@@ -934,6 +934,8 @@ def test_the_catalog_describes_a_table_and_knows_one_it_lacks(cfg):
         dest.close()
     assert [(c.name, c.type, c.nullable) for c in table.columns] == [
         ("region", "nvarchar(10)", False), ("id", "int", False), ("note", "varchar(20)", True),
+        # Each by the name it was declared with.
+        ("total", "numeric(10,2)", True), ("price", "decimal(8,3)", True),
     ]
     assert table.key == ["id", "region"]
     assert table.rows == 1 and table.bytes is None and table.dataroute is False
