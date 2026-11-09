@@ -38,6 +38,11 @@ describe('standing', () => {
       tone: 'fail',
     })
     expect(standing({ status: 'ACTIVE', last_run: run('MERGING') }).text).toBe('Running')
+    // A queued run (a retry waiting out its backoff) has moved nothing yet.
+    expect(standing({ status: 'ACTIVE', last_run: run('QUEUED') })).toEqual({
+      text: 'Queued',
+      tone: 'running',
+    })
     expect(standing({ status: 'ACTIVE', last_run: run('CANCELED') }).text).toBe('Canceled')
   })
 })

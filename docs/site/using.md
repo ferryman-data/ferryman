@@ -94,7 +94,7 @@ A capped read goes in cursor order, then primary key order. Add an index on the 
 **Data flow**, under Monitoring, is a lineage diagram of where data moves: from the tables pipelines read, through the pipelines, to the tables they write.
 
 - **First, connections:** every connection pipelines read from on the left, joined by a line to every one they write to on the right. Each card says how many pipelines use it, how many of them are failing, and the rows they read. A connection that is both a source and a destination has a card on each side. Choose one to see its tables and the pipelines between them; **All connections** goes back.
-- **Then, tables and pipelines:** the tables the connection's pipelines read, the pipelines, and the tables they write. A pipeline's card says its status in words (Succeeded, Failed, Paused, Disabled, No runs yet) and its rows and runs; its name opens it.
+- **Then, tables and pipelines:** the tables the connection's pipelines read, the pipelines, and the tables they write. A pipeline's card says its status in words (Succeeded, Failed, Queued, Running, Paused, Disabled, No runs yet) and its rows and runs; its name opens it.
 - **Rows** are those read by successful runs in the window: the last 24 hours, 7 days or 30 days. A failed run's rows aren't counted: its retry reads them again. A full load reads its whole table on every run, so its count stays high when nothing changed.
 - **Failing:** a pipeline whose last run failed has a red edge and dashed red lines, and says so in words.
 - **Following a path:** point at or focus a card to light it and everything upstream and downstream of it.

@@ -26,6 +26,8 @@ export function standing(p: Pick<FlowPipeline, 'status' | 'last_run'>): { text: 
   if (!run) return { text: 'No runs yet', tone: 'idle' }
   if (run.status === 'FAILED' || run.status === 'CONFIG_ERROR')
     return { text: statusLabel(run.status), tone: 'fail' }
+  // Queued is waiting (for a worker, or a retry for its backoff): nothing is moving yet.
+  if (run.status === 'QUEUED') return { text: 'Queued', tone: 'running' }
   if (isActive(run.status)) return { text: 'Running', tone: 'running' }
   if (run.status === 'SUCCEEDED') return { text: 'Succeeded', tone: 'ok' }
   return { text: statusLabel(run.status), tone: 'idle' }
