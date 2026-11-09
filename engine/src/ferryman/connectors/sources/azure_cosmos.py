@@ -1,0 +1,358 @@
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Iterator
+
+from ferryman import cloud
+from ferryman.connectors.base import BaseSource, JsonText, SourceSchema
+from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
+from ferryman.connectors.json_values import _fit, _json_text, _json_type, _wider
+from ferryman.enums import ReadStrategy
+from ferryman.errors import PipelineConfigError
+from ferryman.records import Record
+
+# A document's id is unique only within its logical partition, so every row carries its partition
+# key's values too, and the two are the key. Its last-modified time, _ts, is what an INCREMENTAL
+# read follows.
+PARTITION_KEY_COLUMN = "_partition_key"
+ID_COLUMN = "id"
+MODIFIED_COLUMN = "_ts"
+PAYLOAD_COLUMN = "payload"
+_KEYED = {PARTITION_KEY_COLUMN: "text", ID_COLUMN: "text", MODIFIED_COLUMN: "bigint"}
+# Cosmos DB's own bookkeeping on every document, never copied.
+_SYSTEM = frozenset({"_rid", "_self", "_etag", "_attachments"})
+_SAMPLE_DOCUMENTS = 1000
+_PAGE_SIZE = 1000
+# A partition key path a document doesn't have, in _partition_key: a key's value is never an object.
+_ABSENT = {}
+_RENEW_BEFORE = timedelta(minutes=5)
+_UNREADABLE_EXPIRY = timedelta(minutes=45)
+
+
+def _client(url: str, credential):
+    # The SDK makes its own connections, by the account's name: the documented exception to
+    # connecting to the address check_endpoint passed, as for SQL Server. Endpoint discovery off
+    # keeps every request on that one host, never a regional one the account lists.
+    from azure.cosmos import CosmosClient  # lazy: the azurecosmos extra
+
+    return CosmosClient(url, credential, enable_endpoint_discovery=False, connection_timeout=CONNECT_TIMEOUT_SECONDS)
+
+
+@contextmanager
+def _requests(what: str):
+    from azure.cosmos.exceptions import CosmosHttpResponseError
+
+    try:
+        yield
+    except CosmosHttpResponseError as exc:
+        reason = str(exc.http_error_message or "").strip().splitlines()
+        reason = reason[0][:200] if reason else ""
+        if exc.status_code == 404:
+            raise PipelineConfigError(f"{what} wasn't found in the Azure Cosmos DB account") from None
+        # A refusal is retried, as Blob Storage's: a key can be rotated back, a role granted.
+        raise ConnectionError(f"Azure Cosmos DB refused {what}: HTTP {exc.status_code} {reason}".rstrip()) from None
+
+
+class _Token:
+    # A cloud credential's token, in the SDK's TokenCredential shape. The SDK asks again shortly
+    # before the expiry given here; a fresh one comes from renew_cloud_token five minutes before
+    # the token's exp, or every 45 minutes when it can't be read, as Blob Storage's.
+    def __init__(self, token: str, renew) -> None:
+        self._token, self._renew = token, renew
+        self._expires = _expiry(token)
+
+    def get_token(self, *scopes, **kwargs):
+        from azure.core.credentials import AccessToken
+
+        if self._renew is not None and self._expires - datetime.now(timezone.utc) < _RENEW_BEFORE:
+            self._token = self._renew()
+            self._expires = _expiry(self._token)
+        return AccessToken(self._token, int(self._expires.timestamp()))
+
+
+def _expiry(token: str) -> datetime:
+    return cloud.token_expiry(token) or datetime.now(timezone.utc) + _UNREADABLE_EXPIRY
+
+
+def _segments(path: str) -> list[str]:
+    # "/address/zip", or "/\"order id\"" for a name that needs quoting.
+    return [s[1:-1] if len(s) > 1 and s[0] == s[-1] == '"' else s for s in path.strip("/").split("/")]
+
+
+def _decimals(value):
+    # The SDK parses numbers as floats. Cosmos DB holds a number as a double, so the float is the
+    # number stored; its shortest decimal form keeps it exact in the jsonb and numeric values
+    # json_values writes, as a JSON file's numbers are.
+    if isinstance(value, float):
+        return Decimal(repr(value))
+    if isinstance(value, dict):
+        return {k: _decimals(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_decimals(v) for v in value]
+    return value
+
+
+def _partition_key(document: dict, paths: list[list[str]]) -> str:
+    values = []
+    for segments in paths:
+        value = document
+        for segment in segments:
+            if not isinstance(value, dict) or segment not in value:
+                value = _ABSENT
+                break
+            value = value[segment]
+        values.append(value)
+    return _json_text(values)
+
+
+class AzureCosmosSource(BaseSource):
+    name = "azurecosmos"
+    display_name = "Azure Cosmos DB"
+    supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
+    database_settings = {"account": None}
+    namespace_key = "database"
+    namespace_label = "Database"
+    namespace_separator = "/"
+    cloud_database = cloud.AZURE_COSMOS
+    cloud_replaces = ("key",)
+    cloud_needs = {
+        cloud.AZURE: (
+            "The app needs a Cosmos DB data-plane role on the account, such as Cosmos DB Built-in Data "
+            "Reader, assigned with az cosmosdb sql role assignment create: the portal's Access control "
+            "roles don't read documents."
+        ),
+    }
+    config_schema = {
+        "type": "object",
+        "properties": {
+            "account": {
+                "type": "string",
+                "title": "Account",
+                "pattern": cloud.COSMOS_ACCOUNT.pattern,
+                "examples": ["contoso-orders"],
+                "description": "The Azure Cosmos DB account's name: documents are read from <name>.documents.azure.com.",
+            },
+            "database": {
+                "type": "string",
+                "title": "Database",
+                "examples": ["sales"],
+                "description": "The database to read containers from. Leave blank to choose one per pipeline.",
+            },
+            "key": {
+                "type": "string",
+                "title": "Account key",
+                "x-secret": True,
+                "description": (
+                    "The account's read-only key (Keys, Read-only Keys, Primary key); a read-write key works "
+                    "too. Stored encrypted; never returned."
+                ),
+            },
+        },
+        "required": ["account"],
+        "additionalProperties": False,
+    }
+    read_schema = {
+        "type": "object",
+        "properties": {
+            "json_columns": {
+                "type": "string",
+                "title": "Columns",
+                "enum": ["fields", "payload"],
+                "x-enum-titles": {"fields": "One per property", "payload": f"The whole document, as {PAYLOAD_COLUMN}"},
+                "default": "fields",
+                "description": (
+                    f"A column for each of the documents' top-level properties, typed from the container's "
+                    f"newest {_SAMPLE_DOCUMENTS} documents; or each document whole in one jsonb column, "
+                    f"{PAYLOAD_COLUMN}, whatever properties it has."
+                ),
+            },
+        },
+        "additionalProperties": False,
+    }
+
+    def __init__(self) -> None:
+        self._client = None
+        self._database: str | None = None
+        self._paths: dict[str, list[list[str]]] = {}
+        self._schemas: dict[str, SourceSchema] = {}
+        self._canceled = False
+
+    def connect(self, config: dict) -> None:
+        # Checked here as well as in config_schema: /test connects a stored config without
+        # re-validating it, and the name becomes the host every request goes to.
+        account = config.get("account")
+        if not isinstance(account, str) or not cloud.COSMOS_ACCOUNT.match(account):
+            raise PipelineConfigError("The account must be a Cosmos DB account's name: 3 to 44 lowercase letters, digits and hyphens")
+        host = f"{account}.documents.azure.com"
+        check_endpoint(host, 443)
+        if self.cloud_token is not None:
+            credential = _Token(self.cloud_token, self.renew_cloud_token)
+        elif config.get("key"):
+            credential = config["key"]
+        else:
+            raise PipelineConfigError("Give the account key, or sign in with a cloud credential")
+        self._database = config.get("database") or None
+        # The client reads the account as it is made, so a wrong key or role fails here.
+        with _requests("signing in to the account"):
+            try:
+                self._client = _client(f"https://{host}:443/", credential)
+            except ValueError:
+                # The SDK decodes the key as base64 to sign with it.
+                raise PipelineConfigError("The account key isn't a Cosmos DB key") from None
+        # And a database that isn't there fails the connection's Test.
+        if self._database:
+            with _requests(f"the database {self._database}"):
+                self._client.get_database_client(self._database).read()
+        else:
+            with _requests("listing the account's databases"):
+                next(iter(self._client.list_databases(max_item_count=1)), None)
+
+    def _require_database(self):
+        if not self._database:
+            raise PipelineConfigError("Choose a database: the connection leaves it to the pipeline")
+        return self._client.get_database_client(self._database)
+
+    def list_namespaces(self) -> list[str]:
+        with _requests("listing the account's databases"):
+            return sorted(d["id"] for d in self._client.list_databases())
+
+    def list_streams(self) -> list[str]:
+        database = self._require_database()
+        with _requests(f"listing the containers of {self._database}"):
+            return sorted(c["id"] for c in database.list_containers())
+
+    def _container(self, stream: str):
+        container = self._require_database().get_container_client(stream)
+        if stream not in self._paths:
+            with _requests(f"the container {self._database}/{stream}"):
+                properties = container.read()
+            self._paths[stream] = [_segments(p) for p in (properties.get("partitionKey") or {}).get("paths") or []]
+        return container
+
+    def _payload(self) -> bool:
+        return self.read_options.get("json_columns", "fields") == "payload"
+
+    def discover(self, stream: str) -> SourceSchema:
+        container = self._container(stream)
+        sampled = False
+        if self._payload():
+            columns = {**_KEYED, PAYLOAD_COLUMN: "jsonb"}
+        else:
+            types: dict[str, str | None] = {}
+            with _requests(f"sampling {self._database}/{stream}"):
+                documents = list(
+                    container.query_items(
+                        query=f"SELECT TOP {_SAMPLE_DOCUMENTS} * FROM c ORDER BY c._ts DESC",
+                        enable_cross_partition_query=True,
+                        max_item_count=_PAGE_SIZE,
+                    )
+                )
+            for document in documents:
+                self._refuse_our_column(stream, document)
+                for name, value in _decimals(document).items():
+                    if name in _SYSTEM or name in _KEYED:
+                        continue
+                    types[name] = _wider(types.get(name), _json_type(value))
+            columns = {**_KEYED, **{name: t or "text" for name, t in types.items()}}
+            sampled = len(documents) >= _SAMPLE_DOCUMENTS
+        schema = SourceSchema(
+            stream=stream,
+            columns=columns,
+            not_null=set(_KEYED),
+            primary_key=[PARTITION_KEY_COLUMN, ID_COLUMN],
+            cursor_columns=[MODIFIED_COLUMN],
+            read_options={"json_columns": "payload" if self._payload() else "fields"},
+            sampled=sampled,
+        )
+        self._schemas[stream] = schema
+        return schema
+
+    def _refuse_our_column(self, stream: str, document: dict) -> None:
+        if PARTITION_KEY_COLUMN in document:
+            raise PipelineConfigError(
+                f"Document {document.get(ID_COLUMN)} in {self._database}/{stream} has a property named "
+                f"{PARTITION_KEY_COLUMN}, which Ferryman adds to every row: read it with Columns set to the whole document"
+            )
+
+    def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
+        self._container(stream)
+        # The id alone is unique when it is the partition key, as in a container keyed by /id.
+        if self._paths[stream] == [[ID_COLUMN]] and ID_COLUMN in columns:
+            return True
+        return {PARTITION_KEY_COLUMN, ID_COLUMN} <= set(columns)
+
+    def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
+        container = self._container(stream)
+        schema = self._schemas.get(stream) or self.discover(stream)
+        paths = self._paths[stream]
+        query, parameters = "SELECT * FROM c", None
+        if state is not None:
+            if state.get("cursor_column") != MODIFIED_COLUMN:
+                raise PipelineConfigError(
+                    f"A container is read incrementally only by {MODIFIED_COLUMN}, not {state.get('cursor_column')!r}"
+                )
+            if state.get("cursor_value") is not None:
+                # At the watermark again whatever the write mode: _ts counts whole seconds, so a
+                # document written later in the second of the newest one read has the same _ts.
+                # Writes dedup on the key, so the documents read twice are written once.
+                query += " WHERE c._ts >= @since"
+                parameters = [{"name": "@since", "value": int(state["cursor_value"])}]
+        payload = self._payload()
+        data_columns = {c: t for c, t in schema.columns.items() if c not in _KEYED}
+        typed = (
+            data_columns if self.copied_columns is None
+            else {c: t for c, t in data_columns.items() if c in set(self.copied_columns)}
+        )
+        with _requests(f"reading {self._database}/{stream}"):
+            documents = container.query_items(
+                query=query, parameters=parameters, enable_cross_partition_query=True, max_item_count=_PAGE_SIZE
+            )
+            for document in documents:
+                if self._canceled:
+                    raise RuntimeError("The read was canceled")
+                yield Record(
+                    stream=stream,
+                    data=self._row(stream, _decimals(document), paths, data_columns, typed, payload),
+                    extracted_at=datetime.now(timezone.utc),
+                )
+
+    def _row(self, stream, document: dict, paths, data_columns: dict, typed: dict, payload: bool) -> dict:
+        row = {
+            PARTITION_KEY_COLUMN: _partition_key(document, paths),
+            ID_COLUMN: document.get(ID_COLUMN),
+            MODIFIED_COLUMN: document.get(MODIFIED_COLUMN),
+        }
+        body = {k: v for k, v in document.items() if k not in _SYSTEM}
+        if payload:
+            row[PAYLOAD_COLUMN] = JsonText(_json_text(body))
+            return row
+        self._refuse_our_column(stream, body)
+        # A column list never copies a property the newest documents don't have (#210).
+        unknown = (
+            [k for k in body if k not in _KEYED and k not in data_columns] if self.copied_columns is None else []
+        )
+        if unknown:
+            raise PipelineConfigError(
+                f"Document {row[ID_COLUMN]} in {self._database}/{stream} has a property the container's newest "
+                f"documents don't ({unknown[0]}): columns come from the newest {_SAMPLE_DOCUMENTS}. Read it with "
+                f"Columns set to the whole document"
+            )
+        for column, pg_type in typed.items():
+            try:
+                row[column] = _fit(body.get(column), pg_type)
+            except ValueError:
+                raise PipelineConfigError(
+                    f"Document {row[ID_COLUMN]} in {self._database}/{stream}: {column} holds "
+                    f"{str(body[column])[:40]!r}, which doesn't fit its type {pg_type}, worked out from the "
+                    f"container's newest documents"
+                ) from None
+        return row
+
+    def cancel(self) -> None:
+        # Stops the read at its next document; a page already requested finishes first.
+        self._canceled = True
+
+    def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
+            self._client = None

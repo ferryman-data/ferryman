@@ -1,6 +1,6 @@
 # Signing in to a database with a cloud credential
 
-A Postgres, Azure SQL or Azure Blob Storage connection can sign in with one of the organization's
+A Postgres, Azure SQL, Azure Blob Storage or Azure Cosmos DB connection can sign in with one of the organization's
 cloud credentials instead of a password (or SAS token): for each connection it opens, Ferryman asks the cloud for a token and
 signs in with it. Set the credential up once under **Organization**, then pick **Sign in with:
 Cloud credential** on the connection.
@@ -8,7 +8,7 @@ Cloud credential** on the connection.
 Every cloud sign-in needs:
 
 - **An encrypted connection.** Postgres: SSL mode `require`, `verify-ca` or `verify-full`. Azure
-  SQL: Encrypt `yes` and Trust server certificate `no`. Blob Storage is always HTTPS.
+  SQL: Encrypt `yes` and Trust server certificate `no`. Blob Storage and Cosmos DB are always HTTPS.
 - **A database user for the cloud identity** (below). Postgres names it in **User**; Azure SQL
   takes it from the token, so its User field goes away.
 - The API and the workers can reach the cloud's sign-in host: `login.microsoftonline.com` for
@@ -105,6 +105,23 @@ Every cloud sign-in needs:
 Without a credential, a connection signs in with a SAS token (Read and List, on the account or one
 container; to write, also Add, Create and Write, and Delete to drop a table with its pipeline), or,
 to read only, with neither for a container whose public access level is Container.
+
+## Azure Cosmos DB
+
+1. **App registration and cloud credential**, as steps 1 and 2 for Azure Postgres above.
+2. **A data-plane role for the app.** Cosmos DB's document access is its own role system: the
+   portal's **Access control (IAM)** roles, Reader included, don't read documents. Assign the
+   built-in **Cosmos DB Built-in Data Reader** role to the app's service principal (its object id,
+   from **Enterprise applications**, not the client id) with the Azure CLI:
+   `az cosmosdb sql role assignment create --account-name <account> --resource-group <group>
+   --scope "/" --principal-id <object id> --role-definition-id 00000000-0000-0000-0000-000000000001`.
+   A scope of `/dbs/<database>` limits it to one database. Azure can take a few minutes to apply it.
+3. **Connection.** Account the account's name (`contoso-orders` for
+   `contoso-orders.documents.azure.com`), Database optional, **Sign in with: Cloud credential** and
+   the credential. The token is for that account's own audience and goes only to its host.
+
+Without a credential, a connection signs in with the account's key (**Keys**, **Read-only Keys**).
+An account with local (key) authentication turned off takes only a cloud credential.
 
 ## Checking it end to end
 

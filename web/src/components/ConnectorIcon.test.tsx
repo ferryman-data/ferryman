@@ -23,6 +23,14 @@ describe('ConnectorIcon', () => {
     }
   })
 
+  it('draws a document database as its own kind', () => {
+    const cosmos = drawn('azurecosmos')
+    expect(cosmos).toHaveAttribute('data-kind', 'documents')
+    for (const other of ['postgres', 'azureblob', 'snowflake']) {
+      expect(cosmos.innerHTML).not.toBe(drawn(other).innerHTML)
+    }
+  })
+
   it("gives a connector it doesn't know, or none, the plug", () => {
     for (const connector of ['snowflake', null, 'toString']) {
       expect(drawn(connector)).toHaveAttribute('data-kind', 'plug')

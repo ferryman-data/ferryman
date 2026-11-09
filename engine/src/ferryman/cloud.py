@@ -26,13 +26,18 @@ AZURE_SQL_SCOPE = "https://database.windows.net/.default"
 # Azure Storage's audience: a token for it reads any storage account the principal has a data
 # role on, so it only goes to an account's own blob host, built from the account's name.
 AZURE_STORAGE_SCOPE = "https://storage.azure.com/.default"
+# Azure Cosmos DB's: the account's own audience, as its SDK asks for, so a token reads only that
+# account; and the service-wide one the SDK falls back to when Entra doesn't know the account's
+# (AADSTS500011).
+AZURE_COSMOS_FALLBACK_SCOPE = "https://cosmos.azure.com/.default"
 
 # The databases a connector can sign in to with a cloud credential (its `cloud_database`), and
 # the clouds that can sign in to each.
 POSTGRES = "postgres"
 AZURE_SQL = "azuresql"
 AZURE_BLOB = "azureblob"
-DATABASES = {POSTGRES: (AZURE, AWS), AZURE_SQL: (AZURE,), AZURE_BLOB: (AZURE,)}
+AZURE_COSMOS = "azurecosmos"
+DATABASES = {POSTGRES: (AZURE, AWS), AZURE_SQL: (AZURE,), AZURE_BLOB: (AZURE,), AZURE_COSMOS: (AZURE,)}
 # A token signs in on its own, so it never goes over a connection that might not be encrypted.
 SSL_MODES = ("require", "verify-ca", "verify-full")
 
@@ -51,6 +56,8 @@ _AZURE_HOSTS = {
 _AZURE_SCOPES = {POSTGRES: AZURE_POSTGRES_SCOPE, AZURE_SQL: AZURE_SQL_SCOPE, AZURE_BLOB: AZURE_STORAGE_SCOPE}
 # A storage account's name, which is all of its blob host but the fixed suffix.
 STORAGE_ACCOUNT = re.compile(r"^[a-z0-9]{3,24}$")
+# A Cosmos DB account's name, all of its host but the fixed suffix.
+COSMOS_ACCOUNT = re.compile(r"^(?=.{3,44}$)[a-z0-9][a-z0-9-]*[a-z0-9]$")
 _RDS_REGION = re.compile(r"\.([a-z]{2}(-[a-z]+)+-\d{1,2})\.rds\.amazonaws\.com$", re.IGNORECASE)
 _ROLE_ARN = re.compile(r"^arn:aws[a-z-]*:iam::\d{12}:role/[\w+=,.@/-]{1,512}$")
 
@@ -133,6 +140,11 @@ def sign_in_problem(database: str | None, provider: str, config: dict) -> str | 
         if not STORAGE_ACCOUNT.match(str(config.get("account", ""))):
             return "The account must be a storage account's name: 3 to 24 lowercase letters and digits"
         return None
+    # Always HTTPS to <account>.documents.azure.com, as Blob Storage.
+    if database == AZURE_COSMOS:
+        if not COSMOS_ACCOUNT.match(str(config.get("account", ""))):
+            return "The account must be a Cosmos DB account's name: 3 to 44 lowercase letters, digits and hyphens"
+        return None
     if provider == AZURE:
         key, host, suffix, service = _AZURE_HOSTS[database]
         if not host.match(str(config.get(key, ""))):
@@ -147,6 +159,8 @@ def database_token(database: str, provider: str, settings: dict, secret: str, co
     problem = sign_in_problem(database, provider, config)
     if problem:
         raise ValueError(problem)
+    if database == AZURE_COSMOS:
+        return cosmos_token(settings, secret, config["account"])
     if provider == AZURE:
         return azure_token(settings, secret, _AZURE_SCOPES[database])
     return rds_token(settings, secret, config["host"], config.get("port", 5432), config["user"])
@@ -202,6 +216,15 @@ def azure_token(settings: dict, secret: str, scope: str) -> str:
     if not token:
         raise CloudError("Microsoft Entra answered without a token")
     return token
+
+
+def cosmos_token(settings: dict, secret: str, account: str) -> str:
+    try:
+        return azure_token(settings, secret, f"https://{account}.documents.azure.com/.default")
+    except CloudError as exc:
+        if "AADSTS500011" not in str(exc):
+            raise
+    return azure_token(settings, secret, AZURE_COSMOS_FALLBACK_SCOPE)
 
 
 def token_expiry(token: str) -> datetime | None:
