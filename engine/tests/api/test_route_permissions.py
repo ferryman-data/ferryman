@@ -3,10 +3,10 @@ import uuid
 import pytest
 from fastapi.routing import APIRoute
 
-from dataroute.api.app import create_app
-from dataroute.api.deps import current_principal, current_user
-from dataroute.enums import UserRole
-from dataroute.permissions import KEY_GRANTABLE, permissions_for
+from ferryman.api.app import create_app
+from ferryman.api.deps import current_principal, current_user
+from ferryman.enums import UserRole
+from ferryman.permissions import KEY_GRANTABLE, permissions_for
 from tests.api.conftest import login
 
 # The one table that says who may call what. Changing a route's permission means changing this,

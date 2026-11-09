@@ -4,19 +4,19 @@ from datetime import datetime, timedelta, timezone
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from dataroute.db.base import Base
-from dataroute.db.models.audit import AuditEvent  # noqa: F401
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.run_claim import RunClaim  # noqa: F401
-from dataroute.db.models.secret import Secret  # noqa: F401
-from dataroute.db.models.tenant import Tenant
-from dataroute.db.models.user import User  # noqa: F401
-from dataroute.enums import (
+from ferryman.db.base import Base
+from ferryman.db.models.audit import AuditEvent  # noqa: F401
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.run_claim import RunClaim  # noqa: F401
+from ferryman.db.models.secret import Secret  # noqa: F401
+from ferryman.db.models.tenant import Tenant
+from ferryman.db.models.user import User  # noqa: F401
+from ferryman.enums import (
     DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
 )
-from dataroute.retention import purge_runs
+from ferryman.retention import purge_runs
 
 
 def test_purge_keeps_the_latest_and_checkpoint_runs_on_postgres(pg_config):

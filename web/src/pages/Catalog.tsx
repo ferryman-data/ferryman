@@ -16,7 +16,7 @@ import {
   MARK_TEXT,
   approxRows,
   destinationGroups,
-  isDataRoutes,
+  isFerrymans,
   sizeText,
   tableMark,
   type TableMark,
@@ -58,7 +58,7 @@ const NARROW_QUERY = '(max-width: 1023px)'
 const MARK_CLASS: Record<Exclude<TableMark, null>, string> = {
   written: 'tag tone-blue',
   'no-pipeline': 'tag tone-magenta',
-  dataroute: 'tag',
+  ferryman: 'tag',
 }
 
 // The Catalog (#214): every destination as it is now, a tree of connections, their namespaces,
@@ -123,7 +123,7 @@ export default function Catalog() {
       .then((r) => setDescribed((prev) => ({ ...prev, [key]: { data: r, error: null } })))
       .catch((e) => setDescribed((prev) => ({ ...prev, [key]: { data: null, error: errorMessage(e) } })))
   }
-  // What DataRoute writes on a connection's database, from the control plane.
+  // What Ferryman writes on a connection's database, from the control plane.
   const loadTargets = (conn: Connection) => {
     if (!can('pipelines:view') || inFlightOrLoaded(targets[conn.id])) return
     setTargets((prev) => ({ ...prev, [conn.id]: { data: null, error: null } }))
@@ -188,12 +188,12 @@ export default function Catalog() {
         <div className="catalog">
           <nav className="card catalog-tree" aria-label="Destinations">
             <label className="toggle-field catalog-filter">
-              Only tables DataRoute writes or wrote
+              Only tables Ferryman writes or wrote
               <span className="switch">
                 <input
                   type="checkbox"
                   role="switch"
-                  aria-label="Only tables DataRoute writes or wrote"
+                  aria-label="Only tables Ferryman writes or wrote"
                   checked={onlyOurs}
                   onChange={(e) => setOnlyOurs(e.target.checked)}
                 />
@@ -225,7 +225,7 @@ export default function Catalog() {
                             selected={selectionKey(selected) === selectionKey(connSel)}
                             // A connection the user may not use is listed, and nothing reads it.
                             onToggle={conn.usable ? () => toggle(connSel) : undefined}
-                            // What DataRoute writes there is the control plane's, not read through it.
+                            // What Ferryman writes there is the control plane's, not read through it.
                             onSelect={() => {
                               if (conn.usable) choose(connSel)
                               else {
@@ -239,7 +239,7 @@ export default function Catalog() {
                                 const nsSel: Selection = { kind: 'namespace', conn, namespace }
                                 const tLoad = tables[nsKey(conn.id, namespace)]
                                 const shown = (tLoad?.data?.tables ?? []).filter(
-                                  (t) => !onlyOurs || isDataRoutes(t),
+                                  (t) => !onlyOurs || isFerrymans(t),
                                 )
                                 return (
                                   <TreeNode
@@ -252,7 +252,7 @@ export default function Catalog() {
                                   >
                                     <Loaded
                                       load={tLoad && { data: tLoad.data && shown, error: tLoad.error }}
-                                      empty={onlyOurs ? 'No table DataRoute writes or wrote' : 'No tables'}
+                                      empty={onlyOurs ? 'No table Ferryman writes or wrote' : 'No tables'}
                                     >
                                       {shown.map((t) => {
                                         const tSel: Selection = {
@@ -488,7 +488,7 @@ function Pane({
         {nsLoad?.error && <p className="error">{nsLoad.error}</p>}
         {can('pipelines:view') && (
           <>
-            <h2 className="label">Tables DataRoute writes here</h2>
+            <h2 className="label">Tables Ferryman writes here</h2>
             {written?.error && <p className="error">{written.error}</p>}
             <div className="table-scroll">
               <table className="grid">
@@ -533,7 +533,7 @@ function Pane({
   if (selected.kind === 'namespace') {
     const tLoad = tables[nsKey(conn.id, selected.namespace)]
     const all = tLoad?.data?.tables ?? []
-    const shown = all.filter((t) => !onlyOurs || isDataRoutes(t))
+    const shown = all.filter((t) => !onlyOurs || isFerrymans(t))
     const pipelinesShown = tLoad?.data?.pipelines_shown ?? false
     return (
       <>
@@ -553,7 +553,7 @@ function Pane({
             <thead>
               <tr>
                 <th className="grow">Table</th>
-                <th>DataRoute</th>
+                <th>Ferryman</th>
                 {pipelinesShown && <th>Pipeline</th>}
                 <th className="num">Rows</th>
               </tr>
@@ -569,7 +569,7 @@ function Pane({
               {tLoad?.data && shown.length === 0 && (
                 <EmptyRow
                   colSpan={4}
-                  title={all.length === 0 ? 'No tables' : 'No table DataRoute writes or wrote'}
+                  title={all.length === 0 ? 'No tables' : 'No table Ferryman writes or wrote'}
                   clear={all.length > 0 ? { label: 'Show every table', onClick: clearFilter } : undefined}
                 />
               )}
@@ -588,7 +588,7 @@ function Pane({
                         {t.name}
                       </button>
                     </td>
-                    <td data-label="DataRoute">
+                    <td data-label="Ferryman">
                       {mark && mark !== 'written' ? <MarkTag mark={mark} /> : '—'}
                     </td>
                     {pipelinesShown && (
@@ -637,7 +637,7 @@ function Pane({
                 <dd>
                   {info.pipeline ? (
                     <Link to={`/pipelines/${info.pipeline.id}`}>{info.pipeline.name}</Link>
-                  ) : info.dataroute ? (
+                  ) : info.ferryman ? (
                     <>
                       <MarkTag mark="no-pipeline" />{' '}
                       <span className="muted small">
@@ -650,11 +650,11 @@ function Pane({
                 </dd>
               </div>
             )}
-            {!info.pipelines_shown && info.dataroute && (
+            {!info.pipelines_shown && info.ferryman && (
               <div>
-                <dt>DataRoute</dt>
+                <dt>Ferryman</dt>
                 <dd>
-                  <MarkTag mark="dataroute" />
+                  <MarkTag mark="ferryman" />
                 </dd>
               </div>
             )}
@@ -695,7 +695,7 @@ function Pane({
           </div>
           {info.key.length === 0 && (
             <p className="muted small">
-              The table has no primary key of its own; its pipeline's key is DataRoute's.
+              The table has no primary key of its own; its pipeline's key is Ferryman's.
             </p>
           )}
         </>

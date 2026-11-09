@@ -5,11 +5,11 @@ import sqlalchemy as sa
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
 
-from dataroute.errors import SendError
-from dataroute.db.models.alert import AlertChannel, AlertDelivery
-from dataroute.db.models.audit import AuditEvent
-from dataroute.db.models.secret import Secret
-from dataroute.db.models.tenant import Tenant
+from ferryman.errors import SendError
+from ferryman.db.models.alert import AlertChannel, AlertDelivery
+from ferryman.db.models.audit import AuditEvent
+from ferryman.db.models.secret import Secret
+from ferryman.db.models.tenant import Tenant
 from tests.api.conftest import login
 
 URL = "https://hooks.example.com/services/T1/B2/s3cret"
@@ -129,19 +129,19 @@ def _other_tenant(s):
 
 
 def test_a_test_alert_is_sent_now_and_recorded(client, user, api_engine, mocker):
-    post = mocker.patch("dataroute.alerts.post")
+    post = mocker.patch("ferryman.alerts.post")
     login(client, user)
     cid = _create(client).json()["id"]
     r = client.post(f"/alerts/channels/{cid}/test")
     assert r.json() == {"ok": True, "error": None}
-    post.assert_called_once_with(URL, {"text": "DataRoute: test alert for the channel ops."})
+    post.assert_called_once_with(URL, {"text": "Ferryman: test alert for the channel ops."})
     (row,) = client.get("/alerts/deliveries").json()["items"]
     assert (row["event"], row["status"], row["channel_name"]) == ("test", "sent", "ops")
 
 
 def test_a_turned_off_channel_sends_no_test_alert(client, user, mocker):
     # The SPA disables the button; the API refuses too, so a key or a script can't send one.
-    post = mocker.patch("dataroute.alerts.post")
+    post = mocker.patch("ferryman.alerts.post")
     login(client, user)
     cid = _create(client).json()["id"]
     client.patch(f"/alerts/channels/{cid}", json={"enabled": False})
@@ -153,7 +153,7 @@ def test_a_turned_off_channel_sends_no_test_alert(client, user, mocker):
 
 
 def test_a_failed_test_alert_says_why(client, user, mocker):
-    mocker.patch("dataroute.alerts.post", side_effect=SendError("The webhook answered HTTP 404", retry=False))
+    mocker.patch("ferryman.alerts.post", side_effect=SendError("The webhook answered HTTP 404", retry=False))
     login(client, user)
     cid = _create(client).json()["id"]
     assert client.post(f"/alerts/channels/{cid}/test").json() == {
@@ -185,9 +185,9 @@ def test_deliveries_are_the_tenant_s_newest_first(client, user, api_engine):
 
 def test_a_delivery_says_whether_its_pipeline_still_exists(client, user, api_engine):
     # #141: a deleted pipeline's delivery linked to a page that couldn't load it.
-    from dataroute.db.models.connection import Connection
-    from dataroute.db.models.pipeline import Pipeline
-    from dataroute.enums import DeleteStrategy, PipelineStatus, ReadStrategy, ScheduleType, WriteMode
+    from ferryman.db.models.connection import Connection
+    from ferryman.db.models.pipeline import Pipeline
+    from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, ScheduleType, WriteMode
 
     with Session(api_engine) as s:
         sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=user.tenant_id, name="s", connector="postgres", config={})
@@ -247,7 +247,7 @@ def test_a_test_of_a_url_stored_under_another_key_says_so(client, user, api_engi
     assert r.status_code == 200
     assert r.json() == {
         "ok": False,
-        "error": "The stored URL can't be decrypted with any key in DATAROUTE_SECRET_KEY; change the URL",
+        "error": "The stored URL can't be decrypted with any key in FERRYMAN_SECRET_KEY; change the URL",
     }
 
 

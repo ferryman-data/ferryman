@@ -4,7 +4,7 @@ import pytest
 from hypothesis import assume, given
 from hypothesis import strategies as st
 
-from dataroute.connectors.destinations.postgres import _is_widening, _widening_alter_keeps_values
+from ferryman.connectors.destinations.postgres import _is_widening, _widening_alter_keeps_values
 
 
 def test_integer_family_widens_up_only():

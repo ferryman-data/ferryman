@@ -95,7 +95,7 @@ def _cdc_container():
     except ImportError:
         unavailable("DOCKER", "testcontainers/docker not installed")
 
-    tag = "dataroute-pg-wal2json:16"
+    tag = "ferryman-pg-wal2json:16"
     dockerfile_dir = Path(__file__).resolve().parents[1] / "wal2json"
     try:
         # Build a wal2json-capable Postgres image (no stock image ships the plugin).
@@ -125,7 +125,7 @@ def cdc_pg_config(_cdc_container):
     return config
 
 
-_MSSQL_PASSWORD = "DataRoute!Pass123"
+_MSSQL_PASSWORD = "Ferryman!Pass123"
 
 
 @pytest.fixture(scope="session")

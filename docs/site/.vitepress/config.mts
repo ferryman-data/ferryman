@@ -12,10 +12,10 @@ if (!version) throw new Error('No version in engine/pyproject.toml')
 // (.github/workflows/docs.yml). Pages are the README's sections, moved here; the decision
 // records and specs stay in the repository.
 export default defineConfig({
-  title: 'DataRoute',
+  title: 'Ferryman',
   description: 'Copy tables between databases on a schedule.',
   // GitHub Pages serves a project site under the repository's name.
-  base: '/DataRoute/',
+  base: '/ferryman/',
   cleanUrls: true,
   // Every other dead link fails the build; links to the local stack (localhost:5180) are meant.
   ignoreDeadLinks: 'localhostLinks',
@@ -30,7 +30,7 @@ export default defineConfig({
         items: [
           { text: 'Overview', link: '/' },
           { text: 'Connectors', link: '/connectors' },
-          { text: 'Using DataRoute', link: '/using' },
+          { text: 'Using Ferryman', link: '/using' },
           { text: 'Cloud sign-in', link: '/cloud-sign-in' },
         ],
       },

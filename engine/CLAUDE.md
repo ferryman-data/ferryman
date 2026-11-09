@@ -7,29 +7,29 @@ Rules for `engine/`. The reasons, measurements and incidents behind them are in 
 ```bash
 uv sync                                   # install; uv add <pkg> to add one. Never pip.
 uv run pytest tests/ -q                   # every test; Docker must be running
-uv run dataroute-worker                   # entry points (need a DB): also dataroute-scheduler, dataroute-api
-uv run dataroute-rotate-secrets [--check] # re-encrypt the secrets table under the first DATAROUTE_SECRET_KEY
+uv run ferryman-worker                    # entry points (need a DB): also ferryman-scheduler, ferryman-api
+uv run ferryman-rotate-secrets [--check]  # re-encrypt the secrets table under the first FERRYMAN_SECRET_KEY
 uv run alembic upgrade head --sql         # migration SQL without a DB
-DATAROUTE_DB_URL=postgresql://... uv run alembic upgrade head
-docker build -f Dockerfile.worker -t dataroute-worker:dev .   # also Dockerfile.scheduler, Dockerfile.api
+FERRYMAN_DB_URL=postgresql://... uv run alembic upgrade head
+docker build -f Dockerfile.worker -t ferryman-worker:dev .   # also Dockerfile.scheduler, Dockerfile.api
 
 # SQL Server tests need pyodbc and the ODBC driver: run them in the worker image, from the repo root
 docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$PWD/engine":/app -w /app -e UV_PROJECT_ENVIRONMENT=/opt/venv \
   -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal -e TESTCONTAINERS_RYUK_DISABLED=true \
-  dataroute-worker:dev uv run --extra azuresql pytest tests/connectors/test_azure_sql.py tests/connectors/test_azure_sql_destination.py tests/connectors/test_sqlserver.py -v
+  ferryman-worker:dev uv run --extra azuresql pytest tests/connectors/test_azure_sql.py tests/connectors/test_azure_sql_destination.py tests/connectors/test_sqlserver.py -v
 ```
 
 ## Code
 
-- `src/` layout: source in `src/dataroute/`, tests in `tests/`.
+- `src/` layout: source in `src/ferryman/`, tests in `tests/`.
 - Type hints: `X | None`, never `Optional[X]`.
 - SQLAlchemy 2.0: `session.scalars(sa.select(...))`, never `session.query(...)`.
 - No comments except to explain a non-obvious invariant. No docstrings.
 - Enums: all in `enums.py`, as `str, enum.Enum`. `TERMINAL_RUN_STATUSES` and `ACTIVE_RUN_STATUSES` live there too. A new `RunStatus` needs no migration.
 - Cross-cutting exceptions go in `errors.py` (`PipelineConfigError`), not in a connector module.
 - `batch = []` to start a new batch, never `batch.clear()` after `iter(batch)`.
-- Config is `Settings` (`config.py`, `DATAROUTE_` prefix). A new field gets a row in `docs/site/configuration.md`.
+- Config is `Settings` (`config.py`, `FERRYMAN_` prefix). A new field gets a row in `docs/site/configuration.md`. A `DATAROUTE_*` variable is never read, and stops the process (`refuse_old_names`).
 
 ## Models and migrations (why: `docs/decisions/engine-data.md`)
 
@@ -47,7 +47,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Every new module has a test file.
 - Control-plane tests run on SQLite in-memory via `Base.metadata.create_all`, using the `tests/conftest.py` fixtures (`db_engine`, `session`, `tenant`, `source_config`, `dest_config`). Foreign keys are enforced. With no `relationship()`, add and flush parents first.
 - Connector tests use concrete subclasses against real Postgres (the `pg_config` fixture in `tests/connectors/conftest.py`). Anything that needs a row lock (`FOR UPDATE`) or real Postgres belongs under `tests/connectors/`, even when it tests API code.
-- Integration tests fail, not skip, when Docker is installed but not answering, unless `DATAROUTE_ALLOW_SKIP_DOCKER=1`.
+- Integration tests fail, not skip, when Docker is installed but not answering, unless `FERRYMAN_ALLOW_SKIP_DOCKER=1`.
 - A new integration fixture calls `tests/conftest.py:unavailable(kind, reason)`, never `pytest.skip`, with `broken=True` when the dependency is installed but didn't answer.
 - Worker and scheduler tests mock only external boundaries (connectors, time). Fake connectors declare `supported_strategies`, `supported_write_modes` and `supported_delete_strategies` (`_make_fake_source`; `tests/worker/conftest.fake_destination`, the one fake destination).
 - `RunExecutor` without `heartbeat_interval_seconds` runs no heartbeat thread. Tests that need the thread use a file-backed SQLite engine, because in-memory SQLite gives a second connection an empty database.
@@ -72,7 +72,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Destination contract:**
   - `prepare_staging_table(..., type_change=) -> SchemaChanges`, `write_staging`, `merge_to_final(..., refill=)`, `apply_changes(..., full_snapshot=, refill=)`, `drop_staging_table`, `cleanup_stale_staging_tables`, `close()`;
   - plus the namespace methods, `connect_for_namespaces`, `target_schema`, `max_name_bytes` (UTF-8 bytes, Postgres) or `max_name_chars` (UTF-16 units, SQL Server) and `cancel`;
-  - and the Catalog's (#214), on a `connect_for_namespaces` instance, metadata only, never a row: `list_tables(namespace) -> (tables, cut)` and `describe_table(namespace, table)` (None when it has no such table). Each marks a table with both of its `_CURATED` columns (`dataroute`) and gives the database's own estimates, never a `COUNT(*)`. A column's type is its database's own name: Postgres's short one (`_short_type`: `varchar(20)`, `timestamptz`), SQL Server's as declared (`_catalog_type`: `numeric` stays `numeric`), Delta's from its own schema (`_delta_type_name`: `array<integer>`), never the engine's canonical names, which stay for DDL. Staging tables and partitions are left out; Postgres refuses the control-plane schema holding DataRoute's own tables (`_refuse_catalog_of_dataroute`); Delta lists at most `_CATALOG_LIST_LIMIT` names and opens each table `without_files`.
+  - and the Catalog's (#214), on a `connect_for_namespaces` instance, metadata only, never a row: `list_tables(namespace) -> (tables, cut)` and `describe_table(namespace, table)` (None when it has no such table). Each marks a table with both of its `_CURATED` columns (`ferryman`) and gives the database's own estimates, never a `COUNT(*)`. A column's type is its database's own name: Postgres's short one (`_short_type`: `varchar(20)`, `timestamptz`), SQL Server's as declared (`_catalog_type`: `numeric` stays `numeric`), Delta's from its own schema (`_delta_type_name`: `array<integer>`), never the engine's canonical names, which stay for DDL. Staging tables and partitions are left out; Postgres refuses the control-plane schema holding Ferryman's own tables (`_refuse_catalog_of_ferryman`); Delta lists at most `_CATALOG_LIST_LIMIT` names and opens each table `without_files`.
 - Capabilities are declared (`supported_strategies`, `supported_write_modes`, `supported_delete_strategies`) and enforced by `validation.validate_capabilities`. Every connector sets `display_name`, and `database_settings` (the settings that name the database it reaches, with their defaults), which `validation.database_of` alone reads.
 - **`config_schema`:**
   - `additionalProperties: false`, the `sslmode` enum and a `port` range;
@@ -84,7 +84,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - fixed once the pipeline exists, like its namespace (`api/pipelines.py:_kept_namespace`), except a property marked `x-editable`, which must decide no columns;
   - `x-when` shows a field only while another has that value (or one of a list of them), `x-enum-titles` names each choice;
   - `discover` returns the settings it read with, defaults filled in (`SourceSchema.read_options`).
-- `connect()` calls `endpoints.check_endpoint` first. It refuses link-local addresses and the control-plane server; destinations may use the control-plane server only under `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION`, and never its schema. Every connect is bounded by `CONNECT_TIMEOUT_SECONDS`.
+- `connect()` calls `endpoints.check_endpoint` first. It refuses link-local addresses and the control-plane server; destinations may use the control-plane server only under `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION`, and never its schema. Every connect is bounded by `CONNECT_TIMEOUT_SECONDS`.
 - Connect to the address `check_endpoint` returns (`Endpoint.address`), never to the name again: Postgres passes it as libpq's `hostaddr` beside `host`, and HTTPS goes through `endpoints.PinnedHTTPS` with `NoRedirects` (alert sends) or `endpoints.pinned_pool` (Blob Storage, urllib3, redirects off). An unresolvable host raises `UnresolvedHost` (retryable, not `CONFIG_ERROR`). SQL Server is the documented exception: Azure SQL refuses logins made to an IP address. So are Delta reads and writes, which delta-rs makes itself to `<account>.blob.core.windows.net`, with the endpoint and `use_emulator` set and `skip_signature` when there is no credential (`blob.delta_options`).
 - `SourceSchema` types are canonical Postgres names (`character varying`, not `varchar`), because they feed the destinations' DDL. A non-Postgres source translates them (`AzureSqlSource._sqlserver_to_pg_type`), and a non-Postgres destination maps them (`destinations/azure_sql._target_type`).
 - `pyodbc` is optional and imported inside `connectors/sqlserver.open_connection()`, the one way the SQL Server source and destination connect. `odbc_driver` is an allow-list. Brace-quote every free-text ODBC value (`_braced`).
@@ -95,7 +95,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - It reads from `_LOOKBACK` (10 minutes) before the newest file read so far under every write mode, less the files already read there, by name and ETag (`_unread`): the checkpoint's `discovery` keeps `newest`, which never moves back, and `seen`, each file with its `Last-Modified` while within `_LOOKBACK` of `newest` (`_seen`, `_place`). Measure both from `newest`, never the executor's watermark (this run's newest row). A file listed late (before a file already read in the read's `(Last-Modified, name)` order, so a tie counts) is read with every file after it in the window, in that order, and a capped run doesn't stop among them, so a key ends with the newer file's row; the feed's cut-off holds back only unread files, and the files already read are taken by their names (HEAD, through `_outside_tables`) when the feed leaves them out; one a replay reads past the cut-off (rewritten since) stays in `seen` but doesn't move `newest`. Never a settle window, and never a set of every file ever read. A run without the record (a restart, a refill) reads past a capped part's position, else from `_LOOKBACK` before the watermark; writes dedup on the key.
   - A folder of files has no change feed: its schema says `cdc=False` (`_schema_of`), so the wizard doesn't offer `CDC`; a Delta table's keeps the default.
   - A Delta table is read through deltalake: a full read with `DeltaTable.scan()`, which handles deletion vectors and column mapping. Its rows carry `_delta_version`, the version read, which is never a cursor. `INCREMENTAL` follows one of the table's own orderable columns (`_orderable`) with `scan(predicate=...)`: the engine's `>=`/`>` rule plus `IS NULL`, the name quoted and the watermark re-rendered as a literal of the column's type (`_cursor_predicate`), never pasted in. Never read a table's files ourselves. `CDC` reads the change data feed (below). A DeltaError is `CONFIG_ERROR`, an OSError a retried `ConnectionError`; neither message may carry a SAS, nor the rows delta-rs previews when one fails a table's checks (`_delta_reason`).
-  - A read fetches up to `DATAROUTE_BLOB_READ_CONCURRENCY` files ahead on threads of their own, each whole up to `_PREFETCH_FILE_BYTES` (a larger one streams), and hands their rows on in listing order, never in the order fetches finish (`_fetched`). A capped read checks its cap before waiting on a file's fetch, and no fetching thread outlives the read.
+  - A read fetches up to `FERRYMAN_BLOB_READ_CONCURRENCY` files ahead on threads of their own, each whole up to `_PREFETCH_FILE_BYTES` (a larger one streams), and hands their rows on in listing order, never in the order fetches finish (`_fetched`). A capped read checks its cap before waiting on a file's fetch, and no fetching thread outlives the read.
   - The read takes the listing its `discover` made (`_listings`), never a second one.
   - A read's listing goes in ranges at once (`blob._RangeListing`, `startFrom`), as many as its concurrency: a range ends at the next range's first name, matched exactly, never at a name compared in Python's order, and a marker is sent without `startFrom`. A split point is only a guess for balance.
   - `discover` follows `discovery_mode` (`DiscoveryMode`, set by the API): `SAMPLE` for the wizard's schema and `/pipelines/validate` (one page of names, `SourceSchema.sampled` when cut), `SAVED` for the edit form (`pipeline_id` on the schema route: the latest checkpoint's `discovery` columns), and `RUN`, the default, for a run. Only `RUN` keeps its listing for the read. Whole-object JSON lists nothing outside `RUN`; every mode still checks the folder and the feed.
@@ -119,12 +119,12 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - The API never accepts a client-chosen ref (`api/connections.py:_store_secrets`).
   - Changing any non-secret field requires re-entering every secret.
   - A secret leaving its connection is deleted.
-  - `EnvSecretResolver` refuses `DATAROUTE_SECRET_KEY`.
+  - `EnvSecretResolver` refuses `FERRYMAN_SECRET_KEY`.
   - `DbSecretResolver` is tenant-scoped: another tenant's secret reads as missing.
   - An undecryptable secret is a `CONFIG_ERROR`, re-raised by the chain, never hidden by a fallback.
-  - `DATAROUTE_SECRET_KEY` is a key list: build the cipher only through `secrets.build_fernet`/`secret_keys` (the first key encrypts, any decrypts), never `Fernet(settings.secret_key)`. Build it once at startup so a malformed key stops the process.
-  - `Settings` keeps `hide_input_in_errors`: without it a bad setting logged every `DATAROUTE_*` value, secrets included. Its `ValidationError.errors()` still holds the input, so never log that.
-  - `dataroute-rotate-secrets` rewrites a row only with a guarded update on the ciphertext it read, so a secret re-entered mid-run keeps its new value.
+  - `FERRYMAN_SECRET_KEY` is a key list: build the cipher only through `secrets.build_fernet`/`secret_keys` (the first key encrypts, any decrypts), never `Fernet(settings.secret_key)`. Build it once at startup so a malformed key stops the process.
+  - `Settings` keeps `hide_input_in_errors`: without it a bad setting logged every `FERRYMAN_*` value, secrets included. Its `ValidationError.errors()` still holds the input, so never log that.
+  - `ferryman-rotate-secrets` rewrites a row only with a guarded update on the ciphertext it read, so a secret re-entered mid-run keeps its new value.
   - A cloud credential's secret lives in `secrets` and is never returned. It goes only to the fixed Microsoft Entra host or to AWS, never to a host anyone sets, so only a changed client or access key id needs it again (`cloud.identity_changed`), not every setting as on a connection.
 - **CDC slot cleanup** names the slots it drops (`drop_slots`), never sweeps by prefix: only those of pipelines in `pipeline_slots` (every pipeline this deployment made, written by create, kept after delete) that no CDC pipeline of any tenant reads (`slots.unused_slots`). Another deployment's slots on the same database look the same, and tenants share databases.
 
@@ -146,11 +146,11 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Schema mirroring:**
   - Add columns and widen compatible types; a narrowed source type keeps the wider column.
   - An incompatible type change follows the pipeline's `type_change` (`TypeChangePolicy`): `STOP` is a `CONFIG_ERROR` naming the fix; `REBUILD` converts in place only when every stored value converts and back unchanged (never into `char(n)` from another type, under `TimeZone` UTC), else renames the column `<col>_before_<yyyymmdd>` (`_kept_name`) and adds it anew.
-  - A rebuild's markers are column comments (`_REFILLING`, `_KEPT`; on SQL Server an extended property named `DataRoute`; on Delta the column's metadata key `dataroute`), committed with its DDL, never control-plane state. A run that finds a refilling column reads in full (`executor._full_read`); the merge fills it where NULL and clears the marker in its own transaction (`_refill`), and a CDC change batch never does.
+  - A rebuild's markers are column comments (`_REFILLING`, `_KEPT`; on SQL Server an extended property named `DataRoute`; on Delta the column's metadata key `dataroute`), committed with its DDL, never control-plane state. They keep the product's old name: they are stored on users' tables. A run that finds a refilling column reads in full (`executor._full_read`); the merge fills it where NULL and clears the marker in its own transaction (`_refill`), and a CDC change batch never does.
   - Never rebuild a primary-key column, nor on Postgres one a view reads.
   - `prepare_staging_table` returns `SchemaChanges`; the run records them (`schema_changes`, plus `no_longer_in_source` for a column that just left) and the pipeline its `columns_not_in_source`.
   - Never drop a column or mirror defaults or CHECKs.
-  - A PRIMARY KEY from an earlier key that could refuse rows the pipeline's key allows (its columns don't include all the key's, or one that left the key must now take NULL) is dropped in the prepare transaction, before the columns are reconciled, and recorded as `key_replaced`; one a foreign key depends on is a `CONFIG_ERROR` (Postgres and SQL Server `_replace_conflicting_key`; SQL Server checks first, never a failed `ALTER` mid-transaction). DataRoute's own unique index on other columns than the key goes the same way (`_drop_stale_key_index`).
+  - A PRIMARY KEY from an earlier key that could refuse rows the pipeline's key allows (its columns don't include all the key's, or one that left the key must now take NULL) is dropped in the prepare transaction, before the columns are reconciled, and recorded as `key_replaced`; one a foreign key depends on is a `CONFIG_ERROR` (Postgres and SQL Server `_replace_conflicting_key`; SQL Server checks first, never a failed `ALTER` mid-transaction). Ferryman's own unique index on other columns than the key goes the same way (`_drop_stale_key_index`).
   - Postgres: while a key column of the final table can hold NULL (its primary key replaced), a staged row with no value in one is a `CONFIG_ERROR` before the upsert (`_refuse_null_keys`): the unique index takes any number of NULLs, and `ON CONFLICT` never matches them.
   - NOT NULL follows the source, except on added columns and primary-key columns, and on a column whose final table has NULLs in it, which waits for a run to fill them.
 - **SQL Server destination** (`destinations/azure_sql.py`):
@@ -259,13 +259,13 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 ## Operations (why: `docs/decisions/operations.md`)
 
 - **Images:** run as uid 10001 and exec the venv's entry points. uv is pinned (`ghcr.io/astral-sh/uv:0.11.29`), with the same version in CI.
-- **Version:** `dataroute.VERSION`, read from the installed package; never a literal. Connectors carry none of their own (`tests/test_version.py`).
+- **Version:** `ferryman.VERSION`, read from the installed package; never a literal. Connectors carry none of their own (`tests/test_version.py`).
 - **Probes:**
   - Every process serves `/livez` and `/readyz`. The worker and scheduler serve them from `OpsServer` on `ops_port`.
   - Liveness never touches the database; a failed iteration still beats.
   - Readiness is `database_reachable`, on its own `NullPool` engine.
 - **Metrics:**
-  - Prometheus, `dataroute_*`, declared at the top of the module that updates them, each with a row in the Metrics table in `docs/site/deployment.md`.
+  - Prometheus, `ferryman_*`, declared at the top of the module that updates them, each with a row in the Metrics table in `docs/site/deployment.md`.
   - Never a pipeline or tenant label. API routes are labeled by route template.
   - Never build product UI on Prometheus.
 - **Logs:**
@@ -278,7 +278,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Alerts** (`alerts.py`):
   - One alert per incident, through guarded updates of `alert_failure_at` / `alert_sla_at`.
   - The dispatcher leases deliveries and sends in order per channel and pipeline.
-  - Only `alerts.headline` leaves DataRoute, never a traceback.
+  - Only `alerts.headline` leaves Ferryman, never a traceback.
   - Every send passes `check_url` and `check_endpoint`.
 - Record totals (`api/runs.py:_stats`) count successful runs only, summed by the server.
 - `scripts/seed.py` has no default credentials and passes `role` explicitly.
@@ -302,7 +302,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Nobody grants what they don't hold or acts on someone more powerful.
   - `pipelines:operate` (run, pause, cancel) stays apart from `pipelines:update` (edits that can destroy data).
   - A connection's `access_roles` (null: everyone with `connections:use`; a list: Admin plus those roles) gate every use of its credentials through `connection_access.require_use`: test, streams, namespaces, schema, the Catalog's tables, connection update and delete, pipeline create and validate, behavior edits, and delete with `drop_destination_table`. Viewing and operating existing pipelines are not gated.
-  - The Catalog's routes (`/connections/{id}/tables`, `/connections/{id}/table`) need only `connections:use`; the pipeline writing each table is looked up only for someone holding `pipelines:view` (`pipelines_shown`), so a table with DataRoute's columns is "no pipeline" only when they were looked up.
+  - The Catalog's routes (`/connections/{id}/tables`, `/connections/{id}/table`) need only `connections:use`; the pipeline writing each table is looked up only for someone holding `pipelines:view` (`pipelines_shown`), so a table with Ferryman's columns is "no pipeline" only when they were looked up.
   - `GET /flow` (`api/flow.py`, the Data flow page) needs `pipelines:view` and `runs:view`: each pipeline's places, status and the rows its successful runs read in the window, placed by `queued_at`, as `_stats` counts them. It reads the latest runs before the totals, so a run shown finished is counted; `history_from` is where retention stopped, the oldest run retention's `_protected_runs` doesn't keep (`_history_from`); older kept runs still count.
   - A key uses a restricted connection only if its `connection_ids` lists it (`can_use`), and lists only connections its maker can use.
   - Regenerate the web contract after a change.

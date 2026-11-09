@@ -1,4 +1,4 @@
-// Mirrors NewPassword in engine/src/dataroute/api/schemas.py.
+// Mirrors NewPassword in engine/src/ferryman/api/schemas.py.
 export const MIN_PASSWORD = 8
 
 // The line under a new password and its confirmation: what they still need.

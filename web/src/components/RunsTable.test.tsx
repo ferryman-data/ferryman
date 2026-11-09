@@ -209,7 +209,7 @@ describe('RunsTable', () => {
     // whether the run would be retried.
     const trace =
       'Traceback (most recent call last):\n  File "x.py", line 1, in run\n    go()\n' +
-      'dataroute.errors.PipelineConfigError: logical decoding requires wal_level >= logical\n'
+      'ferryman.errors.PipelineConfigError: logical decoding requires wal_level >= logical\n'
     render(<RunsTable runs={[run({ status: 'CONFIG_ERROR', error_message: trace })]} />)
     fireEvent.click(screen.getByText('Config error'))
     expect(screen.getByText('logical decoding requires wal_level >= logical')).toHaveClass('err-headline')

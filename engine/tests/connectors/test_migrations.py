@@ -36,7 +36,7 @@ def test_migrations_apply_to_real_postgres(pg_config, monkeypatch):
         f"postgresql+psycopg2://{pg_config['user']}:{pg_config['password']}"
         f"@{pg_config['host']}:{pg_config['port']}/{pg_config['dbname']}"
     )
-    monkeypatch.setenv("DATAROUTE_DB_URL", url)
+    monkeypatch.setenv("FERRYMAN_DB_URL", url)
 
     engine_dir = Path(__file__).resolve().parents[1].parent
     cfg = Config(str(engine_dir / "alembic.ini"))
@@ -74,8 +74,8 @@ def test_migrations_match_the_models(pg_config, monkeypatch):
     from alembic.autogenerate import compare_metadata
     from alembic.runtime.migration import MigrationContext
 
-    import dataroute.db.models  # noqa: F401  (registers every model)
-    from dataroute.db.base import Base
+    import ferryman.db.models  # noqa: F401  (registers every model)
+    from ferryman.db.base import Base
 
     command.upgrade(_alembic(pg_config, monkeypatch), "head")
     engine = sa.create_engine(
@@ -98,7 +98,7 @@ def _alembic(pg_config, monkeypatch):
         f"postgresql+psycopg2://{pg_config['user']}:{pg_config['password']}"
         f"@{pg_config['host']}:{pg_config['port']}/{pg_config['dbname']}"
     )
-    monkeypatch.setenv("DATAROUTE_DB_URL", url)
+    monkeypatch.setenv("FERRYMAN_DB_URL", url)
     engine_dir = Path(__file__).resolve().parents[1].parent
     cfg = Config(str(engine_dir / "alembic.ini"))
     cfg.set_main_option("script_location", str(engine_dir / "alembic"))

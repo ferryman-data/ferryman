@@ -69,7 +69,7 @@ describe('App routing', () => {
     at('/')
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument())
     // Twice in the DOM (the top bar and the sidebar); CSS shows one at any width.
-    expect(screen.getAllByText('DataRoute').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Ferryman').length).toBeGreaterThan(0)
   })
 
   it('says an unknown path was not found, inside the shell, with a way home', async () => {
@@ -79,7 +79,7 @@ describe('App routing', () => {
     at('/nope/does-not-exist')
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Page not found' })).toBeInTheDocument())
     // Twice in the DOM (the top bar and the sidebar); CSS shows one at any width.
-    expect(screen.getAllByText('DataRoute').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Ferryman').length).toBeGreaterThan(0)
     expect(screen.getByRole('link', { name: 'Go to the overview' })).toHaveAttribute('href', '/')
   })
 

@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataroute.scheduler.evaluator import UpcomingRun, next_run_time, upcoming_run
-from dataroute.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus, ScheduleType
+from ferryman.scheduler.evaluator import UpcomingRun, next_run_time, upcoming_run
+from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus, ScheduleType
 
 
 _FIRST = datetime(2026, 1, 1, tzinfo=timezone.utc)

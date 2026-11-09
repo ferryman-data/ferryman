@@ -3,11 +3,11 @@ from datetime import datetime, timezone
 import psycopg2
 import pytest
 
-from dataroute.connectors.base import SourceSchema
-from dataroute.connectors.destinations.postgres import PostgresDestination
-from dataroute.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
-from dataroute.errors import PipelineConfigError
-from dataroute.records import Record
+from ferryman.connectors.base import SourceSchema
+from ferryman.connectors.destinations.postgres import PostgresDestination
+from ferryman.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
+from ferryman.errors import PipelineConfigError
+from ferryman.records import Record
 
 SCHEMA = SourceSchema(stream="users", columns={"id": "integer", "name": "text"})
 STAGING = "_dr_staging_testpipeline"
@@ -939,7 +939,7 @@ def test_source_column_named_deleted_at_is_rejected(pg_config):
 
 @pytest.mark.parametrize("name", ["_dr_note", "_dr_seq", "_dr_operation", "_dr_absent", "_dr_extracted_at"])
 def test_source_column_with_the_dr_prefix_is_rejected(pg_config, name):
-    # `_dr_` marks DataRoute's staging machinery, and a column is "data" only if it does not
+    # `_dr_` marks Ferryman's staging machinery, and a column is "data" only if it does not
     # start with it. `_dr_note` was created but never populated or merged (silently lost);
     # `_dr_seq` and the others failed staging creation with a duplicate-column error.
     schema = SourceSchema(stream="users", columns={"id": "integer", name: "text"})
@@ -1126,7 +1126,7 @@ def test_close_releases_the_staging_lock_without_waiting_for_the_server(pg_confi
 
 def test_close_on_a_broken_connection_does_not_raise(pg_config, mocker):
     # close() runs in the executor's finally block, so the unlock must be best effort.
-    log = mocker.patch("dataroute.connectors.destinations.postgres.log")
+    log = mocker.patch("ferryman.connectors.destinations.postgres.log")
     dest = PostgresDestination()
     dest.connect(pg_config)
     dest._conn.close()
@@ -1383,7 +1383,7 @@ def test_a_63_character_table_name_does_not_collide_with_its_own_index(pg_config
 
 
 def test_another_relation_holding_the_index_name_is_a_config_error(pg_config):
-    # Not an index DataRoute made on this table: refuse clearly instead of failing forever.
+    # Not an index Ferryman made on this table: refuse clearly instead of failing forever.
     _exec(pg_config, "CREATE TABLE users (id int, region text, name text)",
           "CREATE TABLE users_dr_uk (x int)")
     with pytest.raises(PipelineConfigError, match="users_dr_uk"):
@@ -1512,24 +1512,24 @@ def test_a_failed_cleanup_leaves_the_connection_usable(pg_config):
 
 def _as_control_plane(monkeypatch, pg_config, allow):
     monkeypatch.setenv(
-        "DATAROUTE_DB_URL",
+        "FERRYMAN_DB_URL",
         f"postgresql://{pg_config['user']}:{pg_config['password']}"
         f"@{pg_config['host']}:{pg_config['port']}/{pg_config['dbname']}",
     )
     if allow:
-        monkeypatch.setenv("DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION", "true")
-    # DataRoute's own tables live wherever alembic_version is.
+        monkeypatch.setenv("FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION", "true")
+    # Ferryman's own tables live wherever alembic_version is.
     _exec(pg_config, "CREATE TABLE public.alembic_version (version_num varchar(32))",
           "CREATE SCHEMA dst")
 
 
 def test_a_destination_on_the_control_plane_is_refused_unless_allowed(pg_config, monkeypatch):
     _as_control_plane(monkeypatch, pg_config, allow=False)
-    with pytest.raises(PipelineConfigError, match="DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION"):
+    with pytest.raises(PipelineConfigError, match="FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION"):
         PostgresDestination().connect({**pg_config, "schema": "dst"})
 
 
-def test_an_allowed_control_plane_destination_writes_outside_dataroutes_schema(pg_config, monkeypatch):
+def test_an_allowed_control_plane_destination_writes_outside_ferrymans_schema(pg_config, monkeypatch):
     _as_control_plane(monkeypatch, pg_config, allow=True)
     dest = PostgresDestination()
     dest.connect({**pg_config, "schema": "dst"})
@@ -1543,12 +1543,12 @@ def test_an_allowed_control_plane_destination_writes_outside_dataroutes_schema(p
     assert _rows(pg_config, "SELECT id, name FROM dst.users") == [(1, "a")]
 
 
-def test_an_allowed_control_plane_destination_never_targets_dataroutes_own_schema(pg_config, monkeypatch):
-    # With schema public and stream "users", a REPLACE pipeline would truncate DataRoute's
+def test_an_allowed_control_plane_destination_never_targets_ferrymans_own_schema(pg_config, monkeypatch):
+    # With schema public and stream "users", a REPLACE pipeline would truncate Ferryman's
     # own users table; MERGE would overwrite secrets or pipeline_runs.
     _as_control_plane(monkeypatch, pg_config, allow=True)
     dest = PostgresDestination()
-    with pytest.raises(PipelineConfigError, match="DataRoute's own tables"):
+    with pytest.raises(PipelineConfigError, match="Ferryman's own tables"):
         dest.connect({**pg_config, "schema": "public"})
     assert dest._conn is None or dest._conn.closed
 
@@ -1556,11 +1556,11 @@ def test_an_allowed_control_plane_destination_never_targets_dataroutes_own_schem
 def test_namespaces_can_be_listed_and_created_on_the_control_plane_without_a_schema(
     pg_config, monkeypatch
 ):
-    # With no schema configured the default is public, which holds DataRoute's tables, so
+    # With no schema configured the default is public, which holds Ferryman's tables, so
     # connect() refuses it. Choosing another schema is exactly what a user does next, and
-    # listing or creating one cannot write into DataRoute's tables.
+    # listing or creating one cannot write into Ferryman's tables.
     _as_control_plane(monkeypatch, pg_config, allow=True)
-    with pytest.raises(PipelineConfigError, match="DataRoute's own tables"):
+    with pytest.raises(PipelineConfigError, match="Ferryman's own tables"):
         PostgresDestination().connect(dict(pg_config))
 
     dest = PostgresDestination()
@@ -1574,7 +1574,7 @@ def test_namespaces_can_be_listed_and_created_on_the_control_plane_without_a_sch
 
 def test_namespace_access_still_obeys_the_control_plane_opt_in(pg_config, monkeypatch):
     _as_control_plane(monkeypatch, pg_config, allow=False)
-    with pytest.raises(PipelineConfigError, match="DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION"):
+    with pytest.raises(PipelineConfigError, match="FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION"):
         PostgresDestination().connect_for_namespaces(dict(pg_config))
 
 
@@ -1786,7 +1786,7 @@ def _comment(pg_config, table, col):
 
 
 def _kept(col):
-    from dataroute.connectors.destinations.postgres import _kept_name
+    from ferryman.connectors.destinations.postgres import _kept_name
     return _kept_name(col, set())
 
 
@@ -1854,7 +1854,7 @@ def test_rebuild_keeps_values_it_cannot_convert_unchanged(pg_config, before, aft
         {"column": "val", "change": "kept_as", "from": before, "to": after, "kept_as": kept},
     ]
     assert changes.refill == ["val"]
-    # The kept column is DataRoute's own, so it isn't reported as missing from the source.
+    # The kept column is Ferryman's own, so it isn't reported as missing from the source.
     assert changes.not_in_source == []
     assert _comment(pg_config, "users", kept).startswith("DataRoute: kept")
     assert _comment(pg_config, "users", "val").startswith("DataRoute: refilling")
@@ -1967,7 +1967,7 @@ def test_a_new_table_reports_no_changes(pg_config):
 def test_kept_names_fit_postgres_and_never_collide():
     from datetime import date
 
-    from dataroute.connectors.destinations.postgres import _kept_name
+    from ferryman.connectors.destinations.postgres import _kept_name
 
     day = date(2026, 10, 28)
     assert _kept_name("price", set(), day) == "price_before_20261028"
@@ -2005,7 +2005,7 @@ def _primary_key(pg_config, table):
 
 
 def test_an_edited_key_replaces_the_primary_key_the_old_one_made(pg_config):
-    # #133: the table DataRoute made with PRIMARY KEY (id) kept it after the key became
+    # #133: the table Ferryman made with PRIMARY KEY (id) kept it after the key became
     # (id, region), and every merge then failed on users_pkey and was retried until retries ran out.
     _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id", "region"})
     assert _primary_key(pg_config, "users") == "PRIMARY KEY (id)"
@@ -2129,7 +2129,7 @@ def _catalog(pg_config):
     return dest
 
 
-def test_the_catalog_lists_a_schemas_tables_and_marks_the_ones_dataroute_made(pg_config):
+def test_the_catalog_lists_a_schemas_tables_and_marks_the_ones_ferryman_made(pg_config):
     dest = PostgresDestination()
     dest.connect({**pg_config, "schema": "public"})
     try:
@@ -2155,7 +2155,7 @@ def test_the_catalog_lists_a_schemas_tables_and_marks_the_ones_dataroute_made(pg
     assert cut is False
     by_name = {t.name: t for t in tables}
     assert sorted(by_name) == ["events", "notes", "users"]
-    assert by_name["users"].dataroute is True and by_name["notes"].dataroute is False
+    assert by_name["users"].ferryman is True and by_name["notes"].ferryman is False
     assert by_name["users"].rows == 2
     assert by_name["notes"].rows is None  # never analyzed
 
@@ -2177,7 +2177,7 @@ def test_the_catalog_describes_a_table_and_knows_one_it_lacks(pg_config):
         ("region", "text", False), ("id", "integer", False), ("note", "varchar(20)", True),
     ]
     assert table.key == ["id", "region"]  # the key's order, not the table's
-    assert table.rows == 1 and table.bytes > 0 and table.dataroute is False
+    assert table.rows == 1 and table.bytes > 0 and table.ferryman is False
 
 
 def test_the_catalog_reads_include_keys_not_null_domains_and_partitioned_sizes(pg_config):
@@ -2220,14 +2220,14 @@ def test_the_catalog_shows_postgres_types_by_their_short_names(pg_config):
     ]
 
 
-def test_the_catalog_never_shows_where_dataroutes_own_tables_live(pg_config, monkeypatch):
+def test_the_catalog_never_shows_where_ferrymans_own_tables_live(pg_config, monkeypatch):
     _as_control_plane(monkeypatch, pg_config, allow=True)
     _exec(pg_config, "CREATE TABLE dst.facts (id int)")
     dest = _catalog(pg_config)
     try:
-        with pytest.raises(PipelineConfigError, match="DataRoute's own tables"):
+        with pytest.raises(PipelineConfigError, match="Ferryman's own tables"):
             dest.list_tables("public")
-        with pytest.raises(PipelineConfigError, match="DataRoute's own tables"):
+        with pytest.raises(PipelineConfigError, match="Ferryman's own tables"):
             dest.describe_table("public", "alembic_version")
         assert [t.name for t in dest.list_tables("dst")[0]] == ["facts"]
     finally:

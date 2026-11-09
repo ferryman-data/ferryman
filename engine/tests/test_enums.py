@@ -1,4 +1,4 @@
-from dataroute.enums import (
+from ferryman.enums import (
     ReadStrategy, WriteMode, DeleteStrategy,
     ScheduleType, PipelineStatus, RunStatus, Operation,
     TERMINAL_RUN_STATUSES, ACTIVE_RUN_STATUSES,

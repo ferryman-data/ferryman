@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
-from dataroute.enums import Operation
-from dataroute.records import Record
+from ferryman.enums import Operation
+from ferryman.records import Record
 
 
 def test_record_defaults_operation_none():

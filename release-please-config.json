@@ -5,7 +5,7 @@
   "packages": {
     ".": {
       "release-type": "simple",
-      "package-name": "dataroute",
+      "package-name": "ferryman",
       "initial-version": "0.1.0",
       "bump-minor-pre-major": true,
       "changelog-path": "CHANGELOG.md",

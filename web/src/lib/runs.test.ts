@@ -117,11 +117,11 @@ describe('pipelineStatusClass — disabled', () => {
 // UX-08: the run detail showed a whole traceback, with the one line that says what went wrong
 // at the bottom, and "retry 3" with no word on whether another attempt was coming.
 const TRACE = `Traceback (most recent call last):
-  File "/app/src/dataroute/worker/executor.py", line 210, in execute
+  File "/app/src/ferryman/worker/executor.py", line 210, in execute
     source.connect(config)
-  File "/app/src/dataroute/connectors/sources/postgres.py", line 88, in connect
+  File "/app/src/ferryman/connectors/sources/postgres.py", line 88, in connect
     raise PipelineConfigError(msg)
-dataroute.errors.PipelineConfigError: logical decoding requires wal_level >= logical
+ferryman.errors.PipelineConfigError: logical decoding requires wal_level >= logical
 `
 
 describe('errorHeadline', () => {
@@ -131,7 +131,7 @@ describe('errorHeadline', () => {
 
   it('keeps the exception name when it is not a config error', () => {
     const t = TRACE.replace(
-      'dataroute.errors.PipelineConfigError: logical decoding requires wal_level >= logical',
+      'ferryman.errors.PipelineConfigError: logical decoding requires wal_level >= logical',
       'psycopg2.OperationalError: connection to server at "db" failed: Connection refused\n\tIs the server running?',
     )
     expect(errorHeadline(t)).toBe('OperationalError: connection to server at "db" failed: Connection refused')
@@ -139,14 +139,14 @@ describe('errorHeadline', () => {
 
   it('uses the last exception of a chained traceback', () => {
     const chained = `${TRACE}\nDuring handling of the above exception, another exception occurred:\n\n${TRACE.replace(
-      'dataroute.errors.PipelineConfigError: logical decoding requires wal_level >= logical',
+      'ferryman.errors.PipelineConfigError: logical decoding requires wal_level >= logical',
       'RuntimeError: could not acquire the staging lock',
     )}`
     expect(errorHeadline(chained)).toBe('RuntimeError: could not acquire the staging lock')
   })
 
   it('returns a plain message unchanged', () => {
-    expect(errorHeadline('Canceled by admin@dataroute.dev')).toBe('Canceled by admin@dataroute.dev')
+    expect(errorHeadline('Canceled by admin@ferryman.dev')).toBe('Canceled by admin@ferryman.dev')
   })
 })
 

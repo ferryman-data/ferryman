@@ -27,7 +27,7 @@ const delivery = (over: Partial<AlertDelivery> = {}): AlertDelivery => ({
   pipeline_name: 'orders',
   pipeline_exists: true,
   event: 'run_failed',
-  text: 'DataRoute: orders failed after 4 attempts: RuntimeError: boom',
+  text: 'Ferryman: orders failed after 4 attempts: RuntimeError: boom',
   status: 'sent',
   attempts: 1,
   last_error: null,
@@ -91,7 +91,7 @@ describe('Alerts', () => {
           event: 'api_key_expiring',
           pipeline_id: null,
           pipeline_name: null,
-          text: 'DataRoute: API key ci-deploy expires in 14 days (2026-11-07). Create a new key and revoke this one.',
+          text: 'Ferryman: API key ci-deploy expires in 14 days (2026-11-07). Create a new key and revoke this one.',
         }),
       ],
     )

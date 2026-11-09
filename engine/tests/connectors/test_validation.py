@@ -2,8 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataroute.connectors.destinations.postgres import PostgresDestination
-from dataroute.connectors.validation import (
+from ferryman.connectors.destinations.postgres import PostgresDestination
+from ferryman.connectors.validation import (
     apply_namespace,
     check_name_lengths,
     check_target_table,
@@ -14,8 +14,8 @@ from dataroute.connectors.validation import (
     validate_capabilities,
     validate_target_config,
 )
-from dataroute.enums import DeleteStrategy, ReadStrategy, WriteMode
-from dataroute.errors import PipelineConfigError
+from ferryman.enums import DeleteStrategy, ReadStrategy, WriteMode
+from ferryman.errors import PipelineConfigError
 
 
 def _pipeline(read_strategy, write_mode, delete_strategy, primary_key_columns=("id",)):
@@ -190,8 +190,8 @@ def test_postgres_destination_declares_delete_strategies():
 
 # --- source-side primary-key validation ---
 
-from dataroute.connectors.base import SourceSchema  # noqa: E402
-from dataroute.connectors.validation import validate_source_primary_key  # noqa: E402
+from ferryman.connectors.base import SourceSchema  # noqa: E402
+from ferryman.connectors.validation import validate_source_primary_key  # noqa: E402
 
 _SRC_SCHEMA = SourceSchema(
     stream="public.users", columns={"id": "integer", "region": "text"}, not_null={"id", "region"}
@@ -304,8 +304,8 @@ def test_change_tracking_leaves_a_table_without_a_primary_key_to_its_prerequisit
 
 # --- connector config-schema validation ---
 
-from dataroute.connectors.sources.postgres import PostgresSource  # noqa: E402
-from dataroute.connectors.validation import validate_connector_config  # noqa: E402
+from ferryman.connectors.sources.postgres import PostgresSource  # noqa: E402
+from ferryman.connectors.validation import validate_connector_config  # noqa: E402
 
 
 def _connector(schema, name="fake"):
@@ -382,15 +382,15 @@ def test_postgres_destination_declares_soft_delete():
 
 # --- config_schema strictness (M-21) ---
 
-from dataroute.connectors.destinations.azure_blob import (
+from ferryman.connectors.destinations.azure_blob import (
     AzureBlobDestination,  # noqa: E402
 )
-from dataroute.connectors.destinations.azure_sql import (
+from ferryman.connectors.destinations.azure_sql import (
     AzureSqlDestination,  # noqa: E402
 )
-from dataroute.connectors.destinations.postgres import PostgresDestination  # noqa: E402
-from dataroute.connectors.sources.azure_blob import AzureBlobSource  # noqa: E402
-from dataroute.connectors.sources.azure_sql import AzureSqlSource  # noqa: E402
+from ferryman.connectors.destinations.postgres import PostgresDestination  # noqa: E402
+from ferryman.connectors.sources.azure_blob import AzureBlobSource  # noqa: E402
+from ferryman.connectors.sources.azure_sql import AzureSqlSource  # noqa: E402
 
 CONNECTORS = [
     PostgresSource, PostgresDestination, AzureSqlSource, AzureSqlDestination, AzureBlobSource, AzureBlobDestination,
@@ -401,7 +401,7 @@ DESTINATIONS = [PostgresDestination, AzureSqlDestination, AzureBlobDestination]
 # The schema checks below run over CONNECTORS: one missing from it is never checked, as the SQL
 # Server destination wasn't when it was added.
 def test_the_schema_checks_cover_every_registered_connector():
-    from dataroute.connectors.registry import get_registry
+    from ferryman.connectors.registry import get_registry
 
     registry = get_registry()
     registered = {type(registry.get_source(n)) for n in registry.list_sources()} | {
@@ -492,7 +492,7 @@ def test_blob_storage_keeps_its_sas_token_secret():
 
 # --- validate_source_stream: the live-source checks shared by pre-flight and the worker ---
 
-from dataroute.connectors.validation import validate_source_stream  # noqa: E402
+from ferryman.connectors.validation import validate_source_stream  # noqa: E402
 
 
 def _stream_pipeline(read_strategy=ReadStrategy.FULL_LOAD, cursor=None, pk=("id",)):
@@ -744,7 +744,7 @@ def test_a_character_limit_counts_an_emoji_as_two_as_sql_server_does():
 
 
 def test_the_sql_server_destination_declares_what_sql_server_allows():
-    from dataroute.connectors.destinations.azure_sql import AzureSqlDestination
+    from ferryman.connectors.destinations.azure_sql import AzureSqlDestination
 
     assert AzureSqlDestination.max_name_chars == 128
     assert AzureSqlDestination.max_name_bytes is None
@@ -752,7 +752,7 @@ def test_the_sql_server_destination_declares_what_sql_server_allows():
 
 # --- apply_read_options: a pipeline's settings on how a source reads its stream ---
 
-from dataroute.connectors.validation import apply_read_options  # noqa: E402
+from ferryman.connectors.validation import apply_read_options  # noqa: E402
 
 
 def test_read_options_are_checked_against_the_sources_read_schema():
@@ -781,8 +781,8 @@ def test_a_source_without_read_settings_takes_no_options():
 
 # --- a connection that is both a source and a destination ---
 
-from dataroute.connectors.registry import get_registry  # noqa: E402
-from dataroute.connectors.validation import (  # noqa: E402
+from ferryman.connectors.registry import get_registry  # noqa: E402
+from ferryman.connectors.validation import (  # noqa: E402
     connection_cloud_needs,
     connection_schema,
     role_connectors,
@@ -858,8 +858,8 @@ def test_each_connector_gets_only_its_own_role_s_settings():
 
 
 def test_database_of_names_the_database_a_connection_reaches():
-    from dataroute.connectors.destinations.azure_blob import AzureBlobDestination
-    from dataroute.connectors.sources.postgres import PostgresSource
+    from ferryman.connectors.destinations.azure_blob import AzureBlobDestination
+    from ferryman.connectors.sources.postgres import PostgresSource
 
     pg = {"host": "db.internal", "dbname": "app", "user": "u"}
     assert database_of(PostgresSource, pg) == ("postgres", "db.internal", 5432, "app")

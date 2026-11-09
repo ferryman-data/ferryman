@@ -5,12 +5,12 @@ from types import SimpleNamespace
 import pytest
 from cryptography.fernet import Fernet
 
-from dataroute import cloud
-from dataroute.db.models.cloud_credential import CloudCredential
-from dataroute.db.models.secret import Secret
-from dataroute.db.models.tenant import Tenant
-from dataroute.errors import PipelineConfigError
-from dataroute.secrets import (
+from ferryman import cloud
+from ferryman.db.models.cloud_credential import CloudCredential
+from ferryman.db.models.secret import Secret
+from ferryman.db.models.tenant import Tenant
+from ferryman.errors import PipelineConfigError
+from ferryman.secrets import (
     ChainedSecretResolver,
     DbSecretResolver,
     EnvSecretResolver,
@@ -48,7 +48,7 @@ def test_secret_fields_without_a_schema_is_empty():
 
 
 def test_resolves_kv_reference(monkeypatch):
-    monkeypatch.setenv("DATAROUTE_SECRET_DB_PASSWORD", "s3cret")
+    monkeypatch.setenv("FERRYMAN_SECRET_DB_PASSWORD", "s3cret")
     out = _resolve({"host": "localhost", "password": "kv:db-password"})
     assert out == {"host": "localhost", "password": "s3cret"}
 
@@ -61,19 +61,19 @@ def test_literals_and_non_strings_pass_through():
 def test_kv_reference_in_a_non_secret_field_is_not_resolved(monkeypatch):
     # Resolving a ref into e.g. `host` would echo the plaintext back through driver errors
     # ("could not translate host name ..."), turning any config field into a decryption oracle.
-    monkeypatch.setenv("DATAROUTE_SECRET_DB_PASSWORD", "s3cret")
+    monkeypatch.setenv("FERRYMAN_SECRET_DB_PASSWORD", "s3cret")
     cfg = {"host": "kv:db-password", "nested": {"x": "kv:db-password"}}
     assert _resolve(cfg) == cfg
 
 
 def test_nothing_is_resolved_without_a_schema(monkeypatch):
-    monkeypatch.setenv("DATAROUTE_SECRET_DB_PASSWORD", "s3cret")
+    monkeypatch.setenv("FERRYMAN_SECRET_DB_PASSWORD", "s3cret")
     cfg = {"password": "kv:db-password"}
     assert _resolve(cfg, schema=None) == cfg
 
 
 def test_does_not_mutate_input(monkeypatch):
-    monkeypatch.setenv("DATAROUTE_SECRET_X", "v")
+    monkeypatch.setenv("FERRYMAN_SECRET_X", "v")
     cfg = {"password": "kv:x"}
     _resolve(cfg)
     assert cfg == {"password": "kv:x"}
@@ -85,20 +85,20 @@ def test_no_in_string_interpolation():
 
 
 def test_normalization_uppercases_and_replaces_non_alnum(monkeypatch):
-    monkeypatch.setenv("DATAROUTE_SECRET_SF_SECRET", "z")
+    monkeypatch.setenv("FERRYMAN_SECRET_SF_SECRET", "z")
     assert _resolve({"password": "kv:sf.secret"})["password"] == "z"
 
 
 def test_missing_secret_raises(monkeypatch):
-    monkeypatch.delenv("DATAROUTE_SECRET_MISSING", raising=False)
-    with pytest.raises(PipelineConfigError, match="DATAROUTE_SECRET_MISSING"):
+    monkeypatch.delenv("FERRYMAN_SECRET_MISSING", raising=False)
+    with pytest.raises(PipelineConfigError, match="FERRYMAN_SECRET_MISSING"):
         _resolve({"password": "kv:missing"})
 
 
 def test_env_resolver_refuses_the_secret_store_master_key(monkeypatch):
-    # kv:key maps to DATAROUTE_SECRET_KEY, which is Settings.secret_key — the Fernet key that
+    # kv:key maps to FERRYMAN_SECRET_KEY, which is Settings.secret_key — the Fernet key that
     # decrypts every row in `secrets`. It must never be handed to a connector.
-    monkeypatch.setenv("DATAROUTE_SECRET_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("FERRYMAN_SECRET_KEY", Fernet.generate_key().decode())
     with pytest.raises(PipelineConfigError, match="reserved"):
         _resolve({"password": "kv:key"})
 
@@ -177,7 +177,7 @@ def test_the_worker_resolver_names_the_undecryptable_secret_not_the_env_fallback
 def test_chained_resolver_db_then_env(session, tenant, monkeypatch):
     f = Fernet(Fernet.generate_key())
     secret = _store(session, tenant.id, f, "fromdb")
-    monkeypatch.setenv("DATAROUTE_SECRET_DB_PASSWORD", "fromenv")
+    monkeypatch.setenv("FERRYMAN_SECRET_DB_PASSWORD", "fromenv")
     chained = ChainedSecretResolver(DbSecretResolver(session, f), EnvSecretResolver())
     assert chained.resolve(secret.id.hex, tenant.id) == "fromdb"   # uuid ref -> db
     assert chained.resolve("db-password", tenant.id) == "fromenv"  # name ref -> db fails -> env

@@ -5,8 +5,8 @@ from decimal import Decimal
 
 import pytest
 
-from dataroute.connectors.base import JsonText, SourceSchema
-from dataroute.connectors.destinations.azure_sql import (
+from ferryman.connectors.base import JsonText, SourceSchema
+from ferryman.connectors.destinations.azure_sql import (
     AzureSqlDestination,
     _is_widening,
     _kept_name,
@@ -14,9 +14,9 @@ from dataroute.connectors.destinations.azure_sql import (
     _text,
     _unique_index_name,
 )
-from dataroute.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
-from dataroute.errors import PipelineConfigError
-from dataroute.records import Record
+from ferryman.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
+from ferryman.errors import PipelineConfigError
+from ferryman.records import Record
 
 STAGING = "_dr_staging_testpipeline"
 PK = ["id"]
@@ -114,8 +114,8 @@ class _FakePyodbc:
 def test_connect_checks_the_server_as_a_destination_and_signs_in_as_the_source_does(monkeypatch, token):
     import sys
 
-    from dataroute.connectors.destinations import azure_sql
-    from dataroute.connectors.sqlserver import _access_token
+    from ferryman.connectors.destinations import azure_sql
+    from ferryman.connectors.sqlserver import _access_token
 
     fake = _FakePyodbc()
     checked = []
@@ -173,7 +173,7 @@ def _sql(cfg, statement, *params):
 
 
 def _type(cfg, table, column):
-    from dataroute.connectors.destinations.azure_sql import _format_type
+    from ferryman.connectors.destinations.azure_sql import _format_type
 
     (row,) = _sql(
         cfg,
@@ -222,7 +222,7 @@ def _users(cfg):
 
 
 def test_it_is_registered_as_a_destination():
-    from dataroute.connectors.registry import get_registry
+    from ferryman.connectors.registry import get_registry
 
     assert isinstance(get_registry().get_destination("azuresql"), AzureSqlDestination)
 
@@ -629,15 +629,15 @@ def test_an_index_blocks_a_type_widening_but_not_a_longer_text(cfg):
 def test_a_postgres_table_reaches_sql_server_through_a_run(cfg, pg_config, session, tenant):
     import psycopg2
 
-    from dataroute.connectors.registry import ConnectorRegistry
-    from dataroute.worker.executor import staging_table_name
-    from dataroute.connectors.sources.postgres import PostgresSource
-    from dataroute.db.models.connection import Connection
-    from dataroute.db.models.pipeline import Pipeline
-    from dataroute.db.models.pipeline_run import PipelineRun
-    from dataroute.db.models.run_claim import RunClaim
-    from dataroute.enums import PipelineStatus, ReadStrategy, RunStatus, ScheduleType
-    from dataroute.worker.executor import RunExecutor
+    from ferryman.connectors.registry import ConnectorRegistry
+    from ferryman.worker.executor import staging_table_name
+    from ferryman.connectors.sources.postgres import PostgresSource
+    from ferryman.db.models.connection import Connection
+    from ferryman.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.db.models.run_claim import RunClaim
+    from ferryman.enums import PipelineStatus, ReadStrategy, RunStatus, ScheduleType
+    from ferryman.worker.executor import RunExecutor
 
     src = psycopg2.connect(**pg_config)
     src.autocommit = True
@@ -906,7 +906,7 @@ def test_a_not_null_column_copied_again_waits_for_its_empty_rows_to_be_filled(cf
 # --- the catalog (#214) -------------------------------------------------------------------------
 
 
-def test_the_catalog_lists_a_schemas_tables_and_marks_the_ones_dataroute_made(cfg):
+def test_the_catalog_lists_a_schemas_tables_and_marks_the_ones_ferryman_made(cfg):
     _load(cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
     _sql(cfg, "CREATE TABLE {s}.notes (id int)")
     _sql(cfg, f"CREATE TABLE {{s}}.{STAGING}_other (id int)")
@@ -918,7 +918,7 @@ def test_the_catalog_lists_a_schemas_tables_and_marks_the_ones_dataroute_made(cf
     assert cut is False
     by_name = {t.name: t for t in tables}
     assert sorted(by_name) == ["notes", "users"]
-    assert by_name["users"].dataroute is True and by_name["notes"].dataroute is False
+    assert by_name["users"].ferryman is True and by_name["notes"].ferryman is False
     assert by_name["users"].rows == 2 and by_name["notes"].rows == 0
 
 
@@ -938,7 +938,7 @@ def test_the_catalog_describes_a_table_and_knows_one_it_lacks(cfg):
         ("total", "numeric(10,2)", True), ("price", "decimal(8,3)", True),
     ]
     assert table.key == ["id", "region"]
-    assert table.rows == 1 and table.bytes is None and table.dataroute is False
+    assert table.rows == 1 and table.bytes is None and table.ferryman is False
 
 
 def test_the_catalog_names_a_clr_type_column(cfg):

@@ -9,11 +9,11 @@ import pyarrow as pa
 import pytest
 from deltalake import DeltaTable, write_deltalake
 
-from dataroute.alerts import headline
-from dataroute.connectors.base import JsonText, SourceSchema
-from dataroute.connectors.blob import _Blob
-from dataroute.connectors.destinations import azure_blob
-from dataroute.connectors.destinations.azure_blob import (
+from ferryman.alerts import headline
+from ferryman.connectors.base import JsonText, SourceSchema
+from ferryman.connectors.blob import _Blob
+from ferryman.connectors.destinations import azure_blob
+from ferryman.connectors.destinations.azure_blob import (
     AzureBlobDestination,
     _delta_type,
     _is_widening,
@@ -21,9 +21,9 @@ from dataroute.connectors.destinations.azure_blob import (
     _value,
     _writing,
 )
-from dataroute.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
-from dataroute.errors import PipelineConfigError
-from dataroute.records import Record
+from ferryman.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
+from ferryman.errors import PipelineConfigError
+from ferryman.records import Record
 
 STAGING = "_dr_staging_testpipeline"
 PK = ["id"]
@@ -91,13 +91,13 @@ def test_a_folder_that_would_be_hidden_or_need_encoding_is_refused(folder):
 
 
 def test_it_is_registered_as_a_destination():
-    from dataroute.connectors.registry import get_registry
+    from ferryman.connectors.registry import get_registry
 
     assert isinstance(get_registry().get_destination("azureblob"), AzureBlobDestination)
 
 
 def test_connect_checks_the_host_as_a_destination_and_signs_in_now(mocker):
-    from dataroute.connectors.endpoints import Endpoint
+    from ferryman.connectors.endpoints import Endpoint
 
     check = mocker.patch.object(azure_blob, "check_endpoint", return_value=Endpoint("192.0.2.10", False))
     service = mocker.patch.object(azure_blob, "_BlobService")
@@ -147,7 +147,7 @@ def test_a_delta_error_never_carries_the_rows_it_previews():
 
 
 def test_an_error_inside_batches_delta_rs_consumes_is_raised_as_itself(tmp_path):
-    from dataroute.connectors.destinations.azure_blob import _Feed
+    from ferryman.connectors.destinations.azure_blob import _Feed
 
     schema = pa.schema([pa.field("id", pa.int32())])
 
@@ -658,15 +658,15 @@ def test_a_column_with_any_name_is_written(lake):
 def test_a_postgres_table_lands_in_delta_and_reads_back_through_the_blob_source(lake, pg_config, session, tenant, mocker):
     import psycopg2
 
-    from dataroute.connectors.registry import ConnectorRegistry
-    from dataroute.connectors.sources.azure_blob import AzureBlobSource
-    from dataroute.connectors.sources.postgres import PostgresSource
-    from dataroute.db.models.connection import Connection
-    from dataroute.db.models.pipeline import Pipeline
-    from dataroute.db.models.pipeline_run import PipelineRun
-    from dataroute.db.models.run_claim import RunClaim
-    from dataroute.enums import PipelineStatus, ReadStrategy, RunStatus, ScheduleType
-    from dataroute.worker.executor import RunExecutor
+    from ferryman.connectors.registry import ConnectorRegistry
+    from ferryman.connectors.sources.azure_blob import AzureBlobSource
+    from ferryman.connectors.sources.postgres import PostgresSource
+    from ferryman.db.models.connection import Connection
+    from ferryman.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.db.models.run_claim import RunClaim
+    from ferryman.enums import PipelineStatus, ReadStrategy, RunStatus, ScheduleType
+    from ferryman.worker.executor import RunExecutor
 
     src = psycopg2.connect(**pg_config)
     src.autocommit = True
@@ -715,9 +715,9 @@ def test_a_postgres_table_lands_in_delta_and_reads_back_through_the_blob_source(
     assert _rows(lake, "crm/users", ("id", "name", "price", "seen")) == [
         (1, "Ada", Decimal("9.50"), datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)), (2, None, None, None),
     ]
-    assert not list((Path(os.environ.get("TMPDIR", "/tmp")) / "dataroute-staging").glob(f"*{pipeline.id.hex}*"))
+    assert not list((Path(os.environ.get("TMPDIR", "/tmp")) / "ferryman-staging").glob(f"*{pipeline.id.hex}*"))
 
-    # What DataRoute wrote, DataRoute reads: the table through the Blob Storage source.
+    # What Ferryman wrote, Ferryman reads: the table through the Blob Storage source.
     source = AzureBlobSource()
     source._account, source._sas = "acct", lake.sas
     mocker.patch.object(AzureBlobSource, "_delta_location",
@@ -800,14 +800,14 @@ def test_a_column_missing_from_staging_keeps_its_values(lake):
 # --- the catalog (#214) -------------------------------------------------------------------------
 
 
-def test_the_catalog_lists_a_containers_delta_tables_and_marks_the_ones_dataroute_made(lake):
+def test_the_catalog_lists_a_containers_delta_tables_and_marks_the_ones_ferryman_made(lake):
     _load(lake, [_rec({"id": 1, "name": "Ada"})])
     write_deltalake(lake.uri("raw/plain"), pa.table({"id": [1]}), storage_options=lake.options)
     lake.container_client.upload_blob("loose/a.csv", b"id\n1\n")
     dest = _dest(lake)
     tables, cut = dest.list_tables("data")
     assert cut is False
-    assert [(t.name, t.dataroute, t.rows) for t in tables] == [("raw/plain", False, None), ("users", True, None)]
+    assert [(t.name, t.ferryman, t.rows) for t in tables] == [("raw/plain", False, None), ("users", True, None)]
 
 
 def test_a_delta_table_the_catalog_cannot_read_never_hides_the_others(lake):
@@ -815,7 +815,7 @@ def test_a_delta_table_the_catalog_cannot_read_never_hides_the_others(lake):
     lake.container_client.upload_blob("broken/_delta_log/00000000000000000000.json", b"not a commit")
     dest = _dest(lake)
     tables, _ = dest.list_tables("data")
-    assert [(t.name, t.dataroute) for t in tables] == [("broken", False), ("users", True)]
+    assert [(t.name, t.ferryman) for t in tables] == [("broken", False), ("users", True)]
     with pytest.raises(PipelineConfigError, match="Couldn't read the Delta table broken"):
         dest.describe_table("data", "broken")
 
@@ -844,4 +844,4 @@ def test_the_catalog_describes_a_delta_table_and_knows_one_it_lacks(lake):
         ("id", "integer", False), ("name", "string", True),
         ("_extracted_at", "timestamp", False), ("_deleted_at", "timestamp", True),
     ]
-    assert (table.key, table.rows, table.bytes, table.dataroute) == ([], None, None, True)
+    assert (table.key, table.rows, table.bytes, table.ferryman) == ([], None, None, True)

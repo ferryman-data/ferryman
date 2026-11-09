@@ -1,8 +1,8 @@
 import psycopg2
 import pytest
 
-from dataroute.connectors.pg_schemas import create_schema, list_schemas
-from dataroute.errors import PipelineConfigError
+from ferryman.connectors.pg_schemas import create_schema, list_schemas
+from ferryman.errors import PipelineConfigError
 
 
 def _exec(config, *statements):

@@ -8,44 +8,44 @@
 |---|---|---|---|
 | Control-plane Postgres | Any Postgres 16 you operate | 1 | Holds all state and the job queue. Back it up. |
 | Migrations | `engine/Dockerfile.api` image, `alembic upgrade head` | Once per release | Run to completion before starting the new API, scheduler and workers. |
-| Secret rotation | `engine/Dockerfile.api` image, `dataroute-rotate-secrets` | When you rotate `DATAROUTE_SECRET_KEY` | Re-encrypts stored secrets under the first key. See [Operating notes](./operations.md). |
-| API | `engine/Dockerfile.api`, `dataroute-api` | 1 or more | Listens on `8000`, which also answers its health probes. Metrics on `9110`. |
-| Scheduler | `engine/Dockerfile.scheduler`, `dataroute-scheduler` | 1 | More is safe: the database prevents duplicate runs and duplicate alerts. Probes and metrics on `9110`. |
-| Worker | `engine/Dockerfile.worker`, `dataroute-worker` | 1 or more | Scale out for throughput; workers claim runs through the database. Includes the SQL Server ODBC driver. Probes and metrics on `9110`. |
+| Secret rotation | `engine/Dockerfile.api` image, `ferryman-rotate-secrets` | When you rotate `FERRYMAN_SECRET_KEY` | Re-encrypts stored secrets under the first key. See [Operating notes](./operations.md). |
+| API | `engine/Dockerfile.api`, `ferryman-api` | 1 or more | Listens on `8000`, which also answers its health probes. Metrics on `9110`. |
+| Scheduler | `engine/Dockerfile.scheduler`, `ferryman-scheduler` | 1 | More is safe: the database prevents duplicate runs and duplicate alerts. Probes and metrics on `9110`. |
+| Worker | `engine/Dockerfile.worker`, `ferryman-worker` | 1 or more | Scale out for throughput; workers claim runs through the database. Includes the SQL Server ODBC driver. Probes and metrics on `9110`. |
 | Web | `web/Dockerfile`, `--target web` (nginx) | 1 or more | Serves the SPA and forwards `/api/*` to the API. Listens on `8080`. |
 
 The images run as an unprivileged user (uid 10001) and start their process directly, so it receives `SIGTERM` itself.
 
 ## Steps
 
-1. Provision Postgres and set `DATAROUTE_DB_URL` for every process.
-2. Generate `DATAROUTE_SECRET_KEY` and `DATAROUTE_API_SESSION_SECRET` and keep them in your secret manager.
+1. Provision Postgres and set `FERRYMAN_DB_URL` for every process.
+2. Generate `FERRYMAN_SECRET_KEY` and `FERRYMAN_API_SESSION_SECRET` and keep them in your secret manager.
 3. Run `alembic upgrade head` from the API image.
-4. Create the first users with `python scripts/seed.py` from the API image, passing the four `DATAROUTE_SEED_*` variables shown in [Running locally](./running-locally.md#apps-on-your-machine-database-in-docker). It creates one tenant, an admin and a member, and is safe to run again. Do not set `DATAROUTE_DEMO_DB_URL` outside development.
+4. Create the first users with `python scripts/seed.py` from the API image, passing the four `FERRYMAN_SEED_*` variables shown in [Running locally](./running-locally.md#apps-on-your-machine-database-in-docker). It creates one tenant, an admin and a member, and is safe to run again. Do not set `FERRYMAN_DEMO_DB_URL` outside development.
 5. Start the API, the scheduler and at least one worker.
 6. Run the web image, and put TLS in front of it.
 
 ## Releases and versions
 
-DataRoute has one version for everything: the engine, the API, the web app and the images. It follows [semantic versioning](https://semver.org), tagged `vX.Y.Z`. Before 1.0, a minor release (0.**2**.0) may need you to act when upgrading.
+Ferryman has one version for everything: the engine, the API, the web app and the images. It follows [semantic versioning](https://semver.org), tagged `vX.Y.Z`. Before 1.0, a minor release (0.**2**.0) may need you to act when upgrading.
 
-- **Images:** each release publishes `ghcr.io/nathan-sauer/dataroute-api`, `-worker`, `-scheduler` and `-web`. Each is tagged `X.Y.Z`, `X.Y` (which follows the latest patch) and `latest` (the newest release); pin `X.Y.Z` or `X.Y` in a deployment. Run the same version of all four; the API reports its version in `/api/openapi.json` (`info.version`).
-- **Release notes** are the [GitHub Releases](https://github.com/nathan-sauer/DataRoute/releases) and the [changelog](./changelog.md), written from the commits since the last release. Read **⚠ BREAKING CHANGES** before upgrading: it lists the migrations, new or changed `DATAROUTE_*` settings and pipeline behavior changes that need you to act.
+- **Images:** each release publishes `ghcr.io/ferryman-data/ferryman-api`, `-worker`, `-scheduler` and `-web`. Each is tagged `X.Y.Z`, `X.Y` (which follows the latest patch) and `latest` (the newest release); pin `X.Y.Z` or `X.Y` in a deployment. Run the same version of all four; the API reports its version in `/api/openapi.json` (`info.version`).
+- **Release notes** are the [GitHub Releases](https://github.com/ferryman-data/ferryman/releases) and the [changelog](./changelog.md), written from the commits since the last release. Read **⚠ BREAKING CHANGES** before upgrading: it lists the migrations, new or changed `FERRYMAN_*` settings and pipeline behavior changes that need you to act.
 - **Upgrading:** run `alembic upgrade head` from the new API image first (see [What to run](#what-to-run)), then replace the API, scheduler, workers and web.
 - **Cutting a release** (maintainers): every merge to `master` updates one open release pull request with the next version and its notes. Merge it when you want to release; that tags the release and publishes the images. Commits must follow [conventional commits](https://www.conventionalcommits.org): `feat` and `fix` decide the next version. Pull request titles must not: a merge commit carries its title, and a typed title would list the change twice.
 
 ## Serving the web app
 
-Build the production image from `web/` with `docker build --target web -t dataroute-web .` (the default target is the Vite dev server). It runs nginx as an unprivileged user on port `8080` and does two things:
+Build the production image from `web/` with `docker build --target web -t ferryman-web .` (the default target is the Vite dev server). It runs nginx as an unprivileged user on port `8080` and does two things:
 
 - `/api/*` goes to the API **with the `/api` prefix stripped**, since the API's routes are unprefixed. Set `API_UPSTREAM` to the API's address (default `http://api:8000`); nginx resolves it when it starts, so the name must resolve then.
 - Every other path serves `index.html`, so a refresh on a page such as `/pipelines/new` works. A missing file under `/assets/` is a 404.
 
 The SPA and the API share one origin through this proxy (no CORS is configured), so the UI must be reached through it. Terminate TLS in front of the image: the session cookie is `Secure` by default. If you use your own proxy instead, give it the same two rules, and never proxy bare paths such as `/pipelines` to the API, which would shadow the SPA's own pages.
 
-The image sends `X-Forwarded-For`, so set `DATAROUTE_TRUSTED_PROXIES` on the API to its address (and to every proxy in front of it); otherwise the API sees every client as the web container. The compose stack gives the web container a fixed address (`10.211.88.10`) for this.
+The image sends `X-Forwarded-For`, so set `FERRYMAN_TRUSTED_PROXIES` on the API to its address (and to every proxy in front of it); otherwise the API sees every client as the web container. The compose stack gives the web container a fixed address (`10.211.88.10`) for this.
 
-A login proxy in front (HTTP Basic auth, or an SSO proxy that forwards its own `Authorization` header) is fine: the API reads only `Bearer drk_…` as an API key and ignores any other `Authorization` header. Redact `Authorization` in any proxy or APM that logs request headers, since it carries API keys; DataRoute never logs it.
+A login proxy in front (HTTP Basic auth, or an SSO proxy that forwards its own `Authorization` header) is fine: the API reads only `Bearer drk_…` as an API key and ignores any other `Authorization` header. Redact `Authorization` in any proxy or APM that logs request headers, since it carries API keys; Ferryman never logs it.
 
 `web/check-image.sh` builds the image and checks these behaviors against a stub API; CI runs it.
 
@@ -56,8 +56,8 @@ Every engine process answers two probes. Both return `200` or `503`, and neither
 | Process | Port | Liveness | Readiness |
 |---|---|---|---|
 | API | `8000` | `GET /livez`: the server is answering requests. | `GET /readyz`: a `SELECT 1` on the control-plane database succeeds. |
-| Scheduler | `DATAROUTE_OPS_PORT` (`9110`) | `GET /livez`: the scheduler has ticked within `DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS`. | `GET /readyz`: the same database check. |
-| Worker | `DATAROUTE_OPS_PORT` (`9110`) | `GET /livez`: the worker's loop, or the heartbeat of the run it is executing, has moved within `DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS`. | `GET /readyz`: the same database check. |
+| Scheduler | `FERRYMAN_OPS_PORT` (`9110`) | `GET /livez`: the scheduler has ticked within `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS`. | `GET /readyz`: the same database check. |
+| Worker | `FERRYMAN_OPS_PORT` (`9110`) | `GET /livez`: the worker's loop, or the heartbeat of the run it is executing, has moved within `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS`. | `GET /readyz`: the same database check. |
 
 - **Liveness never touches the database.** An outage makes every process unready but keeps it live, so the orchestrator waits for the database instead of restarting every pod, which would fix nothing. A failed loop iteration or heartbeat still counts as progress.
 - **Readiness gates rollouts,** not traffic, for the scheduler and the worker: nothing routes requests to them.
@@ -68,51 +68,51 @@ On Kubernetes, point `livenessProbe` and `readinessProbe` at these paths. The li
 
 ## Metrics
 
-Every engine process serves Prometheus metrics at `GET /metrics` on `DATAROUTE_OPS_PORT` (9110), as text or OpenMetrics, whichever the scraper asks for. Scrape all of them. The API's metrics are deliberately not on port 8000, which the web image exposes.
+Every engine process serves Prometheus metrics at `GET /metrics` on `FERRYMAN_OPS_PORT` (9110), as text or OpenMetrics, whichever the scraper asks for. Scrape all of them. The API's metrics are deliberately not on port 8000, which the web image exposes.
 
 No metric carries a pipeline or organization label: series would grow with every customer, and which pipeline is failing is the product's question (the UI and alerts answer it), not the metrics backend's. The database is the record of every run and its row counts; the counters below are the same events added up for operators and lose increments when a process restarts. For per-pipeline charts in Grafana, query `pipeline_runs` through a Postgres data source.
 
 | Metric | Type | From | What it says |
 |---|---|---|---|
-| `dataroute_runs_finished_total{outcome}` | counter | worker | Runs a worker stopped executing: `succeeded`, `failed`, `config_error`, `canceled`, `timed_out` (stopped at its time limit), `handed_back` (a graceful stop returned it to the queue) or `claim_lost` (canceled, or re-queued under it). |
-| `dataroute_run_duration_seconds{outcome}` | histogram | worker | Time a worker spent on a run, claim to finish. |
-| `dataroute_rows_total{kind}` | counter | worker | Rows moved by successful runs: `extracted`, `inserted`, `updated`, `deleted` (the last three only where the destination can tell). |
-| `dataroute_worker_busy` | gauge | worker | 1 while executing a run. Averaged over workers, it is utilization. |
-| `dataroute_worker_loop_errors_total` | counter | worker | Claiming or bookkeeping that raised, apart from runs' own failures. |
-| `dataroute_heartbeat_failures_total` | counter | worker | Claim heartbeats that could not reach the database. Enough in a row and the sweep re-queues a live run. |
-| `dataroute_runs_active{status}` | gauge | scheduler | Runs in each active status (`QUEUED` … `MERGING`), across the deployment, as of the last tick. |
-| `dataroute_oldest_queued_run_age_seconds` | gauge | scheduler | How long the oldest run a worker could claim has waited; a retry still in its backoff doesn't count. |
-| `dataroute_runs_enqueued_total{kind}` | counter | scheduler | Runs queued: `scheduled`, `retry`, or `continue` (the next part of a capped read). |
-| `dataroute_stale_claims_reclaimed_total` | counter | scheduler | Runs taken back from a worker that stopped heartbeating. |
-| `dataroute_scheduler_tick_duration_seconds` | histogram | scheduler | Time per tick. |
-| `dataroute_scheduler_tick_errors_total` | counter | scheduler | Ticks that raised. |
-| `dataroute_scheduler_last_tick_timestamp_seconds` | gauge | scheduler | When the last tick finished without raising. |
-| `dataroute_history_purged_total{table}` | counter | scheduler | Rows deleted under the retention settings: `pipeline_runs`, `audit_events` or `alert_deliveries`. |
-| `dataroute_alerts_sent_total{outcome}` | counter | scheduler | Alert deliveries attempted: `sent`, `retry` (tried again later) or `failed` (given up). |
-| `dataroute_alerts_pending` | gauge | scheduler | Alert deliveries waiting to be sent or retried, across the deployment, as of the last tick. |
-| `dataroute_oldest_pending_alert_age_seconds` | gauge | scheduler | How long the oldest pending alert delivery has waited. |
-| `dataroute_http_requests_total{method,route,status}` | counter | API | Requests by route template (`/pipelines/{pipeline_id}`), never the raw path. `route="unmatched"` is a request no route took, including the CSRF check's refusals. |
-| `dataroute_http_request_duration_seconds{method,route}` | histogram | API | Request time by route template. |
-| `dataroute_api_key_auth_total{outcome}` | counter | API | Requests that presented an API key: `ok`, `unknown` (no such key, or revoked), `expired`, `address` (used from an address the key doesn't allow) or `throttled` (over the rate limit). A climbing `expired` is usually a CI job whose key needs rotating. |
+| `ferryman_runs_finished_total{outcome}` | counter | worker | Runs a worker stopped executing: `succeeded`, `failed`, `config_error`, `canceled`, `timed_out` (stopped at its time limit), `handed_back` (a graceful stop returned it to the queue) or `claim_lost` (canceled, or re-queued under it). |
+| `ferryman_run_duration_seconds{outcome}` | histogram | worker | Time a worker spent on a run, claim to finish. |
+| `ferryman_rows_total{kind}` | counter | worker | Rows moved by successful runs: `extracted`, `inserted`, `updated`, `deleted` (the last three only where the destination can tell). |
+| `ferryman_worker_busy` | gauge | worker | 1 while executing a run. Averaged over workers, it is utilization. |
+| `ferryman_worker_loop_errors_total` | counter | worker | Claiming or bookkeeping that raised, apart from runs' own failures. |
+| `ferryman_heartbeat_failures_total` | counter | worker | Claim heartbeats that could not reach the database. Enough in a row and the sweep re-queues a live run. |
+| `ferryman_runs_active{status}` | gauge | scheduler | Runs in each active status (`QUEUED` … `MERGING`), across the deployment, as of the last tick. |
+| `ferryman_oldest_queued_run_age_seconds` | gauge | scheduler | How long the oldest run a worker could claim has waited; a retry still in its backoff doesn't count. |
+| `ferryman_runs_enqueued_total{kind}` | counter | scheduler | Runs queued: `scheduled`, `retry`, or `continue` (the next part of a capped read). |
+| `ferryman_stale_claims_reclaimed_total` | counter | scheduler | Runs taken back from a worker that stopped heartbeating. |
+| `ferryman_scheduler_tick_duration_seconds` | histogram | scheduler | Time per tick. |
+| `ferryman_scheduler_tick_errors_total` | counter | scheduler | Ticks that raised. |
+| `ferryman_scheduler_last_tick_timestamp_seconds` | gauge | scheduler | When the last tick finished without raising. |
+| `ferryman_history_purged_total{table}` | counter | scheduler | Rows deleted under the retention settings: `pipeline_runs`, `audit_events` or `alert_deliveries`. |
+| `ferryman_alerts_sent_total{outcome}` | counter | scheduler | Alert deliveries attempted: `sent`, `retry` (tried again later) or `failed` (given up). |
+| `ferryman_alerts_pending` | gauge | scheduler | Alert deliveries waiting to be sent or retried, across the deployment, as of the last tick. |
+| `ferryman_oldest_pending_alert_age_seconds` | gauge | scheduler | How long the oldest pending alert delivery has waited. |
+| `ferryman_http_requests_total{method,route,status}` | counter | API | Requests by route template (`/pipelines/{pipeline_id}`), never the raw path. `route="unmatched"` is a request no route took, including the CSRF check's refusals. |
+| `ferryman_http_request_duration_seconds{method,route}` | histogram | API | Request time by route template. |
+| `ferryman_api_key_auth_total{outcome}` | counter | API | Requests that presented an API key: `ok`, `unknown` (no such key, or revoked), `expired`, `address` (used from an address the key doesn't allow) or `throttled` (over the rate limit). A climbing `expired` is usually a CI job whose key needs rotating. |
 
-Each process also exports the client library's standard metrics: `process_resident_memory_bytes`, `process_cpu_seconds_total`, `process_open_fds` against `process_max_fds`, `process_start_time_seconds`, `python_gc_*` and `python_info`. With one process per container, they are close to each pod's own memory and CPU. They describe the process, not its container: memory against the container's limit, CPU throttling, restarts and OOM kills are visible only to the platform (on Kubernetes, the kubelet's cAdvisor metrics and kube-state-metrics, which DataRoute neither ships nor needs). An OOM kill shows up there as a restart, with nothing in DataRoute's own log; the run it was executing is re-queued and counts as an attempt.
+Each process also exports the client library's standard metrics: `process_resident_memory_bytes`, `process_cpu_seconds_total`, `process_open_fds` against `process_max_fds`, `process_start_time_seconds`, `python_gc_*` and `python_info`. With one process per container, they are close to each pod's own memory and CPU. They describe the process, not its container: memory against the container's limit, CPU throttling, restarts and OOM kills are visible only to the platform (on Kubernetes, the kubelet's cAdvisor metrics and kube-state-metrics, which Ferryman neither ships nor needs). An OOM kill shows up there as a restart, with nothing in Ferryman's own log; the run it was executing is re-queued and counts as an attempt.
 
 The queue and alert gauges are read from the database by every scheduler replica, so they agree: aggregate them with `max`, never `sum`. Every other metric is per process; sum across pods.
 
 Starting points for Prometheus alerts, based on general practice rather than thresholds measured for this system:
 
-- Workers falling behind: `max(dataroute_oldest_queued_run_age_seconds) > 600`.
-- Runs failing: `sum(rate(dataroute_runs_finished_total{outcome=~"failed|config_error"}[15m])) > 0`. The UI says which pipeline.
-- Scheduler stopped (DataRoute's own alerts stop with it): `time() - max(dataroute_scheduler_last_tick_timestamp_seconds) > 300`.
-- Workers dying mid-run (OOM, eviction): `increase(dataroute_stale_claims_reclaimed_total[1h]) > 0`.
-- Alerts not getting through: `max(dataroute_oldest_pending_alert_age_seconds) > 1800`.
+- Workers falling behind: `max(ferryman_oldest_queued_run_age_seconds) > 600`.
+- Runs failing: `sum(rate(ferryman_runs_finished_total{outcome=~"failed|config_error"}[15m])) > 0`. The UI says which pipeline.
+- Scheduler stopped (Ferryman's own alerts stop with it): `time() - max(ferryman_scheduler_last_tick_timestamp_seconds) > 300`.
+- Workers dying mid-run (OOM, eviction): `increase(ferryman_stale_claims_reclaimed_total[1h]) > 0`.
+- Alerts not getting through: `max(ferryman_oldest_pending_alert_age_seconds) > 1800`.
 
 ## Logs
 
-Every engine process writes its log to stderr. With `DATAROUTE_LOG_FORMAT=json`, which the images set, each line is one JSON object:
+Every engine process writes its log to stderr. With `FERRYMAN_LOG_FORMAT=json`, which the images set, each line is one JSON object:
 
 ```json
-{"timestamp": "2026-10-24T02:21:40.112+00:00", "level": "WARNING", "logger": "dataroute.worker.executor", "message": "...", "worker_id": "worker-7d9f", "run_id": "…", "pipeline_id": "…"}
+{"timestamp": "2026-10-24T02:21:40.112+00:00", "level": "WARNING", "logger": "ferryman.worker.executor", "message": "...", "worker_id": "worker-7d9f", "run_id": "…", "pipeline_id": "…"}
 ```
 
 A worker's lines carry `worker_id`, and while it executes a run, `run_id` and `pipeline_id`, including the lines its heartbeat thread writes. A worker logs each run's start and how it finished, with a failed run's traceback. A traceback is one `exception` field, not many lines, and so is a crash. The API's own lines and uvicorn's access log go through the same formatter. In `text` format the same ids follow the message in brackets.

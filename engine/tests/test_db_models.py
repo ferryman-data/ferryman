@@ -4,12 +4,12 @@ from datetime import datetime, timezone
 import pytest
 import sqlalchemy as sa
 
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.run_claim import RunClaim
-from dataroute.db.models.tenant import Tenant
-from dataroute.enums import (
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.models.tenant import Tenant
+from ferryman.enums import (
     DeleteStrategy,
     PipelineStatus,
     ReadStrategy,

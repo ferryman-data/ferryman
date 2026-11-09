@@ -253,8 +253,8 @@ def test_update_unknown_pipeline_404(client, user):
 def _mark_running(api_engine, pipeline_id, tenant_id):
     from datetime import datetime, timezone
     from sqlalchemy.orm import Session
-    from dataroute.db.models.pipeline_run import PipelineRun
-    from dataroute.enums import RunStatus
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
 
     with Session(api_engine) as s:
         s.add(PipelineRun(
@@ -346,8 +346,8 @@ def _run_row(api_engine, pipeline_id, tenant_id, status, claimed=False):
     import uuid as _uuid
     from datetime import datetime, timezone
     from sqlalchemy.orm import Session
-    from dataroute.db.models.pipeline_run import PipelineRun
-    from dataroute.db.models.run_claim import RunClaim
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.db.models.run_claim import RunClaim
 
     with Session(api_engine) as s:
         run = PipelineRun(
@@ -365,8 +365,8 @@ def _run_row(api_engine, pipeline_id, tenant_id, status, claimed=False):
 def test_delete_pipeline_with_runs_removes_history(client, user, api_engine, mocker):
     from sqlalchemy import select
     from sqlalchemy.orm import Session
-    from dataroute.db.models.pipeline_run import PipelineRun
-    from dataroute.db.models.run_claim import RunClaim
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.db.models.run_claim import RunClaim
 
     _fake_dest(mocker)
     login(client, user)
@@ -391,8 +391,8 @@ def test_delete_does_not_bind_one_parameter_per_run(client, user, api_engine, mo
     # 65535) the delete failed outright. The claims are now removed through a subquery.
     from sqlalchemy import event, select
     from sqlalchemy.orm import Session
-    from dataroute.db.models.pipeline_run import PipelineRun
-    from dataroute.db.models.run_claim import RunClaim
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.db.models.run_claim import RunClaim
 
     _fake_dest(mocker)
     login(client, user)
@@ -425,7 +425,7 @@ def _fake_dest(mocker):
     dest.drop_final_table = mocker.Mock()
     dest.drop_staging_table = mocker.Mock()
     dest.close = mocker.Mock()
-    mocker.patch("dataroute.api.pipelines._connected_destination", return_value=dest)
+    mocker.patch("ferryman.api.pipelines._connected_destination", return_value=dest)
     return dest
 
 
@@ -479,7 +479,7 @@ def _insert_duplicate(api_engine, pipeline_id, name, **over):
     # rule still exist, and the delete guard is for them.
     from sqlalchemy.orm import Session
 
-    from dataroute.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline import Pipeline
 
     with Session(api_engine) as session:
         src = session.get(Pipeline, uuid.UUID(pipeline_id))
@@ -572,7 +572,7 @@ def test_delete_other_tenant_pipeline_is_404(client, user, mocker):
 
 def test_non_cdc_delete_does_not_touch_the_source(client, user, mocker):
     _fake_dest(mocker)
-    src = mocker.patch("dataroute.api.pipelines._cleanup_slots", return_value=[])
+    src = mocker.patch("ferryman.api.pipelines._cleanup_slots", return_value=[])
     login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
@@ -586,7 +586,7 @@ def test_cdc_delete_reclaims_the_replication_slot(client, user, mocker):
     fake_src = mocker.Mock()
     fake_src.drop_slots = mocker.Mock(return_value={})
     fake_src.close = mocker.Mock()
-    mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
+    mocker.patch("ferryman.api.pipelines._connected_source", return_value=fake_src)
     login(client, user)
     s, d = _connections(client)
     created = client.post(
@@ -605,10 +605,10 @@ def test_create_records_the_pipeline_and_delete_keeps_it(client, user, mocker, a
     # the source was out of reach (#125).
     from sqlalchemy.orm import Session
 
-    from dataroute.db.models.pipeline_slot import PipelineSlot
+    from ferryman.db.models.pipeline_slot import PipelineSlot
 
     _fake_dest(mocker)
-    mocker.patch("dataroute.api.pipelines._connected_source", side_effect=RuntimeError("unreachable"))
+    mocker.patch("ferryman.api.pipelines._connected_source", side_effect=RuntimeError("unreachable"))
     login(client, user)
     s, d = _connections(client)
     created = client.post(
@@ -627,7 +627,7 @@ def test_a_slot_the_source_would_not_drop_is_a_warning(client, user, mocker):
     # The drop failed without raising: the slot stays, holding the source's WAL (#160).
     _fake_dest(mocker)
     fake_src = mocker.Mock()
-    mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
+    mocker.patch("ferryman.api.pipelines._connected_source", return_value=fake_src)
     login(client, user)
     s, d = _connections(client)
     created = client.post(
@@ -652,10 +652,10 @@ def test_cdc_delete_keeps_other_tenants_slots(client, user, mocker, api_engine):
     # pipeline is recorded too, so it must still be left out while it reads its slot.
     from sqlalchemy.orm import Session
 
-    from dataroute.db.models.connection import Connection
-    from dataroute.db.models.pipeline import Pipeline
-    from dataroute.db.models.pipeline_slot import PipelineSlot
-    from dataroute.db.models.tenant import Tenant
+    from ferryman.db.models.connection import Connection
+    from ferryman.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline_slot import PipelineSlot
+    from ferryman.db.models.tenant import Tenant
 
     with Session(api_engine) as s:
         other = Tenant(id=uuid.uuid4(), name="other")
@@ -677,7 +677,7 @@ def test_cdc_delete_keeps_other_tenants_slots(client, user, mocker, api_engine):
     _fake_dest(mocker)
     fake_src = mocker.Mock()
     fake_src.drop_slots = mocker.Mock(return_value={})
-    mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
+    mocker.patch("ferryman.api.pipelines._connected_source", return_value=fake_src)
     login(client, user)
     src, dst = _connections(client)
     created = client.post(
@@ -693,7 +693,7 @@ def test_cdc_delete_keeps_other_tenants_slots(client, user, mocker, api_engine):
 def test_slot_cleanup_failure_is_only_a_warning(client, user, mocker):
     _fake_dest(mocker)
     mocker.patch(
-        "dataroute.api.pipelines._connected_source",
+        "ferryman.api.pipelines._connected_source",
         side_effect=RuntimeError("source unreachable"),
     )
     login(client, user)
@@ -797,7 +797,7 @@ def test_create_rejects_an_empty_stream(client, user):
 def _status(api_engine, pipeline_id):
     from sqlalchemy.orm import Session
 
-    from dataroute.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline import Pipeline
 
     with Session(api_engine) as s:
         return s.get(Pipeline, uuid.UUID(pipeline_id)).status.value
@@ -847,8 +847,8 @@ def test_delete_aborts_if_a_run_started_during_cleanup(client, user, api_engine,
 def _set_status(api_engine, pipeline_id, status):
     from sqlalchemy.orm import Session
 
-    from dataroute.db.models.pipeline import Pipeline
-    from dataroute.enums import PipelineStatus
+    from ferryman.db.models.pipeline import Pipeline
+    from ferryman.enums import PipelineStatus
 
     with Session(api_engine) as s:
         s.get(Pipeline, uuid.UUID(pipeline_id)).status = PipelineStatus(status)
@@ -859,7 +859,7 @@ def test_an_unexpected_error_during_delete_restores_the_pipeline_status(client, 
     # Only HTTPException restored the status; any other error left the pipeline DISABLED
     # (schedule stopped, manual runs refused) although nothing had been deleted.
     _fake_dest(mocker)
-    mocker.patch("dataroute.api.pipelines._assert_table_not_shared", side_effect=RuntimeError("db hiccup"))
+    mocker.patch("ferryman.api.pipelines._assert_table_not_shared", side_effect=RuntimeError("db hiccup"))
     login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
@@ -887,7 +887,7 @@ def test_a_failing_source_close_does_not_fail_a_completed_delete(client, user, m
     fake_src = mocker.Mock()
     fake_src.drop_slots = mocker.Mock(return_value={})
     fake_src.close = mocker.Mock(side_effect=RuntimeError("connection dropped"))
-    mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
+    mocker.patch("ferryman.api.pipelines._connected_source", return_value=fake_src)
     login(client, user)
     s, d = _connections(client)
     created = client.post(
@@ -919,7 +919,7 @@ def test_delete_aborts_if_the_pipeline_was_enabled_while_the_destination_was_clo
 def test_delete_of_a_pipeline_removed_meanwhile_is_a_404(client, user, api_engine, mocker):
     from sqlalchemy import delete as sa_delete
     from sqlalchemy.orm import Session
-    from dataroute.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline import Pipeline
 
     dest = _fake_dest(mocker)
     login(client, user)
@@ -939,7 +939,7 @@ def test_a_failure_removing_the_rows_restores_the_pipeline_status(client, user, 
     # Only the cleanup was covered by the restore: an error in the final delete left the
     # pipeline DISABLED, with its schedule stopped and nothing deleted.
     _fake_dest(mocker)
-    mocker.patch("dataroute.api.pipelines._delete_rows", side_effect=RuntimeError("db down"))
+    mocker.patch("ferryman.api.pipelines._delete_rows", side_effect=RuntimeError("db down"))
     login(client, user)
     s, d = _connections(client)
     created = client.post("/pipelines", json=_payload(s, d)).json()
@@ -954,7 +954,7 @@ def test_status_changes_lock_the_pipeline_row(client, user, mocker):
     # Structural: SQLite ignores FOR UPDATE, so this only pins that set_status asks for the
     # lock. The real blocking is proved against Postgres in test_pipeline_delete_lock.py.
     from sqlalchemy.orm import Session
-    from dataroute.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline import Pipeline
 
     login(client, user)
     s, d = _connections(client)
@@ -1075,8 +1075,8 @@ def test_preflight_reports_an_unreachable_source(client, user):
 def test_pipelines_carry_their_latest_run(client, user, api_engine):
     from datetime import datetime, timedelta, timezone
     from sqlalchemy.orm import Session
-    from dataroute.db.models.pipeline_run import PipelineRun
-    from dataroute.enums import RunStatus
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
 
     login(client, user)
     s, d = _connections(client)
@@ -1102,8 +1102,8 @@ def _add_run(api_engine, user, pipeline_id, status, queued_at, completed_at=None
              checkpoint_data=None):
     from sqlalchemy.orm import Session
 
-    from dataroute.db.models.pipeline_run import PipelineRun
-    from dataroute.enums import RunStatus
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
 
     with Session(api_engine) as session:
         session.add(PipelineRun(
@@ -1473,7 +1473,7 @@ def test_a_target_cannot_be_changed_after_the_pipeline_exists(client, user):
 
 def _delete_with_spy(client, mocker, pipeline_id):
     dest = mocker.Mock()
-    patched = mocker.patch("dataroute.api.pipelines._connected_destination", return_value=dest)
+    patched = mocker.patch("ferryman.api.pipelines._connected_destination", return_value=dest)
     r = client.delete(f"/pipelines/{pipeline_id}", params={"drop_destination_table": "true"})
     return r, dest, patched
 
@@ -1508,7 +1508,7 @@ def test_delete_may_drop_a_table_another_pipeline_shares_the_stream_name_of(clie
 def _unregister_destination(api_engine, connection_id):
     from sqlalchemy.orm import Session
 
-    from dataroute.db.models.connection import Connection
+    from ferryman.db.models.connection import Connection
 
     with Session(api_engine) as session:
         session.get(Connection, uuid.UUID(connection_id)).connector = "no-longer-installed"
@@ -1765,7 +1765,7 @@ def test_a_pipeline_made_before_the_limit_still_lists(client, user, api_engine):
     made = client.post("/pipelines", json=_payload(s, d, name="short", stream="short_t")).json()
     from sqlalchemy.orm import Session
 
-    from dataroute.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline import Pipeline
 
     with Session(api_engine) as session:
         session.get(Pipeline, uuid.UUID(made["id"])).stream = "L" * 100
@@ -2016,9 +2016,9 @@ def test_a_pipeline_and_its_runs_show_what_changed_in_the_destination(client, us
     from datetime import datetime, timezone
     from sqlalchemy import update
     from sqlalchemy.orm import Session
-    from dataroute.db.models.pipeline import Pipeline
-    from dataroute.db.models.pipeline_run import PipelineRun
-    from dataroute.enums import RunStatus
+    from ferryman.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
 
     login(client, user)
     p = _make(client)
@@ -2168,7 +2168,7 @@ def test_a_pipeline_mid_backfill_reports_it_and_its_next_chunk(client, user, api
 
     from sqlalchemy.orm import Session
 
-    from dataroute.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline import Pipeline
 
     login(client, user)
     s, d = _connections(client)
@@ -2195,9 +2195,9 @@ def test_the_schema_is_sampled_to_set_up_and_saved_to_edit(client, user, api_eng
 
     from sqlalchemy.orm import Session
 
-    from dataroute.connectors.base import SourceSchema
-    from dataroute.db.models.pipeline_run import PipelineRun
-    from dataroute.enums import DiscoveryMode
+    from ferryman.connectors.base import SourceSchema
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import DiscoveryMode
 
     seen = []
     fake_src = mocker.Mock()
@@ -2207,7 +2207,7 @@ def test_the_schema_is_sampled_to_set_up_and_saved_to_edit(client, user, api_eng
         return SourceSchema(stream=stream, columns={"id": "integer"}, sampled=True)
 
     fake_src.discover = discover
-    mocker.patch("dataroute.api.connections._connected_source", return_value=fake_src)
+    mocker.patch("ferryman.api.connections._connected_source", return_value=fake_src)
     _fake_dest(mocker)
     login(client, user)
     s, d = _connections(client)
@@ -2237,9 +2237,9 @@ def test_the_edit_form_gets_no_saved_columns_from_before_a_move(client, user, ap
 
     from sqlalchemy.orm import Session
 
-    from dataroute.connectors.base import SourceSchema
-    from dataroute.db.models.pipeline import Pipeline
-    from dataroute.db.models.pipeline_run import PipelineRun
+    from ferryman.connectors.base import SourceSchema
+    from ferryman.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline_run import PipelineRun
 
     seen = []
     fake_src = mocker.Mock()
@@ -2249,7 +2249,7 @@ def test_the_edit_form_gets_no_saved_columns_from_before_a_move(client, user, ap
         return SourceSchema(stream=stream, columns={"id": "integer"})
 
     fake_src.discover = discover
-    mocker.patch("dataroute.api.connections._connected_source", return_value=fake_src)
+    mocker.patch("ferryman.api.connections._connected_source", return_value=fake_src)
     _fake_dest(mocker)
     login(client, user)
     s, d = _connections(client)
@@ -2272,8 +2272,8 @@ def test_the_edit_form_gets_no_saved_columns_from_before_a_move(client, user, ap
 
 
 def test_the_create_check_reads_the_source_from_a_sample_as_the_wizard_did(client, user, mocker):
-    from dataroute.connectors.base import SourceSchema
-    from dataroute.enums import DiscoveryMode
+    from ferryman.connectors.base import SourceSchema
+    from ferryman.enums import DiscoveryMode
 
     seen = []
     fake_src = mocker.Mock()
@@ -2283,8 +2283,8 @@ def test_the_create_check_reads_the_source_from_a_sample_as_the_wizard_did(clien
         return SourceSchema(stream=stream, columns={"id": "integer"})
 
     fake_src.discover = discover
-    mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
-    mocker.patch("dataroute.api.pipelines.validate_source_stream")
+    mocker.patch("ferryman.api.pipelines._connected_source", return_value=fake_src)
+    mocker.patch("ferryman.api.pipelines.validate_source_stream")
     _fake_dest(mocker)
     login(client, user)
     s, d = _connections(client)
@@ -2368,13 +2368,13 @@ def test_a_column_list_with_malformed_read_options_is_refused_not_a_500(client, 
 
 
 def test_pre_flight_refuses_a_column_the_source_does_not_have(client, user, mocker):
-    from dataroute.connectors.base import SourceSchema
+    from ferryman.connectors.base import SourceSchema
 
     fake_src = mocker.Mock()
     fake_src.discover.return_value = SourceSchema(
         stream="orders", columns={"id": "integer", "updated_at": "timestamptz"}, not_null={"id"}, primary_key=["id"],
     )
-    mocker.patch("dataroute.api.pipelines._connected_source", return_value=fake_src)
+    mocker.patch("ferryman.api.pipelines._connected_source", return_value=fake_src)
     login(client, user)
     s, d = _connections(client)
     body = {k: v for k, v in _payload(s, d, read_config=_CHOSEN).items() if k != "name"}

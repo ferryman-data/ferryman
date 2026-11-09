@@ -4,8 +4,8 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.enums import RunStatus
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.enums import RunStatus
 
 
 def test_the_test_database_enforces_foreign_keys(session, tenant):

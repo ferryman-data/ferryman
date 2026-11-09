@@ -5,9 +5,9 @@ from pathlib import Path
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
-from dataroute.api.app import create_app
+from ferryman.api.app import create_app
 
-_ROUTES = Path(__file__).resolve().parents[2] / "src/dataroute/api/routes"
+_ROUTES = Path(__file__).resolve().parents[2] / "src/ferryman/api/routes"
 # Routes that answer with a bare Response (204, or 200 + warnings) instead of a body model.
 _NO_BODY = {
     ("POST", "/auth/logout"), ("PUT", "/me/password"), ("DELETE", "/connections/{conn_id}"),
@@ -47,6 +47,6 @@ def test_routes_hold_no_queries():
     for path in _ROUTES.glob("*.py"):
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module in ("sqlalchemy", "dataroute.db.models.user"):
+            if isinstance(node, ast.ImportFrom) and node.module in ("sqlalchemy", "ferryman.db.models.user"):
                 offenders.append(f"{path.name}: from {node.module} import …")
     assert offenders == []

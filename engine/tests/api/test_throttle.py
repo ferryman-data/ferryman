@@ -1,4 +1,4 @@
-from dataroute.api.throttle import KeyRateLimit, LoginThrottle
+from ferryman.api.throttle import KeyRateLimit, LoginThrottle
 
 
 class _Clock:

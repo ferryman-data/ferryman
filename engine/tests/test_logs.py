@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from dataroute.logs import (
+from ferryman.logs import (
     JsonFormatter,
     TextFormatter,
     _context,
@@ -16,7 +16,7 @@ from dataroute.logs import (
 
 
 def _record(message="run %s finished", args=("r1",), exc_info=None):
-    record = logging.LogRecord("dataroute.worker", logging.INFO, __file__, 1, message, args, exc_info)
+    record = logging.LogRecord("ferryman.worker", logging.INFO, __file__, 1, message, args, exc_info)
     _ContextFilter().filter(record)
     return record
 
@@ -32,7 +32,7 @@ def test_a_json_line_has_the_message_level_logger_and_a_utc_time():
     entry = json.loads(JsonFormatter().format(_record()))
     assert entry["message"] == "run r1 finished"
     assert entry["level"] == "INFO"
-    assert entry["logger"] == "dataroute.worker"
+    assert entry["logger"] == "ferryman.worker"
     assert entry["timestamp"].endswith("+00:00")
 
 
@@ -85,7 +85,7 @@ def root_logger():
 def test_configured_json_logging_writes_one_json_object_per_line(root_logger, capsys):
     configure_logging("json")
     with log_context(run_id="r1"):
-        logging.getLogger("dataroute.test").info("staged %d rows", 3)
+        logging.getLogger("ferryman.test").info("staged %d rows", 3)
     (line,) = capsys.readouterr().err.splitlines()
     entry = json.loads(line)
     assert (entry["message"], entry["run_id"]) == ("staged 3 rows", "r1")

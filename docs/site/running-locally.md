@@ -12,16 +12,28 @@ docker compose up --build
 |---|---|
 | Web UI | http://localhost:5180 |
 | API | http://localhost:8008 |
-| Control-plane database | `localhost:55432` (`postgres` / `pg`, database `dataroute`) |
+| Control-plane database | `localhost:55432` (`postgres` / `pg`, database `ferryman`) |
 | SQL Server | `localhost:11433` |
 
-Sign in with `admin@dataroute.dev` / `password123`, or `member@dataroute.dev` / `member123` to see what a member sees.
+Sign in with `admin@ferryman.dev` / `password123`, or `member@ferryman.dev` / `member123` to see what a member sees.
 
 **A Postgres to read and write.** A second database, `demo-db`, is seeded with three tables in `src` (`demo_customers`, `demo_orders` and `demo_products`) so you can build pipelines right away. Create a connection with host `demo-db`, port `5432`, database `demo`, user `postgres`, password `demo`, and use schema `src` for a source or `dst` for a destination.
 
-**A SQL Server to read.** `mssql` runs the AdventureWorks2022 sample database, which has several schemas. Its first start downloads the backup from GitHub into a volume and restores it, so it needs network access and takes a while; the image is `linux/amd64` (emulated on Apple Silicon). Create a SQL Server / Azure SQL connection with server `mssql`, port `1433`, database `AdventureWorks2022`, user `dataroute_reader`, password `Reader_dev1!`, and trust the server certificate. That login is read-only.
+**A SQL Server to read.** `mssql` runs the AdventureWorks2022 sample database, which has several schemas. Its first start downloads the backup from GitHub into a volume and restores it, so it needs network access and takes a while; the image is `linux/amd64` (emulated on Apple Silicon). Create a SQL Server / Azure SQL connection with server `mssql`, port `1433`, database `AdventureWorks2022`, user `ferryman_reader`, password `Reader_dev1!`, and trust the server certificate. That login is read-only.
 
-The compose file is for development only: its secret key and passwords are public. It sets `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION=true`, so a **destination** may write into DataRoute's own database `db` (never into the schema holding DataRoute's tables); delete that line to restore the default, where it is refused. Reading from `db` is always refused.
+The compose file is for development only: its secret key and passwords are public. It sets `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION=true`, so a **destination** may write into Ferryman's own database `db` (never into the schema holding Ferryman's tables); delete that line to restore the default, where it is refused. Reading from `db` is always refused.
+
+**A volume from before the rename to Ferryman.** The control-plane database was named `dataroute`. Postgres names it only when its volume is first created, so on an older `pgdata` volume `migrate` fails with `database "ferryman" does not exist`. Either start over with `docker compose down -v`, which deletes the local data, or rename the database before starting the rest:
+
+```bash
+docker compose up -d db
+```
+
+```bash
+docker compose exec db psql -U postgres -c 'ALTER DATABASE dataroute RENAME TO ferryman'
+```
+
+That volume keeps its `@dataroute.dev` users, and the seed adds the `@ferryman.dev` ones beside them.
 
 ## Apps on your machine, database in Docker
 
@@ -39,10 +51,10 @@ docker compose up -d db
 cd engine
 uv sync
 
-export DATAROUTE_DB_URL=postgresql://postgres:pg@localhost:55432/dataroute
-export DATAROUTE_SECRET_KEY=$(uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
-export DATAROUTE_API_SESSION_SECRET=any-private-random-string
-export DATAROUTE_API_SESSION_HTTPS_ONLY=false   # plain http locally
+export FERRYMAN_DB_URL=postgresql://postgres:pg@localhost:55432/ferryman
+export FERRYMAN_SECRET_KEY=$(uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+export FERRYMAN_API_SESSION_SECRET=any-private-random-string
+export FERRYMAN_API_SESSION_HTTPS_ONLY=false   # plain http locally
 ```
 
 Create the schema and the first users. The seed script has no default credentials and exits unless all four variables are set:
@@ -50,17 +62,17 @@ Create the schema and the first users. The seed script has no default credential
 ```bash
 uv run alembic upgrade head
 
-DATAROUTE_SEED_EMAIL=admin@example.com DATAROUTE_SEED_PASSWORD=change-me \
-DATAROUTE_SEED_MEMBER_EMAIL=member@example.com DATAROUTE_SEED_MEMBER_PASSWORD=change-me-too \
+FERRYMAN_SEED_EMAIL=admin@example.com FERRYMAN_SEED_PASSWORD=change-me \
+FERRYMAN_SEED_MEMBER_EMAIL=member@example.com FERRYMAN_SEED_MEMBER_PASSWORD=change-me-too \
   uv run python scripts/seed.py
 ```
 
-Run the three engine processes, each in its own terminal with the same environment. Each serves `/metrics` (and the scheduler and worker their health probes) on `DATAROUTE_OPS_PORT`, so on one machine each needs its own, or the second fails with "Address already in use":
+Run the three engine processes, each in its own terminal with the same environment. Each serves `/metrics` (and the scheduler and worker their health probes) on `FERRYMAN_OPS_PORT`, so on one machine each needs its own, or the second fails with "Address already in use":
 
 ```bash
-DATAROUTE_OPS_PORT=9112 uv run dataroute-api      # :8000, metrics on :9112
-uv run dataroute-scheduler                        # probes and metrics on :9110
-DATAROUTE_OPS_PORT=9111 uv run dataroute-worker   # probes and metrics on :9111
+FERRYMAN_OPS_PORT=9112 uv run ferryman-api     # :8000, metrics on :9112
+uv run ferryman-scheduler                       # probes and metrics on :9110
+FERRYMAN_OPS_PORT=9111 uv run ferryman-worker   # probes and metrics on :9111
 ```
 
 Run the UI:

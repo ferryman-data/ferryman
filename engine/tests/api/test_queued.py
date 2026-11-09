@@ -3,11 +3,11 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
-from dataroute.api.queued import cancel_queued
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
+from ferryman.api.queued import cancel_queued
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
 from tests.api.conftest import login
 
 NOW = datetime.now(timezone.utc)
@@ -136,7 +136,7 @@ def test_a_waiting_retry_no_longer_blocks_a_behavior_edit(client, user, api_engi
 def test_a_waiting_retry_no_longer_blocks_a_delete(client, user, api_engine, mocker):
     pid = _pipeline(api_engine, user.tenant_id)
     _retry(api_engine, user.tenant_id, pid)
-    mocker.patch("dataroute.api.pipelines._connected_destination", return_value=mocker.Mock())
+    mocker.patch("ferryman.api.pipelines._connected_destination", return_value=mocker.Mock())
     login(client, user)
 
     r = client.delete(f"/pipelines/{pid}")
@@ -153,11 +153,11 @@ def test_a_retry_that_falls_due_while_a_delete_cleans_up_goes_with_the_pipeline(
 
     def destination_work(*_args, **_kwargs):
         # The retry's backoff ends during the destination work.
-        later = mocker.patch("dataroute.api.queued.datetime")
+        later = mocker.patch("ferryman.api.queued.datetime")
         later.now.return_value = NOW + timedelta(hours=2)
         return mocker.Mock()
 
-    mocker.patch("dataroute.api.pipelines._connected_destination", side_effect=destination_work)
+    mocker.patch("ferryman.api.pipelines._connected_destination", side_effect=destination_work)
     login(client, user)
 
     r = client.delete(f"/pipelines/{pid}")

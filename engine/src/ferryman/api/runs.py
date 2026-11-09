@@ -1,0 +1,287 @@
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import HTTPException
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import aliased
+
+from ferryman.alerts import record_run_finished
+from ferryman.api.queued import cancel_queued
+from ferryman.connectors.registry import get_registry
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.run_claim import RunClaim
+from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
+
+_DEFAULT_LIMIT = 50
+_MAX_LIMIT = 200
+
+
+def _iso(dt):
+    return dt.isoformat() if dt is not None else None
+
+
+def _checkpoint_view(checkpoint: dict | None, connector: str | None) -> dict | None:
+    # The checkpoint as runs show it. Its discovery is the source's (a Blob Storage folder's lists
+    # the files of the last 10 minutes: about 1 MB in a busy folder, sent on every poll of a run
+    # list), so the source says what of it to show; one no longer installed, or not named, shows
+    # none of it rather than all.
+    if not checkpoint or not isinstance(checkpoint.get("discovery"), dict):
+        return checkpoint
+    rest = {k: v for k, v in checkpoint.items() if k != "discovery"}
+    if connector is None:
+        return rest
+    try:
+        summary = get_registry().get_source(connector).discovery_summary(checkpoint["discovery"])
+    except Exception:
+        return rest
+    return {**rest, "discovery": summary}
+
+
+def _serialize(r, pipeline, retry=None, next_attempt_at=None, connector=None) -> dict:
+    return {
+        "id": str(r.id),
+        "pipeline_id": str(r.pipeline_id),
+        "pipeline_name": pipeline.name,
+        "status": r.status.value,
+        "attempt": r.attempt,
+        # None for a run past the pipeline's current limit: its retries were lowered since, and
+        # "attempt 4 of 1" describes nothing.
+        "max_attempts": pipeline.max_retries + 1 if r.attempt <= pipeline.max_retries + 1 else None,
+        "retry": retry,
+        "next_attempt_at": _iso(next_attempt_at),
+        "scheduled_for": _iso(r.scheduled_for),
+        "worker_id": r.worker_id,
+        "queued_at": _iso(r.queued_at),
+        "started_at": _iso(r.started_at),
+        "staged_at": _iso(r.staged_at),
+        "completed_at": _iso(r.completed_at),
+        "records_extracted": r.records_extracted,
+        "records_written": r.records_written,
+        "records_skipped": r.records_skipped,
+        "records_inserted": r.records_inserted,
+        "records_updated": r.records_updated,
+        "records_deleted": r.records_deleted,
+        "error_message": r.error_message,
+        "checkpoint_data": _checkpoint_view(r.checkpoint_data, connector),
+        "schema_changes": r.schema_changes,
+    }
+
+
+def _retry_state(run, pipeline, following):
+    # Mirrors the retry branch of scheduler.evaluator.upcoming_run: only the latest run of an ACTIVE pipeline is
+    # retried, while attempt <= max_retries, and the retry is the very next run, at attempt + 1. A retry that
+    # exists is told first: lowering max_retries leaves one already queued, or run, in place.
+    if run.status != RunStatus.FAILED:
+        return None, None
+    if following is not None and following.attempt == run.attempt + 1:
+        pending = following.status == RunStatus.QUEUED
+        return "retried", following.scheduled_for if pending else None
+    if run.attempt > pipeline.max_retries:
+        return "exhausted", None
+    if following is not None:
+        return "superseded", None
+    if pipeline.status != PipelineStatus.ACTIVE:
+        return "inactive", None
+    return "pending", None
+
+
+def _following_runs(session, runs) -> dict:
+    # The run right after each failed run, for the whole page in two queries: asked one run at
+    # a time, a page of 200 runs made up to 200 more.
+    failed = [r.id for r in runs if r.status == RunStatus.FAILED]
+    if not failed:
+        return {}
+    later = aliased(PipelineRun)
+    next_id = (
+        select(later.id)
+        .where(later.pipeline_id == PipelineRun.pipeline_id, later.queued_at > PipelineRun.queued_at)
+        .order_by(later.queued_at, later.id)
+        .limit(1)
+        .correlate(PipelineRun)
+        .scalar_subquery()
+    )
+    pairs = session.execute(select(PipelineRun.id, next_id).where(PipelineRun.id.in_(failed))).all()
+    ids = {following for _, following in pairs if following is not None}
+    loaded = {r.id: r for r in session.scalars(select(PipelineRun).where(PipelineRun.id.in_(ids)))} if ids else {}
+    return {run_id: loaded.get(following) for run_id, following in pairs}
+
+
+def _serialize_page(session, runs) -> list[dict]:
+    pipelines = {
+        p.id: p
+        for p in session.scalars(select(Pipeline).where(Pipeline.id.in_({r.pipeline_id for r in runs})))
+    }
+    following = _following_runs(session, runs)
+    connectors = dict(
+        session.execute(
+            select(Connection.id, Connection.connector).where(
+                Connection.id.in_({p.source_config_id for p in pipelines.values()})
+            )
+        ).all()
+    )
+    return [
+        _serialize(r, p, *_retry_state(r, p, following.get(r.id)), connector=connectors.get(p.source_config_id))
+        for r in runs
+        for p in (pipelines[r.pipeline_id],)
+    ]
+
+
+def list_runs(
+    session, tenant_id, pipeline_id=None, status=None, limit=_DEFAULT_LIMIT, offset=0
+) -> dict:
+    limit = max(1, min(limit, _MAX_LIMIT))
+    offset = max(0, offset)
+
+    filters = [PipelineRun.tenant_id == tenant_id]
+    if pipeline_id is not None:
+        filters.append(PipelineRun.pipeline_id == pipeline_id)
+    if status is not None:
+        try:
+            filters.append(PipelineRun.status == RunStatus(status))
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid status: {status}")
+
+    # total is the size of the whole filtered set, so the pager can show "x-y of N".
+    total = session.scalar(select(func.count()).select_from(PipelineRun).where(*filters))
+    stmt = (
+        select(PipelineRun)
+        .where(*filters)
+        .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return {"items": _serialize_page(session, session.scalars(stmt).all()), "total": total or 0}
+
+
+def list_pipeline_runs(
+    session, tenant_id, pipeline_id, status=None, limit=_DEFAULT_LIMIT, offset=0
+) -> dict:
+    pipeline = session.get(Pipeline, pipeline_id)
+    if pipeline is None or pipeline.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Pipeline not found")
+    return list_runs(
+        session, tenant_id, pipeline_id=pipeline_id, status=status, limit=limit, offset=offset
+    )
+
+
+def _stats(session, *scope) -> dict:
+    # Successful runs only: a failed run's extract count is partial and its retry reads the same
+    # rows again, and the change counts are only ever recorded on success.
+    succeeded = (*scope, PipelineRun.status == RunStatus.SUCCEEDED)
+    runs, read, inserted, updated, deleted = session.execute(
+        select(
+            func.count(),
+            func.coalesce(func.sum(PipelineRun.records_extracted), 0),
+            func.coalesce(func.sum(PipelineRun.records_inserted), 0),
+            func.coalesce(func.sum(PipelineRun.records_updated), 0),
+            func.coalesce(func.sum(PipelineRun.records_deleted), 0),
+        ).where(*succeeded)
+    ).one()
+    # The oldest run counted: with retention, older runs are gone and the totals start here.
+    since = session.scalar(select(func.min(PipelineRun.queued_at)).where(*succeeded))
+    # Runs from before migration 0015 have no change counts; the SPA says where they start.
+    counted_since = session.scalar(
+        select(func.min(PipelineRun.queued_at)).where(
+            *succeeded, PipelineRun.records_inserted.is_not(None)
+        )
+    )
+    return {
+        "succeeded_runs": runs,
+        "records_read": int(read),
+        "records_inserted": int(inserted),
+        "records_updated": int(updated),
+        "records_deleted": int(deleted),
+        "counted_since": _iso(since),
+        "changes_counted_since": _iso(counted_since),
+    }
+
+
+def pipeline_stats(session, tenant_id, pipeline_id) -> dict:
+    pipeline = session.get(Pipeline, pipeline_id)
+    if pipeline is None or pipeline.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Pipeline not found")
+    return _stats(session, PipelineRun.pipeline_id == pipeline_id)
+
+
+def run_stats(session, tenant_id) -> dict:
+    return _stats(session, PipelineRun.tenant_id == tenant_id)
+
+
+def trigger_run(session, tenant_id, pipeline_id) -> dict:
+    # Row-lock the pipeline so two simultaneous triggers serialize: without it both
+    # requests read "no active run" before either commits and both queue a run.
+    # (No-op on SQLite, which the API tests use; real on Postgres.)
+    pipeline = session.get(Pipeline, pipeline_id, with_for_update=True)
+    if pipeline is None or pipeline.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Pipeline not found")
+
+    # Disabled is a hard stop: no schedule (the scheduler skips non-ACTIVE) and no
+    # manual runs either. Paused deliberately still allows manual runs.
+    if pipeline.status == PipelineStatus.DISABLED:
+        raise HTTPException(status_code=409, detail="Pipeline is disabled")
+
+    # A retry waiting out its backoff is replaced by the run asked for now (#126).
+    cancel_queued(session, [pipeline_id], "Canceled: replaced by Run now", waiting_only=True)
+    # Staging tables are keyed by pipeline, not run, so two concurrent runs of one
+    # pipeline would corrupt each other. This check gives the friendly answer; the
+    # one-active-run index is what makes it hold against the scheduler's insert.
+    active = session.scalar(
+        select(PipelineRun.id).where(
+            PipelineRun.pipeline_id == pipeline_id,
+            PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="A run is already in progress")
+
+    # scheduled_for stays NULL: the worker claims null-scheduled runs immediately, and
+    # NULL is excluded from the scheduler's partial unique dedup index.
+    run = PipelineRun(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        pipeline_id=pipeline_id,
+        status=RunStatus.QUEUED,
+        attempt=1,
+        scheduled_for=None,
+        queued_at=datetime.now(timezone.utc),
+    )
+    session.add(run)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="A run is already in progress")
+    session.refresh(run)
+    return _serialize(run, pipeline)
+
+
+def cancel_run(session, tenant_id, run_id, actor) -> dict:
+    run = session.get(PipelineRun, run_id)
+    if run is None or run.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Run not found")
+    # Revoking the claim token is what stops a worker that is executing the run: its next
+    # fenced write (or heartbeat) no longer matches, so it stops without writing. Best
+    # effort: a merge already in flight on the destination still commits.
+    canceled = session.execute(
+        update(PipelineRun)
+        .where(PipelineRun.id == run_id, PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)))
+        .values(
+            status=RunStatus.CANCELED,
+            completed_at=datetime.now(timezone.utc),
+            error_message=f"Canceled by {actor.label}",
+            claim_token=None,
+            worker_id=None,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if canceled.rowcount != 1:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="The run has already finished")
+    session.execute(delete(RunClaim).where(RunClaim.run_id == run_id))
+    record_run_finished(session, run_id)
+    session.commit()
+    session.refresh(run)
+    return _serialize(run, session.get(Pipeline, run.pipeline_id))

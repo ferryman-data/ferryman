@@ -4,15 +4,15 @@ from unittest.mock import MagicMock
 
 import sqlalchemy as sa
 
-from dataroute.db.models.audit import AuditEvent
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.enums import (
+from ferryman.db.models.audit import AuditEvent
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.enums import (
     DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
 )
-from dataroute.retention import purge_audit, purge_runs
-from dataroute.worker.executor import RunExecutor
+from ferryman.retention import purge_audit, purge_runs
+from ferryman.worker.executor import RunExecutor
 
 NOW = datetime.now(timezone.utc)
 CUTOFF = NOW - timedelta(days=90)
@@ -174,8 +174,8 @@ def test_purges_old_audit_events(session, tenant):
 
 
 def test_purges_old_sent_alerts_and_keeps_pending_ones(session, tenant):
-    from dataroute.db.models.alert import AlertDelivery
-    from dataroute.retention import purge_deliveries
+    from ferryman.db.models.alert import AlertDelivery
+    from ferryman.retention import purge_deliveries
 
     def delivery(days_ago, status):
         d = AlertDelivery(

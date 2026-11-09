@@ -1,18 +1,18 @@
 # Local/dev stack to view & validate the UX. NOT production config — the secret key and
 # passwords below are dev-only. Open the SPA at http://localhost:5180 and sign in with
-# admin@dataroute.dev / password123, or member@dataroute.dev / member123 to see what a
+# admin@ferryman.dev / password123, or member@ferryman.dev / member123 to see what a
 # non-admin sees. Point source/destination connections at host "demo-db" port 5432
 # (db/user/password: demo/postgres/demo), schema "src" (seeded with demo_customers,
-# demo_orders and demo_products) or "dst". "db" is DataRoute's own control-plane database:
+# demo_orders and demo_products) or "dst". "db" is Ferryman's own control-plane database:
 # connectors refuse to read from it, and write to it only because of the flag below (never
-# into DataRoute's own schema).
+# into Ferryman's own schema).
 x-engine-env: &engine-env
-  DATAROUTE_DB_URL: postgresql://postgres:pg@db:5432/dataroute
-  DATAROUTE_SECRET_KEY: YmPfRuBOdxtRKekq2EmPeEKp5A4P7l4ELIxcWAS2_Gk=
-  # On, so destination connections can write into "db" (any schema but DataRoute's own);
+  FERRYMAN_DB_URL: postgresql://postgres:pg@db:5432/ferryman
+  FERRYMAN_SECRET_KEY: YmPfRuBOdxtRKekq2EmPeEKp5A4P7l4ELIxcWAS2_Gk=
+  # On, so destination connections can write into "db" (any schema but Ferryman's own);
   # sources are still refused. Read by both the API and the worker, so it lives here, not
   # on one service. Delete the line to restore the default (off).
-  DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION: "true"
+  FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION: "true"
 
 configs:
   restore_sql:
@@ -27,14 +27,14 @@ configs:
       END
       GO
 
-      IF SUSER_ID(N'dataroute_reader') IS NULL
-          CREATE LOGIN dataroute_reader WITH PASSWORD = N'Reader_dev1!', CHECK_POLICY = OFF;
+      IF SUSER_ID(N'ferryman_reader') IS NULL
+          CREATE LOGIN ferryman_reader WITH PASSWORD = N'Reader_dev1!', CHECK_POLICY = OFF;
       GO
       USE AdventureWorks2022;
       GO
-      IF USER_ID(N'dataroute_reader') IS NULL
-          CREATE USER dataroute_reader FOR LOGIN dataroute_reader;
-      ALTER ROLE db_datareader ADD MEMBER dataroute_reader;
+      IF USER_ID(N'ferryman_reader') IS NULL
+          CREATE USER ferryman_reader FOR LOGIN ferryman_reader;
+      ALTER ROLE db_datareader ADD MEMBER ferryman_reader;
       GO
 
 services:
@@ -42,7 +42,7 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_PASSWORD: pg
-      POSTGRES_DB: dataroute
+      POSTGRES_DB: ferryman
     ports:
       - "55432:5432"
     healthcheck:
@@ -71,11 +71,11 @@ services:
     command: sh -c "alembic upgrade head && python scripts/seed.py"
     environment:
       <<: *engine-env
-      DATAROUTE_DEMO_DB_URL: postgresql://postgres:demo@demo-db:5432/demo
-      DATAROUTE_SEED_EMAIL: admin@dataroute.dev
-      DATAROUTE_SEED_PASSWORD: password123
-      DATAROUTE_SEED_MEMBER_EMAIL: member@dataroute.dev
-      DATAROUTE_SEED_MEMBER_PASSWORD: member123
+      FERRYMAN_DEMO_DB_URL: postgresql://postgres:demo@demo-db:5432/demo
+      FERRYMAN_SEED_EMAIL: admin@ferryman.dev
+      FERRYMAN_SEED_PASSWORD: password123
+      FERRYMAN_SEED_MEMBER_EMAIL: member@ferryman.dev
+      FERRYMAN_SEED_MEMBER_PASSWORD: member123
     depends_on:
       db:
         condition: service_healthy
@@ -89,12 +89,12 @@ services:
     restart: unless-stopped
     environment:
       <<: *engine-env
-      DATAROUTE_API_SESSION_SECRET: dev-session-secret-change-me
+      FERRYMAN_API_SESSION_SECRET: dev-session-secret-change-me
       # The SPA is served over plain http here; Safari drops Secure cookies on http.
-      DATAROUTE_API_SESSION_HTTPS_ONLY: "false"
+      FERRYMAN_API_SESSION_HTTPS_ONLY: "false"
       # The web container's fixed address (below): the API believes the client address it
       # forwards, and nobody else's. A request straight to port 8008 keeps its own address.
-      DATAROUTE_TRUSTED_PROXIES: 10.211.88.10
+      FERRYMAN_TRUSTED_PROXIES: 10.211.88.10
     ports:
       - "8008:8000"
     depends_on:
@@ -123,7 +123,7 @@ services:
     environment:
       <<: *engine-env
       # Alerts link to their pipeline in the web app.
-      DATAROUTE_PUBLIC_URL: http://localhost:5180
+      FERRYMAN_PUBLIC_URL: http://localhost:5180
     depends_on:
       migrate:
         condition: service_completed_successfully

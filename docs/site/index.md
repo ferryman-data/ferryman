@@ -1,6 +1,6 @@
-# DataRoute
+# Ferryman
 
-DataRoute copies tables between databases on a schedule. You describe a **pipeline** in a web UI: one table from a *source* connection to a *destination* connection, how to read it, how to write it, and when to run. DataRoute runs it, keeps the destination in step, and shows you every run, its counts and its errors.
+Ferryman copies tables between databases on a schedule. You describe a **pipeline** in a web UI: one table from a *source* connection to a *destination* connection, how to read it, how to write it, and when to run. Ferryman runs it, keeps the destination in step, and shows you every run, its counts and its errors.
 
 - **Three ways to read a table:** a full copy, an incremental read past a cursor column, or its changes: change data capture (CDC) from the Postgres write-ahead log or a Delta table's change data feed, or SQL Server's change tracking.
 - **Safe to retry.** Delivery is at-least-once, and every write is idempotent on the table's primary key, so a retry never produces duplicate rows.
@@ -25,10 +25,10 @@ DataRoute copies tables between databases on a schedule. You describe a **pipeli
 | Component | What it does | Entry point |
 |---|---|---|
 | `web/` | The UI: connections, the pipeline wizard, pipeline and run monitoring, alerts, users, roles, API keys and the audit log. React 19, TypeScript, Vite. | `npm run dev` |
-| `engine/` API | Everything the UI does, over HTTP. FastAPI. | `dataroute-api` |
-| `engine/` scheduler | Turns schedules and retries into queued runs, checks SLAs, sends alerts, purges old history. | `dataroute-scheduler` |
-| `engine/` worker | Claims queued runs and executes them: extract, stage, then merge into the destination. | `dataroute-worker` |
-| Control-plane Postgres | DataRoute's own state and its job queue. | |
+| `engine/` API | Everything the UI does, over HTTP. FastAPI. | `ferryman-api` |
+| `engine/` scheduler | Turns schedules and retries into queued runs, checks SLAs, sends alerts, purges old history. | `ferryman-scheduler` |
+| `engine/` worker | Claims queued runs and executes them: extract, stage, then merge into the destination. | `ferryman-worker` |
+| Control-plane Postgres | Ferryman's own state and its job queue. | |
 
 A run goes `QUEUED → CLAIMED → RUNNING → STAGED → MERGING → SUCCEEDED`. Rows are first written to a staging table; the destination table's data changes only in the final merge (its structure is reconciled at the start of the run). A failed run is retried, by default up to 3 times, after 1, 2 and then 4 minutes (each pipeline can set its own); a misconfiguration ends as `CONFIG_ERROR` and is never retried.
 

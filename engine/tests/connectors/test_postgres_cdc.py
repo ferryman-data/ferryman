@@ -1,8 +1,8 @@
 import pytest
 import psycopg2
 
-from dataroute.connectors.sources.postgres import PostgresSource
-from dataroute.enums import Operation, ReadStrategy
+from ferryman.connectors.sources.postgres import PostgresSource
+from ferryman.enums import Operation, ReadStrategy
 
 SLOT = "dr_slot_cdctest"
 
@@ -105,7 +105,7 @@ def test_cdc_resume_consumes_only_new_changes(cdc_pg_config):
 
 
 def test_cdc_passes_add_tables_to_wal2json(monkeypatch):
-    import dataroute.connectors.sources.postgres as pgmod
+    import ferryman.connectors.sources.postgres as pgmod
     from unittest.mock import MagicMock
 
     src = PostgresSource()
@@ -123,7 +123,7 @@ def test_cdc_passes_add_tables_to_wal2json(monkeypatch):
     rcur = repl.cursor.return_value
     rcur.read_message.return_value = MagicMock(
         data_start=1,
-        payload='{"action":"M","transactional":false,"prefix":"dataroute","content":"dr_slot_x:n"}',
+        payload='{"action":"M","transactional":false,"prefix":"ferryman","content":"dr_slot_x:n"}',
     )
     monkeypatch.setattr(pgmod.psycopg2, "connect", lambda **kw: repl)
 
@@ -198,7 +198,7 @@ def test_cdc_drain_does_not_stop_on_a_quiet_stream(cdc_pg_config):
 def test_cdc_drain_deadline_checkpoints_only_what_was_received(cdc_pg_config, monkeypatch):
     import time
 
-    import dataroute.connectors.sources.postgres as pgmod
+    import ferryman.connectors.sources.postgres as pgmod
 
     cp = _stalled_decode(cdc_pg_config, SLOT)
     monkeypatch.setattr(pgmod, "_CDC_DRAIN_TIMEOUT", 0.5)
@@ -237,7 +237,7 @@ def _drain_full(config, state, stream="users"):
 def test_cdc_resnapshots_when_the_slot_was_dropped(cdc_pg_config):
     # C-04: a missing slot was recreated at "now" and, because a checkpoint existed, the
     # bootstrap snapshot was skipped; everything between the loss and the re-creation
-    # was silently gone. (Failover, slot invalidation, a manual drop, or DataRoute's own
+    # was silently gone. (Failover, slot invalidation, a manual drop, or Ferryman's own
     # slot cleanup after a CDC -> FULL_LOAD -> CDC edit.)
     _exec(cdc_pg_config, "CREATE TABLE public.users (id int PRIMARY KEY, name text)")
     _, cp1 = _drain(cdc_pg_config, {"slot": SLOT})

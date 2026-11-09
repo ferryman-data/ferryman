@@ -3,10 +3,10 @@ from typing import Iterator
 
 import pytest
 
-from dataroute.connectors.base import BaseSource, BaseDestination, SourceSchema, WriteResult
-from dataroute.enums import ReadStrategy, WriteMode, DeleteStrategy
-from dataroute.errors import PipelineConfigError
-from dataroute.records import Record
+from ferryman.connectors.base import BaseSource, BaseDestination, SourceSchema, WriteResult
+from ferryman.enums import ReadStrategy, WriteMode, DeleteStrategy
+from ferryman.errors import PipelineConfigError
+from ferryman.records import Record
 
 
 class ConcreteSource(BaseSource):

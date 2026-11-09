@@ -2,8 +2,8 @@ from datetime import timedelta
 
 import pytest
 
-from dataroute.connectors import blob, changefeed
-from dataroute.errors import PipelineConfigError
+from ferryman.connectors import blob, changefeed
+from ferryman.errors import PipelineConfigError
 from tests.connectors.test_azure_blob import NOW, SAS, FakeStorage, storage  # noqa: F401 (a fixture)
 
 

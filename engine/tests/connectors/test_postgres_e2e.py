@@ -5,17 +5,17 @@ import psycopg2
 import pytest
 import sqlalchemy as sa
 
-from dataroute.connectors.destinations.postgres import PostgresDestination
-from dataroute.connectors.registry import ConnectorRegistry
-from dataroute.connectors.sources.postgres import PostgresSource
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.run_claim import RunClaim
-from dataroute.enums import (
+from ferryman.connectors.destinations.postgres import PostgresDestination
+from ferryman.connectors.registry import ConnectorRegistry
+from ferryman.connectors.sources.postgres import PostgresSource
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.run_claim import RunClaim
+from ferryman.enums import (
     DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
 )
-from dataroute.worker.executor import RunExecutor
+from ferryman.worker.executor import RunExecutor
 
 
 def test_full_load_merge_end_to_end(pg_config, session, tenant):
@@ -1307,7 +1307,7 @@ def test_same_named_tables_from_two_source_schemas_land_in_two_destination_schem
 def test_a_rebuilt_column_is_refilled_past_the_watermark_end_to_end(pg_config, session, tenant):
     # INCREMENTAL + APPEND is the hardest case: the watermark skips the existing rows and APPEND
     # never rewrites one, yet the rebuilt column must be filled in them, from the source.
-    from dataroute.enums import TypeChangePolicy
+    from ferryman.enums import TypeChangePolicy
 
     conn = psycopg2.connect(**pg_config)
     conn.autocommit = True

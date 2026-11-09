@@ -4,12 +4,12 @@ from unittest.mock import MagicMock, patch
 import sqlalchemy as sa
 import pytest
 
-from dataroute.scheduler.service import SchedulerService
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.run_claim import RunClaim
-from dataroute.db.models.connection import Connection
-from dataroute.enums import (
+from ferryman.scheduler.service import SchedulerService
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.models.connection import Connection
+from ferryman.enums import (
     RunStatus, ReadStrategy, WriteMode, DeleteStrategy,
     ScheduleType, PipelineStatus,
 )
@@ -54,12 +54,12 @@ class _OneShotFlag:
 def test_each_tick_marks_progress_even_when_it_fails(session):
     # Liveness hears from this loop. A failed tick (the database is down) still counts:
     # restarting the scheduler would not bring the database back.
-    from dataroute.ops import Progress
+    from ferryman.ops import Progress
 
     progress = MagicMock(spec=Progress)
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
     with patch.object(svc, "tick", side_effect=RuntimeError("database is down")), \
-            patch("dataroute.scheduler.service.log"):
+            patch("ferryman.scheduler.service.log"):
         svc.run(interval_seconds=0, shutdown=_OneShotFlag(), progress=progress)
     progress.beat.assert_called_once()
 
@@ -561,7 +561,7 @@ def test_one_failing_claim_does_not_stop_the_sweep_or_the_retry_pass(session, te
     # on every tick, for every tenant.
     bad = _stale_claimed_run(session, tenant, name="bad")
     good = _stale_claimed_run(session, tenant, name="good")
-    import dataroute.scheduler.service as service
+    import ferryman.scheduler.service as service
 
     real = service.reclaim_run
 
@@ -734,31 +734,31 @@ def _queued(session, tenant, pipeline, *, age_seconds, scheduled_in_seconds=None
 
 def test_a_queued_scheduled_run_is_counted(session, tenant):
     _make_pipeline(session, tenant, name="counted")
-    before = _metric("dataroute_runs_enqueued_total", kind="scheduled")
+    before = _metric("ferryman_runs_enqueued_total", kind="scheduled")
     SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
-    assert _metric("dataroute_runs_enqueued_total", kind="scheduled") == before + 1
+    assert _metric("ferryman_runs_enqueued_total", kind="scheduled") == before + 1
 
 
 def test_a_slot_another_scheduler_already_took_is_not_counted(session, tenant):
     _make_pipeline(session, tenant, name="taken")
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
     svc.tick()
-    before = _metric("dataroute_runs_enqueued_total", kind="scheduled")
+    before = _metric("ferryman_runs_enqueued_total", kind="scheduled")
     svc.tick()
-    assert _metric("dataroute_runs_enqueued_total", kind="scheduled") == before
+    assert _metric("ferryman_runs_enqueued_total", kind="scheduled") == before
 
 
 def test_a_failed_tick_is_counted_and_a_good_one_timestamped(session):
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
-    errors = _metric("dataroute_scheduler_tick_errors_total")
+    errors = _metric("ferryman_scheduler_tick_errors_total")
     with patch.object(svc, "tick", side_effect=RuntimeError("database is down")), \
-            patch("dataroute.scheduler.service.log"):
+            patch("ferryman.scheduler.service.log"):
         svc.run(interval_seconds=0, shutdown=_OneShotFlag())
-    assert _metric("dataroute_scheduler_tick_errors_total") == errors + 1
+    assert _metric("ferryman_scheduler_tick_errors_total") == errors + 1
 
     started = datetime.now(timezone.utc).timestamp()
     svc.run(interval_seconds=0, shutdown=_OneShotFlag())
-    assert _metric("dataroute_scheduler_last_tick_timestamp_seconds") >= started
+    assert _metric("ferryman_scheduler_last_tick_timestamp_seconds") >= started
 
 
 def test_the_queue_gauges_count_active_runs_and_age_the_oldest_claimable_one(session, tenant):
@@ -773,23 +773,23 @@ def test_the_queue_gauges_count_active_runs_and_age_the_oldest_claimable_one(ses
 
     SchedulerService(session=session, stale_claim_threshold_seconds=600).observe_queue()
 
-    assert _metric("dataroute_runs_active", status="QUEUED") == 2
-    assert _metric("dataroute_runs_active", status="RUNNING") == 1
-    assert _metric("dataroute_runs_active", status="MERGING") == 0
-    assert 120 <= _metric("dataroute_oldest_queued_run_age_seconds") < 130
+    assert _metric("ferryman_runs_active", status="QUEUED") == 2
+    assert _metric("ferryman_runs_active", status="RUNNING") == 1
+    assert _metric("ferryman_runs_active", status="MERGING") == 0
+    assert 120 <= _metric("ferryman_oldest_queued_run_age_seconds") < 130
 
 
 def test_an_empty_queue_has_no_oldest_run(session):
     SchedulerService(session=session, stale_claim_threshold_seconds=600).observe_queue()
-    assert _metric("dataroute_oldest_queued_run_age_seconds") == 0
-    assert _metric("dataroute_runs_active", status="QUEUED") == 0
+    assert _metric("ferryman_oldest_queued_run_age_seconds") == 0
+    assert _metric("ferryman_runs_active", status="QUEUED") == 0
 
 
 def test_a_reclaimed_stale_claim_is_counted(session, tenant):
     _stale_claimed_run(session, tenant, name="stale-counted")
-    before = _metric("dataroute_stale_claims_reclaimed_total")
+    before = _metric("ferryman_stale_claims_reclaimed_total")
     SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
-    assert _metric("dataroute_stale_claims_reclaimed_total") == before + 1
+    assert _metric("ferryman_stale_claims_reclaimed_total") == before + 1
 
 
 def _old_runs(session, pipeline, count, days_ago=200):
@@ -819,22 +819,22 @@ def test_purge_counts_what_it_deleted(session, tenant):
     p = _make_pipeline(session, tenant, ScheduleType.MANUAL, name="purge")
     _old_runs(session, p, 3)
     labels = {"table": "pipeline_runs"}
-    before = REGISTRY.get_sample_value("dataroute_history_purged_total", labels) or 0
-    with patch("dataroute.scheduler.service.log"):
+    before = REGISTRY.get_sample_value("ferryman_history_purged_total", labels) or 0
+    with patch("ferryman.scheduler.service.log"):
         SchedulerService(session=session, run_retention_days=90).purge_history(now=0)
     assert _run_count(session, p) == 1
-    assert REGISTRY.get_sample_value("dataroute_history_purged_total", labels) - before == 3
+    assert REGISTRY.get_sample_value("ferryman_history_purged_total", labels) - before == 3
 
 
 def test_purge_rests_an_hour_once_caught_up_and_keeps_going_while_behind(session, tenant, mocker):
     p = _make_pipeline(session, tenant, ScheduleType.MANUAL, name="pace")
     _old_runs(session, p, 3)
-    mocker.patch("dataroute.scheduler.service.PURGE_BATCH", 2)
+    mocker.patch("ferryman.scheduler.service.PURGE_BATCH", 2)
     purge = mocker.patch(
-        "dataroute.scheduler.service.purge_runs", side_effect=[2, 1, 0],
+        "ferryman.scheduler.service.purge_runs", side_effect=[2, 1, 0],
     )
     svc = SchedulerService(session=session, run_retention_days=90)
-    with patch("dataroute.scheduler.service.log"):
+    with patch("ferryman.scheduler.service.log"):
         svc.purge_history(now=0)       # a full batch: go again next tick
         svc.purge_history(now=10)      # caught up
         svc.purge_history(now=3000)    # inside the hour: no query
@@ -844,8 +844,8 @@ def test_purge_rests_an_hour_once_caught_up_and_keeps_going_while_behind(session
 
 def test_a_failing_purge_is_logged_and_does_not_stop_the_tick(session, tenant, mocker):
     p = _make_pipeline(session, tenant, name="purge-fails")
-    mocker.patch("dataroute.scheduler.service.purge_runs", side_effect=RuntimeError("lock timeout"))
-    log = mocker.patch("dataroute.scheduler.service.log")
+    mocker.patch("ferryman.scheduler.service.purge_runs", side_effect=RuntimeError("lock timeout"))
+    log = mocker.patch("ferryman.scheduler.service.log")
     svc = SchedulerService(session=session, run_retention_days=90)
 
     svc.run(interval_seconds=0, shutdown=_OneShotFlag())
@@ -855,8 +855,8 @@ def test_a_failing_purge_is_logged_and_does_not_stop_the_tick(session, tenant, m
 
 
 def test_slas_are_checked_once_a_minute_and_a_failure_is_contained(session, mocker):
-    check = mocker.patch("dataroute.scheduler.service.check_sla", side_effect=[RuntimeError("x"), None])
-    log = mocker.patch("dataroute.scheduler.service.log")
+    check = mocker.patch("ferryman.scheduler.service.check_sla", side_effect=[RuntimeError("x"), None])
+    log = mocker.patch("ferryman.scheduler.service.log")
     svc = SchedulerService(session=session)
     svc.check_slas(now=0)
     svc.check_slas(now=30)
@@ -866,8 +866,8 @@ def test_slas_are_checked_once_a_minute_and_a_failure_is_contained(session, mock
 
 
 def test_key_expiry_is_checked_hourly_and_a_failure_is_contained(session, mocker):
-    check = mocker.patch("dataroute.scheduler.service.check_key_expiry", side_effect=[RuntimeError("x"), None])
-    log = mocker.patch("dataroute.scheduler.service.log")
+    check = mocker.patch("ferryman.scheduler.service.check_key_expiry", side_effect=[RuntimeError("x"), None])
+    log = mocker.patch("ferryman.scheduler.service.log")
     svc = SchedulerService(session=session)
     svc.check_key_expiry(now=0)
     svc.check_key_expiry(now=3599)
@@ -877,7 +877,7 @@ def test_key_expiry_is_checked_hourly_and_a_failure_is_contained(session, mocker
 
 
 def test_the_alert_gauges_count_pending_deliveries_and_age_the_oldest(session, tenant):
-    from dataroute.db.models.alert import AlertDelivery
+    from ferryman.db.models.alert import AlertDelivery
 
     for minutes_ago, status in ((30, "pending"), (5, "pending"), (90, "sent")):
         session.add(AlertDelivery(
@@ -887,8 +887,8 @@ def test_the_alert_gauges_count_pending_deliveries_and_age_the_oldest(session, t
         ))
     session.commit()
     SchedulerService(session=session).observe_queue()
-    assert _metric("dataroute_alerts_pending") == 2
-    assert 1795 <= _metric("dataroute_oldest_pending_alert_age_seconds") < 1810
+    assert _metric("ferryman_alerts_pending") == 2
+    assert 1795 <= _metric("ferryman_oldest_pending_alert_age_seconds") < 1810
 
 
 def test_a_run_that_stopped_at_its_cap_is_carried_on_at_once_manual_included(session, tenant):
@@ -902,7 +902,7 @@ def test_a_run_that_stopped_at_its_cap_is_carried_on_at_once_manual_included(ses
         checkpoint_data={"cursor_column": "u", "cursor_value": "x", "resume": {"cursor": "x", "key": [1]}},
     ))
     session.commit()
-    before = _metric("dataroute_runs_enqueued_total", kind="continue")
+    before = _metric("ferryman_runs_enqueued_total", kind="continue")
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
     svc.tick()
     svc.tick()
@@ -911,4 +911,4 @@ def test_a_run_that_stopped_at_its_cap_is_carried_on_at_once_manual_included(ses
     ).all()
     assert len(queued) == 1 and queued[0].attempt == 1
     assert queued[0].scheduled_for.replace(tzinfo=timezone.utc) == done
-    assert _metric("dataroute_runs_enqueued_total", kind="continue") - before == 1
+    assert _metric("ferryman_runs_enqueued_total", kind="continue") - before == 1

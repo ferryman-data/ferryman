@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from dataroute.enums import UserRole
-from dataroute.permissions import (
+from ferryman.enums import UserRole
+from ferryman.permissions import (
     ALL_PERMISSIONS,
     IMPLIES,
     KEY_GRANTABLE,
@@ -104,7 +104,7 @@ def test_operating_a_pipeline_needs_to_see_its_runs():
 
 # The SPA's tests build a signed-in user from web/src/auth/permissions.contract.json, so the
 # roles they exercise are the roles the server enforces. Regenerate after an intended change:
-#   DATAROUTE_UPDATE_CONTRACT=1 uv run pytest tests/test_permissions.py
+#   FERRYMAN_UPDATE_CONTRACT=1 uv run pytest tests/test_permissions.py
 _CONTRACT = Path(__file__).resolve().parents[2] / "web/src/auth/permissions.contract.json"
 
 
@@ -113,7 +113,7 @@ def test_the_web_contract_matches_the_roles():
         "all": sorted(ALL_PERMISSIONS),
         "roles": {role.value: sorted(permissions_for(role)) for role in UserRole},
     }
-    if os.environ.get("DATAROUTE_UPDATE_CONTRACT"):
+    if os.environ.get("FERRYMAN_UPDATE_CONTRACT"):
         _CONTRACT.write_text(json.dumps(live, indent=2) + "\n")
     assert json.loads(_CONTRACT.read_text()) == live, (
         f"{_CONTRACT.name} is out of date with permissions.py; regenerate it (see the comment "
@@ -122,7 +122,7 @@ def test_the_web_contract_matches_the_roles():
 
 
 def test_every_permission_has_a_description_for_the_role_editor():
-    from dataroute.permissions import DESCRIPTIONS
+    from ferryman.permissions import DESCRIPTIONS
 
     assert set(DESCRIPTIONS) == set(ALL_PERMISSIONS)
     assert all(text.strip() for text in DESCRIPTIONS.values())
@@ -142,7 +142,7 @@ def test_the_old_lumped_permission_is_gone():
 
 
 def test_a_custom_role_is_checked_for_what_it_needs():
-    from dataroute.permissions import check_permission_set
+    from ferryman.permissions import check_permission_set
 
     assert check_permission_set({"pipelines:view", "runs:view"}) == []
     problems = check_permission_set({"pipelines:delete", "bogus:thing"})

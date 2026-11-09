@@ -5,16 +5,16 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from dataroute.db.models.tenant import Tenant
-from dataroute.db.models.user import User
-from dataroute.enums import UserRole
+from ferryman.db.models.tenant import Tenant
+from ferryman.db.models.user import User
+from ferryman.enums import UserRole
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import seed  # noqa: E402
 from seed import seed_users  # noqa: E402
 
-ADMIN = ("admin@dataroute.dev", "password123")
-MEMBER = ("member@dataroute.dev", "member123")
+ADMIN = ("admin@ferryman.dev", "password123")
+MEMBER = ("member@ferryman.dev", "member123")
 
 
 def _roles(engine):
@@ -52,7 +52,7 @@ def test_seed_is_idempotent(api_engine):
 
 def test_seed_stores_emails_as_sign_in_compares_them(api_engine):
     with Session(api_engine) as s:
-        seed_users(s, (" Admin@DataRoute.dev ", ADMIN[1]), MEMBER)
+        seed_users(s, (" Admin@Ferryman.dev ", ADMIN[1]), MEMBER)
     with Session(api_engine) as s:
         created = seed_users(s, ADMIN, MEMBER)
     assert created == {ADMIN[0]: False, MEMBER[0]: False}
@@ -73,7 +73,7 @@ def test_seed_adds_a_missing_member_to_an_existing_install(api_engine):
     # The admin already exists (as every current install does); seeding again must add the
     # member rather than returning early the way the old single-user check did.
     with Session(api_engine) as s:
-        seed_users(s, ADMIN, ("nobody@dataroute.dev", "x"))
+        seed_users(s, ADMIN, ("nobody@ferryman.dev", "x"))
     with Session(api_engine) as s:
         created = seed_users(s, ADMIN, MEMBER)
 
@@ -83,16 +83,16 @@ def test_seed_adds_a_missing_member_to_an_existing_install(api_engine):
 
 
 @pytest.mark.parametrize("missing", [
-    "DATAROUTE_SEED_EMAIL", "DATAROUTE_SEED_PASSWORD",
-    "DATAROUTE_SEED_MEMBER_EMAIL", "DATAROUTE_SEED_MEMBER_PASSWORD",
+    "FERRYMAN_SEED_EMAIL", "FERRYMAN_SEED_PASSWORD",
+    "FERRYMAN_SEED_MEMBER_EMAIL", "FERRYMAN_SEED_MEMBER_PASSWORD",
 ])
 def test_seed_refuses_to_invent_credentials(monkeypatch, missing):
-    # L-33: with env unset it created admin@dataroute.dev / password123, and the script ships
+    # L-33: with env unset it created admin@ferryman.dev / password123, and the script ships
     # in the API image, so one mistaken run in production made a known-password admin.
-    for var in ("DATAROUTE_SEED_EMAIL", "DATAROUTE_SEED_PASSWORD",
-                "DATAROUTE_SEED_MEMBER_EMAIL", "DATAROUTE_SEED_MEMBER_PASSWORD"):
+    for var in ("FERRYMAN_SEED_EMAIL", "FERRYMAN_SEED_PASSWORD",
+                "FERRYMAN_SEED_MEMBER_EMAIL", "FERRYMAN_SEED_MEMBER_PASSWORD"):
         monkeypatch.setenv(var, "set")
     monkeypatch.delenv(missing)
-    monkeypatch.setenv("DATAROUTE_DB_URL", "sqlite://")
+    monkeypatch.setenv("FERRYMAN_DB_URL", "sqlite://")
     with pytest.raises(SystemExit, match=missing):
         seed.main()

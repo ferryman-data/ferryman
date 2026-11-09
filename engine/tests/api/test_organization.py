@@ -4,8 +4,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from dataroute.db.models.audit import AuditEvent
-from dataroute.db.models.tenant import Tenant
+from ferryman.db.models.audit import AuditEvent
+from ferryman.db.models.tenant import Tenant
 
 from tests.api.test_api_keys import _bearer, _key, bare_client  # noqa: F401  (a fixture)
 from tests.api.conftest import login
@@ -55,7 +55,7 @@ def test_it_renames_only_the_caller_s_organization(client, user, api_engine):
 
 
 def test_a_key_can_never_rename_it(client, bare_client, user):
-    from dataroute.permissions import KEY_GRANTABLE
+    from ferryman.permissions import KEY_GRANTABLE
 
     key = _key(client, user, permissions=sorted(KEY_GRANTABLE))
     assert bare_client.patch("/organization", json={"name": "x"}, headers=_bearer(key["token"])).status_code == 403

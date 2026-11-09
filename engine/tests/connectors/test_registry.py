@@ -2,10 +2,10 @@ from typing import Iterator
 
 import pytest
 
-from dataroute.connectors.registry import ConnectorRegistry
-from dataroute.connectors.base import BaseSource, BaseDestination, SourceSchema, WriteResult
-from dataroute.enums import ReadStrategy, WriteMode, DeleteStrategy
-from dataroute.records import Record
+from ferryman.connectors.registry import ConnectorRegistry
+from ferryman.connectors.base import BaseSource, BaseDestination, SourceSchema, WriteResult
+from ferryman.enums import ReadStrategy, WriteMode, DeleteStrategy
+from ferryman.records import Record
 
 
 class FakeSource(BaseSource):
@@ -95,7 +95,7 @@ def test_registering_the_same_class_again_is_harmless():
 def extra_source_modules(tmp_path, monkeypatch):
     import sys
 
-    import dataroute.connectors.sources as sources_pkg
+    import ferryman.connectors.sources as sources_pkg
 
     def add(**modules):
         for name, code in modules.items():
@@ -115,7 +115,7 @@ def test_a_connector_module_that_fails_to_import_is_skipped(extra_source_modules
     # down get_registry(), and with it the API catalog and every worker run.
     extra_source_modules(zz_broken="raise ImportError('no driver here')\n")
     # Not caplog: alembic's fileConfig in the migration tests disables existing loggers.
-    log = mocker.patch("dataroute.connectors.registry.log")
+    log = mocker.patch("ferryman.connectors.registry.log")
 
     registry = ConnectorRegistry()
     registry.autodiscover()
@@ -126,7 +126,7 @@ def test_a_connector_module_that_fails_to_import_is_skipped(extra_source_modules
 
 def test_autodiscovery_refuses_two_connectors_with_one_name(extra_source_modules):
     extra_source_modules(zz_clash=(
-        "from dataroute.connectors.sources.postgres import PostgresSource\n"
+        "from ferryman.connectors.sources.postgres import PostgresSource\n"
         "class Clash(PostgresSource):\n"
         "    pass\n"
     ))
@@ -139,10 +139,10 @@ def test_a_failed_discovery_is_not_cached_as_a_half_populated_registry(extra_sou
     # get_registry() assigned the global before autodiscover() ran. When discovery raised
     # (two connectors with one name), the partial registry stayed cached: every later call
     # returned it without error, with connectors missing and the cause never raised again.
-    import dataroute.connectors.registry as registry_module
+    import ferryman.connectors.registry as registry_module
 
     extra_source_modules(zz_clash=(
-        "from dataroute.connectors.sources.postgres import PostgresSource\n"
+        "from ferryman.connectors.sources.postgres import PostgresSource\n"
         "class Clash(PostgresSource):\n"
         "    pass\n"
     ))

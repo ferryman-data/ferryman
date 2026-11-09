@@ -4,10 +4,10 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from dataroute.api.security import hash_password
-from dataroute.db.models.audit import AuditEvent
-from dataroute.db.models.tenant import Tenant
-from dataroute.db.models.user import User
+from ferryman.api.security import hash_password
+from ferryman.db.models.audit import AuditEvent
+from ferryman.db.models.tenant import Tenant
+from ferryman.db.models.user import User
 from tests.api.conftest import login
 
 

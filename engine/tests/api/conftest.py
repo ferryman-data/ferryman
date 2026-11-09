@@ -7,12 +7,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from dataroute.api.app import CSRF_HEADER, create_app
-from dataroute.api.security import hash_password
-from dataroute.db.base import Base
-from dataroute.db.models.tenant import Tenant
-from dataroute.db.models.user import User
-from dataroute.enums import UserRole
+from ferryman.api.app import CSRF_HEADER, create_app
+from ferryman.api.security import hash_password
+from ferryman.db.base import Base
+from ferryman.db.models.tenant import Tenant
+from ferryman.db.models.user import User
+from ferryman.enums import UserRole
 
 from tests.conftest import unavailable
 

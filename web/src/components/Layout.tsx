@@ -239,7 +239,7 @@ export default function Layout() {
         Skip to content
       </a>
       <header className="topbar">
-        <div className="brand">DataRoute</div>
+        <div className="brand">Ferryman</div>
         <button
           ref={toggleRef}
           type="button"
@@ -257,7 +257,7 @@ export default function Layout() {
       {open && <div className="sidebar-backdrop" onClick={() => setOpen(false)} />}
       <aside ref={sidebarRef} id="sidebar" className={open ? 'sidebar open' : 'sidebar'}>
         <div className="brand">
-          <span className="brand-name">DataRoute</span>
+          <span className="brand-name">Ferryman</span>
         </div>
         <nav>
           {navSectionsFor(user?.permissions).map((section, si) => {

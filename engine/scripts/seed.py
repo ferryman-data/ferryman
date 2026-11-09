@@ -1,6 +1,6 @@
-# Idempotently seeds a tenant + dev users for local/dev use. Reads DATAROUTE_DB_URL,
-# DATAROUTE_SEED_EMAIL, DATAROUTE_SEED_PASSWORD, DATAROUTE_SEED_MEMBER_EMAIL,
-# DATAROUTE_SEED_MEMBER_PASSWORD, and optionally DATAROUTE_DEMO_DB_URL for the demo
+# Idempotently seeds a tenant + dev users for local/dev use. Reads FERRYMAN_DB_URL,
+# FERRYMAN_SEED_EMAIL, FERRYMAN_SEED_PASSWORD, FERRYMAN_SEED_MEMBER_EMAIL,
+# FERRYMAN_SEED_MEMBER_PASSWORD, and optionally FERRYMAN_DEMO_DB_URL for the demo
 # source/destination schemas.
 import os
 import uuid
@@ -9,11 +9,11 @@ from pydantic import TypeAdapter
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from dataroute.api.schemas import Email
-from dataroute.api.security import hash_password
-from dataroute.db.models.tenant import Tenant
-from dataroute.db.models.user import User
-from dataroute.enums import UserRole
+from ferryman.api.schemas import Email
+from ferryman.api.security import hash_password
+from ferryman.db.models.tenant import Tenant
+from ferryman.db.models.user import User
+from ferryman.enums import UserRole
 
 
 def _ensure_tenant(session) -> uuid.UUID:
@@ -101,15 +101,15 @@ def _required(name: str) -> str:
 
 
 def main() -> None:
-    admin = (_required("DATAROUTE_SEED_EMAIL"), _required("DATAROUTE_SEED_PASSWORD"))
+    admin = (_required("FERRYMAN_SEED_EMAIL"), _required("FERRYMAN_SEED_PASSWORD"))
     # A non-admin account exists so the role gate can actually be exercised by hand; without
     # one there is no way to see what a MEMBER sees.
     member = (
-        _required("DATAROUTE_SEED_MEMBER_EMAIL"),
-        _required("DATAROUTE_SEED_MEMBER_PASSWORD"),
+        _required("FERRYMAN_SEED_MEMBER_EMAIL"),
+        _required("FERRYMAN_SEED_MEMBER_PASSWORD"),
     )
-    engine = create_engine(os.environ["DATAROUTE_DB_URL"])
-    demo_url = os.environ.get("DATAROUTE_DEMO_DB_URL")
+    engine = create_engine(os.environ["FERRYMAN_DB_URL"])
+    demo_url = os.environ.get("FERRYMAN_DEMO_DB_URL")
     if demo_url:
         _seed_demo_schema(create_engine(demo_url))
 

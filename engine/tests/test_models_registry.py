@@ -8,8 +8,8 @@ def test_importing_one_model_registers_full_metadata():
     # worker, scheduler — that don't import every model. Run in a fresh interpreter so the
     # test-suite conftest (which imports all models) can't mask it.
     code = (
-        "import dataroute.db.models.secret\n"
-        "from dataroute.db.base import Base\n"
+        "import ferryman.db.models.secret\n"
+        "from ferryman.db.base import Base\n"
         "need = {'tenants', 'users', 'secrets', 'pipelines', 'pipeline_runs',"
         " 'connections', 'run_claims'}\n"
         "missing = need - set(Base.metadata.tables)\n"

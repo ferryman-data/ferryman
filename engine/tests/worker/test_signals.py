@@ -1,6 +1,6 @@
 import os
 import signal
-from dataroute.worker.signals import ShutdownFlag, install_signal_handler
+from ferryman.worker.signals import ShutdownFlag, install_signal_handler
 
 
 def test_shutdown_flag_starts_false():

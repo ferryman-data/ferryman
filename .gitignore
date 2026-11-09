@@ -3,3 +3,4 @@ docs/superpowers/plans/
 node_modules/
 .idea/
 .mcp.json
+*.iml

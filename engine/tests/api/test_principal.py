@@ -2,10 +2,10 @@ import uuid
 
 from sqlalchemy.orm import Session
 
-from dataroute.api.principal import API_KEY, USER, Principal, of_user
-from dataroute.db.models.user import User
-from dataroute.enums import UserRole
-from dataroute.permissions import permissions_for
+from ferryman.api.principal import API_KEY, USER, Principal, of_user
+from ferryman.db.models.user import User
+from ferryman.enums import UserRole
+from ferryman.permissions import permissions_for
 
 
 def test_a_user_principal_carries_the_role_s_permissions_and_the_user(api_engine, member):

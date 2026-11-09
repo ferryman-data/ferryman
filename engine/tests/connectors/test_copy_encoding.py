@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 
-from dataroute.connectors.destinations.postgres import _copy_field
+from ferryman.connectors.destinations.postgres import _copy_field
 
 
 def test_none_is_null_token():
@@ -89,7 +89,7 @@ def test_uuid_array_element():
 def test_json_text_is_written_verbatim():
     # Already-serialized JSON (wal2json's rendering, or the source's typecaster) must not be
     # json.dumps'ed again: that stored '"{\"a\": 1}"', a JSON string, instead of an object.
-    from dataroute.connectors.base import JsonText
+    from ferryman.connectors.base import JsonText
 
     assert _copy_field(JsonText('{"a": 1}'), "json") == '{"a": 1}'
     assert _copy_field(JsonText('"hello"'), "json") == '"hello"'
@@ -97,7 +97,7 @@ def test_json_text_is_written_verbatim():
 
 
 def test_json_text_array_elements():
-    from dataroute.connectors.base import JsonText
+    from ferryman.connectors.base import JsonText
 
     assert _copy_field([JsonText('{"k": "v"}'), JsonText("[1, 2]")], "array") == (
         '{"{\\\\"k\\\\": \\\\"v\\\\"}","[1, 2]"}'

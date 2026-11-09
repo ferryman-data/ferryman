@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from dataroute.enums import DeleteStrategy, ReadStrategy, WriteMode
+from ferryman.enums import DeleteStrategy, ReadStrategy, WriteMode
 from tests.api.conftest import login
 
 
@@ -96,7 +96,7 @@ def test_catalog_publishes_how_long_a_destination_name_may_be(client, user):
 
 
 def test_a_source_without_a_namespace_publishes_none(client, user, mocker):
-    from dataroute.connectors.sources.postgres import PostgresSource
+    from ferryman.connectors.sources.postgres import PostgresSource
 
     mocker.patch.object(PostgresSource, "namespace_key", None)
     login(client, user)
@@ -115,7 +115,7 @@ def test_catalog_names_each_connector_by_its_product(client, user):
 
 
 def test_a_connector_without_a_display_name_is_shown_by_its_key(client, user, mocker):
-    from dataroute.connectors.sources.postgres import PostgresSource
+    from ferryman.connectors.sources.postgres import PostgresSource
 
     mocker.patch.object(PostgresSource, "display_name", "")
     login(client, user)
@@ -155,7 +155,7 @@ def test_options_include_run_statuses(client, user):
 # verdict for every combination; this test keeps it equal to both, and matrix.test.ts runs
 # the wizard's own predicate over it. So a divergence fails one suite or the other: the
 # wizard offering a combination the server refuses, or hiding one it would accept.
-# Regenerate after an intended change: DATAROUTE_UPDATE_CONTRACT=1 uv run pytest tests/api/test_catalog.py
+# Regenerate after an intended change: FERRYMAN_UPDATE_CONTRACT=1 uv run pytest tests/api/test_catalog.py
 
 _CONTRACT = Path(__file__).resolve().parents[3] / "web/src/wizard/matrix.contract.json"
 
@@ -163,8 +163,8 @@ _CONTRACT = Path(__file__).resolve().parents[3] / "web/src/wizard/matrix.contrac
 def _validation_allows(read, write, delete):
     from types import SimpleNamespace
 
-    from dataroute.connectors.validation import validate_capabilities
-    from dataroute.errors import PipelineConfigError
+    from ferryman.connectors.validation import validate_capabilities
+    from ferryman.errors import PipelineConfigError
 
     pipeline = SimpleNamespace(
         read_strategy=read, write_mode=write, delete_strategy=delete,
@@ -191,7 +191,7 @@ def test_matrix_contract_matches_catalog_and_validation(client, user):
             for r in ReadStrategy for w in WriteMode for d in DeleteStrategy
         ],
     }
-    if os.environ.get("DATAROUTE_UPDATE_CONTRACT"):
+    if os.environ.get("FERRYMAN_UPDATE_CONTRACT"):
         _CONTRACT.write_text(json.dumps(live, indent=2) + "\n")
     assert json.loads(_CONTRACT.read_text()) == live, (
         f"{_CONTRACT.name} is out of date with catalog.py / validation.py; regenerate it "
@@ -208,8 +208,8 @@ def test_matrix_contract_covers_every_combination(client, user):
 def test_primary_key_requirement_is_published_and_enforced(client, user):
     from types import SimpleNamespace
 
-    from dataroute.connectors.validation import validate_capabilities
-    from dataroute.errors import PipelineConfigError
+    from ferryman.connectors.validation import validate_capabilities
+    from ferryman.errors import PipelineConfigError
 
     login(client, user)
     assert client.get("/catalog/options").json()["constraints"]["primary_key_required"] is True
@@ -248,9 +248,9 @@ def test_cdc_sources_publish_their_prerequisites(client, user):
 
 def test_options_give_the_deployments_default_run_time_limit(client, user, monkeypatch):
     client.post("/auth/login", json={"email": user.email, "password": user.password})
-    monkeypatch.delenv("DATAROUTE_RUN_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("FERRYMAN_RUN_TIMEOUT_SECONDS", raising=False)
     assert client.get("/catalog/options").json()["run_timeout_default_seconds"] == 86_400
-    monkeypatch.setenv("DATAROUTE_RUN_TIMEOUT_SECONDS", "3600")
+    monkeypatch.setenv("FERRYMAN_RUN_TIMEOUT_SECONDS", "3600")
     assert client.get("/catalog/options").json()["run_timeout_default_seconds"] == 3600
 
 

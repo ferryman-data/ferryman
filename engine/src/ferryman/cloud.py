@@ -1,0 +1,281 @@
+import base64
+import json
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, NoRedirects
+from ferryman.errors import CloudError
+
+AZURE = "azure"
+AWS = "aws"
+PROVIDERS = (AZURE, AWS)
+
+# Public cloud only; a sovereign cloud (Azure Government, China) has its own sign-in host.
+AZURE_AUTHORITY = "https://login.microsoftonline.com"
+# Any service principal can get a token for Azure Resource Manager, so a test asks for one:
+# it proves the secret without a database or any role assignment.
+AZURE_TEST_SCOPE = "https://management.azure.com/.default"
+# Microsoft Entra's audiences for Azure Database for PostgreSQL and for Azure SQL. A token for
+# either signs in to any such server the principal has a role on, so it is only ever sent to
+# Azure's own hosts for that service.
+AZURE_POSTGRES_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
+AZURE_SQL_SCOPE = "https://database.windows.net/.default"
+# Azure Storage's audience: a token for it reads any storage account the principal has a data
+# role on, so it only goes to an account's own blob host, built from the account's name.
+AZURE_STORAGE_SCOPE = "https://storage.azure.com/.default"
+
+# The databases a connector can sign in to with a cloud credential (its `cloud_database`), and
+# the clouds that can sign in to each.
+POSTGRES = "postgres"
+AZURE_SQL = "azuresql"
+AZURE_BLOB = "azureblob"
+DATABASES = {POSTGRES: (AZURE, AWS), AZURE_SQL: (AZURE,), AZURE_BLOB: (AZURE,)}
+# A token signs in on its own, so it never goes over a connection that might not be encrypted.
+SSL_MODES = ("require", "verify-ca", "verify-full")
+
+_GUID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
+_DOMAIN = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,63}$")
+_ACCESS_KEY_ID = re.compile(r"^[A-Z0-9]{16,128}$")
+_REGION = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d{1,2}$")
+_TRACE = re.compile(r"\s+Trace ID:")
+# Per database: the config key naming the server, Azure's own host suffix for it, and its name.
+_AZURE_HOSTS = {
+    POSTGRES: ("host", re.compile(r"^[A-Za-z0-9.-]+\.postgres\.database\.azure\.com$", re.IGNORECASE),
+               ".postgres.database.azure.com", "Azure Database for PostgreSQL"),
+    AZURE_SQL: ("server", re.compile(r"^[A-Za-z0-9.-]+\.database\.windows\.net$", re.IGNORECASE),
+                ".database.windows.net", "Azure SQL"),
+}
+_AZURE_SCOPES = {POSTGRES: AZURE_POSTGRES_SCOPE, AZURE_SQL: AZURE_SQL_SCOPE, AZURE_BLOB: AZURE_STORAGE_SCOPE}
+# A storage account's name, which is all of its blob host but the fixed suffix.
+STORAGE_ACCOUNT = re.compile(r"^[a-z0-9]{3,24}$")
+_RDS_REGION = re.compile(r"\.([a-z]{2}(-[a-z]+)+-\d{1,2})\.rds\.amazonaws\.com$", re.IGNORECASE)
+_ROLE_ARN = re.compile(r"^arn:aws[a-z-]*:iam::\d{12}:role/[\w+=,.@/-]{1,512}$")
+
+# Which non-secret settings each provider takes, and which of them the secret belongs to: a
+# secret is only ever the secret of its own client or key, so changing that id needs it again.
+_FIELDS = {
+    AZURE: {"directory_id": True, "client_id": True},
+    AWS: {"access_key_id": True, "region": True, "role_arn": False},
+}
+_IDENTITY = {AZURE: ("directory_id", "client_id"), AWS: ("access_key_id",)}
+
+
+_NAMES = {AZURE: "Azure", AWS: "AWS"}
+
+
+def check_settings(provider: str, settings: dict) -> dict:
+    # The settings as stored: only the provider's own fields, trimmed, an empty optional left out.
+    if provider not in _FIELDS:
+        raise ValueError(f"Unknown cloud: {provider}")
+    fields = _FIELDS[provider]
+    unknown = sorted(set(settings) - set(fields))
+    if unknown:
+        raise ValueError(f"Not a setting of an {provider} credential: {', '.join(unknown)}")
+    out = {}
+    for name, required in fields.items():
+        value = settings.get(name)
+        value = value.strip() if isinstance(value, str) else value
+        if value in (None, ""):
+            if required:
+                raise ValueError(f"{name} is required")
+            continue
+        if not isinstance(value, str):
+            raise ValueError(f"{name} must be text")
+        out[name] = value
+    problem = _problem(provider, out)
+    if problem:
+        raise ValueError(problem)
+    return out
+
+
+def _problem(provider: str, s: dict) -> str | None:
+    if provider == AZURE:
+        if not (_GUID.match(s["directory_id"]) or _DOMAIN.match(s["directory_id"])):
+            return "directory_id must be the directory (tenant) id or its domain, such as contoso.onmicrosoft.com"
+        if not _GUID.match(s["client_id"]):
+            return "client_id must be the application (client) id, a GUID"
+        return None
+    if not _ACCESS_KEY_ID.match(s["access_key_id"]):
+        return "access_key_id must be an AWS access key id, such as AKIAIOSFODNN7EXAMPLE"
+    if not _REGION.match(s["region"]):
+        return "region must be an AWS region, such as eu-west-1"
+    if "role_arn" in s and not _ROLE_ARN.match(s["role_arn"]):
+        return "role_arn must be an IAM role ARN, such as arn:aws:iam::123456789012:role/ferryman"
+    return None
+
+
+def identity_changed(provider: str, before: dict, after: dict) -> bool:
+    return any(before.get(name) != after.get(name) for name in _IDENTITY[provider])
+
+
+def sign_in_problem(database: str | None, provider: str, config: dict) -> str | None:
+    # Why a connection with this config can't sign in with a credential of this cloud, or None.
+    if provider not in DATABASES.get(database, ()):
+        return f"This connector can't sign in with an {_NAMES[provider]} credential"
+    if database == POSTGRES and config.get("sslmode") not in SSL_MODES:
+        return (
+            "A cloud sign-in sends a token as the password, so the connection must be encrypted: "
+            "set SSL mode to require, verify-ca or verify-full"
+        )
+    # Azure SQL's certificates are publicly trusted, so checking them costs nothing here.
+    if database == AZURE_SQL and (
+        config.get("encrypt", "yes") != "yes" or config.get("trust_server_certificate", "no") != "no"
+    ):
+        return (
+            "A cloud sign-in sends a token, so the connection must be encrypted to a checked "
+            "server: set Encrypt to yes and Trust server certificate to no"
+        )
+    # Always HTTPS to <account>.blob.core.windows.net, so the name is the only thing to check.
+    if database == AZURE_BLOB:
+        if not STORAGE_ACCOUNT.match(str(config.get("account", ""))):
+            return "The account must be a storage account's name: 3 to 24 lowercase letters and digits"
+        return None
+    if provider == AZURE:
+        key, host, suffix, service = _AZURE_HOSTS[database]
+        if not host.match(str(config.get(key, ""))):
+            return f"An Azure credential signs in only to {service}: the {key} must end in {suffix}"
+    return None
+
+
+def database_token(database: str, provider: str, settings: dict, secret: str, config: dict) -> str:
+    # The token a connection with this config signs in with, made now because it expires
+    # (Entra's within the hour, RDS's in 15 minutes). A session already open stays open after
+    # it does.
+    problem = sign_in_problem(database, provider, config)
+    if problem:
+        raise ValueError(problem)
+    if provider == AZURE:
+        return azure_token(settings, secret, _AZURE_SCOPES[database])
+    return rds_token(settings, secret, config["host"], config.get("port", 5432), config["user"])
+
+
+def rds_token(settings: dict, secret: str, host: str, port: int, user: str) -> str:
+    # An RDS IAM token is a request signed for one host, port and user, made without calling AWS
+    # (except to assume the role first). It must be signed for the region the database is in,
+    # which an RDS endpoint names; any other host is taken to be in the credential's region.
+    key_id, key_secret, token = aws_session(settings, secret)
+    found = _RDS_REGION.search(host)
+    region = found.group(1).lower() if found else settings["region"]
+    rds = _aws_client("rds", {**settings, "region": region}, key_id, key_secret, token)
+    return _aws_call(
+        "the database token",
+        lambda: rds.generate_db_auth_token(DBHostname=host, Port=port, DBUsername=user, Region=region),
+    )
+
+
+def sign_in_as(provider: str, settings: dict, secret: str) -> str:
+    # Signs in with the credential and says as whom; raises CloudError with the cloud's reason.
+    if provider == AZURE:
+        azure_token(settings, secret, AZURE_TEST_SCOPE)
+        return f"App {settings['client_id']} in directory {settings['directory_id']}"
+    return aws_identity(settings, secret)
+
+
+def azure_token(settings: dict, secret: str, scope: str) -> str:
+    # The OAuth 2.0 client credentials grant: the service principal's id and secret for a token
+    # to `scope`, from the fixed Microsoft Entra host (not one anyone can point elsewhere).
+    directory = urllib.parse.quote(settings["directory_id"], safe="")
+    request = urllib.request.Request(
+        f"{AZURE_AUTHORITY}/{directory}/oauth2/v2.0/token",
+        data=urllib.parse.urlencode({
+            "grant_type": "client_credentials",
+            "client_id": settings["client_id"],
+            "client_secret": secret,
+            "scope": scope,
+        }).encode(),
+        method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    opener = urllib.request.build_opener(NoRedirects)
+    try:
+        with opener.open(request, timeout=CONNECT_TIMEOUT_SECONDS) as response:
+            body = json.load(response)
+    except urllib.error.HTTPError as exc:
+        raise CloudError(f"Microsoft Entra refused the sign-in: {_entra_reason(exc)}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise CloudError(f"Could not reach Microsoft Entra: {reason}") from exc
+    token = body.get("access_token") if isinstance(body, dict) else None
+    if not token:
+        raise CloudError("Microsoft Entra answered without a token")
+    return token
+
+
+def token_expiry(token: str) -> datetime | None:
+    # When a Microsoft Entra token expires, from its own exp claim, read without verifying it:
+    # only the time is taken from it, to make the next one before it runs out. None when it
+    # isn't a JWT carrying one.
+    try:
+        payload = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        return datetime.fromtimestamp(int(claims["exp"]), timezone.utc)
+    except (IndexError, ValueError, TypeError, KeyError, OverflowError):
+        return None
+
+
+def _entra_reason(exc: urllib.error.HTTPError) -> str:
+    # Its error_description leads with the AADSTS code and reason, then trace, correlation and
+    # time stamps nobody needs on screen, on new lines or the same one.
+    try:
+        body = json.loads(exc.read(4096) or b"{}")
+        description = body.get("error_description") or body.get("error")
+    except (ValueError, OSError, AttributeError):
+        description = None
+    if not description:
+        return f"HTTP {exc.code}"
+    return _TRACE.split(description.splitlines()[0])[0].strip()
+
+
+def _aws_client(service: str, settings: dict, key_id: str, secret: str, session_token=None):
+    try:
+        import botocore.session
+        from botocore.config import Config
+    except ImportError as exc:
+        raise CloudError("AWS support isn't installed: the engine needs its aws extra (botocore)") from exc
+    return botocore.session.Session().create_client(
+        service,
+        region_name=settings["region"],
+        aws_access_key_id=key_id,
+        aws_secret_access_key=secret,
+        aws_session_token=session_token,
+        config=Config(
+            connect_timeout=CONNECT_TIMEOUT_SECONDS,
+            read_timeout=CONNECT_TIMEOUT_SECONDS,
+            retries={"max_attempts": 1},
+        ),
+    )
+
+
+def _aws_call(what: str, call):
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    try:
+        return call()
+    except ClientError as exc:
+        error = exc.response.get("Error", {})
+        raise CloudError(f"AWS refused {what}: {error.get('Message') or error.get('Code')}") from exc
+    except BotoCoreError as exc:
+        raise CloudError(f"Could not reach AWS for {what}: {exc}") from exc
+
+
+def aws_session(settings: dict, secret: str) -> tuple[str, str, str | None]:
+    # The key itself, or, when a role is set, short-lived credentials for that role.
+    key_id = settings["access_key_id"]
+    if "role_arn" not in settings:
+        return key_id, secret, None
+    sts = _aws_client("sts", settings, key_id, secret)
+    answer = _aws_call(
+        "assuming the role",
+        lambda: sts.assume_role(RoleArn=settings["role_arn"], RoleSessionName="ferryman"),
+    )
+    creds = answer["Credentials"]
+    return creds["AccessKeyId"], creds["SecretAccessKey"], creds["SessionToken"]
+
+
+def aws_identity(settings: dict, secret: str) -> str:
+    key_id, key_secret, token = aws_session(settings, secret)
+    sts = _aws_client("sts", settings, key_id, key_secret, token)
+    return _aws_call("the sign-in", sts.get_caller_identity)["Arn"]

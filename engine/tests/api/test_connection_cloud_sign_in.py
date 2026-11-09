@@ -3,20 +3,20 @@ import uuid
 import pytest
 from sqlalchemy.orm import Session
 
-from dataroute import cloud
-from dataroute.api.security import hash_password
-from dataroute.connectors.sources.postgres import PostgresSource
-from dataroute.db.models.secret import Secret
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.tenant import Tenant
-from dataroute.db.models.user import User
-from dataroute.errors import CloudError
+from ferryman import cloud
+from ferryman.api.security import hash_password
+from ferryman.connectors.sources.postgres import PostgresSource
+from ferryman.db.models.secret import Secret
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.tenant import Tenant
+from ferryman.db.models.user import User
+from ferryman.errors import CloudError
 from tests.api.conftest import login
 
 AZURE = {"directory_id": "11111111-2222-3333-4444-555555555555", "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
 AWS = {"access_key_id": "AKIAIOSFODNN7EXAMPLE", "region": "eu-west-1"}
-AZURE_CFG = {"host": "prod.postgres.database.azure.com", "dbname": "app", "user": "dataroute-app", "sslmode": "require"}
-RDS_CFG = {"host": "prod.abc123.eu-west-1.rds.amazonaws.com", "dbname": "app", "user": "dataroute", "sslmode": "require"}
+AZURE_CFG = {"host": "prod.postgres.database.azure.com", "dbname": "app", "user": "ferryman-app", "sslmode": "require"}
+RDS_CFG = {"host": "prod.abc123.eu-west-1.rds.amazonaws.com", "dbname": "app", "user": "ferryman", "sslmode": "require"}
 
 
 @pytest.fixture
@@ -134,7 +134,7 @@ def test_an_unknown_or_another_organizations_credential_is_refused(admin, api_en
     assert _create(admin, str(uuid.uuid4())).status_code == 400
     from cryptography.fernet import Fernet
 
-    from dataroute.db.models.cloud_credential import CloudCredential
+    from ferryman.db.models.cloud_credential import CloudCredential
 
     with Session(api_engine) as s:
         other = Tenant(id=uuid.uuid4(), name="other")
@@ -271,7 +271,7 @@ def test_test_connects_with_a_token_from_the_cloud_as_the_password(admin, monkey
     # On the connector, never in the config.
     assert token == "the-token"
     assert "password" not in config
-    assert config["user"] == "dataroute-app"
+    assert config["user"] == "ferryman-app"
 
 
 def test_a_cloud_refusal_is_the_test_s_answer(admin, monkeypatch):

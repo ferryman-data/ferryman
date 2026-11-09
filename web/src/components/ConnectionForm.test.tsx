@@ -649,7 +649,7 @@ describe('ConnectionForm sign-in', () => {
       target: { value: 'prod.postgres.database.azure.com' },
     })
     fireEvent.change(screen.getByLabelText(/^Database/), { target: { value: 'app' } })
-    fireEvent.change(screen.getByLabelText(/^User/), { target: { value: 'dataroute-app' } })
+    fireEvent.change(screen.getByLabelText(/^User/), { target: { value: 'ferryman-app' } })
   }
   const chooseCredential = async (name: string) => {
     fireEvent.click(await screen.findByRole('combobox', { name: 'Cloud credential' }))
@@ -689,7 +689,7 @@ describe('ConnectionForm sign-in', () => {
       config: {
         host: 'prod.postgres.database.azure.com',
         dbname: 'app',
-        user: 'dataroute-app',
+        user: 'ferryman-app',
         sslmode: 'require',
       },
     }

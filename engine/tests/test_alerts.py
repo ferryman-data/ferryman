@@ -8,25 +8,25 @@ import pytest
 import sqlalchemy as sa
 from cryptography.fernet import Fernet
 
-from dataroute import alerts
-from dataroute.connectors import endpoints
-from dataroute.alerts import (
+from ferryman import alerts
+from ferryman.connectors import endpoints
+from ferryman.alerts import (
     RECOVERED, RUN_FAILED, SLA_MET, SLA_MISSED, channel_url_resolver, check_sla,
     deliver_due, headline, on_run_finished, record_run_finished, render,
 )
-from dataroute.connectors.endpoints import Endpoint
-from dataroute.db.models.alert import AlertChannel, AlertDelivery
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.run_claim import RunClaim
-from dataroute.db.models.secret import Secret
-from dataroute.enums import (
+from ferryman.connectors.endpoints import Endpoint
+from ferryman.db.models.alert import AlertChannel, AlertDelivery
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.models.secret import Secret
+from ferryman.enums import (
     DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
 )
-from dataroute.secrets import build_fernet
-from dataroute.worker.cleanup import reclaim_run
-from dataroute.errors import SendError
+from ferryman.secrets import build_fernet
+from ferryman.worker.cleanup import reclaim_run
+from ferryman.errors import SendError
 
 KEY = Fernet.generate_key().decode()
 NOW = datetime.now(timezone.utc)
@@ -104,7 +104,7 @@ def test_headline_is_the_exception_line_without_its_module():
 def test_headline_of_a_config_error_is_its_message_alone():
     tb = TRACEBACK.replace(
         'psycopg2.errors.UndefinedTable: relation "orders" does not exist',
-        "dataroute.errors.PipelineConfigError: Stream 'orders' was not found",
+        "ferryman.errors.PipelineConfigError: Stream 'orders' was not found",
     )
     assert headline(tb) == "Stream 'orders' was not found"
 
@@ -138,7 +138,7 @@ def test_a_failure_out_of_retries_alerts_every_enabled_channel_once(session, ten
     sent = _deliveries(session, RUN_FAILED)
     assert sorted(d.channel_name for d in sent) == ["data", "ops"]
     assert sent[0].payload["text"] == (
-        'DataRoute: orders failed after 3 attempts: UndefinedTable: relation "orders" does not exist'
+        'Ferryman: orders failed after 3 attempts: UndefinedTable: relation "orders" does not exist'
     )
     assert sent[0].payload["run"] == {
         "id": str(run.id), "status": "FAILED", "attempt": 3,
@@ -164,7 +164,7 @@ def test_recovery_alerts_once_and_reopens_the_next_incident(session, tenant):
     _finish(session, p, RunStatus.SUCCEEDED, error=None)
     assert [d.event for d in _deliveries(session)] == [RUN_FAILED, RECOVERED]
     assert _deliveries(session, RECOVERED)[0].payload["text"] == (
-        "DataRoute: orders recovered; its latest run succeeded."
+        "Ferryman: orders recovered; its latest run succeeded."
     )
     assert _alert_state(session, p) is None
     _finish(session, p, RunStatus.FAILED)
@@ -176,7 +176,7 @@ def test_a_config_error_alerts_at_once(session, tenant):
     _channel(session, tenant)
     _finish(session, p, RunStatus.CONFIG_ERROR, attempt=1, error="Stream 'orders' was not found")
     assert _deliveries(session, RUN_FAILED)[0].payload["text"] == (
-        "DataRoute: orders stopped on a configuration error: Stream 'orders' was not found"
+        "Ferryman: orders stopped on a configuration error: Stream 'orders' was not found"
     )
 
 
@@ -213,8 +213,8 @@ def test_a_fault_in_alerting_never_loses_the_run_s_own_status(session, tenant, m
     )
     session.add(run)
     session.commit()
-    mocker.patch("dataroute.alerts.on_run_finished", side_effect=RuntimeError("bug"))
-    log = mocker.patch("dataroute.alerts.log")
+    mocker.patch("ferryman.alerts.on_run_finished", side_effect=RuntimeError("bug"))
+    log = mocker.patch("ferryman.alerts.log")
 
     session.execute(sa.update(PipelineRun).where(PipelineRun.id == run.id).values(status=RunStatus.FAILED))
     record_run_finished(session, run.id)
@@ -229,7 +229,7 @@ def test_a_fault_in_alerting_never_loses_the_run_s_own_status(session, tenant, m
 
 
 def test_the_executor_raises_the_alert_with_the_failed_status(session, tenant, mocker):
-    from dataroute.worker.executor import RunExecutor
+    from ferryman.worker.executor import RunExecutor
     from tests.worker.conftest import fake_destination
     from tests.worker.test_executor import _make_fake_source, _make_full_pipeline
 
@@ -243,7 +243,7 @@ def test_the_executor_raises_the_alert_with_the_failed_status(session, tenant, m
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()
     registry.get_destination.return_value = fake_dst
-    mocker.patch("dataroute.worker.executor.log")
+    mocker.patch("ferryman.worker.executor.log")
 
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
 
@@ -314,14 +314,14 @@ def test_sla_missed_alerts_once_then_met_again(session, tenant):
     check_sla(session)
     (missed,) = _deliveries(session, SLA_MISSED)
     assert missed.payload["text"] == (
-        "DataRoute: orders missed its SLA of 1h: its last successful run read the source 1h 30m ago."
+        "Ferryman: orders missed its SLA of 1h: its last successful run read the source 1h 30m ago."
     )
 
     _success(session, p, minutes_ago=1)
     check_sla(session)
     check_sla(session)
     (met,) = _deliveries(session, SLA_MET)
-    assert met.payload["text"] == "DataRoute: orders is within its SLA of 1h again."
+    assert met.payload["text"] == "Ferryman: orders is within its SLA of 1h again."
 
 
 def test_sla_allows_a_grace_before_alerting(session, tenant):
@@ -362,7 +362,7 @@ def _pending(session, tenant, channel, event=RUN_FAILED):
     d = AlertDelivery(
         tenant_id=tenant.id, channel_id=channel.id if channel else None,
         channel_name=channel.name if channel else "gone", event=event,
-        payload={"event": event, "text": "DataRoute: orders failed", "pipeline": {"id": "p1", "name": "orders"}},
+        payload={"event": event, "text": "Ferryman: orders failed", "pipeline": {"id": "p1", "name": "orders"}},
         status="pending", attempts=0, next_attempt_at=datetime.now(timezone.utc) - timedelta(seconds=1),
     )
     session.add(d)
@@ -383,7 +383,7 @@ def test_delivery_posts_the_decrypted_url_and_marks_it_sent(session, tenant):
 
     send.assert_called_once_with(
         "https://hooks.example.com/T1/B2/secret",
-        {"text": "DataRoute: orders failed https://dr.example.com/pipelines/p1"},
+        {"text": "Ferryman: orders failed https://dr.example.com/pipelines/p1"},
     )
     row = session.get(AlertDelivery, d)
     assert (row.status, row.attempts, row.last_error) == ("sent", 1, None)
@@ -433,7 +433,7 @@ def test_without_a_secret_key_the_delivery_says_so(session, tenant):
     c = _channel(session, tenant)
     d = _pending(session, tenant, c)
     deliver_due(session, channel_url_resolver(session, None), None, send=MagicMock())
-    assert "DATAROUTE_SECRET_KEY" in session.get(AlertDelivery, d).last_error
+    assert "FERRYMAN_SECRET_KEY" in session.get(AlertDelivery, d).last_error
 
 
 def test_a_leased_delivery_is_not_sent_twice(session, tenant):
@@ -469,7 +469,7 @@ def test_a_link_local_host_is_refused():
 
 @pytest.mark.parametrize("code, retry", [(404, False), (410, False), (301, False), (429, True), (500, True), (503, True)])
 def test_http_errors_are_sorted_into_retry_or_give_up(mocker, code, retry):
-    mocker.patch("dataroute.alerts._check", return_value=("h", Endpoint("192.0.2.1", False)))
+    mocker.patch("ferryman.alerts._check", return_value=("h", Endpoint("192.0.2.1", False)))
     opener = mocker.patch("urllib.request.build_opener").return_value
     opener.open.side_effect = urllib.error.HTTPError("https://h/x", code, "x", {}, io.BytesIO())
     with pytest.raises(SendError) as exc:
@@ -480,7 +480,7 @@ def test_http_errors_are_sorted_into_retry_or_give_up(mocker, code, retry):
 def test_a_send_goes_to_the_address_checked(mocker):
     # The receiver's name is not resolved again: it could answer a second lookup with the
     # metadata address. The name still drives SNI and the certificate check.
-    mocker.patch("dataroute.alerts._check", return_value=("hooks.example.com", Endpoint("192.0.2.7", False)))
+    mocker.patch("ferryman.alerts._check", return_value=("hooks.example.com", Endpoint("192.0.2.7", False)))
     mocker.patch.dict("os.environ", {}, clear=True)
     build = mocker.patch("urllib.request.build_opener")
     alerts.post("https://hooks.example.com/x", {"text": "t"})
@@ -488,7 +488,7 @@ def test_a_send_goes_to_the_address_checked(mocker):
     assert pinned._address == "192.0.2.7"
 
     connection = endpoints.PinnedHTTPSConnection("hooks.example.com", address="192.0.2.7", timeout=3)
-    create = mocker.patch("dataroute.connectors.endpoints.socket.create_connection")
+    create = mocker.patch("ferryman.connectors.endpoints.socket.create_connection")
     wrap = mocker.patch.object(connection._context, "wrap_socket")
     connection.connect()
     assert create.call_args.args[0] == ("192.0.2.7", 443)
@@ -496,7 +496,7 @@ def test_a_send_goes_to_the_address_checked(mocker):
 
 
 def test_through_an_egress_proxy_the_send_is_not_pinned(mocker):
-    mocker.patch("dataroute.alerts._check", return_value=("hooks.example.com", Endpoint("192.0.2.7", False)))
+    mocker.patch("ferryman.alerts._check", return_value=("hooks.example.com", Endpoint("192.0.2.7", False)))
     mocker.patch.dict("os.environ", {"HTTPS_PROXY": "http://proxy.internal:3128"}, clear=True)
     build = mocker.patch("urllib.request.build_opener")
     alerts.post("https://hooks.example.com/x", {"text": "t"})
@@ -526,7 +526,7 @@ def test_an_unexpected_error_is_a_counted_attempt_and_does_not_hold_up_the_rest(
     stuck = _pending(session, tenant, c)
     other = _channel(session, tenant, "other")
     fine = _pending(session, tenant, other)
-    log = mocker.patch("dataroute.alerts.log")
+    log = mocker.patch("ferryman.alerts.log")
 
     def send(url, body):
         if url == "https://hooks.example.com/abc" and send.calls == 0:
@@ -553,7 +553,7 @@ def test_a_url_with_spaces_or_a_bad_port_is_refused_before_it_is_stored():
 def test_an_unreadable_answer_is_retried(mocker):
     import http.client
 
-    mocker.patch("dataroute.alerts._check", return_value=("h", Endpoint("192.0.2.1", False)))
+    mocker.patch("ferryman.alerts._check", return_value=("h", Endpoint("192.0.2.1", False)))
     opener = mocker.patch("urllib.request.build_opener").return_value
     opener.open.side_effect = http.client.BadStatusLine("garbage")
     with pytest.raises(SendError) as exc:
@@ -566,7 +566,7 @@ def test_a_429_brings_its_retry_after(mocker):
 
     headers = Message()
     headers["Retry-After"] = "120"
-    mocker.patch("dataroute.alerts._check", return_value=("h", Endpoint("192.0.2.1", False)))
+    mocker.patch("ferryman.alerts._check", return_value=("h", Endpoint("192.0.2.1", False)))
     opener = mocker.patch("urllib.request.build_opener").return_value
     opener.open.side_effect = urllib.error.HTTPError("https://h/x", 429, "slow down", headers, io.BytesIO())
     with pytest.raises(SendError) as exc:
@@ -641,7 +641,7 @@ NOW = datetime(2026, 10, 24, 12, 0, tzinfo=timezone.utc)
 
 
 def _key(session, tenant, name="ci-deploy", lifetime_days=90, left=timedelta(days=13)):
-    from dataroute.db.models.api_key import ApiKey
+    from ferryman.db.models.api_key import ApiKey
 
     expires = NOW + left
     key = ApiKey(
@@ -663,7 +663,7 @@ def test_a_key_two_weeks_from_expiry_alerts_every_channel_once(session, tenant):
     sent = _deliveries(session, alerts.API_KEY_EXPIRING)
     assert sorted(d.channel_name for d in sent) == ["ops", "sec"]
     assert sent[0].payload["text"] == (
-        "DataRoute: API key ci-deploy expires in 14 days (2026-11-06). Create a new key and revoke this one."
+        "Ferryman: API key ci-deploy expires in 14 days (2026-11-06). Create a new key and revoke this one."
     )
     assert sent[0].payload["api_key"]["name"] == "ci-deploy"
     assert sent[0].pipeline_id is None
@@ -685,7 +685,7 @@ def test_a_key_made_to_be_short_never_warns(session, tenant):
 
 
 def test_a_tenant_without_a_channel_still_marks_the_key_so_a_later_channel_hears_nothing_old(session, tenant):
-    from dataroute.db.models.api_key import ApiKey
+    from ferryman.db.models.api_key import ApiKey
 
     key = _key(session, tenant)
     alerts.check_key_expiry(session, now=NOW)

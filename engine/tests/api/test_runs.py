@@ -4,11 +4,11 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.tenant import Tenant
-from dataroute.enums import (
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.tenant import Tenant
+from ferryman.enums import (
     DeleteStrategy,
     PipelineStatus,
     ReadStrategy,
@@ -241,7 +241,7 @@ def test_trigger_losing_the_race_is_a_409_not_a_500(client, user, api_engine, mo
 
 
 def _active_run(api_engine, user, status="QUEUED", claimed=False):
-    from dataroute.db.models.run_claim import RunClaim
+    from ferryman.db.models.run_claim import RunClaim
 
     pid = _seed_pipeline_only(api_engine, user.tenant_id)
     with Session(api_engine) as s:
@@ -265,7 +265,7 @@ def test_cancel_requires_auth(client, user, api_engine):
 
 def test_cancel_a_running_run_revokes_its_claim(client, user, api_engine):
     # CANCELED was never written: a stuck or unwanted run could only be waited out.
-    from dataroute.db.models.run_claim import RunClaim
+    from ferryman.db.models.run_claim import RunClaim
 
     run_id = _active_run(api_engine, user, status="RUNNING", claimed=True)
     login(client, user)
@@ -284,7 +284,7 @@ def test_cancel_a_running_run_revokes_its_claim(client, user, api_engine):
 
 def test_cancel_records_the_finish_for_alerts_in_its_transaction(client, user, api_engine, mocker):
     # #135: every writer of a terminal status calls record_run_finished; cancel didn't.
-    recorded = mocker.patch("dataroute.api.runs.record_run_finished")
+    recorded = mocker.patch("ferryman.api.runs.record_run_finished")
     run_id = _active_run(api_engine, user, status="RUNNING", claimed=True)
     login(client, user)
     assert client.post(f"/runs/{run_id}/cancel").status_code == 200
@@ -298,7 +298,7 @@ def test_cancel_a_finished_run_is_409(client, user, api_engine):
 
 
 def test_cancel_another_tenants_run_is_404(client, user, api_engine):
-    from dataroute.db.models.tenant import Tenant
+    from ferryman.db.models.tenant import Tenant
 
     with Session(api_engine) as s:
         other = Tenant(id=uuid.uuid4(), name="other")

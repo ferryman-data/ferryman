@@ -3,8 +3,8 @@ import socket
 import psycopg2
 import pytest
 
-from dataroute.connectors.destinations.postgres import PostgresDestination
-from dataroute.connectors.sources.postgres import PostgresSource
+from ferryman.connectors.destinations.postgres import PostgresDestination
+from ferryman.connectors.sources.postgres import PostgresSource
 
 NAME = "rebind.invalid"
 

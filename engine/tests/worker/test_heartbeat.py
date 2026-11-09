@@ -8,16 +8,16 @@ import sqlalchemy as sa
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from dataroute.db.base import Base
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.run_claim import RunClaim
-from dataroute.db.models.tenant import Tenant
-from dataroute.enums import (
+from ferryman.db.base import Base
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.models.tenant import Tenant
+from ferryman.enums import (
     DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
 )
-from dataroute.worker.heartbeat import ClaimHeartbeat
+from ferryman.worker.heartbeat import ClaimHeartbeat
 
 _STALE = datetime.now(timezone.utc) - timedelta(seconds=700)
 
@@ -127,13 +127,13 @@ def test_thread_survives_a_failed_beat(file_engine, monkeypatch):
 def test_stop_returns_even_if_a_beat_never_finishes(file_engine, monkeypatch, mocker):
     # stop() joined with no timeout, so a beat blocked on a hung control-plane connection
     # kept the executor in its finally block: no terminal status, no SIGTERM handling.
-    log = mocker.patch("dataroute.worker.heartbeat.log")
+    log = mocker.patch("ferryman.worker.heartbeat.log")
     token = uuid.uuid4()
     run_id = _claimed_run(file_engine, token)
     hb = ClaimHeartbeat(file_engine, run_id, token, interval_seconds=0.02)
     release = threading.Event()
     monkeypatch.setattr(hb, "beat", lambda: release.wait())
-    monkeypatch.setattr("dataroute.worker.heartbeat._STOP_TIMEOUT_SECONDS", 0.3)
+    monkeypatch.setattr("ferryman.worker.heartbeat._STOP_TIMEOUT_SECONDS", 0.3)
     threading.Timer(3, release.set).start()  # a regression must fail, not hang the suite
     hb.start()
     time.sleep(0.1)
@@ -159,19 +159,19 @@ def test_the_thread_reports_each_beat_even_one_that_failed(file_engine, monkeypa
         raise sa.exc.OperationalError("UPDATE", {}, Exception("connection reset"))
 
     monkeypatch.setattr(hb, "beat", failing)
-    mocker.patch("dataroute.worker.heartbeat.log")
+    mocker.patch("ferryman.worker.heartbeat.log")
     from prometheus_client import REGISTRY
 
-    failures = REGISTRY.get_sample_value("dataroute_heartbeat_failures_total") or 0
+    failures = REGISTRY.get_sample_value("ferryman_heartbeat_failures_total") or 0
     hb.start()
     time.sleep(0.3)
     hb.stop()
     assert len(reported) >= 2
-    assert REGISTRY.get_sample_value("dataroute_heartbeat_failures_total") - failures == len(reported)
+    assert REGISTRY.get_sample_value("ferryman_heartbeat_failures_total") - failures == len(reported)
 
 
 def test_the_thread_logs_with_the_ids_bound_where_it_was_created(file_engine):
-    from dataroute.logs import _context, log_context
+    from ferryman.logs import _context, log_context
 
     token = uuid.uuid4()
     run_id = _claimed_run(file_engine, token)
@@ -203,7 +203,7 @@ def test_expire_fails_the_run_and_revokes_its_claim(file_engine):
 
 
 def test_expire_out_of_retries_raises_the_alert_in_the_same_commit(file_engine):
-    from dataroute.db.models.alert import AlertDelivery
+    from ferryman.db.models.alert import AlertDelivery
 
     token = uuid.uuid4()
     run_id = _claimed_run(file_engine, token)
@@ -238,7 +238,7 @@ def test_expire_leaves_a_run_that_already_finished(file_engine):
 
 
 def test_past_its_deadline_the_thread_stops_the_run_cancels_once_and_goes_quiet(file_engine, mocker):
-    mocker.patch("dataroute.worker.heartbeat.log")
+    mocker.patch("ferryman.worker.heartbeat.log")
     token = uuid.uuid4()
     run_id = _claimed_run(file_engine, token)
     canceled, beats = [], []
@@ -262,7 +262,7 @@ def test_past_its_deadline_the_thread_stops_the_run_cancels_once_and_goes_quiet(
 
 
 def test_a_run_finished_before_its_deadline_is_not_canceled(file_engine, mocker):
-    mocker.patch("dataroute.worker.heartbeat.log")
+    mocker.patch("ferryman.worker.heartbeat.log")
     token = uuid.uuid4()
     run_id = _claimed_run(file_engine, token)
     with Session(file_engine) as s:

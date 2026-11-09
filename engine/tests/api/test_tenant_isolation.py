@@ -3,10 +3,10 @@ import uuid
 import pytest
 from sqlalchemy.orm import Session
 
-from dataroute.api.security import hash_password
-from dataroute.db.models.tenant import Tenant
-from dataroute.db.models.user import User
-from dataroute.enums import UserRole
+from ferryman.api.security import hash_password
+from ferryman.db.models.tenant import Tenant
+from ferryman.db.models.user import User
+from ferryman.enums import UserRole
 
 # L-20: no test sent one tenant's ids to another tenant's session. Every route that takes
 # an id must answer as if the object did not exist, and change nothing.
