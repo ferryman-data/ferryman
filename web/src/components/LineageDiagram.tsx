@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { count, pathOf, TONE_CLASS, type Lineage, type LineageNode } from '../lib/dataFlow'
 import ConnectorIcon from './ConnectorIcon'
@@ -6,6 +6,14 @@ import ConnectorIcon from './ConnectorIcon'
 type Path = { from: string; to: string; failing: boolean; d: string }
 
 const rowsText = (n: number) => count(n, 'row', 'rows')
+
+// A pipeline's glyph: something moved along to where it lands.
+const PIPELINE_ICON = 'M3.5 12h13M12.5 7.5 17 12l-4.5 4.5M20.5 5.5v13'
+
+// The kinds of line, each with its own arrowhead and start dot, colored as the line is.
+const LINE_KINDS = ['', 'fail', 'on', 'fail-on'] as const
+const lineKind = (failing: boolean, on: boolean) =>
+  failing && on ? 'fail-on' : failing ? 'fail' : on ? 'on' : ''
 
 // What a connection's button says to assistive tech: everything its card shows, and what it does.
 function connectionLabel(n: Extract<LineageNode, { kind: 'connection' }>): string {
@@ -29,6 +37,8 @@ export default function LineageDiagram({
   onOpenConnection: (id: string) => void
 }) {
   const navigate = useNavigate()
+  // The markers' ids, unique to this diagram, in characters a url(#…) reference takes as they are.
+  const markers = `lineage${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   const box = useRef<HTMLDivElement>(null)
   const cards = useRef(new Map<string, HTMLElement>())
   const [paths, setPaths] = useState<Path[]>([])
@@ -85,7 +95,9 @@ export default function LineageDiagram({
           onClick={() => onOpenConnection(n.connectionId)}
         >
           <span className="lineage-name">
-            <ConnectorIcon connector={n.connector} />
+            <span className="lineage-icon">
+              <ConnectorIcon connector={n.connector} />
+            </span>
             <span>{n.name}</span>
           </span>
           <span className="lineage-meta">
@@ -98,14 +110,21 @@ export default function LineageDiagram({
     if (n.kind === 'pipeline')
       return (
         <div
-          className={`lineage-card clickable${n.standing.tone === 'fail' ? ' fail' : ''}${on}`}
+          className={`lineage-card pipeline clickable tone-${n.standing.tone}${on}`}
           onClick={(e) => {
             if (!(e.target as HTMLElement).closest('a')) navigate(`/pipelines/${n.pipelineId}`)
           }}
         >
-          <Link to={`/pipelines/${n.pipelineId}`} className="link lineage-name">
-            {n.name}
-          </Link>
+          <span className="lineage-name">
+            <span className="lineage-icon">
+              <svg className="connector-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d={PIPELINE_ICON} />
+              </svg>
+            </span>
+            <Link to={`/pipelines/${n.pipelineId}`} className="link">
+              {n.name}
+            </Link>
+          </span>
           <span className="lineage-meta">
             <span className={TONE_CLASS[n.standing.tone]}>{n.standing.text}</span>
           </span>
@@ -116,9 +135,11 @@ export default function LineageDiagram({
       )
     return (
       <div className={`lineage-card${on}`}>
-        <span className="lineage-name mono">
-          <ConnectorIcon connector={n.connector} />
-          <span>{n.name}</span>
+        <span className="lineage-name">
+          <span className="lineage-icon">
+            <ConnectorIcon connector={n.connector} />
+          </span>
+          <span className="mono">{n.name}</span>
         </span>
         <span className="lineage-meta">{n.connection}</span>
       </div>
@@ -128,13 +149,49 @@ export default function LineageDiagram({
   return (
     <div className={`lineage cols-${lineage.columns.length}`} ref={box}>
       <svg className="lineage-lines" width={size.width} height={size.height} aria-hidden="true">
-        {paths.map((p) => (
-          <path
-            key={`${p.from}>${p.to}`}
-            d={p.d}
-            className={`lineage-link${p.failing ? ' fail' : ''}${lit?.has(p.from) && lit.has(p.to) ? ' on' : ''}`}
-          />
-        ))}
+        <defs>
+          {LINE_KINDS.map((kind) => (
+            <g key={kind || 'plain'}>
+              <marker
+                id={`${markers}-end${kind}`}
+                className={`lineage-marker ${kind}`}
+                viewBox="0 0 8 8"
+                refX="8"
+                refY="4"
+                markerWidth="8"
+                markerHeight="8"
+                markerUnits="userSpaceOnUse"
+                orient="auto"
+              >
+                <path d="M0,0.5 L8,4 L0,7.5 Z" />
+              </marker>
+              <marker
+                id={`${markers}-start${kind}`}
+                className={`lineage-marker ${kind}`}
+                viewBox="0 0 6 6"
+                refX="3"
+                refY="3"
+                markerWidth="6"
+                markerHeight="6"
+                markerUnits="userSpaceOnUse"
+              >
+                <circle cx="3" cy="3" r="3" />
+              </marker>
+            </g>
+          ))}
+        </defs>
+        {paths.map((p) => {
+          const kind = lineKind(p.failing, !!(lit?.has(p.from) && lit.has(p.to)))
+          return (
+            <path
+              key={`${p.from}>${p.to}`}
+              d={p.d}
+              className={`lineage-link ${kind}`}
+              markerStart={`url(#${markers}-start${kind})`}
+              markerEnd={`url(#${markers}-end${kind})`}
+            />
+          )
+        })}
       </svg>
       {lineage.columns.map((column, i) => (
         <div className="lineage-col" key={heads[i]}>
