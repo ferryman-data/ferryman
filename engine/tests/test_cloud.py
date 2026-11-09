@@ -9,8 +9,8 @@ from datetime import datetime, timezone
 import pytest
 from botocore.stub import Stubber
 
-from dataroute import cloud
-from dataroute.errors import CloudError
+from ferryman import cloud
+from ferryman.errors import CloudError
 
 AZURE = {"directory_id": "11111111-2222-3333-4444-555555555555", "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
 AWS = {"access_key_id": "AKIAIOSFODNN7EXAMPLE", "region": "eu-west-1"}
@@ -113,7 +113,7 @@ def _stub_sts(monkeypatch, expect):
     return made
 
 
-IDENTITY = {"UserId": "AIDA", "Account": "123456789012", "Arn": "arn:aws:iam::123456789012:user/dataroute"}
+IDENTITY = {"UserId": "AIDA", "Account": "123456789012", "Arn": "arn:aws:iam::123456789012:user/ferryman"}
 
 
 def test_aws_signs_in_with_the_key(monkeypatch):
@@ -123,16 +123,16 @@ def test_aws_signs_in_with_the_key(monkeypatch):
 
 
 def test_aws_assumes_the_role_first_when_one_is_set(monkeypatch):
-    role = "arn:aws:iam::123456789012:role/dataroute"
+    role = "arn:aws:iam::123456789012:role/ferryman"
     assumed = {
         "Credentials": {
             "AccessKeyId": "ASIATEMPORARYKEY0001", "SecretAccessKey": "tmp",
             "SessionToken": "session", "Expiration": "2026-10-26T12:00:00Z",
         },
     }
-    as_role = {**IDENTITY, "Arn": "arn:aws:sts::123456789012:assumed-role/dataroute/dataroute"}
+    as_role = {**IDENTITY, "Arn": "arn:aws:sts::123456789012:assumed-role/ferryman/ferryman"}
     made = _stub_sts(monkeypatch, [
-        [("assume_role", assumed, {"RoleArn": role, "RoleSessionName": "dataroute"})],
+        [("assume_role", assumed, {"RoleArn": role, "RoleSessionName": "ferryman"})],
         [("get_caller_identity", as_role, {})],
     ])
     assert cloud.sign_in_as("aws", {**AWS, "role_arn": role}, "secret") == as_role["Arn"]
@@ -167,8 +167,8 @@ def test_settings_are_trimmed_and_a_govcloud_region_is_a_region():
 
 # --- signing in to a database ---
 
-AZURE_PG = {"host": "prod.postgres.database.azure.com", "port": 5432, "user": "dataroute-app", "sslmode": "require"}
-RDS = {"host": "prod.abc123.us-east-2.rds.amazonaws.com", "port": 5432, "user": "dataroute", "sslmode": "verify-full"}
+AZURE_PG = {"host": "prod.postgres.database.azure.com", "port": 5432, "user": "ferryman-app", "sslmode": "require"}
+RDS = {"host": "prod.abc123.us-east-2.rds.amazonaws.com", "port": 5432, "user": "ferryman", "sslmode": "verify-full"}
 
 
 @pytest.mark.parametrize("provider,config,problem", [
@@ -204,20 +204,20 @@ def test_an_rds_token_is_signed_for_the_database_s_host_port_user_and_region():
     assert host == "prod.abc123.us-east-2.rds.amazonaws.com:5432"
     params = urllib.parse.parse_qs(query)
     assert params["Action"] == ["connect"]
-    assert params["DBUser"] == ["dataroute"]
+    assert params["DBUser"] == ["ferryman"]
     # The endpoint's region, not the credential's eu-west-1.
     assert "/us-east-2/rds-db/aws4_request" in params["X-Amz-Credential"][0]
     assert params["X-Amz-Credential"][0].startswith(AWS["access_key_id"])
 
 
 def test_an_rds_token_for_another_host_is_signed_in_the_credential_s_region():
-    token = cloud.rds_token(AWS, "secret", "db.internal", 6432, "dataroute")
+    token = cloud.rds_token(AWS, "secret", "db.internal", 6432, "ferryman")
     assert token.startswith("db.internal:6432/?")
     assert "/eu-west-1/rds-db/aws4_request" in urllib.parse.unquote(token)
 
 
 def test_an_rds_token_with_a_role_is_signed_by_the_role_s_session(monkeypatch):
-    role = "arn:aws:iam::123456789012:role/dataroute"
+    role = "arn:aws:iam::123456789012:role/ferryman"
     assumed = {
         "Credentials": {
             "AccessKeyId": "ASIATEMPORARYKEY0001", "SecretAccessKey": "tmp",
@@ -232,12 +232,12 @@ def test_an_rds_token_with_a_role_is_signed_by_the_role_s_session(monkeypatch):
         made.append((service, key_id))
         if service == "sts":
             stubber = Stubber(c)
-            stubber.add_response("assume_role", assumed, {"RoleArn": role, "RoleSessionName": "dataroute"})
+            stubber.add_response("assume_role", assumed, {"RoleArn": role, "RoleSessionName": "ferryman"})
             stubber.activate()
         return c
 
     monkeypatch.setattr(cloud, "_aws_client", client)
-    token = cloud.rds_token({**AWS, "role_arn": role}, "secret", RDS["host"], 5432, "dataroute")
+    token = cloud.rds_token({**AWS, "role_arn": role}, "secret", RDS["host"], 5432, "ferryman")
     assert made == [("sts", AWS["access_key_id"]), ("rds", "ASIATEMPORARYKEY0001")]
     params = urllib.parse.parse_qs(token.split("/?", 1)[1])
     assert params["X-Amz-Security-Token"] == ["session-token"]

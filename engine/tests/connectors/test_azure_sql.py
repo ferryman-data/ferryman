@@ -1,6 +1,6 @@
 import pytest
 
-from dataroute.connectors.sources.azure_sql import (
+from ferryman.connectors.sources.azure_sql import (
     AzureSqlSource,
     _build_changes_query,
     _build_extract_query,
@@ -12,8 +12,8 @@ from dataroute.connectors.sources.azure_sql import (
     _key_cast,
     _sqlserver_to_pg_type,
 )
-from dataroute.connectors.sqlserver import _build_connection_string
-from dataroute.enums import Operation, ReadStrategy
+from ferryman.connectors.sqlserver import _build_connection_string
+from ferryman.enums import Operation, ReadStrategy
 
 
 def test_registered_name():
@@ -93,8 +93,8 @@ def test_decimal_without_precision_falls_back_to_bare_numeric():
 
 
 def test_config_schema_restricts_odbc_driver():
-    from dataroute.connectors.validation import validate_connector_config
-    from dataroute.errors import PipelineConfigError
+    from ferryman.connectors.validation import validate_connector_config
+    from ferryman.errors import PipelineConfigError
 
     config = {"server": "h", "database": "db", "user": "u", "odbc_driver": "/tmp/evil.so"}
     with pytest.raises(PipelineConfigError):
@@ -118,8 +118,8 @@ class _FakePyodbc:
 def test_connect_hands_the_token_to_the_driver_with_pooling_off(monkeypatch, token):
     import sys
 
-    from dataroute.connectors.sources import azure_sql
-    from dataroute.connectors.sqlserver import _access_token
+    from ferryman.connectors.sources import azure_sql
+    from ferryman.connectors.sqlserver import _access_token
 
     fake = _FakePyodbc()
     monkeypatch.setitem(sys.modules, "pyodbc", fake)
@@ -464,7 +464,7 @@ def test_a_composite_key_is_paged_in_key_order(mssql_config):
 
 
 def test_a_table_without_a_usable_key_is_read_in_one_query(mssql_config, mocker):
-    log = mocker.patch("dataroute.connectors.sources.azure_sql.log")
+    log = mocker.patch("ferryman.connectors.sources.azure_sql.log")
     _mssql_exec(
         mssql_config,
         "DROP TABLE IF EXISTS dbo.heap",
@@ -493,7 +493,7 @@ def test_a_first_incremental_run_is_paged_on_the_key(mssql_config, mocker):
 
 def test_a_watermark_read_without_an_index_on_the_cursor_is_one_query(mssql_config, mocker):
     # Paged without the index, every page scanned and sorted the whole table.
-    log = mocker.patch("dataroute.connectors.sources.azure_sql.log")
+    log = mocker.patch("ferryman.connectors.sources.azure_sql.log")
     _mssql_exec(
         mssql_config,
         "DROP TABLE IF EXISTS dbo.paged",
@@ -573,7 +573,7 @@ def test_a_watermark_read_is_paged_on_cursor_then_key(
 
 
 def test_a_watermark_read_on_a_composite_key_and_rowversion_cursor(mssql_config):
-    from dataroute.worker.executor import _serialize_cursor
+    from ferryman.worker.executor import _serialize_cursor
 
     _mssql_exec(
         mssql_config,
@@ -772,7 +772,7 @@ def test_incremental_watermark_round_trips_for_temporal_cursors(
 
 
 def test_incremental_rowversion_watermark_round_trips(mssql_config):
-    from dataroute.worker.executor import _serialize_cursor
+    from ferryman.worker.executor import _serialize_cursor
 
     _mssql_exec(
         mssql_config,
@@ -971,7 +971,7 @@ def test_cancel_from_another_thread_interrupts_a_running_statement(mssql_config)
 def _read_capped(config, page_size, state):
     # Capped runs until one reads to the end, each from where the last stopped, the position
     # round-tripped through the checkpoint as the executor stores it.
-    from dataroute.worker.executor import _serialize_cursor
+    from ferryman.worker.executor import _serialize_cursor
 
     chunks = []
     for _ in range(20):  # a position that doesn't move would read the same rows forever
@@ -1163,7 +1163,7 @@ def test_change_tracking_reads_every_row_again_once_its_position_is_gone(ct_conf
         f"ALTER TABLE dbo.{table} DISABLE CHANGE_TRACKING",
         f"ALTER TABLE dbo.{table} ENABLE CHANGE_TRACKING",
     )
-    log = mocker.patch("dataroute.connectors.sources.azure_sql.log")
+    log = mocker.patch("ferryman.connectors.sources.azure_sql.log")
     records, after, full = _read_changes(ct_config, table, checkpoint)
     assert full is True  # so HARD_DELETE drops id 2, whose delete was lost
     assert _changes(records) == [("INSERT", [("id", 1), ("name", "lost")]), ("INSERT", [("id", 3), ("name", "c")])]
@@ -1299,14 +1299,14 @@ def test_change_tracking_soft_deletes_through_a_run(ct_config, pg_config, sessio
 
     import psycopg2
 
-    from dataroute.connectors.destinations.postgres import PostgresDestination
-    from dataroute.connectors.registry import ConnectorRegistry
-    from dataroute.db.models.connection import Connection
-    from dataroute.db.models.pipeline import Pipeline
-    from dataroute.db.models.pipeline_run import PipelineRun
-    from dataroute.db.models.run_claim import RunClaim
-    from dataroute.enums import DeleteStrategy, PipelineStatus, RunStatus, ScheduleType, WriteMode
-    from dataroute.worker.executor import RunExecutor
+    from ferryman.connectors.destinations.postgres import PostgresDestination
+    from ferryman.connectors.registry import ConnectorRegistry
+    from ferryman.db.models.connection import Connection
+    from ferryman.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.db.models.run_claim import RunClaim
+    from ferryman.enums import DeleteStrategy, PipelineStatus, RunStatus, ScheduleType, WriteMode
+    from ferryman.worker.executor import RunExecutor
 
     table = _tracked(ct_config)
     sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="azuresql",

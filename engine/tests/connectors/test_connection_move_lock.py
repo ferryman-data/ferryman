@@ -5,16 +5,16 @@ import sqlalchemy as sa
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
 
-from dataroute.api import connections as connections_service
-from dataroute.api.principal import Principal
-from dataroute.api.schemas import ConnectionUpdate
-from dataroute.db.base import Base
-import dataroute.db.models  # noqa: F401  (registers every model)
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.tenant import Tenant
-from dataroute.enums import DeleteStrategy, PipelineStatus, ReadStrategy, ScheduleType, WriteMode
-from dataroute.secrets import build_fernet
+from ferryman.api import connections as connections_service
+from ferryman.api.principal import Principal
+from ferryman.api.schemas import ConnectionUpdate
+from ferryman.db.base import Base
+import ferryman.db.models  # noqa: F401  (registers every model)
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.tenant import Tenant
+from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, ScheduleType, WriteMode
+from ferryman.secrets import build_fernet
 
 _CONFIG = {"host": "h", "dbname": "dw", "user": "u"}
 
@@ -100,8 +100,8 @@ def test_a_move_s_lock_does_not_hold_up_a_run_being_queued(pg_config):
     # MANUAL capped pipeline lost its continuation (Copilot's review of #165).
     from datetime import datetime, timezone
 
-    from dataroute.db.models.pipeline_run import PipelineRun
-    from dataroute.enums import RunStatus
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
 
     engine = sa.create_engine(
         f"postgresql+psycopg2://{pg_config['user']}:{pg_config['password']}"

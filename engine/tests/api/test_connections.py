@@ -4,11 +4,11 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
 
-from dataroute.api.security import hash_password
-from dataroute.db.models.tenant import Tenant
-from dataroute.db.models.user import User
-from dataroute.enums import UserRole
-from dataroute.secrets import DbSecretResolver
+from ferryman.api.security import hash_password
+from ferryman.db.models.tenant import Tenant
+from ferryman.db.models.user import User
+from ferryman.enums import UserRole
+from ferryman.secrets import DbSecretResolver
 from tests.api.conftest import login
 
 _PG = {
@@ -154,7 +154,7 @@ def test_update_ignores_undeclared_keys(client, user, api_engine):
     # schemas rejected undeclared keys must not read as a settings change on a rename.
     from sqlalchemy import update
 
-    from dataroute.db.models.connection import Connection
+    from ferryman.db.models.connection import Connection
 
     login(client, user)
     created = client.post("/connections", json=_PG).json()
@@ -355,7 +355,7 @@ def test_namespaces_of_a_destination_can_be_listed(client, user, live_pg):
 def test_namespaces_of_a_destination_are_read_through_the_namespace_only_connect(
     client, user, live_pg, mocker
 ):
-    from dataroute.connectors.destinations.postgres import PostgresDestination
+    from ferryman.connectors.destinations.postgres import PostgresDestination
 
     ns_only = mocker.spy(PostgresDestination, "connect_for_namespaces")
     plain = mocker.spy(PostgresDestination, "connect")
@@ -403,7 +403,7 @@ def test_a_source_cannot_have_a_namespace_created(client, user, live_pg):
 
 
 def test_a_destination_that_cannot_create_namespaces_says_so(client, user, live_pg, mocker):
-    from dataroute.connectors.destinations.postgres import PostgresDestination
+    from ferryman.connectors.destinations.postgres import PostgresDestination
 
     mocker.patch.object(PostgresDestination, "namespace_creatable", False)
     login(client, user)
@@ -630,7 +630,7 @@ def test_delete_maps_a_racing_reference_to_409(client, user, api_engine, mocker)
     src = client.post("/connections", json=_PG).json()
     dst = client.post("/connections", json=_WH).json()
     _pipeline_using(client, src["id"], dst["id"])
-    mocker.patch("dataroute.api.connections._pipelines_using", return_value=[])
+    mocker.patch("ferryman.api.connections._pipelines_using", return_value=[])
     r = client.delete(f"/connections/{src['id']}")
     assert r.status_code == 409, r.text
 
@@ -638,7 +638,7 @@ def test_delete_maps_a_racing_reference_to_409(client, user, api_engine, mocker)
 def _secret_count(api_engine):
     from sqlalchemy import func, select
 
-    from dataroute.db.models.secret import Secret
+    from ferryman.db.models.secret import Secret
 
     with Session(api_engine) as s:
         return s.scalar(select(func.count()).select_from(Secret))
@@ -663,7 +663,7 @@ def test_rotated_and_deleted_secrets_are_removed(client, user, api_engine):
 
 def test_a_secret_still_referenced_elsewhere_is_kept(client, user, api_engine):
     # Rows from before refs were tied to their connection may share one.
-    from dataroute.db.models.connection import Connection
+    from ferryman.db.models.connection import Connection
 
     login(client, user)
     created = client.post("/connections", json=_PG).json()
@@ -679,7 +679,7 @@ def test_a_secret_still_referenced_elsewhere_is_kept(client, user, api_engine):
 
 
 def _set_password(api_engine, conn_id, value):
-    from dataroute.db.models.connection import Connection
+    from ferryman.db.models.connection import Connection
 
     with Session(api_engine) as s:
         row = s.get(Connection, uuid.UUID(conn_id))
@@ -701,12 +701,12 @@ def test_test_reports_an_unresolvable_secret_instead_of_500(client, user, api_en
 def test_test_resolves_secrets_the_way_the_worker_does(client, user, api_engine, monkeypatch):
     # L-06: the worker falls back to env refs (kv:<name>); the API resolved with the DB only,
     # so a legacy connection that runs fine failed /test.
-    from dataroute.connectors.sources.postgres import PostgresSource
+    from ferryman.connectors.sources.postgres import PostgresSource
 
     seen = {}
     monkeypatch.setattr(PostgresSource, "connect", lambda self, config: seen.update(config))
     monkeypatch.setattr(PostgresSource, "close", lambda self: None)
-    monkeypatch.setenv("DATAROUTE_SECRET_LEGACY_PW", "from-env")
+    monkeypatch.setenv("FERRYMAN_SECRET_LEGACY_PW", "from-env")
     login(client, user)
     created = client.post("/connections", json=_PG).json()
     _set_password(api_engine, created["id"], "kv:legacy_pw")
@@ -855,15 +855,15 @@ def test_the_catalog_lists_a_namespaces_tables_with_the_pipeline_writing_each(cl
 
     assert got.status_code == 200, got.text
     assert got.json() == {"cut": False, "pipelines_shown": True, "tables": [
-        {"name": "kept", "dataroute": True, "rows": None, "pipeline": None},
-        {"name": "other", "dataroute": False, "rows": None, "pipeline": None},
-        {"name": "people_copy", "dataroute": True, "rows": None,
+        {"name": "kept", "ferryman": True, "rows": None, "pipeline": None},
+        {"name": "other", "ferryman": False, "rows": None, "pipeline": None},
+        {"name": "people_copy", "ferryman": True, "rows": None,
          "pipeline": {"id": pipeline["id"], "name": "copy"}},
     ]}
 
 
 def test_the_catalog_describes_a_table_through_a_connection_that_cannot_write(client, user, live_pg, mocker):
-    from dataroute.connectors.destinations.postgres import PostgresDestination
+    from ferryman.connectors.destinations.postgres import PostgresDestination
 
     plain = mocker.spy(PostgresDestination, "connect")
     login(client, user)
@@ -877,7 +877,7 @@ def test_the_catalog_describes_a_table_through_a_connection_that_cannot_write(cl
         ("id", "integer", False), ("name", "text", True),
         ("_extracted_at", "timestamptz", True), ("_deleted_at", "timestamptz", True),
     ]
-    assert (body["namespace"], body["name"], body["key"], body["dataroute"]) == ("wh", "people_copy", ["id"], True)
+    assert (body["namespace"], body["name"], body["key"], body["ferryman"]) == ("wh", "people_copy", ["id"], True)
     assert (body["pipeline"], body["pipelines_shown"]) == ({"id": pipeline["id"], "name": "copy"}, True)
     assert body["bytes"] > 0
     plain.assert_not_called()
@@ -900,7 +900,7 @@ def test_the_catalog_names_no_pipeline_to_someone_who_may_not_view_pipelines(
     table = browser.get(f"/connections/{dst}/table", params={"namespace": "wh", "name": "people_copy"}).json()
 
     assert tables["pipelines_shown"] is False
-    assert [(t["name"], t["dataroute"], t["pipeline"]) for t in tables["tables"]] == [
+    assert [(t["name"], t["ferryman"], t["pipeline"]) for t in tables["tables"]] == [
         ("kept", True, None), ("other", False, None), ("people_copy", True, None),
     ]
     assert (table["pipeline"], table["pipelines_shown"]) == (None, False)
@@ -1013,12 +1013,12 @@ def test_a_both_connection_is_tested_as_each_role(client, user, mocker):
     both = client.post("/connections", json={**_PG, "roles": ["source", "destination"]}).json()
     tried = []
     mocker.patch(
-        "dataroute.connectors.sources.postgres.PostgresSource.connect",
+        "ferryman.connectors.sources.postgres.PostgresSource.connect",
         side_effect=lambda config: tried.append("source"),
     )
-    mocker.patch("dataroute.connectors.sources.postgres.PostgresSource.close")
+    mocker.patch("ferryman.connectors.sources.postgres.PostgresSource.close")
     mocker.patch(
-        "dataroute.connectors.destinations.postgres.PostgresDestination.connect",
+        "ferryman.connectors.destinations.postgres.PostgresDestination.connect",
         side_effect=OSError("refused"),
     )
     r = client.post(f"/connections/{both['id']}/test")
@@ -1094,7 +1094,7 @@ def test_moving_a_destination_restarts_its_pipelines_from_the_beginning(client, 
     with Session(api_engine) as s:
         from sqlalchemy import select
 
-        from dataroute.db.models.audit import AuditEvent
+        from ferryman.db.models.audit import AuditEvent
 
         event = s.scalars(select(AuditEvent).where(AuditEvent.action == "pipeline.restart")).one()
     assert (event.target_name, event.detail) == (
@@ -1163,7 +1163,7 @@ def test_a_move_marks_every_pipeline_it_moves_and_a_dry_run_marks_none(client, u
     # checkpoint from before the move (#161).
     from sqlalchemy import select
 
-    from dataroute.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline import Pipeline
 
     login(client, user)
     src = client.post("/connections", json=_PG).json()
@@ -1193,8 +1193,8 @@ def test_a_move_replaces_a_retry_waiting_out_its_backoff(client, user, api_engin
     # #126: the waiting retry read as a run in progress; it would have read the old place.
     from datetime import datetime, timedelta, timezone
 
-    from dataroute.db.models.pipeline_run import PipelineRun
-    from dataroute.enums import RunStatus
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
 
     login(client, user)
     src = client.post("/connections", json=_PG).json()
@@ -1217,8 +1217,8 @@ def test_a_move_replaces_a_retry_waiting_out_its_backoff(client, user, api_engin
 
 
 def test_a_move_waits_for_a_run_in_progress(client, user, api_engine):
-    from dataroute.db.models.pipeline_run import PipelineRun
-    from dataroute.enums import RunStatus
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
 
     login(client, user)
     src = client.post("/connections", json=_PG).json()
@@ -1239,7 +1239,7 @@ def test_a_move_waits_for_a_run_in_progress(client, user, api_engine):
 
 def test_moving_a_cdc_source_drops_its_slot_on_the_old_server(client, user, mocker):
     # The slot would keep holding the old server's WAL: no cleanup on the new server reaches it.
-    from dataroute.connectors.sources.postgres import PostgresSource
+    from ferryman.connectors.sources.postgres import PostgresSource
 
     connected = mocker.patch.object(PostgresSource, "connect")
     cleanup = mocker.patch.object(PostgresSource, "drop_slots", return_value={})
@@ -1265,7 +1265,7 @@ def test_moving_a_cdc_source_drops_its_slot_on_the_old_server(client, user, mock
 def test_a_slot_the_old_server_would_not_drop_is_a_warning(client, user, mocker):
     # The drop failed without raising (#160). Only CDC pipelines' slots are reported: one that left
     # CDC may have had its slot dropped by a run already.
-    from dataroute.connectors.sources.postgres import PostgresSource
+    from ferryman.connectors.sources.postgres import PostgresSource
 
     mocker.patch.object(PostgresSource, "connect")
     mocker.patch.object(PostgresSource, "close")
@@ -1290,7 +1290,7 @@ def test_a_slot_the_old_server_would_not_drop_is_a_warning(client, user, mocker)
 
 
 def test_an_old_server_that_cannot_be_reached_leaves_a_warning_and_the_change_saved(client, user, mocker):
-    from dataroute.connectors.sources.postgres import PostgresSource
+    from ferryman.connectors.sources.postgres import PostgresSource
 
     mocker.patch.object(PostgresSource, "connect", side_effect=ConnectionError("could not connect to server"))
     mocker.patch.object(PostgresSource, "close")
@@ -1313,7 +1313,7 @@ def test_an_old_server_that_cannot_be_reached_leaves_a_warning_and_the_change_sa
 
 def test_a_dry_run_says_what_a_change_would_restart_and_saves_nothing(client, user, api_engine, mocker):
     # The edit form asks with it first, and confirms a change that restarts pipelines.
-    from dataroute.connectors.sources.postgres import PostgresSource
+    from ferryman.connectors.sources.postgres import PostgresSource
 
     connected = mocker.patch.object(PostgresSource, "connect")
     login(client, user)
@@ -1333,7 +1333,7 @@ def test_a_dry_run_says_what_a_change_would_restart_and_saves_nothing(client, us
     with Session(api_engine) as s:
         from sqlalchemy import func, select
 
-        from dataroute.db.models.audit import AuditEvent
+        from ferryman.db.models.audit import AuditEvent
 
         actions = select(func.count()).where(AuditEvent.action.in_(["connection.update", "pipeline.restart"]))
         assert s.scalar(actions) == 0
@@ -1376,7 +1376,7 @@ def test_an_edit_that_would_stop_a_pipeline_naming_its_own_schema_is_refused(cli
 def test_a_save_must_restart_exactly_the_pipelines_confirmed(client, user, api_engine):
     from sqlalchemy import select
 
-    from dataroute.db.models.audit import AuditEvent
+    from ferryman.db.models.audit import AuditEvent
 
     login(client, user)
     src = client.post("/connections", json=_PG).json()
@@ -1413,7 +1413,7 @@ def test_a_database_name_that_differs_only_in_case_is_another_database(client, u
 def test_a_cdc_source_moved_to_another_schema_keeps_its_slot(client, user, mocker):
     # Same server, same database: the next run takes the slot back, so dropping it would only
     # force another snapshot.
-    from dataroute.connectors.sources.postgres import PostgresSource
+    from ferryman.connectors.sources.postgres import PostgresSource
 
     connected = mocker.patch.object(PostgresSource, "connect")
     login(client, user)
@@ -1428,7 +1428,7 @@ def test_a_cdc_source_moved_to_another_schema_keeps_its_slot(client, user, mocke
 
 
 def test_a_move_forgets_the_columns_the_old_place_was_missing(client, user, api_engine):
-    from dataroute.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline import Pipeline
 
     login(client, user)
     src = client.post("/connections", json=_PG).json()
@@ -1464,7 +1464,7 @@ def test_a_move_s_restart_cannot_be_canceled_or_swapped_for_a_past_run(client, u
 def test_a_move_cleans_up_after_every_source_pipeline_but_warns_only_for_cdc(client, user, mocker):
     # One switched off CDC may not have had the run that drops its slot (Copilot on #159): it is
     # cleaned up too, and a failure there, where there may be nothing to drop, isn't reported.
-    from dataroute.connectors.sources.postgres import PostgresSource
+    from ferryman.connectors.sources.postgres import PostgresSource
 
     connected = mocker.patch.object(PostgresSource, "connect", side_effect=ConnectionError("gone"))
     mocker.patch.object(PostgresSource, "close")
@@ -1498,7 +1498,7 @@ def test_a_source_without_replication_slots_never_says_it_drops_one(client, user
 
 
 def test_a_move_forgets_a_capped_pass_in_progress(client, user, api_engine):
-    from dataroute.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline import Pipeline
 
     login(client, user)
     src = client.post("/connections", json=_PG).json()

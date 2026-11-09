@@ -6,7 +6,7 @@ import type { User } from '../api/client'
 type Role = keyof typeof contract.roles
 
 // Signs a user in for the component under test. A role gets exactly the permissions the
-// server gives it (the contract is generated from engine/src/dataroute/permissions.py); a
+// server gives it (the contract is generated from engine/src/ferryman/permissions.py); a
 // list gets just those, for a case a role doesn't produce.
 export function signInAs(who: Role | string[], over: Partial<User> = {}): User {
   const isRole = typeof who === 'string'

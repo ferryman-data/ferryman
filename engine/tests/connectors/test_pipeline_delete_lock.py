@@ -7,16 +7,16 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from dataroute.api import pipelines as pipelines_service
-from dataroute.db.base import Base
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_run import PipelineRun  # noqa: F401
-from dataroute.db.models.run_claim import RunClaim  # noqa: F401
-from dataroute.db.models.secret import Secret  # noqa: F401
-from dataroute.db.models.tenant import Tenant
-from dataroute.db.models.user import User  # noqa: F401
-from dataroute.enums import (
+from ferryman.api import pipelines as pipelines_service
+from ferryman.db.base import Base
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun  # noqa: F401
+from ferryman.db.models.run_claim import RunClaim  # noqa: F401
+from ferryman.db.models.secret import Secret  # noqa: F401
+from ferryman.db.models.tenant import Tenant
+from ferryman.db.models.user import User  # noqa: F401
+from ferryman.enums import (
     DeleteStrategy, PipelineStatus, ReadStrategy, ScheduleType, WriteMode,
 )
 
@@ -53,7 +53,7 @@ def test_a_status_change_waits_for_a_delete_in_its_final_step(pg_config, mocker)
     Base.metadata.create_all(engine)
     tenant_id, pipeline_id = _seed(engine)
 
-    mocker.patch("dataroute.api.pipelines._connected_destination", return_value=mocker.Mock())
+    mocker.patch("ferryman.api.pipelines._connected_destination", return_value=mocker.Mock())
     holding, release = threading.Event(), threading.Event()
     real_delete_rows = pipelines_service._delete_rows
 
@@ -62,7 +62,7 @@ def test_a_status_change_waits_for_a_delete_in_its_final_step(pg_config, mocker)
         assert release.wait(15), "the test never released the delete"
         real_delete_rows(session, row)
 
-    mocker.patch("dataroute.api.pipelines._delete_rows", side_effect=hold_the_lock)
+    mocker.patch("ferryman.api.pipelines._delete_rows", side_effect=hold_the_lock)
     outcome: dict = {}
 
     def delete():

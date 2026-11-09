@@ -3,13 +3,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataroute.connectors.endpoints import UnresolvedHost, check_endpoint
-from dataroute.errors import PipelineConfigError
+from ferryman.connectors.endpoints import UnresolvedHost, check_endpoint
+from ferryman.errors import PipelineConfigError
 
 
 @pytest.fixture(autouse=True)
 def control_plane(monkeypatch):
-    monkeypatch.setenv("DATAROUTE_DB_URL", "postgresql://u:p@127.0.0.1:5999/dataroute")
+    monkeypatch.setenv("FERRYMAN_DB_URL", "postgresql://u:p@127.0.0.1:5999/ferryman")
 
 
 def test_link_local_addresses_are_refused():
@@ -19,7 +19,7 @@ def test_link_local_addresses_are_refused():
 
 
 def test_the_control_plane_database_server_is_refused():
-    # H-14: any member could point a connection at DataRoute's own database and stream
+    # H-14: any member could point a connection at Ferryman's own database and stream
     # `secrets` / `users` out of it.
     with pytest.raises(PipelineConfigError, match="control-plane"):
         check_endpoint("127.0.0.1", 5999)
@@ -36,7 +36,7 @@ def test_other_ports_and_hosts_are_allowed():
 
 
 def test_control_plane_url_without_a_port_means_5432(monkeypatch):
-    monkeypatch.setenv("DATAROUTE_DB_URL", "postgresql://u:p@127.0.0.1/dataroute")
+    monkeypatch.setenv("FERRYMAN_DB_URL", "postgresql://u:p@127.0.0.1/ferryman")
     with pytest.raises(PipelineConfigError, match="control-plane"):
         check_endpoint("127.0.0.1", 5432)
 
@@ -47,22 +47,22 @@ def test_a_destination_on_the_control_plane_is_refused_by_default():
 
 
 def test_the_deployment_can_allow_destinations_on_the_control_plane(monkeypatch):
-    # Self-hosted users may want results next to DataRoute's own tables. Opt-in, per
+    # Self-hosted users may want results next to Ferryman's own tables. Opt-in, per
     # deployment (environment), and for destinations only.
-    monkeypatch.setenv("DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION", "true")
+    monkeypatch.setenv("FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION", "true")
     assert check_endpoint("127.0.0.1", 5999, destination=True).control_plane is True
     assert check_endpoint("10.0.0.5", 5999, destination=True).control_plane is False
 
 
 def test_allowing_destinations_never_opens_the_control_plane_to_sources(monkeypatch):
     # A source there would stream users and secrets out; the flag must not change that.
-    monkeypatch.setenv("DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION", "true")
+    monkeypatch.setenv("FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION", "true")
     with pytest.raises(PipelineConfigError, match="control-plane"):
         check_endpoint("127.0.0.1", 5999)
 
 
 def test_link_local_stays_refused_for_destinations_when_allowed(monkeypatch):
-    monkeypatch.setenv("DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION", "true")
+    monkeypatch.setenv("FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION", "true")
     with pytest.raises(PipelineConfigError, match="link-local"):
         check_endpoint("169.254.169.254", 5432, destination=True)
 
@@ -77,7 +77,7 @@ def test_an_unresolvable_host_is_refused_and_can_be_retried():
 
 def _resolving(monkeypatch, answers):
     # A name server that answers each lookup of a name with the next address in its list.
-    import dataroute.connectors.endpoints as endpoints
+    import ferryman.connectors.endpoints as endpoints
 
     real = endpoints.socket.getaddrinfo
 
@@ -97,9 +97,9 @@ def test_the_checked_address_is_returned_to_connect_to():
 
 def test_postgres_connects_to_the_address_it_checked_not_the_name(monkeypatch):
     # DNS rebinding: a name answers the check with an allowed address and a second lookup with
-    # DataRoute's own database. libpq gets hostaddr, so it never looks the name up again.
-    import dataroute.connectors.destinations.postgres as dest_mod
-    import dataroute.connectors.sources.postgres as src_mod
+    # Ferryman's own database. libpq gets hostaddr, so it never looks the name up again.
+    import ferryman.connectors.destinations.postgres as dest_mod
+    import ferryman.connectors.sources.postgres as src_mod
 
     for module, cls in ((src_mod, src_mod.PostgresSource), (dest_mod, dest_mod.PostgresDestination)):
         _resolving(monkeypatch, {"rebind.test": ["10.0.0.5", "127.0.0.1"]})
@@ -142,8 +142,8 @@ def _capture(monkeypatch, module):
 
 
 def test_postgres_connectors_check_the_endpoint_before_connecting(monkeypatch):
-    import dataroute.connectors.destinations.postgres as dest_mod
-    import dataroute.connectors.sources.postgres as src_mod
+    import ferryman.connectors.destinations.postgres as dest_mod
+    import ferryman.connectors.sources.postgres as src_mod
 
     for module, cls in ((src_mod, src_mod.PostgresSource), (dest_mod, dest_mod.PostgresDestination)):
         seen = _capture(monkeypatch, module)
@@ -154,8 +154,8 @@ def test_postgres_connectors_check_the_endpoint_before_connecting(monkeypatch):
 
 def test_postgres_connectors_set_a_connect_timeout(monkeypatch):
     # A blackholed host used to hang /test (and its API thread) indefinitely.
-    import dataroute.connectors.destinations.postgres as dest_mod
-    import dataroute.connectors.sources.postgres as src_mod
+    import ferryman.connectors.destinations.postgres as dest_mod
+    import ferryman.connectors.sources.postgres as src_mod
 
     for module, cls in ((src_mod, src_mod.PostgresSource), (dest_mod, dest_mod.PostgresDestination)):
         seen = _capture(monkeypatch, module)
@@ -165,7 +165,7 @@ def test_postgres_connectors_set_a_connect_timeout(monkeypatch):
 
 
 def test_azure_sql_checks_the_endpoint_and_sets_a_login_timeout(monkeypatch):
-    from dataroute.connectors.sources.azure_sql import AzureSqlSource
+    from ferryman.connectors.sources.azure_sql import AzureSqlSource
 
     seen = {}
 

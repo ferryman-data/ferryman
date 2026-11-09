@@ -1,9 +1,9 @@
 import uuid
 
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_slot import PipelineSlot
-from dataroute.slots import unused_slots
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_slot import PipelineSlot
+from ferryman.slots import unused_slots
 
 
 def _pipeline(session, tenant, strategy):

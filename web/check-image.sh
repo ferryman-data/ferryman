@@ -3,8 +3,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-tag="dataroute-web:check-$$"
-net="dataroute-web-check-$$"
+tag="ferryman-web:check-$$"
+net="ferryman-web-check-$$"
 up="$net-upstream"
 web="$net-web"
 fail=0

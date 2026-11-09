@@ -1,0 +1,92 @@
+from datetime import datetime
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Session
+
+from ferryman.checkpoints import since_move
+from ferryman.db.models.alert import AlertDelivery
+from ferryman.db.models.audit import AuditEvent
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.enums import TERMINAL_RUN_STATUSES
+
+PURGE_BATCH = 1000
+
+
+def _protected_runs():
+    # Kept whatever their age: each pipeline's latest run, which the scheduler, the retry rule
+    # and "Last run" read, and its latest run holding checkpoint_data, which is where the next
+    # run takes its watermark or CDC position (executor._load_checkpoint, same order and test,
+    # since the pipeline last moved).
+    # Purging that one would turn an incremental pipeline's next run into a full reload and a
+    # CDC pipeline's into a re-snapshot, silently. Two index probes per pipeline; asking of
+    # every old run whether a newer one existed hashed the whole table per batch (25 s and
+    # more a batch at 3 million runs).
+    def newest(*also):
+        return (
+            sa.select(PipelineRun.id)
+            .where(PipelineRun.pipeline_id == Pipeline.id, *also)
+            .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
+            .limit(1)
+            .correlate(Pipeline)
+            .scalar_subquery()
+        )
+
+    return sa.union_all(
+        sa.select(newest().label("id")).select_from(Pipeline),
+        sa.select(
+            newest(PipelineRun.checkpoint_data.is_not(None), since_move(Pipeline.moved_at)).label("id")
+        ).select_from(Pipeline),
+    ).subquery()
+
+
+def purge_runs(session: Session, cutoff: datetime, limit: int = PURGE_BATCH) -> int:
+    protected = _protected_runs()
+    ids = session.scalars(
+        sa.select(PipelineRun.id)
+        .where(
+            PipelineRun.queued_at < cutoff,
+            PipelineRun.status.in_(list(TERMINAL_RUN_STATUSES)),
+            ~sa.exists().where(protected.c.id == PipelineRun.id),
+        )
+        .limit(limit)
+    ).all()
+    if ids:
+        session.execute(
+            sa.delete(PipelineRun)
+            .where(PipelineRun.id.in_(ids))
+            .execution_options(synchronize_session=False)
+        )
+    session.commit()
+    return len(ids)
+
+
+def purge_audit(session: Session, cutoff: datetime, limit: int = PURGE_BATCH) -> int:
+    ids = session.scalars(
+        sa.select(AuditEvent.id).where(AuditEvent.created_at < cutoff).limit(limit)
+    ).all()
+    if ids:
+        session.execute(
+            sa.delete(AuditEvent)
+            .where(AuditEvent.id.in_(ids))
+            .execution_options(synchronize_session=False)
+        )
+    session.commit()
+    return len(ids)
+
+
+def purge_deliveries(session: Session, cutoff: datetime, limit: int = PURGE_BATCH) -> int:
+    # Pending ones are kept however old: the dispatcher still owes them a send.
+    ids = session.scalars(
+        sa.select(AlertDelivery.id)
+        .where(AlertDelivery.created_at < cutoff, AlertDelivery.status != "pending")
+        .limit(limit)
+    ).all()
+    if ids:
+        session.execute(
+            sa.delete(AlertDelivery)
+            .where(AlertDelivery.id.in_(ids))
+            .execution_options(synchronize_session=False)
+        )
+    session.commit()
+    return len(ids)

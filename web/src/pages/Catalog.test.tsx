@@ -42,9 +42,9 @@ const tables: DestinationTables = {
   cut: false,
   pipelines_shown: true,
   tables: [
-    { name: 'orders', dataroute: true, rows: 1200, pipeline: { id: 'p1', name: 'orders copy' } },
-    { name: 'kept', dataroute: true, rows: null, pipeline: null },
-    { name: 'theirs', dataroute: false, rows: 5, pipeline: null },
+    { name: 'orders', ferryman: true, rows: 1200, pipeline: { id: 'p1', name: 'orders copy' } },
+    { name: 'kept', ferryman: true, rows: null, pipeline: null },
+    { name: 'theirs', ferryman: false, rows: 5, pipeline: null },
   ],
 }
 
@@ -58,7 +58,7 @@ const orders: DestinationTableInfo = {
   key: ['id'],
   rows: 1200,
   bytes: 2048,
-  dataroute: true,
+  ferryman: true,
   pipeline: { id: 'p1', name: 'orders copy' },
   pipelines_shown: true,
 }
@@ -118,7 +118,7 @@ describe('Catalog', () => {
     expect(namespaces).toHaveBeenCalledWith('wh', 'destination')
     expect(await within(pane()).findByRole('heading', { name: 'warehouse' })).toBeInTheDocument()
     expect(within(pane()).getByText('db.internal')).toBeInTheDocument()
-    // What DataRoute writes here, from the control plane.
+    // What Ferryman writes here, from the control plane.
     expect(await within(pane()).findByRole('link', { name: 'orders copy' })).toHaveAttribute(
       'href',
       '/pipelines/p1',
@@ -130,7 +130,7 @@ describe('Catalog', () => {
     await within(pane()).findByText('theirs')
     const rows = within(pane()).getAllByRole('row')
     expect(rows.map((r) => r.textContent)).toEqual([
-      'TableDataRoutePipelineRows',
+      'TableFerrymanPipelineRows',
       'orders—orders copy≈ 1,200',
       'keptNo pipeline——',
       'theirs——≈ 5',
@@ -157,7 +157,7 @@ describe('Catalog', () => {
     expect(within(note).getByRole('img', { name: 'Yes' })).toBeInTheDocument()
   })
 
-  it('marks a table no pipeline writes in the tree, and filters to DataRoute tables', async () => {
+  it('marks a table no pipeline writes in the tree, and filters to Ferryman tables', async () => {
     setup()
     fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
     fireEvent.click(await within(tree()).findByRole('button', { name: 'analytics' }))
@@ -165,7 +165,7 @@ describe('Catalog', () => {
     expect(kept).toHaveTextContent('No pipeline')
     expect(within(tree()).getByRole('button', { name: 'theirs' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('switch', { name: 'Only tables DataRoute writes or wrote' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Only tables Ferryman writes or wrote' }))
     expect(within(tree()).queryByRole('button', { name: 'theirs' })).toBeNull()
     expect(within(pane()).queryByText('theirs')).toBeNull()
     expect(within(tree()).getByRole('button', { name: 'orders' })).toBeInTheDocument()
@@ -177,7 +177,7 @@ describe('Catalog', () => {
       ...tables,
       tables: [
         tables.tables[0],
-        { name: 'refunds', dataroute: true, rows: 3, pipeline: { id: 'p2', name: 'refunds copy' } },
+        { name: 'refunds', ferryman: true, rows: 3, pipeline: { id: 'p2', name: 'refunds copy' } },
       ],
     })
     vi.mocked(api.describeDestinationTable).mockImplementation(async (_c, _n, name) => ({
@@ -223,12 +223,12 @@ describe('Catalog', () => {
     fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
     await within(pane()).findByRole('heading', { name: 'warehouse' })
     expect(api.listTargets).not.toHaveBeenCalled()
-    expect(within(pane()).queryByText('Tables DataRoute writes here')).toBeNull()
+    expect(within(pane()).queryByText('Tables Ferryman writes here')).toBeNull()
 
     fireEvent.click(await within(tree()).findByRole('button', { name: 'analytics' }))
     await within(pane()).findByText('orders')
     expect(within(pane()).queryByText('No pipeline')).toBeNull()
-    expect(within(pane()).getAllByText('DataRoute table')).toHaveLength(2)
+    expect(within(pane()).getAllByText('Ferryman table')).toHaveLength(2)
     expect(within(pane()).queryByRole('columnheader', { name: 'Pipeline' })).toBeNull()
 
     // Opening one keeps the mark, still without naming a pipeline.
@@ -239,7 +239,7 @@ describe('Catalog', () => {
     })
     fireEvent.click(within(tree()).getByRole('button', { name: 'orders' }))
     await within(pane()).findByRole('heading', { name: 'analytics.orders' })
-    expect(within(pane()).getByText('DataRoute table')).toBeInTheDocument()
+    expect(within(pane()).getByText('Ferryman table')).toBeInTheDocument()
     expect(within(pane()).queryByText('No pipeline')).toBeNull()
   })
 
@@ -261,12 +261,12 @@ describe('Catalog', () => {
     vi.mocked(api.listDestinationTables).mockResolvedValue({
       cut: true,
       pipelines_shown: true,
-      tables: [{ name: 'theirs', dataroute: false, rows: null, pipeline: null }],
+      tables: [{ name: 'theirs', ferryman: false, rows: null, pipeline: null }],
     })
-    fireEvent.click(screen.getByRole('switch', { name: 'Only tables DataRoute writes or wrote' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Only tables Ferryman writes or wrote' }))
     fireEvent.click(await within(tree()).findByRole('button', { name: 'Open warehouse' }))
     fireEvent.click(await within(tree()).findByRole('button', { name: 'Open analytics' }))
-    expect(await within(tree()).findByText('No table DataRoute writes or wrote')).toBeInTheDocument()
+    expect(await within(tree()).findByText('No table Ferryman writes or wrote')).toBeInTheDocument()
     expect(within(tree()).getByText('Only the first tables found are listed')).toBeInTheDocument()
   })
 
@@ -278,7 +278,7 @@ describe('Catalog', () => {
     fireEvent.click(node)
     expect(await within(pane()).findByText(/You don't have access to this connection/)).toBeInTheDocument()
     expect(namespaces).not.toHaveBeenCalled()
-    // What DataRoute writes there comes from the control plane, not through the connection.
+    // What Ferryman writes there comes from the control plane, not through the connection.
     expect(await within(pane()).findByRole('link', { name: 'orders copy' })).toBeInTheDocument()
   })
 

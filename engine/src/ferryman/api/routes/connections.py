@@ -1,0 +1,206 @@
+import uuid
+
+from fastapi import APIRouter, Depends, Response
+
+from ferryman.api import audit, cloud_credentials, connection_access as access, connections as svc
+from ferryman.api.deps import get_fernet, get_session, require
+from ferryman.api.schemas import (
+    AccessRoleOut,
+    ConnectionCreate,
+    ConnectionCredentialOut,
+    ConnectionOut,
+    ConnectionRole,
+    ConnectionTestOut,
+    ConnectionUpdate,
+    ConnectionUpdatedOut,
+    DestinationTableInfoOut,
+    DestinationTablesOut,
+    StreamSchemaOut,
+    NamespaceCreate,
+    NamespacesOut,
+    StreamsOut,
+    TargetsOut,
+)
+
+router = APIRouter()
+
+
+def _out(actor, connection: dict) -> dict:
+    return {**connection, "usable": access.can_use(actor, connection["id"], connection["access_roles"])}
+
+
+@router.post("/connections", response_model=ConnectionOut, status_code=201)
+def create(
+    body: ConnectionCreate,
+    actor=Depends(require("connections:create")),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    out = svc.create_connection(db, fernet, actor, body)
+    audit.record(db, actor, "connection.create", "connection", out["id"], out["name"])
+    return _out(actor, out)
+
+
+@router.get("/connections", response_model=list[ConnectionOut])
+def list_connections(actor=Depends(require("connections:view")), db=Depends(get_session)):
+    return [_out(actor, c) for c in svc.list_connections(db, actor.tenant_id)]
+
+
+# Before /connections/{conn_id}, which would read "access-roles" as an id.
+@router.get("/connections/access-roles", response_model=list[AccessRoleOut])
+def access_roles(actor=Depends(require("connections:view")), db=Depends(get_session)):
+    return access.role_options(db, actor.tenant_id)
+
+
+# The cloud credentials the caller may give a connection, for its sign-in choice. Before
+# /connections/{conn_id} too.
+@router.get("/connections/cloud-credentials", response_model=list[ConnectionCredentialOut])
+def usable_cloud_credentials(actor=Depends(require("connections:view")), db=Depends(get_session)):
+    return [
+        {"id": str(c.id), "name": c.name, "provider": c.provider}
+        for c in cloud_credentials.usable_credentials(db, actor)
+    ]
+
+
+@router.get("/connections/{conn_id}", response_model=ConnectionOut)
+def get_connection(conn_id: uuid.UUID, actor=Depends(require("connections:view")), db=Depends(get_session)):
+    return _out(actor, svc.get_connection(db, actor.tenant_id, conn_id))
+
+
+@router.patch("/connections/{conn_id}", response_model=ConnectionUpdatedOut)
+def update_connection(
+    conn_id: uuid.UUID,
+    body: ConnectionUpdate,
+    dry_run: bool = False,
+    actor=Depends(require("connections:update")),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    access.require_use(db, actor, conn_id)
+    out = svc.update_connection(db, fernet, actor, conn_id, body, dry_run=dry_run)
+    if dry_run:
+        return _out(actor, out)
+    changed = audit.changed_fields(body)
+    # The confirmation names pipelines, not a setting of the connection.
+    changed["fields"] = [f for f in changed["fields"] if f != "confirmed_restarts"]
+    audit.record(db, actor, "connection.update", "connection", out["id"], out["name"], changed)
+    for p in out["restarted"]:
+        detail = {"from": "start", "because": "connection.update", "connection_id": out["id"]}
+        audit.record(db, actor, "pipeline.restart", "pipeline", p["id"], p["name"], detail)
+    return _out(actor, out)
+
+
+@router.delete("/connections/{conn_id}", status_code=204)
+def delete_connection(conn_id: uuid.UUID, actor=Depends(require("connections:delete")), db=Depends(get_session)):
+    access.require_use(db, actor, conn_id)
+    before = svc.get_connection(db, actor.tenant_id, conn_id)
+    svc.delete_connection(db, actor.tenant_id, conn_id)
+    audit.record(db, actor, "connection.delete", "connection", conn_id, before["name"])
+    return Response(status_code=204)
+
+
+@router.post("/connections/{conn_id}/test", response_model=ConnectionTestOut)
+def test_connection(
+    conn_id: uuid.UUID,
+    actor=Depends(require("connections:test")),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    access.require_use(db, actor, conn_id)
+    return svc.test_connection(db, fernet, actor.tenant_id, conn_id)
+
+
+@router.get("/connections/{conn_id}/streams", response_model=StreamsOut)
+def streams(
+    conn_id: uuid.UUID,
+    namespace: str | None = None,
+    actor=Depends(require("connections:use")),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    access.require_use(db, actor, conn_id)
+    return svc.list_streams_for(db, fernet, actor.tenant_id, conn_id, namespace)
+
+
+# role: which side's namespaces, for a connection that is both; a destination lists them without
+# its write guards (connect_for_namespaces).
+@router.get("/connections/{conn_id}/namespaces", response_model=NamespacesOut)
+def namespaces(
+    conn_id: uuid.UUID,
+    role: ConnectionRole | None = None,
+    actor=Depends(require("connections:use")),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    access.require_use(db, actor, conn_id)
+    return {"namespaces": svc.list_namespaces_for(db, fernet, actor.tenant_id, conn_id, role)}
+
+
+@router.get("/connections/{conn_id}/targets", response_model=TargetsOut)
+def targets(
+    conn_id: uuid.UUID,
+    actor=Depends(require("connections:use", "pipelines:view")),
+    db=Depends(get_session),
+):
+    return {"targets": svc.list_targets_for(db, actor.tenant_id, conn_id)}
+
+
+# The Catalog (#214): what a destination namespace holds now, metadata only. It uses the
+# connection's credentials, so it is gated as the other lookups are; the pipelines writing each
+# table are named only to someone who may view pipelines.
+@router.get("/connections/{conn_id}/tables", response_model=DestinationTablesOut)
+def destination_tables(
+    conn_id: uuid.UUID,
+    namespace: str,
+    actor=Depends(require("connections:use")),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    access.require_use(db, actor, conn_id)
+    return svc.list_destination_tables(
+        db, fernet, actor.tenant_id, conn_id, namespace, "pipelines:view" in actor.permissions
+    )
+
+
+@router.get("/connections/{conn_id}/table", response_model=DestinationTableInfoOut)
+def destination_table(
+    conn_id: uuid.UUID,
+    namespace: str,
+    name: str,
+    actor=Depends(require("connections:use")),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    access.require_use(db, actor, conn_id)
+    return svc.describe_destination_table(
+        db, fernet, actor.tenant_id, conn_id, namespace, name, "pipelines:view" in actor.permissions
+    )
+
+
+@router.post("/connections/{conn_id}/namespaces", response_model=NamespacesOut, status_code=201)
+def create_namespace(
+    conn_id: uuid.UUID,
+    payload: NamespaceCreate,
+    actor=Depends(require("connections:use", "pipelines:create")),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    access.require_use(db, actor, conn_id)
+    namespaces = svc.create_namespace_for(db, fernet, actor.tenant_id, conn_id, payload.name)
+    audit.record(db, actor, "connection.create_namespace", "connection", conn_id, None, {"namespace": payload.name})
+    return {"namespaces": namespaces}
+
+
+@router.get("/connections/{conn_id}/streams/{stream:path}/schema", response_model=StreamSchemaOut)
+def stream_schema(
+    conn_id: uuid.UUID,
+    stream: str,
+    namespace: str | None = None,
+    options: str | None = None,
+    pipeline_id: uuid.UUID | None = None,
+    actor=Depends(require("connections:use")),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    access.require_use(db, actor, conn_id)
+    return svc.get_stream_schema(db, fernet, actor.tenant_id, conn_id, stream, namespace, options, pipeline_id)

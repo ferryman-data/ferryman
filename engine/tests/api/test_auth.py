@@ -86,7 +86,7 @@ def test_a_successful_login_resets_the_failure_count(client, user):
 def test_unknown_email_costs_a_password_verification(client, mocker):
     # M-02: argon2 ran only for existing accounts (~30ms vs ~1ms), so response time told
     # an attacker which emails exist.
-    import dataroute.api.auth as auth_svc
+    import ferryman.api.auth as auth_svc
 
     spy = mocker.spy(auth_svc, "verify_password")
     r = client.post("/auth/login", json={"email": "nobody@x.com", "password": "pw"})
@@ -163,9 +163,9 @@ def test_a_password_change_that_an_admin_reset_overtook_writes_nothing(client, m
     import sqlalchemy as sa
     from sqlalchemy.orm import Session
 
-    import dataroute.api.auth as auth_svc
-    from dataroute.api.security import hash_password
-    from dataroute.db.models.user import User
+    import ferryman.api.auth as auth_svc
+    from ferryman.api.security import hash_password
+    from ferryman.db.models.user import User
 
     _login(client, member.email, member.password)
     checked = auth_svc.verify_password

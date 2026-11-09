@@ -5,7 +5,7 @@ export interface User {
   role: string
   // /me and login only (MeOut): the tenant the user works in.
   tenant_name?: string
-  // What the user may do (engine/src/dataroute/permissions.py). Hides what they can't use; the
+  // What the user may do (engine/src/ferryman/permissions.py). Hides what they can't use; the
   // API refuses it regardless.
   permissions: string[]
   // The role's display name: ADMIN and MEMBER, or a custom role's name.
@@ -136,12 +136,12 @@ export interface ConnectorCatalogEntry {
 
 export type ConnectionRole = 'source' | 'destination'
 
-// A table in a destination namespace, as the Catalog lists it (#214): `dataroute` when it has
-// DataRoute's two curated columns, `pipeline` the one writing it (looked up only when
+// A table in a destination namespace, as the Catalog lists it (#214): `ferryman` when it has
+// Ferryman's two curated columns, `pipeline` the one writing it (looked up only when
 // `pipelines_shown`), `rows` the database's own estimate.
 export interface DestinationTable {
   name: string
-  dataroute: boolean
+  ferryman: boolean
   rows: number | null
   pipeline: { id: string; name: string } | null
 }
@@ -160,7 +160,7 @@ export interface DestinationTableInfo {
   key: string[]
   rows: number | null
   bytes: number | null
-  dataroute: boolean
+  ferryman: boolean
   pipeline: { id: string; name: string } | null
   pipelines_shown: boolean
 }
@@ -252,7 +252,7 @@ export interface CatalogOptions {
   schedule_types: EnumOption[]
   run_statuses: EnumOption[]
   constraints: MatrixConstraints
-  // DATAROUTE_RUN_TIMEOUT_SECONDS: the limit of a pipeline that sets none.
+  // FERRYMAN_RUN_TIMEOUT_SECONDS: the limit of a pipeline that sets none.
   run_timeout_default_seconds: number
 }
 

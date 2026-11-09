@@ -28,7 +28,7 @@
 
 **How a run reads**
 
-- A run lists its folder in up to `DATAROUTE_BLOB_READ_CONCURRENCY` parts at once (8 by default; Storage's List Blobs `startFrom`), and fetches up to that many files at once, each over a kept-open connection, and takes the folder's rows in order, oldest file first.
+- A run lists its folder in up to `FERRYMAN_BLOB_READ_CONCURRENCY` parts at once (8 by default; Storage's List Blobs `startFrom`), and fetches up to that many files at once, each over a kept-open connection, and takes the folder's rows in order, oldest file first.
 - A request that can't connect, loses its connection, or meets Storage's busy or server errors (408, 429, 5xx) is tried up to five more times over about 30 seconds, or after Storage's `Retry-After`, while a refusal (403, a missing container) fails at once.
 - Every row gets `_file`, `_file_row` and `_file_modified_at`.
 
@@ -80,7 +80,7 @@ Every run compares the source table with the destination table before it reads, 
 **If a column's type changes** is set per pipeline, on the wizard's Behavior step:
 
 - **`STOP`** (the default): the run ends with a configuration error naming the column and both types, and so does every later run until the destination column is changed by hand or the setting is changed.
-- **`REBUILD`**: DataRoute changes the destination column itself, without losing a stored value:
+- **`REBUILD`**: Ferryman changes the destination column itself, without losing a stored value:
   1. **Converted in place** when every stored value converts to the new type and back to itself unchanged (`integer` to `text`, `date` to `timestamp`). A `timestamp` that gains a time zone is read as UTC.
   2. **Otherwise kept:** the column is renamed `<column>_before_<yyyymmdd>`, with its values, and a new `<column>` of the new type is added. The next run reads the whole source, whatever the read strategy (an `INCREMENTAL` pipeline from the beginning, a `CDC` pipeline from a new snapshot), and fills the new column where it is empty, `APPEND` included. Until that run succeeds, every run reads in full.
 
@@ -110,7 +110,7 @@ Some combinations assume a complete snapshot that a partial read can't give, so 
 - Every pipeline needs a primary key: writes are deduplicated on it. The source table's own primary key is used when it has one.
 - When a pipeline's key is changed, the next run gives the PostgreSQL or SQL Server destination table a unique key on the new key columns. It drops the table's old primary key if that could refuse rows the new key allows, and the run's history says so. If something depends on the old primary key (a foreign key), the run stops with a configuration error instead, and the key has to be changed by hand. On SQL Server, a text column that joins the key is changed to a key column's type and case-sensitive collation, as one is made; one already holding values longer than 450 characters stops the run. On PostgreSQL, once the old primary key is gone, a row with no value in a key column stops the run with a configuration error, where it would otherwise be added again on every run. On a Delta table, such a row always stops the run. On a Delta table, a column that leaves the key allows nulls again.
 
-Destination tables carry two columns added by DataRoute: `_extracted_at` (when the row was read) and `_deleted_at` (set by `SOFT_DELETE`; `NULL` for live rows, so filter on `_deleted_at IS NULL` downstream). A source column with either name, or starting with `_dr_`, is refused.
+Destination tables carry two columns added by Ferryman: `_extracted_at` (when the row was read) and `_deleted_at` (set by `SOFT_DELETE`; `NULL` for live rows, so filter on `_deleted_at IS NULL` downstream). A source column with either name, or starting with `_dr_`, is refused.
 
 Under `SOFT_DELETE`, `_deleted_at` is set when the row was first found deleted, and cleared when the row comes back. `FULL_LOAD` marks the rows a run no longer finds. `CDC` and `CHANGE_TRACKING` mark the rows the source deletes. A source `TRUNCATE` (Postgres `CDC`) marks every row not inserted again after it. A re-snapshot (a first run, a restart, a lost position) marks the rows the source no longer has. A delete for a row the destination never had is skipped, never written as a row holding only its key.
 
@@ -155,9 +155,9 @@ On the source database, for `CHANGE_TRACKING`:
   ```
 - The source user allowed to read the table's changes (besides `SELECT`):
   ```sql
-  GRANT VIEW CHANGE TRACKING ON [dbo].[orders] TO [dataroute]
+  GRANT VIEW CHANGE TRACKING ON [dbo].[orders] TO [ferryman]
   ```
 
-DataRoute never runs these itself: turning change tracking on for a table needs `ALTER` on it, and takes a lock that blocks the table's readers and writers until it is done. Pre-flight checks each one, and so does every run; one that is missing stops the run as a configuration error whose message gives the statement to run, with the database, table and user filled in. Running the statements is the same on SQL Server, Azure SQL Database and Azure SQL Managed Instance.
+Ferryman never runs these itself: turning change tracking on for a table needs `ALTER` on it, and takes a lock that blocks the table's readers and writers until it is done. Pre-flight checks each one, and so does every run; one that is missing stops the run as a configuration error whose message gives the statement to run, with the database, table and user filled in. Running the statements is the same on SQL Server, Azure SQL Database and Azure SQL Managed Instance.
 
 The first run reads the table whole and records change tracking's version, and each later run reads the rows changed after it, in one snapshot transaction: a row's current values for an insert or an update, its key for a delete, and a key that changed as a delete of the old key and an insert of the new one. A run that finds its version older than what change tracking still keeps (the pipeline paused for longer than `CHANGE_RETENTION`, or change tracking turned off and on for the table), or newer than the database's (restored from an older backup), reads the table whole again and deletes, under `HARD_DELETE`, the rows the source no longer has, as a CDC pipeline re-snapshots. Keep `CHANGE_RETENTION` longer than the longest a pipeline might be paused or failing. A view can't be change-tracked: read its table.

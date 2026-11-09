@@ -6,10 +6,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from dataroute.api.app import create_app
-from dataroute.api.throttle import KeyRateLimit
-from dataroute.config import Settings
-from dataroute.db.models.audit import AuditEvent
+from ferryman.api.app import create_app
+from ferryman.api.throttle import KeyRateLimit
+from ferryman.config import Settings
+from ferryman.db.models.audit import AuditEvent
 
 from tests.api.test_api_keys import _bearer, _create, _key
 from tests.api.conftest import login
@@ -21,7 +21,7 @@ def _from(new_client, host, app=None):
 
 
 def _count(outcome):
-    return REGISTRY.get_sample_value("dataroute_api_key_auth_total", {"outcome": outcome}) or 0.0
+    return REGISTRY.get_sample_value("ferryman_api_key_auth_total", {"outcome": outcome}) or 0.0
 
 
 def test_a_key_works_only_from_its_allowed_addresses(client, user, api_engine, fernet_key, new_client):
@@ -114,7 +114,7 @@ def test_another_tenant_s_key_cannot_be_changed(client, user, new_client):
 
 
 def _behind_proxies(new_client, api_engine, fernet_key, trusted: str, sender: str):
-    # What dataroute.api.__main__ does: uvicorn wraps the app in its proxy-headers middleware
+    # What ferryman.api.__main__ does: uvicorn wraps the app in its proxy-headers middleware
     # with forwarded_allow_ips=Settings.trusted_proxies.
     settings = Settings(trusted_proxies=trusted)
     app = ProxyHeadersMiddleware(

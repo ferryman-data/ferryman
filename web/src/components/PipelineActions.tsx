@@ -184,7 +184,7 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
           </label>
           {dropTable && (
             <p className="warn-line">
-              The table and all rows in it are destroyed. DataRoute may not have created this table.
+              The table and all rows in it are destroyed. Ferryman may not have created this table.
             </p>
           )}
         </ConfirmDialog>

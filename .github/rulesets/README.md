@@ -9,7 +9,7 @@ GitHub restricts both classic branch protection and rulesets to Pro on private
 repositories, so applying it currently fails:
 
 ```
-GET /repos/nathan-sauer/DataRoute/rulesets
+GET /repos/ferryman-data/ferryman/rulesets
 403 Upgrade to GitHub Pro or make this repository public to enable this feature.
 ```
 
@@ -20,11 +20,11 @@ that opt in, and it cannot see the GitHub web UI.
 ## Applying it
 
 ```bash
-gh api --method POST repos/nathan-sauer/DataRoute/rulesets --input .github/rulesets/master.json
+gh api --method POST repos/ferryman-data/ferryman/rulesets --input .github/rulesets/master.json
 ```
 
 To update an existing ruleset instead of creating a second one, find its id with
-`gh api repos/nathan-sauer/DataRoute/rulesets` and `PUT` to `.../rulesets/{id}`.
+`gh api repos/ferryman-data/ferryman/rulesets` and `PUT` to `.../rulesets/{id}`.
 
 Set `"enforcement": "evaluate"` for a dry run — GitHub records what *would* have been
 blocked without blocking it — then switch to `"active"`.

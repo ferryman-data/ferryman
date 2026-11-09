@@ -4,12 +4,12 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.tenant import Tenant
-from dataroute.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
-from dataroute.api import flow as flow_service
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.tenant import Tenant
+from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
+from ferryman.api import flow as flow_service
 from tests.api.conftest import login
 
 

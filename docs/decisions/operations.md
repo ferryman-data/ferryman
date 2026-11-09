@@ -109,3 +109,16 @@ The reproduction was `DATAROUTE_WORKER_HEARTBEAT_SECONDS=9999 DATAROUTE_SECRET_K
 `ValidationError.errors()` still returns the input. Nothing in the engine logs it for `Settings`; the two `errors()` callers handle request bodies.
 
 `test_a_settings_error_names_the_problem_without_echoing_any_value` formats the exception the way the log does. It covers a model validator, a bound and a parse error, and fails without the setting.
+
+## Renamed to Ferryman (2026-11-09)
+
+- **Asked for:** rename the product from DataRoute to Ferryman, now that the repository belongs to the `ferryman-data` organization (and is renamed `ferryman` once this merges). The decision records and the changelog keep the old name, as written.
+- **Renamed:** the Python package (`ferryman`, distribution `ferryman-engine`) and its commands, the settings prefix (`FERRYMAN_`, env-backed secrets `FERRYMAN_SECRET_<NAME>` included), the metrics (`ferryman_*`), the images (`ghcr.io/ferryman-data/ferryman-*`), the Catalog API's `ferryman` field, the alert texts and `User-Agent`, the STS session name, the CDC run's logical-message prefix (written and read within one run, so an old marker in the stream is skipped like any other message), the guide's title and base path, and the compose stack's database, reader login and seed users.
+- **No fallback, but no silence either.** The old prefix is never read. A setting left behind would silently take its default: `DATAROUTE_RUN_RETENTION_DAYS` going back to 90 purges older run history for good, and `DATAROUTE_TRUSTED_PROXIES` going back to `127.0.0.1` changes the client address that API keys' `allowed_ips` and the sign-in limit see. So `Settings`, and the migrations (which don't build it), refuse to start while any `DATAROUTE_*` variable is set, naming each one and never its value (`config.refuse_old_names`).
+- **Kept, because they are stored outside the control plane:**
+  - a rebuild's markers on users' tables: the comments `DataRoute: refilling` and `DataRoute: kept`, SQL Server's extended property `DataRoute` and Delta's metadata key `dataroute`. Renamed, a rebuild in progress at the upgrade would never be refilled;
+  - `dr_slot_<id>` replication slots on source databases: renamed, every CDC pipeline would leave its old slot holding WAL and re-snapshot;
+  - the `drk_` key prefix, which every issued key carries; the `_dr_` staging columns; the SPA's `dr-theme` and `dr-pipeline-draft` storage keys;
+  - the compose SQL Server's `sa` password, which a volume keeps from its first start.
+- **Existing compose volumes** keep a database named `dataroute`, since `POSTGRES_DB` acts only on an empty volume; the guide's Running locally page gives the `ALTER DATABASE … RENAME` for keeping one. A production database's name is whatever its URL says, and needs no change.
+- **Not checked here:** there was no Docker in the session, so the Postgres, SQL Server and Azurite tests, the end-to-end specs and the screenshots weren't run; the screenshots still show the old name until they are retaken. Whether GitHub redirects the old Pages address and the old `ghcr.io/nathan-sauer/dataroute-*` images was not verified.

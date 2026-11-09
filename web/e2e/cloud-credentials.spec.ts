@@ -72,7 +72,7 @@ test('a connection signs in with a cloud credential, which then cannot be delete
   await page.getByRole('textbox', { name: 'Host' }).fill('prod.postgres.database.azure.com')
   await page.getByRole('textbox', { name: 'Database' }).fill('app')
   await page.getByRole('radio', { name: 'require', exact: true }).check()
-  await page.getByRole('textbox', { name: 'User' }).fill('dataroute-app')
+  await page.getByRole('textbox', { name: 'User' }).fill('ferryman-app')
   await page.getByRole('radio', { name: /^Cloud credential/ }).check()
   await expect(page.getByRole('textbox', { name: 'Password' })).toHaveCount(0)
   await page.getByRole('combobox', { name: 'Cloud credential' }).click()

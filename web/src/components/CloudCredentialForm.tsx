@@ -47,7 +47,7 @@ const FIELDS: Record<CloudProvider, { fields: Field[]; secret: string; identity:
         key: 'role_arn',
         label: 'Role to assume',
         hint: 'Optional. Sign in as this IAM role, with the key only able to assume it.',
-        placeholder: 'arn:aws:iam::123456789012:role/dataroute',
+        placeholder: 'arn:aws:iam::123456789012:role/ferryman',
         optional: true,
       },
     ],

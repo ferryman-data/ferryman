@@ -11,7 +11,7 @@ export default function RecordTotals({ stats }: { stats: RunStats | null }) {
   const runs = stats
     ? `${count(stats.succeeded_runs)} successful ${stats.succeeded_runs === 1 ? 'run' : 'runs'}`
     : ''
-  // Older runs may have been purged (DATAROUTE_RUN_RETENTION_DAYS), so the totals say where
+  // Older runs may have been purged (FERRYMAN_RUN_RETENTION_DAYS), so the totals say where
   // they start rather than reading as all-time.
   const counted = stats?.counted_since ? `${runs} since ${shortWhen(stats.counted_since)}` : runs
   const changes = !stats

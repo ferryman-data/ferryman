@@ -1,7 +1,7 @@
 """Add a per-pipeline run time limit
 
 A run stuck inside a connector call kept its claim, and so its pipeline, forever. NULL on every
-existing pipeline: it takes the deployment's DATAROUTE_RUN_TIMEOUT_SECONDS until set.
+existing pipeline: it takes the deployment's FERRYMAN_RUN_TIMEOUT_SECONDS until set.
 
 Revision ID: 0016
 Revises: 0015

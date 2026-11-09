@@ -2,12 +2,12 @@ import uuid
 
 from sqlalchemy.orm import Session
 
-from dataroute.api.places import moved, target_label
-from dataroute.connectors.destinations.postgres import PostgresDestination
-from dataroute.connectors.sources.postgres import PostgresSource
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.enums import DeleteStrategy, PipelineStatus, ReadStrategy, ScheduleType, WriteMode
+from ferryman.api.places import moved, target_label
+from ferryman.connectors.destinations.postgres import PostgresDestination
+from ferryman.connectors.sources.postgres import PostgresSource
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, ScheduleType, WriteMode
 
 _CFG = {"host": "h", "port": 5432, "dbname": "d"}
 
@@ -53,8 +53,8 @@ def test_target_label_joins_a_namespace_when_there_is_one():
 
 
 def test_same_place_folds_case_only_where_the_database_does():
-    from dataroute.api.places import same_place
-    from dataroute.connectors.destinations.azure_sql import AzureSqlDestination
+    from ferryman.api.places import same_place
+    from ferryman.connectors.destinations.azure_sql import AzureSqlDestination
 
     # SQL Server under its default collation: dbo.Orders and DBO.orders are one table.
     assert same_place(AzureSqlDestination(), ("dbo", "Orders"), ("DBO", "orders"))
@@ -75,8 +75,8 @@ def _sqlserver_pipeline(s, tenant_id, conn, table):
 
 def test_a_sqlserver_table_another_pipeline_writes_is_found_whatever_its_case(api_engine, tenant):
     # #158: the duplicate-target check, the drop-table guard and a move's checks all ask this.
-    from dataroute.api.places import others_writing
-    from dataroute.connectors.destinations.azure_sql import AzureSqlDestination
+    from ferryman.api.places import others_writing
+    from ferryman.connectors.destinations.azure_sql import AzureSqlDestination
 
     s = Session(api_engine)
     conn = Connection(
@@ -94,9 +94,9 @@ def test_a_pipeline_may_not_write_the_table_it_reads_in_another_case_on_sqlserve
     import pytest
     from fastapi import HTTPException
 
-    from dataroute.api.places import assert_not_its_source
-    from dataroute.connectors.destinations.azure_sql import AzureSqlDestination
-    from dataroute.connectors.sources.azure_sql import AzureSqlSource
+    from ferryman.api.places import assert_not_its_source
+    from ferryman.connectors.destinations.azure_sql import AzureSqlDestination
+    from ferryman.connectors.sources.azure_sql import AzureSqlSource
 
     conn = Connection(id=uuid.uuid4(), name="sql", connector="azuresql", config={"server": "s", "database": "d"})
     with pytest.raises(HTTPException) as refused:
@@ -117,10 +117,10 @@ def test_a_blob_folder_sent_with_slashes_is_the_folder_it_names():
     import pytest
     from fastapi import HTTPException
 
-    from dataroute.api.places import assert_not_its_source
-    from dataroute.connectors.destinations.azure_blob import AzureBlobDestination
-    from dataroute.connectors.sources.azure_blob import AzureBlobSource
-    from dataroute.connectors.validation import effective_source
+    from ferryman.api.places import assert_not_its_source
+    from ferryman.connectors.destinations.azure_blob import AzureBlobDestination
+    from ferryman.connectors.sources.azure_blob import AzureBlobSource
+    from ferryman.connectors.validation import effective_source
 
     conn = Connection(id=uuid.uuid4(), name="lake", connector="azureblob", config={"account": "a", "container": "raw"})
     assert effective_source(AzureBlobSource(), conn.config, None, "/orders/") == ("raw", "orders")
@@ -136,12 +136,12 @@ def test_preflight_checks_a_schema_exists_by_its_exact_name_even_on_sqlserver(mo
     # beside a listed SALES on a database whose collation is case-sensitive, and the run, which
     # checks the exact name (executor._require_namespace), would then end CONFIG_ERROR (Copilot's
     # reviews of #168).
-    from dataroute.api.pipelines import _destination_problem
-    from dataroute.connectors.destinations.azure_sql import AzureSqlDestination
+    from ferryman.api.pipelines import _destination_problem
+    from ferryman.connectors.destinations.azure_sql import AzureSqlDestination
 
     listed = mocker.Mock()
     listed.list_namespaces.return_value = ["SALES"]
-    mocker.patch("dataroute.api.pipelines._connected_destination", return_value=listed)
+    mocker.patch("ferryman.api.pipelines._connected_destination", return_value=listed)
     sql = Connection(id=uuid.uuid4(), name="sql", connector="azuresql", config={"server": "s", "database": "d"})
 
     assert "does not exist" in _destination_problem(

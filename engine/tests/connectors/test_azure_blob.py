@@ -29,21 +29,21 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from deltalake import DeltaTable, write_deltalake
 
-from dataroute.connectors.base import JsonText
-from dataroute.connectors.destinations.postgres import PostgresDestination
-from dataroute.connectors import blob, endpoints
-from dataroute.connectors.endpoints import Endpoint
-from dataroute.connectors.registry import ConnectorRegistry
-from dataroute.connectors.sources import azure_blob
-from dataroute.connectors.sources.azure_blob import AzureBlobSource
-from dataroute.connectors.validation import apply_read_options, validate_source_stream
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.run_claim import RunClaim
-from dataroute.enums import DeleteStrategy, DiscoveryMode, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
-from dataroute.errors import PipelineConfigError
-from dataroute.worker.executor import RunExecutor
+from ferryman.connectors.base import JsonText
+from ferryman.connectors.destinations.postgres import PostgresDestination
+from ferryman.connectors import blob, endpoints
+from ferryman.connectors.endpoints import Endpoint
+from ferryman.connectors.registry import ConnectorRegistry
+from ferryman.connectors.sources import azure_blob
+from ferryman.connectors.sources.azure_blob import AzureBlobSource
+from ferryman.connectors.validation import apply_read_options, validate_source_stream
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.run_claim import RunClaim
+from ferryman.enums import DeleteStrategy, DiscoveryMode, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
+from ferryman.errors import PipelineConfigError
+from ferryman.worker.executor import RunExecutor
 
 NOW = datetime(2026, 10, 26, 12, 0, 0, tzinfo=timezone.utc)
 HOST = "acct.blob.core.windows.net"
@@ -366,7 +366,7 @@ def https_storage(storage, mocker, tmp_path):
 def test_a_read_keeps_a_connection_open_for_each_file_fetched_at_once(https_storage, monkeypatch, concurrency):
     # A new connection per file stalled one connect past its timeout on a large container; files
     # fetched ahead each keep a connection of their own, never one per file.
-    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", str(concurrency))
+    monkeypatch.setenv("FERRYMAN_BLOB_READ_CONCURRENCY", str(concurrency))
     for i in range(30):
         https_storage.put(f"2026/05/{i:02}.json", b'{"id": %d}' % i, NOW - timedelta(hours=1, minutes=i))
     source = _source(options={"file_format": "json"})
@@ -892,7 +892,7 @@ def _fetches_at_once(storage, slow=()):
 def test_files_are_fetched_at_once_and_their_rows_come_in_the_folders_order(storage, monkeypatch, concurrency):
     # The newer file's row wins a key and a capped read stops at a file's end, so the order holds
     # however the fetches finish.
-    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", str(concurrency))
+    monkeypatch.setenv("FERRYMAN_BLOB_READ_CONCURRENCY", str(concurrency))
     for i in range(12):
         storage.put(f"sales/{i:02}.csv", f"id\n{i}\n".encode(), NOW - timedelta(hours=2) + timedelta(minutes=i))
     source = _source()
@@ -904,7 +904,7 @@ def test_files_are_fetched_at_once_and_their_rows_come_in_the_folders_order(stor
 
 
 def test_a_file_that_fails_fails_the_read_after_the_rows_before_it(storage, monkeypatch):
-    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", "4")
+    monkeypatch.setenv("FERRYMAN_BLOB_READ_CONCURRENCY", "4")
     for i in range(6):
         storage.put(f"sales/{i}.csv", f"id\n{i}\n".encode(), NOW - timedelta(hours=1) + timedelta(minutes=i))
     source = _source()
@@ -926,7 +926,7 @@ def test_a_file_that_fails_fails_the_read_after_the_rows_before_it(storage, monk
 
 def test_a_file_fetched_ahead_past_the_cap_never_fails_the_run(storage, monkeypatch):
     # The cap is checked before a file's fetch is waited on: a file the run doesn't take can't fail it.
-    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", "4")
+    monkeypatch.setenv("FERRYMAN_BLOB_READ_CONCURRENCY", "4")
     t = NOW - timedelta(hours=1)
     storage.put("sales/a.csv", b"id\n1\n2\n", t - timedelta(minutes=2))
     storage.put("sales/b.csv", b"id\n3\n", t - timedelta(minutes=1))
@@ -939,7 +939,7 @@ def test_a_file_fetched_ahead_past_the_cap_never_fails_the_run(storage, monkeypa
 
 
 def test_a_large_file_is_read_as_it_streams_among_files_fetched_ahead(storage, monkeypatch, mocker):
-    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", "4")
+    monkeypatch.setenv("FERRYMAN_BLOB_READ_CONCURRENCY", "4")
     mocker.patch.object(azure_blob, "_PREFETCH_FILE_BYTES", 10)
     t = NOW - timedelta(hours=1)
     storage.put("sales/a.csv", b"id\n1\n", t - timedelta(minutes=3))
@@ -975,7 +975,7 @@ def test_a_folder_is_listed_in_ranges_at_once_each_name_once(storage):
 
 
 def test_a_read_lists_its_folder_in_ranges_on_its_threads(storage, monkeypatch):
-    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", "4")
+    monkeypatch.setenv("FERRYMAN_BLOB_READ_CONCURRENCY", "4")
     storage.page_size = 10
     for i in range(200):
         storage.put(f"sales/{i:04}.csv", f"id\n{i}\n".encode(), NOW - timedelta(hours=1))
@@ -1057,7 +1057,7 @@ def test_a_split_point_lies_between_its_bounds(low, high, expected):
 def test_a_read_after_discover_lists_the_folder_once(storage, monkeypatch):
     # A listing is a request per page of 5,000 names, minutes for a large folder: the run's read
     # takes the one its discover made. Another read lists again.
-    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", "1")
+    monkeypatch.setenv("FERRYMAN_BLOB_READ_CONCURRENCY", "1")
     storage.page_size = 2
     for i in range(5):
         storage.put(f"sales/{i}.csv", f"id\n{i}\n".encode(), NOW - timedelta(hours=1) + timedelta(minutes=i))
@@ -1321,7 +1321,7 @@ def test_incremental_by_any_other_column_is_refused(storage):
 def _read_capped(source, limit, stream="sales"):
     # Capped runs until one reads to the end, each from where the last stopped, the position
     # round-tripped through the checkpoint as the executor stores it.
-    from dataroute.worker.executor import _serialize_cursor
+    from ferryman.worker.executor import _serialize_cursor
 
     state, chunks = {**_incremental(), "row_limit": limit, "key_columns": ["_file_path", "_row_number"]}, []
     for _ in range(20):  # a position that doesn't move would read the same files forever

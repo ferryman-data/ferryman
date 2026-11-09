@@ -1,8 +1,8 @@
 import psycopg2
 import pytest
 
-from dataroute.connectors.sources.postgres import PostgresSource
-from dataroute.enums import ReadStrategy
+from ferryman.connectors.sources.postgres import PostgresSource
+from ferryman.enums import ReadStrategy
 
 
 def _exec(config, sql):
@@ -367,7 +367,7 @@ def test_cdc_prerequisites_report_a_server_without_logical_decoding(pg_config):
 def _read_capped(pg_config, state):
     # One capped run: the rows it read and where it stopped, round-tripped through the
     # checkpoint as the executor stores it.
-    from dataroute.worker.executor import _serialize_cursor
+    from ferryman.worker.executor import _serialize_cursor
 
     src = PostgresSource()
     src.connect(pg_config)

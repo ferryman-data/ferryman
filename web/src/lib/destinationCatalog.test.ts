@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Connection, ConnectorCatalogEntry } from '../api/client'
-import { approxRows, destinationGroups, isDataRoutes, sizeText, tableMark } from './destinationCatalog'
+import { approxRows, destinationGroups, isFerrymans, sizeText, tableMark } from './destinationCatalog'
 
 const conn = (name: string, connector: string, roles: Connection['roles'] = ['destination']) =>
   ({ id: name, name, connector, roles }) as Connection
@@ -36,16 +36,16 @@ describe('tableMark', () => {
   const pipeline = { id: 'p1', name: 'orders' }
 
   it('says a pipeline writes it, or that none does, only when pipelines were looked up', () => {
-    expect(tableMark({ dataroute: true, pipeline }, true)).toBe('written')
-    expect(tableMark({ dataroute: true, pipeline: null }, true)).toBe('no-pipeline')
-    expect(tableMark({ dataroute: true, pipeline: null }, false)).toBe('dataroute')
-    expect(tableMark({ dataroute: false, pipeline: null }, true)).toBeNull()
+    expect(tableMark({ ferryman: true, pipeline }, true)).toBe('written')
+    expect(tableMark({ ferryman: true, pipeline: null }, true)).toBe('no-pipeline')
+    expect(tableMark({ ferryman: true, pipeline: null }, false)).toBe('ferryman')
+    expect(tableMark({ ferryman: false, pipeline: null }, true)).toBeNull()
   })
 
-  it('keeps tables DataRoute writes or wrote for the filter', () => {
-    expect(isDataRoutes({ dataroute: false, pipeline })).toBe(true)
-    expect(isDataRoutes({ dataroute: true, pipeline: null })).toBe(true)
-    expect(isDataRoutes({ dataroute: false, pipeline: null })).toBe(false)
+  it('keeps tables Ferryman writes or wrote for the filter', () => {
+    expect(isFerrymans({ ferryman: false, pipeline })).toBe(true)
+    expect(isFerrymans({ ferryman: true, pipeline: null })).toBe(true)
+    expect(isFerrymans({ ferryman: false, pipeline: null })).toBe(false)
   })
 })
 

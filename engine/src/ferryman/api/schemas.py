@@ -1,0 +1,754 @@
+from datetime import datetime
+import uuid
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field, StringConstraints, model_validator
+
+from ferryman.db.models.pipeline import DEFAULT_MAX_RETRIES, DEFAULT_RETRY_DELAY_SECONDS
+
+# An email is stored and looked up trimmed and lowercase, so Bob@Example.com and
+# bob@example.com are one user (users.email is unique only exactly).
+SignInEmail = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True)]
+# A shape check, not full validation (that needs email-validator): it stops empty and
+# obviously unusable addresses. Logins are by email alone, so a user can't be created
+# without one that works.
+Email = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, to_lower=True, min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+$"
+    ),
+]
+
+
+# A name is stored trimmed. Blank once trimmed, or longer than its column, it is refused here:
+# Postgres answered a name past its column with a 500, and SQLite, under the tests, with nothing.
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+ShortName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+RoleName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+Stream = Annotated[str, Field(min_length=1, max_length=255)]
+RoleDescription = Annotated[str, Field(max_length=255)]
+
+
+class LoginRequest(BaseModel):
+    email: SignInEmail
+    password: str
+
+NewPassword = Annotated[str, Field(min_length=8, max_length=1024)]
+# A run's time limit: at least a minute (it is checked once per heartbeat, every 30 s by
+# default) and at most 30 days. Strict, so "3600" is refused rather than coerced.
+RunTimeout = Annotated[int, Field(strict=True, ge=60, le=30 * 86_400)]
+# The most rows one INCREMENTAL run reads (Pipeline.max_rows_per_run).
+RowCap = Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
+# How often a failed run is retried, and the wait before the first retry, which doubles with each
+# attempt; api/pipelines._check_retries bounds the last wait. web/src/lib/schedule.ts keeps the same.
+MaxRetries = Annotated[int, Field(strict=True, ge=0, le=10)]
+RetryDelay = Annotated[int, Field(strict=True, ge=1, le=3600)]
+
+
+class UserCreate(BaseModel):
+    email: Email
+    password: NewPassword
+    role: str = "MEMBER"
+
+
+class PasswordReset(BaseModel):
+    password: NewPassword
+
+
+class OwnPasswordChange(BaseModel):
+    current_password: str
+    new_password: NewPassword
+
+
+class RoleChange(BaseModel):
+    role: str
+
+
+class UserOut(BaseModel):
+    id: uuid.UUID
+    email: str
+    tenant_id: uuid.UUID
+    # ADMIN, MEMBER or a custom role's id; role_name is what to show.
+    role: str
+    role_name: str
+
+    model_config = {"from_attributes": True}
+
+
+class MeOut(UserOut):
+    # The signed-in user's own view: the SPA shows the organization (the tenant) by name.
+    tenant_name: str
+    # What this user may do; the SPA hides what it can't, the API refuses it regardless.
+    permissions: list[str]
+
+
+class OrganizationUpdate(BaseModel):
+    name: Name
+
+
+class OrganizationOut(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
+ConnectionRole = Literal["source", "destination"]
+
+
+class ConnectionCreate(BaseModel):
+    name: Name
+    # What pipelines may do with it: read from it, write to it, or both, as its connector allows.
+    roles: list[ConnectionRole] = Field(min_length=1)
+    connector: str
+    config: dict
+    # Roles, besides Admin, that may use it; None is everyone with connections:use.
+    access_roles: list[str] | None = None
+    # A cloud credential to sign in with instead of a password.
+    cloud_credential_id: uuid.UUID | None = None
+
+
+class ConnectionUpdate(BaseModel):
+    name: Name
+    config: dict  # the connector is immutable; secret fields may be kv: refs (kept) or plaintext
+    # Omitted keeps the stored roles; a role pipelines use can't be taken away.
+    roles: list[ConnectionRole] | None = Field(default=None, min_length=1)
+    # Omitted keeps the stored list; an explicit null opens the connection to everyone again.
+    access_roles: list[str] | None = None
+    # Omitted keeps the stored credential; an explicit null signs in with a password again.
+    cloud_credential_id: uuid.UUID | None = None
+    # The pipelines the user confirmed this change restarts, from its dry run: when sent, a save
+    # that would restart any others is refused, so nothing restarts unnamed. Never stored.
+    confirmed_restarts: list[uuid.UUID] | None = None
+
+
+class ConnectionCredentialOut(BaseModel):
+    # A cloud credential as a connection shows it: which one, never its settings.
+    id: str
+    name: str
+    provider: str
+
+
+class ConnectionOut(BaseModel):
+    id: str
+    name: str
+    roles: list[ConnectionRole]
+    connector: str
+    config: dict  # x-secret values are kv: references, never plaintext
+    # Opaque: equal for connections that reach one database. Compare it, never read it.
+    database_key: str
+    # Where it points, from the settings its connector names: the first database setting (host,
+    # server, account) and the namespace it sets. None when unset or the connector says nothing.
+    server: str | None = None
+    namespace: str | None = None
+    access_roles: list[str] | None
+    cloud_credential: ConnectionCredentialOut | None
+    usable: bool  # whether the caller may use it (connection_access.can_use)
+
+
+class RestartedPipelineOut(BaseModel):
+    id: str
+    name: str
+    ends: list[ConnectionRole]  # which of its ends the change moves
+    drops_slot: bool  # a CDC source: its replication slot on the old server is dropped
+    deletes_missing: bool  # CDC with HARD_DELETE: the destination loses rows the new source lacks
+
+
+class ConnectionUpdatedOut(ConnectionOut):
+    # The pipelines the change moved to another place, restarted from the beginning, and what
+    # couldn't be cleaned up after them (a replication slot on the old server). A dry run says
+    # what it would restart and saves nothing.
+    restarted: list[RestartedPipelineOut]
+    warnings: list[str]
+
+
+class AccessRoleOut(BaseModel):
+    key: str
+    name: str
+
+
+class PipelineValidateRequest(BaseModel):
+    source_connection_id: uuid.UUID
+    destination_connection_id: uuid.UUID
+    read_strategy: str
+    write_mode: str
+    delete_strategy: str
+    primary_key_columns: list[str]
+    # With a stream, pre-flight also connects to the source and runs the worker's checks
+    # (table exists, cursor column, unique key, CDC server settings).
+    stream: Stream | None = None
+    read_config: dict | None = None
+    target_config: dict | None = None
+    max_rows_per_run: RowCap | None = None
+    # Checked as create checks them when sent; the wizard asks before the schedule is chosen.
+    schedule_type: str | None = None
+    schedule_config: dict | None = None
+    # As create takes them: not sent is the default, null is refused.
+    max_retries: MaxRetries = DEFAULT_MAX_RETRIES
+    retry_delay_seconds: RetryDelay = DEFAULT_RETRY_DELAY_SECONDS
+
+
+class PipelineCreate(BaseModel):
+    name: Name
+    description: str | None = None
+    source_connection_id: uuid.UUID
+    destination_connection_id: uuid.UUID
+    stream: Stream
+    read_strategy: str
+    write_mode: str
+    delete_strategy: str
+    primary_key_columns: list[str]
+    read_config: dict | None = None
+    target_config: dict | None = None
+    # What a run does when a source column's type changes incompatibly: STOP or REBUILD.
+    type_change: str = "STOP"
+    schedule_type: str
+    schedule_config: dict | None = None
+    # None: the deployment's default (FERRYMAN_RUN_TIMEOUT_SECONDS).
+    run_timeout_seconds: RunTimeout | None = None
+    # INCREMENTAL only; None: no cap.
+    max_rows_per_run: RowCap | None = None
+    max_retries: MaxRetries = DEFAULT_MAX_RETRIES
+    retry_delay_seconds: RetryDelay = DEFAULT_RETRY_DELAY_SECONDS
+
+
+class PipelineUpdate(BaseModel):
+    # Every field optional: the service uses exclude_unset so "not sent" differs from
+    # "explicitly null". The route (connections, stream) and status are deliberately
+    # absent — changing them would retarget the destination table.
+    name: Name | None = None
+    description: str | None = None
+    read_strategy: str | None = None
+    write_mode: str | None = None
+    delete_strategy: str | None = None
+    primary_key_columns: list[str] | None = None
+    read_config: dict | None = None
+    type_change: str | None = None
+    schedule_type: str | None = None
+    schedule_config: dict | None = None
+    # Explicit null goes back to the deployment's default.
+    run_timeout_seconds: RunTimeout | None = None
+    # Explicit null removes the cap.
+    max_rows_per_run: RowCap | None = None
+    max_retries: MaxRetries | None = None
+    retry_delay_seconds: RetryDelay | None = None
+
+    @model_validator(mode="after")
+    def _no_null_for_required_fields(self):
+        # None here means "not sent"; an explicit null for a field the pipeline can't be
+        # without is a client error (schedule_type: null was a 500).
+        nulled = sorted(
+            f for f in self.model_fields_set & _UPDATE_REQUIRED if getattr(self, f) is None
+        )
+        if nulled:
+            raise ValueError(f"cannot be null: {', '.join(nulled)}")
+        return self
+
+
+_UPDATE_REQUIRED = frozenset({
+    "name", "read_strategy", "write_mode", "delete_strategy", "primary_key_columns",
+    "schedule_type", "max_retries", "retry_delay_seconds",
+})
+
+
+class LastRunOut(BaseModel):
+    id: str
+    status: str
+    queued_at: str | None
+    completed_at: str | None
+
+
+class NextRunOut(BaseModel):
+    at: str
+    attempt: int
+    # scheduled, retry, or continue: the next part of a capped read.
+    kind: str
+
+
+class BackfillOut(BaseModel):
+    rows: int
+    since: str | None = None
+
+
+class PlaceOut(BaseModel):
+    namespace: str | None
+    table: str
+    # What joins the two when shown (the connector's namespace_separator).
+    separator: str = "."
+
+
+class RestartOut(BaseModel):
+    # Where the next run starts instead of the last checkpoint: "start", or "run" (an incremental
+    # rewind to that run's watermark, copied in).
+    from_: Literal["start", "run"] = Field(alias="from", serialization_alias="from")
+    run_id: str | None = None
+    cursor_column: str | None = None
+    # As the watermark was stored: a string for dates, decimals and the like, a number for an
+    # integer or float cursor.
+    cursor_value: int | float | str | None = None
+    completed_at: str | None = None
+    set_at: str
+    # "connection": set because the pipeline's connection moved (#130), and kept until a run
+    # succeeds: neither cancelable nor replaceable by a run from the old place.
+    because: Literal["connection"] | None = None
+
+    model_config = {"populate_by_name": True}
+
+
+class RestartRequest(BaseModel):
+    from_: Literal["start", "run"] = Field(alias="from")
+    run_id: uuid.UUID | None = None
+
+
+class RestartPointOut(BaseModel):
+    run_id: uuid.UUID
+    completed_at: datetime | None
+    cursor_value: int | float | str
+
+
+class PipelineOut(BaseModel):
+    id: str
+    name: str
+    description: str | None
+    source_connection_id: str
+    destination_connection_id: str
+    # The connections' connector keys ("postgres"), for the UI's product icons.
+    source_connector: str | None = None
+    destination_connector: str | None = None
+    # Their names, so a page names the route without listing connections, which pipelines:view
+    # doesn't imply (#138).
+    source_connection_name: str | None = None
+    destination_connection_name: str | None = None
+    stream: str
+    read_strategy: str
+    write_mode: str
+    delete_strategy: str
+    primary_key_columns: list[str]
+    read_config: dict | None
+    target_config: dict | None = None
+    schedule_type: str
+    schedule_config: dict | None
+    run_timeout_seconds: int | None = None
+    max_rows_per_run: int | None = None
+    max_retries: int
+    retry_delay_seconds: int
+    # While capped runs are part-way through what there is to read: rows so far and since when.
+    backfill: BackfillOut | None = None
+    type_change: str = "STOP"
+    # The destination's columns the source no longer has, as the latest run found them.
+    columns_not_in_source: list[str] = []
+    status: str
+    last_run: LastRunOut | None = None
+    next_run: NextRunOut | None = None
+    reads_from: PlaceOut | None = None
+    writes_to: PlaceOut | None = None
+    restart: RestartOut | None = None
+
+
+class RunPage(BaseModel):
+    items: list["RunOut"]
+    total: int
+
+
+class RunOut(BaseModel):
+    id: str
+    pipeline_id: str
+    # So a list of runs names each one's pipeline without listing pipelines, which runs:view
+    # doesn't imply (#138).
+    pipeline_name: str
+    status: str
+    attempt: int
+    # None when the run's attempt is past the pipeline's current limit (its retries lowered since).
+    max_attempts: int | None
+    # FAILED runs only: exhausted | retried | pending | superseded | inactive.
+    retry: str | None
+    next_attempt_at: str | None
+    scheduled_for: str | None
+    worker_id: str | None
+    queued_at: str | None
+    started_at: str | None
+    staged_at: str | None
+    completed_at: str | None
+    records_extracted: int
+    records_written: int
+    records_skipped: int
+    # None for runs from before these were recorded, and until a run succeeds.
+    records_inserted: int | None
+    records_updated: int | None
+    records_deleted: int | None
+    error_message: str | None
+    checkpoint_data: dict | None
+    # What the run changed in the destination table: {column, change, from?, to?, kept_as?}.
+    schema_changes: list[dict] | None = None
+
+
+class FlowPipelineOut(BaseModel):
+    id: str
+    name: str
+    status: str
+    last_run: LastRunOut | None = None
+    source_connection_id: str
+    source_connection_name: str | None = None
+    source_connector: str | None = None
+    destination_connection_id: str
+    destination_connection_name: str | None = None
+    destination_connector: str | None = None
+    reads_from: PlaceOut
+    writes_to: PlaceOut
+    # Successful runs queued in the window, and the rows they read.
+    succeeded_runs: int
+    rows: int
+
+
+class DataFlowOut(BaseModel):
+    window: Literal["24h", "7d", "30d"]
+    since: str
+    # Set when the run history kept starts inside the window: besides each pipeline's latest runs,
+    # which retention keeps whatever their age, no run before it is kept, so rows moved before it
+    # may be missing from the totals.
+    history_from: str | None
+    pipelines: list[FlowPipelineOut]
+
+
+class RunStatsOut(BaseModel):
+    succeeded_runs: int
+    records_read: int
+    records_inserted: int
+    records_updated: int
+    records_deleted: int
+    # The oldest successful run counted; run retention purges older ones.
+    counted_since: str | None
+    # When the change counts start: older successful runs count towards records_read only.
+    changes_counted_since: str | None
+
+
+class EnumOption(BaseModel):
+    value: str
+    description: str
+
+
+class CatalogOptionsOut(BaseModel):
+    read_strategies: list[EnumOption]
+    write_modes: list[EnumOption]
+    delete_strategies: list[EnumOption]
+    type_change_policies: list[EnumOption]
+    schedule_types: list[EnumOption]
+    run_statuses: list[EnumOption]
+    constraints: dict
+    # What a pipeline with no time limit of its own gets, for the UI to show.
+    run_timeout_default_seconds: int
+
+
+class NamespaceOut(BaseModel):
+    key: str
+    label: str
+    default: str | None = None
+    creatable: bool | None = None
+    separator: str = "."
+
+
+class CatalogConnectorOut(BaseModel):
+    # Sources carry supported_strategies, destinations the other two; the route drops the
+    # ones that don't apply (response_model_exclude_none). A connector that is both a source and
+    # a destination has a third entry, role "both": the settings of a connection that is both.
+    name: str
+    display_name: str
+    role: Literal["source", "destination", "both"]
+    config_schema: dict
+    supported_strategies: list[str] | None = None
+    namespace: NamespaceOut | None = None
+    # Whether its database takes names differing only in case for one table (SQL Server): the
+    # wizard compares places that way.
+    names_ignore_case: bool = False
+    cdc_prerequisites: list[str] | None = None
+    supported_write_modes: list[str] | None = None
+    supported_delete_strategies: list[str] | None = None
+    target_schema: dict | None = None
+    # JSON Schema of the settings a pipeline gives a source on how to read (read_config.options).
+    read_schema: dict | None = None
+    max_name_bytes: int | None = None
+    # The same in characters (UTF-16 units), for a destination that counts them: SQL Server.
+    max_name_chars: int | None = None
+    # The clouds whose credentials it can sign in with, in place of a password.
+    cloud_sign_in: list[str] | None = None
+    # The settings a cloud sign-in takes the place of (password; Azure SQL's user too).
+    cloud_replaces: list[str] | None = None
+    # Per cloud, what the database and the connection need for its sign-in.
+    cloud_needs: dict[str, str] | None = None
+
+
+class ConnectionTestOut(BaseModel):
+    ok: bool
+    error: str | None
+
+
+class TakenStreamOut(BaseModel):
+    id: str
+    name: str
+
+
+class StreamsOut(BaseModel):
+    streams: list[str]
+    pipelines: dict[str, TakenStreamOut] = {}
+
+
+class NamespacesOut(BaseModel):
+    namespaces: list[str]
+
+
+class NamespaceCreate(BaseModel):
+    name: str
+
+
+class WrittenTargetOut(BaseModel):
+    namespace: str | None
+    table: str
+    pipeline: TakenStreamOut
+
+
+class TargetsOut(BaseModel):
+    targets: list[WrittenTargetOut]
+
+
+class DestinationTableOut(BaseModel):
+    # A table in a destination namespace, as the Catalog lists it (#214): `ferryman` when it has
+    # Ferryman's curated columns, `pipeline` the one writing it, `rows` the database's estimate.
+    name: str
+    ferryman: bool
+    rows: int | None
+    pipeline: TakenStreamOut | None
+
+
+class DestinationTablesOut(BaseModel):
+    tables: list[DestinationTableOut]
+    # The listing was bounded and cut short (Blob Storage).
+    cut: bool
+    # Whether `pipeline` was looked up: only for someone who may view pipelines, so a table
+    # with none is "no pipeline" only when this is true.
+    pipelines_shown: bool
+
+
+class DestinationColumnOut(BaseModel):
+    name: str
+    type: str
+    nullable: bool
+
+
+class DestinationTableInfoOut(BaseModel):
+    namespace: str
+    name: str
+    columns: list[DestinationColumnOut]
+    key: list[str]
+    rows: int | None
+    bytes: int | None
+    ferryman: bool
+    pipeline: TakenStreamOut | None
+    pipelines_shown: bool
+
+
+class StreamSchemaOut(BaseModel):
+    stream: str
+    columns: dict[str, str]
+    not_null: list[str]
+    primary_key: list[str] = []
+    cursor_columns: list[str] | None = None
+    read_options: dict | None = None
+    # The columns came from a sample of the stream: the first run may find more.
+    sampled: bool = False
+    # False when the stream can't be read by CDC though its source can: a folder of files that
+    # isn't a Delta table (#108).
+    cdc: bool = True
+
+
+class ValidationOut(BaseModel):
+    valid: bool
+    errors: list[str]
+
+
+class AuditEventOut(BaseModel):
+    id: uuid.UUID
+    actor_kind: str
+    actor_name: str
+    action: str
+    target_type: str
+    target_id: str | None
+    target_name: str | None
+    detail: dict | None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AuditPage(BaseModel):
+    items: list[AuditEventOut]
+    total: int
+
+
+class RoleCreate(BaseModel):
+    name: RoleName
+    description: RoleDescription | None = None
+    permissions: list[str]
+
+
+class RoleUpdate(BaseModel):
+    name: RoleName | None = None
+    description: RoleDescription | None = None
+    permissions: list[str] | None = None
+
+
+class RoleOut(BaseModel):
+    id: str
+    name: str
+    description: str | None
+    builtin: bool
+    permissions: list[str]
+    user_count: int
+
+
+class PermissionOut(BaseModel):
+    permission: str
+    description: str
+    implies: list[str]
+
+
+CloudSecret = Annotated[str, Field(min_length=1, max_length=4096)]
+
+
+class CloudCredentialCreate(BaseModel):
+    name: ShortName
+    provider: Literal["azure", "aws"]
+    # Azure: directory_id, client_id. AWS: access_key_id, region, optionally role_arn.
+    settings: dict
+    # The client secret or secret access key; stored encrypted and never sent back.
+    secret: CloudSecret
+    # Roles, besides Admin, that may give a connection this credential: a new one is admins
+    # only until roles are listed; null is every role that may create connections.
+    access_roles: list[str] | None = Field(default_factory=list)
+
+
+class CloudCredentialUpdate(BaseModel):
+    name: ShortName | None = None
+    settings: dict | None = None
+    # Omitted keeps the stored secret; a changed client or access key id needs it again.
+    secret: CloudSecret | None = None
+    # Omitted keeps the stored list; an explicit null opens it to every role.
+    access_roles: list[str] | None = None
+
+
+class CloudCredentialOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    provider: str
+    settings: dict
+    access_roles: list[str] | None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class CloudCredentialTestOut(BaseModel):
+    ok: bool
+    # Who the cloud says signed in: the app and directory, or the AWS ARN.
+    identity: str | None
+    error: str | None
+
+
+WebhookUrl = Annotated[str, Field(min_length=1, max_length=2048)]
+
+
+class AlertChannelCreate(BaseModel):
+    name: ShortName
+    url: WebhookUrl
+    format: Literal["slack", "json"] = "slack"
+    enabled: bool = True
+
+
+class AlertChannelUpdate(BaseModel):
+    name: ShortName | None = None
+    # Omitted keeps the stored URL, which is never sent back.
+    url: WebhookUrl | None = None
+    format: Literal["slack", "json"] | None = None
+    enabled: bool | None = None
+
+
+class AlertChannelOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    url_host: str
+    format: str
+    enabled: bool
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AlertTestOut(BaseModel):
+    ok: bool
+    error: str | None
+
+
+class AlertDeliveryOut(BaseModel):
+    id: uuid.UUID
+    channel_id: uuid.UUID | None
+    channel_name: str
+    pipeline_id: uuid.UUID | None
+    pipeline_name: str | None
+    # Whether the pipeline is still there: a delivery outlives it, and its page would not load.
+    pipeline_exists: bool
+    event: str
+    text: str
+    status: str
+    attempts: int
+    last_error: str | None
+    created_at: datetime
+    sent_at: datetime | None
+
+
+class AlertDeliveryPage(BaseModel):
+    items: list[AlertDeliveryOut]
+    total: int
+
+
+# Every key expires: a forgotten one stops working by itself.
+ExpiresInDays = Annotated[int, Field(strict=True, ge=1, le=365)]
+# A key's allowed addresses: enough for a CI provider's published ranges, bounded for the check.
+MAX_ALLOWED_IPS = 100
+
+
+class ApiKeyCreate(BaseModel):
+    name: ShortName
+    permissions: list[str]
+    expires_in_days: ExpiresInDays = 90
+    # The restricted connections the key may use; unrestricted ones need no listing.
+    connection_ids: list[uuid.UUID] = []
+    # Addresses and ranges ("203.0.113.0/24") the key may be used from; empty means any.
+    allowed_ips: Annotated[list[str], Field(max_length=MAX_ALLOWED_IPS)] = []
+
+
+class ApiKeyRotate(BaseModel):
+    expires_in_days: ExpiresInDays = 90
+
+
+class ApiKeyUpdate(BaseModel):
+    # Only where the key may be used from changes after it is made; its permissions never do.
+    allowed_ips: Annotated[list[str], Field(max_length=MAX_ALLOWED_IPS)]
+
+
+class ApiKeyOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    prefix: str
+    permissions: list[str]
+    connection_ids: list[uuid.UUID]
+    allowed_ips: list[str]
+    created_by: str
+    created_by_id: uuid.UUID | None
+    created_at: datetime
+    expires_at: datetime
+    last_used_at: datetime | None
+    expired: bool
+
+
+class ApiKeyCreated(ApiKeyOut):
+    # The only time the key itself is returned; only its hash is stored.
+    token: str

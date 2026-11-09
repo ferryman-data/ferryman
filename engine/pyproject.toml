@@ -1,7 +1,7 @@
 [project]
-name = "dataroute-engine"
+name = "ferryman-engine"
 version = "0.16.1"
-description = "DataRoute pipeline engine"
+description = "Ferryman pipeline engine"
 requires-python = ">=3.12"
 dependencies = [
     "sqlalchemy>=2.0",
@@ -24,7 +24,7 @@ api = [
     "itsdangerous>=2.2.0",
     "uvicorn[standard]>=0.48.0",
 ]
-# AWS request signing and STS for organization cloud credentials (dataroute.cloud), imported
+# AWS request signing and STS for organization cloud credentials (ferryman.cloud), imported
 # lazily so the engine loads without it.
 aws = [
     "botocore>=1.35",
@@ -37,17 +37,17 @@ azureblob = [
 ]
 
 [project.scripts]
-dataroute-worker = "dataroute.worker.__main__:main"
-dataroute-scheduler = "dataroute.scheduler.__main__:main"
-dataroute-api = "dataroute.api.__main__:main"
-dataroute-rotate-secrets = "dataroute.secret_rotation:main"
+ferryman-worker = "ferryman.worker.__main__:main"
+ferryman-scheduler = "ferryman.scheduler.__main__:main"
+ferryman-api = "ferryman.api.__main__:main"
+ferryman-rotate-secrets = "ferryman.secret_rotation:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/dataroute"]
+packages = ["src/ferryman"]
 
 [dependency-groups]
 dev = [

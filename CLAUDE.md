@@ -61,9 +61,9 @@
 
 ## Project
 
-DataRoute moves tables between databases on a schedule, through a database-backed queue.
+Ferryman moves tables between databases on a schedule, through a database-backed queue.
 
-- `engine/`: Python, covering the engine, worker, scheduler and the FastAPI service `dataroute.api`.
+- `engine/`: Python, covering the engine, worker, scheduler and the FastAPI service `ferryman.api`.
 - `web/`: the React SPA.
 - `docs/`: the specs and decision records, and `docs/site/`, the user and operator guide (VitePress), published to GitHub Pages with each release.
 
@@ -84,7 +84,7 @@ DataRoute moves tables between databases on a schedule, through a database-backe
 
 - Python 3.12 (`engine/.python-version`), with `uv` only, never `pip`, `poetry` or `virtualenv`.
 - SQLAlchemy 2.0 and Alembic.
-- pydantic-settings (`DATAROUTE_` prefix).
+- pydantic-settings (`FERRYMAN_` prefix).
 - pytest with testcontainers.
 - PostgreSQL in production. Control-plane tests run on in-memory SQLite (`create_all`); connector and migration tests run on real Postgres in Docker.
 - FastAPI and uvicorn for the API.
@@ -106,8 +106,8 @@ DataRoute moves tables between databases on a schedule, through a database-backe
 
 ### Change one, change the other
 
-- **Strategy matrix:** `connectors/validation.py` → `api/catalog.py` → `web/src/wizard/matrix.ts`, tied by `matrix.contract.json`. Regenerate with `DATAROUTE_UPDATE_CONTRACT=1 uv run pytest tests/api/test_catalog.py`.
-- **Permissions:** `dataroute/permissions.py` → `web/src/auth/permissions.contract.json`. Regenerate the same way with `tests/test_permissions.py`.
+- **Strategy matrix:** `connectors/validation.py` → `api/catalog.py` → `web/src/wizard/matrix.ts`, tied by `matrix.contract.json`. Regenerate with `FERRYMAN_UPDATE_CONTRACT=1 uv run pytest tests/api/test_catalog.py`.
+- **Permissions:** `ferryman/permissions.py` → `web/src/auth/permissions.contract.json`. Regenerate the same way with `tests/test_permissions.py`.
 - **Paired code:**
   - `alerts.headline` and `web/src/lib/runs.ts:errorHeadline`;
   - `api/runs.py:_retry_state` and the scheduler's retry rule;
@@ -121,9 +121,9 @@ DataRoute moves tables between databases on a schedule, through a database-backe
   - a new connector, in `docs/site/connectors.md`;
   - a new metric, in the Metrics table in `docs/site/deployment.md`;
   - a new route, in `tests/api/test_route_permissions.py`.
-- **Deployment settings** read by both the API and the workers (`DATAROUTE_RUN_TIMEOUT_SECONDS`, `DATAROUTE_ALLOW_CONTROL_PLANE_DESTINATION`) are set on both.
+- **Deployment settings** read by both the API and the workers (`FERRYMAN_RUN_TIMEOUT_SECONDS`, `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION`) are set on both.
 - **Review instructions:** `.github/copilot-instructions.md` points Copilot's reviews at the invariants and pairs above. Change it when they change.
-- **The guide:** `docs/site/` is the one place behavior is described for users and operators. Keep it accurate when behavior changes. `README.md` is the repository's front door: what DataRoute is, links into the guide, and how to contribute; never a second copy of a page.
+- **The guide:** `docs/site/` is the one place behavior is described for users and operators. Keep it accurate when behavior changes. `README.md` is the repository's front door: what Ferryman is, links into the guide, and how to contribute; never a second copy of a page.
 
 ### Verify, commit, merge
 
@@ -132,7 +132,7 @@ DataRoute moves tables between databases on a schedule, through a database-backe
   - in `web/`: `npm run lint` (ESLint and Stylelint), `npm run format:check`, `npm test` and `npm run build`;
   - for a change to a flow `web/e2e/` covers, `npm run e2e` against a running stack;
   - for a change to `docs/site/`, `npm run build` there: a dead link fails it.
-- **CI** (`.github/workflows/ci.yml`) has six jobs: `engine`, `azure-sql`, `images`, `web`, `docs` (the guide builds) and `e2e` (Playwright against the compose stack). It sets `DATAROUTE_REQUIRE_DOCKER` and `DATAROUTE_REQUIRE_MSSQL`, so a missing dependency fails instead of skipping. On a pull request, its `changes` job skips a job whose paths it doesn't touch; a push to `master` runs all six. Merge only when all six jobs are green or skipped.
+- **CI** (`.github/workflows/ci.yml`) has six jobs: `engine`, `azure-sql`, `images`, `web`, `docs` (the guide builds) and `e2e` (Playwright against the compose stack). It sets `FERRYMAN_REQUIRE_DOCKER` and `FERRYMAN_REQUIRE_MSSQL`, so a missing dependency fails instead of skipping. On a pull request, its `changes` job skips a job whose paths it doesn't touch; a push to `master` runs all six. Merge only when all six jobs are green or skipped.
 - **Pull requests and merging:**
   - A pull request may carry several changes, one commit per change with its own type and message: release-please lists each commit, so the changelog stays per change. Its branch is named for its largest change's type (`feat/…`, `fix/…`, `chore/…`, `docs/…`).
   - Its title is a plain sentence, never a conventional commit (`feat: …`): the merge commit's body is the title, and release-please counts a typed one as a second commit.
@@ -140,8 +140,8 @@ DataRoute moves tables between databases on a schedule, through a database-backe
   - Copilot reviews every pull request. Answer each of its findings: fix it, or reply on its thread with why not.
 - **Releases** (`.github/workflows/release.yml`, release-please):
   - One version for the whole product, SemVer, tagged `vX.Y.Z`; pre-1.0, a breaking change bumps the minor.
-  - The version lives in `engine/pyproject.toml` (and its copy in `uv.lock`), bumped only by the release PR; the API reads it as `dataroute.VERSION`. Never write it anywhere else.
+  - The version lives in `engine/pyproject.toml` (and its copy in `uv.lock`), bumped only by the release PR; the API reads it as `ferryman.VERSION`. Never write it anywhere else.
   - Commit types decide the next version and the changelog: `feat` minor, `fix`/`perf` patch, `design` listed; `docs`, `test`, `refactor`, `ci`, `chore` and `style` hidden.
-  - A change an operator must act on when upgrading (a migration, a new or changed `DATAROUTE_*` setting, a pipeline that behaves differently) says so in a `BREAKING CHANGE:` footer.
-  - Merging the release PR (branch `release-please--branches--master--components--dataroute`, the one branch not named for a commit type) tags the release, publishes `ghcr.io/nathan-sauer/dataroute-{api,worker,scheduler,web}` and publishes the guide from the tag to GitHub Pages (`docs.yml`, which can also be run by hand for a ref).
+  - A change an operator must act on when upgrading (a migration, a new or changed `FERRYMAN_*` setting, a pipeline that behaves differently) says so in a `BREAKING CHANGE:` footer.
+  - Merging the release PR (branch `release-please--branches--master--components--ferryman`, the one branch not named for a commit type) tags the release, publishes `ghcr.io/ferryman-data/ferryman-{api,worker,scheduler,web}` and publishes the guide from the tag to GitHub Pages (`docs.yml`, which can also be run by hand for a ref).
 - **Pre-push hook:** every clone runs `git config core.hooksPath .githooks`, whose `pre-push` hook refuses pushes to `master`. GitHub's protection needs a paid plan; the ready ruleset is `.github/rulesets/master.json`.

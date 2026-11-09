@@ -4,11 +4,11 @@ import sqlalchemy as sa
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
 
-from dataroute import cloud
-from dataroute.db.models.audit import AuditEvent
-from dataroute.db.models.cloud_credential import CloudCredential
-from dataroute.db.models.secret import Secret
-from dataroute.errors import CloudError
+from ferryman import cloud
+from ferryman.db.models.audit import AuditEvent
+from ferryman.db.models.cloud_credential import CloudCredential
+from ferryman.db.models.secret import Secret
+from ferryman.errors import CloudError
 from tests.api.conftest import login
 
 DIRECTORY = "11111111-2222-3333-4444-555555555555"
@@ -65,7 +65,7 @@ def test_access_roles_must_be_known_roles(client, user):
 
 def test_an_aws_credential_keeps_its_region_and_optional_role(client, user):
     login(client, user)
-    role = "arn:aws:iam::123456789012:role/dataroute"
+    role = "arn:aws:iam::123456789012:role/ferryman"
     r = _create(client, name="aws", provider="aws", settings={**AWS, "role_arn": role})
     assert r.status_code == 201, r.text
     assert r.json()["settings"] == {**AWS, "role_arn": role}
@@ -155,7 +155,7 @@ def test_delete_removes_the_credential_and_its_secret(client, user, api_engine):
 
 
 def test_another_tenant_s_credential_is_not_found(client, user, api_engine, tenant):
-    from dataroute.db.models.tenant import Tenant
+    from ferryman.db.models.tenant import Tenant
 
     with Session(api_engine) as s:
         other = Tenant(id=uuid.uuid4(), name="other")

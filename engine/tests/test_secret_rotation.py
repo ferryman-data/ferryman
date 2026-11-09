@@ -6,13 +6,13 @@ import sqlalchemy as sa
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.orm import Session, sessionmaker
 
-from dataroute import secret_rotation
-from dataroute.api.app import create_app
-from dataroute.db.base import Base
-from dataroute.db.models.secret import Secret
-from dataroute.db.models.tenant import Tenant
-from dataroute.secret_rotation import RotationReport, main, rotate_secrets
-from dataroute.secrets import DbSecretResolver, UndecryptableSecretError, build_fernet, secret_keys
+from ferryman import secret_rotation
+from ferryman.api.app import create_app
+from ferryman.db.base import Base
+from ferryman.db.models.secret import Secret
+from ferryman.db.models.tenant import Tenant
+from ferryman.secret_rotation import RotationReport, main, rotate_secrets
+from ferryman.secrets import DbSecretResolver, UndecryptableSecretError, build_fernet, secret_keys
 
 OLD, NEW, LOST = (Fernet.generate_key().decode() for _ in range(3))
 
@@ -72,7 +72,7 @@ def test_a_bad_key_is_named_by_its_position_never_by_its_value(value, position):
 def test_a_secret_written_under_an_older_key_still_resolves(session, tenant):
     secret = _store(session, tenant.id, OLD, "s3cret")
     assert DbSecretResolver(session, build_fernet(f"{NEW},{OLD}")).resolve(secret.id.hex, tenant.id) == "s3cret"
-    with pytest.raises(UndecryptableSecretError, match="any key in DATAROUTE_SECRET_KEY"):
+    with pytest.raises(UndecryptableSecretError, match="any key in FERRYMAN_SECRET_KEY"):
         DbSecretResolver(session, build_fernet(NEW)).resolve(secret.id.hex, tenant.id)
 
 
@@ -163,7 +163,7 @@ def file_db(tmp_path, monkeypatch):
     url = f"sqlite:///{tmp_path / 'cp.db'}"
     engine = sa.create_engine(url)
     Base.metadata.create_all(engine)
-    monkeypatch.setenv("DATAROUTE_DB_URL", url)
+    monkeypatch.setenv("FERRYMAN_DB_URL", url)
     with Session(engine) as s:
         tenant = Tenant(id=uuid.uuid4(), name="t")
         s.add(tenant)
@@ -175,7 +175,7 @@ def file_db(tmp_path, monkeypatch):
 def test_the_command_rotates_then_reports_done(file_db, monkeypatch):
     s, tenant_id = file_db
     _store(s, tenant_id, OLD, "pw")
-    monkeypatch.setenv("DATAROUTE_SECRET_KEY", f"{NEW},{OLD}")
+    monkeypatch.setenv("FERRYMAN_SECRET_KEY", f"{NEW},{OLD}")
     log = MagicMock()
     monkeypatch.setattr(secret_rotation, "log", log)
 
@@ -191,7 +191,7 @@ def test_the_command_rotates_then_reports_done(file_db, monkeypatch):
 def test_the_command_names_an_unreadable_secret_and_fails(file_db, monkeypatch):
     s, tenant_id = file_db
     lost = _store(s, tenant_id, LOST, "gone", name="alert:ops")
-    monkeypatch.setenv("DATAROUTE_SECRET_KEY", NEW)
+    monkeypatch.setenv("FERRYMAN_SECRET_KEY", NEW)
     log = MagicMock()
     monkeypatch.setattr(secret_rotation, "log", log)
 
@@ -202,7 +202,7 @@ def test_the_command_names_an_unreadable_secret_and_fails(file_db, monkeypatch):
 
 
 def test_the_command_needs_a_key(file_db, monkeypatch):
-    monkeypatch.delenv("DATAROUTE_SECRET_KEY", raising=False)
+    monkeypatch.delenv("FERRYMAN_SECRET_KEY", raising=False)
     assert main([]) == 2
 
 

@@ -27,30 +27,30 @@ export function destinationGroups(
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
-// What a table is to DataRoute. "written": a pipeline writes it. "no-pipeline": it has DataRoute's
+// What a table is to Ferryman. "written": a pipeline writes it. "no-pipeline": it has Ferryman's
 // columns and no pipeline writes it, what a pipeline's delete leaves when it keeps the table.
-// "dataroute": it has DataRoute's columns, and whether a pipeline writes it wasn't looked up (the
+// "ferryman": it has Ferryman's columns, and whether a pipeline writes it wasn't looked up (the
 // viewer may not view pipelines), so it is never called "no pipeline". null: someone else's table.
-export type TableMark = 'written' | 'no-pipeline' | 'dataroute' | null
+export type TableMark = 'written' | 'no-pipeline' | 'ferryman' | null
 
 export function tableMark(
-  table: Pick<DestinationTable, 'dataroute' | 'pipeline'>,
+  table: Pick<DestinationTable, 'ferryman' | 'pipeline'>,
   pipelinesShown: boolean,
 ): TableMark {
   if (table.pipeline) return 'written'
-  if (!table.dataroute) return null
-  return pipelinesShown ? 'no-pipeline' : 'dataroute'
+  if (!table.ferryman) return null
+  return pipelinesShown ? 'no-pipeline' : 'ferryman'
 }
 
 export const MARK_TEXT: Record<Exclude<TableMark, null>, string> = {
   written: 'Written by a pipeline',
   'no-pipeline': 'No pipeline',
-  dataroute: 'DataRoute table',
+  ferryman: 'Ferryman table',
 }
 
-// The filter "Only tables DataRoute writes or wrote".
-export const isDataRoutes = (table: Pick<DestinationTable, 'dataroute' | 'pipeline'>) =>
-  table.dataroute || table.pipeline !== null
+// The filter "Only tables Ferryman writes or wrote".
+export const isFerrymans = (table: Pick<DestinationTable, 'ferryman' | 'pipeline'>) =>
+  table.ferryman || table.pipeline !== null
 
 // A row count is the database's estimate, said as one.
 export function approxRows(rows: number | null): string {

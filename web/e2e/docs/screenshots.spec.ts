@@ -154,7 +154,7 @@ test('the guide screenshots', async ({ page, baseURL }) => {
 
   await created(
     await api.post('alerts/channels', {
-      data: { name: 'Data team', url: 'https://hooks.example.com/dataroute', format: 'slack' },
+      data: { name: 'Data team', url: 'https://hooks.example.com/ferryman', format: 'slack' },
     }),
   )
   await created(

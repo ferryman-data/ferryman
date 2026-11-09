@@ -5,7 +5,7 @@ import urllib.request
 import pytest
 import sqlalchemy as sa
 
-from dataroute.ops import READY_TIMEOUT_SECONDS, OpsServer, Progress, database_reachable
+from ferryman.ops import READY_TIMEOUT_SECONDS, OpsServer, Progress, database_reachable
 
 
 class _Clock:
@@ -39,17 +39,17 @@ def test_database_reachable_answers_true_while_the_database_answers():
 
 
 def test_database_reachable_answers_false_instead_of_raising(mocker):
-    mocker.patch("dataroute.ops.log")
+    mocker.patch("ferryman.ops.log")
     # Nothing listens on port 1, so the connection is refused at once.
-    engine = sa.create_engine("postgresql://dataroute@127.0.0.1:1/dataroute")
+    engine = sa.create_engine("postgresql://ferryman@127.0.0.1:1/ferryman")
     assert database_reachable(engine)() is False
 
 
 def test_database_reachable_gives_up_within_its_timeout_on_a_silent_host(mocker):
     # 192.0.2.1 is TEST-NET-1, never routed: a connection attempt gets no answer at all,
     # which is what an unreachable database looks like from inside a cluster.
-    mocker.patch("dataroute.ops.log")
-    engine = sa.create_engine("postgresql://dataroute@192.0.2.1:5432/dataroute")
+    mocker.patch("ferryman.ops.log")
+    engine = sa.create_engine("postgresql://ferryman@192.0.2.1:5432/ferryman")
     started = time.monotonic()
     assert database_reachable(engine)() is False
     assert time.monotonic() - started < READY_TIMEOUT_SECONDS + 2
@@ -104,10 +104,10 @@ def test_any_other_path_is_404(serve):
 def test_metrics_serves_the_process_registry(serve):
     from prometheus_client import Counter
 
-    Counter("dataroute_test_ops_served", "Proves /metrics reads the process registry.").inc()
+    Counter("ferryman_test_ops_served", "Proves /metrics reads the process registry.").inc()
     status, body = _get(serve(), "/metrics")
     assert status == 200
-    assert "dataroute_test_ops_served_total 1.0" in body
+    assert "ferryman_test_ops_served_total 1.0" in body
     assert "python_info" in body
 
 

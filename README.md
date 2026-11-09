@@ -1,20 +1,20 @@
-# DataRoute
+# Ferryman
 
-DataRoute copies tables between databases on a schedule. You describe a **pipeline** in a web UI: one table from a *source* connection to a *destination* connection, how to read it, how to write it, and when to run. DataRoute runs it, keeps the destination in step, and shows you every run, its counts and its errors.
+Ferryman copies tables between databases on a schedule. You describe a **pipeline** in a web UI: one table from a *source* connection to a *destination* connection, how to read it, how to write it, and when to run. Ferryman runs it, keeps the destination in step, and shows you every run, its counts and its errors.
 
 What it does, from its three ways to read a table to its access control, is on the guide's [overview](docs/site/index.md).
 
 ## Documentation
 
-The guide is published at **https://nathan-sauer.github.io/DataRoute/** with each release, from the pages in [`docs/site/`](docs/site/):
+The guide is published at **https://ferryman-data.github.io/ferryman/** with each release, from the pages in [`docs/site/`](docs/site/):
 
 - [How it works](docs/site/index.md#how-it-works)
 - [Connectors](docs/site/connectors.md): what each source and destination reads and writes, and the CDC prerequisites
-- [Using DataRoute](docs/site/using.md): connections, pipelines, runs, alerts, the organization, users and roles, API keys
+- [Using Ferryman](docs/site/using.md): connections, pipelines, runs, alerts, the organization, users and roles, API keys
 - [Cloud sign-in](docs/site/cloud-sign-in.md): Azure and AWS credentials, set up and checked end to end
 - [Running locally](docs/site/running-locally.md)
 - [Deployment](docs/site/deployment.md): what to run, releases and upgrading, serving the web app, probes, metrics and logs
-- [Configuration](docs/site/configuration.md): every `DATAROUTE_*` setting
+- [Configuration](docs/site/configuration.md): every `FERRYMAN_*` setting
 - [Operating notes](docs/site/operations.md) and [known limits](docs/site/limits.md)
 
 To preview it: `cd docs/site && npm ci && npm run dev`.
@@ -40,7 +40,7 @@ The end-to-end specs (`web/e2e/`) drive the SPA in Chromium against a running st
 
 CI runs them on the production web image with `docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build db demo-db migrate api worker scheduler web`. They create what they use under unique names and never clean up, so point them at a throwaway stack. Run `npx playwright install chromium` once.
 
-Without testcontainers installed, the connector tests skip. With Docker installed but not running they **fail** (a run that quietly skipped 30 tests and passed is worse than one that says so); set `DATAROUTE_ALLOW_SKIP_DOCKER=1` to skip them on purpose. CI sets `DATAROUTE_REQUIRE_DOCKER` and `DATAROUTE_REQUIRE_MSSQL`, so a skip there is a failure. The SQL Server integration tests also need the ODBC driver; CI runs them inside the worker image (the command is in `engine/CLAUDE.md`).
+Without testcontainers installed, the connector tests skip. With Docker installed but not running they **fail** (a run that quietly skipped 30 tests and passed is worse than one that says so); set `FERRYMAN_ALLOW_SKIP_DOCKER=1` to skip them on purpose. CI sets `FERRYMAN_REQUIRE_DOCKER` and `FERRYMAN_REQUIRE_MSSQL`, so a skip there is a failure. The SQL Server integration tests also need the ODBC driver; CI runs them inside the worker image (the command is in `engine/CLAUDE.md`).
 
 Changes land through pull requests. Once per clone, enable the hook that blocks direct pushes to `master`:
 
@@ -52,7 +52,7 @@ git config core.hooksPath .githooks
 
 | Path | Contents |
 |---|---|
-| `engine/` | The Python package (`src/dataroute/`), tests, Alembic migrations and the three engine Dockerfiles. |
+| `engine/` | The Python package (`src/ferryman/`), tests, Alembic migrations and the three engine Dockerfiles. |
 | `web/` | The React SPA and its Dockerfile. |
 | `docs/site/` | The documentation site's pages and its VitePress project, published to GitHub Pages with each release. |
 | `docs/superpowers/specs/` | Design documents for individual features. |

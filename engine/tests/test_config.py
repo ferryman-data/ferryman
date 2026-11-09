@@ -4,17 +4,17 @@ import traceback
 import pytest
 from pydantic import ValidationError
 
-from dataroute.config import Settings
+from ferryman.config import Settings
 
 
 def test_settings_db_url_from_env(monkeypatch):
-    monkeypatch.setenv("DATAROUTE_DB_URL", "postgresql://user:pass@localhost/dataroute")
+    monkeypatch.setenv("FERRYMAN_DB_URL", "postgresql://user:pass@localhost/ferryman")
     s = Settings()
-    assert s.db_url == "postgresql://user:pass@localhost/dataroute"
+    assert s.db_url == "postgresql://user:pass@localhost/ferryman"
 
 
 def test_settings_worker_id_defaults_to_hostname(monkeypatch):
-    monkeypatch.delenv("DATAROUTE_WORKER_ID", raising=False)
+    monkeypatch.delenv("FERRYMAN_WORKER_ID", raising=False)
     s = Settings()
     assert s.worker_id == socket.gethostname()
 
@@ -22,106 +22,106 @@ def test_settings_worker_id_defaults_to_hostname(monkeypatch):
 def test_the_default_worker_id_is_read_when_settings_are_created_not_when_the_module_loads(monkeypatch):
     # A class-body default ran once at import, so a host renamed after the process started (a
     # laptop given a "-2" name on a network clash) kept its old name as the worker id.
-    monkeypatch.delenv("DATAROUTE_WORKER_ID", raising=False)
+    monkeypatch.delenv("FERRYMAN_WORKER_ID", raising=False)
     monkeypatch.setattr(socket, "gethostname", lambda: "renamed-host")
 
     assert Settings().worker_id == "renamed-host"
 
 
 def test_settings_worker_id_from_env(monkeypatch):
-    monkeypatch.setenv("DATAROUTE_WORKER_ID", "batch-worker-0")
+    monkeypatch.setenv("FERRYMAN_WORKER_ID", "batch-worker-0")
     s = Settings()
     assert s.worker_id == "batch-worker-0"
 
 
 def test_settings_scheduler_interval(monkeypatch):
-    monkeypatch.setenv("DATAROUTE_DB_URL", "sqlite:///:memory:")
-    monkeypatch.setenv("DATAROUTE_SCHEDULER_INTERVAL_SECONDS", "30")
+    monkeypatch.setenv("FERRYMAN_DB_URL", "sqlite:///:memory:")
+    monkeypatch.setenv("FERRYMAN_SCHEDULER_INTERVAL_SECONDS", "30")
     s = Settings()
     assert s.scheduler_interval_seconds == 30
 
 
 def test_settings_stale_claim_threshold(monkeypatch):
-    monkeypatch.setenv("DATAROUTE_DB_URL", "sqlite:///:memory:")
+    monkeypatch.setenv("FERRYMAN_DB_URL", "sqlite:///:memory:")
     s = Settings()
     assert s.stale_claim_threshold_seconds == 600
 
 
 def test_settings_worker_heartbeat_default_is_well_inside_the_stale_threshold(monkeypatch):
-    monkeypatch.delenv("DATAROUTE_WORKER_HEARTBEAT_SECONDS", raising=False)
-    monkeypatch.delenv("DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS", raising=False)
+    monkeypatch.delenv("FERRYMAN_WORKER_HEARTBEAT_SECONDS", raising=False)
+    monkeypatch.delenv("FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS", raising=False)
     s = Settings()
     assert s.worker_heartbeat_seconds * 3 <= s.stale_claim_threshold_seconds
 
 
 def test_settings_reject_a_heartbeat_slower_than_the_stale_threshold(monkeypatch):
     # The sweeper would re-queue every live run between beats.
-    monkeypatch.setenv("DATAROUTE_WORKER_HEARTBEAT_SECONDS", "600")
-    monkeypatch.setenv("DATAROUTE_STALE_CLAIM_THRESHOLD_SECONDS", "600")
+    monkeypatch.setenv("FERRYMAN_WORKER_HEARTBEAT_SECONDS", "600")
+    monkeypatch.setenv("FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS", "600")
     with pytest.raises(ValueError, match="heartbeat"):
         Settings()
 
 
 def test_the_ops_port_defaults_to_9110(monkeypatch):
-    monkeypatch.delenv("DATAROUTE_OPS_PORT", raising=False)
+    monkeypatch.delenv("FERRYMAN_OPS_PORT", raising=False)
     assert Settings().ops_port == 9110
 
 
 @pytest.mark.parametrize("port", ["0", "65536"])
 def test_settings_reject_an_ops_port_outside_the_tcp_range(monkeypatch, port):
-    monkeypatch.setenv("DATAROUTE_OPS_PORT", port)
+    monkeypatch.setenv("FERRYMAN_OPS_PORT", port)
     with pytest.raises(ValueError, match="ops_port"):
         Settings()
 
 
 def test_a_run_may_take_24_hours_by_default(monkeypatch):
-    monkeypatch.delenv("DATAROUTE_RUN_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("FERRYMAN_RUN_TIMEOUT_SECONDS", raising=False)
     assert Settings().run_timeout_seconds == 86_400
 
 
 def test_settings_reject_a_run_time_limit_of_zero(monkeypatch):
-    monkeypatch.setenv("DATAROUTE_RUN_TIMEOUT_SECONDS", "0")
+    monkeypatch.setenv("FERRYMAN_RUN_TIMEOUT_SECONDS", "0")
     with pytest.raises(ValueError, match="run_timeout_seconds"):
         Settings()
 
 
 def test_run_history_is_kept_90_days_and_the_audit_log_for_good_by_default(monkeypatch):
-    monkeypatch.delenv("DATAROUTE_RUN_RETENTION_DAYS", raising=False)
-    monkeypatch.delenv("DATAROUTE_AUDIT_RETENTION_DAYS", raising=False)
+    monkeypatch.delenv("FERRYMAN_RUN_RETENTION_DAYS", raising=False)
+    monkeypatch.delenv("FERRYMAN_AUDIT_RETENTION_DAYS", raising=False)
     s = Settings()
     assert (s.run_retention_days, s.audit_retention_days) == (90, 0)
 
 
 def test_settings_reject_a_negative_retention(monkeypatch):
-    monkeypatch.setenv("DATAROUTE_AUDIT_RETENTION_DAYS", "-1")
+    monkeypatch.setenv("FERRYMAN_AUDIT_RETENTION_DAYS", "-1")
     with pytest.raises(ValueError, match="audit_retention_days"):
         Settings()
 
 
 def test_a_key_gets_600_requests_a_minute_by_default(monkeypatch):
-    monkeypatch.delenv("DATAROUTE_API_KEY_RATE_LIMIT", raising=False)
+    monkeypatch.delenv("FERRYMAN_API_KEY_RATE_LIMIT", raising=False)
     assert Settings().api_key_rate_limit == 600
 
 
 @pytest.mark.parametrize("value", ["-1", "10001"])
 def test_the_key_rate_limit_is_0_to_10000(monkeypatch, value):
     # The limiter keeps a timestamp per request in the window, per key, so a huge limit is memory.
-    monkeypatch.setenv("DATAROUTE_API_KEY_RATE_LIMIT", value)
+    monkeypatch.setenv("FERRYMAN_API_KEY_RATE_LIMIT", value)
     with pytest.raises(ValueError, match="api_key_rate_limit"):
         Settings()
 
 
 SECRETS = {
-    "DATAROUTE_SECRET_KEY": "SECRET-KEY-VALUE",
-    "DATAROUTE_API_SESSION_SECRET": "SESSION-SECRET-VALUE",
-    "DATAROUTE_DB_URL": "postgresql://u:DB-PASSWORD@db/dataroute",
+    "FERRYMAN_SECRET_KEY": "SECRET-KEY-VALUE",
+    "FERRYMAN_API_SESSION_SECRET": "SESSION-SECRET-VALUE",
+    "FERRYMAN_DB_URL": "postgresql://u:DB-PASSWORD@db/ferryman",
 }
 
 
 @pytest.mark.parametrize("bad", [
-    {"DATAROUTE_WORKER_HEARTBEAT_SECONDS": "9999"},  # a model validator, which saw every input
-    {"DATAROUTE_OPS_PORT": "0"},
-    {"DATAROUTE_OPS_PORT": "not-a-port"},
+    {"FERRYMAN_WORKER_HEARTBEAT_SECONDS": "9999"},  # a model validator, which saw every input
+    {"FERRYMAN_OPS_PORT": "0"},
+    {"FERRYMAN_OPS_PORT": "not-a-port"},
 ])
 def test_a_settings_error_names_the_problem_without_echoing_any_value(monkeypatch, bad):
     # The error becomes the crash log entry (logs.configure_logging's excepthook); pydantic put
@@ -138,30 +138,50 @@ def test_a_settings_error_names_the_problem_without_echoing_any_value(monkeypatc
 
 
 def test_only_localhost_is_a_trusted_proxy_by_default(monkeypatch):
-    monkeypatch.delenv("DATAROUTE_TRUSTED_PROXIES", raising=False)
+    monkeypatch.delenv("FERRYMAN_TRUSTED_PROXIES", raising=False)
     assert Settings().trusted_proxies == ["127.0.0.1/32"]
 
 
 def test_trusted_proxies_are_a_comma_separated_list_of_addresses_and_ranges(monkeypatch):
-    monkeypatch.setenv("DATAROUTE_TRUSTED_PROXIES", " 10.211.88.10, 172.16.0.0/12 ,,fd00::1")
+    monkeypatch.setenv("FERRYMAN_TRUSTED_PROXIES", " 10.211.88.10, 172.16.0.0/12 ,,fd00::1")
     assert Settings().trusted_proxies == ["10.211.88.10/32", "172.16.0.0/12", "fd00::1/128"]
 
 
 @pytest.mark.parametrize("value", ["*", "web", "10.0.0.0/33"])
 def test_a_trusted_proxy_must_be_an_address_or_range(monkeypatch, value):
     # "*" would believe any client's X-Forwarded-For; whoever means every address writes 0.0.0.0/0.
-    monkeypatch.setenv("DATAROUTE_TRUSTED_PROXIES", value)
+    monkeypatch.setenv("FERRYMAN_TRUSTED_PROXIES", value)
     with pytest.raises(ValidationError, match="not an address or range"):
         Settings()
 
 
 def test_a_blob_read_fetches_eight_files_at_once_by_default(monkeypatch):
-    monkeypatch.delenv("DATAROUTE_BLOB_READ_CONCURRENCY", raising=False)
+    monkeypatch.delenv("FERRYMAN_BLOB_READ_CONCURRENCY", raising=False)
     assert Settings().blob_read_concurrency == 8
 
 
 @pytest.mark.parametrize("value", ["0", "65"])
 def test_settings_reject_a_blob_read_concurrency_outside_1_to_64(monkeypatch, value):
-    monkeypatch.setenv("DATAROUTE_BLOB_READ_CONCURRENCY", value)
+    monkeypatch.setenv("FERRYMAN_BLOB_READ_CONCURRENCY", value)
     with pytest.raises(ValueError, match="blob_read_concurrency"):
         Settings()
+
+
+def test_a_setting_left_under_the_old_name_stops_the_process(monkeypatch):
+    # No fallback: a DATAROUTE_* variable is never read, and one left behind would silently take
+    # its default, so Settings refuses to load and names it, never its value.
+    monkeypatch.setenv("DATAROUTE_RUN_RETENTION_DAYS", "never-shown")
+
+    with pytest.raises(ValidationError) as exc:
+        Settings()
+
+    assert "DATAROUTE_RUN_RETENTION_DAYS" in str(exc.value)
+    assert "never-shown" not in "".join(traceback.format_exception(exc.value))
+
+
+def test_the_old_name_check_names_each_variable_left(monkeypatch):
+    from ferryman.config import refuse_old_names
+
+    monkeypatch.setenv("DATAROUTE_DB_URL", "postgresql://localhost/dataroute")
+    with pytest.raises(ValueError, match="DATAROUTE_DB_URL"):
+        refuse_old_names()

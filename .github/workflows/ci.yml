@@ -74,7 +74,7 @@ jobs:
       # SQL Server suite still skips (no ODBC driver) and runs in the azure-sql job.
       - run: uv run pytest tests/ -q -rs
         env:
-          DATAROUTE_REQUIRE_DOCKER: "1"
+          FERRYMAN_REQUIRE_DOCKER: "1"
 
   # pyodbc and the Microsoft ODBC driver are only in the worker image, so the SQL Server
   # suites (source and destination) run there, against a SQL Server container started next to it.
@@ -85,7 +85,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - run: docker build -f Dockerfile.worker -t dataroute-worker:ci .
+      - run: docker build -f Dockerfile.worker -t ferryman-worker:ci .
         working-directory: engine
       - run: >-
           docker run --rm --user root
@@ -95,8 +95,8 @@ jobs:
           -e UV_PROJECT_ENVIRONMENT=/opt/venv
           -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal
           -e TESTCONTAINERS_RYUK_DISABLED=true
-          -e DATAROUTE_REQUIRE_MSSQL=1
-          dataroute-worker:ci
+          -e FERRYMAN_REQUIRE_MSSQL=1
+          ferryman-worker:ci
           uv run --extra azuresql pytest tests/connectors/test_azure_sql.py
           tests/connectors/test_azure_sql_destination.py tests/connectors/test_sqlserver.py -q -rs
 
@@ -110,8 +110,8 @@ jobs:
         working-directory: engine
     steps:
       - uses: actions/checkout@v7
-      - run: docker build -f Dockerfile.scheduler -t dataroute-scheduler:ci .
-      - run: docker build -f Dockerfile.api -t dataroute-api:ci .
+      - run: docker build -f Dockerfile.scheduler -t ferryman-scheduler:ci .
+      - run: docker build -f Dockerfile.api -t ferryman-api:ci .
 
   web:
     needs: changes

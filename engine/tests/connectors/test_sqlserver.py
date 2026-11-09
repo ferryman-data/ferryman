@@ -3,13 +3,13 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from dataroute.connectors.sqlserver import (
+from ferryman.connectors.sqlserver import (
     _access_token,
     _build_connection_string,
     _datetimeoffset,
     _qi,
 )
-from dataroute.errors import PipelineConfigError
+from ferryman.errors import PipelineConfigError
 
 
 def test_connection_string_explicit():

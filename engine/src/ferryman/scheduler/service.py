@@ -1,0 +1,306 @@
+import logging
+import time
+from datetime import datetime, timedelta, timezone
+
+import sqlalchemy as sa
+from prometheus_client import Counter, Gauge, Histogram
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from ferryman.db.models.alert import AlertDelivery
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.run_claim import RunClaim
+from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
+from ferryman.alerts import check_key_expiry, check_sla
+from ferryman.ops import Progress
+from ferryman.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_runs
+from ferryman.scheduler.evaluator import upcoming_run
+from ferryman.worker.cleanup import reclaim_run
+from ferryman.worker.signals import ShutdownFlag
+
+log = logging.getLogger(__name__)
+
+TICK_SECONDS = Histogram(
+    "ferryman_scheduler_tick_duration_seconds",
+    "Time one scheduler tick took.",
+    buckets=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60),
+)
+TICK_ERRORS = Counter("ferryman_scheduler_tick_errors", "Scheduler ticks that raised.")
+LAST_TICK = Gauge(
+    "ferryman_scheduler_last_tick_timestamp_seconds",
+    "When this scheduler last finished a tick without raising.",
+)
+RUNS_ENQUEUED = Counter(
+    "ferryman_runs_enqueued",
+    "Runs this scheduler queued: scheduled, a retry of a failed run, or the next part of a capped read.",
+    ["kind"],
+)
+STALE_CLAIMS_RECLAIMED = Counter(
+    "ferryman_stale_claims_reclaimed",
+    "Runs whose worker stopped heartbeating, taken back by this scheduler.",
+)
+# Read from the database each tick, so every scheduler replica reports the same queue;
+# aggregate them with max(), not sum().
+RUNS_ACTIVE = Gauge(
+    "ferryman_runs_active",
+    "Runs in each active status across every tenant, as of this scheduler's last tick.",
+    ["status"],
+)
+# Alerts not yet delivered, read from the outbox like the queue gauges: a count that only grows,
+# or an oldest age past an hour, means alerts are not reaching anyone.
+ALERTS_PENDING = Gauge(
+    "ferryman_alerts_pending",
+    "Alert deliveries waiting to be sent or retried, across every tenant.",
+)
+OLDEST_PENDING_ALERT_SECONDS = Gauge(
+    "ferryman_oldest_pending_alert_age_seconds",
+    "How long the oldest alert delivery still pending has waited; 0 when there is none.",
+)
+HISTORY_PURGED = Counter(
+    "ferryman_history_purged",
+    "Rows this scheduler deleted under the retention settings.",
+    ["table"],
+)
+OLDEST_QUEUED_SECONDS = Gauge(
+    "ferryman_oldest_queued_run_age_seconds",
+    "How long the oldest run a worker could claim now has been queued; 0 when there is none.",
+)
+
+
+def _is_unique_violation(exc: IntegrityError) -> bool:
+    return getattr(exc.orig, "pgcode", None) == "23505" or "UNIQUE constraint failed" in str(exc.orig)
+
+
+class SchedulerService:
+    def __init__(
+        self,
+        session: Session,
+        stale_claim_threshold_seconds: int = 600,
+        run_retention_days: int = 0,
+        audit_retention_days: int = 0,
+    ) -> None:
+        self._session = session
+        self._stale_threshold = stale_claim_threshold_seconds
+        # Alert deliveries are kept as long as the runs they report.
+        self._retention = {
+            "pipeline_runs": run_retention_days,
+            "audit_events": audit_retention_days,
+            "alert_deliveries": run_retention_days,
+        }
+        self._next_purge = {table: 0.0 for table in self._retention}
+        self._next_sla_check = 0.0
+        self._next_key_check = 0.0
+
+    def run(
+        self,
+        interval_seconds: int = 10,
+        shutdown: ShutdownFlag | None = None,
+        progress: Progress | None = None,
+    ) -> None:
+        while not (shutdown is not None and shutdown.is_set()):
+            if progress is not None:
+                progress.beat()
+            # One process schedules every tenant: an error must cost one tick, not the loop.
+            try:
+                with TICK_SECONDS.time():
+                    self.tick()
+                LAST_TICK.set_to_current_time()
+            except Exception:
+                TICK_ERRORS.inc()
+                log.exception("Scheduler tick failed")
+                self._session.rollback()
+            try:
+                self.observe_queue()
+            except Exception:
+                log.exception("Could not read the queue for metrics")
+                self._session.rollback()
+            self.check_slas()
+            self.check_key_expiry()
+            self.purge_history()
+            self._session.expire_all()
+            if not (shutdown is not None and shutdown.is_set()):
+                time.sleep(interval_seconds)
+
+    def tick(self) -> None:
+        # The sweep first, so the pass reads each latest run as the sweep left it: a reclaimed run
+        # is QUEUED again, or FAILED with no retry left, and the schedule takes over in this tick.
+        self._sweep_stale_claims()
+        self._enqueue_due_runs()
+
+    def observe_queue(self) -> None:
+        counts = dict(
+            self._session.execute(
+                sa.select(PipelineRun.status, sa.func.count())
+                .where(PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)))
+                .group_by(PipelineRun.status)
+            ).all()
+        )
+        for status in ACTIVE_RUN_STATUSES:
+            RUNS_ACTIVE.labels(status.value).set(counts.get(status, 0))
+        now = datetime.now(timezone.utc)
+        # The worker's own claim filter: a retry waiting out its backoff is queued but not
+        # yet claimable, and counting it would read as workers falling behind.
+        oldest = self._session.scalar(
+            sa.select(sa.func.min(PipelineRun.queued_at)).where(
+                PipelineRun.status == RunStatus.QUEUED,
+                sa.or_(PipelineRun.scheduled_for.is_(None), PipelineRun.scheduled_for <= now),
+            )
+        )
+        if oldest is not None and oldest.tzinfo is None:
+            oldest = oldest.replace(tzinfo=timezone.utc)
+        OLDEST_QUEUED_SECONDS.set(max((now - oldest).total_seconds(), 0) if oldest else 0)
+        pending, oldest_alert = self._session.execute(
+            sa.select(sa.func.count(), sa.func.min(AlertDelivery.created_at)).where(
+                AlertDelivery.status == "pending"
+            )
+        ).one()
+        if oldest_alert is not None and oldest_alert.tzinfo is None:
+            oldest_alert = oldest_alert.replace(tzinfo=timezone.utc)
+        ALERTS_PENDING.set(pending)
+        OLDEST_PENDING_ALERT_SECONDS.set(max((now - oldest_alert).total_seconds(), 0) if oldest_alert else 0)
+        self._session.rollback()
+
+    def check_slas(self, now: float | None = None) -> None:
+        # Once a minute: an SLA is minutes or hours, and each SLA pipeline costs a query.
+        now = time.monotonic() if now is None else now
+        if now < self._next_sla_check:
+            return
+        self._next_sla_check = now + 60
+        try:
+            check_sla(self._session)
+        except Exception:
+            log.exception("Could not check SLAs")
+            self._session.rollback()
+
+    def check_key_expiry(self, now: float | None = None) -> None:
+        # Hourly: the warning is two weeks ahead, so an hour late is nothing.
+        now = time.monotonic() if now is None else now
+        if now < self._next_key_check:
+            return
+        self._next_key_check = now + 3600
+        try:
+            check_key_expiry(self._session)
+        except Exception:
+            log.exception("Could not check API key expiry")
+            self._session.rollback()
+
+    def purge_history(self, now: float | None = None) -> None:
+        # One batch per table per tick, so a backlog (retention just switched on) drains in
+        # short deletes without holding up scheduling; an hour's rest once a table is caught up.
+        now = time.monotonic() if now is None else now
+        purges = {
+            "pipeline_runs": purge_runs, "audit_events": purge_audit, "alert_deliveries": purge_deliveries,
+        }
+        for table, days in self._retention.items():
+            if days <= 0 or now < self._next_purge[table]:
+                continue
+            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+            try:
+                deleted = purges[table](self._session, cutoff)
+            except Exception:
+                log.exception("Could not purge old %s", table)
+                self._session.rollback()
+                deleted = 0
+            if deleted:
+                HISTORY_PURGED.labels(table).inc(deleted)
+                log.info("Purged %d %s older than %d days", deleted, table, days)
+            self._next_purge[table] = now if deleted >= PURGE_BATCH else now + 3600
+
+    def _enqueue_due_runs(self) -> None:
+        # One pass, and one latest-run query (indexed) per active pipeline: upcoming_run alone
+        # says what comes next, a retry, a capped read's next part or a scheduled run. Bounded by
+        # pipelines, never by run history.
+        pipelines = self._session.scalars(
+            sa.select(Pipeline).where(Pipeline.status == PipelineStatus.ACTIVE)
+        ).all()
+
+        for pipeline in pipelines:
+            try:
+                self._enqueue_if_due(pipeline)
+            except Exception:
+                # One pipeline's bad row (e.g. a schedule_config written before the API
+                # validated it) must not stop every other tenant's schedule.
+                log.exception("Could not schedule pipeline %s", pipeline.id)
+                self._session.rollback()
+
+    def _enqueue_if_due(self, pipeline: Pipeline) -> None:
+        plan = upcoming_run(pipeline, self._latest_run(pipeline.id))
+        if plan is None:
+            return
+        # A retry is queued at once, waiting out its backoff in scheduled_for, so the API sees it
+        # (#126); a scheduled run or a next part only once it is due.
+        if plan.kind != "retry" and plan.at > datetime.now(timezone.utc):
+            return
+
+        if self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt):
+            RUNS_ENQUEUED.labels(plan.kind).inc()
+
+    def _sweep_stale_claims(self) -> None:
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=self._stale_threshold)
+        # Ids, not rows: a rollback after one failed claim expires everything loaded.
+        stale_run_ids = self._session.scalars(
+            sa.select(RunClaim.run_id).where(RunClaim.claimed_at < cutoff)
+        ).all()
+
+        for run_id in stale_run_ids:
+            # Each claim commits on its own: one whose reclaim raises must not abort the rest
+            # of the sweep or, by escaping tick(), skip the retry pass for every tenant.
+            try:
+                reclaimed = self._reclaim_stale_claim(run_id, cutoff)
+                self._session.commit()
+                if reclaimed:
+                    STALE_CLAIMS_RECLAIMED.inc()
+            except Exception:
+                log.exception("Could not reclaim the stale claim of run %s", run_id)
+                self._session.rollback()
+
+    def _reclaim_stale_claim(self, run_id, cutoff: datetime) -> bool:
+        # Re-checks staleness in the delete itself: a heartbeat can refresh the claim after
+        # the select, and the loaded row still says it is stale. The delete also locks the
+        # row, so a heartbeat landing next sees no claim and stops.
+        won = self._session.execute(
+            sa.delete(RunClaim)
+            .where(RunClaim.run_id == run_id, RunClaim.claimed_at < cutoff)
+            .execution_options(synchronize_session=False)
+        )
+        if won.rowcount != 1:
+            return False
+        run = self._session.get(PipelineRun, run_id)
+        if run and run.status in ACTIVE_RUN_STATUSES:
+            reclaim_run(self._session, run)
+            return True
+        return False
+
+    def _latest_run(self, pipeline_id) -> PipelineRun | None:
+        return self._session.scalar(
+            sa.select(PipelineRun)
+            .where(PipelineRun.pipeline_id == pipeline_id)
+            .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
+            .limit(1)
+        )
+
+    def _try_insert_run(
+        self, pipeline: Pipeline, scheduled_for: datetime, attempt: int
+    ) -> bool:
+        try:
+            with self._session.begin_nested():
+                run = PipelineRun(
+                    tenant_id=pipeline.tenant_id,
+                    pipeline_id=pipeline.id,
+                    status=RunStatus.QUEUED,
+                    attempt=attempt,
+                    scheduled_for=scheduled_for,
+                    queued_at=datetime.now(timezone.utc),
+                )
+                self._session.add(run)
+            self._session.commit()
+            return True
+        except IntegrityError as exc:
+            # A unique violation is the expected "another scheduler took this slot" or "a run
+            # is already active". Anything else (foreign key, NOT NULL) is a real failure that
+            # used to vanish here, leaving the pipeline silently unscheduled; the callers'
+            # per-pipeline handler logs it.
+            if not _is_unique_violation(exc):
+                raise
+            return False

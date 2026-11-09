@@ -5,16 +5,16 @@ from datetime import datetime, timedelta, timezone
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from dataroute.api import pipelines as pipelines_service
-from dataroute.api import restarts as restarts_service
-from dataroute.api.schemas import RestartRequest
-from dataroute.db.base import Base
-import dataroute.db.models  # noqa: F401  (registers every model)
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.tenant import Tenant
-from dataroute.enums import (
+from ferryman.api import pipelines as pipelines_service
+from ferryman.api import restarts as restarts_service
+from ferryman.api.schemas import RestartRequest
+from ferryman.db.base import Base
+import ferryman.db.models  # noqa: F401  (registers every model)
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.tenant import Tenant
+from ferryman.enums import (
     DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
 )
 
@@ -60,8 +60,8 @@ def test_a_delete_and_a_restart_cancel_a_waiting_retry_without_deadlocking(pg_co
         assert release.wait(15), "the test never released the delete"
         return mocker.Mock()
 
-    mocker.patch("dataroute.api.pipelines._connected_destination", side_effect=destination_work)
-    mocker.patch("dataroute.api.pipelines.get_registry")
+    mocker.patch("ferryman.api.pipelines._connected_destination", side_effect=destination_work)
+    mocker.patch("ferryman.api.pipelines.get_registry")
     outcome: dict = {}
 
     def delete():

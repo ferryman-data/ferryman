@@ -1,7 +1,7 @@
 from unittest.mock import MagicMock
 
-from dataroute.connectors.base import SchemaChanges, WriteResult
-from dataroute.enums import DeleteStrategy, WriteMode
+from ferryman.connectors.base import SchemaChanges, WriteResult
+from ferryman.enums import DeleteStrategy, WriteMode
 
 
 def fake_destination(changes: SchemaChanges | None = None, written: WriteResult | None = None) -> MagicMock:

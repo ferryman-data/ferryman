@@ -495,7 +495,7 @@ wheels = [
 ]
 
 [[package]]
-name = "dataroute-engine"
+name = "ferryman-engine"
 version = "0.16.1"
 source = { editable = "." }
 dependencies = [

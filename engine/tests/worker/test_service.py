@@ -4,13 +4,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 import sqlalchemy as sa
 
-from dataroute.worker.service import BatchWorker
-from dataroute.worker.signals import ShutdownFlag
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.run_claim import RunClaim
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.enums import RunStatus, ReadStrategy, WriteMode, DeleteStrategy, ScheduleType, PipelineStatus
-from dataroute.db.models.connection import Connection
+from ferryman.worker.service import BatchWorker
+from ferryman.worker.signals import ShutdownFlag
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.enums import RunStatus, ReadStrategy, WriteMode, DeleteStrategy, ScheduleType, PipelineStatus
+from ferryman.db.models.connection import Connection
 
 
 class _OneShotFlag:
@@ -198,7 +198,7 @@ def test_an_idle_worker_leaves_its_sleep_promptly_after_a_stop_request(session):
 def test_each_loop_iteration_marks_progress_even_when_it_fails(session):
     # Liveness hears from this loop while the worker is idle. A failed iteration (the
     # database is down) still counts: restarting the worker would not bring it back.
-    from dataroute.ops import Progress
+    from ferryman.ops import Progress
 
     progress = MagicMock(spec=Progress)
     worker = BatchWorker(
@@ -210,7 +210,7 @@ def test_each_loop_iteration_marks_progress_even_when_it_fails(session):
         progress=progress,
     )
     with patch.object(worker, "run_once", side_effect=RuntimeError("database is down")), \
-            patch("dataroute.worker.service.log"):
+            patch("ferryman.worker.service.log"):
         worker.run()
     progress.beat.assert_called_once()
 
@@ -222,7 +222,7 @@ def test_the_busy_gauge_is_one_while_a_run_executes_and_zero_after(session, tena
     seen = []
     executor = MagicMock()
     executor.execute.side_effect = lambda run_id: seen.append(
-        REGISTRY.get_sample_value("dataroute_worker_busy")
+        REGISTRY.get_sample_value("ferryman_worker_busy")
     )
     worker = BatchWorker(
         session=session, executor=executor, worker_id="batch-worker-0",
@@ -230,18 +230,18 @@ def test_the_busy_gauge_is_one_while_a_run_executes_and_zero_after(session, tena
     )
     worker.run_once()
     assert seen == [1.0]
-    assert REGISTRY.get_sample_value("dataroute_worker_busy") == 0.0
+    assert REGISTRY.get_sample_value("ferryman_worker_busy") == 0.0
 
 
 def test_a_failed_loop_iteration_is_counted(session):
     from prometheus_client import REGISTRY
 
-    before = REGISTRY.get_sample_value("dataroute_worker_loop_errors_total") or 0
+    before = REGISTRY.get_sample_value("ferryman_worker_loop_errors_total") or 0
     worker = BatchWorker(
         session=session, executor=MagicMock(), worker_id="batch-worker-0",
         poll_interval_seconds=0, shutdown_flag=_OneShotFlag(),
     )
     with patch.object(worker, "run_once", side_effect=RuntimeError("database is down")), \
-            patch("dataroute.worker.service.log"):
+            patch("ferryman.worker.service.log"):
         worker.run()
-    assert REGISTRY.get_sample_value("dataroute_worker_loop_errors_total") == before + 1
+    assert REGISTRY.get_sample_value("ferryman_worker_loop_errors_total") == before + 1

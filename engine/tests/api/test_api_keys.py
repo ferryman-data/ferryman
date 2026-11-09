@@ -8,13 +8,13 @@ import sqlalchemy as sa
 from prometheus_client import REGISTRY
 from sqlalchemy.orm import Session
 
-from dataroute.api import api_keys
-from dataroute.db.models.api_key import ApiKey
-from dataroute.db.models.audit import AuditEvent
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.role import Role
-from dataroute.db.models.user import User
-from dataroute.api.security import hash_password
+from ferryman.api import api_keys
+from ferryman.db.models.api_key import ApiKey
+from ferryman.db.models.audit import AuditEvent
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.role import Role
+from ferryman.db.models.user import User
+from ferryman.api.security import hash_password
 
 from tests.api.test_runs import _seed_pipeline_only
 from tests.api.conftest import login
@@ -291,7 +291,7 @@ def test_whoever_rotates_becomes_the_creator_and_must_hold_what_the_key_holds(cl
 
 
 def test_another_tenant_s_key_cannot_be_rotated(client, user, api_engine):
-    from dataroute.db.models.tenant import Tenant
+    from ferryman.db.models.tenant import Tenant
 
     created = _key(client, user)
     with Session(api_engine) as s:
@@ -317,7 +317,7 @@ def test_a_member_cannot_see_or_make_keys(client, member):
 def test_another_tenant_s_key_is_invisible_and_a_404(client, user, api_engine):
     created = _key(client, user)
     with Session(api_engine) as s:
-        from dataroute.db.models.tenant import Tenant
+        from ferryman.db.models.tenant import Tenant
 
         other = Tenant(id=uuid.uuid4(), name="other")
         s.add(other)
@@ -396,7 +396,7 @@ def test_last_used_is_written_at_most_once_a_minute(client, user, api_engine):
 
 def test_key_authentication_is_counted_by_outcome(client, bare_client, user, api_engine):
     def count(outcome):
-        return REGISTRY.get_sample_value("dataroute_api_key_auth_total", {"outcome": outcome}) or 0.0
+        return REGISTRY.get_sample_value("ferryman_api_key_auth_total", {"outcome": outcome}) or 0.0
 
     created = _key(client, user)
     before = {o: count(o) for o in ("ok", "unknown", "expired")}
@@ -410,10 +410,10 @@ def test_key_authentication_is_counted_by_outcome(client, bare_client, user, api
 
 
 def test_a_key_over_its_rate_limit_is_told_when_to_retry(client, bare_client, user):
-    from dataroute.api.throttle import KeyRateLimit
+    from ferryman.api.throttle import KeyRateLimit
 
     def count(outcome):
-        return REGISTRY.get_sample_value("dataroute_api_key_auth_total", {"outcome": outcome}) or 0.0
+        return REGISTRY.get_sample_value("ferryman_api_key_auth_total", {"outcome": outcome}) or 0.0
 
     created = _key(client, user)
     other = _create(client, name="other").json()

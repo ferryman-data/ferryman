@@ -3,10 +3,10 @@ import uuid
 import pytest
 from sqlalchemy.orm import Session
 
-from dataroute.db.models.tenant import Tenant
-from dataroute.db.models.user import User
-from dataroute.api.security import hash_password
-from dataroute.enums import UserRole
+from ferryman.db.models.tenant import Tenant
+from ferryman.db.models.user import User
+from ferryman.api.security import hash_password
+from ferryman.enums import UserRole
 from tests.api.conftest import login
 
 
@@ -187,8 +187,8 @@ def test_an_admin_reset_ends_a_session_a_password_change_made_meanwhile(client, 
     # read and its write can't land on the same version and keep its session.
     import sqlalchemy as sa
 
-    import dataroute.api.users as users_svc
-    from dataroute.api.security import hash_password as real_hash
+    import ferryman.api.users as users_svc
+    from ferryman.api.security import hash_password as real_hash
 
     def change_meanwhile(password):
         with Session(api_engine) as s:

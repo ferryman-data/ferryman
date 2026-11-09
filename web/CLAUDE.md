@@ -40,7 +40,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - tsconfig has `erasableSyntaxOnly`, so no TypeScript parameter properties.
 - In `web/Dockerfile`, keep `dev` the last stage.
 - For the whole stack, run `docker compose up --build` from the repo root.
-  - The SPA is at http://localhost:5180. Sign in as `admin@dataroute.dev` / `password123` or `member@dataroute.dev` / `member123`.
+  - The SPA is at http://localhost:5180. Sign in as `admin@ferryman.dev` / `password123` or `member@ferryman.dev` / `member123`.
   - The demo source database is host `demo-db` (database, user and password `demo`/`postgres`/`demo`; schemas `src`/`dst`).
 
 ## Data and requests

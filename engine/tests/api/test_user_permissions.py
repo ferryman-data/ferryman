@@ -2,8 +2,8 @@ import uuid
 
 from sqlalchemy.orm import Session
 
-from dataroute.api.security import hash_password
-from dataroute.db.models.user import User
+from ferryman.api.security import hash_password
+from ferryman.db.models.user import User
 from tests.api.conftest import login
 
 

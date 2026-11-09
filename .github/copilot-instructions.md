@@ -1,6 +1,6 @@
-# Reviewing DataRoute
+# Reviewing Ferryman
 
-DataRoute moves tables between databases on a schedule, through a database-backed queue: `engine/` (Python: engine, worker, scheduler, FastAPI API), `web/` (React SPA), `docs/site/` (the user and operator guide).
+Ferryman moves tables between databases on a schedule, through a database-backed queue: `engine/` (Python: engine, worker, scheduler, FastAPI API), `web/` (React SPA), `docs/site/` (the user and operator guide).
 
 The rules are in `CLAUDE.md` (everywhere), `engine/CLAUDE.md` and `web/CLAUDE.md`, and their reasons in `docs/decisions/`. Those files are the source; this one only says what to look for first. Where they disagree, they win.
 
@@ -11,7 +11,7 @@ The rules are in `CLAUDE.md` (everywhere), `engine/CLAUDE.md` and `web/CLAUDE.md
 - **A run's write that isn't fenced on its `claim_token`**, or a terminal status written without `alerts.record_run_finished` in the same transaction.
 - **A failure misclassified.** `PipelineConfigError` is `CONFIG_ERROR`, never retried; anything else is FAILED and retried.
 - **The tenant taken from the client** instead of the user or API key; a route that checks a role instead of a permission; a new route missing from `engine/tests/api/test_route_permissions.py`.
-- **A secret stored, logged or returned**, or a `kv:` ref resolved outside an `x-secret` field. A traceback leaving DataRoute (alerts send `alerts.headline` only).
+- **A secret stored, logged or returned**, or a `kv:` ref resolved outside an `x-secret` field. A traceback leaving Ferryman (alerts send `alerts.headline` only).
 - **A rollback that discards more than the failed step**: cleanups run in a savepoint.
 
 ## Then: drift

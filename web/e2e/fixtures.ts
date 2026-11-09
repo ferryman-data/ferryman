@@ -2,11 +2,11 @@ import { test as base, expect, request, type APIRequestContext, type Page } from
 
 // The compose stack's seed (engine/scripts/seed.py); override to point at another stack.
 export const ADMIN = {
-  email: process.env.E2E_ADMIN_EMAIL ?? 'admin@dataroute.dev',
+  email: process.env.E2E_ADMIN_EMAIL ?? 'admin@ferryman.dev',
   password: process.env.E2E_ADMIN_PASSWORD ?? 'password123',
 }
 export const MEMBER = {
-  email: process.env.E2E_MEMBER_EMAIL ?? 'member@dataroute.dev',
+  email: process.env.E2E_MEMBER_EMAIL ?? 'member@ferryman.dev',
   password: process.env.E2E_MEMBER_PASSWORD ?? 'member123',
 }
 // The demo database the seed fills: src.demo_customers, and an empty dst schema to write to.

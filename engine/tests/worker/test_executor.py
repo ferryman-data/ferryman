@@ -8,19 +8,19 @@ import sqlalchemy as sa
 
 from datetime import timedelta
 
-from dataroute.worker.executor import RunExecutor, staging_table_name
-from dataroute.connectors.base import SchemaChanges, SourceSchema, WriteResult
-from dataroute.enums import (
+from ferryman.worker.executor import RunExecutor, staging_table_name
+from ferryman.connectors.base import SchemaChanges, SourceSchema, WriteResult
+from ferryman.enums import (
     RunStatus, ReadStrategy, WriteMode, DeleteStrategy,
     ScheduleType, PipelineStatus, Operation, TypeChangePolicy,
 )
-from dataroute.records import Record
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_slot import PipelineSlot
-from dataroute.db.models.run_claim import RunClaim
-from dataroute.db.models.connection import Connection
-from dataroute.errors import CloudError
+from ferryman.records import Record
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_slot import PipelineSlot
+from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.models.connection import Connection
+from ferryman.errors import CloudError
 from tests.worker.conftest import fake_destination
 
 
@@ -145,7 +145,7 @@ def _make_fake_source(records=None):
 
 
 def _run_to_success(session, tenant, mocker, fake_src=None, fake_dst=None):
-    log = mocker.patch("dataroute.worker.executor.log")
+    log = mocker.patch("ferryman.worker.executor.log")
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     registry = MagicMock()
     registry.get_source.return_value = fake_src or _make_fake_source()
@@ -261,7 +261,7 @@ def test_a_run_the_scheduler_queued_for_a_paused_pipeline_is_canceled(session, t
 def test_shutdown_is_noticed_between_records_not_only_when_a_batch_fills(session, tenant):
     # The shutdown and lost-claim checks ran only once `batch_size` records had arrived, so a
     # source that trickles rows kept the run going long after a stop was requested.
-    from dataroute.worker.signals import ShutdownFlag
+    from ferryman.worker.signals import ShutdownFlag
 
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     flag = ShutdownFlag()
@@ -464,7 +464,7 @@ def test_executor_stops_without_writing_when_its_run_is_canceled(session, tenant
     # before the merge and leaves the CANCELED status alone.
     from types import SimpleNamespace
 
-    from dataroute.api.runs import cancel_run
+    from ferryman.api.runs import cancel_run
 
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     run.claim_token = uuid.uuid4()  # as the worker's claim sets it
@@ -544,7 +544,7 @@ def test_shutdown_during_extraction_hands_the_run_back(session, tenant):
     # L-03: SIGTERM only stopped the loop after the run; Docker's kill then left the run
     # active with its claim for the stale threshold, blocking the pipeline, and since M-18
     # the reclaim also spent an attempt. A graceful stop now re-queues it untouched.
-    from dataroute.worker.signals import ShutdownFlag
+    from ferryman.worker.signals import ShutdownFlag
 
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     run.claim_token = uuid.uuid4()
@@ -589,7 +589,7 @@ def test_a_run_whose_token_was_cleared_before_execute_is_left_alone(session, ten
 
 
 def test_shutdown_after_losing_the_claim_leaves_the_new_owners_run_alone(session, tenant):
-    from dataroute.worker.signals import ShutdownFlag
+    from ferryman.worker.signals import ShutdownFlag
 
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     run.claim_token = uuid.uuid4()
@@ -622,7 +622,7 @@ def test_shutdown_after_losing_the_claim_leaves_the_new_owners_run_alone(session
 
 
 def test_shutdown_during_the_merge_lets_it_finish(session, tenant):
-    from dataroute.worker.signals import ShutdownFlag
+    from ferryman.worker.signals import ShutdownFlag
 
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     flag = ShutdownFlag()
@@ -646,8 +646,8 @@ def file_session(tmp_path):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
 
-    from dataroute.db.base import Base
-    from dataroute.db.models.tenant import Tenant
+    from ferryman.db.base import Base
+    from ferryman.db.models.tenant import Tenant
 
     engine = create_engine(f"sqlite:///{tmp_path / 'exec.db'}")
     Base.metadata.create_all(engine)
@@ -666,7 +666,7 @@ def test_live_run_survives_the_stale_claim_sweep_during_a_long_merge(file_sessio
 
     from sqlalchemy.orm import Session
 
-    from dataroute.scheduler.service import SchedulerService
+    from ferryman.scheduler.service import SchedulerService
 
     session, tenant = file_session
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
@@ -709,7 +709,7 @@ def test_the_heartbeat_keeps_the_worker_live_through_a_long_merge(file_session):
     # merge longer than the liveness limit would get a healthy worker restarted mid-merge.
     import time
 
-    from dataroute.ops import Progress
+    from ferryman.ops import Progress
 
     session, tenant = file_session
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
@@ -774,7 +774,7 @@ def test_incremental_checkpoints_every_cursor_type(session, tenant, low, high, s
 def test_incremental_server_text_never_becomes_the_watermark(session, tenant, order):
     # An infinite timestamp arrives as ServerText. As the watermark it would end every later
     # read (nothing compares past "infinity"); it must be skipped wherever it appears.
-    from dataroute.connectors.base import ServerText
+    from ferryman.connectors.base import ServerText
 
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
     finite = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -1087,7 +1087,7 @@ _SECRET_SCHEMA = {
 
 
 def test_executor_resolves_secret_references(session, tenant, monkeypatch):
-    monkeypatch.setenv("DATAROUTE_SECRET_DB_PASSWORD", "s3cret")
+    monkeypatch.setenv("FERRYMAN_SECRET_DB_PASSWORD", "s3cret")
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     sc.config = {"host": "localhost", "password": "kv:db-password"}
     session.commit()
@@ -1106,7 +1106,7 @@ def test_executor_resolves_secret_references(session, tenant, monkeypatch):
 
 
 def test_executor_missing_secret_is_config_error(session, tenant, monkeypatch):
-    monkeypatch.delenv("DATAROUTE_SECRET_DB_PASSWORD", raising=False)
+    monkeypatch.delenv("FERRYMAN_SECRET_DB_PASSWORD", raising=False)
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     sc.config = {"password": "kv:db-password"}
     session.commit()
@@ -1130,7 +1130,7 @@ def test_executor_missing_secret_is_config_error(session, tenant, monkeypatch):
 def test_executor_does_not_resolve_refs_in_non_secret_fields(session, tenant, monkeypatch):
     # A resolved ref in `host` would come back as plaintext in the connect error stored in
     # run.error_message, which GET /runs returns to every member of the tenant.
-    monkeypatch.setenv("DATAROUTE_SECRET_DB_PASSWORD", "s3cret")
+    monkeypatch.setenv("FERRYMAN_SECRET_DB_PASSWORD", "s3cret")
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     sc.config = {"host": "kv:db-password"}
     session.commit()
@@ -1151,9 +1151,9 @@ def test_executor_does_not_resolve_refs_in_non_secret_fields(session, tenant, mo
 def test_executor_refuses_another_tenants_secret(session, tenant):
     from cryptography.fernet import Fernet
 
-    from dataroute.db.models.secret import Secret
-    from dataroute.db.models.tenant import Tenant
-    from dataroute.secrets import DbSecretResolver
+    from ferryman.db.models.secret import Secret
+    from ferryman.db.models.tenant import Tenant
+    from ferryman.secrets import DbSecretResolver
 
     fernet = Fernet(Fernet.generate_key())
     other = Tenant(id=uuid.uuid4(), name="other")
@@ -1185,8 +1185,8 @@ def test_executor_refuses_another_tenants_secret(session, tenant):
 
 
 def _with_cloud_credential(session, tenant, sc, fernet):
-    from dataroute.db.models.cloud_credential import CloudCredential
-    from dataroute.db.models.secret import Secret
+    from ferryman.db.models.cloud_credential import CloudCredential
+    from ferryman.db.models.secret import Secret
 
     secret = Secret(tenant_id=tenant.id, name="cloud:prod", ciphertext=fernet.encrypt(b"cloud-secret"))
     session.add(secret)
@@ -1206,8 +1206,8 @@ def _with_cloud_credential(session, tenant, sc, fernet):
 def test_a_run_signs_in_with_a_token_from_the_connection_s_cloud_credential(session, tenant, monkeypatch, refused):
     from cryptography.fernet import Fernet
 
-    from dataroute import cloud
-    from dataroute.secrets import DbSecretResolver
+    from ferryman import cloud
+    from ferryman.secrets import DbSecretResolver
 
     fernet = Fernet(Fernet.generate_key())
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
@@ -1436,7 +1436,7 @@ def test_a_pipeline_without_a_namespace_connects_with_the_connection_as_it_is(se
 
 
 def _namespaced_dst(existing=("public", "archive"), creatable=True):
-    from dataroute.connectors.destinations.postgres import PostgresDestination
+    from ferryman.connectors.destinations.postgres import PostgresDestination
 
     dst = fake_destination(written=WriteResult(1, 0, 0))
     dst.namespace_key = "schema"
@@ -1698,7 +1698,7 @@ def test_terminal_status_write_is_retried(session, tenant, monkeypatch):
     # H-08: one failed commit of FAILED left the run RUNNING forever: the claim was deleted
     # anyway (so the sweeper never saw it), the exception killed the worker, and the
     # active run blocked the pipeline's schedule, Run now, edits and delete.
-    import dataroute.worker.executor as executor_mod
+    import ferryman.worker.executor as executor_mod
 
     monkeypatch.setattr(executor_mod, "_FINISH_RETRY_DELAY", 0)
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
@@ -1717,8 +1717,8 @@ def test_terminal_status_write_is_retried(session, tenant, monkeypatch):
 
 
 def test_unwritable_terminal_status_keeps_the_claim_for_the_sweeper(session, tenant, monkeypatch):
-    import dataroute.worker.executor as executor_mod
-    from dataroute.scheduler.service import SchedulerService
+    import ferryman.worker.executor as executor_mod
+    from ferryman.scheduler.service import SchedulerService
 
     monkeypatch.setattr(executor_mod, "_FINISH_RETRY_DELAY", 0)
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
@@ -1761,54 +1761,54 @@ def _run_for_metrics(session, tenant, source, write_result=None):
 
 def test_a_succeeded_run_is_counted_with_the_rows_it_moved(session, tenant):
     before = {
-        "succeeded": _metric("dataroute_runs_finished_total", outcome="succeeded"),
-        "timed": _metric("dataroute_run_duration_seconds_count", outcome="succeeded"),
-        **{k: _metric("dataroute_rows_total", kind=k) for k in ("extracted", "inserted", "updated", "deleted")},
+        "succeeded": _metric("ferryman_runs_finished_total", outcome="succeeded"),
+        "timed": _metric("ferryman_run_duration_seconds_count", outcome="succeeded"),
+        **{k: _metric("ferryman_rows_total", kind=k) for k in ("extracted", "inserted", "updated", "deleted")},
     }
     run = _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(
         records_written=5, records_skipped=0, bytes_written=0,
         records_inserted=3, records_updated=2, records_deleted=4,
     ))
     assert run.status == RunStatus.SUCCEEDED
-    assert _metric("dataroute_runs_finished_total", outcome="succeeded") == before["succeeded"] + 1
-    assert _metric("dataroute_run_duration_seconds_count", outcome="succeeded") == before["timed"] + 1
+    assert _metric("ferryman_runs_finished_total", outcome="succeeded") == before["succeeded"] + 1
+    assert _metric("ferryman_run_duration_seconds_count", outcome="succeeded") == before["timed"] + 1
     for kind, moved in (("extracted", 1), ("inserted", 3), ("updated", 2), ("deleted", 4)):
-        assert _metric("dataroute_rows_total", kind=kind) == before[kind] + moved
+        assert _metric("ferryman_rows_total", kind=kind) == before[kind] + moved
 
 
 def test_counts_a_destination_cannot_tell_are_not_counted_as_zero_rows(session, tenant):
-    before = _metric("dataroute_rows_total", kind="inserted")
+    before = _metric("ferryman_rows_total", kind="inserted")
     _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(1, 0, 0))
-    assert _metric("dataroute_rows_total", kind="inserted") == before
+    assert _metric("ferryman_rows_total", kind="inserted") == before
 
 
 def test_a_failed_run_is_counted_as_failed_and_moves_no_rows(session, tenant):
     source = _make_fake_source()
     source.extract.side_effect = RuntimeError("connection reset")
-    failed = _metric("dataroute_runs_finished_total", outcome="failed")
-    extracted = _metric("dataroute_rows_total", kind="extracted")
+    failed = _metric("ferryman_runs_finished_total", outcome="failed")
+    extracted = _metric("ferryman_rows_total", kind="extracted")
 
     run = _run_for_metrics(session, tenant, source)
 
     assert run.status == RunStatus.FAILED
-    assert _metric("dataroute_runs_finished_total", outcome="failed") == failed + 1
-    assert _metric("dataroute_rows_total", kind="extracted") == extracted
+    assert _metric("ferryman_runs_finished_total", outcome="failed") == failed + 1
+    assert _metric("ferryman_rows_total", kind="extracted") == extracted
 
 
 def test_a_misconfigured_run_is_counted_as_a_config_error(session, tenant):
     source = _make_fake_source()
     source.discover.return_value = SourceSchema(stream="users", columns={})
-    before = _metric("dataroute_runs_finished_total", outcome="config_error")
+    before = _metric("ferryman_runs_finished_total", outcome="config_error")
 
     run = _run_for_metrics(session, tenant, source)
 
     assert run.status == RunStatus.CONFIG_ERROR
-    assert _metric("dataroute_runs_finished_total", outcome="config_error") == before + 1
+    assert _metric("ferryman_runs_finished_total", outcome="config_error") == before + 1
 
 
 
 def test_a_run_logs_with_its_run_and_pipeline_ids_and_drops_them_after(session, tenant):
-    from dataroute.logs import _context
+    from ferryman.logs import _context
 
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     seen = []
@@ -1825,7 +1825,7 @@ def test_a_run_logs_with_its_run_and_pipeline_ids_and_drops_them_after(session, 
 
 
 def test_a_run_logs_its_start_and_how_it_finished(session, tenant, mocker):
-    log = mocker.patch("dataroute.worker.executor.log")
+    log = mocker.patch("ferryman.worker.executor.log")
     _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(1, 0, 0))
     log.info.assert_any_call("Run started (attempt %d)", 1)
     finished = [c for c in log.info.call_args_list if c.args[0].startswith("Run finished")]
@@ -1833,7 +1833,7 @@ def test_a_run_logs_its_start_and_how_it_finished(session, tenant, mocker):
 
 
 def test_a_failed_run_logs_its_traceback(session, tenant, mocker):
-    log = mocker.patch("dataroute.worker.executor.log")
+    log = mocker.patch("ferryman.worker.executor.log")
     source = _make_fake_source()
     source.extract.side_effect = RuntimeError("connection reset")
     _run_for_metrics(session, tenant, source)
@@ -1841,7 +1841,7 @@ def test_a_failed_run_logs_its_traceback(session, tenant, mocker):
 
 
 def test_a_config_error_logs_its_message_without_a_traceback(session, tenant, mocker):
-    log = mocker.patch("dataroute.worker.executor.log")
+    log = mocker.patch("ferryman.worker.executor.log")
     source = _make_fake_source()
     source.discover.return_value = SourceSchema(stream="users", columns={})
     _run_for_metrics(session, tenant, source)
@@ -1884,9 +1884,9 @@ def _blocked_until_canceled(session, tenant, *, pipeline_limit=None, worker_limi
 
 def test_a_run_past_its_pipelines_time_limit_is_failed_and_its_blocked_call_canceled(file_session, mocker):
     session, tenant = file_session
-    log = mocker.patch("dataroute.worker.executor.log")
-    mocker.patch("dataroute.worker.heartbeat.log")
-    timed_out = _metric("dataroute_runs_finished_total", outcome="timed_out")
+    log = mocker.patch("ferryman.worker.executor.log")
+    mocker.patch("ferryman.worker.heartbeat.log")
+    timed_out = _metric("ferryman_runs_finished_total", outcome="timed_out")
 
     run, fake_dst = _blocked_until_canceled(session, tenant, pipeline_limit=1, worker_limit=3600)
 
@@ -1895,15 +1895,15 @@ def test_a_run_past_its_pipelines_time_limit_is_failed_and_its_blocked_call_canc
     assert run.claim_token is None
     assert session.get(RunClaim, run.id) is None
     fake_dst.cancel.assert_called_once()
-    assert _metric("dataroute_runs_finished_total", outcome="timed_out") == timed_out + 1
+    assert _metric("ferryman_runs_finished_total", outcome="timed_out") == timed_out + 1
     # Not reported as a failure of its own: the canceled call's error is the stop, not a cause.
     log.exception.assert_not_called()
 
 
 def test_the_deployment_limit_applies_to_a_pipeline_without_its_own(file_session, mocker):
     session, tenant = file_session
-    mocker.patch("dataroute.worker.executor.log")
-    mocker.patch("dataroute.worker.heartbeat.log")
+    mocker.patch("ferryman.worker.executor.log")
+    mocker.patch("ferryman.worker.heartbeat.log")
     run, _ = _blocked_until_canceled(session, tenant, worker_limit=1)
     assert run.error_message == "The run exceeded its time limit of 1s and was stopped."
 
@@ -1926,7 +1926,7 @@ def test_a_run_inside_its_limit_is_not_touched(file_session):
 
 @pytest.mark.parametrize("seconds, text", [(86_400, "24h"), (5_400, "1h 30m"), (90, "1m 30s"), (1, "1s")])
 def test_a_time_limit_reads_in_hours_minutes_and_seconds(seconds, text):
-    from dataroute.worker.executor import _duration
+    from ferryman.worker.executor import _duration
 
     assert _duration(seconds) == text
 
@@ -2192,7 +2192,7 @@ def test_a_failing_cleanup_keeps_the_columns_no_longer_in_the_source(session, te
 
 
 def test_a_full_read_drops_the_watermark_or_the_cdc_position():
-    from dataroute.worker.executor import _full_read
+    from ferryman.worker.executor import _full_read
 
     cdc = Pipeline(read_strategy=ReadStrategy.CDC)
     state = {"slot": "s", "lsn": "0/1", "table": "t", "checkpoint": {"lsn": "0/1"}}

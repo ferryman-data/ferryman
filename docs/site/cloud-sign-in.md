@@ -1,7 +1,7 @@
 # Signing in to a database with a cloud credential
 
 A Postgres, Azure SQL or Azure Blob Storage connection can sign in with one of the organization's
-cloud credentials instead of a password (or SAS token): for each connection it opens, DataRoute asks the cloud for a token and
+cloud credentials instead of a password (or SAS token): for each connection it opens, Ferryman asks the cloud for a token and
 signs in with it. Set the credential up once under **Organization**, then pick **Sign in with:
 Cloud credential** on the connection.
 
@@ -50,19 +50,19 @@ Every cloud sign-in needs:
 2. **A database user.** Connect as the master user and create one that signs in through IAM:
 
    ```sql
-   CREATE USER dataroute;
-   GRANT rds_iam TO dataroute;
+   CREATE USER ferryman;
+   GRANT rds_iam TO ferryman;
    ```
 
    Then grant it what the connection needs, as for any role.
 3. **IAM permission.** Give the IAM user (or the role the credential assumes) `rds-db:connect` on
-   `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId or cluster resource id>/dataroute`.
+   `arn:aws:rds-db:<region>:<account>:dbuser:<DbiResourceId or cluster resource id>/ferryman`.
 4. **Cloud credential.** Under **Organization → New cloud credential**, choose Amazon Web Services
    with the access key ID and secret, a region, and the role ARN if it should assume one. **Test
    sign-in** should answer with the ARN.
 5. **Connection.** Host the instance or cluster endpoint (`….<region>.rds.amazonaws.com`; the token
    is signed for that region, and for any other host name in the credential's region), the port,
-   the database, SSL mode `require`, **User** `dataroute`, **Sign in with: Cloud credential** and
+   the database, SSL mode `require`, **User** `ferryman`, **Sign in with: Cloud credential** and
    the credential.
 
 ## Azure SQL Database or Managed Instance
@@ -108,7 +108,7 @@ to read only, with neither for a container whose public access level is Containe
 
 ## Checking it end to end
 
-DataRoute's tests replace both clouds with stand-ins, so before relying on this, check it against
+Ferryman's tests replace both clouds with stand-ins, so before relying on this, check it against
 your own accounts:
 
 1. **Test sign-in** on the credential answers as above.

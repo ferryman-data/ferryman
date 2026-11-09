@@ -6,13 +6,13 @@ from unittest.mock import MagicMock
 import pytest
 import sqlalchemy as sa
 
-from dataroute.connectors.base import BaseSource, SchemaChanges, SourceSchema
-from dataroute.connectors.validation import validate_row_cap
-from dataroute.db.models.connection import Connection
-from dataroute.db.models.pipeline import Pipeline
-from dataroute.db.models.pipeline_run import PipelineRun
-from dataroute.db.models.run_claim import RunClaim
-from dataroute.enums import (
+from ferryman.connectors.base import BaseSource, SchemaChanges, SourceSchema
+from ferryman.connectors.validation import validate_row_cap
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.run_claim import RunClaim
+from ferryman.enums import (
     DeleteStrategy,
     PipelineStatus,
     ReadStrategy,
@@ -20,10 +20,10 @@ from dataroute.enums import (
     ScheduleType,
     WriteMode,
 )
-from dataroute.errors import PipelineConfigError
-from dataroute.records import Record
-from dataroute.scheduler.evaluator import upcoming_run
-from dataroute.worker.executor import RunExecutor
+from ferryman.errors import PipelineConfigError
+from ferryman.records import Record
+from ferryman.scheduler.evaluator import upcoming_run
+from ferryman.worker.executor import RunExecutor
 from tests.worker.conftest import fake_destination
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -342,7 +342,7 @@ def test_a_cap_is_for_an_incremental_read_only(strategy):
 
 
 def test_a_source_that_cant_stop_at_a_row_count_is_refused():
-    from dataroute.connectors.base import BaseSource
+    from ferryman.connectors.base import BaseSource
 
     class Plain(BaseSource):
         name = "plain"

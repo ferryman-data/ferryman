@@ -34,7 +34,7 @@
   - A column name with spaces or characters such as `,;{}()=` is written as it is; some readers, Spark among them, may refuse it without column mapping (not tested).
   - Not yet verified on an account with a hierarchical namespace (ADLS Gen2).
 - **DNS rebinding:**
-  - A SQL Server / Azure SQL connection is checked but not pinned to the checked address, because Azure SQL's gateway refuses a login made to an IP address; its driver resolves the name again. Neither DataRoute's database nor the cloud metadata service speaks SQL Server's protocol.
+  - A SQL Server / Azure SQL connection is checked but not pinned to the checked address, because Azure SQL's gateway refuses a login made to an IP address; its driver resolves the name again. Neither Ferryman's database nor the cloud metadata service speaks SQL Server's protocol.
   - A Delta table is read and written by delta-rs, which makes its own connections and resolves the name again too; that name is always `<account>.blob.core.windows.net`, in Microsoft's zone.
   - An alert sent through an egress proxy (`HTTPS_PROXY`) isn't pinned either: the proxy resolves the name.
 - **Two connections to one database** are known as one by their settings: the same host (or server, or storage account), port and database, ignoring case and with the default port filled in. An IP address and a host name for it, two names for one server, or a different user on the same database aren't matched, so two pipelines writing one table through such connections, or a pipeline writing the table it reads, aren't refused. Give each database one connection, or keep these apart yourself.
@@ -54,10 +54,10 @@
   - Nothing alerts while the scheduler itself is down; watch its last tick in Prometheus.
 - **API keys:**
   - The rate limit is per API process and one number for every key.
-  - A key's allowed addresses are only as good as `DATAROUTE_TRUSTED_PROXIES`: a proxy not listed hides the client, and a client-reachable range listed lets clients claim any address.
+  - A key's allowed addresses are only as good as `FERRYMAN_TRUSTED_PROXIES`: a proxy not listed hides the client, and a client-reachable range listed lets clients claim any address.
   - A tenant with no alert channel sees an expiring key only on the page.
   - Rotation has no overlap, so the old secret stops working the moment the new one is issued.
 - **Access:** an unrestricted connection is open to everyone holding `connections:use` (browsing tables and schemas, which `pipelines:create` needs), for users and keys alike. Restricting one gates using its credentials, not seeing it or operating its existing pipelines, and admins can always use it. A key's list of restricted connections is fixed when it is made, like its permissions.
 - **One organization per deployment.** The database keeps a tenant id on every row, but only the seed script creates a tenant and nothing creates a second; sign-in is by email alone, so emails are unique in the deployment. Hosting several organizations in one deployment would need tenant-scoped sign-in and is not supported.
-- **Throttling is per process.** Each API replica keeps its own sign-in failure and key request counts, a restart clears them, and behind a proxy the client address is the proxy's unless the proxy is in `DATAROUTE_TRUSTED_PROXIES`.
+- **Throttling is per process.** Each API replica keeps its own sign-in failure and key request counts, a restart clears them, and behind a proxy the client address is the proxy's unless the proxy is in `FERRYMAN_TRUSTED_PROXIES`.
 - **Sign-in is email and password only.** OAuth/SSO is not implemented.

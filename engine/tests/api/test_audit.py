@@ -4,11 +4,11 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from dataroute.db.models.audit import AuditEvent
-from dataroute.db.models.tenant import Tenant
-from dataroute.db.models.user import User
-from dataroute.api.security import hash_password
-from dataroute.enums import UserRole
+from ferryman.db.models.audit import AuditEvent
+from ferryman.db.models.tenant import Tenant
+from ferryman.db.models.user import User
+from ferryman.api.security import hash_password
+from ferryman.enums import UserRole
 from tests.api.test_pipelines import _connections, _payload
 from tests.api.conftest import login
 
@@ -84,7 +84,7 @@ def test_a_deleted_pipeline_is_still_named_in_the_log(client, user, mocker):
     login(client, user)
     s, d = _connections(client)
     p = client.post("/pipelines", json=_payload(s, d, name="orders-copy")).json()
-    mocker.patch("dataroute.api.pipelines.get_registry", create=True)
+    mocker.patch("ferryman.api.pipelines.get_registry", create=True)
     assert client.delete(f"/pipelines/{p['id']}").status_code in (200, 204)
 
     [event] = [e for e in _events(client) if e["action"] == "pipeline.delete"]
@@ -209,7 +209,7 @@ def test_a_failing_audit_write_does_not_fail_the_action(client, user, mocker):
     login(client, user)
     s, d = _connections(client)
     p = client.post("/pipelines", json=_payload(s, d)).json()
-    mocker.patch("dataroute.api.audit._insert", side_effect=RuntimeError("audit store down"))
+    mocker.patch("ferryman.api.audit._insert", side_effect=RuntimeError("audit store down"))
 
     r = client.post(f"/pipelines/{p['id']}/pause")
 

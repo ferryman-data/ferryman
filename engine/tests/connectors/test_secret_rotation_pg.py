@@ -4,12 +4,12 @@ import sqlalchemy as sa
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session, sessionmaker
 
-from dataroute.db.base import Base
-from dataroute.db.models.audit import AuditEvent  # noqa: F401
-from dataroute.db.models.secret import Secret
-from dataroute.db.models.tenant import Tenant
-from dataroute.db.models.user import User  # noqa: F401
-from dataroute.secret_rotation import rotate_secrets
+from ferryman.db.base import Base
+from ferryman.db.models.audit import AuditEvent  # noqa: F401
+from ferryman.db.models.secret import Secret
+from ferryman.db.models.tenant import Tenant
+from ferryman.db.models.user import User  # noqa: F401
+from ferryman.secret_rotation import rotate_secrets
 
 OLD, NEW = Fernet.generate_key().decode(), Fernet.generate_key().decode()
 

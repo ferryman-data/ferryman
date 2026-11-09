@@ -2,7 +2,7 @@ import json
 import tomllib
 from pathlib import Path
 
-from dataroute import VERSION
+from ferryman import VERSION
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -30,7 +30,7 @@ def test_the_lockfile_and_the_installed_package_carry_the_same_version():
     # The release workflow runs `uv lock` on the release PR, which release-please can't do; a
     # stale lock leaves every contributor's next `uv sync` with an unrelated diff.
     lock = tomllib.loads((ROOT / "engine" / "uv.lock").read_text())
-    (engine,) = [p for p in lock["package"] if p["name"] == "dataroute-engine"]
+    (engine,) = [p for p in lock["package"] if p["name"] == "ferryman-engine"]
     assert engine["version"] == _pyproject_version() == VERSION
 
 
