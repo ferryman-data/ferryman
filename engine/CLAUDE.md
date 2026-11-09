@@ -303,7 +303,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - `pipelines:operate` (run, pause, cancel) stays apart from `pipelines:update` (edits that can destroy data).
   - A connection's `access_roles` (null: everyone with `connections:use`; a list: Admin plus those roles) gate every use of its credentials through `connection_access.require_use`: test, streams, namespaces, schema, the Catalog's tables, connection update and delete, pipeline create and validate, behavior edits, and delete with `drop_destination_table`. Viewing and operating existing pipelines are not gated.
   - The Catalog's routes (`/connections/{id}/tables`, `/connections/{id}/table`) need only `connections:use`; the pipeline writing each table is looked up only for someone holding `pipelines:view` (`pipelines_shown`), so a table with DataRoute's columns is "no pipeline" only when they were looked up.
-  - `GET /flow` (`api/flow.py`, the Data flow page) needs `pipelines:view` and `runs:view`: each pipeline's places, status and the rows its successful runs read in the window, placed by `queued_at`, as `_stats` counts them.
+  - `GET /flow` (`api/flow.py`, the Data flow page) needs `pipelines:view` and `runs:view`: each pipeline's places, status and the rows its successful runs read in the window, placed by `queued_at`, as `_stats` counts them. It reads the latest runs before the totals, so a run shown finished is counted; its totals start where retention stopped, the oldest run retention's `_protected_runs` doesn't keep (`_oldest_counted`).
   - A key uses a restricted connection only if its `connection_ids` lists it (`can_use`), and lists only connections its maker can use.
   - Regenerate the web contract after a change.
 - **Audit:**

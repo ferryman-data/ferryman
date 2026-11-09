@@ -138,3 +138,18 @@ def test_flow_counts_a_run_that_finishes_while_it_is_read(client, user, api_engi
     assert p["last_run"]["status"] == "SUCCEEDED"
     assert (p["rows"], p["succeeded_runs"]) == (50, 1)
 
+
+def test_flow_says_where_purging_stopped_though_an_idle_pipeline_keeps_an_older_run(client, user, api_engine):
+    # Retention keeps each pipeline's latest run whatever its age: an idle pipeline's 40-day-old
+    # run is no sign the last 30 days are all there.
+    idle = _pipeline(api_engine, user.tenant_id, name="idle")
+    _runs(api_engine, user.tenant_id, idle, (40 * 24, RunStatus.SUCCEEDED, 10))
+    busy = _pipeline(api_engine, user.tenant_id, name="busy")
+    _runs(
+        api_engine, user.tenant_id, busy,
+        (5 * 24, RunStatus.SUCCEEDED, 1), (3 * 24, RunStatus.SUCCEEDED, 1), (24, RunStatus.SUCCEEDED, 1),
+    )
+    login(client, user)
+    started = datetime.fromisoformat(_flow(client, "30d")["counted_since"])
+    assert abs(started - (datetime.now(timezone.utc) - timedelta(days=5))) < timedelta(minutes=1)
+    assert _flow(client, "24h")["counted_since"] is None

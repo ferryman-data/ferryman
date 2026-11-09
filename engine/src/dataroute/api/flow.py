@@ -1,13 +1,29 @@
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 
 from dataroute.api.pipelines import _latest_runs, _places, _run_summary
 from dataroute.db.models.pipeline import Pipeline
 from dataroute.db.models.pipeline_run import PipelineRun
 from dataroute.enums import RunStatus
+from dataroute.retention import _protected_runs
 
 WINDOWS = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
+
+
+def _oldest_counted(session, tenant_id):
+    # Where the run history still kept starts. Retention keeps each pipeline's latest run and its
+    # latest checkpoint run whatever their age (retention._protected_runs), so an idle pipeline's
+    # can be far older than what was purged; the oldest of the other runs is where purging
+    # stopped. With only those runs left, the oldest of them (a young deployment's first run).
+    def oldest(*also):
+        found = session.scalar(
+            select(func.min(PipelineRun.queued_at)).where(PipelineRun.tenant_id == tenant_id, *also)
+        )
+        return found.replace(tzinfo=timezone.utc) if found is not None and found.tzinfo is None else found
+
+    protected = _protected_runs()
+    return oldest(~exists().where(protected.c.id == PipelineRun.id)) or oldest()
 
 
 def data_flow(session, tenant_id, window: str) -> dict:
@@ -36,11 +52,7 @@ def data_flow(session, tenant_id, window: str) -> dict:
             .group_by(PipelineRun.pipeline_id)
         )
     }
-    # The oldest run kept: when it is inside the window, retention (or a young deployment) means
-    # the totals start there, not at the window's start.
-    oldest = session.scalar(select(func.min(PipelineRun.queued_at)).where(PipelineRun.tenant_id == tenant_id))
-    if oldest is not None and oldest.tzinfo is None:
-        oldest = oldest.replace(tzinfo=timezone.utc)
+    oldest = _oldest_counted(session, tenant_id)
     places = _places(session, pipelines)
     items = []
     for p in pipelines:
