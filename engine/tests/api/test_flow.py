@@ -1,0 +1,114 @@
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy.orm import Session
+
+from dataroute.db.models.connection import Connection
+from dataroute.db.models.pipeline import Pipeline
+from dataroute.db.models.pipeline_run import PipelineRun
+from dataroute.db.models.tenant import Tenant
+from dataroute.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
+from tests.api.conftest import login
+
+
+def _pipeline(api_engine, tenant_id, name="orders", status=PipelineStatus.ACTIVE):
+    with Session(api_engine) as s:
+        src = Connection(
+            is_source=True, id=uuid.uuid4(), tenant_id=tenant_id, name=f"{name}-src", connector="postgres", config={}
+        )
+        dst = Connection(
+            is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name=f"{name}-dst", connector="postgres",
+            config={},
+        )
+        s.add_all([src, dst])
+        s.flush()
+        p = Pipeline(
+            id=uuid.uuid4(), tenant_id=tenant_id, name=name, source_config_id=src.id,
+            destination_config_id=dst.id, stream=name, read_strategy=ReadStrategy.FULL_LOAD,
+            primary_key_columns=["id"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
+            schedule_type=ScheduleType.MANUAL, status=status,
+        )
+        s.add(p)
+        s.commit()
+        return p.id
+
+
+def _runs(api_engine, tenant_id, pipeline_id, *runs):
+    now = datetime.now(timezone.utc)
+    with Session(api_engine) as s:
+        for hours_ago, status, rows in runs:
+            s.add(PipelineRun(
+                id=uuid.uuid4(), tenant_id=tenant_id, pipeline_id=pipeline_id, status=status,
+                queued_at=now - timedelta(hours=hours_ago), records_extracted=rows,
+            ))
+            s.flush()
+        s.commit()
+
+
+def _flow(client, window=None):
+    response = client.get("/flow", params={"window": window} if window else None)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_flow_requires_auth(client):
+    assert client.get("/flow").status_code == 401
+
+
+def test_flow_counts_rows_read_by_successful_runs_in_the_window(client, user, api_engine):
+    pid = _pipeline(api_engine, user.tenant_id)
+    _runs(
+        api_engine, user.tenant_id, pid,
+        (48, RunStatus.SUCCEEDED, 1000),   # before the last 24 hours
+        (5, RunStatus.SUCCEEDED, 70),
+        (3, RunStatus.FAILED, 999),        # partial, and read again by its retry
+        (1, RunStatus.SUCCEEDED, 30),
+    )
+    login(client, user)
+    [p] = _flow(client)["pipelines"]
+    assert (p["rows"], p["succeeded_runs"]) == (100, 2)
+    assert p["name"] == "orders" and p["status"] == "ACTIVE"
+    assert p["last_run"]["status"] == "SUCCEEDED"
+    assert (p["source_connection_name"], p["destination_connection_name"]) == ("orders-src", "orders-dst")
+    assert (p["source_connector"], p["destination_connector"]) == ("postgres", "postgres")
+    assert p["reads_from"]["table"] == "orders" and p["writes_to"]["table"] == "orders"
+
+    [p] = _flow(client, "7d")["pipelines"]
+    assert (p["rows"], p["succeeded_runs"]) == (1100, 3)
+
+
+def test_flow_lists_a_pipeline_that_moved_nothing(client, user, api_engine):
+    _pipeline(api_engine, user.tenant_id, status=PipelineStatus.PAUSED)
+    login(client, user)
+    [p] = _flow(client)["pipelines"]
+    assert (p["rows"], p["succeeded_runs"], p["status"], p["last_run"]) == (0, 0, "PAUSED", None)
+
+
+def test_flow_leaves_out_another_organizations_pipelines_and_runs(client, user, api_engine):
+    with Session(api_engine) as s:
+        other = Tenant(id=uuid.uuid4(), name="other")
+        s.add(other)
+        s.commit()
+        other_id = other.id
+    theirs = _pipeline(api_engine, other_id, name="theirs")
+    _runs(api_engine, other_id, theirs, (1, RunStatus.SUCCEEDED, 500))
+    login(client, user)
+    assert _flow(client)["pipelines"] == []
+
+
+def test_flow_says_where_the_totals_start_only_inside_the_window(client, user, api_engine):
+    pid = _pipeline(api_engine, user.tenant_id)
+    _runs(api_engine, user.tenant_id, pid, (48, RunStatus.FAILED, None))
+    login(client, user)
+    body = _flow(client)
+    assert body["window"] == "24h" and body["counted_since"] is None
+    started = datetime.fromisoformat(_flow(client, "7d")["counted_since"])
+    expected = datetime.now(timezone.utc) - timedelta(hours=48)
+    assert abs(started - expected) < timedelta(minutes=1)
+    since = datetime.fromisoformat(body["since"])
+    assert abs(since - (datetime.now(timezone.utc) - timedelta(hours=24))) < timedelta(minutes=1)
+
+
+def test_flow_refuses_another_window(client, user):
+    login(client, user)
+    assert client.get("/flow", params={"window": "1y"}).status_code == 422
