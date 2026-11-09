@@ -143,8 +143,10 @@ describe('Catalog', () => {
     expect(within(pane()).getByText('2.0 KB')).toBeInTheDocument()
     expect(await within(pane()).findByText('crm ·')).toBeInTheDocument()
     expect(within(pane()).getByText('sales.orders')).toBeInTheDocument()
-    // The columns, in the tree as in the pane, with the key marked.
-    expect(within(tree()).getByText('note')).toBeInTheDocument()
+    // A table is a leaf: its columns are in the details only, with the key marked.
+    expect(within(tree()).queryByText('note')).toBeNull()
+    expect(within(tree()).queryByRole('button', { name: 'Open orders' })).toBeNull()
+    expect(within(tree()).getByRole('button', { name: 'orders' })).not.toHaveAttribute('aria-expanded')
     // Allow nulls: a check for a column that does, a "No" only assistive tech reads for one that doesn't.
     expect(within(pane()).getByRole('columnheader', { name: 'Allow nulls' })).toBeInTheDocument()
     const id = within(pane()).getByText('id').closest('tr')!

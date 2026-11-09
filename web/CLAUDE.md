@@ -70,7 +70,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Each section is a list named by its heading (`aria-labelledby`), and the heading is not a heading element, which would put four `h2`s before every page's `h1`. In the rail the heading becomes a divider, visually hidden, never removed.
   - A page that calls `useCan` needs `signInAs` in its test.
 - Column existence is `Object.hasOwn(columns, name)`, never `in`.
-- **Catalog** (`pages/Catalog.tsx`, a split pane): a tree of destination connections grouped by connector (`lib/destinationCatalog.ts:destinationGroups`), each level read when it opens and kept, its failure shown on its own node; the pane shows the chosen level. A table's mark is `tableMark`: "No pipeline" only when the server says it looked pipelines up (`pipelines_shown`). An unusable connection is listed, Restricted, never read. Below 1024px the tree stacks above the pane, and choosing a table scrolls the pane into view.
+- **Catalog** (`pages/Catalog.tsx`, a split pane): a tree of destination connections grouped by connector (`lib/destinationCatalog.ts:destinationGroups`), down to tables, which are leaves (a table's columns are in the pane only), each level read when it opens and kept, its failure shown on its own node; the pane shows the chosen level. A table's mark is `tableMark`: "No pipeline" only when the server says it looked pipelines up (`pipelines_shown`). An unusable connection is listed, Restricted, never read. Below 1024px the tree stacks above the pane, and choosing a table scrolls the pane into view.
 
 ## Wizard and forms
 

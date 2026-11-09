@@ -606,3 +606,10 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
   - **Not done:** a case-sensitive SQL Server database holding `Orders` beside a pipeline's `orders` links both to that pipeline, as `same_place` compares SQL Server names without case everywhere. Telling them apart takes the database's collation, for a database DataRoute itself treats as case-insensitive.
   - **Not done:** listing a Delta table at a container's top (`_tables`' `""`). DataRoute never writes one there, and the Blob Storage source refuses to read a container that is one, so it would be a table with no name in a tree of things DataRoute can use.
 
+## The Catalog names types as each database does (2026-11-09)
+
+- **Why:** the user asked for the type names each platform uses, and for Postgres the short ones (`varchar(20)`, not `character varying(20)`).
+- **Postgres:** `format_type` prints the SQL-standard names (`character varying(20)`, `timestamp with time zone`). The Catalog maps the multi-word ones to the one-word names Postgres takes for them (`_short_type`): `varchar`, `char`, `varbit`, `float8`, `timestamp`/`timestamptz`, `time`/`timetz`, keeping a length, precision or `[]`. One-word names (`integer`, `numeric(10,2)`, `jsonb`) stay as they are. Display only: the engine's canonical names (`SourceSchema`, the DDL, a run's schema changes) keep the long names.
+- **SQL Server:** `_format_type` writes `numeric` as `decimal`, the name the destination's type comparisons use; the Catalog shows `numeric` for a column declared so (`_catalog_type`).
+- **Delta:** types came through Arrow, so a nested one read `list<item: int32>`. They are read from the table's own Delta schema (`_delta_type_name`): `long`, `array<integer>`, `map<string,double>`, `struct<x:short,y:string>`.
+

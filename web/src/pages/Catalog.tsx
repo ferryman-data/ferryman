@@ -146,7 +146,8 @@ export default function Catalog() {
     if (s.kind === 'connection') loadNamespaces(s.conn)
     else if (s.kind === 'namespace') loadTables(s.conn, s.namespace)
     else loadTable(s.conn, s.namespace, s.table)
-    setOpen(selectionKey(s), true)
+    // A table is a leaf: there is nothing under it to open.
+    if (s.kind !== 'table') setOpen(selectionKey(s), true)
   }
   const toggle = (s: Selection) => {
     if (expanded.has(selectionKey(s))) setOpen(selectionKey(s), false)
@@ -260,35 +261,17 @@ export default function Catalog() {
                                           namespace,
                                           table: t.name,
                                         }
-                                        const dLoad = described[tableKey(conn.id, namespace, t.name)]
                                         const mark = tableMark(t, tLoad?.data?.pipelines_shown ?? false)
+                                        // A leaf: its columns are in the details, not the tree.
                                         return (
                                           <TreeNode
                                             key={t.name}
                                             label={t.name}
                                             meta={mark === 'no-pipeline' && <MarkTag mark={mark} />}
-                                            expanded={expanded.has(selectionKey(tSel))}
+                                            expanded={false}
                                             selected={selectionKey(selected) === selectionKey(tSel)}
-                                            onToggle={() => toggle(tSel)}
                                             onSelect={() => choose(tSel)}
-                                          >
-                                            <Loaded
-                                              load={
-                                                dLoad && {
-                                                  data: dLoad.data?.columns ?? null,
-                                                  error: dLoad.error,
-                                                }
-                                              }
-                                              empty="No columns"
-                                            >
-                                              {(dLoad?.data?.columns ?? []).map((c) => (
-                                                <li key={c.name} className="tree-leaf">
-                                                  <span className="mono">{c.name}</span>{' '}
-                                                  <span className="muted small">{c.type}</span>
-                                                </li>
-                                              ))}
-                                            </Loaded>
-                                          </TreeNode>
+                                          />
                                         )
                                       })}
                                     </Loaded>
@@ -373,7 +356,7 @@ function TreeNode({
   selected: boolean
   onToggle?: () => void
   onSelect: () => void
-  children: ReactNode
+  children?: ReactNode
 }) {
   return (
     <li>

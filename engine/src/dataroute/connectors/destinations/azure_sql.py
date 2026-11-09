@@ -141,6 +141,15 @@ def _format_type(type_name: str, max_length: int, precision: int, scale: int) ->
     return t
 
 
+def _catalog_type(type_name: str, max_length: int, precision: int, scale: int) -> str:
+    # As the Catalog shows it: by the name the column was declared with. _format_type writes numeric
+    # as decimal, the one name the destination's type comparisons use.
+    formatted = _format_type(type_name, max_length, precision, scale)
+    if type_name.lower() == "numeric":
+        return "numeric" + formatted[len("decimal"):]
+    return formatted
+
+
 def _is_widening(current: str, target: str) -> bool:
     # target holds every value of current: the same rules as the Postgres destination's.
     cb, tb = _base(current), _base(target)
@@ -424,7 +433,7 @@ class AzureSqlDestination(BaseDestination):
             return None
         object_id, count = found[0]
         columns = [
-            CatalogColumn(name=name, type=_format_type(type_name, max_length, precision, scale), nullable=bool(null))
+            CatalogColumn(name=name, type=_catalog_type(type_name, max_length, precision, scale), nullable=bool(null))
             for name, type_name, max_length, precision, scale, null in self._rows(
                 # user_type_id names a CLR type (geography, geometry, hierarchyid), which share one
                 # system_type_id that TYPE_NAME can't name.

@@ -875,7 +875,7 @@ def test_the_catalog_describes_a_table_through_a_connection_that_cannot_write(cl
     body = got.json()
     assert [(c["name"], c["type"], c["nullable"]) for c in body["columns"]] == [
         ("id", "integer", False), ("name", "text", True),
-        ("_extracted_at", "timestamp with time zone", True), ("_deleted_at", "timestamp with time zone", True),
+        ("_extracted_at", "timestamptz", True), ("_deleted_at", "timestamptz", True),
     ]
     assert (body["namespace"], body["name"], body["key"], body["dataroute"]) == ("wh", "people_copy", ["id"], True)
     assert (body["pipeline"], body["pipelines_shown"]) == ({"id": pipeline["id"], "name": "copy"}, True)

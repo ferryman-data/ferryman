@@ -609,3 +609,8 @@ Issue #105, from the 2026-10-27 audit.
 - **Its second review:** "Only the first tables found are listed" sits outside the node's list, so a listing cut short says so when the filter or an empty answer leaves nothing in it.
 - **Allow nulls:** a table's columns say whether each allows nulls in the databases' own word, under **Allow nulls**, with a check for yes and nothing shown for no (a visually hidden "No" for assistive tech). The first version said "Empty values: Allowed / Not allowed", the wording the run details use for a schema change; in a catalog of database tables the user wanted the convention people read in database tools.
 
+## The Catalog's tree ends at tables (2026-11-09)
+
+- **Why:** the user, after using it: a table opened to its columns in the tree, which cluttered it, and the details pane lists them anyway with their type, nulls and key.
+- **What:** a table is a leaf, a name button only (no chevron, no `aria-expanded`); choosing it shows its details. `.tree-leaf` went with the column rows.
+

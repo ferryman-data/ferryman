@@ -121,6 +121,20 @@ def _type_name(t) -> str:
     return names.get(str(t), str(t))
 
 
+def _delta_type_name(t) -> str:
+    # A column's type as the table's own Delta schema names it, nested types included (array<long>,
+    # map<string,double>, struct<x:timestamp_ntz>), where the Arrow schema would say list<item: int64>.
+    from deltalake.schema import ArrayType, MapType, StructType
+
+    if isinstance(t, ArrayType):
+        return f"array<{_delta_type_name(t.element_type)}>"
+    if isinstance(t, MapType):
+        return f"map<{_delta_type_name(t.key_type)},{_delta_type_name(t.value_type)}>"
+    if isinstance(t, StructType):
+        return "struct<" + ",".join(f"{f.name}:{_delta_type_name(f.type)}" for f in t.fields) + ">"
+    return t.type
+
+
 def _same(a, b) -> bool:
     # Delta reads a string back as large_string and binary as large_binary.
     import pyarrow as pa
@@ -375,16 +389,14 @@ class AzureBlobDestination(BaseDestination):
         return tables, len(blobs) >= _CATALOG_LIST_LIMIT
 
     def describe_table(self, namespace: str, table: str) -> TableDescription | None:
-        import pyarrow as pa
-
         found = self._catalog_table(namespace, table.strip("/"))
         if found is None:
             return None
-        schema = pa.schema(found.schema().to_arrow())
+        fields = found.schema().fields
         # A Delta table has no primary key: the pipeline's key is DataRoute's, not the table's.
         return TableDescription(
-            columns=[CatalogColumn(name=f.name, type=_type_name(f.type), nullable=f.nullable) for f in schema],
-            key=[], dataroute=set(_CURATED) <= set(schema.names),
+            columns=[CatalogColumn(name=f.name, type=_delta_type_name(f.type), nullable=f.nullable) for f in fields],
+            key=[], dataroute=set(_CURATED) <= {f.name for f in fields},
         )
 
     def _catalog_table(self, container: str, folder: str):

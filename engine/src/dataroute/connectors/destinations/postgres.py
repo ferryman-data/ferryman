@@ -273,6 +273,28 @@ def _copy_field(value, kind: str) -> str:
     return _escape(str(value))
 
 
+# The Catalog shows a type by the short name Postgres takes for it (varchar(20), timestamptz), not
+# the SQL-standard one format_type prints; a one-word name stays as it is. Display only: the
+# engine's own types (SourceSchema, the DDL) keep the long names.
+_SHORT_TYPES = [
+    (re.compile(r"^character varying\b"), "varchar"),
+    (re.compile(r"^character\b"), "char"),
+    (re.compile(r"^bit varying\b"), "varbit"),
+    (re.compile(r"^double precision\b"), "float8"),
+    (re.compile(r"^timestamp(\(\d+\))? with time zone\b"), r"timestamptz\1"),
+    (re.compile(r"^timestamp(\(\d+\))? without time zone\b"), r"timestamp\1"),
+    (re.compile(r"^time(\(\d+\))? with time zone\b"), r"timetz\1"),
+    (re.compile(r"^time(\(\d+\))? without time zone\b"), r"time\1"),
+]
+
+
+def _short_type(name: str) -> str:
+    for long, short in _SHORT_TYPES:
+        if long.match(name):
+            return long.sub(short, name, count=1)
+    return name
+
+
 class PostgresDestination(BaseDestination):
     name = "postgres"
     display_name = "PostgreSQL"
@@ -473,7 +495,7 @@ class PostgresDestination(BaseDestination):
                     "WHERE a.attrelid = %s AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum",
                     (oid,),
                 )
-                columns = [CatalogColumn(name=n, type=t, nullable=null) for n, t, null in cur.fetchall()]
+                columns = [CatalogColumn(name=n, type=_short_type(t), nullable=null) for n, t, null in cur.fetchall()]
                 cur.execute(
                     # The key columns only, in key order: an INCLUDE column sits after indnkeyatts.
                     "SELECT a.attname FROM pg_index i "

@@ -2174,7 +2174,7 @@ def test_the_catalog_describes_a_table_and_knows_one_it_lacks(pg_config):
     finally:
         dest.close()
     assert [(c.name, c.type, c.nullable) for c in table.columns] == [
-        ("region", "text", False), ("id", "integer", False), ("note", "character varying(20)", True),
+        ("region", "text", False), ("id", "integer", False), ("note", "varchar(20)", True),
     ]
     assert table.key == ["id", "region"]  # the key's order, not the table's
     assert table.rows == 1 and table.bytes > 0 and table.dataroute is False
@@ -2200,6 +2200,24 @@ def test_the_catalog_reads_include_keys_not_null_domains_and_partitioned_sizes(p
     assert [(c.name, c.nullable) for c in notes.columns] == [("id", False), ("note", False)]
     # Its rows live in its partition: measured on the parent alone it was 0 bytes.
     assert events.bytes > 8192
+
+
+def test_the_catalog_shows_postgres_types_by_their_short_names(pg_config):
+    _exec(
+        pg_config,
+        "CREATE TABLE public.kinds (a character(2), b character varying, c timestamp(3) with time zone, "
+        "d timestamp without time zone, e time with time zone, f double precision, g bit varying(8), "
+        "h character varying(10)[], i numeric(10,2), j interval year to month)",
+    )
+    dest = _catalog(pg_config)
+    try:
+        table = dest.describe_table("public", "kinds")
+    finally:
+        dest.close()
+    assert [c.type for c in table.columns] == [
+        "char(2)", "varchar", "timestamptz(3)", "timestamp", "timetz", "float8", "varbit(8)",
+        "varchar(10)[]", "numeric(10,2)", "interval year to month",
+    ]
 
 
 def test_the_catalog_never_shows_where_dataroutes_own_tables_live(pg_config, monkeypatch):
