@@ -70,7 +70,7 @@
 
 - A row is a document: `_partition_key`, `id`, `_ts` (when it last changed, in seconds since 1970), then its properties. Cosmos DB's own `_rid`, `_self`, `_etag` and `_attachments` are left out.
 - An `id` is unique only within its logical partition, so the key is `_partition_key` and `id` together, preselected in the wizard. In a container partitioned by `/id`, `id` alone is a key.
-- `_partition_key` holds the document's values of the container's partition key paths, as a JSON array: `["eu"]` for `/region`, `["t1",7]` for a hierarchical key `/tenant`, `/user`, and `{}` in place of a path the document doesn't have (`[{}]`).
+- `_partition_key` holds the document's values of the container's partition key paths, as a JSON array: `["eu"]` for `/region`, `["t1",7]` for a hierarchical key `/tenant`, `/user`, and `{}` in place of a path the document doesn't have (`[{}]`). A NUL in a value is kept as `\u0000`, so no two partition keys become one.
 - A document with a property named `_partition_key` fails the run as a configuration error; read that container with **Columns: The whole document**.
 
 **Columns** (a pipeline setting, fixed once it exists)
@@ -84,6 +84,7 @@
 
 - `FULL_LOAD` reads every document; deletes reach the destination with `HARD_DELETE`, `SOFT_DELETE` or `REPLACE`.
 - `INCREMENTAL` follows `_ts` only: each run reads the documents whose `_ts` is at or past the last run's highest, under every write mode, since `_ts` counts whole seconds and a document can change later in that second. Rows are matched on the key, so the ones read again aren't doubled. Deletes don't reach the destination under `INCREMENTAL`.
+- It takes only documents changed at least a minute before the run began, by Cosmos DB's own clock. A query reads the container page by page with no snapshot, so a document changed while a run pages through would otherwise be stamped behind what the run reads and be missed; this way it is the next run's. The newest minute's changes always wait for the next run.
 - One query reads the container across its partitions, 1,000 documents a page. Cosmos DB charges request units for it: a `FULL_LOAD` of a large container costs about what reading every document does, so give the container the throughput it needs or schedule the read for a quiet time. The client waits out throttling (429) and retries it.
 - A refusal (a wrong key, a role not yet granted, throttling past the client's retries) fails the run and it is retried; a database or container that isn't there is a configuration error.
 - No `CDC` (the change feed), and no **Rows per run** cap.

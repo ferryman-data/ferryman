@@ -36,6 +36,10 @@ class FakeContainer:
         self.documents: list[dict] = []
         self.queries: list[dict] = []
         self.refuse: CosmosHttpResponseError | None = None
+        # The service's clock, in milliseconds, as GetCurrentTimestamp() answers per partition.
+        self.now_ms = [4_000_000_000_000]
+        # Called after each document a read yields, as a later page is fetched: writes between pages.
+        self.between_pages = None
 
     def read(self):
         if self.refuse is not None:
@@ -43,13 +47,29 @@ class FakeContainer:
         return {"id": self.name, "partitionKey": {"paths": self.paths, "kind": "Hash"}}
 
     def query_items(self, query, parameters=None, enable_cross_partition_query=None, max_item_count=None):
+        if query == "SELECT VALUE GetCurrentTimestamp()":
+            return iter(list(self.now_ms))
         self.queries.append({"query": query, "parameters": parameters, "cross": enable_cross_partition_query})
-        documents = copy.deepcopy(self.documents)
         if query.startswith("SELECT TOP "):
-            documents = sorted(documents, key=lambda d: d["_ts"], reverse=True)[: int(query.split()[2])]
-        if "WHERE c._ts >= @since" in query:
-            documents = [d for d in documents if d["_ts"] >= parameters[0]["value"]]
-        return iter(documents)
+            documents = sorted(copy.deepcopy(self.documents), key=lambda d: d["_ts"], reverse=True)
+            return iter(documents[: int(query.split()[2])])
+        values = {p["name"]: p["value"] for p in parameters or []}
+        return self._pages(values)
+
+    def _pages(self, values):
+        # Each document as the container holds it when its page is read, as a query without a
+        # snapshot reads it, documents written during the read included.
+        index = 0
+        while index < len(self.documents):
+            document = self.documents[index]
+            index += 1
+            if "@since" in values and document["_ts"] < values["@since"]:
+                continue
+            if "@until" in values and document["_ts"] >= values["@until"]:
+                continue
+            yield copy.deepcopy(document)
+            if self.between_pages is not None:
+                self.between_pages()
 
 
 class FakeDatabase:
@@ -305,6 +325,8 @@ def test_the_whole_document_is_its_properties_without_cosmos_dbs_own(cosmos):
     (["/tenant", "/user"], {"tenant": "t1", "user": 7}, '["t1",7]'),
     (["/region"], {}, "[{}]"),
     (["/region"], {"region": None}, "[null]"),
+    (["/region"], {"region": "Zürich"}, '["Zürich"]'),
+    (["/region"], {"region": 1.5}, "[1.5]"),
     (['/"order region"'], {"order region": "eu"}, '["eu"]'),
     ([], {}, "[]"),
 ])
@@ -315,13 +337,68 @@ def test_the_partition_key_column_holds_each_paths_value_as_json(cosmos, paths, 
     assert row["_partition_key"] == key
 
 
+def test_partition_keys_differing_only_in_a_nul_stay_two_keys(cosmos):
+    cosmos.containers["orders"].documents = [_document("1", 1, pk="a\x00b"), _document("1", 2, pk="ab")]
+    keys = [r["_partition_key"] for r in _rows(_source(options={"json_columns": "payload"}))]
+    assert keys == ['["a\\u0000b"]', '["ab"]']
+    assert all("\x00" not in key for key in keys)
+
+
 def test_an_incremental_read_reads_at_its_watermark_whatever_the_write_mode(cosmos):
     container = cosmos.containers["orders"]
     container.documents = [_document("1", 99), _document("2", 100), _document("3", 101)]
     state = {"cursor_column": "_ts", "cursor_value": 100, "inclusive": False}
     assert [r["id"] for r in _rows(_source(), state=state)] == ["2", "3"]
-    assert container.queries[-1]["query"] == "SELECT * FROM c WHERE c._ts >= @since"
-    assert container.queries[-1]["parameters"] == [{"name": "@since", "value": 100}]
+    assert container.queries[-1]["query"] == "SELECT * FROM c WHERE c._ts >= @since AND c._ts < @until"
+    assert container.queries[-1]["parameters"] == [
+        {"name": "@since", "value": 100}, {"name": "@until", "value": 4_000_000_000 - 60},
+    ]
+
+
+def test_an_incremental_read_takes_only_what_changed_a_minute_before_the_services_clock(cosmos):
+    container = cosmos.containers["orders"]
+    container.now_ms = [1_000_000, 999_500]  # two partitions' clocks: the earlier counts
+    container.documents = [_document("old", 938), _document("settling", 939), _document("new", 999)]
+    rows = _rows(_source(), state={"cursor_column": "_ts", "cursor_value": None, "inclusive": True})
+    assert [r["id"] for r in rows] == ["old"]
+    assert container.queries[-1]["parameters"] == [{"name": "@until", "value": 939}]
+
+
+def test_a_change_between_pages_is_read_by_the_next_run(cosmos):
+    # Copilot's case: A is read on an early page, then A changes and B is written before a later
+    # page. Bounded by the service's clock when the read began, the run's watermark stays below
+    # both, so the next run reads A's change.
+    container = cosmos.containers["orders"]
+    container.now_ms = [200_000]
+    container.documents = [_document("A", 100, v=1), _document("C", 101, v=1)]
+
+    def writes():
+        container.between_pages = None
+        container.documents[0].update(_ts=205, v=2)
+        container.documents.append(_document("B", 206, v=1))
+
+    container.between_pages = writes
+    first = _rows(_source(), state={"cursor_column": "_ts", "cursor_value": None, "inclusive": True})
+    assert [(r["id"], r["_ts"]) for r in first] == [("A", 100), ("C", 101)]
+    watermark = max(r["_ts"] for r in first)
+
+    container.now_ms = [300_000]
+    second = _rows(_source(), state={"cursor_column": "_ts", "cursor_value": watermark, "inclusive": True})
+    assert sorted((r["id"], r["v"]) for r in second) == [("A", 2), ("B", 1), ("C", 1)]
+
+
+def test_a_full_read_isnt_bounded_by_the_clock(cosmos):
+    container = cosmos.containers["orders"]
+    container.now_ms = [0]
+    container.documents = [_document("1", 5)]
+    assert [r["id"] for r in _rows(_source())] == ["1"]
+
+
+def test_a_service_that_gives_no_time_fails_the_read_to_be_retried(cosmos):
+    cosmos.containers["orders"].now_ms = []
+    with pytest.raises(ConnectionError, match="didn't give its time") as exc:
+        _rows(_source(), state={"cursor_column": "_ts", "cursor_value": None})
+    assert not isinstance(exc.value, PipelineConfigError)
 
 
 def test_a_first_incremental_read_reads_everything(cosmos):

@@ -1,3 +1,4 @@
+import json
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -25,6 +26,10 @@ _SAMPLE_DOCUMENTS = 1000
 _PAGE_SIZE = 1000
 # A partition key path a document doesn't have, in _partition_key: a key's value is never an object.
 _ABSENT = {}
+# An INCREMENTAL run reads only documents changed this long before the server's time when it starts
+# (see extract): a guess at how far apart the clocks stamping _ts may be, never measured. A larger
+# one only leaves the newest changes to the next run.
+_SETTLE_SECONDS = 60
 _RENEW_BEFORE = timedelta(minutes=5)
 _UNREADABLE_EXPIRY = timedelta(minutes=45)
 
@@ -93,6 +98,8 @@ def _decimals(value):
 
 
 def _partition_key(document: dict, paths: list[list[str]]) -> str:
+    # From the document as the SDK parsed it, and by json.dumps, which writes U+0000 as \u0000:
+    # json_values drops it, which would make "a\u0000b" and "ab" one key.
     values = []
     for segments in paths:
         value = document
@@ -102,7 +109,7 @@ def _partition_key(document: dict, paths: list[list[str]]) -> str:
                 break
             value = value[segment]
         values.append(value)
-    return _json_text(values)
+    return json.dumps(values, separators=(",", ":"), ensure_ascii=False)
 
 
 class AzureCosmosSource(BaseSource):
@@ -239,22 +246,22 @@ class AzureCosmosSource(BaseSource):
             columns = {**_KEYED, PAYLOAD_COLUMN: "jsonb"}
         else:
             types: dict[str, str | None] = {}
+            count = 0
+            # Typed as each page arrives, never held: a document can be 2 MB.
             with _requests(f"sampling {self._database}/{stream}"):
-                documents = list(
-                    container.query_items(
-                        query=f"SELECT TOP {_SAMPLE_DOCUMENTS} * FROM c ORDER BY c._ts DESC",
-                        enable_cross_partition_query=True,
-                        max_item_count=_PAGE_SIZE,
-                    )
-                )
-            for document in documents:
-                self._refuse_our_column(stream, document)
-                for name, value in _decimals(document).items():
-                    if name in _SYSTEM or name in _KEYED:
-                        continue
-                    types[name] = _wider(types.get(name), _json_type(value))
+                for document in container.query_items(
+                    query=f"SELECT TOP {_SAMPLE_DOCUMENTS} * FROM c ORDER BY c._ts DESC",
+                    enable_cross_partition_query=True,
+                    max_item_count=_PAGE_SIZE,
+                ):
+                    count += 1
+                    self._refuse_our_column(stream, document)
+                    for name, value in _decimals(document).items():
+                        if name in _SYSTEM or name in _KEYED:
+                            continue
+                        types[name] = _wider(types.get(name), _json_type(value))
             columns = {**_KEYED, **{name: t or "text" for name, t in types.items()}}
-            sampled = len(documents) >= _SAMPLE_DOCUMENTS
+            sampled = count >= _SAMPLE_DOCUMENTS
         schema = SourceSchema(
             stream=stream,
             columns=columns,
@@ -291,12 +298,20 @@ class AzureCosmosSource(BaseSource):
                 raise PipelineConfigError(
                     f"A container is read incrementally only by {MODIFIED_COLUMN}, not {state.get('cursor_column')!r}"
                 )
+            # A query has no snapshot: it reads each page as the container is then, so a document
+            # read on an early page and changed before a later one would be stamped below the
+            # newest _ts the run reads, and the next run, from that watermark, would miss it. Only
+            # documents changed before the read began are taken, less _SETTLE_SECONDS for clocks
+            # that disagree; anything changed since is past this run's watermark, for the next.
+            conditions = ["c._ts < @until"]
+            parameters = [{"name": "@until", "value": self._server_second(container, stream) - _SETTLE_SECONDS}]
             if state.get("cursor_value") is not None:
                 # At the watermark again whatever the write mode: _ts counts whole seconds, so a
                 # document written later in the second of the newest one read has the same _ts.
                 # Writes dedup on the key, so the documents read twice are written once.
-                query += " WHERE c._ts >= @since"
-                parameters = [{"name": "@since", "value": int(state["cursor_value"])}]
+                conditions.insert(0, "c._ts >= @since")
+                parameters.insert(0, {"name": "@since", "value": int(state["cursor_value"])})
+            query += " WHERE " + " AND ".join(conditions)
         payload = self._payload()
         data_columns = {c: t for c, t in schema.columns.items() if c not in _KEYED}
         typed = (
@@ -312,13 +327,25 @@ class AzureCosmosSource(BaseSource):
                     raise RuntimeError("The read was canceled")
                 yield Record(
                     stream=stream,
-                    data=self._row(stream, _decimals(document), paths, data_columns, typed, payload),
+                    data=self._row(stream, document, paths, data_columns, typed, payload),
                     extracted_at=datetime.now(timezone.utc),
                 )
 
-    def _row(self, stream, document: dict, paths, data_columns: dict, typed: dict, payload: bool) -> dict:
+    def _server_second(self, container, stream: str) -> int:
+        # The service's own clock, in whole seconds: the earliest any partition answering gives.
+        with _requests(f"reading the time of {self._database}/{stream}"):
+            times = [
+                t for t in container.query_items(query="SELECT VALUE GetCurrentTimestamp()", enable_cross_partition_query=True)
+                if isinstance(t, (int, float)) and not isinstance(t, bool)
+            ]
+        if not times:
+            raise ConnectionError(f"Azure Cosmos DB didn't give its time for {self._database}/{stream}")
+        return int(min(times)) // 1000
+
+    def _row(self, stream, raw: dict, paths, data_columns: dict, typed: dict, payload: bool) -> dict:
+        document = _decimals(raw)
         row = {
-            PARTITION_KEY_COLUMN: _partition_key(document, paths),
+            PARTITION_KEY_COLUMN: _partition_key(raw, paths),
             ID_COLUMN: document.get(ID_COLUMN),
             MODIFIED_COLUMN: document.get(MODIFIED_COLUMN),
         }
