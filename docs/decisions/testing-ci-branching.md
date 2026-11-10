@@ -310,3 +310,11 @@ Issue #106, from the 2026-10-27 audit.
 - **Not fixable at the source:** the commit was on `master`, and release-please rewrites `CHANGELOG.md` on its branch each time it updates the PR.
 - **Fixed in the guide:** on the changelog page only, markdown-it's `html_inline` and `html_block` render their text escaped (`.vitepress/config.mts`), since a commit message is text, never markup. Other pages keep HTML.
 - **Checked:** the guide built from the release branch's `CHANGELOG.md` failed before the change and builds after it, showing `FERRYMAN_SECRET_&lt;NAME&gt;`; it builds from `master`'s too.
+
+## A release's notes list its images (2026-11-10)
+
+- **Why:** the user expected a release to carry the built images, and found only source archives on its page. The images were published all along, to `ghcr.io`, which the release's page never mentioned.
+- **What can't change:** the "Source code" archives are GitHub's own, made for every tag; no workflow uploads them and none can remove them.
+- **Chosen with the user:** list the images in the release's notes, over attaching `docker save` archives as release files. The archives would be a second copy of each image, hundreds of megabytes a release (not measured), useful only where `ghcr.io` can't be reached, which no deployment here has asked for.
+- **How:** `release-notes` in `release.yml` runs after all four `images` legs succeed, reads each image's digest from the registry (`docker buildx imagetools inspect`, so it is the digest of what was pushed, whichever leg pushed it) and appends a table and the pull commands to the release's body with `gh release edit`. A run started again finds the heading and adds nothing. A failure here leaves the release and its images as they are and the run red.
+- **Not checked here:** the job has never run; it runs only on a release. Its script was run with `gh` and `docker` stubbed, and the YAML parses. That `--format '{{.Manifest.Digest}}'` prints the digest is from buildx's documentation, not tried against the registry: the script fails, naming the image, on anything that isn't a `sha256:` digest. Whether the packages are public, so that the pull commands work without signing in, is a setting of the organization's packages, not seen from here.
