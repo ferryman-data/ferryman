@@ -35,6 +35,10 @@ azureblob = [
     "pyarrow>=17",
     "urllib3>=2.2",
 ]
+# The Azure Cosmos DB source's SDK, imported when a connection is made.
+azurecosmos = [
+    "azure-cosmos>=4.17",
+]
 
 [project.scripts]
 ferryman-worker = "ferryman.worker.__main__:main"
@@ -52,6 +56,7 @@ packages = ["src/ferryman"]
 [dependency-groups]
 dev = [
     "argon2-cffi>=25.1.0",
+    "azure-cosmos>=4.17",
     "azure-storage-blob>=12.20",
     "botocore>=1.35",
     "deltalake>=1.6",

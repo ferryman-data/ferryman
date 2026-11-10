@@ -7,6 +7,7 @@
 | PostgreSQL | `FULL_LOAD`, `INCREMENTAL`, `CDC` | CDC uses logical replication through the `wal2json` plugin, with one replication slot per pipeline. See [CDC prerequisites](#postgres-cdc-prerequisites). Signs in with a password or an Azure or AWS [cloud credential](./cloud-sign-in.md). |
 | SQL Server / Azure SQL | `FULL_LOAD`, `INCREMENTAL`, `CHANGE_TRACKING` | `CHANGE_TRACKING` reads SQL Server's change tracking: inserts, updates and deletes, with no CDC agent and no `sysadmin`. See [SQL Server change tracking prerequisites](#sql-server-change-tracking-prerequisites). SQL authentication over TLS, or an Azure [cloud credential](./cloud-sign-in.md) (Microsoft Entra). Needs the Microsoft ODBC Driver 17 or 18 for SQL Server (the API and worker images include 18). A table with a primary key is read in pages (the connection's "Rows per query", 10,000 by default), so a long read holds no locks while rows are written. An `INCREMENTAL` run past its watermark is paged only when an index orders the table by the cursor then the primary key (an index on the cursor alone does, on a table clustered on its primary key); otherwise it is read in one query. |
 | Azure Blob Storage | `FULL_LOAD`, `INCREMENTAL`, `CDC` (Delta tables) | Reads a folder of CSV, Parquet, JSON Lines or JSON files, or a Delta table, from a container. Signs in with a SAS token, an Azure [cloud credential](./cloud-sign-in.md) or anonymously. See [Reading Blob Storage](#reading-blob-storage). |
+| Azure Cosmos DB | `FULL_LOAD`, `INCREMENTAL` | Reads a container's documents through the NoSQL API. Signs in with an account key or an Azure [cloud credential](./cloud-sign-in.md). A source only. See [Reading Azure Cosmos DB](#reading-azure-cosmos-db). |
 
 ![The Azure Blob Storage connection form](./screenshots/connection-blob.png)
 
@@ -56,6 +57,37 @@
 - A folder with a `_delta_log` is read as the table, never as its Parquet files: its current rows, deletion vectors and column mapping included, its columns and types from the table's schema, and `_delta_version` (the table version read) in place of the file columns. Its partition folders aren't offered.
 - `INCREMENTAL` on a Delta table follows a column of the table, as on Postgres: any integer, decimal, float, text, date or timestamp column (such as `updated_at`), read from the last run's highest value on (`>=`, or `>` under `APPEND`), plus the rows where it is NULL. Files whose statistics rule a run's range out aren't opened. It needs a column the table's writers keep up to date, and deletes reach the destination only under `FULL_LOAD` with `HARD_DELETE` or `SOFT_DELETE`.
 - `CDC` reads a Delta table's change data feed: the first run reads the table whole and records its version, and each later run reads the changes after that version, deletes included. See [Delta CDC prerequisites](#delta-cdc-prerequisites).
+
+### Reading Azure Cosmos DB
+
+**What it reads**
+
+- A container of an account's NoSQL API (formerly the SQL API), from `<account>.documents.azure.com`. The connection names the account and, optionally, the database; each container is a stream.
+- Cosmos DB for PostgreSQL is read with the PostgreSQL connector. The MongoDB, Cassandra, Gremlin and Table APIs aren't read.
+- Every request goes to the account's own host: the client doesn't follow the account's regional endpoints, so a multi-region account is read from its primary one.
+
+**Rows and the key**
+
+- A row is a document: `_partition_key`, `id`, `_ts` (when it last changed, in seconds since 1970), then its properties. Cosmos DB's own `_rid`, `_self`, `_etag` and `_attachments` are left out.
+- An `id` is unique only within its logical partition, so the key is `_partition_key` and `id` together, preselected in the wizard. In a container partitioned by `/id`, `id` alone is a key.
+- `_partition_key` holds the document's values of the container's partition key paths, as a JSON array: `["eu"]` for `/region`, `["t1",7]` for a hierarchical key `/tenant`, `/user`, and `{}` in place of a path the document doesn't have (`[{}]`). A NUL in a value is kept as `\u0000`, so no two partition keys become one.
+- A document with a property named `_partition_key` fails the run as a configuration error; read that container with **Columns: The whole document**.
+
+**Columns** (a pipeline setting, fixed once it exists)
+
+- **One per property** (the default): a column for each top-level property of the container's 1,000 newest documents, typed from their values: numbers exactly (`bigint`, or `numeric` with a fraction), text, `boolean`, and nested objects and arrays as `jsonb`. A run samples again, so a new property becomes a column. A document whose property the sample doesn't have, or whose value doesn't fit its column's type, fails the run as a configuration error naming the document and property.
+- **The whole document**: each document lands whole in one `jsonb` column, `payload`, whatever properties it has, beside `_partition_key`, `id` and `_ts`. Nothing is sampled. Choose it for a container whose documents don't share their properties.
+
+**Sign-in:** the account's key (its read-only key is enough), or an Azure [cloud credential](./cloud-sign-in.md) with a Cosmos DB data-plane role (its token renewed as a long read goes on).
+
+**How a run reads**
+
+- `FULL_LOAD` reads every document; deletes reach the destination with `HARD_DELETE`, `SOFT_DELETE` or `REPLACE`.
+- `INCREMENTAL` follows `_ts` only: each run reads the documents whose `_ts` is at or past the last run's highest, under every write mode, since `_ts` counts whole seconds and a document can change later in that second. Rows are matched on the key, so the ones read again aren't doubled. Deletes don't reach the destination under `INCREMENTAL`.
+- It takes only documents changed at least a minute before the run began, by Cosmos DB's own clock. A query reads the container page by page with no snapshot, so a document changed while a run pages through would otherwise be stamped behind what the run reads and be missed; this way it is the next run's. The newest minute's changes always wait for the next run.
+- One query reads the container across its partitions, 1,000 documents a page. Cosmos DB charges request units for it: a `FULL_LOAD` of a large container costs about what reading every document does, so give the container the throughput it needs or schedule the read for a quiet time. The client waits out throttling (429) and retries it.
+- A refusal (a wrong key, a role not yet granted, throttling past the client's retries) fails the run and it is retried; a database or container that isn't there is a configuration error.
+- No `CDC` (the change feed), and no **Rows per run** cap.
 
 ## Destinations
 

@@ -18,6 +18,12 @@
   - **Find new files by: The account's change feed** avoids the listing, at a cost: a file is found an hour or two after it lands, the feed is the whole account's, so a run reads the records of every container's changes for its window (about the hours since the last run, plus two), and a pipeline whose feed can't reach its last place lists the folder again ([Reading Blob Storage](./connectors.md#reading-blob-storage)).
   - A run holds up to 64 MiB of files fetched ahead in memory.
   - A cloud credential's token is renewed as a folder's read goes on; a Delta table's read keeps the token it started with, so one longer than the token's life (about an hour) fails and is retried.
+- **Azure Cosmos DB:**
+  - Columns and types come from a container's 1,000 newest documents, so an older document with a property they don't have, or a value that doesn't fit its column's type, fails the run as a configuration error naming it; read the container with **Columns: The whole document**.
+  - A run reads at the last run's `_ts` again, so the documents changed in that second are read twice (written once).
+  - A run takes only documents changed a minute or more before it began, by Cosmos DB's clock, so the newest minute's changes reach the destination a run later. That minute is also all the room there is for partitions whose clocks disagree: one stamping `_ts` more than a minute behind another could still have a change missed. How far apart they can be wasn't measured.
+  - Deletes reach the destination only under `FULL_LOAD`, which reads, and pays the request units for, the whole container.
+  - No change feed (`CDC`), and no **Rows per run** cap.
 - **Delta tables:** a worker or API whose environment sets `AZURE_STORAGE_ACCOUNT_KEY` (or `_ACCESS_KEY`, `_MASTER_KEY`) refuses Delta reads and writes signed with a SAS: delta-rs would sign with that key instead.
 - **SQL Server destination:**
   - A text key value may be 450 characters and a binary one 900 bytes, and the primary key as a whole 900 bytes. A row past either fails the run as a configuration error, rather than being cut short and landing on another row's key.

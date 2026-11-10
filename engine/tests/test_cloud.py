@@ -295,6 +295,66 @@ def test_blob_storage_gets_a_token_for_the_storage_audience(monkeypatch):
     assert body["scope"] == ["https://storage.azure.com/.default"]
 
 
+COSMOS = {"account": "contoso-orders", "database": "sales"}
+
+
+@pytest.mark.parametrize("config,problem", [
+    (COSMOS, None),
+    ({**COSMOS, "account": "evil.example.com/x"}, "Cosmos DB account's name"),
+    ({**COSMOS, "account": "Contoso"}, "Cosmos DB account's name"),
+    ({**COSMOS, "account": "-contoso"}, "Cosmos DB account's name"),
+    ({"database": "sales"}, "Cosmos DB account's name"),
+])
+def test_a_cosmos_token_goes_only_to_an_accounts_own_host(config, problem):
+    found = cloud.sign_in_problem(cloud.AZURE_COSMOS, "azure", config)
+    assert (found is None) if problem is None else (problem in found)
+
+
+def test_cosmos_db_takes_no_aws_credential():
+    assert "can't sign in with an AWS credential" in cloud.sign_in_problem(cloud.AZURE_COSMOS, "aws", COSMOS)
+
+
+def test_cosmos_db_gets_a_token_for_the_accounts_own_audience(monkeypatch):
+    opener = _opener(monkeypatch, {"access_token": "cosmos-token"})
+    assert cloud.database_token(cloud.AZURE_COSMOS, "azure", AZURE, "s3cret", COSMOS) == "cosmos-token"
+    body = urllib.parse.parse_qs(opener.requests[0][0].data.decode())
+    assert body["scope"] == ["https://contoso-orders.documents.azure.com/.default"]
+
+
+class _Answers:
+    # Entra's answers in turn, as its SDK's fallback meets them.
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.scopes = []
+
+    def open(self, request, timeout):
+        self.scopes.append(urllib.parse.parse_qs(request.data.decode())["scope"][0])
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return io.BytesIO(json.dumps(answer).encode())
+
+
+def _refusal(description: str) -> urllib.error.HTTPError:
+    body = json.dumps({"error": "invalid_resource", "error_description": description}).encode()
+    return urllib.error.HTTPError("u", 400, "Bad Request", {}, io.BytesIO(body))
+
+
+def test_cosmos_db_falls_back_to_the_service_audience_when_entra_doesnt_know_the_accounts(monkeypatch):
+    answers = _Answers(_refusal("AADSTS500011: The resource principal named https://x was not found."), {"access_token": "t"})
+    monkeypatch.setattr(cloud.urllib.request, "build_opener", lambda *handlers: answers)
+    assert cloud.database_token(cloud.AZURE_COSMOS, "azure", AZURE, "s3cret", COSMOS) == "t"
+    assert answers.scopes == ["https://contoso-orders.documents.azure.com/.default", "https://cosmos.azure.com/.default"]
+
+
+def test_cosmos_db_doesnt_fall_back_from_any_other_refusal(monkeypatch):
+    answers = _Answers(_refusal("AADSTS7000215: Invalid client secret provided."))
+    monkeypatch.setattr(cloud.urllib.request, "build_opener", lambda *handlers: answers)
+    with pytest.raises(CloudError, match="AADSTS7000215"):
+        cloud.database_token(cloud.AZURE_COSMOS, "azure", AZURE, "s3cret", COSMOS)
+    assert len(answers.scopes) == 1
+
+
 def _jwt(claims) -> str:
     def part(value):
         return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()

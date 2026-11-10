@@ -3,10 +3,11 @@
 // Azure's product icons only in diagrams, training and documentation). Keyed by the connector's
 // name (`Connection.connector`, the catalog's `name`); one the SPA doesn't know gets a plug.
 // Decorative: the name or connector is always beside it.
-const KINDS: Record<string, 'database' | 'storage'> = {
+const KINDS: Record<string, 'database' | 'storage' | 'documents'> = {
   postgres: 'database',
   azuresql: 'database',
   azureblob: 'storage',
+  azurecosmos: 'documents',
 }
 
 const GLYPHS = {
@@ -25,6 +26,13 @@ const GLYPHS = {
       <path d="M6.5 9.5V4.5h6l2.5 2.5v2.5" />
       <path d="M12.5 4.5V7H15" />
       <path d="M9.5 14h5" />
+    </>
+  ),
+  // A document database: JSON's braces.
+  documents: (
+    <>
+      <path d="M9 4.5c-1.9 0-2.75.85-2.75 2.5v2.5c0 1.25-.6 1.95-1.75 2.5 1.15.55 1.75 1.25 1.75 2.5v2.5c0 1.65.85 2.5 2.75 2.5" />
+      <path d="M15 4.5c1.9 0 2.75.85 2.75 2.5v2.5c0 1.25.6 1.95 1.75 2.5-1.15.55-1.75 1.25-1.75 2.5v2.5c0 1.65-.85 2.5-2.75 2.5" />
     </>
   ),
   plug: (

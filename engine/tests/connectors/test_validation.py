@@ -390,10 +390,12 @@ from ferryman.connectors.destinations.azure_sql import (
 )
 from ferryman.connectors.destinations.postgres import PostgresDestination  # noqa: E402
 from ferryman.connectors.sources.azure_blob import AzureBlobSource  # noqa: E402
+from ferryman.connectors.sources.azure_cosmos import AzureCosmosSource  # noqa: E402
 from ferryman.connectors.sources.azure_sql import AzureSqlSource  # noqa: E402
 
 CONNECTORS = [
     PostgresSource, PostgresDestination, AzureSqlSource, AzureSqlDestination, AzureBlobSource, AzureBlobDestination,
+    AzureCosmosSource,
 ]
 DESTINATIONS = [PostgresDestination, AzureSqlDestination, AzureBlobDestination]
 
@@ -412,6 +414,7 @@ def test_the_schema_checks_cover_every_registered_connector():
 _PG_OK = {"host": "h", "dbname": "d", "user": "u"}
 _AZ_OK = {"server": "h", "database": "d", "user": "u"}
 _BLOB_OK = {"account": "contosodata"}
+_COSMOS_OK = {"account": "contoso-orders"}
 
 
 @pytest.mark.parametrize("connector, config", [
@@ -428,6 +431,10 @@ _BLOB_OK = {"account": "contosodata"}
     (AzureBlobSource(), {"account": "contoso.blob.core.windows.net"}),
     (AzureBlobSource(), {**_BLOB_OK, "container": "Has_Caps"}),
     (AzureBlobSource(), {**_BLOB_OK, "csv_delimiter": ","}),
+    (AzureCosmosSource(), {"account": "contoso.documents.azure.com"}),
+    (AzureCosmosSource(), {"account": "-contoso"}),
+    (AzureCosmosSource(), {"account": "ab"}),
+    (AzureCosmosSource(), {**_COSMOS_OK, "acount_key": "x"}),
 ])
 def test_config_schema_rejects_typos_and_bad_values(connector, config):
     with pytest.raises(PipelineConfigError):
@@ -439,6 +446,7 @@ def test_config_schema_rejects_typos_and_bad_values(connector, config):
     (PostgresDestination(), {**_PG_OK, "sslmode": "disable"}),
     (AzureSqlSource(), {**_AZ_OK, "port": 1433, "encrypt": "yes", "trust_server_certificate": "no"}),
     (AzureBlobSource(), {**_BLOB_OK, "container": "landing-zone", "sas_token": "sv=1&sig=x"}),
+    (AzureCosmosSource(), {**_COSMOS_OK, "database": "sales", "key": "a2V5"}),
 ])
 def test_config_schema_accepts_valid_configs(connector, config):
     validate_connector_config(connector, config)
@@ -488,6 +496,10 @@ def test_config_schema_pairs_each_field_with_the_one_before_it(connector, pairs)
 
 def test_blob_storage_keeps_its_sas_token_secret():
     assert AzureBlobSource.config_schema["properties"]["sas_token"].get("x-secret") is True
+
+
+def test_cosmos_db_keeps_its_account_key_secret():
+    assert AzureCosmosSource.config_schema["properties"]["key"].get("x-secret") is True
 
 
 # --- validate_source_stream: the live-source checks shared by pre-flight and the worker ---
