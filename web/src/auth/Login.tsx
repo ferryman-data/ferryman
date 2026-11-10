@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
+import BrandMark from '../components/BrandMark'
 import { useAuth } from './AuthContext'
 
 // All three start on the accent and walk the same hue sequence, but at slightly different
@@ -42,18 +43,7 @@ export default function Login() {
       </div>
       <form className="login-card" onSubmit={submit}>
         <div className="login-mark">
-          <svg className="glyph" viewBox="0 0 48 48" fill="none" aria-hidden>
-            <path
-              d="M11 24H21M21 24L33 13M21 24L33 35"
-              stroke="var(--accent)"
-              strokeWidth="3.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <circle cx="11" cy="24" r="4.5" fill="var(--bg)" stroke="var(--accent)" strokeWidth="3" />
-            <circle cx="34" cy="12" r="4" fill="var(--accent)" />
-            <circle cx="34" cy="36" r="4" fill="var(--accent)" />
-          </svg>
+          <BrandMark size={48} className="glyph" />
           <h1 className="word">Ferryman</h1>
         </div>
         <p className="login-tag">Move data between systems, on a schedule you trust.</p>

@@ -102,6 +102,12 @@
   --accent-contrast: #0a0b0d;
   --accent-soft: rgba(182, 245, 61, 0.12);
   --accent-line: rgba(182, 245, 61, 0.28);
+  /* The Ferryman mark (components/BrandMark), recolored from the delivered logo (docs/brand): the
+     figure in the text color, the arc in the accent, the water in the muted text. Set from the
+     theme's own tokens, so the light theme needs none of its own. */
+  --brand-ink: var(--text);
+  --brand-arc: var(--accent);
+  --brand-water: var(--text-2);
   /* The highlighted row or option (a table row under the pointer, the Select's active option):
      opaque, so a sticky cell matches its row, and light enough that every text token keeps
      4.5:1 on it (--muted 4.52:1). --accent-soft (12%) left --muted at 3.95:1. */
@@ -589,8 +595,6 @@ textarea:disabled {
   gap: var(--space-3);
 }
 .login-mark .glyph {
-  width: 36px;
-  height: 36px;
   flex-shrink: 0;
 }
 .login-mark .word {
@@ -704,13 +708,8 @@ textarea:disabled {
   margin-bottom: var(--space-3);
   border-bottom: 1px solid var(--border);
 }
-.brand::before {
-  content: '';
-  width: 12px;
-  height: 12px;
+.brand .brand-mark {
   flex-shrink: 0;
-  border-radius: var(--radius-sm);
-  background: var(--accent);
 }
 /* The links in sections, each a list under a quiet heading. A short window scrolls the links,
    never the account actions below them; the padding keeps an edge link's focus ring in view. */

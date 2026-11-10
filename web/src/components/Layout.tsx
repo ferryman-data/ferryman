@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 import { useTheme } from '../theme'
 import { useMatches } from '../lib/useMatches'
 import { useToast } from '../toast/ToastContext'
+import BrandMark from './BrandMark'
 import ChangePasswordDialog from './ChangePasswordDialog'
 import Tooltip from './Tooltip'
 
@@ -239,7 +240,10 @@ export default function Layout() {
         Skip to content
       </a>
       <header className="topbar">
-        <div className="brand">Ferryman</div>
+        <div className="brand">
+          <BrandMark size={20} />
+          Ferryman
+        </div>
         <button
           ref={toggleRef}
           type="button"
@@ -257,6 +261,7 @@ export default function Layout() {
       {open && <div className="sidebar-backdrop" onClick={() => setOpen(false)} />}
       <aside ref={sidebarRef} id="sidebar" className={open ? 'sidebar open' : 'sidebar'}>
         <div className="brand">
+          <BrandMark size={20} />
           <span className="brand-name">Ferryman</span>
         </div>
         <nav>

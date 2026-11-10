@@ -11,11 +11,15 @@ if (!version) throw new Error('No version in engine/pyproject.toml')
 // The user and operator guide, published to GitHub Pages from each release's tag
 // (.github/workflows/docs.yml). Pages are the README's sections, moved here; the decision
 // records and specs stay in the repository.
+// GitHub Pages serves a project site under the repository's name.
+const base = '/ferryman/'
+
 export default defineConfig({
   title: 'Ferryman',
   description: 'Copy tables between databases on a schedule.',
-  // GitHub Pages serves a project site under the repository's name.
-  base: '/ferryman/',
+  base,
+  // The mark (docs/brand), in the dark colors in a dark browser. head isn't given the base, unlike the logo.
+  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }]],
   cleanUrls: true,
   // Every other dead link fails the build; links to the local stack (localhost:5180) are meant.
   ignoreDeadLinks: 'localhostLinks',
@@ -35,6 +39,8 @@ export default defineConfig({
     },
   },
   themeConfig: {
+    // The mark (docs/brand), on light and on dark; the title beside it names it.
+    logo: { light: '/logo.svg', dark: '/logo-dark.svg', alt: '' },
     search: { provider: 'local' },
     nav: [{ text: `v${version}`, link: '/changelog' }],
     outline: [2, 3],
