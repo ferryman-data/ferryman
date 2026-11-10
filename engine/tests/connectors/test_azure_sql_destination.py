@@ -237,7 +237,11 @@ def test_merge_inserts_updates_and_keeps_the_newest_row_of_a_batch(cfg):
 
 
 def _stamp(cfg, rid=1):
-    return _sql(cfg, f"SELECT _extracted_at FROM {{s}}.users WHERE id = {rid}")[0][0]
+    # As text, in UTC: pyodbc has no type for datetimeoffset, and ISO text sorts as its time does.
+    return _sql(
+        cfg,
+        f"SELECT CONVERT(varchar(40), SWITCHOFFSET(_extracted_at, '+00:00'), 126) FROM {{s}}.users WHERE id = {rid}",
+    )[0][0]
 
 
 def test_merge_writes_nothing_for_a_row_read_again_unchanged(cfg):
