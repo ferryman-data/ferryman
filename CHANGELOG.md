@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.18.0](https://github.com/ferryman-data/ferryman/compare/v0.17.0...v0.18.0) (2026-11-10)
+
+
+### Features
+
+* read Azure Cosmos DB containers ([7513ae5](https://github.com/ferryman-data/ferryman/commit/7513ae5219564ddfdc7aee4ef7853066eeefa0bb))
+
+
+### Bug fixes
+
+* read a Cosmos DB change made during a run in the next one ([eb12494](https://github.com/ferryman-data/ferryman/commit/eb12494208dd68a267bee228721c35221ded2d85))
+* read a Cosmos DB partition key path with a quoted segment ([031bf9a](https://github.com/ferryman-data/ferryman/commit/031bf9a15a9ba80ee20de58bf1facb4dc19e51c5))
+
 ## [0.17.0](https://github.com/ferryman-data/ferryman/compare/v0.16.1...v0.17.0) (2026-11-09)
 
 
