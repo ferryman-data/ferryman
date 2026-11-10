@@ -180,14 +180,17 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Surfaces:**
   - in-page surfaces take `--shadow-sm` and overlays `--shadow-overlay`, both outlined in `--border-container`;
   - `--border` is for dividers and nested panels;
-  - inputs and Select triggers are outlined in `--border-control`; a disabled text field drops its fill and takes `--border`, so it never looks editable.
+  - inputs and Select triggers are outlined in `--border-control` and filled with `--field-bg` (white on the light theme, never grey on a white card); a disabled text field drops its fill and takes `--border`, so it never looks editable.
+  - a card is told from the page by its fill, not only its outline: `--surface` on `--bg` is at least 1.1:1 in both themes. The page is never white.
+  - the sidebar and the top bar are the night in both themes: the `.sidebar, .topbar` rule sets every surface, text and accent token to the `--night-*` values inside them. Style what sits in them with the ordinary tokens, never a per-theme rule.
+  - no background patterns. The one drawing behind content is the sign-in page's still water (`.login-waves`, the `--wave-*` tokens).
 - **Form labels:** `.form label` stacks a label above its control. A label that lays out its own contents (`.radio-block`, `.perm`, `.opt` …) must be in that rule's `:not()` list, or its radio lands above its text.
 - **Color roles:**
   - Lime (`--accent`) is signal only: focus, active nav, selection, brand, the PK tag, switches, and the hover of an icon button with no `act-*` class.
   - A highlighted row, option or chart band is `--highlight`, never `--surface-2` or `--accent-soft`.
   - Primary buttons are neutral (`--primary-bg`/`--primary-fg`).
 - **Contrast:**
-  - Text tokens keep at least 4.5:1 on `--bg`, `--surface` and `--surface-2` in both themes, and controls at least 3:1. Measure a new or changed token against all three.
+  - Text tokens keep at least 4.5:1 on `--bg`, `--surface`, `--surface-2` and `--highlight` in both themes, and the `--night-*` text on the night's surfaces; controls at least 3:1. Measure a new or changed token against all of them.
   - Each theme block sets `color-scheme`.
 - **Fonts:** IBM Plex Sans for the interface and IBM Plex Mono for identifiers and figures. Only the numbers in a table are mono.
 - **Motion:** no decorative motion (no table-row wipe), and honor `prefers-reduced-motion`.
