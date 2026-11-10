@@ -80,9 +80,10 @@ describe('Login', () => {
     await waitFor(() => expect(screen.queryByText('Invalid credentials')).toBeNull())
   })
 
-  it('renders the color-cycling backdrop zones', () => {
+  it('draws the water behind the card, hidden from assistive tech', () => {
     setup()
-    // Three zones, each carrying its own duration custom property.
-    expect(document.querySelectorAll('.hex-zone').length).toBe(3)
+    const waves = document.querySelector('svg.login-waves')!
+    expect(waves).toHaveAttribute('aria-hidden', 'true')
+    expect(waves.querySelectorAll('path').length).toBe(4)
   })
 })
