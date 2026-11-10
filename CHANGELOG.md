@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.19.0](https://github.com/ferryman-data/ferryman/compare/v0.18.2...v0.19.0) (2026-11-10)
+
+
+### Features
+
+* browse Blob Storage folders a level at a time, or type the path ([5fdaba0](https://github.com/ferryman-data/ferryman/commit/5fdaba07eb839e7633e517224535da6c97d68b3f))
+
+
+### Bug fixes
+
+* ask nothing more of a source once its folder picker is closed ([f44413c](https://github.com/ferryman-data/ferryman/commit/f44413c53f135e158763a740e735ea03d551a280))
+* clear the folder field when the wizard clears the folder ([2ff36f8](https://github.com/ferryman-data/ferryman/commit/2ff36f8760d21320be8cac4df398e367eec6e9cf))
+* keep a level of the folder picker within its limit ([1e3e03d](https://github.com/ferryman-data/ferryman/commit/1e3e03dd389920eec350e507f6a6dfbd0632011a))
+* keep the spaces of a folder name typed in the picker ([47b42d8](https://github.com/ferryman-data/ferryman/commit/47b42d89bb1d3dfc7c7f135185b97d3fe36e9e13))
+* open the folder picker at the top when the whole container is chosen ([2cb143c](https://github.com/ferryman-data/ferryman/commit/2cb143ccb125107c3f526f6639ad26b26084124d))
+
 ## [0.18.2](https://github.com/ferryman-data/ferryman/compare/v0.18.1...v0.18.2) (2026-11-10)
 
 
