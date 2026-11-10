@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.1](https://github.com/ferryman-data/ferryman/compare/v0.19.0...v0.19.1) (2026-11-10)
+
+
+### Bug fixes
+
+* wait for the connector catalog before a source can be chosen ([6ab8d42](https://github.com/ferryman-data/ferryman/commit/6ab8d4241ee7f6c8aa04eb315b59440eb874f126))
+
 ## [0.19.0](https://github.com/ferryman-data/ferryman/compare/v0.18.2...v0.19.0) (2026-11-10)
 
 
