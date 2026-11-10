@@ -100,6 +100,13 @@ describe('FolderPicker', () => {
     }
   })
 
+  it('keeps the spaces of a typed folder name, which Storage tells apart', () => {
+    const { field, onChange } = setup()
+    fireEvent.change(field, { target: { value: '/sales /' } })
+    fireEvent.blur(field)
+    expect(onChange).toHaveBeenCalledWith('sales ')
+  })
+
   it('goes back up a level', async () => {
     const { field } = setup({ value: 'sales/2026' })
     fireEvent.change(field, { target: { value: 'sales/' } })

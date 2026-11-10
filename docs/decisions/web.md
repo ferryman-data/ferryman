@@ -651,3 +651,4 @@ Issue #105, from the 2026-10-27 audit.
 - **A folder a pipeline reads is noted, not disabled** ("Read by …"), unlike a table in the `Select`: one folder feeds several pipelines by **File names containing**, which the disabled option had made impossible to set up in the wizard, and a typed path would pass it anyway.
 - **`useAnchoredList`:** the list's placement and dismissal moved out of `Select` unchanged, so the two share it.
 - **Checked:** in the running app against a stubbed `/stream-folders` (no storage account here), at 1280px in the dark theme. Not checked with a screen reader.
+- **Review of #236 (Copilot):** a typed path was trimmed of spaces, which Storage keeps (`sales ` and `sales` are two folders), so leaving the field moved a browsed choice to another folder; only the outer slashes go now.

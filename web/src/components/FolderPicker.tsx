@@ -31,7 +31,8 @@ interface Row {
 // Typing narrows an open level; a request per keystroke would be most of them wasted.
 const TYPING_MS = 250
 
-const trimmed = (path: string) => path.trim().replace(/^\/+|\/+$/g, '')
+// A path as typed, less its outer slashes. Spaces stay: `sales ` and `sales` are two folders.
+const trimmed = (path: string) => path.replace(/^\/+|\/+$/g, '')
 
 // What a typed path asks for: the level it is in, and the start of a name in that level.
 const split = (text: string) => {
