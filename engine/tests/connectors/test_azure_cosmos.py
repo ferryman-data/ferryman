@@ -328,6 +328,9 @@ def test_the_whole_document_is_its_properties_without_cosmos_dbs_own(cosmos):
     (["/region"], {"region": "Zürich"}, '["Zürich"]'),
     (["/region"], {"region": 1.5}, "[1.5]"),
     (['/"order region"'], {"order region": "eu"}, '["eu"]'),
+    (['/"region/name"'], {"region/name": "eu"}, '["eu"]'),
+    (["/'region/name'"], {"region/name": "eu"}, '["eu"]'),
+    (['/"address"/zip'], {"address": {"zip": "0150"}}, '["0150"]'),
     ([], {}, "[]"),
 ])
 def test_the_partition_key_column_holds_each_paths_value_as_json(cosmos, paths, document, key):
@@ -335,6 +338,15 @@ def test_the_partition_key_column_holds_each_paths_value_as_json(cosmos, paths, 
     cosmos.containers["orders"].documents = [{"id": "1", "_ts": 1, **document}]
     (row,) = _rows(_source(options={"json_columns": "payload"}))
     assert row["_partition_key"] == key
+
+
+def test_documents_differing_in_a_quoted_partition_key_segment_stay_two_rows(cosmos):
+    cosmos.containers["orders"] = FakeContainer("orders", ['/"region/name"'])
+    cosmos.containers["orders"].documents = [
+        {"id": "1", "_ts": 1, "region/name": "eu"}, {"id": "1", "_ts": 2, "region/name": "us"},
+    ]
+    keys = [r["_partition_key"] for r in _rows(_source(options={"json_columns": "payload"}))]
+    assert keys == ['["eu"]', '["us"]']
 
 
 def test_partition_keys_differing_only_in_a_nul_stay_two_keys(cosmos):

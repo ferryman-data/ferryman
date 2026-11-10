@@ -80,8 +80,14 @@ def _expiry(token: str) -> datetime:
 
 
 def _segments(path: str) -> list[str]:
-    # "/address/zip", or "/\"order id\"" for a name that needs quoting.
-    return [s[1:-1] if len(s) > 1 and s[0] == s[-1] == '"' else s for s in path.strip("/").split("/")]
+    # The SDK's own parser, the one it reads a document's partition key with: a segment quoted in
+    # " or ' may hold a slash (/"region/name"), which splitting on / took apart.
+    from azure.cosmos._base import ParsePaths  # lazy: the azurecosmos extra
+
+    try:
+        return ParsePaths([path])
+    except ValueError:
+        raise PipelineConfigError(f"The container's partition key path {path!r} can't be read") from None
 
 
 def _decimals(value):
