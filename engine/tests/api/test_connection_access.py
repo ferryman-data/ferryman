@@ -71,6 +71,7 @@ def _not_refused(response) -> bool:
 
 ROUTES = [
     ("GET", "/connections/{id}/streams", None),
+    ("GET", "/connections/{id}/stream-folders", None),
     ("GET", "/connections/{id}/namespaces", None),
     ("GET", "/connections/{id}/streams/orders/schema", None),
     ("GET", "/connections/{id}/tables?namespace=public", None),

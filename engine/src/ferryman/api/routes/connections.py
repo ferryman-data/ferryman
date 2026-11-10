@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 
 from ferryman.api import audit, cloud_credentials, connection_access as access, connections as svc
 from ferryman.api.deps import get_fernet, get_session, require
@@ -18,6 +18,7 @@ from ferryman.api.schemas import (
     StreamSchemaOut,
     NamespaceCreate,
     NamespacesOut,
+    StreamFoldersOut,
     StreamsOut,
     TargetsOut,
 )
@@ -120,6 +121,22 @@ def streams(
 ):
     access.require_use(db, actor, conn_id)
     return svc.list_streams_for(db, fernet, actor.tenant_id, conn_id, namespace)
+
+
+# One level of a source whose streams are folders (Blob Storage): the folders under `under` whose
+# names start with `search`.
+@router.get("/connections/{conn_id}/stream-folders", response_model=StreamFoldersOut)
+def stream_folders(
+    conn_id: uuid.UUID,
+    namespace: str | None = None,
+    under: str = Query(default="", max_length=1024),
+    search: str = Query(default="", max_length=1024),
+    actor=Depends(require("connections:use")),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    access.require_use(db, actor, conn_id)
+    return svc.list_stream_folders_for(db, fernet, actor.tenant_id, conn_id, namespace, under, search)
 
 
 # role: which side's namespaces, for a connection that is both; a destination lists them without

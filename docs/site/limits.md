@@ -9,7 +9,7 @@
   - A run that must fill a rebuilt column ([when the source's columns change](./connectors.md#when-the-source-s-columns-change)) reads the whole table, uncapped.
 - **Blob Storage folders:**
   - Columns and types come from a folder's 20 newest files, so an older file with a column they don't have, or a value that doesn't fit its column's type, fails the run as a configuration error naming the file and row; rewrite or move that file.
-  - Listing a container for the folder picker stops at 50,000 blobs.
+  - The wizard's folder picker lists one level at a time, up to 5,000 folders and files of that level together; past that it says so, and typing the start of a name finds the rest. It offers every folder, whether or not it holds files a pipeline can read.
   - A Parquet file is read a row group at a time, so the worker holds its largest row group in memory.
   - Nothing deletes from a folder: a rewritten file that drops rows leaves them in the destination, and a deleted file's rows stay, except under `FULL_LOAD` with `HARD_DELETE`, `SOFT_DELETE` or `REPLACE`.
 - **Blob Storage reads:**

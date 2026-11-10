@@ -602,6 +602,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   async function loadStreams(id: string, ns?: string) {
     const isCurrent = beginStreamsRequest()
     if (!id) return
+    // Folders are asked for a level at a time, when their picker opens (loadFolders).
+    const connector = connections.find((c) => c.id === id)?.connector
+    if (connectors.find((c) => c.role === 'source' && c.name === connector)?.browsable_streams) return
     try {
       const { streams, pipelines } = await api.listStreams(id, ns)
       if (isCurrent()) {
@@ -611,6 +614,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     } catch (e) {
       if (isCurrent()) setError(String(e))
     }
+  }
+  // The answer also names the folders pipelines already read, as a table list's does.
+  const loadFolders = async (under: string, search: string) => {
+    const isCurrent = beginStreamsRequest()
+    const found = await api.listStreamFolders(sourceConnId, chosenNamespace || undefined, under, search)
+    if (isCurrent()) setTaken(found.pipelines ?? {})
+    return found
   }
   async function loadColumns(id: string, s: string, ns?: string, settings?: ReadOptions) {
     const isCurrent = beginSchemaRequest()
@@ -810,6 +820,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           streams={streams}
           streamsError={error}
           taken={taken}
+          loadFolders={sourceConnector?.browsable_streams ? loadFolders : undefined}
           onSelectSource={(id) => void selectSource(id)}
           onSelectNamespace={(n) => void selectNamespace(n)}
           onSelectStream={(s) => void selectStream(s)}

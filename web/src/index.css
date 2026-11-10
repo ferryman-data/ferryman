@@ -1115,6 +1115,51 @@ table.grid.col-table input[type='checkbox'] {
   color: var(--muted);
 }
 
+/* A folder picker: a text field with a Select's chevron and list. The chevron is a button in
+   the field's right end, so the text stops short of it. */
+.folder-picker {
+  position: relative;
+  display: flex;
+  width: 100%;
+}
+.folder-picker input {
+  flex: 1;
+  min-width: 0;
+  padding-right: var(--h-md);
+}
+.folder-browse {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--h-md);
+  height: var(--h-md);
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.folder-browse[aria-expanded='true'] .select-chevron {
+  transform: rotate(180deg);
+}
+.folder-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.folder-status {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--muted);
+  white-space: normal;
+}
+.folder-status.error {
+  color: var(--danger);
+}
+
 /* Table pager */
 .pager {
   display: flex;

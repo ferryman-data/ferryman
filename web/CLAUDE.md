@@ -84,6 +84,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Choices tied to the route reset in the handlers (`selectSource`, `selectStream`, the namespace change), not in effects.
   - The pipelines already writing a destination come from the control plane (`listTargets`), fetched apart from its namespaces, so a destination that can't be reached never hides them (`loadDestination`).
   - Next re-checks that the read strategy and the key and cursor columns still exist.
+  - A source whose streams are folders (the catalog's `browsable_streams`) gets `components/FolderPicker` in place of the table list: a text field whose typed path is the stream as typed, and a list that asks for one level (`listStreamFolders`) only when it is opened, never `listStreams`. A folder a pipeline already reads is noted, not disabled: one folder can feed several pipelines by file name.
   - When both ends reach one database (equal `database_key`s, the server's answer: one connection that is both, or two to that database), the source table counts as taken (`isSourceTable`): the default target moves off it, and a typed one blocks Next. Never compare connections' settings yourself. Names are compared as the destination's database compares them, by the catalog's `names_ignore_case` (`sameName`).
 - **State:**
   - Only what the user typed is state (`nameEdit`, `destNsEdit`, `destTableEdit`, `pkEdit`). Defaults are derived in render.
@@ -143,6 +144,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - An outcome of a control inside an open dialog (a key copied) is said beside it, as a `role="status"` line.
   - Toasts sit above every layer, the dialog backdrop, `Select` lists and tooltips included (`z-index` 300).
   - Escape on an open `Select` closes only its list; it never reaches the dialog behind it.
+  - A list opened from a control (`Select`, `FolderPicker`) is placed and dismissed by `components/useAnchoredList`, never by a copy of it.
   - An open `Select` closes on a page scroll only when its trigger moved: a click that scrolls the trigger into view fires its scroll event after the list opens.
   - `ConfirmDialog` renders itself at `document.body`, so it inherits nothing from where it is opened. Never add a second portal around one, and never style a dialog through an ancestor selector.
 - **Tables (`table.grid`):**

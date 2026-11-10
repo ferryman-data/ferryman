@@ -54,6 +54,7 @@ _BY_ID = [
     ("PATCH", "/connections/{src}", {"name": "x", "config": _CFG}),
     ("POST", "/connections/{src}/test", None),
     ("GET", "/connections/{src}/streams", None),
+    ("GET", "/connections/{src}/stream-folders", None),
     ("GET", "/connections/{src}/streams/orders/schema", None),
     ("DELETE", "/connections/{dst}", None),
     ("GET", "/pipelines/{pipeline}", None),

@@ -18,7 +18,7 @@ from typing import Callable, Iterator
 from ferryman import cloud
 from ferryman.config import Settings
 from ferryman.connectors import changefeed
-from ferryman.connectors.base import BaseSource, JsonText, SourceSchema
+from ferryman.connectors.base import BaseSource, JsonText, SourceSchema, StreamLevel
 from ferryman.connectors.blob import (
     _DELTA_LOG,
     _Blob,
@@ -71,6 +71,8 @@ _SAMPLE_FILES = 20
 _SAMPLE_LINES = 1000
 # How many blobs the folder picker looks through.
 _LIST_LIMIT = 50_000
+# The most folders and files one level of the folder picker lists; typing narrows a longer one.
+_LEVEL_LIMIT = 5000
 _CHUNK_BYTES = 1 << 20
 # A read fetches a folder's files ahead, FERRYMAN_BLOB_READ_CONCURRENCY at once, each whole: a
 # file up to this size, and this much in all at a time. A larger one is read as it streams.
@@ -244,6 +246,7 @@ class AzureBlobSource(BaseSource):
     namespace_key = "container"
     namespace_label = "Container"
     namespace_separator = "/"
+    browsable_streams = True
     cloud_database = cloud.AZURE_BLOB
     cloud_replaces = ("sas_token",)
     cloud_needs = {
@@ -455,6 +458,24 @@ class AzureBlobSource(BaseSource):
         folders.update(t for t in tables if t)
         streams = sorted(f for f in folders if not any(t == "" or f.startswith(t + "/") for t in tables))
         return [WHOLE_CONTAINER, *streams] if files else streams
+
+    def list_stream_level(self, under: str, search: str = "") -> StreamLevel:
+        # One request per level, sized by the level, where list_streams reads every name in the
+        # container. A folder is offered whether or not it holds readable files, which only
+        # listing it whole would tell: one that holds none has no columns (discover).
+        under = under.strip("/")
+        if _hidden(under) and under:
+            raise PipelineConfigError(f"{under} is a hidden folder (its name, or a folder's above it, starts with _ or .)")
+        container = self._require_container()
+        base = f"{under}/" if under else ""
+        # A Delta table is its folder: what it holds are its own files, never streams. Asked for
+        # by name, since a long level's listing can stop before its _delta_log.
+        if self._service.has_blobs(container, f"{base}{_DELTA_LOG}"):
+            # A container that is one isn't read whole (list_streams offers nothing either).
+            return StreamLevel(folders=[], table=bool(under))
+        folders, cut = self._service.level(container, base + search, _LEVEL_LIMIT)
+        shown = sorted(f for f in folders if not _hidden(posixpath.basename(f)))
+        return StreamLevel(folders=shown, whole=None if under else WHOLE_CONTAINER, cut=cut)
 
     def discover(self, stream: str) -> SourceSchema:
         container = self._require_container()

@@ -235,6 +235,22 @@ class _BlobService:
                 break
         return out, started
 
+    def level(self, container: str, prefix: str, limit: int) -> tuple[list[str], bool]:
+        # One level of a container: the folders whose names start with `prefix` and hold no
+        # further slash, without listing what they hold (List Blobs with a delimiter). The
+        # level's own blobs come back among them, so it stops after `limit` of both; True when
+        # cut there.
+        query = {"restype": "container", "comp": "list", "prefix": prefix, "delimiter": "/", "maxresults": str(min(limit, 5000))}
+        folders, seen, marker = [], 0, None
+        while True:
+            body, _ = self._fetch(container, {**query, **({"marker": marker} if marker else {})})
+            root = ET.fromstring(body)
+            folders.extend(e.findtext("Name").rstrip("/") for e in root.iter("BlobPrefix"))
+            seen += sum(1 for _ in root.iter("Blob"))
+            marker = root.findtext("NextMarker")
+            if not marker or len(folders) + seen >= limit:
+                return folders, bool(marker)
+
     def page(self, container: str, query: dict) -> tuple[list[_Blob], str | None, str | None]:
         # One page of a listing: its blobs, the marker for the next (None at the end), the Date.
         body, headers = self._fetch(container, query)

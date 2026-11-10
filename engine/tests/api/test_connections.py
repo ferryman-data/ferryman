@@ -8,6 +8,7 @@ from ferryman.api.security import hash_password
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
 from ferryman.enums import UserRole
+from ferryman.errors import PipelineConfigError
 from ferryman.secrets import DbSecretResolver
 from tests.api.conftest import login
 
@@ -809,6 +810,71 @@ def test_a_connection_says_where_it_points_in_its_connectors_own_settings(client
     assert (lake["server"], lake["namespace"]) == ("lakeacct", "raw")
     listed = {c["name"]: (c["server"], c["namespace"]) for c in client.get("/connections").json()}
     assert listed == {"prod-pg": ("h", "sales"), "wh": ("h", None), "lake": ("lakeacct", "raw")}
+
+
+def test_stream_folders_needs_a_login(client):
+    assert client.get(f"/connections/{uuid.uuid4()}/stream-folders").status_code == 401
+
+
+def test_stream_folders_is_only_for_a_source_whose_streams_are_folders(client, user, mocker):
+    from ferryman.connectors.sources.postgres import PostgresSource
+
+    mocker.patch.object(PostgresSource, "connect")
+    mocker.patch.object(PostgresSource, "close")
+    login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+
+    r = client.get(f"/connections/{src['id']}/stream-folders")
+    assert (r.status_code, r.json()["detail"]) == (400, "This connection lists its tables whole")
+    assert client.get(f"/connections/{wh['id']}/stream-folders").status_code == 400
+
+
+def test_stream_folders_gives_one_level_and_the_folders_pipelines_already_read(client, user, mocker):
+    from ferryman.connectors.base import StreamLevel
+    from ferryman.connectors.sources.azure_blob import AzureBlobSource
+
+    mocker.patch.object(AzureBlobSource, "connect")
+    mocker.patch.object(AzureBlobSource, "close")
+    level = mocker.patch.object(
+        AzureBlobSource, "list_stream_level", return_value=StreamLevel(folders=["sales/2026"], cut=True),
+    )
+    login(client, user)
+    lake = client.post("/connections", json={
+        "name": "lake", "roles": ["source"], "connector": "azureblob",
+        "config": {"account": "lakeacct", "container": "raw", "sas_token": "sv=1&sig=x"},
+    }).json()
+    wh = client.post("/connections", json=_WH).json()
+    p = _pipeline_on(client, lake["id"], wh["id"], "orders", stream="sales/2026", strategy="FULL_LOAD",
+                     read_config={"options": {"file_format": "csv"}})
+
+    r = client.get(f"/connections/{lake['id']}/stream-folders", params={"under": "sales", "search": "20"})
+
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "folders": ["sales/2026"], "table": False, "whole": None, "cut": True,
+        "pipelines": {"sales/2026": {"id": p["id"], "name": "orders"}},
+    }
+    level.assert_called_once_with("sales", "20")
+    too_long = client.get(f"/connections/{lake['id']}/stream-folders", params={"under": "x" * 1025})
+    assert too_long.status_code == 422
+
+
+def test_stream_folders_says_why_a_level_could_not_be_listed(client, user, mocker):
+    from ferryman.connectors.sources.azure_blob import AzureBlobSource
+
+    mocker.patch.object(AzureBlobSource, "connect")
+    mocker.patch.object(AzureBlobSource, "close")
+    mocker.patch.object(AzureBlobSource, "list_stream_level", side_effect=PipelineConfigError("sales/_tmp is a hidden folder"))
+    login(client, user)
+    lake = client.post("/connections", json={
+        "name": "lake", "roles": ["source"], "connector": "azureblob",
+        "config": {"account": "lakeacct", "container": "raw", "sas_token": "sv=1&sig=x"},
+    }).json()
+
+    r = client.get(f"/connections/{lake['id']}/stream-folders", params={"under": "sales/_tmp"})
+
+    assert (r.status_code, r.json()["detail"]) == (400, "Could not list folders: sales/_tmp is a hidden folder")
 
 
 def test_targets_is_destination_only(client, user, live_pg):

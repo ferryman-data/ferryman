@@ -44,6 +44,19 @@ class SourceSchema:
 
 
 @dataclass
+class StreamLevel:
+    # One level of a source whose streams are folders (BaseSource.browsable_streams): the folders
+    # directly under a path, by their whole paths; `table` when the path is itself a table (a
+    # Delta table), whose folders are then not offered; `whole` when the path is the top and
+    # everything under it can be read as one stream; `cut` when there were more folders than
+    # were listed.
+    folders: list[str]
+    table: bool = False
+    whole: str | None = None
+    cut: bool = False
+
+
+@dataclass
 class SchemaChanges:
     # What preparing the destination changed in its table, each as {"column", "change", "from",
     # "to"}: change is added, widened, converted (in place, values kept), kept_as (the old column
@@ -203,6 +216,15 @@ class BaseSource(ABC):
         # Enumerate the tables/views the source can read (for the UI table picker).
         # Default empty — callers fall back to manual stream entry.
         return []
+
+    # Whether the streams are folders found a level at a time (list_stream_level), for a source
+    # that can hold more of them than a list can show: the wizard then asks for one level when
+    # its picker opens, never for list_streams.
+    browsable_streams: bool = False
+
+    def list_stream_level(self, under: str, search: str = "") -> StreamLevel:
+        # The folders directly under `under` ("" for the top) whose names start with `search`.
+        raise PipelineConfigError(f"{self.display_name or self.name} lists its streams whole")
 
     def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
         # True: a declared unique key proves `columns` is unique at the source.
