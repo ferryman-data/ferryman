@@ -533,7 +533,7 @@ def test_a_long_level_is_cut_and_says_so(storage, mocker):
     for folder in "abcde":
         storage.put(f"{folder}/x.csv", b"id\n1\n", NOW)
     level = _source().list_stream_level("")
-    assert level.cut and level.folders == ["a", "b", "c", "d"]
+    assert level.cut and level.folders == ["a", "b", "c"]
     assert _source().list_stream_level("", "e") == StreamLevel(folders=["e"], whole="*")
 
 

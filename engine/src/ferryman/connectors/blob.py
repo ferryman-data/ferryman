@@ -240,10 +240,13 @@ class _BlobService:
         # further slash, without listing what they hold (List Blobs with a delimiter). The
         # level's own blobs come back among them, so it stops after `limit` of both; True when
         # cut there.
-        query = {"restype": "container", "comp": "list", "prefix": prefix, "delimiter": "/", "maxresults": str(min(limit, 5000))}
+        query = {"restype": "container", "comp": "list", "prefix": prefix, "delimiter": "/"}
         folders, seen, marker = [], 0, None
         while True:
-            body, _ = self._fetch(container, {**query, **({"marker": marker} if marker else {})})
+            # Each page asks only for what is left of the limit: Storage may answer with fewer
+            # than asked, and a full page after that would pass it.
+            left = str(min(limit - len(folders) - seen, 5000))
+            body, _ = self._fetch(container, {**query, "maxresults": left, **({"marker": marker} if marker else {})})
             root = ET.fromstring(body)
             folders.extend(e.findtext("Name").rstrip("/") for e in root.iter("BlobPrefix"))
             seen += sum(1 for _ in root.iter("Blob"))
