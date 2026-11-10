@@ -810,6 +810,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           sourceConns={sourceConns}
           destConns={destConns}
           connectors={connectors}
+          sourcesReady={connectorsLoaded}
           sourceConnId={sourceConnId}
           destConnId={destConnId}
           namespaceLabel={namespaceInfo?.label}

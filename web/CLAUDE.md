@@ -82,6 +82,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - The auto-correct effects in `Wizard.tsx` and `PipelineEditForm.tsx` depend on `writeMode` and the destination connector.
 - **Route changes:**
   - Choices tied to the route reset in the handlers (`selectSource`, `selectStream`, the namespace change), not in effects.
+  - The source can't be chosen until the connector catalog has loaded (`sourcesReady`): what choosing one asks for is the catalog's answer.
   - The pipelines already writing a destination come from the control plane (`listTargets`), fetched apart from its namespaces, so a destination that can't be reached never hides them (`loadDestination`).
   - Next re-checks that the read strategy and the key and cursor columns still exist.
   - A source whose streams are folders (the catalog's `browsable_streams`) gets `components/FolderPicker` in place of the table list: a text field whose typed path is the stream as typed, and a list that asks for one level (`listStreamFolders`) only when it is opened, never `listStreams`. A folder a pipeline already reads is noted, not disabled: one folder can feed several pipelines by file name.
