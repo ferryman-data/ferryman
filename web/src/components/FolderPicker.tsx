@@ -66,7 +66,14 @@ export default function FolderPicker({ value, onChange, load, taken, placeholder
     begin()
     setOpen(false)
   }, [begin])
-  useEffect(() => () => window.clearTimeout(timer.current), [])
+  // A picker that is gone asks for nothing more: an answer still on its way is not followed up.
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current)
+      begin()
+    },
+    [begin],
+  )
 
   const browse = (next: string, wait = 0) => {
     window.clearTimeout(timer.current)
@@ -80,7 +87,8 @@ export default function FolderPicker({ value, onChange, load, taken, placeholder
       const found = await load(under, search)
       // The stream that reads everything (`*`) is no folder's name: opened on it, the list
       // shows the top, where it is chosen.
-      if (!under && search && found.whole === search) return { ...(await load('', '')), under, search: '' }
+      if (isCurrent() && !under && search && found.whole === search)
+        return { ...(await load('', '')), under, search: '' }
       return { ...found, under, search }
     }
     timer.current = window.setTimeout(() => {

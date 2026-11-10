@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { StreamFolders } from '../api/client'
 import FolderPicker from './FolderPicker'
@@ -116,6 +116,24 @@ describe('FolderPicker', () => {
       ['', '*'],
       ['', ''],
     ])
+  })
+
+  it('asks nothing more of the source once it is closed or gone', async () => {
+    // Its `load` is the wizard's, which a later request of another source must not be cut by.
+    let answer: (v: StreamFolders) => void = () => {}
+    const load = vi.fn(() => new Promise<StreamFolders>((resolve) => (answer = resolve)))
+    const { field } = setup({ load, value: '*' })
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1))
+    fireEvent.keyDown(field, { key: 'Escape' })
+    await act(async () => answer(level('', '*')))
+    expect(load).toHaveBeenCalledTimes(1)
+
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    cleanup()
+    await act(async () => answer(level('', '*')))
+    expect(load).toHaveBeenCalledTimes(2)
   })
 
   it('goes back up a level', async () => {
