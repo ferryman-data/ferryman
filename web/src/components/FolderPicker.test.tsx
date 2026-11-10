@@ -136,6 +136,14 @@ describe('FolderPicker', () => {
     expect(load).toHaveBeenCalledTimes(2)
   })
 
+  it('follows a folder cleared from outside', () => {
+    const props = { onChange: vi.fn(), load: vi.fn(), taken: {} }
+    const { rerender } = render(<FolderPicker value="sales/2026" {...props} />)
+    expect((screen.getByRole('combobox') as HTMLInputElement).value).toBe('sales/2026')
+    rerender(<FolderPicker value="" {...props} />)
+    expect((screen.getByRole('combobox') as HTMLInputElement).value).toBe('')
+  })
+
   it('goes back up a level', async () => {
     const { field } = setup({ value: 'sales/2026' })
     fireEvent.change(field, { target: { value: 'sales/' } })

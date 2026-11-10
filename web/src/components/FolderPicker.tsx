@@ -55,6 +55,12 @@ export default function FolderPicker({ value, onChange, load, taken, placeholder
   const begin = useLatestRequest()
 
   const [text, setText] = useState(value)
+  // The folder changed from outside (the source chosen again clears it): the field follows.
+  const [shown, setShown] = useState(value)
+  if (shown !== value) {
+    setShown(value)
+    setText(value)
+  }
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
   // null while a level is being read.
