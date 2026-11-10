@@ -107,6 +107,17 @@ describe('FolderPicker', () => {
     expect(onChange).toHaveBeenCalledWith('sales ')
   })
 
+  it('opens at the top when everything is what was chosen', async () => {
+    const { load, field } = setup({ value: '*' })
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    await waitFor(() => expect(optionNames()).toContain('sales/'))
+    expect(screen.getByRole('option', { name: /^\*/, selected: true })).toBeInTheDocument()
+    expect(load.mock.calls).toEqual([
+      ['', '*'],
+      ['', ''],
+    ])
+  })
+
   it('goes back up a level', async () => {
     const { field } = setup({ value: 'sales/2026' })
     fireEvent.change(field, { target: { value: 'sales/' } })

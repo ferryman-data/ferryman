@@ -652,3 +652,4 @@ Issue #105, from the 2026-10-27 audit.
 - **`useAnchoredList`:** the list's placement and dismissal moved out of `Select` unchanged, so the two share it.
 - **Checked:** in the running app against a stubbed `/stream-folders` (no storage account here), at 1280px in the dark theme. Not checked with a screen reader.
 - **Review of #236 (Copilot):** a typed path was trimmed of spaces, which Storage keeps (`sales ` and `sales` are two folders), so leaving the field moved a browsed choice to another folder; only the outer slashes go now.
+- **The same review:** with `*` chosen, opening the list asked for folders starting with `*` and showed none, nor `*` itself. The picker doesn't know a source's word for everything until a level names it (`whole`), so a top-level search that equals it is asked again as the top.

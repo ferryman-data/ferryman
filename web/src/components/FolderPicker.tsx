@@ -76,9 +76,16 @@ export default function FolderPicker({ value, onChange, load, taken, placeholder
     setLevel(null)
     setError(null)
     const { under, search } = split(next)
+    const read = async () => {
+      const found = await load(under, search)
+      // The stream that reads everything (`*`) is no folder's name: opened on it, the list
+      // shows the top, where it is chosen.
+      if (!under && search && found.whole === search) return { ...(await load('', '')), under, search: '' }
+      return { ...found, under, search }
+    }
     timer.current = window.setTimeout(() => {
-      load(under, search)
-        .then((found) => isCurrent() && setLevel({ ...found, under, search }))
+      read()
+        .then((found) => isCurrent() && setLevel(found))
         .catch((e) => isCurrent() && setError(String(e)))
     }, wait)
   }
