@@ -18,6 +18,7 @@
 - A folder of CSV, Parquet, JSON Lines or JSON files (`.csv`, `.parquet`, `.jsonl`/`.ndjson` with an object per line, `.json` with one object per file, up to 64 MiB; subfolders included, names starting `_` or `.` skipped), or a Delta table, from a container.
 - Each folder is a stream, and `*` is the whole container, its top and every folder (for a dated layout such as `2026/05/04/`).
 - A folder above a Delta table reads around it, never the table's files.
+- In the wizard, **Folder** takes a path you type (`sales/2026`), or opens a list to walk down: the top's folders first, then the folders of the one you choose, each level asked of Storage only when it opens, so a container of any size lists quickly. Typing while the list is open narrows it to the names starting that way. **Read …** takes the folder you are in, with every folder under it.
 
 **The pipeline's file settings**
 

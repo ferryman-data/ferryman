@@ -1,4 +1,6 @@
 import type { Connection, ConnectorCatalogEntry, ReadOptions, ReadSchema } from '../api/client'
+import type { StreamFolders } from '../api/client'
+import FolderPicker from '../components/FolderPicker'
 import Select from '../components/Select'
 import { listStatus } from '../lib/listState'
 import { connectorName } from '../lib/connectors'
@@ -24,6 +26,9 @@ interface Props {
   streamsError: string | null
   // Tables that already have a pipeline in this namespace, by name, with that pipeline's name.
   taken: Record<string, { id: string; name: string }>
+  // For a source whose streams are folders (the catalog's `browsable_streams`): one level of
+  // them. The folder is then typed or browsed to, and `streams` is never listed.
+  loadFolders?: (under: string, search: string) => Promise<StreamFolders>
   onSelectSource: (id: string) => void
   onSelectNamespace: (n: string) => void
   onSelectStream: (s: string) => void
@@ -50,7 +55,7 @@ export default function RouteStep(p: Props) {
   // Tables are listed once there is a source and, for one with a level above its tables, a
   // choice of it. An empty answer says so: without it the step looked frozen.
   const listed = Boolean(p.sourceConnId) && (!p.namespaceLabel || Boolean(p.namespace))
-  const streamsStatus = listed ? listStatus(p.streams, p.streamsError) : null
+  const streamsStatus = listed && !p.loadFolders ? listStatus(p.streams, p.streamsError) : null
   const where = p.namespaceLabel?.toLowerCase() ?? 'connection'
   return (
     <>
@@ -85,7 +90,21 @@ export default function RouteStep(p: Props) {
           {p.namespaceLabel && !p.namespaceLocked && ` Choose another ${where}.`}
         </p>
       )}
-      {p.streams && p.streams.length > 0 && (
+      {listed && p.loadFolders && (
+        <label>
+          Folder
+          <FolderPicker
+            // What was typed belongs to this source and the level above its folders.
+            key={`${p.sourceConnId}/${p.namespace}`}
+            value={p.stream}
+            placeholder="Type a path, or browse…"
+            load={p.loadFolders}
+            taken={p.taken}
+            onChange={p.onSelectStream}
+          />
+        </label>
+      )}
+      {!p.loadFolders && p.streams && p.streams.length > 0 && (
         <label>
           Table / stream
           <Select

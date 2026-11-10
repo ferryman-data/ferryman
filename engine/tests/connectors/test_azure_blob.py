@@ -29,7 +29,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from deltalake import DeltaTable, write_deltalake
 
-from ferryman.connectors.base import JsonText
+from ferryman.connectors.base import JsonText, StreamLevel
 from ferryman.connectors.destinations.postgres import PostgresDestination
 from ferryman.connectors import blob, endpoints
 from ferryman.connectors.endpoints import Endpoint
@@ -130,6 +130,14 @@ class FakeStorage:
                  and (start_from is None or self.order(n) >= self.order(start_from))),
                 key=self.order,
             )
+            if "delimiter" in query:
+                # One level: a name with a further delimiter after the prefix is its folder, once.
+                prefix, cut = query.get("prefix", ""), query["delimiter"]
+                level = {}
+                for n in names:
+                    head, found, _ = n[len(prefix):].partition(cut)
+                    level[prefix + head + cut if found else n] = None
+                names = [n for n in level if start_from is None or self.order(n) >= self.order(start_from)]
             start = 0
             size = min(self.page_size, int(query.get("maxresults", 5000)))
             page = names[start:start + size]
@@ -137,6 +145,7 @@ class FakeStorage:
                 f"<Blob><Name>{n}</Name><Properties><Last-Modified>{format_datetime(blobs[n][1], usegmt=True)}"
                 f"</Last-Modified><Etag>{blobs[n][2]}</Etag><Content-Length>{len(blobs[n][0])}</Content-Length>"
                 f"</Properties></Blob>"
+                if n in blobs else f"<BlobPrefix><Name>{n}</Name></BlobPrefix>"
                 for n in page
             )
             marker = (
@@ -494,6 +503,65 @@ def test_the_folder_picker_looks_through_a_bounded_listing_but_a_read_takes_ever
         storage.put(f"{folder}/x.csv", b"id\n1\n", NOW - timedelta(hours=i + 1))
     assert _source().list_streams() == ["*", "a", "b"]
     assert len(_rows(_source(), "*")) == 3
+
+
+def test_a_level_lists_only_its_own_folders_in_one_request(storage):
+    for name in ["sales/2026/a.csv", "sales/2025/b.csv", "sales/_temporary/c.csv", "logs/x.jsonl",
+                 "notes/readme.txt", "top.csv"]:
+        storage.put(name, b"a\n1\n", NOW)
+    source = _source()
+    storage.requests.clear()
+    # Every folder is offered, with or without data files: only listing it whole would tell.
+    assert source.list_stream_level("") == StreamLevel(folders=["logs", "notes", "sales"], whole="*")
+    listings = [dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query)) for url, _ in storage.requests]
+    assert [q.get("delimiter") for q in listings] == [None, "/"] and listings[0]["maxresults"] == "1"
+    assert source.list_stream_level("sales") == StreamLevel(folders=["sales/2025", "sales/2026"])
+    assert source.list_stream_level("/sales/2026/") == StreamLevel(folders=[])
+    assert source.list_stream_level("nowhere") == StreamLevel(folders=[])
+
+
+def test_a_level_is_narrowed_by_what_was_typed(storage):
+    for name in ["sales/2025/a.csv", "sales/2026/a.csv", "sales/archive/a.csv", "sales/2.csv"]:
+        storage.put(name, b"a\n1\n", NOW)
+    assert _source().list_stream_level("sales", "20") == StreamLevel(folders=["sales/2025", "sales/2026"])
+    assert _source().list_stream_level("", "sa") == StreamLevel(folders=["sales"], whole="*")
+
+
+def test_a_long_level_is_cut_and_says_so(storage, mocker):
+    mocker.patch.object(azure_blob, "_LEVEL_LIMIT", 3)
+    storage.page_size = 2
+    for folder in "abcde":
+        storage.put(f"{folder}/x.csv", b"id\n1\n", NOW)
+    level = _source().list_stream_level("")
+    assert level.cut and level.folders == ["a", "b", "c"]
+    assert _source().list_stream_level("", "e") == StreamLevel(folders=["e"], whole="*")
+
+
+def test_a_level_follows_every_page(storage):
+    storage.page_size = 2
+    for folder in "abcde":
+        storage.put(f"top/{folder}/x.csv", b"id\n1\n", NOW)
+    assert _source().list_stream_level("top") == StreamLevel(folders=[f"top/{f}" for f in "abcde"])
+
+
+def test_a_delta_table_is_a_level_with_no_folders(storage):
+    storage.put("lake/orders/_delta_log/00000000000000000000.json", b"{}", NOW)
+    storage.put("lake/orders/region=eu/part-0.parquet", b"x", NOW)
+    assert _source().list_stream_level("lake") == StreamLevel(folders=["lake/orders"])
+    table = StreamLevel(folders=[], table=True)
+    assert _source().list_stream_level("lake/orders") == table
+    assert _source().list_stream_level("lake/orders", "reg") == table
+
+
+def test_a_container_that_is_a_delta_table_offers_no_level(storage):
+    storage.put("_delta_log/00000000000000000000.json", b"{}", NOW)
+    storage.put("part-0.parquet", b"x", NOW)
+    assert _source().list_stream_level("") == StreamLevel(folders=[])
+
+
+def test_a_hidden_folder_has_no_level(storage):
+    with pytest.raises(PipelineConfigError, match="hidden folder"):
+        _source().list_stream_level("sales/_temporary")
 
 
 def test_an_empty_folder_has_no_columns(storage):

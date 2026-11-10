@@ -117,6 +117,8 @@ export interface ConnectorCatalogEntry {
   // Whether its database takes names differing only in case for one namespace or table (SQL
   // Server): places on it are compared that way, as the server compares them.
   names_ignore_case?: boolean
+  // Its streams are folders, asked for a level at a time (listStreamFolders), never whole.
+  browsable_streams?: boolean
   // Destinations: what a pipeline can set about where it writes (namespace, table).
   target_schema?: TargetSchema
   read_schema?: ReadSchema | null
@@ -622,6 +624,18 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return (await res.json()) as T
 }
 
+export interface StreamFolders {
+  // Whole paths, in order.
+  folders: string[]
+  // `under` is itself a table (a Delta table): it has no folders to choose.
+  table: boolean
+  // At the top: the stream that reads everything ("*").
+  whole: string | null
+  // There were more folders than are listed.
+  cut: boolean
+  pipelines?: Record<string, { id: string; name: string }>
+}
+
 const namespaceQuery = (namespace?: string) =>
   namespace ? `?namespace=${encodeURIComponent(namespace)}` : ''
 
@@ -768,6 +782,13 @@ export const api = {
     request<{ streams: string[]; pipelines?: Record<string, { id: string; name: string }> }>(
       'GET',
       `/connections/${connId}/streams${namespaceQuery(namespace)}`,
+    ),
+  // One level of a source whose streams are folders (`browsable_streams`): the folders directly
+  // under `under` whose names start with `search`.
+  listStreamFolders: (connId: string, namespace: string | undefined, under: string, search: string) =>
+    request<StreamFolders>(
+      'GET',
+      `/connections/${connId}/stream-folders?${new URLSearchParams({ ...(namespace ? { namespace } : {}), under, search })}`,
     ),
   // pipelineId: the pipeline being edited, whose columns come from what its last run saved;
   // without one the server may answer from a sample (`sampled`).

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FullText } from './Tooltip'
+import { useAnchoredList } from './useAnchoredList'
 
 export interface SelectOption {
   value: string
@@ -22,15 +23,6 @@ interface Props {
   ariaLabel?: string
 }
 
-interface Rect {
-  left: number
-  top: number
-  width: number
-  maxWidth: number
-  flipped: boolean
-}
-
-const MAX_LIST_HEIGHT = 260
 const TYPEAHEAD_MS = 500
 
 export default function Select({
@@ -49,9 +41,6 @@ export default function Select({
 
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
-  const [rect, setRect] = useState<Rect | null>(null)
-  // Where the trigger was when the list opened, to tell a scroll that moved it from a late one.
-  const openedAt = useRef<{ top: number; left: number } | null>(null)
 
   const selectedIndex = options.findIndex((o) => o.value === value)
   const selected = selectedIndex >= 0 ? options[selectedIndex] : undefined
@@ -85,62 +74,8 @@ export default function Select({
     [options, onChange, close],
   )
 
-  // The list is portaled to <body> so `.content`'s overflow:auto can't clip it, which
-  // means it must be positioned from the trigger's viewport rect.
-  useLayoutEffect(() => {
-    if (!open) return
-    const el = triggerRef.current
-    if (!el) return
-    const r = el.getBoundingClientRect()
-    openedAt.current = { top: r.top, left: r.left }
-    const below = window.innerHeight - r.bottom
-    const flipped = below < Math.min(MAX_LIST_HEIGHT, options.length * 34 + 8) && r.top > below
-    // The list is at least as wide as the trigger but grows to fit its content (a
-    // native popup sizes to content; matching the trigger truncates long labels).
-    // Keep it on screen when that growth would overflow the right edge.
-    const maxWidth = Math.min(window.innerWidth - 16, 460)
-    const left = Math.max(8, Math.min(r.left, window.innerWidth - 8 - Math.max(r.width, 160)))
-    setRect({
-      left,
-      top: flipped ? r.top : r.bottom + 4,
-      width: r.width,
-      maxWidth,
-      flipped,
-    })
-  }, [open, options.length])
-
-  // Close rather than follow: a list that drifts from its trigger is worse than one
-  // that dismisses.
-  useEffect(() => {
-    if (!open) return
-    const onDocPointer = (e: PointerEvent) => {
-      const t = e.target as Node
-      if (triggerRef.current?.contains(t) || listRef.current?.contains(t)) return
-      setOpen(false)
-    }
-    // Capture phase sees scrolls from every element, including the list's own
-    // overflow — so ignore those, or scrolling the options (or arrowing past the
-    // visible ones, which calls scrollIntoView) would dismiss the list.
-    // A scroll that left the trigger where it was is not one to close for: the scroll event
-    // comes a frame late, so a click that first scrolled the trigger into view (a scroll still
-    // settling, or a test's click) closed the list it had just opened.
-    const onScroll = (e: Event) => {
-      if (listRef.current?.contains(e.target as Node)) return
-      const r = triggerRef.current?.getBoundingClientRect()
-      const at = openedAt.current
-      if (r && at && Math.abs(r.top - at.top) < 1 && Math.abs(r.left - at.left) < 1) return
-      setOpen(false)
-    }
-    const onResize = () => setOpen(false)
-    document.addEventListener('pointerdown', onDocPointer)
-    window.addEventListener('scroll', onScroll, true)
-    window.addEventListener('resize', onResize)
-    return () => {
-      document.removeEventListener('pointerdown', onDocPointer)
-      window.removeEventListener('scroll', onScroll, true)
-      window.removeEventListener('resize', onResize)
-    }
-  }, [open])
+  const dismiss = useCallback(() => setOpen(false), [])
+  const listStyle = useAnchoredList(open, triggerRef, listRef, options.length, dismiss)
 
   // Keep the active option in view when arrowing through a long list.
   useEffect(() => {
@@ -237,19 +172,7 @@ export default function Select({
 
       {open &&
         createPortal(
-          <ul
-            ref={listRef}
-            id={listId}
-            role="listbox"
-            className="select-list"
-            style={{
-              left: rect?.left,
-              top: rect?.flipped ? undefined : rect?.top,
-              bottom: rect?.flipped ? window.innerHeight - (rect?.top ?? 0) + 4 : undefined,
-              minWidth: rect?.width,
-              maxWidth: rect?.maxWidth,
-            }}
-          >
+          <ul ref={listRef} id={listId} role="listbox" className="select-list" style={listStyle}>
             {options.map((o, i) => (
               // A long table name is cut; hovering it shows the whole label and note.
               <FullText key={o.value} text={o.note ? `${o.label}: ${o.note}` : o.label}>

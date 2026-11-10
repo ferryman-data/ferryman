@@ -21,6 +21,7 @@ EXPECTED = {
     ("DELETE", "/connections/{conn_id}"): {"connections:delete"},
     ("POST", "/connections/{conn_id}/test"): {"connections:test"},
     ("GET", "/connections/{conn_id}/streams"): {"connections:use"},
+    ("GET", "/connections/{conn_id}/stream-folders"): {"connections:use"},
     ("GET", "/connections/{conn_id}/streams/{stream:path}/schema"): {"connections:use"},
     ("GET", "/connections/{conn_id}/namespaces"): {"connections:use"},
     ("GET", "/connections/{conn_id}/targets"): {"connections:use", "pipelines:view"},

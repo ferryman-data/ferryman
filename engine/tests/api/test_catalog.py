@@ -292,3 +292,11 @@ def test_catalog_says_which_databases_take_names_in_any_case(client, user):
     assert by[("azuresql", "destination")]["names_ignore_case"] is True
     assert by[("postgres", "source")]["names_ignore_case"] is False
     assert by[("postgres", "destination")]["names_ignore_case"] is False
+
+
+def test_catalog_says_which_sources_streams_are_folders_asked_for_a_level_at_a_time(client, user):
+    login(client, user)
+    by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
+    assert by[("azureblob", "source")]["browsable_streams"] is True
+    assert by[("azureblob", "destination")]["browsable_streams"] is False
+    assert by[("postgres", "source")]["browsable_streams"] is False

@@ -459,6 +459,8 @@ class CatalogConnectorOut(BaseModel):
     # Whether its database takes names differing only in case for one table (SQL Server): the
     # wizard compares places that way.
     names_ignore_case: bool = False
+    # Its streams are folders the wizard asks for a level at a time (/stream-folders), never whole.
+    browsable_streams: bool = False
     cdc_prerequisites: list[str] | None = None
     supported_write_modes: list[str] | None = None
     supported_delete_strategies: list[str] | None = None
@@ -488,6 +490,16 @@ class TakenStreamOut(BaseModel):
 
 class StreamsOut(BaseModel):
     streams: list[str]
+    pipelines: dict[str, TakenStreamOut] = {}
+
+
+class StreamFoldersOut(BaseModel):
+    # One level of a source whose streams are folders (connectors.base.StreamLevel), and the
+    # streams that already have a pipeline, as StreamsOut gives them.
+    folders: list[str]
+    table: bool = False
+    whole: str | None = None
+    cut: bool = False
     pipelines: dict[str, TakenStreamOut] = {}
 
 

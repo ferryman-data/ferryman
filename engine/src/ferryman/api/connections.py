@@ -1,3 +1,4 @@
+import dataclasses
 import hashlib
 import json
 import uuid
@@ -812,6 +813,30 @@ def list_streams_for(session, fernet, tenant_id, conn_id, namespace=None) -> dic
         raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not list streams: {exc}")
+    finally:
+        if src is not None:
+            try:
+                src.close()
+            except Exception:
+                pass
+
+
+def list_stream_folders_for(session, fernet, tenant_id, conn_id, namespace=None, under="", search="") -> dict:
+    info = get_connection(session, tenant_id, conn_id)
+    src = None
+    try:
+        src = _connected_source(session, fernet, tenant_id, info, namespace)
+        if not src.browsable_streams:
+            raise HTTPException(status_code=400, detail="This connection lists its tables whole")
+        level = src.list_stream_level(under, search)
+        return {
+            **dataclasses.asdict(level),
+            "pipelines": _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace),
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not list folders: {exc}")
     finally:
         if src is not None:
             try:

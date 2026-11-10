@@ -694,6 +694,38 @@ describe('Wizard file settings', () => {
     })
   })
 
+  it('takes a typed folder, and asks for folders only a level at a time when its list is opened', async () => {
+    // A container can hold more folders than a list: its source says so (browsable_streams).
+    const all = (await api.catalogConnectors()).map((c) =>
+      c.name === 'azureblob' ? { ...c, browsable_streams: true } : c,
+    )
+    vi.mocked(api.catalogConnectors).mockResolvedValue(all)
+    const streams = vi.mocked(api.listStreams)
+    const before = streams.mock.calls.length
+    const folders = vi.spyOn(api, 'listStreamFolders').mockResolvedValue({
+      folders: ['sales'],
+      table: false,
+      whole: '*',
+      cut: false,
+      pipelines: {},
+    })
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'blob-src (Azure Blob Storage)')
+    const field = await screen.findByRole('combobox', { name: 'Folder' })
+    expect(streams.mock.calls.length).toBe(before)
+    expect(folders).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Browse folders' }))
+    await screen.findByRole('option', { name: 'sales/' })
+    expect(folders).toHaveBeenCalledWith('s3', undefined, '', '')
+
+    fireEvent.change(field, { target: { value: 'sales/2026/' } })
+    fireEvent.blur(field)
+    await waitFor(() => expect(vi.mocked(api.streamSchema).mock.calls.at(-1)?.[1]).toBe('sales/2026'))
+    expect(await screen.findByRole('radio', { name: 'CSV' })).toBeChecked()
+  })
+
   it('keeps the key from forming on columns read with other settings', async () => {
     renderWizard()
     await screen.findByText('Route')
