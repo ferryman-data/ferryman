@@ -115,7 +115,8 @@ Ferryman moves tables between databases on a schedule, through a database-backed
   - `alerts.KEY_EXPIRY_WARNING` and the SPA's `EXPIRY_WARNING_DAYS`;
   - `BaseSource.cdc_prerequisites` and `cdc_prerequisite_problems()`;
   - `schemas.NewPassword` and `web/src/lib/password.ts:MIN_PASSWORD`;
-  - `schemas.MaxRetries`/`RetryDelay`, `pipelines._check_retries` and the retry constants in `web/src/lib/schedule.ts`.
+  - `schemas.MaxRetries`/`RetryDelay`, `pipelines._check_retries` and the retry constants in `web/src/lib/schedule.ts`;
+  - the brand marks in `docs/brand/` and their copies: `web/public/favicon.svg`, `web/src/components/BrandMark.tsx` and `docs/site/public/*.svg`.
 - **Tables and lists to update:**
   - a new `Settings` field gets a row in `docs/site/configuration.md`;
   - a new connector, in `docs/site/connectors.md`;

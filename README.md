@@ -1,4 +1,9 @@
-# Ferryman
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/ferryman-lockup-on-dark.svg">
+    <img alt="Ferryman" src="docs/brand/ferryman-lockup.svg" height="56">
+  </picture>
+</h1>
 
 Ferryman copies tables between databases on a schedule. You describe a **pipeline** in a web UI: one table from a *source* connection to a *destination* connection, how to read it, how to write it, and when to run. Ferryman runs it, keeps the destination in step, and shows you every run, its counts and its errors.
 
