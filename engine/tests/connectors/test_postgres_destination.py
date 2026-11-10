@@ -1652,17 +1652,143 @@ def test_merge_counts_inserts_apart_from_updates(pg_config):
     assert second.records_written == 2
 
 
-def test_merge_counts_an_unchanged_existing_row_as_updated(pg_config):
-    # MERGE rewrites every existing key (it refreshes _extracted_at), so "updated" means
-    # rewritten, not changed.
-    dest = _prepared_dest(pg_config, [_rec(1, "Alice")])
+def _stamps(config, rid=1):
+    # The row's physical version and when it was last written: both stay when nothing wrote it.
+    return _rows(config, f"SELECT xmin::text, ctid::text, _extracted_at FROM users WHERE id = {rid}")[0]
+
+
+def test_merge_writes_nothing_for_a_row_read_again_unchanged(pg_config):
+    # A run reads at its watermark again (>=), so the last row comes back every time: it was
+    # rewritten, and counted updated, whether or not anything in it had changed.
+    ts1 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    ts2 = datetime(2026, 2, 2, tzinfo=timezone.utc)
+    dest = _prepared_dest(pg_config, [_ts_rec(1, "Alice", ts1), _ts_rec(2, "Bob", ts1)])
     try:
         dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
-        _restage(dest, [_rec(1, "Alice")])
+        before = _stamps(pg_config)
+        _restage(dest, [_ts_rec(1, "Alice", ts2), _ts_rec(2, "Bobby", ts2), _ts_rec(3, "Cara", ts2)])
         again = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
     finally:
         dest.close()
-    assert _counts(again) == (0, 1, 0)
+    assert _counts(again) == (1, 1, 0)
+    assert (again.records_written, again.records_skipped) == (2, 1)
+    assert _stamps(pg_config) == before and before[2] == ts1
+    assert _rows(pg_config, "SELECT name, _extracted_at FROM users WHERE id = 2") == [("Bobby", ts2)]
+
+
+@pytest.mark.parametrize("first, second, changed", [
+    ("Alice", None, True),
+    (None, "Alice", True),
+    (None, None, False),
+    ("Alice", "alice", True),
+    ("Alice ", "Alice", True),
+])
+def test_merge_tells_a_changed_value_from_the_same_one(pg_config, first, second, changed):
+    dest = _prepared_dest(pg_config, [_rec(1, first)])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+        _restage(dest, [_rec(1, second)])
+        again = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert again.records_updated == int(changed)
+    assert _rows(pg_config, "SELECT name FROM users") == [(second,)]
+
+
+_EVERY_TYPE = {
+    "id": "integer", "n": "numeric(12,4)", "f": "double precision", "t": "text", "v": "character varying(20)",
+    "c": "character(4)", "b": "boolean", "d": "date", "ts": "timestamp with time zone", "u": "uuid",
+    "raw": "bytea", "j": "json", "jb": "jsonb", "a": "integer[]", "x": "xml", "p": "point",
+}
+_EVERY_VALUE = {
+    "id": 1, "n": "12.5000", "f": 0.1, "t": "héllo", "v": "abc", "c": "ab", "b": True, "d": "2026-01-02",
+    "ts": "2026-01-02 03:04:05+00", "u": "6f1b6b0e-1c1f-4c0e-9f43-0a4b9a8d7c11", "raw": "\\x00ff",
+    "j": '{"a": 1,  "b": [1, 2]}', "jb": '{"b": 2, "a": 1}', "a": "{1,2,3}", "x": "<a>1</a>", "p": "(1,2)",
+}
+
+
+def _typed(pg_config, values):
+    schema = SourceSchema(stream="users", columns=_EVERY_TYPE)
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, PK)
+        dest.write_staging(STAGING, iter([
+            Record(stream="users", data=values, extracted_at=datetime.now(timezone.utc)),
+        ]))
+        return dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+
+
+def test_a_row_of_every_kind_of_column_read_again_is_not_rewritten(pg_config):
+    # json, xml and point have no equality to compare with (point's is by position, a box's
+    # by area): they are compared as text.
+    assert _counts(_typed(pg_config, _EVERY_VALUE)) == (1, 0, 0)
+    before = _stamps(pg_config)
+    assert _counts(_typed(pg_config, _EVERY_VALUE)) == (0, 0, 0)
+    assert _stamps(pg_config) == before
+
+
+@pytest.mark.parametrize("column, value", [
+    ("n", "12.5001"), ("f", 0.2), ("t", "hello"), ("v", "abd"), ("c", "ac"), ("b", False), ("d", "2026-01-03"),
+    ("ts", "2026-01-02 03:04:06+00"), ("u", "6f1b6b0e-1c1f-4c0e-9f43-0a4b9a8d7c12"), ("raw", "\\x00fe"),
+    ("j", '{"a": 2}'), ("jb", '{"a": 2}'), ("a", "{1,2,4}"), ("x", "<a>2</a>"), ("p", "(1,3)"),
+])
+def test_a_change_in_any_kind_of_column_rewrites_the_row(pg_config, column, value):
+    _typed(pg_config, _EVERY_VALUE)
+    assert _counts(_typed(pg_config, {**_EVERY_VALUE, column: value})) == (0, 1, 0)
+
+
+def test_a_table_of_only_its_key_writes_nothing_for_a_key_it_has(pg_config):
+    schema = SourceSchema(stream="users", columns={"id": "integer"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        for _ in range(2):
+            dest.prepare_staging_table(STAGING, "users", schema, PK)
+            dest.write_staging(STAGING, iter([
+                Record(stream="users", data={"id": 1}, extracted_at=datetime.now(timezone.utc)),
+            ]))
+            result = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _counts(result) == (0, 0, 0)
+
+
+def test_a_row_marked_deleted_that_comes_back_unchanged_is_live_again(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice"), _rec(2, "Bob")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+        _restage(dest, [_rec(1, "Alice")])
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+        _restage(dest, [_rec(1, "Alice"), _rec(2, "Bob")])
+        back = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+    finally:
+        dest.close()
+    assert _counts(back) == (0, 1, 0)
+    assert _rows(pg_config, "SELECT id FROM users WHERE _deleted_at IS NULL ORDER BY id") == [(1,), (2,)]
+
+
+def test_a_change_batch_writes_nothing_for_a_change_the_table_already_has(pg_config):
+    # A batch replayed after a lost checkpoint, or an update to a column the pipeline doesn't copy.
+    ts1 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    ts2 = datetime(2026, 2, 2, tzinfo=timezone.utc)
+    dest = _prepared_dest(pg_config, [_ts_rec(1, "Alice", ts1, Operation.INSERT)])
+    try:
+        dest.apply_changes(STAGING, "users", PK, DeleteStrategy.SOFT_DELETE)
+        before = _stamps(pg_config)
+        _restage(dest, [_ts_rec(1, "Alice", ts2, Operation.UPDATE), _ts_rec(2, "Bob", ts2, Operation.INSERT)])
+        again = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.SOFT_DELETE)
+        _restage(dest, [_ts_rec(1, "Alice", ts2, Operation.DELETE)])
+        dest.apply_changes(STAGING, "users", PK, DeleteStrategy.SOFT_DELETE)
+        _restage(dest, [_ts_rec(1, "Alice", ts2, Operation.INSERT)])
+        back = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.SOFT_DELETE)
+    finally:
+        dest.close()
+    assert _counts(again) == (1, 0, 0) and before[2] == ts1
+    assert _counts(back) == (0, 1, 0)
+    assert _rows(pg_config, "SELECT _deleted_at FROM users WHERE id = 1") == [(None,)]
 
 
 def test_append_counts_only_new_keys_as_inserted(pg_config):
@@ -1696,7 +1822,7 @@ def test_hard_delete_counts_the_keys_it_removed(pg_config):
         result = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.HARD_DELETE)
     finally:
         dest.close()
-    assert _counts(result) == (0, 1, 2)
+    assert _counts(result) == (0, 0, 2)
 
 
 def test_soft_delete_counts_newly_marked_rows_only(pg_config):
@@ -1709,9 +1835,9 @@ def test_soft_delete_counts_newly_marked_rows_only(pg_config):
         again = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
     finally:
         dest.close()
-    assert _counts(marked) == (0, 1, 1)
+    assert _counts(marked) == (0, 0, 1)
     # Already marked: the IS NULL guard leaves it alone, so it isn't deleted twice.
-    assert _counts(again) == (0, 1, 0)
+    assert _counts(again) == (0, 0, 0)
 
 
 def test_apply_changes_counts_inserts_updates_and_deletes(pg_config):
