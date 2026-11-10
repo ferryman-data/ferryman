@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.18.1](https://github.com/ferryman-data/ferryman/compare/v0.18.0...v0.18.1) (2026-11-10)
+
+
+### Design
+
+* head the sign-in card with the whole Ferryman logo ([6341be0](https://github.com/ferryman-data/ferryman/commit/6341be0d604bd487d2abca748ce9dcd70998717a))
+* show the Ferryman logo, recolored to the app ([2f798f7](https://github.com/ferryman-data/ferryman/commit/2f798f722d114cd209b1099ee89cb36664b9b75e))
+
 ## [0.18.0](https://github.com/ferryman-data/ferryman/compare/v0.17.0...v0.18.0) (2026-11-10)
 
 
