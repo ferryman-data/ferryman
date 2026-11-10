@@ -694,6 +694,22 @@ describe('Wizard file settings', () => {
     })
   })
 
+  it('offers no source until the connector catalog says what choosing one asks for', async () => {
+    // Chosen before it, a folder source was read as a table list: the old whole-container listing.
+    let answer: (c: Awaited<ReturnType<typeof api.catalogConnectors>>) => void = () => {}
+    const loaded = await api.catalogConnectors()
+    vi.mocked(api.catalogConnectors).mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    renderWizard()
+    await screen.findByText('Route')
+    const label = () =>
+      [...document.querySelectorAll('label')].find((l) => l.textContent?.startsWith('Source'))
+    const source = () => label()?.querySelector('button[role=combobox]') as HTMLButtonElement
+    await waitFor(() => expect(api.listConnections).toHaveBeenCalled())
+    expect(source()).toBeDisabled()
+    await act(async () => answer(loaded))
+    await waitFor(() => expect(source()).toBeEnabled())
+  })
+
   it('takes a typed folder, and asks for folders only a level at a time when its list is opened', async () => {
     // A container can hold more folders than a list: its source says so (browsable_streams).
     const all = (await api.catalogConnectors()).map((c) =>

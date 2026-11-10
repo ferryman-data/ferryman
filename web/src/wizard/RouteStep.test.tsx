@@ -14,6 +14,7 @@ function setup(over: Partial<Parameters<typeof RouteStep>[0]> = {}) {
     sourceConns,
     destConns,
     connectors,
+    sourcesReady: true,
     sourceConnId: '',
     destConnId: '',
     namespace: '',

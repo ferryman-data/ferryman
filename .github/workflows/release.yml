@@ -2,8 +2,8 @@ name: Release
 
 # On every push to master, release-please keeps one release PR up to date: the next version,
 # worked out from the conventional commits since the last release, and its CHANGELOG.md section.
-# Merging that PR tags vX.Y.Z, creates the GitHub Release and publishes the images, all in this
-# workflow: a release made with the workflow's own token starts no other workflow.
+# Merging that PR tags vX.Y.Z, creates the GitHub Release, publishes the images and lists them in
+# the release's notes, all in this workflow: a release made with the workflow's own token starts no other workflow.
 on:
   push:
     branches: [master]
@@ -120,3 +120,56 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  release-notes:
+    # The release's page lists what it published: each image by its version tag and digest, with
+    # the command that pulls it. GitHub attaches only the source archives, and the images live in
+    # the registry, which the page otherwise never mentions. Runs only when all four were pushed.
+    needs: [release-please, images]
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      OWNER: ${{ github.repository_owner }}
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+      VERSION: ${{ needs.release-please.outputs.version }}
+    steps:
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: List the images in the release's notes
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --json body --jq .body > notes.md
+          # A run started again adds nothing to notes that already list them.
+          if grep -q '^## Container images$' notes.md; then exit 0; fi
+          {
+            echo
+            echo '## Container images'
+            echo
+            echo 'Run the same version of all four.'
+            echo
+            echo '| Image | Digest |'
+            echo '| --- | --- |'
+            for image in api worker scheduler web; do
+              name="ghcr.io/${OWNER,,}/ferryman-$image"
+              digest=$(docker buildx imagetools inspect "$name:$VERSION" --format '{{.Manifest.Digest}}')
+              case "$digest" in sha256:*) ;; *) echo "No digest for $name:$VERSION" >&2; exit 1 ;; esac
+              echo "| \`$name:$VERSION\` | \`$digest\` |"
+            done
+            echo
+            echo '```bash'
+            for image in api worker scheduler web; do
+              echo "docker pull ghcr.io/${OWNER,,}/ferryman-$image:$VERSION"
+            done
+            echo '```'
+          } >> notes.md
+          gh release edit "$TAG" --notes-file notes.md
