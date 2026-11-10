@@ -1,5 +1,5 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
-import BrandMark from '../components/BrandMark'
+import { BrandLogo } from '../components/BrandMark'
 import { useAuth } from './AuthContext'
 
 // All three start on the accent and walk the same hue sequence, but at slightly different
@@ -42,11 +42,11 @@ export default function Login() {
         ))}
       </div>
       <form className="login-card" onSubmit={submit}>
-        <div className="login-mark">
-          <BrandMark size={48} className="glyph" />
-          <h1 className="word">Ferryman</h1>
-        </div>
-        <p className="login-tag">Move data between systems, on a schedule you trust.</p>
+        <h1 className="login-logo">
+          <BrandLogo />
+          <span className="visually-hidden">Ferryman</span>
+        </h1>
+        <p className="login-tag">Ferry data between systems, on a schedule you trust.</p>
         {signedOutReason && (
           <p className="login-notice" role="status">
             {signedOutReason}

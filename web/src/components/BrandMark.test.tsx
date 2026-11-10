@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import BrandMark from './BrandMark'
+import BrandMark, { BrandLogo } from './BrandMark'
 
 const mark = (size: number) => render(<BrandMark size={size} />).container.querySelector('svg')!
 
@@ -23,5 +23,22 @@ describe('BrandMark', () => {
       'brand-mark',
       'glyph',
     )
+  })
+})
+
+describe('BrandLogo', () => {
+  it('draws the mark and the word in the brand tokens, hidden from assistive tech', () => {
+    const svg = render(<BrandLogo />).container.querySelector('svg')!
+    expect(svg).toHaveAttribute('aria-hidden', 'true')
+    expect(svg).toHaveClass('brand-logo')
+    const paths = [...svg.querySelectorAll('path')]
+    expect(paths.map((p) => p.getAttribute('fill'))).toEqual([
+      'var(--brand-arc)',
+      'var(--brand-ink)',
+      'var(--brand-water)',
+    ])
+    // The ink path holds the figure and the word: longer than the mark's own.
+    const mark = render(<BrandMark size={48} />).container.querySelectorAll('path')[1]
+    expect(paths[1].getAttribute('d')!.length).toBeGreaterThan(mark.getAttribute('d')!.length)
   })
 })

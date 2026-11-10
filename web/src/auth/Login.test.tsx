@@ -23,6 +23,13 @@ const type = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } })
 
 describe('Login', () => {
+  it('heads the card with the logo, named Ferryman for assistive tech, and the tagline', () => {
+    setup()
+    const heading = screen.getByRole('heading', { level: 1, name: 'Ferryman' })
+    expect(heading.querySelector('svg.brand-logo')).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.getByText('Ferry data between systems, on a schedule you trust.')).toBeInTheDocument()
+  })
+
   it('explains why the user was signed out', () => {
     setup(undefined, 'Your session ended. Sign in again.')
     expect(screen.getByRole('status')).toHaveTextContent('Your session ended. Sign in again.')

@@ -589,20 +589,15 @@ textarea:disabled {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
 }
-.login-mark {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-.login-mark .glyph {
-  flex-shrink: 0;
-}
-.login-mark .word {
-  font-size: var(--fs-xl);
-  line-height: var(--lh-xl);
-  font-weight: var(--fw-semibold);
-  letter-spacing: -0.01em;
+/* The logo across the card's width, centered by filling it; the name it draws is the heading's
+   visually hidden text. */
+.login-logo {
   margin: 0;
+}
+.login-logo .brand-logo {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 .login-notice {
   margin: 0;

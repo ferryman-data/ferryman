@@ -23,6 +23,6 @@ The file is a pixel trace of a 1536×512 image, not drawn vector art, so it show
 The SPA and the guide build only from their own folders, so these are copied, not linked. Change one, change the others:
 
 - `web/public/favicon.svg` and `docs/site/public/favicon.svg`: the mark in the light colors, the dark ones in a dark browser (`prefers-color-scheme`).
-- `web/src/components/BrandMark.tsx`: the mark's paths, colored by the `--brand-*` tokens, so it follows the app's theme.
+- `web/src/components/BrandMark.tsx`: the mark's and the word's paths, colored by the `--brand-*` tokens, so they follow the app's theme: `BrandMark` (the mark) and `BrandLogo` (the mark and the word, on the sign-in card).
 - `docs/site/public/logo.svg`, `logo-dark.svg`: the mark, the guide's nav logo.
 - `README.md`: `ferryman-lockup.svg` and `ferryman-lockup-on-dark.svg`, linked from here.
