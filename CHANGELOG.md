@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.2](https://github.com/ferryman-data/ferryman/compare/v0.18.1...v0.18.2) (2026-11-10)
+
+
+### Design
+
+* layer the surfaces, darken the sidebar and drop the honeycomb ([2b5ee95](https://github.com/ferryman-data/ferryman/commit/2b5ee9515699918bc46e23d028fcb3a0471791ad))
+
 ## [0.18.1](https://github.com/ferryman-data/ferryman/compare/v0.18.0...v0.18.1) (2026-11-10)
 
 
