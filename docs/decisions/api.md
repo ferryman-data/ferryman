@@ -259,3 +259,12 @@ Notes:
 - **Considered:** leaving `discovery` out of run responses, the smallest change. Kept as a summary because `newest`, the newest file read, is the one fact an operator checks when a folder seems behind.
 - **Cost:** one more query a page of runs, for the source connectors of its pipelines.
 - **API change:** a client that read `discovery.seen` from a run gets `discovery.seen_files` instead. Nothing in the SPA read it, and the edit form takes the saved columns from its own route (`_saved_discovery`), which is unchanged.
+
+## A role is a grant of what is restricted to it (2026-11-11)
+
+- **Found in** the project review (#265), reproduced: the two rules "nobody grants what they don't hold" and "a connection's `access_roles` gate its credentials" were each sound and never met. The first compared permission sets only; the second is a grant by role id, which no permission shows.
+- **The path:** a Helpdesk role (use connections, manage users) was refused on a connection restricted to Finance, then created a Finance user, whose permissions are a subset of its own, signed in as them and used the connection. Resetting an existing Finance user's password, or moving a third user into Finance, did the same. A cloud credential restricted to a role was reached the same way.
+- **The rule now** (`roles.reaches_no_further`, called by `role_for_grant` and `users._not_more_powerful`): a user who isn't an administrator can't put anyone in, or reset, re-role or delete an account of, a role that is listed in the `access_roles` of a connection or cloud credential their own role isn't listed in. Their own role is always allowed. Granting Admin counts as reaching every restricted one.
+- **The refusal names nothing:** the actor may not hold `connections:view`, so the 403 says only that the role can use connections or cloud credentials theirs can't.
+- **Cost:** one query per model on each of those four actions, reading only the restricted rows' `access_roles`.
+- **Not covered:** an API key's `connection_ids`, which lists only connections its maker can use and is checked when the key is made.
