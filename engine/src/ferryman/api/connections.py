@@ -29,6 +29,7 @@ from ferryman.connectors.validation import (
     effective_target,
     validate_connector_config,
 )
+from ferryman.db.session import database_now
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
@@ -360,7 +361,8 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
             row.access_roles = check_access_roles(session, tenant_id, payload.access_roles)
         _drop_unreferenced_secrets(session, tenant_id, replaced)
         _check_new_places(session, row, connectors, moving)
-        moved_at = datetime.now(timezone.utc)
+        # The clock runs are queued by (database_now): since_move compares the two.
+        moved_at = database_now(session)
         now = moved_at.isoformat()
         for p in restarting:
             # Marked, so the restart API won't cancel it or swap in a run from the old place.
