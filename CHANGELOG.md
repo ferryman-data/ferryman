@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.20.0](https://github.com/ferryman-data/ferryman/compare/v0.19.1...v0.20.0) (2026-11-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* _extracted_at is now the read that last wrote the row (first copied, or last found changed), no longer the last read that saw it; it stops moving for rows that don't change. A run's updated count is the rows that changed, and unchanged rows count as skipped.
+
+### Features
+
+* write a row only when it changed ([d7242ca](https://github.com/ferryman-data/ferryman/commit/d7242ca7a03062566cecf35c03f30502c32a8ffb))
+
+
+### Bug fixes
+
+* tell an interval and a case change apart from the value stored on Postgres ([f4dd41b](https://github.com/ferryman-data/ferryman/commit/f4dd41bd5a8e0f184d798777672178afb04dd283))
+* write a change of only a time's offset on SQL Server ([6083b98](https://github.com/ferryman-data/ferryman/commit/6083b9861aea4dd5a90be0ddd9a935f189289b05))
+
 ## [0.19.1](https://github.com/ferryman-data/ferryman/compare/v0.19.0...v0.19.1) (2026-11-10)
 
 
