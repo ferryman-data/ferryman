@@ -658,7 +658,9 @@ class AzureSqlDestination(BaseDestination):
                 # The destination column already holds every value of the source's.
                 pass
             else:
-                changes.append(self._rebuild(schema, table, name, existing, target, pk, type_change))
+                changes.append(self._rebuild(
+                    schema, table, name, existing, target, pk, type_change, set(source_schema.columns)
+                ))
                 if changes[-1]["change"] == "kept_as":
                     added.add(name)
 
@@ -890,7 +892,7 @@ class AzureSqlDestination(BaseDestination):
             by_index.setdefault(index_id, set()).add(name)
         return set(pk) in by_index.values()
 
-    def _rebuild(self, schema, table, name, existing, target, pk, type_change) -> dict:
+    def _rebuild(self, schema, table, name, existing, target, pk, type_change, incoming) -> dict:
         current = existing[name]["type"]
         if type_change != TypeChangePolicy.REBUILD:
             raise PipelineConfigError(
@@ -931,8 +933,9 @@ class AzureSqlDestination(BaseDestination):
             except pyodbc.Error:
                 self._conn.rollback()
 
-        # Read now: a rebuild earlier in this run has taken a name `existing` doesn't have.
-        kept = _kept_name(name, set(self._columns(schema, table)) | set(_CURATED))
+        # Read now: a rebuild earlier in this run has taken a name `existing` doesn't have. And
+        # never the name of a source column this run has yet to add.
+        kept = _kept_name(name, set(self._columns(schema, table)) | incoming | set(_CURATED))
         marks = self._marks(schema, table)
         try:
             self._run("EXEC sp_rename ?, ?, N'COLUMN'", f"{final}.{col}", kept)

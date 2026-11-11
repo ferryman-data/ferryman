@@ -765,11 +765,18 @@ class PostgresDestination(BaseDestination):
                     if primary_key_columns
                     else sql.SQL("")
                 )
-                cur.execute(
-                    sql.SQL("CREATE TABLE {} ({}{})").format(
-                        final_ident, sql.SQL(", ").join(final_defs), pk_clause
+                try:
+                    cur.execute(
+                        sql.SQL("CREATE TABLE {} ({}{})").format(
+                            final_ident, sql.SQL(", ").join(final_defs), pk_clause
+                        )
                     )
-                )
+                except errors.DuplicateObject:
+                    # An enum or a domain of the name: not a relation, so not found above, but a
+                    # table's row type needs the same name.
+                    raise PipelineConfigError(
+                        f"{final_schema}.{final_table} is a type: name another destination table"
+                    ) from None
                 changes = SchemaChanges()
             else:
                 changes = self._reconcile_final(
@@ -786,8 +793,9 @@ class PostgresDestination(BaseDestination):
         # mirrored onto them.
         added: set[str] = set()
         # Every column name the table has or this run gives it, so that two rebuilt columns
-        # whose long names share a beginning never get one kept name.
-        taken = set(existing) | {_CURATED_TS, _CURATED_DELETED}
+        # whose long names share a beginning never get one kept name, and none takes the name
+        # of a source column the loop has yet to add.
+        taken = set(existing) | set(source_schema.columns) | {_CURATED_TS, _CURATED_DELETED}
 
         # Curated extraction-timestamp column — add to a pre-existing table if absent
         # (nullable; historical rows have no value).

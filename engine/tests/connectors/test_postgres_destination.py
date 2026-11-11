@@ -2598,3 +2598,26 @@ def test_the_catalog_shows_no_key_for_a_table_with_some_other_unique_index(pg_co
         assert dest.describe_table("public", "notes").key == []
     finally:
         dest.close()
+
+
+@pytest.mark.parametrize("ddl", ["CREATE TYPE users AS ENUM ('active')", "CREATE DOMAIN users AS text"])
+def test_a_target_name_held_by_an_enum_or_a_domain_is_a_config_error(pg_config, ddl):
+    # Neither is a relation, but a table's row type needs the name (review of #341).
+    _exec(pg_config, ddl)
+    try:
+        with pytest.raises(PipelineConfigError, match="public.users is a type: name another destination table"):
+            _prepare_table(pg_config)
+    finally:
+        _exec(pg_config, "DROP TYPE IF EXISTS users CASCADE", "DROP DOMAIN IF EXISTS users CASCADE")
+
+
+def test_a_kept_name_never_takes_the_name_of_a_source_column_yet_to_be_added(pg_config):
+    from ferryman.connectors.destinations.postgres import _kept_name
+
+    clash = _kept_name("val", set())
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)", "INSERT INTO users VALUES (1, 'abc')")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": "integer", clash: "text"})
+    changes = _prepare_with(pg_config, schema).changes
+    kept = [c["kept_as"] for c in changes if c["change"] == "kept_as"]
+    assert kept == [f"{clash}_2"]
+    assert {clash, f"{clash}_2", "val"} <= _cols(pg_config, "users")
