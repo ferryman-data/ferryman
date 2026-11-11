@@ -46,8 +46,41 @@ def _resolve(host: str, port: int) -> list:
 
 
 def _control_plane(settings: Settings) -> set:
+    # Every (address, port) of Ferryman's own database server, read from its URL as the driver
+    # reads it: the host may be in the query string, a list, or a socket directory (then the
+    # server is this machine). A host that doesn't resolve raises, never answers "nothing":
+    # compared against nothing, every connection passed for as long as the lookup failed.
     url = make_url(settings.db_url)
-    return set(_resolve(url.host, url.port or 5432)) if url.host else set()
+    if url.get_backend_name() != "postgresql":
+        return set()
+    found = set()
+    for host, port in _database_hosts(url):
+        resolved = _resolve(host, port)
+        if not resolved:
+            raise UnresolvedHost(f"could not resolve Ferryman's own database host {host!r}, to keep connections off it")
+        found.update(resolved)
+    return found
+
+
+def _database_hosts(url) -> list[tuple[str, int]]:
+    # libpq's forms: the URL's own host and port, or `host` (and `port`) in the query string,
+    # each a comma list, a host there may carry its own port, and a host that is a socket
+    # directory, or no host at all, means this machine.
+    if url.host:
+        return [(url.host, url.port or 5432)]
+    named = url.query.get("host") or ""
+    hosts = list(named) if isinstance(named, (list, tuple)) else named.split(",")
+    ports = [p for p in str(url.query.get("port") or "").split(",") if p]
+    out = []
+    for i, entry in enumerate(hosts):
+        host, port = entry.strip(), None
+        if host.count(":") == 1:
+            host, port = host.split(":")
+        if not host or host.startswith("/"):
+            host = "localhost"
+        port = port or (ports[i] if i < len(ports) else ports[0] if ports else 5432)
+        out.append((host, int(port)))
+    return out
 
 
 def check_endpoint(host: str, port: int, *, destination: bool = False) -> Endpoint:
@@ -68,6 +101,12 @@ def check_endpoint(host: str, port: int, *, destination: bool = False) -> Endpoi
         # Left to the driver, a name could fail this lookup and answer the driver's.
         raise UnresolvedHost(f"could not resolve host name {host!r}")
     for address, _ in resolved:
+        if address.is_unspecified:
+            # 0.0.0.0 and :: name no server, and a connect to one reaches this machine: it
+            # passed for the control plane's own address when that is loopback.
+            raise PipelineConfigError(
+                f"{host} resolves to {address}, which is not a server's address"
+            )
         if address.is_link_local:
             raise PipelineConfigError(
                 f"{host} resolves to the link-local address {address}; Ferryman does not "

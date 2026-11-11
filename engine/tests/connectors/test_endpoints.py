@@ -41,6 +41,47 @@ def test_control_plane_url_without_a_port_means_5432(monkeypatch):
         check_endpoint("127.0.0.1", 5432)
 
 
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "0"])
+def test_the_unspecified_address_is_refused(host):
+    # A connect to it reaches this machine: with the control plane on loopback, every spelling
+    # of 127.0.0.1 was refused and 0.0.0.0 reached the same server (#325).
+    with pytest.raises(PipelineConfigError, match="not a server's address"):
+        check_endpoint(host, 5999)
+
+
+@pytest.mark.parametrize("url", [
+    "postgresql://u@/ferryman?host=127.0.0.1&port=5999",
+    "postgresql://u@/ferryman?host=127.0.0.1:5999",
+    "postgresql+psycopg2://u@/ferryman?host=10.9.9.9,127.0.0.1&port=5999",
+])
+def test_the_control_plane_is_found_when_its_url_names_the_host_in_the_query(monkeypatch, url):
+    monkeypatch.setenv("FERRYMAN_DB_URL", url)
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint("127.0.0.1", 5999)
+    check_endpoint("127.0.0.1", 5432)
+
+
+@pytest.mark.parametrize("url", ["postgresql://u@/ferryman?host=/var/run/postgresql", "postgresql://u@/ferryman"])
+def test_a_control_plane_reached_by_socket_is_this_machine(monkeypatch, url):
+    monkeypatch.setenv("FERRYMAN_DB_URL", url)
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint("localhost", 5432)
+    check_endpoint("10.0.0.5", 5432)
+
+
+def test_a_control_plane_host_that_does_not_resolve_refuses_instead_of_matching_nothing(monkeypatch):
+    # While the name failed to resolve, the guard compared against no address at all, and a
+    # connection given as the server's own IP address passed.
+    monkeypatch.setenv("FERRYMAN_DB_URL", "postgresql://u:p@ferryman-db.invalid:5999/ferryman")
+    with pytest.raises(UnresolvedHost, match="Ferryman's own database host"):
+        check_endpoint("127.0.0.1", 5999)
+
+
+def test_a_database_that_is_not_postgres_has_no_server_to_keep_off(monkeypatch):
+    monkeypatch.setenv("FERRYMAN_DB_URL", "sqlite://")
+    check_endpoint("127.0.0.1", 5432)
+
+
 def test_a_destination_on_the_control_plane_is_refused_by_default():
     with pytest.raises(PipelineConfigError, match="control-plane"):
         check_endpoint("127.0.0.1", 5999, destination=True)
