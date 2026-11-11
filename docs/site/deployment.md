@@ -21,7 +21,7 @@ The images run as an unprivileged user (uid 10001) and start their process direc
 1. Provision Postgres and set `FERRYMAN_DB_URL` for every process.
 2. Generate `FERRYMAN_SECRET_KEY` and `FERRYMAN_API_SESSION_SECRET` and keep them in your secret manager.
 3. Run `alembic upgrade head` from the API image.
-4. Create the first users with `python scripts/seed.py` from the API image, passing the four `FERRYMAN_SEED_*` variables shown in [Running locally](./running-locally.md#apps-on-your-machine-database-in-docker). It creates one tenant, an admin and a member, and is safe to run again. Do not set `FERRYMAN_DEMO_DB_URL` outside development.
+4. Create the first users with `python scripts/seed.py` from the API image, passing the four `FERRYMAN_SEED_*` variables shown in [Running locally](./running-locally.md#apps-on-your-machine-database-in-docker). It creates one organization, an admin and a member, and is safe to run again. Do not set `FERRYMAN_DEMO_DB_URL` outside development.
 5. Start the API, the scheduler and at least one worker.
 6. Run the web image, and put TLS in front of it.
 

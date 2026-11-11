@@ -6,7 +6,7 @@
   - Rows with a NULL cursor come last on PostgreSQL and first on SQL Server, where each one's index puts them. They are read on every run, as without a cap, so many of them make every run a backfill of their own.
   - A Blob Storage folder stops at the end of the file that reaches the cap, so a run reads past it by up to one file. A Delta table can't be read in parts.
   - A table with exactly a multiple of the cap left ends its backfill with a run that reads nothing.
-  - A run that must fill a rebuilt column ([when the source's columns change](./connectors.md#when-the-source-s-columns-change)) reads the whole table, uncapped.
+  - A run that must fill a rebuilt column ([when the source's columns change](./connectors.md#when-source-columns-change)) reads the whole table, uncapped.
 - **Blob Storage folders:**
   - Columns and types come from a folder's 20 newest files, so an older file with a column they don't have, or a value that doesn't fit its column's type, fails the run as a configuration error naming the file and row; rewrite or move that file.
   - The wizard's folder picker lists one level at a time, up to 5,000 folders and files of that level together; past that it says so, and typing the start of a name finds the rest. It offers every folder, whether or not it holds files a pipeline can read.
