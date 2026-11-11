@@ -2451,3 +2451,54 @@ def test_a_type_string_that_carries_statements_creates_a_text_column_and_runs_no
     assert _col_type(pg_config, "users", "name") == "text"
     tables = {r[0] for r in _rows(pg_config, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")}
     assert "victim" in tables and "pwned" not in tables
+
+
+def _prepare_table(pg_config, table="users", schema=SCHEMA, pk=PK):
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        return dest.prepare_staging_table(STAGING, table, schema, pk)
+    finally:
+        dest.close()
+
+
+@pytest.mark.parametrize("ddl, kind", [
+    ("CREATE VIEW users AS SELECT * FROM base", "a view"),
+    ("CREATE MATERIALIZED VIEW users AS SELECT * FROM base", "a materialized view"),
+    ("CREATE INDEX users ON base (name)", "an index"),
+    ("CREATE SEQUENCE users", "a sequence"),
+    ("CREATE TYPE users AS (id int, name text)", "a type"),
+])
+def test_a_target_name_held_by_something_that_is_not_a_table_is_a_config_error(pg_config, ddl, kind):
+    # Each was taken for an existing table and altered (#328): WrongObjectType, FAILED and retried.
+    _exec(pg_config, "CREATE TABLE base (id int PRIMARY KEY, name text)", ddl)
+    with pytest.raises(PipelineConfigError, match=f"public.users is {kind}: name another destination table"):
+        _prepare_table(pg_config)
+
+
+def test_an_identity_column_the_source_lacks_keeps_its_not_null_and_the_run_goes_on(pg_config):
+    # DROP NOT NULL on it failed every run of a table someone added a row number to.
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text, row_no bigint GENERATED ALWAYS AS IDENTITY)")
+    dest = _prepared_dest(pg_config, [_rec(1, "a"), _rec(2, "b")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT id, name, row_no IS NOT NULL FROM users ORDER BY id") == [(1, "a", True), (2, "b", True)]
+
+
+def test_a_deferrable_key_is_a_config_error_naming_the_constraint(pg_config):
+    # ON CONFLICT refuses a deferrable constraint as its arbiter, and a second index doesn't help.
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY DEFERRABLE, name text)")
+    with pytest.raises(PipelineConfigError, match="constraint users_pkey is DEFERRABLE"):
+        _prepare_table(pg_config)
+
+
+def test_a_partitioned_table_whose_key_lacks_its_partition_column_is_a_config_error(pg_config):
+    _exec(
+        pg_config,
+        "CREATE TABLE users (id int, name text, region text) PARTITION BY LIST (region)",
+        "CREATE TABLE users_a PARTITION OF users DEFAULT",
+    )
+    with pytest.raises(PipelineConfigError, match="partitioned table's key must include the columns it is partitioned by"):
+        _prepare_table(pg_config)

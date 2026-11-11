@@ -590,20 +590,52 @@ class PostgresDestination(BaseDestination):
         return {name for (name,) in cur.fetchall()}
 
     def _final_columns(self, cur, schema: str, table: str) -> dict[str, str]:
+        # A table's or a partitioned table's columns: a view, an index or a type of the same
+        # name has columns in pg_attribute too, and is nothing a run can write.
         cur.execute(
             "SELECT a.attname, format_type(a.atttypid, a.atttypmod) "
             "FROM pg_attribute a "
             "JOIN pg_class c ON c.oid = a.attrelid "
             "JOIN pg_namespace n ON n.oid = c.relnamespace "
-            "WHERE n.nspname = %s AND c.relname = %s AND a.attnum > 0 AND NOT a.attisdropped "
+            "WHERE n.nspname = %s AND c.relname = %s AND c.relkind IN ('r', 'p') "
+            "AND a.attnum > 0 AND NOT a.attisdropped "
             "ORDER BY a.attnum",
             (schema, table),
         )
         return {name: dtype for name, dtype in cur.fetchall()}
 
+    def _refuse_another_kind(self, cur, schema: str, table: str) -> None:
+        # The name is taken by something that isn't a table. Postgres keeps tables, views,
+        # indexes, sequences and composite types under one set of names.
+        cur.execute(
+            "SELECT c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = %s AND c.relname = %s AND c.relkind NOT IN ('r', 'p')",
+            (schema, table),
+        )
+        found = cur.fetchone()
+        if found:
+            kind = {
+                "v": "a view", "m": "a materialized view", "i": "an index", "I": "an index",
+                "S": "a sequence", "c": "a type", "f": "a foreign table",
+            }.get(found[0], "not a table")
+            raise PipelineConfigError(
+                f"{schema}.{table} is {kind}: name another destination table"
+            )
+
+    def _identity_columns(self, cur, schema: str, table: str) -> set[str]:
+        cur.execute(
+            "SELECT a.attname FROM pg_attribute a "
+            "JOIN pg_class c ON c.oid = a.attrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = %s AND c.relname = %s "
+            "AND a.attnum > 0 AND NOT a.attisdropped AND a.attidentity <> ''",
+            (schema, table),
+        )
+        return {name for (name,) in cur.fetchall()}
+
     def _has_unique_on(self, cur, schema: str, table: str, pk_cols: list[str]) -> bool:
         # Only an index ON CONFLICT (pk) can infer: unique, valid, not partial, no
-        # expressions. Comparing key columns only (the first indnkeyatts), so INCLUDE columns
+        # expressions, and not a deferrable constraint's, which it refuses as an arbiter. Comparing key columns only (the first indnkeyatts), so INCLUDE columns
         # don't hide a usable index. A partial index used to pass, no index got created, and
         # every merge failed.
         cur.execute(
@@ -614,12 +646,36 @@ class PostgresDestination(BaseDestination):
             "JOIN pg_attribute a ON a.attrelid = c.oid "
             "AND a.attnum = ANY((i.indkey::int2[])[0:i.indnkeyatts - 1]) "
             "WHERE n.nspname = %s AND c.relname = %s AND i.indisunique "
-            "AND i.indisvalid AND i.indisready AND i.indpred IS NULL AND i.indexprs IS NULL "
+            "AND i.indisvalid AND i.indisready AND i.indimmediate "
+            "AND i.indpred IS NULL AND i.indexprs IS NULL "
             "GROUP BY i.indexrelid",
             (schema, table),
         )
         target = sorted(pk_cols)
         return any(sorted(cols) == target for (cols,) in cur.fetchall())
+
+    def _refuse_deferrable_key(self, cur, schema: str, table: str, pk_cols: list[str]) -> None:
+        # ON CONFLICT refuses the statement when a deferrable constraint's index is on the
+        # key's columns, whatever other index is: a second, plain index doesn't help.
+        cur.execute(
+            "SELECT con.conname, array_agg(a.attname) "
+            "FROM pg_index i "
+            "JOIN pg_class c ON c.oid = i.indrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "JOIN pg_constraint con ON con.conindid = i.indexrelid AND con.conrelid = c.oid "
+            "JOIN pg_attribute a ON a.attrelid = c.oid "
+            "AND a.attnum = ANY((i.indkey::int2[])[0:i.indnkeyatts - 1]) "
+            "WHERE n.nspname = %s AND c.relname = %s AND i.indisunique AND NOT i.indimmediate "
+            "GROUP BY con.conname",
+            (schema, table),
+        )
+        target = sorted(pk_cols)
+        for constraint, cols in cur.fetchall():
+            if sorted(cols) == target:
+                raise PipelineConfigError(
+                    f"{schema}.{table}'s constraint {constraint} is DEFERRABLE, and rows can't be "
+                    f"merged on a deferrable key: make it NOT DEFERRABLE"
+                )
 
     def prepare_staging_table(
         self,
@@ -683,6 +739,7 @@ class PostgresDestination(BaseDestination):
 
             existing = self._final_columns(cur, final_schema, final_table)
             if not existing:
+                self._refuse_another_kind(cur, final_schema, final_table)
                 final_defs = self._business_defs(current_schema, current_schema.not_null) + [
                     sql.SQL("{} timestamptz NOT NULL DEFAULT now()").format(
                         sql.Identifier(_CURATED_TS)
@@ -806,8 +863,10 @@ class PostgresDestination(BaseDestination):
                 )
                 changes.append({"column": name, "change": "not_null_dropped"})
         # Columns are never dropped, but one the source no longer sends must accept NULL:
-        # otherwise every insert fails on it, forever. The curated columns are Ferryman's.
-        for name in existing_nn - set(source_schema.columns) - set(pk_cols):
+        # otherwise every insert fails on it, forever. The curated columns are Ferryman's, and
+        # an identity column fills itself: its NOT NULL can't be dropped, and needn't be.
+        identity = self._identity_columns(cur, schema, table)
+        for name in existing_nn - set(source_schema.columns) - set(pk_cols) - identity:
             if name in (_CURATED_TS, _CURATED_DELETED):
                 continue
             cur.execute(
@@ -826,6 +885,7 @@ class PostgresDestination(BaseDestination):
             and c not in (_CURATED_TS, _CURATED_DELETED)
             and not (marks.get(c) or "").startswith(_KEPT)
         ]
+        self._refuse_deferrable_key(cur, schema, table, pk_cols)
         if pk_cols and not self._has_unique_on(cur, schema, table, pk_cols):
             index_name = _unique_index_name(table)
             self._free_index_name(cur, schema, table, index_name)
@@ -842,6 +902,13 @@ class PostgresDestination(BaseDestination):
                     f"Final table {schema}.{table} has duplicate primary keys; "
                     f"cannot create the unique index required for MERGE/CDC"
                 )
+            except errors.FeatureNotSupported:
+                # A partitioned table takes a unique index only on columns that include its
+                # partition key.
+                raise PipelineConfigError(
+                    f"{schema}.{table} can't have a unique index on {', '.join(pk_cols)}: a "
+                    f"partitioned table's key must include the columns it is partitioned by"
+                ) from None
         return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source)
 
     def _replace_conflicting_key(self, cur, schema, table, pk_cols, source_schema) -> dict | None:

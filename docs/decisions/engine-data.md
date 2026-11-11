@@ -700,3 +700,12 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Only the columns copied:** one left out (#210) is never created, so its name is no problem, and leaving it out is the fix the guide gives.
 - **Not done:** pre-flight still passes a source column named `_extracted_at`, `_deleted_at` or `_dr_…`, which the first run refuses as a `CONFIG_ERROR`. Each destination holds that rule itself; moving it to pre-flight is a separate change.
 - **Not run:** SQL Server's side. It refuses a name past 128 characters loudly, so the check there turns a retried FAILED into a `CONFIG_ERROR`.
+
+## Destination objects a run can't work with are configuration errors (2026-11-11)
+
+- **Found in** the project review (#328), each reproduced on a local PostgreSQL 16. `prepare_staging_table` is where a destination's problems become `CONFIG_ERROR`, and four did not: each failed the same way on every retry, as FAILED with the database's own message.
+- **A name held by something that isn't a table.** `_final_columns` matched any relation of the name, so a view, materialized view, index, sequence or composite type was taken for an existing table and altered (`WrongObjectType`). It reads tables and partitioned tables only now, and `_refuse_another_kind` names what holds the name.
+- **An identity column the source lacks.** Every NOT NULL column the source doesn't send has its NOT NULL dropped, so inserts go on; an identity column refuses that, and needs none of it, since it fills itself. Skipped (`_identity_columns`). A `bigserial` column still loses its NOT NULL, as before.
+- **A deferrable key.** `ON CONFLICT` refuses a deferrable constraint as its arbiter. `_has_unique_on` now requires `indimmediate`, but that alone changed nothing: with Ferryman's own plain index added beside it, Postgres still refused the statement (tried). So a deferrable unique constraint on exactly the key's columns is refused by name (`_refuse_deferrable_key`), saying to make it NOT DEFERRABLE.
+- **A partitioned table whose partition column isn't in the key.** The unique index can't be made (`FeatureNotSupported`); it now says why.
+- **Not changed:** the Catalog and the wizard's taken tables still list only tables, so a view of the target's name is found at the first run, not before.
