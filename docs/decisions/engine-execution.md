@@ -161,3 +161,10 @@ There is no row hashing — dedup is by the business primary key in SQL (`ON CON
 - **Which destination returns a negative count** was not established: SQL Server's `cur.rowcount` and Delta's `updated - marked` are the candidates, neither seen doing it. The same rewrite followed a SUCCEEDED commit whose acknowledgement was lost.
 - **Now** `_set_run` also requires an active status, as `expire`, `reclaim_run`, `cancel_run` and `cancel_queued` already did, so a terminal run is never rewritten; and counting the rows can only log.
 - **A lost acknowledgement** now leaves the run SUCCEEDED and its claim in place (the executor can't tell the commit landed), for the sweep to remove.
+
+## A panic in a connector fails the run, not the worker (2026-11-11)
+
+- **Found in** the project review (#248), reproduced with a `BaseException` subclass: the executor and the worker loop both caught `Exception`. PyO3 raises a Rust panic as `pyo3_runtime.PanicException`, which derives from `BaseException`, and the rules already note that delta-rs "nests its runtime and panics". Such an exception wrote no status, left the claim, and ended the worker process. The run sat active for the stale threshold, was re-queued as an attempt, and did the same to the next worker: with three retries, four worker crashes ten minutes apart, ending "The worker stopped responding", with the real error only in a dead worker's log.
+- **Now** the executor records FAILED with the traceback for any `BaseException` but `KeyboardInterrupt` and `SystemExit`, which still pass through as a request to stop the process.
+- **Not made to happen:** a real delta-rs panic. The test raises a `BaseException` subclass from the destination's merge.
+- **The worker loop's own `except Exception` is unchanged:** everything a run raises is now handled inside `execute()`.

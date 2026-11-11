@@ -1816,6 +1816,45 @@ def test_a_failed_run_is_counted_as_failed_and_moves_no_rows(session, tenant):
     assert _metric("ferryman_rows_total", kind="extracted") == extracted
 
 
+class _Panic(BaseException):
+    # As pyo3_runtime.PanicException is: not an Exception.
+    pass
+
+
+def test_a_panic_in_a_connector_fails_the_run_and_spares_the_worker(session, tenant):
+    # It passed `except Exception`, so no status was written, the claim stayed for the sweep and
+    # the worker process ended: four crashes ten minutes apart for one run (#248).
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    dst = fake_destination()
+    dst.merge_to_final.side_effect = _Panic("called `Option::unwrap()` on a `None` value")
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = dst
+    failed = _metric("ferryman_runs_finished_total", outcome="failed")
+
+    RunExecutor(session=session, registry=registry, worker_id="w", batch_size=100).execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.FAILED
+    assert "Option::unwrap" in run.error_message
+    assert session.get(RunClaim, run.id) is None
+    assert _metric("ferryman_runs_finished_total", outcome="failed") == failed + 1
+
+
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, SystemExit])
+def test_a_request_to_stop_the_process_is_not_taken_for_a_failed_run(session, tenant, stop):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    dst = fake_destination()
+    dst.merge_to_final.side_effect = stop()
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = dst
+    with pytest.raises(stop):
+        RunExecutor(session=session, registry=registry, worker_id="w", batch_size=100).execute(run.id)
+    session.refresh(run)
+    assert run.status == RunStatus.MERGING
+
+
 def test_a_misconfigured_run_is_counted_as_a_config_error(session, tenant):
     source = _make_fake_source()
     source.discover.return_value = SourceSchema(stream="users", columns={})

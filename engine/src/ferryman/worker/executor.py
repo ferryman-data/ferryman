@@ -516,7 +516,12 @@ class RunExecutor:
             log.warning("Run stopped on a configuration error: %s", exc)
             finished = self._finish(run_id, token, RunStatus.CONFIG_ERROR, traceback.format_exc())
 
-        except Exception:
+        except (KeyboardInterrupt, SystemExit):
+            raise
+
+        # Not only Exception: a Rust panic inside a connector's library (delta-rs) arrives as a
+        # BaseException, and one that went by left the run active and ended the worker.
+        except BaseException:
             if heartbeat is not None and heartbeat.timed_out:
                 # The canceled call raising: the run is already recorded FAILED, and this
                 # finish only finds its claim revoked.

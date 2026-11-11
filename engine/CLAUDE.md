@@ -243,7 +243,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Failure classification:**
   - `PipelineConfigError` means `CONFIG_ERROR`, terminal.
   - Config checks run before `connect()`. The exceptions are the live-source checks in `validation.validate_source_stream` and the destination's `prepare_staging_table`.
-  - Any other exception means FAILED, retried.
+  - Any other exception means FAILED, retried: a `BaseException` too (a Rust panic from a connector's library), only `KeyboardInterrupt` and `SystemExit` excepted.
 - A run reads one pipeline config: the detached copy made at the start of `execute()`. Never read pipeline config through the session inside it.
 - **Stopping and reclaiming:**
   - A reclaim (stale sweep, `startup_cleanup`) goes through `reclaim_run`, is fenced on the token it read, and counts as an attempt.
