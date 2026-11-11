@@ -2552,3 +2552,29 @@ def test_an_empty_schema_setting_is_the_default_schema(pg_config):
     finally:
         dest.close()
     assert _rows(pg_config, "SELECT schemaname FROM pg_tables WHERE tablename = 'users'") == [("public",)]
+
+
+def test_drop_final_table_gives_up_on_a_lock_instead_of_hanging(pg_config):
+    # Deleting a pipeline with its table waited without limit behind a session reading the
+    # table, and every new reader queued behind the waiting drop (#331).
+    import time
+
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    reader = psycopg2.connect(**pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        with reader.cursor() as cur:
+            cur.execute("SELECT count(*) FROM public.users")  # holds ACCESS SHARE
+        started = time.monotonic()
+        with pytest.raises(RuntimeError, match="another session is using the table"):
+            dest.drop_final_table("users")
+        assert time.monotonic() - started < 15
+        assert _rows(pg_config, "SELECT to_regclass('public.users')")[0][0] is not None
+        reader.rollback()
+        dest.drop_final_table("users")
+        assert _rows(pg_config, "SELECT to_regclass('public.users')")[0][0] is None
+    finally:
+        reader.close()
+        dest.close()
+

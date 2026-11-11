@@ -724,3 +724,8 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Now** the four connectors read `config.get("schema") or <default>`, as `effective_namespace` does and as Blob Storage and Cosmos DB already read theirs.
 - **Not done:** `minLength: 1` on the property, which the issue suggested. The API already treats an unset, empty and null setting alike on purpose (`test_update_treats_unset_empty_and_null_alike` creates a connection with `"schema": ""`), so refusing one would be a second rule for the same thing.
 - **SQL Server's two lines** are the same change, by reading; no SQL Server here.
+
+## Dropping a pipeline's table gives up on a lock (2026-11-11)
+
+- **Found in** the project review (#331), reproduced on Postgres: `DELETE /pipelines/{id}?drop_destination_table=true` while another session had the table open in a transaction blocked in `DROP TABLE` until that session ended (twelve seconds and counting in the reproduction). Meanwhile the pipeline sat committed as DISABLED, and the waiting drop blocked every new reader of the table.
+- **Now** `_drop` sets `lock_timeout` to five seconds and rolls back, as `drop_staging_table` has done for the same reason. The API already answers a failed drop with a 502 naming the table and restores the pipeline's status; the message says another session is using the table.

@@ -1738,9 +1738,21 @@ class PostgresDestination(BaseDestination):
             raise
 
     def _drop(self, ident) -> None:
-        with self._conn.cursor() as cur:
-            cur.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(ident))
-        self._conn.commit()
+        # Bounded as drop_staging_table is: behind a session with the table open, the drop
+        # waited without limit, and every new reader of the table queued behind the drop.
+        try:
+            with self._conn.cursor() as cur:
+                cur.execute("SET LOCAL lock_timeout = '5s'")
+                cur.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(ident))
+            self._conn.commit()
+        except errors.LockNotAvailable:
+            self._conn.rollback()
+            raise RuntimeError(
+                "another session is using the table; try again when it has finished"
+            ) from None
+        except Exception:
+            self._conn.rollback()
+            raise
 
     def cancel(self) -> None:
         # As PostgresSource.cancel. The canceled statement's transaction rolls back, so a
