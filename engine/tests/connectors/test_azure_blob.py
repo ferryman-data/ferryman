@@ -754,7 +754,7 @@ def test_a_value_in_a_column_left_out_never_fails_the_read(storage, mocker):
     storage.put("events/b.jsonl", b'{"id": 2, "n": 5}\n', NOW - timedelta(hours=1))
     source = _source()
     source.discover("events")
-    with pytest.raises(PipelineConfigError, match="n holds 'x'"):
+    with pytest.raises(PipelineConfigError, match="n holds text"):
         _rows(source, "events")
     source = _source()
     source.discover("events")
@@ -857,11 +857,13 @@ def test_a_json_file_too_large_to_parse_whole_is_refused_before_it_is_read(stora
 
 def test_a_value_that_doesnt_fit_its_column_names_the_file_and_row(storage, mocker):
     mocker.patch.object(azure_blob, "_SAMPLE_FILES", 1)
-    storage.put("events/old.jsonl", b'{"id": 1}\n{"id": "x"}\n', NOW - timedelta(days=1))
+    storage.put("events/old.jsonl", b'{"id": 1}\n{"id": "ada@example.com"}\n', NOW - timedelta(days=1))
     storage.put("events/new.jsonl", b'{"id": 2}\n', NOW - timedelta(hours=1))
     source = _source()
-    with pytest.raises(PipelineConfigError, match=r"events/old.jsonl, row 2: id holds 'x'.*bigint"):
+    with pytest.raises(PipelineConfigError, match=r"events/old.jsonl, row 2: id holds text.*bigint") as refused:
         _rows(source, "events")
+    # The message is the line alerts send out (#257): the kind of value, never the value.
+    assert "ada@example.com" not in str(refused.value)
 
 
 # --- Parquet ------------------------------------------------------------------------------------

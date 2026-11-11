@@ -682,3 +682,11 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Now** the whole string has to match what `format_type` writes for a built-in type (`_TYPE_SHAPE`): a name, `(n)` or `(p,s)`, `with`/`without time zone`, one `[]`. ASCII only. Anything else is `text`, as an enum or domain already was.
 - **Unchanged for real types:** every string the old check declared verbatim and Postgres accepted still is. A string it passed that Postgres then refused (`integer DEFAULT 1` did not fail: it set a default) is now `text`.
 - **The other destinations were checked and not changed:** SQL Server's `_target_type` and Delta's `_delta_type` choose from fixed names and build lengths and precisions from the integers they parse, so no part of the source's string reaches a statement.
+
+## A source's error names the kind of value, never the value (2026-11-11)
+
+- **Found in** the project review (#257), by reading: when a value didn't fit the type worked out from a folder's or container's newest files, the Blob Storage source (a file's row, and a Delta change feed's row) and the Cosmos DB source raised a `PipelineConfigError` quoting the value's first 40 characters. `alerts.headline` sends a `PipelineConfigError`'s message as written, so 40 characters of a row went to every alert channel, into the run's stored error and to anyone who may view runs.
+- **Now** the message says what kind of value it was (`json_values._kind`: text, a whole number, an object…), with the file or document, the row and the column as before. That is enough to find the row; the value is in the source.
+- **Still in the message:** a Cosmos DB document's `id`, which is how the document is found, and which a container may have made out of personal data. Left, because without it the message points nowhere.
+- **Tested** for a file's row and a document. The Delta change feed's message has no test of its own: it uses the same helper, and reaching it needs a feed whose rows stop fitting the table's schema.
+- **Not changed, the same kind of thing:** the Blob Storage source's "The watermark … isn't a value of …" quotes a stored cursor value, and the SQL Server source's "made no progress past …" (a `RuntimeError`) quotes a row's key. Filed separately.

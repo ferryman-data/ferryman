@@ -289,6 +289,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - One alert per incident, through guarded updates of `alert_failure_at` / `alert_sla_at`.
   - The dispatcher leases deliveries and sends in order per channel and pipeline.
   - Only `alerts.headline` leaves Ferryman, never a traceback.
+  - A `PipelineConfigError`'s message is that headline, so it names the file, row and column and the kind of value (`json_values._kind`), never the value.
   - Every send passes `check_url` and `check_endpoint`.
 - Record totals (`api/runs.py:_stats`) count successful runs only, summed by the server.
 - `scripts/seed.py` has no default credentials and passes `role` explicitly.

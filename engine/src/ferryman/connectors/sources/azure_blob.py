@@ -32,7 +32,7 @@ from ferryman.connectors.blob import (
     parse_sas,
 )
 from ferryman.connectors.endpoints import check_endpoint
-from ferryman.connectors.json_values import _fit, _json_text, _json_type, _wider
+from ferryman.connectors.json_values import _fit, _json_text, _json_type, _kind, _wider
 from ferryman.enums import DiscoveryMode, Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -610,7 +610,7 @@ class AzureBlobSource(BaseSource):
                             values[column] = _fit(row.get(column), pg_type)
                         except ValueError:
                             raise PipelineConfigError(
-                                f"{blob.name}, row {row_number}: {column} holds {str(row[column])[:40]!r}, which "
+                                f"{blob.name}, row {row_number}: {column} holds {_kind(row[column])}, which "
                                 f"doesn't fit its type {pg_type}, worked out from the folder's newest files"
                             ) from None
                     yield self._record(stream, blob, row_number, values)
@@ -1159,7 +1159,7 @@ class AzureBlobSource(BaseSource):
                             values[column] = _fit(row.get(column), pg_type)
                         except ValueError:
                             raise PipelineConfigError(
-                                f"{folder}, version {row_version}: {column} holds {str(row[column])[:40]!r}, which "
+                                f"{folder}, version {row_version}: {column} holds {_kind(row[column])}, which "
                                 f"doesn't fit its type {pg_type}: read its columns again"
                             ) from None
                     values[VERSION_COLUMN] = row_version

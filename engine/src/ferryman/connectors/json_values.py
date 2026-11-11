@@ -73,6 +73,32 @@ def _json_type(value) -> str | None:
     return "jsonb"
 
 
+def _kind(value) -> str:
+    # What a value is, for an error message: the message goes out in alerts, so it says the kind
+    # of value a column held and never the value.
+    if isinstance(value, bool):
+        return "true or false"
+    if isinstance(value, int):
+        return "a whole number"
+    if isinstance(value, (float, Decimal)):
+        return "a decimal number"
+    if isinstance(value, str):
+        return "text"
+    if isinstance(value, dict):
+        return "an object"
+    if isinstance(value, (list, tuple)):
+        return "a list"
+    if isinstance(value, datetime):
+        return "a timestamp"
+    if isinstance(value, date):
+        return "a date"
+    if isinstance(value, time):
+        return "a time"
+    if isinstance(value, bytes):
+        return "binary data"
+    return "a value"
+
+
 def _fit(value, pg_type: str):
     # The value as the column's type takes it; ValueError when it doesn't fit, which a file
     # outside the sampled ones can do.
