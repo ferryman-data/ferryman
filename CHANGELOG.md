@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.20.2](https://github.com/ferryman-data/ferryman/compare/v0.20.1...v0.20.2) (2026-11-11)
+
+
+### Bug fixes
+
+* fail as a configuration error on destination objects a run can't write ([47a9264](https://github.com/ferryman-data/ferryman/commit/47a926420c87c513607f3ed3ba90b305aa87ffa1)), closes [#328](https://github.com/ferryman-data/ferryman/issues/328)
+* give up on a lock when dropping a pipeline's table ([d41c278](https://github.com/ferryman-data/ferryman/commit/d41c27869c13bf604ea204fe2a3dcffe1871eb53)), closes [#331](https://github.com/ferryman-data/ferryman/issues/331)
+* read an empty schema setting as the default in the connectors too ([792a262](https://github.com/ferryman-data/ferryman/commit/792a262c12ccc05ca3bd53e1cd7381a097df4412)), closes [#330](https://github.com/ferryman-data/ferryman/issues/330)
+* refuse a copied column whose name the destination would cut ([d033e54](https://github.com/ferryman-data/ferryman/commit/d033e5499a1fb5b0e6261f30f139f1abac13e6b9)), closes [#324](https://github.com/ferryman-data/ferryman/issues/324)
+* refuse a target name an enum or domain holds, and keep kept names off incoming columns ([7a1e965](https://github.com/ferryman-data/ferryman/commit/7a1e96548819f370437dc527f35f1fb6682dfe2c))
+* refuse to rebuild a column a generated column, trigger or policy reads ([09cac1e](https://github.com/ferryman-data/ferryman/commit/09cac1edbe3fe21c6c38f65db6f2819e5a82b3ec)), closes [#329](https://github.com/ferryman-data/ferryman/issues/329)
+* show the key of a table whose key is Ferryman's unique index in the Catalog ([64ed4e4](https://github.com/ferryman-data/ferryman/commit/64ed4e41fdf6b9e26661e2fa1951534f1727c085)), closes [#333](https://github.com/ferryman-data/ferryman/issues/333)
+
 ## [0.20.1](https://github.com/ferryman-data/ferryman/compare/v0.20.0...v0.20.1) (2026-11-11)
 
 
