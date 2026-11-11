@@ -93,6 +93,7 @@ class SchedulerService:
         # any worker's next beat. Long enough for one beat from each.
         self._sweep_grace = sweep_grace_seconds
         self._reaching_since: float | None = None
+        self._last_good_tick: float | None = None
         self._refused: dict = {}
         # Alert deliveries are kept as long as the runs they report.
         self._retention = {
@@ -138,15 +139,24 @@ class SchedulerService:
         # The sweep first, so the pass reads each latest run as the sweep left it: a reclaimed run
         # is QUEUED again, or FAILED with no retry left, and the schedule takes over in this tick.
         now = time.monotonic()
-        if self._reaching_since is None:
-            self._reaching_since = now
+        waits = self._sweep_grace > 0
+        # Counted from a tick that finished, never from one starting: a tick blocked on the
+        # database for the whole grace has seen nothing. A long gap since the last good tick
+        # (blocked, or the process stalled) is blindness as a failed tick is.
+        if waits and (self._last_good_tick is None or now - self._last_good_tick > self._sweep_grace):
+            self._reaching_since = None
         try:
-            if now - self._reaching_since >= self._sweep_grace:
+            if not waits or (
+                self._reaching_since is not None and now - self._reaching_since >= self._sweep_grace
+            ):
                 self._sweep_stale_claims()
             self._enqueue_due_runs()
         except Exception:
-            self._reaching_since = None
+            self._reaching_since = self._last_good_tick = None
             raise
+        self._last_good_tick = time.monotonic()
+        if self._reaching_since is None:
+            self._reaching_since = self._last_good_tick
 
     def observe_queue(self) -> None:
         counts = dict(

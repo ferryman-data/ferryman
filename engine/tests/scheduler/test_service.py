@@ -330,6 +330,26 @@ def test_the_sweep_waits_out_its_grace_after_the_database_was_unreachable(sessio
     assert run.status == RunStatus.QUEUED and session.get(RunClaim, run.id) is None
 
 
+def test_a_long_gap_between_good_ticks_starts_the_wait_again(session, tenant, monkeypatch):
+    # A tick blocked on the database for longer than the grace has seen nothing in that time,
+    # though it raised nothing (review of #343).
+    from ferryman.scheduler import service
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock["now"])
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600, sweep_grace_seconds=300)
+    svc.tick()
+    clock["now"] += 400
+    run = _stale_claimed_run(session, tenant)
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.RUNNING
+    clock["now"] += 300
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.QUEUED
+
+
 def test_a_claim_refreshed_during_the_grace_is_left_alone(session, tenant, monkeypatch):
     from ferryman.scheduler import service
 
