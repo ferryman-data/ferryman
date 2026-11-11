@@ -37,7 +37,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Every new model is imported in `db/models/__init__.py`, `alembic/env.py` and `tests/conftest.py`.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0035` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0036` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets, clears or reads it: the one-active-run index is the guard.
@@ -265,7 +265,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Retries own a failed pipeline until `attempt > max_retries`.
   - `evaluator.upcoming_run` is the one rule for what runs next. A SUCCEEDED run whose checkpoint has a `resume` is followed at once (`continue`), whatever the schedule, while the pipeline is ACTIVE, no restart is pending and the run was queued since the pipeline's `moved_at`.
 - **Database guards:** the database enforces one active run per pipeline (`uix_pipeline_runs_one_active`) and one run per slot. The API and scheduler checks only give the friendly answer.
-- **Per-tick cost:** keep it to one indexed latest-run query per pipeline. Never a scan of run history.
+- **Per-tick cost:** keep it to one indexed latest-run query per pipeline. Never a scan of run history: the SLA check's latest success has its own partial index (`ix_pipeline_runs_succeeded`).
 
 ## Operations (why: `docs/decisions/operations.md`)
 

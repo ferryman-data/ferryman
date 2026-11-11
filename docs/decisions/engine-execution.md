@@ -168,3 +168,9 @@ There is no row hashing — dedup is by the business primary key in SQL (`ON CON
 - **Now** the executor records FAILED with the traceback for any `BaseException` but `KeyboardInterrupt` and `SystemExit`, which still pass through as a request to stop the process.
 - **Not made to happen:** a real delta-rs panic. The test raises a `BaseException` subclass from the destination's merge.
 - **The worker loop's own `except Exception` is unchanged:** everything a run raises is now handled inside `execute()`.
+
+## The SLA check's latest success has its own index (2026-11-11)
+
+- **Found in** the project review (#254): `_check_one_sla` selects a pipeline's newest SUCCEEDED run once a minute for every SLA pipeline. The only index it could use was `(pipeline_id, queued_at)`, read newest first until a success turned up. For a pipeline that has been failing, or never succeeded, that is every run it has, and it gets worse exactly when a pipeline is broken. The same shape was fixed before for the latest checkpoint (`ix_pipeline_runs_checkpoint`).
+- **Measured** on PostgreSQL 16 with 200,000 failed runs of one pipeline and none successful: 17,828 buffers and 88 ms before; 3 buffers and 0.04 ms with a partial index on `(pipeline_id, queued_at) WHERE status = 'SUCCEEDED'`.
+- **Migration `0035`** adds it as `ix_pipeline_runs_succeeded`. It is built with a plain `CREATE INDEX`, which blocks writes to `pipeline_runs` while it builds: on a large run history that is seconds to minutes during which no run can be queued or finish. Not measured on a large table here. `CREATE INDEX CONCURRENTLY` would avoid it but can't run inside the migration's transaction; left as it is, like `0017`'s indexes.

@@ -111,4 +111,14 @@ class PipelineRun(Base):
             postgresql_where=sa.text("checkpoint_data IS NOT NULL"),
             sqlite_where=sa.text("checkpoint_data IS NOT NULL"),
         ),
+        # A pipeline's latest successful run: what the SLA check asks once a minute for each
+        # SLA pipeline (alerts._check_one_sla). Without it, a pipeline that keeps failing had
+        # every one of its runs walked to find none.
+        sa.Index(
+            "ix_pipeline_runs_succeeded",
+            "pipeline_id",
+            "queued_at",
+            postgresql_where=sa.text("status = 'SUCCEEDED'"),
+            sqlite_where=sa.text("status = 'SUCCEEDED'"),
+        ),
     )
