@@ -106,7 +106,7 @@ A capped read goes in cursor order, then primary key order. Add an index on the 
 
 ## Runs
 
-**Runs** lists every run, newest first, filterable by pipeline and status. A run in progress shows its stage and a live count of rows read. A failed run leads with its error and says whether another attempt is coming; the full traceback is one click away. A run's details list what it changed in the destination table: columns added, widened, converted or kept, and columns no longer in the source. A run can be canceled while it is queued or running (a merge already under way still commits). A `CONFIG_ERROR` means the pipeline or a connection needs fixing; it is never retried.
+**Runs** lists every run, newest first, filterable by pipeline and status. A run in progress shows its stage and a live count of rows read. A failed run leads with its error and says whether another attempt is coming; the full traceback is one click away. A run's details list what it changed in the destination table: columns added, widened, converted or kept, and columns no longer in the source. A run can be canceled while it is queued or running. The database call it is in is interrupted within a heartbeat (`FERRYMAN_WORKER_HEARTBEAT_SECONDS`), which on PostgreSQL and SQL Server rolls back a merge under way; a Delta table's commit already under way still completes. A `CONFIG_ERROR` means the pipeline or a connection needs fixing; it is never retried.
 
 ![The Runs page, with a failed run opened to show its error](./screenshots/runs.png)
 

@@ -235,6 +235,7 @@ class RunExecutor:
                     if limit else ""
                 ),
                 on_timeout=lambda: _cancel_calls(connectors),
+                on_lost=lambda: _cancel_calls(connectors),
             )
             heartbeat.start()
 
@@ -526,6 +527,11 @@ class RunExecutor:
                 # The canceled call raising: the run is already recorded FAILED, and this
                 # finish only finds its claim revoked.
                 outcome = "timed_out"
+                self._session.rollback()
+            elif heartbeat is not None and heartbeat.lost:
+                # The same, for a run canceled or reclaimed while a call was blocked: whoever
+                # took the claim recorded what became of the run.
+                outcome = "claim_lost"
                 self._session.rollback()
             else:
                 outcome = "failed"

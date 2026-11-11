@@ -1960,6 +1960,54 @@ def test_a_run_past_its_pipelines_time_limit_is_failed_and_its_blocked_call_canc
     log.exception.assert_not_called()
 
 
+def test_canceling_a_run_interrupts_the_call_it_is_blocked_in(file_session, mocker):
+    # The claim's loss was read only between records, so a canceled run's merge ran to its end
+    # and committed, the worker claiming nothing else meanwhile (#250).
+    import threading
+
+    from sqlalchemy.orm import Session
+
+    session, tenant = file_session
+    log = mocker.patch("ferryman.worker.executor.log")
+    mocker.patch("ferryman.worker.heartbeat.log")
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    interrupted = threading.Event()
+
+    def merge(**kw):
+        # What cancel_run does, from another connection, while the merge is in flight.
+        with Session(session.get_bind()) as other:
+            other.execute(
+                sa.update(PipelineRun).where(PipelineRun.id == run.id)
+                .values(status=RunStatus.CANCELED, claim_token=None)
+            )
+            other.execute(sa.delete(RunClaim).where(RunClaim.run_id == run.id))
+            other.commit()
+        if not interrupted.wait(10):
+            raise AssertionError("never interrupted")
+        raise RuntimeError("canceling statement due to user request")
+
+    fake_dst = fake_destination()
+    fake_dst.merge_to_final.side_effect = merge
+    fake_dst.cancel.side_effect = interrupted.set
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = fake_dst
+    lost = _metric("ferryman_runs_finished_total", outcome="claim_lost")
+    failed = _metric("ferryman_runs_finished_total", outcome="failed")
+
+    RunExecutor(
+        session=session, registry=registry, worker_id="w", heartbeat_interval_seconds=0.1,
+    ).execute(run.id)
+
+    session.expire_all()
+    after = session.get(PipelineRun, run.id)
+    assert after.status == RunStatus.CANCELED and after.error_message is None
+    fake_dst.cancel.assert_called_once()
+    assert _metric("ferryman_runs_finished_total", outcome="claim_lost") == lost + 1
+    assert _metric("ferryman_runs_finished_total", outcome="failed") == failed
+    log.exception.assert_not_called()
+
+
 def test_the_deployment_limit_applies_to_a_pipeline_without_its_own(file_session, mocker):
     session, tenant = file_session
     mocker.patch("ferryman.worker.executor.log")

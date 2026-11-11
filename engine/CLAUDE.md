@@ -249,7 +249,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - A reclaim (stale sweep, `startup_cleanup`) goes through `reclaim_run`, is fenced on the token it read, and counts as an attempt.
   - The sweep runs only once the scheduler has reached the database for half the stale threshold without a failed tick (`sweep_grace_seconds`): after an outage every claim is old, and each live worker gets one beat in first.
   - A graceful stop hands the run back to QUEUED without spending an attempt.
-  - Cancel clears the token and deletes the claim.
+  - Cancel clears the token and deletes the claim. The heartbeat that finds its claim gone cancels the connectors' calls (`on_lost`), as a run past its limit does: the executor reads `lost` only between records.
 - **Staging lock:**
   - The staging table is guarded by a session advisory lock until `close()` (Delta: a local staging directory per run, under an `flock`).
   - Cleanups go through `_housekeep`, where a failure is logged and never fails the run.

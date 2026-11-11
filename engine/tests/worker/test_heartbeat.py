@@ -237,6 +237,21 @@ def test_expire_leaves_a_run_that_already_finished(file_engine):
     assert _run_row(file_engine, run_id)[0] == RunStatus.SUCCEEDED
 
 
+def test_a_lost_claim_cancels_the_runs_calls_once_and_the_thread_stops(file_engine, mocker):
+    mocker.patch("ferryman.worker.heartbeat.log")
+    run_id = _claimed_run(file_engine, uuid.uuid4())
+    canceled = []
+    # Another token: the run was canceled or reclaimed.
+    hb = ClaimHeartbeat(
+        file_engine, run_id, uuid.uuid4(), interval_seconds=0.02, on_lost=lambda: canceled.append(1),
+    )
+    hb.start()
+    time.sleep(0.3)
+    hb.stop()
+    assert hb.lost and not hb.timed_out
+    assert canceled == [1]
+
+
 def test_past_its_deadline_the_thread_stops_the_run_cancels_once_and_goes_quiet(file_engine, mocker):
     mocker.patch("ferryman.worker.heartbeat.log")
     token = uuid.uuid4()
