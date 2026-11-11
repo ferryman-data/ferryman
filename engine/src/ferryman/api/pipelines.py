@@ -17,8 +17,10 @@ from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
     apply_namespace,
     apply_read_options,
+    check_column_names,
     check_name_lengths,
     check_target_table,
+    chosen_columns,
     chosen_columns_problem,
     effective_source,
     effective_target,
@@ -429,7 +431,7 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
     except HTTPException as exc:
         return {"valid": False, "errors": [exc.detail]}
     if payload.stream:
-        problem = _source_stream_problem(session, fernet, tenant_id, payload, spec)
+        problem = _source_stream_problem(session, fernet, tenant_id, payload, spec, dst)
         if problem:
             return {"valid": False, "errors": [problem]}
         problem = _destination_problem(session, fernet, dst, dst_row, target_config, payload.stream)
@@ -464,7 +466,7 @@ def _destination_problem(session, fernet, dst, dst_row, target_config, stream) -
     return None
 
 
-def _source_stream_problem(session, fernet, tenant_id, payload, spec) -> str | None:
+def _source_stream_problem(session, fernet, tenant_id, payload, spec, dst) -> str | None:
     row = _config_row(session, tenant_id, payload.source_connection_id, "source")
     pipeline = SimpleNamespace(**{**vars(spec), "stream": payload.stream, "read_config": payload.read_config})
     src = None
@@ -479,6 +481,9 @@ def _source_stream_problem(session, fernet, tenant_id, payload, spec) -> str | N
         missing = chosen_columns_problem(pipeline, schema)
         if missing:
             return missing
+        # The columns the first run would copy, against the destination's limit on names.
+        keep = chosen_columns(payload.read_config)
+        check_column_names(dst, [c for c in schema.columns if keep is None or c in keep])
     except PipelineConfigError as exc:
         return str(exc)
     except Exception as exc:

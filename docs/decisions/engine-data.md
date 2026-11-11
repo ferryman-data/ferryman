@@ -692,3 +692,11 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Still in the message:** a Cosmos DB document's `id`, which is how the document is found, and which a container may have made out of personal data. Left, because without it the message points nowhere.
 - **Tested** for a file's row and a document. The Delta change feed's message has no test of its own: it uses the same helper, and reaching it needs a feed whose rows stop fitting the table's schema.
 - **Not changed, the same kind of thing:** the Blob Storage source's "The watermark … isn't a value of …" quotes a stored cursor value, and the SQL Server source's "made no progress past …" (a `RuntimeError`) quotes a row's key. Filed separately.
+
+## A copied column's name is held to the destination's limit (2026-11-11)
+
+- **Found in** the project review (#324), reproduced on a local PostgreSQL 16. A source that allows longer names than Postgres (SQL Server, a CSV header, a JSON key, a Parquet or Delta column, a Cosmos DB property) had a 73-character column. Postgres cut the name at 63 bytes when the table was made; `write_staging` then looked each record up under the cut name, found nothing, and stored NULL for every row, with nothing logged. The next run tried to add the full name again and failed as `DuplicateColumn`, FAILED and retried, for good.
+- **Now** `validation.check_column_names` holds each copied column's name to the destination's `max_name_bytes` or `max_name_chars`, as `check_name_lengths` holds the table's: a `CONFIG_ERROR` naming the column, before any table is made. On every run, since a source can grow such a column after the pipeline exists, and at `/pipelines/validate`.
+- **Only the columns copied:** one left out (#210) is never created, so its name is no problem, and leaving it out is the fix the guide gives.
+- **Not done:** pre-flight still passes a source column named `_extracted_at`, `_deleted_at` or `_dr_…`, which the first run refuses as a `CONFIG_ERROR`. Each destination holds that rule itself; moving it to pre-flight is a separate change.
+- **Not run:** SQL Server's side. It refuses a name past 128 characters loudly, so the check there turns a retried FAILED into a `CONFIG_ERROR`.
