@@ -79,9 +79,16 @@ class SchedulerService:
         stale_claim_threshold_seconds: int = 600,
         run_retention_days: int = 0,
         audit_retention_days: int = 0,
+        sweep_grace_seconds: float = 0,
     ) -> None:
         self._session = session
         self._stale_threshold = stale_claim_threshold_seconds
+        # How long this scheduler must have reached the database without a failed tick before
+        # it reclaims a stale claim. While the database was away the workers' heartbeats
+        # failed too: every claim is old when it comes back, and the first tick ran before
+        # any worker's next beat. Long enough for one beat from each.
+        self._sweep_grace = sweep_grace_seconds
+        self._reaching_since: float | None = None
         # Alert deliveries are kept as long as the runs they report.
         self._retention = {
             "pipeline_runs": run_retention_days,
@@ -125,8 +132,16 @@ class SchedulerService:
     def tick(self) -> None:
         # The sweep first, so the pass reads each latest run as the sweep left it: a reclaimed run
         # is QUEUED again, or FAILED with no retry left, and the schedule takes over in this tick.
-        self._sweep_stale_claims()
-        self._enqueue_due_runs()
+        now = time.monotonic()
+        if self._reaching_since is None:
+            self._reaching_since = now
+        try:
+            if now - self._reaching_since >= self._sweep_grace:
+                self._sweep_stale_claims()
+            self._enqueue_due_runs()
+        except Exception:
+            self._reaching_since = None
+            raise
 
     def observe_queue(self) -> None:
         counts = dict(

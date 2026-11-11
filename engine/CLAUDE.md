@@ -247,6 +247,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - A run reads one pipeline config: the detached copy made at the start of `execute()`. Never read pipeline config through the session inside it.
 - **Stopping and reclaiming:**
   - A reclaim (stale sweep, `startup_cleanup`) goes through `reclaim_run`, is fenced on the token it read, and counts as an attempt.
+  - The sweep runs only once the scheduler has reached the database for half the stale threshold without a failed tick (`sweep_grace_seconds`): after an outage every claim is old, and each live worker gets one beat in first.
   - A graceful stop hands the run back to QUEUED without spending an attempt.
   - Cancel clears the token and deletes the claim.
 - **Staging lock:**

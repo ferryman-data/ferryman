@@ -44,6 +44,9 @@ def main() -> None:
             stale_claim_threshold_seconds=settings.stale_claim_threshold_seconds,
             run_retention_days=settings.run_retention_days,
             audit_retention_days=settings.audit_retention_days,
+            # A heartbeat is at most half the threshold (Settings), so each live worker beats
+            # once in this time.
+            sweep_grace_seconds=settings.stale_claim_threshold_seconds / 2,
         )
         log.info("Scheduler started. interval=%ds", settings.scheduler_interval_seconds)
         svc.run(

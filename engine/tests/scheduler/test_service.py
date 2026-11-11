@@ -295,6 +295,58 @@ def _stale_claimed_run(session, tenant, status=RunStatus.RUNNING, name="stale"):
     return run
 
 
+def test_the_sweep_waits_out_its_grace_after_the_database_was_unreachable(session, tenant, monkeypatch):
+    # While the control plane was away the workers' heartbeats failed with the scheduler's
+    # ticks, so every claim looked stale when it came back, and the first tick reclaimed live
+    # runs before any worker's next beat (#249).
+    from ferryman.scheduler import service
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock["now"])
+    run = _stale_claimed_run(session, tenant)
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600, sweep_grace_seconds=300)
+
+    svc.tick()
+    clock["now"] += 299
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.RUNNING and session.get(RunClaim, run.id) is not None
+
+    # A failed tick starts the wait again.
+    monkeypatch.setattr(svc, "_enqueue_due_runs", lambda: (_ for _ in ()).throw(RuntimeError("database gone")))
+    with pytest.raises(RuntimeError):
+        svc.tick()
+    monkeypatch.undo()
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock["now"])
+    clock["now"] += 10
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.RUNNING
+
+    # Still stale once the grace has passed: its worker really is gone.
+    clock["now"] += 300
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.QUEUED and session.get(RunClaim, run.id) is None
+
+
+def test_a_claim_refreshed_during_the_grace_is_left_alone(session, tenant, monkeypatch):
+    from ferryman.scheduler import service
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock["now"])
+    run = _stale_claimed_run(session, tenant)
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600, sweep_grace_seconds=300)
+    svc.tick()
+    # The worker's heartbeat, back with the database.
+    session.execute(sa.update(RunClaim).where(RunClaim.run_id == run.id).values(claimed_at=datetime.now(timezone.utc)))
+    session.commit()
+    clock["now"] += 300
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.RUNNING and session.get(RunClaim, run.id) is not None
+
+
 def test_sweep_revokes_the_claim_token(session, tenant):
     run = _stale_claimed_run(session, tenant)
     SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
