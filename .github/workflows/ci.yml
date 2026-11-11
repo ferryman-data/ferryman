@@ -5,9 +5,11 @@ on:
   push:
     branches: [master]
 
-# A newer push to the same branch supersedes a run still in progress.
+# A newer push to a pull request's branch supersedes a run still in progress. A push to master is
+# never superseded: each commit there gets a group of its own, since a group also cancels a run
+# waiting behind another, and the release workflow waits for the released commit's run.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -39,19 +41,38 @@ jobs:
             exit 0
           fi
           # A pull request is checked out as its merge commit, whose first parent is the base.
-          files=$(git diff --name-only HEAD^1 HEAD)
+          # --no-renames: a file moved out of a directory is listed under its old path too, so the
+          # directory that lost it runs its job.
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
           printf '%s\n' "$files"
           shared='^\.github/workflows/ci\.yml$|^\.github/rulesets/|^docker-compose[^/]*\.yml$'
           matches() { grep -qE "$shared|$1" <<<"$files" && echo true || echo false; }
           {
-            # The engine's tests also read the SPA's contracts and release-please's files.
-            echo "engine=$(matches '^engine/|^web/src/.*\.contract\.json$|^\.release-please-manifest\.json$|^release-please-config\.json$')"
+            # The engine's tests also read the SPA's contracts and package files (tests/test_version.py)
+            # and release-please's files.
+            echo "engine=$(matches '^engine/|^web/src/.*\.contract\.json$|^web/package(-lock)?\.json$|^\.release-please-manifest\.json$|^release-please-config\.json$')"
             echo "azure_sql=$(matches '^engine/')"
             echo "images=$(matches '^engine/')"
             echo "web=$(matches '^web/')"
             echo "docs=$(matches '^docs/site/|^CHANGELOG\.md$|^engine/pyproject\.toml$')"
             echo "e2e=$(matches '^engine/|^web/')"
           } | tee -a "$GITHUB_OUTPUT"
+
+  # Every workflow and the scripts beside them, on every run: a change to release.yml, docs.yml or
+  # the pre-push hook touches no job's paths, and a mistake in one otherwise shows first in a
+  # release. actionlint runs shellcheck over each `run:` block too.
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.11.29"
+      - run: >-
+          uvx --from actionlint-py==1.7.12.25 actionlint
+          -shellcheck "$(uvx --from shellcheck-py==0.11.0.1 which shellcheck)"
+      - run: uvx --from shellcheck-py==0.11.0.1 shellcheck --severity=warning web/check-image.sh .githooks/pre-push
 
   engine:
     needs: changes
@@ -68,7 +89,7 @@ jobs:
           version: "0.11.29"
           enable-cache: true
           cache-dependency-glob: engine/uv.lock
-      - run: uv sync --frozen
+      - run: uv sync --locked
       # Connector, migration and end-to-end tests use Docker (testcontainers), which the
       # runner has. They skip without it locally; here a missing Docker fails the job. The
       # SQL Server suite still skips (no ODBC driver) and runs in the azure-sql job.
@@ -97,7 +118,7 @@ jobs:
           -e TESTCONTAINERS_RYUK_DISABLED=true
           -e FERRYMAN_REQUIRE_MSSQL=1
           ferryman-worker:ci
-          uv run --extra azuresql pytest tests/connectors/test_azure_sql.py
+          uv run --locked --extra azuresql pytest tests/connectors/test_azure_sql.py
           tests/connectors/test_azure_sql_destination.py tests/connectors/test_sqlserver.py -q -rs
 
   images:
@@ -173,12 +194,21 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
         working-directory: web
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install chromium
         working-directory: web
+      # The browser's system packages, from Ubuntu's archive. The runner image already has the
+      # libraries Chromium needs; what this adds is fonts no spec depends on. So an archive that
+      # can't be reached is a warning, and bounded: it used to fail the job after ten minutes
+      # of apt's own retries, before any spec ran. A library really missing fails the first spec.
+      - name: The browser's system packages
+        working-directory: web
+        run: |
+          if timeout -k 10 180 npx playwright install-deps chromium; then exit 0; fi
+          echo "::warning::Could not install the browser's system packages; running the specs on what the runner has"
       - run: $COMPOSE up -d --build db demo-db migrate api worker scheduler web
       - name: Wait for the stack
         run: |
-          for i in $(seq 1 90); do
+          for _ in $(seq 1 90); do
             healthy=$($COMPOSE ps --format '{{.Health}}' api worker scheduler | grep -c '^healthy$' || true)
             if [ "$healthy" = 3 ] && curl -sf http://localhost:5180/api/readyz >/dev/null; then exit 0; fi
             sleep 2

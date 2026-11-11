@@ -10,6 +10,6 @@ services:
     environment:
       API_UPSTREAM: http://api:8000
     ports: !override
-      - "5180:8080"
+      - "127.0.0.1:5180:8080"
     # The dev server's source mount; nginx serves the image's own build.
     volumes: !reset []

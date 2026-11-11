@@ -122,3 +122,10 @@ The reproduction was `DATAROUTE_WORKER_HEARTBEAT_SECONDS=9999 DATAROUTE_SECRET_K
   - the compose SQL Server's `sa` password, which a volume keeps from its first start.
 - **Existing compose volumes** keep a database named `dataroute`, since `POSTGRES_DB` acts only on an empty volume; the guide's Running locally page gives the `ALTER DATABASE … RENAME` for keeping one. A production database's name is whatever its URL says, and needs no change.
 - **Not checked here:** there was no Docker in the session, so the Postgres, SQL Server and Azurite tests, the end-to-end specs and the screenshots weren't run; the screenshots still show the old name until they are retaken. Whether GitHub redirects the old Pages address and the old `ghcr.io/nathan-sauer/dataroute-*` images was not verified.
+
+## The engine images name their Debian release (2026-11-11)
+
+- **Found in** the project review (#298): the three engine images were `FROM python:3.12-slim`, a tag that follows Debian's current release, while the API and worker install the ODBC driver from Microsoft's repository for Debian 12 (`debian/12/prod bookworm`), hard-coded. When the tag moves to another release the driver comes from a different release's repository, which works until a library it links against differs. I believe the tag has already moved to Debian 13; not verified here (no Docker).
+- **Now** `python:3.12-slim-bookworm` in all three, so the base and the repository are the same release whatever `slim` follows. The scheduler has no driver; it shares the others' base layers.
+- **Not done, on purpose:** pinning the base images by digest, pinning `msodbcsql18`, and pinning the SQL Server test image to a cumulative update. A digest pin with nothing to move it is an image that never gets its security fixes, which is worse than a floating tag; it belongs with automated updates (#297) and the action pins (#296), as one decision.
+- **Not run here.** CI's `images`, `azure-sql` and `e2e` jobs build all three and run the SQL Server suites on the worker image.

@@ -21,7 +21,7 @@ The images run as an unprivileged user (uid 10001) and start their process direc
 1. Provision Postgres and set `FERRYMAN_DB_URL` for every process.
 2. Generate `FERRYMAN_SECRET_KEY` and `FERRYMAN_API_SESSION_SECRET` and keep them in your secret manager.
 3. Run `alembic upgrade head` from the API image.
-4. Create the first users with `python scripts/seed.py` from the API image, passing the four `FERRYMAN_SEED_*` variables shown in [Running locally](./running-locally.md#apps-on-your-machine-database-in-docker). It creates one tenant, an admin and a member, and is safe to run again. Do not set `FERRYMAN_DEMO_DB_URL` outside development.
+4. Create the first users with `python scripts/seed.py` from the API image, passing the four `FERRYMAN_SEED_*` variables shown in [Running locally](./running-locally.md#apps-on-your-machine-database-in-docker). It creates one organization, an admin and a member, and is safe to run again. Do not set `FERRYMAN_DEMO_DB_URL` outside development.
 5. Start the API, the scheduler and at least one worker.
 6. Run the web image, and put TLS in front of it.
 
@@ -29,7 +29,7 @@ The images run as an unprivileged user (uid 10001) and start their process direc
 
 Ferryman has one version for everything: the engine, the API, the web app and the images. It follows [semantic versioning](https://semver.org), tagged `vX.Y.Z`. Before 1.0, a minor release (0.**2**.0) may need you to act when upgrading.
 
-- **Images:** each release publishes `ghcr.io/ferryman-data/ferryman-api`, `-worker`, `-scheduler` and `-web`. Each is tagged `X.Y.Z`, `X.Y` (which follows the latest patch) and `latest` (the newest release); pin `X.Y.Z` or `X.Y` in a deployment. Each release's page on GitHub lists its four images with their digests and the commands that pull them. Run the same version of all four; the API reports its version in `/api/openapi.json` (`info.version`).
+- **Images:** built for `linux/amd64` only. Each release publishes `ghcr.io/ferryman-data/ferryman-api`, `-worker`, `-scheduler` and `-web`. Each is tagged `X.Y.Z`, `X.Y` (which follows the latest patch) and `latest` (the newest release), both moved only once all four images of a release are published, so they never name a mix of versions; pin `X.Y.Z` or `X.Y` in a deployment. Each release's page on GitHub lists its four images with their digests and the commands that pull them. Run the same version of all four; the API reports its version in `/api/openapi.json` (`info.version`).
 - **Release notes** are the [GitHub Releases](https://github.com/ferryman-data/ferryman/releases) and the [changelog](./changelog.md), written from the commits since the last release. Read **⚠ BREAKING CHANGES** before upgrading: it lists the migrations, new or changed `FERRYMAN_*` settings and pipeline behavior changes that need you to act.
 - **Upgrading:** run `alembic upgrade head` from the new API image first (see [What to run](#what-to-run)), then replace the API, scheduler, workers and web.
 - **Cutting a release** (maintainers): every merge to `master` updates one open release pull request with the next version and its notes. Merge it when you want to release; that tags the release and publishes the images. Commits must follow [conventional commits](https://www.conventionalcommits.org): `feat` and `fix` decide the next version. Pull request titles must not: a merge commit carries its title, and a typed title would list the change twice.
