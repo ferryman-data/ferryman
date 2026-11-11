@@ -800,6 +800,32 @@ def test_a_slot_another_scheduler_already_took_is_not_counted(session, tenant):
     assert _metric("ferryman_runs_enqueued_total", kind="scheduled") == before
 
 
+def test_a_slot_refused_tick_after_tick_is_said_once(session, tenant, mocker):
+    # A run stamped by a clock ahead of the scheduler's stays "the latest" after the retry the
+    # scheduler queued has succeeded, so the same retry slot is planned and refused on every
+    # tick and the pipeline is never scheduled again, without a line logged (#251).
+    pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="skewed")
+    ahead = datetime.now(timezone.utc) + timedelta(seconds=30)
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.FAILED,
+        attempt=1, queued_at=ahead, completed_at=ahead, error_message="boom",
+    ))
+    session.commit()
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    svc.tick()
+    retry = session.scalars(
+        sa.select(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id, PipelineRun.attempt == 2)
+    ).one()
+    retry.status = RunStatus.SUCCEEDED
+    session.commit()
+
+    log = mocker.patch("ferryman.scheduler.service.log")
+    for _ in range(5):
+        svc.tick()
+    warnings = [c for c in log.warning.call_args_list if "refused" in c.args[0]]
+    assert len(warnings) == 1 and warnings[0].args[1] == pipeline.id
+
+
 def test_a_failed_tick_is_counted_and_a_good_one_timestamped(session):
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
     errors = _metric("ferryman_scheduler_tick_errors_total")

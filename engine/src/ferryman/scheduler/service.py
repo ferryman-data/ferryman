@@ -11,6 +11,7 @@ from ferryman.db.models.alert import AlertDelivery
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.session import database_now
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
 from ferryman.alerts import check_key_expiry, check_sla
 from ferryman.ops import Progress
@@ -68,6 +69,9 @@ OLDEST_QUEUED_SECONDS = Gauge(
 )
 
 
+_REFUSALS_BEFORE_WARNING = 3
+
+
 def _is_unique_violation(exc: IntegrityError) -> bool:
     return getattr(exc.orig, "pgcode", None) == "23505" or "UNIQUE constraint failed" in str(exc.orig)
 
@@ -89,6 +93,7 @@ class SchedulerService:
         # any worker's next beat. Long enough for one beat from each.
         self._sweep_grace = sweep_grace_seconds
         self._reaching_since: float | None = None
+        self._refused: dict = {}
         # Alert deliveries are kept as long as the runs they report.
         self._retention = {
             "pipeline_runs": run_retention_days,
@@ -250,6 +255,19 @@ class SchedulerService:
 
         if self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt):
             RUNS_ENQUEUED.labels(plan.kind).inc()
+            self._refused.pop(pipeline.id, None)
+            return
+        # Losing a slot to another scheduler happens once. The same slot refused tick after
+        # tick means the plan never moves on (the run that took it isn't the latest this
+        # scheduler reads), and the pipeline is not being scheduled: said once, loudly.
+        slot, times = self._refused.get(pipeline.id, (plan.at, 0))
+        times = times + 1 if slot == plan.at else 1
+        self._refused[pipeline.id] = (plan.at, times)
+        if times == _REFUSALS_BEFORE_WARNING:
+            log.warning(
+                "Pipeline %s: the run planned for %s was refused %d ticks in a row; it is not "
+                "being scheduled", pipeline.id, plan.at.isoformat(), times,
+            )
 
     def _sweep_stale_claims(self) -> None:
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=self._stale_threshold)
@@ -306,7 +324,7 @@ class SchedulerService:
                     status=RunStatus.QUEUED,
                     attempt=attempt,
                     scheduled_for=scheduled_for,
-                    queued_at=datetime.now(timezone.utc),
+                    queued_at=database_now(self._session),
                 )
                 self._session.add(run)
             self._session.commit()

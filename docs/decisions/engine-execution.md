@@ -189,3 +189,11 @@ There is no row hashing — dedup is by the business primary key in SQL (`ON CON
 - **What it interrupts** is what `cancel()` can: a Postgres or SQL Server statement, which rolls back an unfinished merge. A Delta merge or rewrite under way can't be interrupted and still commits; a CDC read has its own bound. The guide's sentence on canceling says so.
 - **Up to a heartbeat late,** as the time limit is.
 - **Not verified:** how an orchestrator's probe settings turned the stale `/livez` into a restart. The tests use a fake destination whose `cancel()` releases a blocked merge.
+
+## A run is stamped by the database's clock (2026-11-11)
+
+- **Found in** the project review (#251), reproduced with a 30-second skew. "The latest run" (`_latest_run`, `_load_checkpoint`) is ordered by `queued_at`, and each process stamped it from its own clock: the scheduler for scheduled runs and retries, the API for Run now. With the API host ahead by more than a short run's lifetime, a Run now that failed fast was followed by a retry the scheduler stamped earlier. The retry succeeded, but the failed manual run stayed "latest", so `upcoming_run` planned the same retry slot on every tick and the unique index refused it each time, silently. A `FIXED_INTERVAL` pipeline was never scheduled again until someone queued a later run, and the newer run's checkpoint was passed over too.
+- **Now** both stamp `queued_at` with `database_now(session)`: `clock_timestamp()` on Postgres, the wall clock and not the transaction's start, since a scheduler's transaction can be older than a run the API queued meanwhile. One clock orders every run. On SQLite, in the tests, it is the process's clock: one process, and no clock there finer than a second.
+- **Not the model's default.** Dropping the Python-side default and leaving the column's `server_default` would do the same on Postgres, but SQLite's `CURRENT_TIMESTAMP` has whole seconds, and thousands of tests order runs made in one.
+- **A slot refused three ticks running is logged** (`_REFUSALS_BEFORE_WARNING`), once: losing a slot to another scheduler happens one time, and the same slot refused again and again means the pipeline isn't being scheduled, whatever the cause.
+- **With NTP the skew should not occur;** how common it is in real deployments is unknown.

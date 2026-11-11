@@ -262,6 +262,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Scheduler:**
   - Isolate each pipeline and each tick.
   - Derive a run's slot from state every scheduler sees, never from `now`.
+  - A run's `queued_at` is the database's clock (`db.session.database_now`), never the process's: the API and the scheduler both queue runs, and "the latest run" is read in that order.
   - Treat only a unique violation as a lost race.
   - Retries own a failed pipeline until `attempt > max_retries`.
   - `evaluator.upcoming_run` is the one rule for what runs next. A SUCCEEDED run whose checkpoint has a `resume` is followed at once (`continue`), whatever the schedule, while the pipeline is ACTIVE, no restart is pending and the run was queued since the pipeline's `moved_at`.
