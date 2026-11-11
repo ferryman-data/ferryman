@@ -76,13 +76,39 @@ def test_the_unspecified_address_is_refused(host):
 @pytest.mark.parametrize("url", [
     "postgresql://u@/ferryman?host=127.0.0.1&port=5999",
     "postgresql://u@/ferryman?host=127.0.0.1:5999",
-    "postgresql+psycopg2://u@/ferryman?host=10.9.9.9,127.0.0.1&port=5999",
+    "postgresql+psycopg2://u@/ferryman?host=10.9.9.9,127.0.0.1&port=5999,5999",
+    "postgresql+psycopg2://u@/ferryman?host=10.9.9.9:5999&host=127.0.0.1:5999",
 ])
 def test_the_control_plane_is_found_when_its_url_names_the_host_in_the_query(monkeypatch, url):
     monkeypatch.setenv("FERRYMAN_DB_URL", url)
     with pytest.raises(PipelineConfigError, match="control-plane"):
         check_endpoint("127.0.0.1", 5999)
     check_endpoint("127.0.0.1", 5432)
+
+
+@pytest.mark.parametrize("url", [
+    "postgresql://u@127.0.0.1/ferryman?port=5999",
+    "postgresql://u@10.9.9.9:5432/ferryman?host=127.0.0.1&port=5999",
+    "postgresql://u@10.9.9.9/ferryman?hostaddr=127.0.0.1&port=5999",
+])
+def test_a_host_or_port_in_the_query_replaces_the_urls_own_as_it_does_for_the_driver(monkeypatch, url):
+    # SQLAlchemy hands the driver the query's host and port over the URL's (review of #338).
+    monkeypatch.setenv("FERRYMAN_DB_URL", url)
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint("127.0.0.1", 5999)
+    check_endpoint("127.0.0.1", 5432)
+
+
+@pytest.mark.parametrize("ports, guarded, free", [
+    ("5999,", ("127.0.0.2", 5432), ("127.0.0.2", 5999)),
+    (",5999", ("127.0.0.1", 5432), ("127.0.0.1", 5999)),
+])
+def test_an_empty_port_in_a_list_is_that_hosts_default(monkeypatch, ports, guarded, free):
+    # libpq's rule; dropping the empty entry gave the host its neighbor's port.
+    monkeypatch.setenv("FERRYMAN_DB_URL", f"postgresql://u@/ferryman?host=127.0.0.1,127.0.0.2&port={ports}")
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint(*guarded)
+    check_endpoint(*free)
 
 
 @pytest.mark.parametrize("url", ["postgresql://u@/ferryman?host=/var/run/postgresql", "postgresql://u@/ferryman"])

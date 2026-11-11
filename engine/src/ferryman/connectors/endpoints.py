@@ -85,23 +85,23 @@ def _control_plane(settings: Settings) -> set:
 
 
 def _database_hosts(url) -> list[tuple[str, int]]:
-    # libpq's forms: the URL's own host and port, or `host` (and `port`) in the query string,
-    # each a comma list, a host there may carry its own port, and a host that is a socket
-    # directory, or no host at all, means this machine.
-    if url.host:
-        return [(url.host, url.port or 5432)]
-    named = url.query.get("host") or ""
-    hosts = list(named) if isinstance(named, (list, tuple)) else named.split(",")
-    ports = [p for p in str(url.query.get("port") or "").split(",") if p]
+    # Where the driver will connect, from the arguments SQLAlchemy's dialect hands it rather
+    # than the URL's own host: a `host` or `port` in the query string replaces the URL's. Then
+    # libpq's reading of them: `hostaddr` is connected to in place of `host`, each is a comma
+    # list, one port serves every host, an empty port is the default, and a host that is a
+    # socket directory, or no host at all, means this machine.
+    args = url.get_dialect()().create_connect_args(url)[1]
+    hosts = str(args.get("hostaddr") or args.get("host") or "").split(",")
+    ports = [int(p) if p.strip() else 5432 for p in str(args.get("port") or "").split(",")]
     out = []
     for i, entry in enumerate(hosts):
-        host, port = entry.strip(), None
-        if host.count(":") == 1:
-            host, port = host.split(":")
+        host = entry.strip()
         if not host or host.startswith("/"):
             host = "localhost"
-        port = port or (ports[i] if i < len(ports) else ports[0] if ports else 5432)
-        out.append((host, int(port)))
+        # libpq refuses a port list of another length than the host list; every port is taken
+        # then, so that nothing it might have meant is left unguarded.
+        mine = ports if len(ports) == 1 else [ports[i]] if len(ports) == len(hosts) else ports
+        out.extend((host, port) for port in mine)
     return out
 
 
