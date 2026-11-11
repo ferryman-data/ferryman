@@ -729,3 +729,9 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 
 - **Found in** the project review (#331), reproduced on Postgres: `DELETE /pipelines/{id}?drop_destination_table=true` while another session had the table open in a transaction blocked in `DROP TABLE` until that session ended (twelve seconds and counting in the reproduction). Meanwhile the pipeline sat committed as DISABLED, and the waiting drop blocked every new reader of the table.
 - **Now** `_drop` sets `lock_timeout` to five seconds and rolls back, as `drop_staging_table` has done for the same reason. The API already answers a failed drop with a 502 naming the table and restores the pipeline's status; the message says another session is using the table.
+
+## The Catalog shows the key a pipeline dedups on (2026-11-11)
+
+- **From the project review (#333):** `describe_table` read only the primary key, so a table whose key is Ferryman's own unique index (a table that existed without one, or one whose key an edit replaced, #133) showed no key though every write dedups on one.
+- **Now**, when there is no primary key, the key is the columns of the index named `_unique_index_name(table)` on that table. Any other unique index is still not a key: nothing says a pipeline uses it.
+- **Postgres only.** SQL Server's and Delta's Catalog answers were not looked at for the same gap.

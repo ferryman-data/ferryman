@@ -530,6 +530,19 @@ class PostgresDestination(BaseDestination):
                     (oid,),
                 )
                 key = [name for (name,) in cur.fetchall()]
+                if not key:
+                    # No primary key, but the key a pipeline dedups on: Ferryman's own unique
+                    # index, made for a table that existed or whose key an edit replaced.
+                    cur.execute(
+                        "SELECT a.attname FROM pg_index i "
+                        "JOIN pg_class ic ON ic.oid = i.indexrelid "
+                        "JOIN pg_attribute a ON a.attrelid = i.indrelid "
+                        "AND a.attnum = ANY ((i.indkey::int2[])[0:i.indnkeyatts - 1]) "
+                        "WHERE i.indrelid = %s AND ic.relname = %s AND i.indisunique AND i.indisvalid "
+                        "ORDER BY array_position(i.indkey::int2[], a.attnum)",
+                        (oid, _unique_index_name(table)),
+                    )
+                    key = [name for (name,) in cur.fetchall()]
         finally:
             self._conn.rollback()
         ours = {_CURATED_TS, _CURATED_DELETED} <= {c.name for c in columns}

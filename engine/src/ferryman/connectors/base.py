@@ -102,7 +102,8 @@ class CatalogColumn:
 
 @dataclass
 class TableDescription:
-    # One destination table as it is now: columns in table order, the primary key's columns,
+    # One destination table as it is now: columns in table order, its key's columns (the primary
+    # key's, or without one those of the unique index Ferryman dedups on),
     # whether it has Ferryman's curated columns (as CatalogTable), and the database's estimates
     # of its rows and size, None when it has none.
     columns: list[CatalogColumn]

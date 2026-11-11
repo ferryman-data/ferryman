@@ -2578,3 +2578,23 @@ def test_drop_final_table_gives_up_on_a_lock_instead_of_hanging(pg_config):
         reader.close()
         dest.close()
 
+
+def test_the_catalog_shows_the_key_of_a_table_whose_key_is_ferrymans_index(pg_config):
+    # A table that existed without a primary key gets Ferryman's unique index, the key the
+    # pipeline dedups on; the Catalog showed it as having no key (#333).
+    _exec(pg_config, "CREATE TABLE users (name text, id int)")
+    _prepare_table(pg_config)
+    dest = _catalog(pg_config)
+    try:
+        assert dest.describe_table("public", "users").key == ["id"]
+    finally:
+        dest.close()
+
+
+def test_the_catalog_shows_no_key_for_a_table_with_some_other_unique_index(pg_config):
+    _exec(pg_config, "CREATE TABLE notes (id int, body text)", "CREATE UNIQUE INDEX notes_id ON notes (id)")
+    dest = _catalog(pg_config)
+    try:
+        assert dest.describe_table("public", "notes").key == []
+    finally:
+        dest.close()
