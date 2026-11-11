@@ -1,6 +1,6 @@
 import json
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -272,6 +272,18 @@ def test_merge_tells_a_changed_value_from_the_same_one(cfg, first, second, chang
     assert _sql(cfg, "SELECT CONVERT(varbinary(max), name) FROM {s}.users") == [
         (None if second is None else second.encode("utf-16-le"),),
     ]
+
+
+def test_a_change_of_only_a_times_offset_is_written(cfg):
+    # One instant, equal to SQL Server's =, and another stored value.
+    schema = SourceSchema(stream="users", columns={"id": "integer", "at": "timestamp with time zone"})
+    utc = datetime(2026, 1, 2, 3, 0, tzinfo=timezone.utc)
+    plus_one = utc.astimezone(timezone(timedelta(hours=1)))
+    _load(cfg, [_rec({"id": 1, "at": utc})], schema=schema)
+    same, _ = _load(cfg, [_rec({"id": 1, "at": utc})], schema=schema)
+    moved, _ = _load(cfg, [_rec({"id": 1, "at": plus_one})], schema=schema)
+    assert (same.records_updated, moved.records_updated) == (0, 1)
+    assert _sql(cfg, "SELECT DATEPART(tz, at) FROM {s}.users") == [(60,)]
 
 
 def test_a_row_marked_deleted_that_comes_back_unchanged_is_live_again(cfg):

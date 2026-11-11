@@ -1063,8 +1063,12 @@ class AzureSqlDestination(BaseDestination):
         # NULLs as equal. Text is compared by its bytes: `=` follows the column's collation,
         # which by default ignores case, and ignores trailing spaces under any collation, so a
         # change of only those was never written. Types EXCEPT won't compare go the same way.
+        # A datetimeoffset is compared with its offset: 03:00+00:00 and 04:00+01:00 are one
+        # instant, equal to =, and two stored values.
         def stored(c: str, expr: str) -> str:
             base = _base(final_cols[c]["type"])
+            if base == "datetimeoffset":
+                return f"{expr}, DATEPART(tz, {expr})"
             if base in _TEXT or base == "image":
                 return f"CONVERT(varbinary(max), {expr})"
             if base in ("xml", "text", "ntext"):
