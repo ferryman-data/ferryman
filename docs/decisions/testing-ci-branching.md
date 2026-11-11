@@ -341,3 +341,9 @@ Issue #106, from the 2026-10-27 audit.
 - **CI has seven jobs now;** `workflows` is never skipped.
 - **Not done:** moving the `release-notes` script into a file with a stubbed test. actionlint and shellcheck check its syntax and expressions, not what it writes.
 - **Checked here:** both commands pass on this commit with those versions. The job itself first runs on this pull request.
+
+## The compose stack publishes its ports on loopback only (2026-11-11)
+
+- **Found in** the project review (#301), by reading: `"55432:5432"` with no address binds every interface, so `docker compose up` on a shared network offered the control-plane Postgres (`postgres`/`pg`), the API, the SPA with its documented admin password and SQL Server to that network. From there someone could sign in and have the developer's machine connect wherever it can reach.
+- **Now** each published port is `127.0.0.1:…`, in `docker-compose.yml` and the e2e override. The guide says so, and how to change it.
+- **Not run here** (no Docker). The e2e job reaches the stack at `localhost:5180`; it runs on this pull request, since a compose file is one of CI's shared paths.

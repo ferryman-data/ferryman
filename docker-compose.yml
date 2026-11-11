@@ -44,7 +44,7 @@ services:
       POSTGRES_PASSWORD: pg
       POSTGRES_DB: ferryman
     ports:
-      - "55432:5432"
+      - "127.0.0.1:55432:5432"
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres"]
       interval: 3s
@@ -96,7 +96,7 @@ services:
       # forwards, and nobody else's. A request straight to port 8008 keeps its own address.
       FERRYMAN_TRUSTED_PROXIES: 10.211.88.10
     ports:
-      - "8008:8000"
+      - "127.0.0.1:8008:8000"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -134,7 +134,7 @@ services:
     environment:
       VITE_API_TARGET: http://api:8000
     ports:
-      - "5180:5173"
+      - "127.0.0.1:5180:5173"
     networks:
       default:
         ipv4_address: 10.211.88.10
@@ -152,7 +152,7 @@ services:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: Dataroute_dev1!      # dev-only
     ports:
-      - "11433:1433"
+      - "127.0.0.1:11433:1433"
     volumes:
       - mssqldata:/var/opt/mssql
       - mssql-backups:/backups:ro
