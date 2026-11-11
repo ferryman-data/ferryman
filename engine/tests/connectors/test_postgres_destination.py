@@ -2540,3 +2540,15 @@ def test_two_long_columns_rebuilt_in_one_run_get_kept_names_of_their_own(pg_conf
     kept = [c["kept_as"] for c in changes if c["change"] == "kept_as"]
     assert len(kept) == 2 and len(set(kept)) == 2 and kept[1].endswith("_2")
     assert set(kept) <= _cols(pg_config, "users")
+
+
+def test_an_empty_schema_setting_is_the_default_schema(pg_config):
+    # effective_namespace reads "" as public (the collision check, the Catalog, the wizard) while
+    # the connector used the empty name, and every statement failed (#330).
+    dest = PostgresDestination()
+    dest.connect({**pg_config, "schema": ""})
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT schemaname FROM pg_tables WHERE tablename = 'users'") == [("public",)]

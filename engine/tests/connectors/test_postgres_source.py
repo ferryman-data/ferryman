@@ -558,3 +558,13 @@ def test_a_run_reads_only_the_columns_it_copies(pg_config):
     ]
     assert since == [{"id": 2, "name": "Bob", "updated_at": 20}]
     assert capped == [{"id": 1, "name": "Alice", "updated_at": 10}]
+
+
+def test_an_empty_schema_setting_is_the_default_schema(pg_config):
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)")
+    src = PostgresSource()
+    src.connect({**pg_config, "schema": ""})
+    try:
+        assert set(src.discover("users").columns) == {"id", "name"}
+    finally:
+        src.close()

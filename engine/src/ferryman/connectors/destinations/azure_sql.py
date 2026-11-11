@@ -364,7 +364,7 @@ class AzureSqlDestination(BaseDestination):
         # Not pinned to the checked address, as AzureSqlSource: Azure SQL refuses a login made to
         # an IP address.
         check_endpoint(config["server"], config.get("port", 1433), destination=True)
-        self._schema = config.get("schema", "dbo")
+        self._schema = config.get("schema") or "dbo"
         self._conn = open_connection(config, self.cloud_token)
 
     def _cursor(self):

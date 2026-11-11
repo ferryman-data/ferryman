@@ -212,7 +212,7 @@ class PostgresSource(BaseSource):
     def connect(self, config: dict) -> None:
         self._address = check_endpoint(config["host"], config.get("port", 5432)).address
         self._config = config
-        self._schema = config.get("schema", "public")
+        self._schema = config.get("schema") or "public"
         self._conn = psycopg2.connect(**self._connect_kwargs())
         # json/jsonb (and their arrays) come back as the server's JSON text, the same shape
         # the CDC path gets from wal2json, rather than decoded Python objects.

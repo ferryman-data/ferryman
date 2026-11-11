@@ -433,7 +433,7 @@ class PostgresDestination(BaseDestination):
 
     def _open(self, config: dict, namespaces_only: bool) -> None:
         endpoint = check_endpoint(config["host"], config.get("port", 5432), destination=True)
-        self._schema = None if namespaces_only else config.get("schema", "public")
+        self._schema = None if namespaces_only else config.get("schema") or "public"
         self._conn = psycopg2.connect(
             host=config["host"],
             # libpq connects to hostaddr and still checks the TLS certificate against host.
