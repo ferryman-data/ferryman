@@ -129,3 +129,10 @@ The reproduction was `DATAROUTE_WORKER_HEARTBEAT_SECONDS=9999 DATAROUTE_SECRET_K
 - **Now** `python:3.12-slim-bookworm` in all three, so the base and the repository are the same release whatever `slim` follows. The scheduler has no driver; it shares the others' base layers.
 - **Not done, on purpose:** pinning the base images by digest, pinning `msodbcsql18`, and pinning the SQL Server test image to a cumulative update. A digest pin with nothing to move it is an image that never gets its security fixes, which is worse than a floating tag; it belongs with automated updates (#297) and the action pins (#296), as one decision.
 - **Not run here.** CI's `images`, `azure-sql` and `e2e` jobs build all three and run the SQL Server suites on the worker image.
+
+## Interval and batch settings are positive, and the stale threshold is twice the heartbeat (2026-11-11)
+
+- **Found in** the project review (#253): `Settings()` accepted `FERRYMAN_SCHEDULER_INTERVAL_SECONDS=-1`, `FERRYMAN_WORKER_POLL_INTERVAL_SECONDS=0`, `FERRYMAN_BATCH_SIZE=0`, and a stale threshold one second above the heartbeat. By trace, not run: a negative scheduler interval raises from `time.sleep` outside the loop's handler, so the scheduler exits after each tick and restarts for good; a poll interval of 0 has an idle worker query the queue in a tight loop.
+- **Now** the batch size, both intervals, the heartbeat and the threshold are `gt=0`, and the threshold must be at least twice the heartbeat, so one late beat never re-queues a live run. The process refuses to start otherwise, as it already did for a heartbeat above the threshold.
+- **Two processes, one pair.** The worker reads the heartbeat and the scheduler the threshold, and each validates only its own environment: a worker beating every 300 s beside a scheduler with a 120 s threshold both start, and every run over two minutes is reclaimed. Nothing in one process can see the other's setting, so the guide and `CLAUDE.md` now say to set both on both. That is documentation, not a check.
+- **An upgrade can refuse to start** where the threshold was set between one and two heartbeats. The defaults (30 and 600) are unaffected.
