@@ -931,7 +931,8 @@ class AzureSqlDestination(BaseDestination):
             except pyodbc.Error:
                 self._conn.rollback()
 
-        kept = _kept_name(name, set(existing) | set(_CURATED))
+        # Read now: a rebuild earlier in this run has taken a name `existing` doesn't have.
+        kept = _kept_name(name, set(self._columns(schema, table)) | set(_CURATED))
         marks = self._marks(schema, table)
         try:
             self._run("EXEC sp_rename ?, ?, N'COLUMN'", f"{final}.{col}", kept)

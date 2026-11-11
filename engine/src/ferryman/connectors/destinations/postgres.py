@@ -772,6 +772,9 @@ class PostgresDestination(BaseDestination):
         # Columns new to the table this run: their existing rows have no value, so NOT NULL isn't
         # mirrored onto them.
         added: set[str] = set()
+        # Every column name the table has or this run gives it, so that two rebuilt columns
+        # whose long names share a beginning never get one kept name.
+        taken = set(existing) | {_CURATED_TS, _CURATED_DELETED}
 
         # Curated extraction-timestamp column — add to a pre-existing table if absent
         # (nullable; historical rows have no value).
@@ -806,6 +809,7 @@ class PostgresDestination(BaseDestination):
                 )
                 changes.append({"column": name, "change": "added", "to": target})
                 added.add(name)
+                taken.add(name)
             elif existing[name] != target:
                 if _is_widening(existing[name], target) and _widening_alter_keeps_values(
                     existing[name], target
@@ -824,10 +828,11 @@ class PostgresDestination(BaseDestination):
                     pass
                 else:
                     changes.append(self._rebuild_column(
-                        cur, schema, table, name, existing, target, pk_cols, type_change
+                        cur, schema, table, name, existing, target, pk_cols, type_change, taken
                     ))
                     if changes[-1]["change"] == "kept_as":
                         added.add(name)
+                        taken.add(changes[-1]["kept_as"])
 
         # Mirror NOT NULL on columns present in both. PK columns are skipped — their
         # nullability is owned by the key. Added columns stay nullable (existing rows
@@ -1022,7 +1027,7 @@ class PostgresDestination(BaseDestination):
                 f"key columns, then run the pipeline again."
             )
 
-    def _rebuild_column(self, cur, schema, table, name, existing, target, pk_cols, type_change):
+    def _rebuild_column(self, cur, schema, table, name, existing, target, pk_cols, type_change, taken):
         current = existing[name]
         if type_change != TypeChangePolicy.REBUILD:
             raise PipelineConfigError(
@@ -1036,12 +1041,18 @@ class PostgresDestination(BaseDestination):
                 f"It is part of the primary key, which a rebuild never changes: change the "
                 f"destination column yourself."
             )
-        if self._used_by_view(cur, schema, table, name):
-            # Postgres refuses to retype a column a view reads, and a rename would leave the view
-            # reading the old values for good.
+        dependent = self._dependent(cur, schema, table, name)
+        if dependent:
+            # Postgres refuses to retype a column a view, a generated column, a trigger or a
+            # policy reads, and a rename would leave it reading the old values for good.
+            kind, what = dependent
             raise PipelineConfigError(
                 f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target}, "
-                f"and a view uses the column. Drop or change the view, then run the pipeline again."
+                + (
+                    "and a view uses the column. Drop or change the view, then run the pipeline again."
+                    if kind == "pg_rewrite"
+                    else f"and {what} uses the column. Drop or change it, then run the pipeline again."
+                )
             )
         final_ident = sql.Identifier(schema, table)
         # Converted in place only when no stored value changes: every value must convert and
@@ -1068,12 +1079,21 @@ class PostgresDestination(BaseDestination):
                     )
             except _NOT_CONVERTIBLE:
                 lossless = False
+            except (errors.FeatureNotSupported, errors.UndefinedObject) as exc:
+                # Something else of the table's stands in the way (an index the new type has no
+                # ordering for). Renaming the column would leave it on the old values.
+                cur.execute("ROLLBACK TO SAVEPOINT dr_convert")
+                raise PipelineConfigError(
+                    f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target}, "
+                    f"and the database refused to change the column: {exc.diag.message_primary}. "
+                    f"Change what depends on the column, then run the pipeline again."
+                ) from None
             if lossless:
                 cur.execute("RELEASE SAVEPOINT dr_convert")
                 return {"column": name, "change": "converted", "from": current, "to": target}
             cur.execute("ROLLBACK TO SAVEPOINT dr_convert")
 
-        kept = _kept_name(name, set(existing) | {_CURATED_TS, _CURATED_DELETED})
+        kept = _kept_name(name, taken)
         cur.execute(
             sql.SQL("ALTER TABLE {} RENAME COLUMN {} TO {}").format(
                 final_ident, sql.Identifier(name), sql.Identifier(kept)
@@ -1099,16 +1119,21 @@ class PostgresDestination(BaseDestination):
         )
         return {"column": name, "change": "kept_as", "from": current, "to": target, "kept_as": kept}
 
-    def _used_by_view(self, cur, schema: str, table: str, column: str) -> bool:
+    def _dependent(self, cur, schema: str, table: str, column: str) -> tuple[str, str] | None:
+        # Something that reads the column and would follow a rename of it: a view's rule,
+        # another column generated from it, a trigger or a row-security policy. The catalog
+        # they are in, and the database's own words for the first one found.
         cur.execute(
-            "SELECT 1 FROM pg_depend d JOIN pg_attribute a "
+            "SELECT d.classid::regclass::text, pg_describe_object(d.classid, d.objid, d.objsubid) "
+            "FROM pg_depend d JOIN pg_attribute a "
             "ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid "
-            "WHERE d.classid = 'pg_rewrite'::regclass "
+            "WHERE d.classid IN ('pg_rewrite'::regclass, 'pg_attrdef'::regclass, "
+            "'pg_trigger'::regclass, 'pg_policy'::regclass) AND d.deptype = 'n' "
             "AND d.refobjid = to_regclass(format('%%I.%%I', %s::text, %s::text)) "
-            "AND a.attname = %s LIMIT 1",
+            "AND a.attname = %s ORDER BY d.classid = 'pg_rewrite'::regclass DESC LIMIT 1",
             (schema, table, column),
         )
-        return cur.fetchone() is not None
+        return cur.fetchone()
 
     def _marks(self, cur, schema: str, table: str) -> dict[str, str]:
         cur.execute(

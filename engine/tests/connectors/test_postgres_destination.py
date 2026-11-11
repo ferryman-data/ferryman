@@ -2502,3 +2502,41 @@ def test_a_partitioned_table_whose_key_lacks_its_partition_column_is_a_config_er
     )
     with pytest.raises(PipelineConfigError, match="partitioned table's key must include the columns it is partitioned by"):
         _prepare_table(pg_config)
+
+
+@pytest.mark.parametrize("stored", ["abc", "12"])
+@pytest.mark.parametrize("ddl, what", [
+    ("ALTER TABLE users ADD COLUMN val_len int GENERATED ALWAYS AS (length(val)) STORED", "default value for column val_len"),
+    ("CREATE TRIGGER users_t BEFORE UPDATE OF val ON users FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()", "trigger users_t"),
+    ("ALTER TABLE users ENABLE ROW LEVEL SECURITY; CREATE POLICY users_p ON users USING (val <> 'x')", "policy users_p"),
+])
+def test_rebuild_refuses_a_column_anything_else_reads(pg_config, ddl, what, stored):
+    # A rename left a generated column reading the kept values for good, NULL for every new row;
+    # with values that convert, the in-place change failed on each as FAILED (#329).
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)", f"INSERT INTO users VALUES (1, '{stored}')", ddl)
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": "integer"})
+    with pytest.raises(PipelineConfigError, match=f"and {what}.* uses the column. Drop or change it"):
+        _prepare_with(pg_config, schema)
+    assert _col_type(pg_config, "users", "val") == "text"
+
+
+def test_rebuild_says_so_when_the_database_refuses_the_change_for_another_reason(pg_config):
+    # An index the new type has no ordering for: not a dependent the catalog query names.
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)", "INSERT INTO users VALUES (1, '12')",
+          "CREATE INDEX users_val ON users (val)")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": "json"})
+    with pytest.raises(PipelineConfigError, match="the database refused to change the column"):
+        _prepare_with(pg_config, schema)
+    assert _col_type(pg_config, "users", "val") == "text"
+
+
+def test_two_long_columns_rebuilt_in_one_run_get_kept_names_of_their_own(pg_config):
+    a = "measurement_of_the_ambient_temperature_in_the_warehouse_zone_a"
+    b = "measurement_of_the_ambient_temperature_in_the_warehouse_zone_b"
+    _exec(pg_config, f'CREATE TABLE users (id int PRIMARY KEY, "{a}" text, "{b}" text)',
+          "INSERT INTO users VALUES (1, 'abc', 'def')")
+    schema = SourceSchema(stream="users", columns={"id": "integer", a: "integer", b: "integer"})
+    changes = _prepare_with(pg_config, schema).changes
+    kept = [c["kept_as"] for c in changes if c["change"] == "kept_as"]
+    assert len(kept) == 2 and len(set(kept)) == 2 and kept[1].endswith("_2")
+    assert set(kept) <= _cols(pg_config, "users")
