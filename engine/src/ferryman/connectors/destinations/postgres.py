@@ -1126,20 +1126,26 @@ class PostgresDestination(BaseDestination):
         # row is left out of the upsert, so a row read again unchanged is not rewritten and its
         # _extracted_at stays (when the row last changed). `values` maps each data column to
         # the expression staged for it. Each is compared as the final column's own type, as the
-        # insert would store it; a type with no default btree ordering (json, xml, the
-        # geometric types, whose = compares areas, arrays and enums through their polymorphic
-        # classes) is compared by its text, which two different stored values never share.
+        # insert would store it, and as it is stored, never as its = decides:
+        # - a type with no default btree ordering (json, xml, the geometric types, whose =
+        #   compares areas, arrays and enums through their polymorphic classes) by its text,
+        #   which two different stored values never share;
+        # - text of any kind by its text under "C": a column's own collation can be one that
+        #   calls 'a' and 'A' equal;
+        # - an interval by its text: '1 month' = '30 days'.
+        # A numeric stays compared by value (1.0 is 1.00).
         # `live`: a row marked deleted counts as changed, since the upsert brings it back.
         cur.execute(
-            "SELECT a.attname, format_type(a.atttypid, a.atttypmod), EXISTS ("
+            "SELECT a.attname, format_type(a.atttypid, a.atttypmod), t.typcollation <> 0, "
+            "t.typname <> 'interval' AND EXISTS ("
             "SELECT 1 FROM pg_opclass oc JOIN pg_am am ON am.oid = oc.opcmethod "
             "WHERE oc.opcintype = a.atttypid AND oc.opcdefault AND am.amname = 'btree') "
             "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
-            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_type t ON t.oid = a.atttypid "
             "WHERE n.nspname = %s AND c.relname = %s AND a.attnum > 0 AND NOT a.attisdropped",
             (final_schema, final_table),
         )
-        types = {name: (declared, ordered) for name, declared, ordered in cur.fetchall()}
+        types = {name: (declared, collated, ordered) for name, declared, collated, ordered in cur.fetchall()}
         same = [
             sql.SQL("u.{c} = ({v})::{t}").format(
                 c=sql.Identifier(c), v=values[c], t=sql.SQL(types[c][0]),
@@ -1149,13 +1155,15 @@ class PostgresDestination(BaseDestination):
         for c, value in values.items():
             if c in pk:
                 continue
-            declared, ordered = types[c]
+            declared, collated, ordered = types[c]
             staged = sql.SQL("({})::{}").format(value, sql.SQL(declared))
-            same.append(
-                sql.SQL("u.{c} IS NOT DISTINCT FROM {v}").format(c=sql.Identifier(c), v=staged)
-                if ordered else
-                sql.SQL("u.{c}::text IS NOT DISTINCT FROM ({v})::text").format(c=sql.Identifier(c), v=staged)
-            )
+            if collated:
+                form = 'u.{c}::text COLLATE "C" IS NOT DISTINCT FROM ({v})::text COLLATE "C"'
+            elif ordered:
+                form = "u.{c} IS NOT DISTINCT FROM {v}"
+            else:
+                form = "u.{c}::text IS NOT DISTINCT FROM ({v})::text"
+            same.append(sql.SQL(form).format(c=sql.Identifier(c), v=staged))
         if live:
             same.append(sql.SQL("u.{} IS NULL").format(sql.Identifier(_CURATED_DELETED)))
         return sql.SQL("EXISTS (SELECT 1 FROM {final} u WHERE {same})").format(

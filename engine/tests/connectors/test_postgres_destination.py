@@ -1698,12 +1698,13 @@ def test_merge_tells_a_changed_value_from_the_same_one(pg_config, first, second,
 _EVERY_TYPE = {
     "id": "integer", "n": "numeric(12,4)", "f": "double precision", "t": "text", "v": "character varying(20)",
     "c": "character(4)", "b": "boolean", "d": "date", "ts": "timestamp with time zone", "u": "uuid",
-    "raw": "bytea", "j": "json", "jb": "jsonb", "a": "integer[]", "x": "xml", "p": "point",
+    "raw": "bytea", "j": "json", "jb": "jsonb", "a": "integer[]", "x": "xml", "p": "point", "i": "interval",
 }
 _EVERY_VALUE = {
     "id": 1, "n": "12.5000", "f": 0.1, "t": "héllo", "v": "abc", "c": "ab", "b": True, "d": "2026-01-02",
     "ts": "2026-01-02 03:04:05+00", "u": "6f1b6b0e-1c1f-4c0e-9f43-0a4b9a8d7c11", "raw": "\\x00ff",
     "j": '{"a": 1,  "b": [1, 2]}', "jb": '{"b": 2, "a": 1}', "a": "{1,2,3}", "x": "<a>1</a>", "p": "(1,2)",
+    "i": "1 mon",
 }
 
 
@@ -1734,10 +1735,37 @@ def test_a_row_of_every_kind_of_column_read_again_is_not_rewritten(pg_config):
     ("n", "12.5001"), ("f", 0.2), ("t", "hello"), ("v", "abd"), ("c", "ac"), ("b", False), ("d", "2026-01-03"),
     ("ts", "2026-01-02 03:04:06+00"), ("u", "6f1b6b0e-1c1f-4c0e-9f43-0a4b9a8d7c12"), ("raw", "\\x00fe"),
     ("j", '{"a": 2}'), ("jb", '{"a": 2}'), ("a", "{1,2,4}"), ("x", "<a>2</a>"), ("p", "(1,3)"),
+    # Equal to Postgres's =, and another value: a month is not always 30 days.
+    ("i", "30 days"),
 ])
 def test_a_change_in_any_kind_of_column_rewrites_the_row(pg_config, column, value):
     _typed(pg_config, _EVERY_VALUE)
     assert _counts(_typed(pg_config, {**_EVERY_VALUE, column: value})) == (0, 1, 0)
+
+
+def test_a_numeric_written_with_another_scale_is_the_same_value(pg_config):
+    _typed(pg_config, _EVERY_VALUE)
+    assert _counts(_typed(pg_config, {**_EVERY_VALUE, "n": "12.5"})) == (0, 0, 0)
+
+
+def test_a_change_of_case_is_written_to_a_column_whose_collation_ignores_case(pg_config):
+    # The table is the user's own, its column under a collation that calls 'Alice' and 'alice' equal.
+    _exec(
+        pg_config,
+        "CREATE COLLATION ignores_case (provider = icu, locale = 'und-u-ks-level2', deterministic = false)",
+        'CREATE TABLE users (id integer PRIMARY KEY, name text COLLATE ignores_case)',
+    )
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+        _restage(dest, [_rec(1, "alice")])
+        again = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+        _restage(dest, [_rec(1, "alice")])
+        same = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert (again.records_updated, same.records_updated) == (1, 0)
+    assert _rows(pg_config, "SELECT name::bytea FROM users")[0][0].tobytes() == b"alice"
 
 
 def test_a_table_of_only_its_key_writes_nothing_for_a_key_it_has(pg_config):
