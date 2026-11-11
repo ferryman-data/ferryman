@@ -30,6 +30,28 @@ class Endpoint:
     control_plane: bool
 
 
+# Metadata and platform services that sit outside the link-local range: AWS's over IPv6, Azure's
+# WireServer, Alibaba Cloud's and Oracle Cloud's.
+_METADATA = frozenset(
+    ipaddress.ip_address(a) for a in ("fd00:ec2::254", "168.63.129.16", "100.100.100.200", "192.0.0.192")
+)
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
+
+
+def _reaches(address) -> list:
+    # The address, and the IPv4 address an IPv6 one carries inside it (NAT64, 6to4, the old
+    # IPv4-compatible form): a gateway delivers such a packet to the IPv4 host, so a rule
+    # about that host has to see it. The address itself is still what is connected to.
+    out = [address]
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.sixtofour:
+            out.append(address.sixtofour)
+        elif address in _NAT64 or (address in _IPV4_COMPATIBLE and int(address) > 1):
+            out.append(ipaddress.IPv4Address(int(address) & 0xFFFFFFFF))
+    return out
+
+
 def _resolve(host: str, port: int) -> list:
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
@@ -107,14 +129,21 @@ def check_endpoint(host: str, port: int, *, destination: bool = False) -> Endpoi
             raise PipelineConfigError(
                 f"{host} resolves to {address}, which is not a server's address"
             )
-        if address.is_link_local:
-            raise PipelineConfigError(
-                f"{host} resolves to the link-local address {address}; Ferryman does not "
-                f"connect to link-local addresses"
-            )
+        for reached in _reaches(address):
+            if reached.is_link_local:
+                raise PipelineConfigError(
+                    f"{host} resolves to the link-local address {reached}; Ferryman does not "
+                    f"connect to link-local addresses"
+                )
+            if reached in _METADATA:
+                raise PipelineConfigError(
+                    f"{host} resolves to {reached}, a cloud platform's own service address; "
+                    f"Ferryman does not connect to it"
+                )
     settings = Settings()
     address = str(resolved[0][0])
-    if not set(resolved) & _control_plane(settings):
+    reached = {(inner, port) for outer, port in resolved for inner in _reaches(outer)}
+    if not reached & _control_plane(settings):
         return Endpoint(address, control_plane=False)
     # A deployment may opt in to writing results there (FERRYMAN_ALLOW_CONTROL_PLANE_
     # DESTINATION). Never for sources: reading is how secrets and users would leave. The

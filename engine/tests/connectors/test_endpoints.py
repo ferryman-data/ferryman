@@ -18,6 +18,30 @@ def test_link_local_addresses_are_refused():
         check_endpoint("169.254.169.254", 5432)
 
 
+@pytest.mark.parametrize("host", ["64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1", "::169.254.169.254", "::ffff:169.254.169.254"])
+def test_a_link_local_address_carried_inside_an_ipv6_one_is_refused(host):
+    # NAT64, 6to4, IPv4-compatible and IPv4-mapped forms of 169.254.169.254 (#332).
+    with pytest.raises(PipelineConfigError, match="link-local address 169.254.169.254"):
+        check_endpoint(host, 5432)
+
+
+@pytest.mark.parametrize("host", ["fd00:ec2::254", "168.63.129.16", "100.100.100.200", "192.0.0.192", "64:ff9b::a83f:8110"])
+def test_cloud_metadata_addresses_outside_the_link_local_range_are_refused(host):
+    with pytest.raises(PipelineConfigError, match="cloud platform's own service address"):
+        check_endpoint(host, 5432)
+
+
+def test_an_ordinary_address_through_nat64_is_allowed_and_connected_to_as_given():
+    # An IPv6-only network reaches IPv4 databases this way; the gateway's address is what to dial.
+    assert check_endpoint("64:ff9b::a00:5", 5432).address == "64:ff9b::a00:5"
+    assert check_endpoint("::1", 5432).address == "::1"
+
+
+def test_the_control_plane_is_matched_through_an_address_that_carries_its_own():
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint("64:ff9b::7f00:1", 5999)
+
+
 def test_the_control_plane_database_server_is_refused():
     # H-14: any member could point a connection at Ferryman's own database and stream
     # `secrets` / `users` out of it.
