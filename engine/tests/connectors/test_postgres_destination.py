@@ -2418,6 +2418,21 @@ def test_anything_but_a_whole_built_in_type_is_declared_as_text(declared):
     assert _ddl_type(declared) == "text"
 
 
+def test_a_long_run_of_spaces_is_refused_at_once():
+    # The pattern took spaces in four overlapping places and backtracked through them for
+    # seconds before refusing (review of #338).
+    import time
+
+    from ferryman.connectors.destinations.postgres import _ddl_type
+
+    started = time.monotonic()
+    for spaces in (90, 5000):
+        assert _ddl_type("integer" + " " * spaces + "!") == "text"
+        assert _ddl_type("character" + " " * spaces + "varying" + " " * spaces + "!") == "text"
+    assert time.monotonic() - started < 0.5
+    assert _ddl_type("integer" + " " * 200) == "text"
+
+
 def test_a_type_string_that_carries_statements_creates_a_text_column_and_runs_none(pg_config):
     # The source's type string goes into DDL as SQL (#327): a check of its first word let the
     # rest of it run.

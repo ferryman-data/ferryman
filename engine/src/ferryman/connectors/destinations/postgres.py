@@ -103,10 +103,15 @@ def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
 
 # A type as format_type writes a built-in one: a name, a length or precision and scale, a time
 # zone clause, an array's brackets. Nothing else.
+# Matched with runs of spaces already made one: a pattern that takes any number of them between
+# its parts took seconds to refuse a long run of spaces before a character it doesn't allow.
 _TYPE_SHAPE = re.compile(
-    r" *([a-z][a-z ]*?) *(\( *[0-9]+ *(?:, *-?[0-9]+ *)?\))? *((?:with|without) time zone)? *(\[\])? *",
+    r"([a-z]+(?: [a-z]+)*?) ?(\( ?[0-9]+ ?(?:, ?-?[0-9]+ ?)?\))? ?((?:with|without) time zone)? ?(\[\])?",
     re.ASCII | re.IGNORECASE,
 )
+_SPACES = re.compile(" +")
+# Longer than any built-in type's name with its precision.
+_MAX_TYPE_LENGTH = 100
 
 
 def _ddl_type(type_str: str) -> str:
@@ -114,10 +119,12 @@ def _ddl_type(type_str: str) -> str:
     # length/precision. Anything else (enum/domain/composite/custom) is stored as text.
     # The string comes from the source and goes into DDL as SQL, so the whole of it has to be
     # a type and nothing more: a check of the name alone let the rest carry statements.
-    m = _TYPE_SHAPE.fullmatch(type_str)
+    if len(type_str) > _MAX_TYPE_LENGTH:
+        return "text"
+    m = _TYPE_SHAPE.fullmatch(_SPACES.sub(" ", type_str).strip(" "))
     if not m:
         return "text"
-    name = " ".join(m.group(1).lower().split())
+    name = m.group(1).lower()
     base = f"{name} {m.group(3).lower()}" if m.group(3) else name
     return type_str if base in _BUILTIN_BASE else "text"
 
