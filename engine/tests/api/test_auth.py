@@ -66,6 +66,14 @@ def test_session_cookie_is_secure_and_short_lived(client, user):
     assert "max-age=43200" in cookie
 
 
+def test_sign_in_refuses_an_email_or_password_longer_than_one_could_be(client, user):
+    # Neither can match an account, and the limit kept each email whole as a key (#268).
+    long_email = client.post("/auth/login", json={"email": "a" * 400 + "@x.com", "password": "pw"})
+    long_password = client.post("/auth/login", json={"email": user.email, "password": "p" * 1025})
+    assert (long_email.status_code, long_password.status_code) == (422, 422)
+    assert client.app.state.login_throttle._failures == {}
+
+
 def test_login_is_throttled_after_repeated_failures(client, user):
     # M-02: unlimited attempts per account.
     for _ in range(5):

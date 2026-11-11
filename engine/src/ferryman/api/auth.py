@@ -9,7 +9,7 @@ from ferryman.db.models.user import User
 
 def authenticate(session, throttle, client_host: str, payload) -> User:
     key = (client_host, payload.email)
-    retry_after = throttle.retry_after(key)
+    retry_after = throttle.take(key)
     if retry_after is not None:
         raise HTTPException(
             status_code=429,
@@ -20,7 +20,6 @@ def authenticate(session, throttle, client_host: str, payload) -> User:
     # An unknown email still pays for a hash check, or its speed tells which emails exist.
     valid = verify_password(user.password_hash if user else DUMMY_HASH, payload.password)
     if user is None or not valid:
-        throttle.record_failure(key)
         raise HTTPException(status_code=401, detail="Invalid email or password")
     throttle.reset(key)
     return user
@@ -29,7 +28,7 @@ def authenticate(session, throttle, client_host: str, payload) -> User:
 def change_password(session, throttle, client_host: str, user: User, payload) -> None:
     # The sign-in limit's own key: a wrong current password is a password guess too.
     key = (client_host, user.email)
-    retry_after = throttle.retry_after(key)
+    retry_after = throttle.take(key)
     if retry_after is not None:
         raise HTTPException(
             status_code=429,
@@ -38,7 +37,6 @@ def change_password(session, throttle, client_host: str, user: User, payload) ->
         )
     # 400, not 401: the session is fine, and the SPA signs out on any 401 but sign-in's.
     if not verify_password(user.password_hash, payload.current_password):
-        throttle.record_failure(key)
         raise HTTPException(status_code=400, detail="Your current password is incorrect")
     throttle.reset(key)
     # Guarded on the hash and version just checked: a reset landing meanwhile (an admin locking

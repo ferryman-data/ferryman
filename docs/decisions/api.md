@@ -268,3 +268,10 @@ Notes:
 - **The refusal names nothing:** the actor may not hold `connections:view`, so the 403 says only that the role can use connections or cloud credentials theirs can't.
 - **Cost:** one query per model on each of those four actions, reading only the restricted rows' `access_roles`.
 - **Not covered:** an API key's `connection_ids`, which lists only connections its maker can use and is checked when the key is made.
+
+## The sign-in limit counts an attempt before it checks it (2026-11-11)
+
+- **Found in** the project review (#268), reproduced: `authenticate` read the limit, ran the password check (argon2, tens of milliseconds), then recorded the failure. Forty wrong passwords sent at once all read "no failures yet": 40 answers of 401 and none of 429, where the limit means five. `PUT /me/password` had the same shape.
+- **Now** `LoginThrottle.take` counts the attempt under its lock before anything is checked, as `KeyRateLimit.take` already did, and a correct password takes the count back (`reset`). A correct password offered while five wrong ones are still counted is refused, as before.
+- **Bounds:** sign-in took an email and a password of any length, and the limit kept each email whole as a dictionary key for fifteen minutes (a 2 MB email was reproduced as a 2 MB key). `SignInEmail` is capped at 320 as `Email` is, and an offered password at 1,024 as `NewPassword` is; neither longer one could match an account. Both limits now keep at most 10,000 keys, the oldest going first: a flood of new emails costs its sender bounded memory, and each guess it frees on another key costs it thousands of requests.
+- **Still true:** the limits are in-process, so each API replica keeps its own count.

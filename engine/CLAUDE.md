@@ -341,7 +341,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - CSRF: `X-Requested-With` on every non-GET request.
 - **Responses and limits:**
   - 422s return only `loc`/`msg`/`type`.
-  - Login and key limits are in-process (`api/throttle.py`).
+  - Login and key limits are in-process (`api/throttle.py`). Each counts a request before it is checked (`take`), never after, and keeps a bounded number of keys.
   - `/docs` and `/redoc` use relative URLs.
 - `/test`, `/streams`, `/schema` and pipeline delete resolve secrets through `secrets.db_then_env_resolver`, inside their `try`.
 - The API image carries the connector drivers, because it connects for `/test`, `/streams` and `/schema`.
