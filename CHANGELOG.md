@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.20.1](https://github.com/ferryman-data/ferryman/compare/v0.20.0...v0.20.1) (2026-11-11)
+
+
+### Bug fixes
+
+* count a role as a grant of the connections restricted to it ([f04923c](https://github.com/ferryman-data/ferryman/commit/f04923c9c3eb1054ad52305c888c57381748c173)), closes [#265](https://github.com/ferryman-data/ferryman/issues/265)
+* count a sign-in attempt before checking it, and bound what sign-in takes ([f9d766c](https://github.com/ferryman-data/ferryman/commit/f9d766c39a2924a9fffc2a4832ded8ae52c9842b)), closes [#268](https://github.com/ferryman-data/ferryman/issues/268)
+* declare a source's column type only when the whole string is a built-in type ([ea394e6](https://github.com/ferryman-data/ferryman/commit/ea394e6d1a5b5be8cc4154d2928f2cef6dd3ce37)), closes [#327](https://github.com/ferryman-data/ferryman/issues/327)
+* keep a control-plane host's name in use where its hostaddr entry is empty ([0fd6ed1](https://github.com/ferryman-data/ferryman/commit/0fd6ed1aa3fa03bc07e3304ca4ec9e7cddf4054d))
+* keep connections off the control plane through 0.0.0.0 and when its host can't be resolved ([8ac0c41](https://github.com/ferryman-data/ferryman/commit/8ac0c41753ac4bb371c16065bdd64db02eba9f0f)), closes [#325](https://github.com/ferryman-data/ferryman/issues/325)
+* keep live counters when the throttle prunes, and cap the key rate limit too ([d6150ac](https://github.com/ferryman-data/ferryman/commit/d6150ac70dc9bce05d6dea18658c07490a650d33))
+* name the kind of value in a source's error, never the value ([35e8ae2](https://github.com/ferryman-data/ferryman/commit/35e8ae2b6e3756a57fb51a2e5e16ab0ae76e4773)), closes [#257](https://github.com/ferryman-data/ferryman/issues/257)
+* read the control plane's hosts from the arguments the driver is given ([7867b87](https://github.com/ferryman-data/ferryman/commit/7867b87908c0fa5922c34bcdf4de84016ba5c17c))
+* refuse a malformed type string without backtracking through its spaces ([03eae0b](https://github.com/ferryman-data/ferryman/commit/03eae0ba866343fa52a00451d049c9b108272092))
+* refuse cloud metadata addresses outside the link-local range and inside IPv6 ones ([559d95c](https://github.com/ferryman-data/ferryman/commit/559d95c57cbe5726d9fa855643dcd992d8c2b3b8)), closes [#332](https://github.com/ferryman-data/ferryman/issues/332)
+
 ## [0.20.0](https://github.com/ferryman-data/ferryman/compare/v0.19.1...v0.20.0) (2026-11-11)
 
 
