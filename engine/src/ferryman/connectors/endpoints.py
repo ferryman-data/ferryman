@@ -87,11 +87,17 @@ def _control_plane(settings: Settings) -> set:
 def _database_hosts(url) -> list[tuple[str, int]]:
     # Where the driver will connect, from the arguments SQLAlchemy's dialect hands it rather
     # than the URL's own host: a `host` or `port` in the query string replaces the URL's. Then
-    # libpq's reading of them: `hostaddr` is connected to in place of `host`, each is a comma
-    # list, one port serves every host, an empty port is the default, and a host that is a
-    # socket directory, or no host at all, means this machine.
+    # libpq's reading of them: a `hostaddr` entry is connected to in place of its `host` and an
+    # empty one leaves the name in use, each is a comma list, one port serves every host, an
+    # empty port is the default, and a host that is a socket directory, or no host at all,
+    # means this machine.
     args = url.get_dialect()().create_connect_args(url)[1]
-    hosts = str(args.get("hostaddr") or args.get("host") or "").split(",")
+    hosts = str(args.get("host") or "").split(",")
+    addresses = str(args.get("hostaddr") or "").split(",")
+    # libpq refuses lists of different lengths; padded here, so that an address with no host
+    # of its own is guarded all the same.
+    hosts += [""] * (len(addresses) - len(hosts))
+    hosts = [a.strip() or h for h, a in zip(hosts, addresses + [""] * len(hosts))]
     ports = [int(p) if p.strip() else 5432 for p in str(args.get("port") or "").split(",")]
     out = []
     for i, entry in enumerate(hosts):

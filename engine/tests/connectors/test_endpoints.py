@@ -99,6 +99,17 @@ def test_a_host_or_port_in_the_query_replaces_the_urls_own_as_it_does_for_the_dr
     check_endpoint("127.0.0.1", 5432)
 
 
+def test_an_empty_hostaddr_entry_leaves_that_hosts_name_in_use(monkeypatch):
+    # libpq's rule (review of #338): only the entries given replace their hosts.
+    monkeypatch.setenv(
+        "FERRYMAN_DB_URL", "postgresql://u@/ferryman?host=127.0.0.3,db-b.invalid&hostaddr=,127.0.0.2&port=5999,5999"
+    )
+    for host in ("127.0.0.3", "127.0.0.2"):
+        with pytest.raises(PipelineConfigError, match="control-plane"):
+            check_endpoint(host, 5999)
+    check_endpoint("127.0.0.1", 5999)
+
+
 @pytest.mark.parametrize("ports, guarded, free", [
     ("5999,", ("127.0.0.2", 5432), ("127.0.0.2", 5999)),
     (",5999", ("127.0.0.1", 5432), ("127.0.0.1", 5999)),
