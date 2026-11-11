@@ -43,7 +43,7 @@ class LoginThrottle:
             if len(self._failures) > _MAX_KEYS:
                 for k in [k for k in self._failures if not self._recent(k, now)]:
                     del self._failures[k]
-                for k in list(self._failures)[: len(self._failures) - _MAX_KEYS]:
+                for k in list(self._failures)[: max(0, len(self._failures) - _MAX_KEYS)]:
                     del self._failures[k]
             return None
 
@@ -68,13 +68,17 @@ class KeyRateLimit:
             return None
         with self._lock:
             now = self._clock()
-            hits = self._hits.setdefault(key, deque())
+            hits = self._hits.get(key, deque())
             while hits and hits[0] <= now - self._window:
                 hits.popleft()
             if len(hits) >= self._max:
                 return max(1, math.ceil(hits[0] + self._window - now))
             hits.append(now)
+            self._hits.pop(key, None)
+            self._hits[key] = hits
             if len(self._hits) > _MAX_KEYS:
                 for k in [k for k, h in self._hits.items() if not h or h[-1] <= now - self._window]:
+                    del self._hits[k]
+                for k in list(self._hits)[: max(0, len(self._hits) - _MAX_KEYS)]:
                     del self._hits[k]
             return None
