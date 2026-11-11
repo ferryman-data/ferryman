@@ -481,11 +481,16 @@ class RunExecutor:
             self._set_run(run_id, token, **succeeded)
             finished = True
             outcome = "succeeded"
-            ROWS.labels("extracted").inc(records_extracted)
-            for kind in ("inserted", "updated", "deleted"):
-                count = getattr(result, f"records_{kind}")
-                if count is not None:
-                    ROWS.labels(kind).inc(count)
+            # The run is recorded: nothing from here on may fail it. A counter refuses a
+            # negative amount, which a driver's "count unknown" (-1) is.
+            try:
+                ROWS.labels("extracted").inc(records_extracted)
+                for kind in ("inserted", "updated", "deleted"):
+                    count = getattr(result, f"records_{kind}")
+                    if count is not None:
+                        ROWS.labels(kind).inc(count)
+            except Exception:
+                log.warning("Run %s: could not count its rows", run_id, exc_info=True)
             # Nothing reads staging once the apply has committed (a retry re-extracts into a
             # new one). Left until another pipeline's run in the schema dropped it, a pipeline
             # alone in its schema kept a second copy of its last load there for good.
@@ -604,9 +609,15 @@ class RunExecutor:
             )
 
     def _set_run(self, run_id: uuid.UUID, token: uuid.UUID | None, **values) -> None:
+        # Fenced on the token, and on an active status as every other writer of a terminal
+        # status is: a run that ended, by this executor included, is never rewritten.
         result = self._session.execute(
             sa.update(PipelineRun)
-            .where(PipelineRun.id == run_id, PipelineRun.claim_token == token)
+            .where(
+                PipelineRun.id == run_id,
+                PipelineRun.claim_token == token,
+                PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
+            )
             .values(**values)
             .execution_options(synchronize_session=False)
         )

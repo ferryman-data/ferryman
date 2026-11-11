@@ -1776,6 +1776,27 @@ def test_a_succeeded_run_is_counted_with_the_rows_it_moved(session, tenant):
         assert _metric("ferryman_rows_total", kind=kind) == before[kind] + moved
 
 
+def test_a_count_the_metrics_refuse_does_not_fail_a_run_that_succeeded(session, tenant):
+    # A driver's "count unknown" (-1): the counter raised after SUCCEEDED was committed, and the
+    # handler rewrote the run as FAILED, to be retried and alerted on with its data current (#247).
+    failed = _metric("ferryman_runs_finished_total", outcome="failed")
+    run = _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(
+        records_written=1, records_skipped=0, bytes_written=0, records_inserted=-1,
+    ))
+    assert run.status == RunStatus.SUCCEEDED and run.error_message is None
+    assert _metric("ferryman_runs_finished_total", outcome="failed") == failed
+    assert session.get(RunClaim, run.id) is None
+
+
+def test_a_run_that_ended_is_never_rewritten_by_its_own_executor(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    executor = RunExecutor(session=session, registry=MagicMock(), worker_id="w", batch_size=100)
+    executor._set_run(run.id, run.claim_token, status=RunStatus.SUCCEEDED)
+    assert executor._finish(run.id, run.claim_token, RunStatus.FAILED, "late") is False
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED and run.error_message is None
+
+
 def test_counts_a_destination_cannot_tell_are_not_counted_as_zero_rows(session, tenant):
     before = _metric("ferryman_rows_total", kind="inserted")
     _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(1, 0, 0))

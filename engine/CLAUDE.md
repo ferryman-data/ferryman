@@ -233,7 +233,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Extract into staging first; never touch the final table while extracting.
 - **Claim and fencing:**
   - A claim is a status-guarded `UPDATE` plus a `RunClaim` insert and a fresh `claim_token`.
-  - Every executor write to its run is `WHERE id AND claim_token` (`_set_run`). A mismatch means the claim was lost: write nothing more.
+  - Every executor write to its run is `WHERE id AND claim_token` and an active status (`_set_run`). A mismatch means the claim was lost: write nothing more. Nothing after the SUCCEEDED commit may raise into the run's handlers.
   - Never fence on `worker_id`, and never assign a run's status through the ORM.
 - The heartbeat beats from its own thread and connection for the whole of `execute()`. It also enforces the run time limit through `expire()`.
 - **Terminal status:**
