@@ -1780,11 +1780,14 @@ def test_a_count_the_metrics_refuse_does_not_fail_a_run_that_succeeded(session, 
     # A driver's "count unknown" (-1): the counter raised after SUCCEEDED was committed, and the
     # handler rewrote the run as FAILED, to be retried and alerted on with its data current (#247).
     failed = _metric("ferryman_runs_finished_total", outcome="failed")
+    updated = _metric("ferryman_rows_total", kind="updated")
     run = _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(
-        records_written=1, records_skipped=0, bytes_written=0, records_inserted=-1,
+        records_written=1, records_skipped=0, bytes_written=0, records_inserted=-1, records_updated=10,
     ))
     assert run.status == RunStatus.SUCCEEDED and run.error_message is None
     assert _metric("ferryman_runs_finished_total", outcome="failed") == failed
+    # The count that is known still counts.
+    assert _metric("ferryman_rows_total", kind="updated") == updated + 10
     assert session.get(RunClaim, run.id) is None
 
 

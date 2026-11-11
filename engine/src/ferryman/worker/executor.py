@@ -483,12 +483,13 @@ class RunExecutor:
             finished = True
             outcome = "succeeded"
             # The run is recorded: nothing from here on may fail it. A counter refuses a
-            # negative amount, which a driver's "count unknown" (-1) is.
+            # negative amount, which a driver's "count unknown" (-1) is: left out like None,
+            # one by one, so the counts that are known still count.
             try:
                 ROWS.labels("extracted").inc(records_extracted)
                 for kind in ("inserted", "updated", "deleted"):
                     count = getattr(result, f"records_{kind}")
-                    if count is not None:
+                    if count is not None and count >= 0:
                         ROWS.labels(kind).inc(count)
             except Exception:
                 log.warning("Run %s: could not count its rows", run_id, exc_info=True)
