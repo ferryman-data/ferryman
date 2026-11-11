@@ -290,6 +290,66 @@ def test_append_never_rewrites_a_row(lake):
     assert (result.records_inserted, result.records_updated, result.records_skipped) == (1, 0, 1)
 
 
+def _stamp(lake, rid=1):
+    return dict(_rows(lake, columns=("id", "_extracted_at")))[rid]
+
+
+def test_merge_writes_nothing_for_a_row_read_again_unchanged(lake):
+    # A run reads at its watermark again, so its last row comes back every time: it was
+    # rewritten, and committed, whether or not anything in it had changed.
+    _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
+    version, first = _table(lake).version(), _stamp(lake)
+    result, _ = _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    assert (result.records_inserted, result.records_updated, result.records_skipped) == (0, 0, 1)
+    assert _table(lake).version() == version and _stamp(lake) == first
+    result, _ = _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bob"}), _rec({"id": 3, "name": "Cy"})])
+    assert (result.records_inserted, result.records_updated, result.records_skipped) == (1, 1, 1)
+    assert _table(lake).version() == version + 1
+    assert _stamp(lake) == first and _stamp(lake, 2) > first
+
+
+@pytest.mark.parametrize("first, second, changed", [("Ada", None, True), (None, "Ada", True), (None, None, False)])
+def test_merge_tells_a_changed_value_from_the_same_one(lake, first, second, changed):
+    _load(lake, [_rec({"id": 1, "name": first})])
+    result, _ = _load(lake, [_rec({"id": 1, "name": second})])
+    assert result.records_updated == int(changed)
+    assert _rows(lake) == [(1, second)]
+
+
+def test_a_row_of_every_kind_of_column_read_again_is_not_rewritten(lake):
+    schema = SourceSchema(stream="users", columns={
+        "id": "integer", "n": "numeric(12,4)", "f": "double precision", "t": "text", "b": "boolean", "d": "date",
+        "ts": "timestamp with time zone", "nts": "timestamp without time zone", "u": "uuid", "raw": "bytea",
+        "j": "jsonb", "a": "integer[]", "big": "bigint",
+    })
+    row = {
+        "id": 1, "n": Decimal("12.5000"), "f": 0.1, "t": "héllo", "b": True, "d": date(2026, 1, 2),
+        "ts": datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc), "nts": datetime(2026, 1, 2, 3, 4, 5),
+        "u": "6f1b6b0e-1c1f-4c0e-9f43-0a4b9a8d7c11", "raw": b"\x00\xff", "j": JsonText('{"a": 1}'), "a": "{1,2,3}",
+        "big": 2**40,
+    }
+    _load(lake, [_rec(row)], schema=schema)
+    version = _table(lake).version()
+    result, _ = _load(lake, [_rec(row)], schema=schema)
+    assert (result.records_inserted, result.records_updated) == (0, 0)
+    assert _table(lake).version() == version
+    for column, value in [("n", Decimal("12.5001")), ("f", 0.2), ("b", False), ("d", date(2026, 1, 3)),
+                          ("raw", b"\x00\xfe"), ("ts", datetime(2026, 1, 2, 3, 4, 6, tzinfo=timezone.utc)),
+                          ("nts", datetime(2026, 1, 2, 3, 4, 6)), ("j", JsonText('{"a": 2}')), ("big", 2**40 + 1)]:
+        row = {**row, column: value}
+        result, _ = _load(lake, [_rec(row)], schema=schema)
+        assert result.records_updated == 1, column
+
+
+def test_a_row_marked_deleted_that_comes_back_unchanged_is_live_again(lake):
+    soft = DeleteStrategy.SOFT_DELETE
+    _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})], delete=soft)
+    _load(lake, [_rec({"id": 1, "name": "Ada"})], delete=soft)
+    result, _ = _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})], delete=soft)
+    assert (result.records_inserted, result.records_updated, result.records_deleted) == (0, 1, 0)
+    assert [d for _, d in _rows(lake, columns=("id", "_deleted_at"))] == [None, None]
+
+
 def test_replace_overwrites_and_counts_what_it_removed(lake):
     _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
     result, _ = _load(lake, [_rec({"id": 3, "name": "Cy"}), _rec({"id": 3, "name": "Cyd"})], write_mode=WriteMode.REPLACE)
@@ -301,7 +361,7 @@ def test_replace_overwrites_and_counts_what_it_removed(lake):
 def test_hard_delete_removes_and_soft_delete_marks_absent_keys(lake):
     _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
     result, _ = _load(lake, [_rec({"id": 1, "name": "Ada"})], delete=DeleteStrategy.SOFT_DELETE)
-    assert (result.records_updated, result.records_deleted) == (1, 1)
+    assert (result.records_updated, result.records_deleted) == (0, 1)
     assert _rows(lake, columns=("id", "_deleted_at"))[0][1] is None
     assert _rows(lake, columns=("id", "_deleted_at"))[1][1] is not None
     # Marked once: a second run leaves it, and its time, alone.
@@ -470,6 +530,16 @@ def test_changes_upsert_and_delete(lake):
     ])
     assert _rows(lake) == [(1, "Ada2"), (3, "Cy")]
     assert (result.records_inserted, result.records_updated, result.records_deleted) == (1, 1, 1)
+
+
+def test_a_change_batch_writes_nothing_for_a_change_the_table_already_has(lake):
+    # A batch replayed after a lost checkpoint, or an update to a column the pipeline doesn't copy.
+    for delete in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE, DeleteStrategy.IGNORE):
+        _apply(lake, [_rec({"id": 1, "name": "Ada"}, Operation.INSERT)], delete=delete)
+        version, first = _table(lake).version(), _stamp(lake)
+        result = _apply(lake, [_rec({"id": 1, "name": "Ada"}, Operation.UPDATE)], delete=delete)
+        assert (result.records_inserted, result.records_updated, result.records_deleted) == (0, 0, 0), delete
+        assert _table(lake).version() == version and _stamp(lake) == first
 
 
 def test_ignore_skips_deletes_and_keeps_the_last_change_before_one(lake):

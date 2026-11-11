@@ -1055,6 +1055,35 @@ class AzureSqlDestination(BaseDestination):
     def _match(self, pk, left: str = "f", right: str = "l") -> str:
         return " AND ".join(f"{left}.{_qi(c)} = {right}.{_qi(c)}" for c in pk)
 
+    def _differs(self, final_cols: dict, values: dict, revives: bool) -> str | None:
+        # When a matched row is rewritten: a value staged for it differs from the table's, or
+        # (`revives`) the row is marked deleted and the write brings it back. A row read again
+        # unchanged is left as it is, _extracted_at included. `values` maps each column to the
+        # expression written to it, already of the column's type (#dr_latest). EXCEPT compares
+        # NULLs as equal. Text is compared by its bytes: `=` follows the column's collation,
+        # which by default ignores case, and ignores trailing spaces under any collation, so a
+        # change of only those was never written. Types EXCEPT won't compare go the same way.
+        # A datetimeoffset is compared with its offset: 03:00+00:00 and 04:00+01:00 are one
+        # instant, equal to =, and two stored values.
+        def stored(c: str, expr: str) -> str:
+            base = _base(final_cols[c]["type"])
+            if base == "datetimeoffset":
+                return f"{expr}, DATEPART(tz, {expr})"
+            if base in _TEXT or base == "image":
+                return f"CONVERT(varbinary(max), {expr})"
+            if base in ("xml", "text", "ntext"):
+                return f"CONVERT(varbinary(max), CONVERT(nvarchar(max), {expr}))"
+            return expr
+
+        differs = []
+        if values:
+            mine = ", ".join(stored(c, f"f.{_qi(c)}") for c in values)
+            theirs = ", ".join(stored(c, v) for c, v in values.items())
+            differs.append(f"EXISTS (SELECT {mine} EXCEPT SELECT {theirs})")
+        if revives:
+            differs.append(f"f.{_qi(_CURATED_DELETED)} IS NOT NULL")
+        return " OR ".join(differs) or None
+
     def _refill(self, final: str, refill, data_cols, pk) -> int:
         fill = [c for c in refill if c in data_cols and c not in pk]
         if not fill:
@@ -1103,9 +1132,15 @@ class AzureSqlDestination(BaseDestination):
                 if delete_strategy == DeleteStrategy.SOFT_DELETE:
                     # A key in this snapshot is live again.
                     sets.append(f"{_qi(_CURATED_DELETED)} = NULL")
-                updated = self._run(
-                    f"UPDATE f SET {', '.join(sets)} FROM {final} f JOIN #dr_latest l ON {self._match(pk)}"
+                differs = self._differs(
+                    final_cols, {c: f"l.{_qi(c)}" for c in data_cols if c not in pk},
+                    revives=delete_strategy == DeleteStrategy.SOFT_DELETE,
                 )
+                if differs:
+                    updated = self._run(
+                        f"UPDATE f SET {', '.join(sets)} FROM {final} f JOIN #dr_latest l ON {self._match(pk)} "
+                        f"WHERE {differs}"
+                    )
             cols = ", ".join(_qi(c) for c in data_cols)
             # APPEND and REPLACE insert only keys the table lacks; MERGE updated the rest above.
             inserted = self._run(
@@ -1238,11 +1273,15 @@ class AzureSqlDestination(BaseDestination):
             if soft:
                 # A key inserted or updated after its delete is live again.
                 sets.append(f"{deleted_col} = NULL")
-            # Always updated, at least to refresh _extracted_at on a re-applied key.
+            # A change that leaves the row as the table has it (a replayed batch, an update to a
+            # column not copied) writes nothing.
+            differs = self._differs(
+                final_cols, {c: value(c, f"f.{_qi(c)}") for c in update_cols}, revives=soft,
+            )
             updated = self._run(
                 f"UPDATE f SET {', '.join(sets)} FROM {final} f JOIN #dr_latest l "
-                f"ON {self._match(pk)} WHERE {live}"
-            )
+                f"ON {self._match(pk)} WHERE {live} AND ({differs})"
+            ) if differs else 0
             cols = ", ".join(_qi(c) for c in data_cols)
             inserted = self._run(
                 f"INSERT INTO {final} ({cols}, {_qi(_CURATED_TS)}) "

@@ -738,6 +738,39 @@ class AzureBlobDestination(BaseDestination):
     def _on(pk) -> str:
         return " AND ".join(f"t.{_q(c)} = s.{_q(c)}" for c in pk)
 
+    @staticmethod
+    def _differs(values: dict, revives: bool) -> str | None:
+        # When a matched row is rewritten: a value staged for it differs from the table's, or
+        # (`revives`) the row is marked deleted and the write brings it back. A row read again
+        # unchanged is left as it is, _extracted_at included, and a merge that changes no row
+        # makes no commit (measured, deltalake 1.6.6). `values` maps each quoted column to the
+        # expression written to it. None when nothing could differ (a table of only its key).
+        differs = [f"(t.{c} IS DISTINCT FROM {v})" for c, v in values.items()]
+        if revives:
+            differs.append(f"(t.{_q(_CURATED_DELETED)} IS NOT NULL)")
+        return " OR ".join(differs) or None
+
+    def _marks(self, staging_table: str, table, source: str, pk, deletes: bool, absent: bool) -> int:
+        # The rows a SOFT_DELETE merge will mark deleted, counted before it: Delta's metrics
+        # count a marked row as updated, and no longer every matched row is. `deletes`: a
+        # source row whose last change is a delete; `absent`: a row the source no longer has.
+        on = self._on(pk)
+        live = f"(t.{_q(_CURATED_DELETED)} IS NULL)"
+        marks = 0
+        if deletes:
+            marks += self._scalar(
+                staging_table,
+                f"SELECT COUNT(*) AS n FROM final t JOIN ({source}) s ON {on} WHERE (s._dr_operation = 'DELETE') AND {live}",
+                table,
+            )
+        if absent:
+            marks += self._scalar(
+                staging_table,
+                f"SELECT COUNT(*) AS n FROM final t WHERE {live} AND NOT EXISTS (SELECT 1 FROM ({source}) s WHERE {on})",
+                table,
+            )
+        return marks
+
     def merge_to_final(
         self,
         staging_table: str,
@@ -768,6 +801,11 @@ class AzureBlobDestination(BaseDestination):
                     )
                 return WriteResult(0, 0, 0, 0, 0, 0)
 
+            soft = write_mode == WriteMode.MERGE and delete_strategy == DeleteStrategy.SOFT_DELETE
+            marked = (
+                self._marks(staging_table, table, "SELECT * FROM stg", pk, deletes=False, absent=True)
+                if soft else 0
+            )
             latest = self._latest(staging_table, data_cols, pk)
             if write_mode == WriteMode.REPLACE:
                 deleted = table.count()
@@ -778,11 +816,16 @@ class AzureBlobDestination(BaseDestination):
                 values[_q(_CURATED_TS)] = "s._dr_extracted_at"
                 merger = table.merge(latest, predicate=self._on(pk), source_alias="s", target_alias="t")
                 if write_mode == WriteMode.MERGE:
-                    updates = {k: v for k, v in values.items() if k not in {_q(c) for c in pk}}
-                    if delete_strategy == DeleteStrategy.SOFT_DELETE:
+                    keys = {_q(c) for c in pk}
+                    differs = self._differs(
+                        {_q(c): f"s.{_q(c)}" for c in data_cols if _q(c) not in keys}, revives=soft,
+                    )
+                    updates = {k: v for k, v in values.items() if k not in keys}
+                    if soft:
                         # A key present in this snapshot is live again.
                         updates[_q(_CURATED_DELETED)] = "NULL"
-                    merger = merger.when_matched_update(updates=updates)
+                    if differs:
+                        merger = merger.when_matched_update(updates=updates, predicate=differs)
                 else:
                     fill = [c for c in (refill or []) if c in data_cols and c not in pk]
                     if fill:
@@ -804,11 +847,9 @@ class AzureBlobDestination(BaseDestination):
                 inserted = metrics["num_target_rows_inserted"]
                 updated = metrics["num_target_rows_updated"]
                 deleted = metrics["num_target_rows_deleted"]
-                if delete_strategy == DeleteStrategy.SOFT_DELETE:
-                    # Delta counts a row marked deleted as updated. Under MERGE, which SOFT_DELETE
-                    # requires, every matched key is updated: the rest were marked.
-                    matched = metrics["num_source_rows"] - inserted
-                    updated, deleted = matched, updated - matched
+                if soft:
+                    # Delta counts a row marked deleted as updated.
+                    updated, deleted = updated - marked, marked
             self._clear_marks(folder, refill)
         written = inserted + updated
         return WriteResult(
@@ -934,11 +975,9 @@ class AzureBlobDestination(BaseDestination):
                 f"ROW_NUMBER() OVER (PARTITION BY {keys} ORDER BY _dr_seq DESC) AS _dr_rn FROM stg WHERE {where}) "
                 f"WHERE _dr_rn = 1"
             )
-            # Delta counts a row marked deleted as updated: the keys whose last change isn't a delete
-            # are each inserted or updated, so the rest of the updates were marks.
-            live = (
-                self._scalar(staging_table, f"SELECT COUNT(*) AS n FROM ({newest}) WHERE _dr_operation IS DISTINCT FROM 'DELETE'")
-                if soft else None
+            marked = (
+                self._marks(staging_table, table, newest, pk, deletes=True, absent=truncated or full_snapshot)
+                if soft else 0
             )
             latest = self._query(staging_table, newest)
             sets = {}
@@ -960,9 +999,17 @@ class AzureBlobDestination(BaseDestination):
                     predicate=f"(s._dr_operation = 'DELETE') AND (t.{deleted_col} IS NULL)",
                 )
                 sets[deleted_col] = "NULL"
-            merger = merger.when_matched_update(
-                updates=sets, predicate="s._dr_operation IS DISTINCT FROM 'DELETE'" if soft else None
-            ).when_not_matched_insert(updates=inserts, predicate="s._dr_operation IS DISTINCT FROM 'DELETE'")
+            # A change that leaves the row as the table has it (a replayed batch, an update to a
+            # column not copied) writes nothing.
+            differs = self._differs(
+                {c: v for c, v in sets.items() if c not in (_q(_CURATED_TS), deleted_col)}, revives=soft,
+            )
+            if differs:
+                merger = merger.when_matched_update(
+                    updates=sets,
+                    predicate=f"(s._dr_operation IS DISTINCT FROM 'DELETE') AND ({differs})" if soft else differs,
+                )
+            merger = merger.when_not_matched_insert(updates=inserts, predicate="s._dr_operation IS DISTINCT FROM 'DELETE'")
             if delete_strategy == DeleteStrategy.HARD_DELETE and (truncated or full_snapshot):
                 merger = merger.when_not_matched_by_source_delete()
             elif soft and (truncated or full_snapshot):
@@ -976,7 +1023,8 @@ class AzureBlobDestination(BaseDestination):
         inserted, updated = metrics["num_target_rows_inserted"], metrics["num_target_rows_updated"]
         deleted = metrics["num_target_rows_deleted"]
         if soft:
-            updated, deleted = live - inserted, updated - (live - inserted)
+            # Delta counts a row marked deleted as updated.
+            updated, deleted = updated - marked, marked
         return WriteResult(
             records_written=inserted + updated, records_skipped=0, bytes_written=0,
             records_inserted=inserted, records_updated=updated, records_deleted=deleted,

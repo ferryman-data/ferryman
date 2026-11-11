@@ -1,6 +1,6 @@
 import json
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -236,6 +236,66 @@ def test_merge_inserts_updates_and_keeps_the_newest_row_of_a_batch(cfg):
     assert (result.records_inserted, result.records_updated, result.records_skipped) == (1, 1, 1)
 
 
+def _stamp(cfg, rid=1):
+    # As text, in UTC: pyodbc has no type for datetimeoffset, and ISO text sorts as its time does.
+    return _sql(
+        cfg,
+        f"SELECT CONVERT(varchar(40), SWITCHOFFSET(_extracted_at, '+00:00'), 126) FROM {{s}}.users WHERE id = {rid}",
+    )[0][0]
+
+
+def test_merge_writes_nothing_for_a_row_read_again_unchanged(cfg):
+    # A run reads at its watermark again, so its last row comes back every time: it was
+    # rewritten, and counted updated, whether or not anything in it had changed.
+    _load(cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
+    first = _stamp(cfg)
+    result, _ = _load(cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bob"}), _rec({"id": 3, "name": "Cy"})])
+    assert (result.records_inserted, result.records_updated, result.records_skipped) == (1, 1, 1)
+    assert _stamp(cfg) == first and _stamp(cfg, 2) > first
+
+
+@pytest.mark.parametrize("first, second, changed", [
+    ("Ada", None, True),
+    (None, "Ada", True),
+    (None, None, False),
+    # The database's default collation compares these as equal, and = ignores trailing spaces.
+    ("Ada", "ada", True),
+    ("Ada", "Ada ", True),
+])
+def test_merge_tells_a_changed_value_from_the_same_one(cfg, first, second, changed):
+    _load(cfg, [_rec({"id": 1, "name": first})])
+    result, _ = _load(cfg, [_rec({"id": 1, "name": second})])
+    assert result.records_updated == int(changed)
+    assert _sql(cfg, "SELECT name, DATALENGTH(name) FROM {s}.users") == [
+        (second, None if second is None else 2 * len(second)),
+    ]
+    assert _sql(cfg, "SELECT CONVERT(varbinary(max), name) FROM {s}.users") == [
+        (None if second is None else second.encode("utf-16-le"),),
+    ]
+
+
+def test_a_change_of_only_a_times_offset_is_written(cfg):
+    # One instant, equal to SQL Server's =, and another stored value.
+    schema = SourceSchema(stream="users", columns={"id": "integer", "at": "timestamp with time zone"})
+    utc = datetime(2026, 1, 2, 3, 0, tzinfo=timezone.utc)
+    plus_one = utc.astimezone(timezone(timedelta(hours=1)))
+    _load(cfg, [_rec({"id": 1, "at": utc})], schema=schema)
+    same, _ = _load(cfg, [_rec({"id": 1, "at": utc})], schema=schema)
+    moved, _ = _load(cfg, [_rec({"id": 1, "at": plus_one})], schema=schema)
+    assert (same.records_updated, moved.records_updated) == (0, 1)
+    assert _sql(cfg, "SELECT DATEPART(tz, at) FROM {s}.users") == [(60,)]
+
+
+def test_a_row_marked_deleted_that_comes_back_unchanged_is_live_again(cfg):
+    soft = DeleteStrategy.SOFT_DELETE
+    _load(cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})], delete=soft)
+    result, _ = _load(cfg, [_rec({"id": 1, "name": "Ada"})], delete=soft)
+    assert (result.records_updated, result.records_deleted) == (0, 1)
+    result, _ = _load(cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})], delete=soft)
+    assert (result.records_inserted, result.records_updated, result.records_deleted) == (0, 1, 0)
+    assert _sql(cfg, "SELECT COUNT(*) FROM {s}.users WHERE _deleted_at IS NOT NULL") == [(0,)]
+
+
 def test_append_never_rewrites_a_row(cfg):
     _load(cfg, [_rec({"id": 1, "name": "Ada"})], write_mode=WriteMode.APPEND)
     result, _ = _load(cfg, [_rec({"id": 1, "name": "X"}), _rec({"id": 2, "name": "Bo"})],
@@ -411,6 +471,16 @@ def test_changes_upsert_and_delete(cfg):
     ])
     assert _users(cfg) == [(1, "Ada2"), (3, "Cy")]
     assert (result.records_inserted, result.records_updated, result.records_deleted) == (1, 1, 1)
+
+
+def test_a_change_batch_writes_nothing_for_a_change_the_table_already_has(cfg):
+    # A batch replayed after a lost checkpoint, or an update to a column the pipeline doesn't copy.
+    for delete in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE, DeleteStrategy.IGNORE):
+        _apply(cfg, [_rec({"id": 1, "name": "Ada"}, Operation.INSERT)], delete=delete)
+        first = _stamp(cfg)
+        result = _apply(cfg, [_rec({"id": 1, "name": "Ada"}, Operation.UPDATE)], delete=delete)
+        assert (result.records_inserted, result.records_updated, result.records_deleted) == (0, 0, 0), delete
+        assert _stamp(cfg) == first
 
 
 def test_ignore_skips_deletes_and_keeps_the_last_change_before_one(cfg):

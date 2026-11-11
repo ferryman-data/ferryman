@@ -1121,6 +1121,55 @@ class PostgresDestination(BaseDestination):
             for c in pk_cols
         )
 
+    def _unchanged(self, cur, final_schema, final_table, final_ident, pk, values, live=False):
+        # "A row of this key is already in the final table with these values": such a staged
+        # row is left out of the upsert, so a row read again unchanged is not rewritten and its
+        # _extracted_at stays (when the row last changed). `values` maps each data column to
+        # the expression staged for it. Each is compared as the final column's own type, as the
+        # insert would store it, and as it is stored, never as its = decides:
+        # - a type with no default btree ordering (json, xml, the geometric types, whose =
+        #   compares areas, arrays and enums through their polymorphic classes) by its text,
+        #   which two different stored values never share;
+        # - text of any kind by its text under "C": a column's own collation can be one that
+        #   calls 'a' and 'A' equal;
+        # - an interval by its text: '1 month' = '30 days'.
+        # A numeric stays compared by value (1.0 is 1.00).
+        # `live`: a row marked deleted counts as changed, since the upsert brings it back.
+        cur.execute(
+            "SELECT a.attname, format_type(a.atttypid, a.atttypmod), t.typcollation <> 0, "
+            "t.typname <> 'interval' AND EXISTS ("
+            "SELECT 1 FROM pg_opclass oc JOIN pg_am am ON am.oid = oc.opcmethod "
+            "WHERE oc.opcintype = a.atttypid AND oc.opcdefault AND am.amname = 'btree') "
+            "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_type t ON t.oid = a.atttypid "
+            "WHERE n.nspname = %s AND c.relname = %s AND a.attnum > 0 AND NOT a.attisdropped",
+            (final_schema, final_table),
+        )
+        types = {name: (declared, collated, ordered) for name, declared, collated, ordered in cur.fetchall()}
+        same = [
+            sql.SQL("u.{c} = ({v})::{t}").format(
+                c=sql.Identifier(c), v=values[c], t=sql.SQL(types[c][0]),
+            )
+            for c in pk
+        ]
+        for c, value in values.items():
+            if c in pk:
+                continue
+            declared, collated, ordered = types[c]
+            staged = sql.SQL("({})::{}").format(value, sql.SQL(declared))
+            if collated:
+                form = 'u.{c}::text COLLATE "C" IS NOT DISTINCT FROM ({v})::text COLLATE "C"'
+            elif ordered:
+                form = "u.{c} IS NOT DISTINCT FROM {v}"
+            else:
+                form = "u.{c}::text IS NOT DISTINCT FROM ({v})::text"
+            same.append(sql.SQL(form).format(c=sql.Identifier(c), v=staged))
+        if live:
+            same.append(sql.SQL("u.{} IS NULL").format(sql.Identifier(_CURATED_DELETED)))
+        return sql.SQL("EXISTS (SELECT 1 FROM {final} u WHERE {same})").format(
+            final=final_ident, same=sql.SQL(" AND ").join(same),
+        )
+
     def _latest_per_key(self, staging_ident, select_sql, key_cols, where_sql=None):
         # One row per PK, most-recent-by-_dr_seq wins — dedups in-batch duplicate keys.
         keys = sql.SQL(", ").join(sql.Identifier(c) for c in key_cols)
@@ -1172,9 +1221,15 @@ class PostgresDestination(BaseDestination):
 
             conflict = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
             update_cols = [c for c in data_cols if c not in pk]
+            changed = sql.SQL("")
             if write_mode == WriteMode.MERGE:
-                # MERGE always refreshes _extracted_at (data freshness), even for an
-                # all-PK table where there are no business columns to update.
+                # A staged row the table already holds unchanged is never written; one that
+                # differs is rewritten whole, and takes this read's _extracted_at.
+                changed = sql.SQL("WHERE NOT ") + self._unchanged(
+                    cur, final_schema, final_table, final_ident, pk,
+                    {c: sql.SQL("s.{}").format(sql.Identifier(c)) for c in data_cols},
+                    live=delete_strategy == DeleteStrategy.SOFT_DELETE,
+                )
                 set_parts = [
                     sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols
                 ]
@@ -1195,9 +1250,9 @@ class PostgresDestination(BaseDestination):
             inserted, updated = self._upsert_counted(
                 cur,
                 sql.SQL(
-                    "INSERT INTO {final} ({cols}) SELECT {cols} FROM ({latest}) s "
+                    "INSERT INTO {final} ({cols}) SELECT {cols} FROM ({latest}) s {changed} "
                     "ON CONFLICT ({conflict}) {action}"
-                ).format(final=final_ident, cols=insert_cols, latest=latest,
+                ).format(final=final_ident, cols=insert_cols, latest=latest, changed=changed,
                          conflict=conflict, action=action),
             )
             if refill:
@@ -1308,7 +1363,6 @@ class PostgresDestination(BaseDestination):
 
             update_cols = [c for c in data_cols if c not in pk]
             conflict = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
-            # Always DO UPDATE — at minimum to refresh _extracted_at on a re-applied key.
             set_parts = [
                 sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols
             ]
@@ -1360,10 +1414,16 @@ class PostgresDestination(BaseDestination):
                 sql.SQL(
                     "INSERT INTO {final} ({cols}) "
                     "SELECT {values}, l.{ts} FROM ({latest}) l {join} "
-                    "WHERE l._dr_operation IS DISTINCT FROM 'DELETE' "
+                    "WHERE l._dr_operation IS DISTINCT FROM 'DELETE' AND NOT {unchanged} "
                     "ON CONFLICT ({conflict}) {action}"
                 ).format(final=final_ident, cols=insert_cols, values=sql.SQL(", ").join(values),
                          ts=ts_col, latest=latest_values, join=join_final,
+                         # A change that leaves the row as the table has it (a replayed batch, an
+                         # update to a column not copied) writes nothing.
+                         unchanged=self._unchanged(
+                             cur, final_schema, final_table, final_ident, pk,
+                             dict(zip(data_cols, values)), live=soft,
+                         ),
                          conflict=conflict, action=conflict_action),
             )
 
