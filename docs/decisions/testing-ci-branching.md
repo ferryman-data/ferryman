@@ -332,3 +332,12 @@ Issue #106, from the 2026-10-27 audit.
 - **Found in** the project review (#295), the same class as #111. `engine/tests/test_version.py` reads `web/package.json` and `web/package-lock.json`, which the `engine` job's paths didn't list: a `web/`-only pull request that broke that test skipped `engine`, went green, and failed first on `master`. Both files are in the filter now.
 - **Renames.** `git diff --name-only` lists a renamed file under its new path only (checked here: moving `a/f` to `b/f` lists `b/f`), so moving a file out of a directory skipped that directory's job. `--no-renames` lists both paths.
 - **Not done:** a test that finds every path outside `engine/` the engine's tests read and compares them with the filter. Suggested in the issue; the two known files are covered, the next one is not.
+
+## A job that lints the workflows (2026-11-11)
+
+- **Found in** the project review (#300): a pull request touching only `release.yml`, `docs.yml` or `.githooks/pre-push` matched no job's paths and ran no check, and nothing linted the workflows. The release workflow's mistakes showed in real releases (above).
+- **`workflows`** runs on every pull request and push, with no path filter (seconds, no Docker): `actionlint` over every workflow, which runs `shellcheck` on each `run:` block, and `shellcheck` over `web/check-image.sh` and the pre-push hook. Both come through `uvx` from their PyPI wheels (`actionlint-py`, `shellcheck-py`), pinned, since uv is already pinned in CI and the same two commands run on a laptop.
+- **What it found on its first run here:** one unused loop variable in the e2e job's wait. `shellcheck` on the scripts runs at `--severity=warning`: its one info, that `cleanup` in `check-image.sh` is never called, is about a function called by `trap`.
+- **CI has seven jobs now;** `workflows` is never skipped.
+- **Not done:** moving the `release-notes` script into a file with a stubbed test. actionlint and shellcheck check its syntax and expressions, not what it writes.
+- **Checked here:** both commands pass on this commit with those versions. The job itself first runs on this pull request.

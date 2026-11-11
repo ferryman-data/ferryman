@@ -56,6 +56,22 @@ jobs:
             echo "e2e=$(matches '^engine/|^web/')"
           } | tee -a "$GITHUB_OUTPUT"
 
+  # Every workflow and the scripts beside them, on every run: a change to release.yml, docs.yml or
+  # the pre-push hook touches no job's paths, and a mistake in one otherwise shows first in a
+  # release. actionlint runs shellcheck over each `run:` block too.
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.11.29"
+      - run: >-
+          uvx --from actionlint-py==1.7.12.25 actionlint
+          -shellcheck "$(uvx --from shellcheck-py==0.11.0.1 which shellcheck)"
+      - run: uvx --from shellcheck-py==0.11.0.1 shellcheck --severity=warning web/check-image.sh .githooks/pre-push
+
   engine:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
@@ -181,7 +197,7 @@ jobs:
       - run: $COMPOSE up -d --build db demo-db migrate api worker scheduler web
       - name: Wait for the stack
         run: |
-          for i in $(seq 1 90); do
+          for _ in $(seq 1 90); do
             healthy=$($COMPOSE ps --format '{{.Health}}' api worker scheduler | grep -c '^healthy$' || true)
             if [ "$healthy" = 3 ] && curl -sf http://localhost:5180/api/readyz >/dev/null; then exit 0; fi
             sleep 2
