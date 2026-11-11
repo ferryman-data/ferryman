@@ -194,8 +194,17 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
         working-directory: web
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install chromium
         working-directory: web
+      # The browser's system packages, from Ubuntu's archive. The runner image already has the
+      # libraries Chromium needs; what this adds is fonts no spec depends on. So an archive that
+      # can't be reached is a warning, and bounded: it used to fail the job after ten minutes
+      # of apt's own retries, before any spec ran. A library really missing fails the first spec.
+      - name: The browser's system packages
+        working-directory: web
+        run: |
+          if timeout -k 10 180 npx playwright install-deps chromium; then exit 0; fi
+          echo "::warning::Could not install the browser's system packages; running the specs on what the runner has"
       - run: $COMPOSE up -d --build db demo-db migrate api worker scheduler web
       - name: Wait for the stack
         run: |
