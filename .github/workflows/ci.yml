@@ -39,13 +39,16 @@ jobs:
             exit 0
           fi
           # A pull request is checked out as its merge commit, whose first parent is the base.
-          files=$(git diff --name-only HEAD^1 HEAD)
+          # --no-renames: a file moved out of a directory is listed under its old path too, so the
+          # directory that lost it runs its job.
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
           printf '%s\n' "$files"
           shared='^\.github/workflows/ci\.yml$|^\.github/rulesets/|^docker-compose[^/]*\.yml$'
           matches() { grep -qE "$shared|$1" <<<"$files" && echo true || echo false; }
           {
-            # The engine's tests also read the SPA's contracts and release-please's files.
-            echo "engine=$(matches '^engine/|^web/src/.*\.contract\.json$|^\.release-please-manifest\.json$|^release-please-config\.json$')"
+            # The engine's tests also read the SPA's contracts and package files (tests/test_version.py)
+            # and release-please's files.
+            echo "engine=$(matches '^engine/|^web/src/.*\.contract\.json$|^web/package(-lock)?\.json$|^\.release-please-manifest\.json$|^release-please-config\.json$')"
             echo "azure_sql=$(matches '^engine/')"
             echo "images=$(matches '^engine/')"
             echo "web=$(matches '^web/')"

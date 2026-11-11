@@ -326,3 +326,9 @@ Issue #106, from the 2026-10-27 audit.
 - **The `lock` job** fails unless its `uv lock` changed exactly one line, the project's version.
 - **The release PR's first run fails by design,** as it already did on `tests/test_version.py`: release-please bumps `pyproject.toml`, and the lock agrees only after the `lock` job's push.
 - **Checked here:** `uv lock --check` and `uv sync --locked --dry-run` pass on this commit. The image builds were not run (no Docker); CI's `images`, `azure-sql` and `e2e` jobs build all three.
+
+## The path filters: package files and renames (2026-11-11)
+
+- **Found in** the project review (#295), the same class as #111. `engine/tests/test_version.py` reads `web/package.json` and `web/package-lock.json`, which the `engine` job's paths didn't list: a `web/`-only pull request that broke that test skipped `engine`, went green, and failed first on `master`. Both files are in the filter now.
+- **Renames.** `git diff --name-only` lists a renamed file under its new path only (checked here: moving `a/f` to `b/f` lists `b/f`), so moving a file out of a directory skipped that directory's job. `--no-renames` lists both paths.
+- **Not done:** a test that finds every path outside `engine/` the engine's tests read and compares them with the filter. Suggested in the issue; the two known files are covered, the next one is not.
