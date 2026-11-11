@@ -2451,3 +2451,173 @@ def test_a_type_string_that_carries_statements_creates_a_text_column_and_runs_no
     assert _col_type(pg_config, "users", "name") == "text"
     tables = {r[0] for r in _rows(pg_config, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")}
     assert "victim" in tables and "pwned" not in tables
+
+
+def _prepare_table(pg_config, table="users", schema=SCHEMA, pk=PK):
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        return dest.prepare_staging_table(STAGING, table, schema, pk)
+    finally:
+        dest.close()
+
+
+@pytest.mark.parametrize("ddl, kind", [
+    ("CREATE VIEW users AS SELECT * FROM base", "a view"),
+    ("CREATE MATERIALIZED VIEW users AS SELECT * FROM base", "a materialized view"),
+    ("CREATE INDEX users ON base (name)", "an index"),
+    ("CREATE SEQUENCE users", "a sequence"),
+    ("CREATE TYPE users AS (id int, name text)", "a type"),
+])
+def test_a_target_name_held_by_something_that_is_not_a_table_is_a_config_error(pg_config, ddl, kind):
+    # Each was taken for an existing table and altered (#328): WrongObjectType, FAILED and retried.
+    _exec(pg_config, "CREATE TABLE base (id int PRIMARY KEY, name text)", ddl)
+    with pytest.raises(PipelineConfigError, match=f"public.users is {kind}: name another destination table"):
+        _prepare_table(pg_config)
+
+
+def test_an_identity_column_the_source_lacks_keeps_its_not_null_and_the_run_goes_on(pg_config):
+    # DROP NOT NULL on it failed every run of a table someone added a row number to.
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text, row_no bigint GENERATED ALWAYS AS IDENTITY)")
+    dest = _prepared_dest(pg_config, [_rec(1, "a"), _rec(2, "b")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT id, name, row_no IS NOT NULL FROM users ORDER BY id") == [(1, "a", True), (2, "b", True)]
+
+
+def test_a_deferrable_key_is_a_config_error_naming_the_constraint(pg_config):
+    # ON CONFLICT refuses a deferrable constraint as its arbiter, and a second index doesn't help.
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY DEFERRABLE, name text)")
+    with pytest.raises(PipelineConfigError, match="constraint users_pkey is DEFERRABLE"):
+        _prepare_table(pg_config)
+
+
+def test_a_partitioned_table_whose_key_lacks_its_partition_column_is_a_config_error(pg_config):
+    _exec(
+        pg_config,
+        "CREATE TABLE users (id int, name text, region text) PARTITION BY LIST (region)",
+        "CREATE TABLE users_a PARTITION OF users DEFAULT",
+    )
+    with pytest.raises(PipelineConfigError, match="partitioned table's key must include the columns it is partitioned by"):
+        _prepare_table(pg_config)
+
+
+@pytest.mark.parametrize("stored", ["abc", "12"])
+@pytest.mark.parametrize("ddl, what", [
+    ("ALTER TABLE users ADD COLUMN val_len int GENERATED ALWAYS AS (length(val)) STORED", "default value for column val_len"),
+    ("CREATE TRIGGER users_t BEFORE UPDATE OF val ON users FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()", "trigger users_t"),
+    ("ALTER TABLE users ENABLE ROW LEVEL SECURITY; CREATE POLICY users_p ON users USING (val <> 'x')", "policy users_p"),
+])
+def test_rebuild_refuses_a_column_anything_else_reads(pg_config, ddl, what, stored):
+    # A rename left a generated column reading the kept values for good, NULL for every new row;
+    # with values that convert, the in-place change failed on each as FAILED (#329).
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)", f"INSERT INTO users VALUES (1, '{stored}')", ddl)
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": "integer"})
+    with pytest.raises(PipelineConfigError, match=f"and {what}.* uses the column. Drop or change it"):
+        _prepare_with(pg_config, schema)
+    assert _col_type(pg_config, "users", "val") == "text"
+
+
+def test_rebuild_says_so_when_the_database_refuses_the_change_for_another_reason(pg_config):
+    # An index the new type has no ordering for: not a dependent the catalog query names.
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)", "INSERT INTO users VALUES (1, '12')",
+          "CREATE INDEX users_val ON users (val)")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": "json"})
+    with pytest.raises(PipelineConfigError, match="the database refused to change the column"):
+        _prepare_with(pg_config, schema)
+    assert _col_type(pg_config, "users", "val") == "text"
+
+
+def test_two_long_columns_rebuilt_in_one_run_get_kept_names_of_their_own(pg_config):
+    a = "measurement_of_the_ambient_temperature_in_the_warehouse_zone_a"
+    b = "measurement_of_the_ambient_temperature_in_the_warehouse_zone_b"
+    _exec(pg_config, f'CREATE TABLE users (id int PRIMARY KEY, "{a}" text, "{b}" text)',
+          "INSERT INTO users VALUES (1, 'abc', 'def')")
+    schema = SourceSchema(stream="users", columns={"id": "integer", a: "integer", b: "integer"})
+    changes = _prepare_with(pg_config, schema).changes
+    kept = [c["kept_as"] for c in changes if c["change"] == "kept_as"]
+    assert len(kept) == 2 and len(set(kept)) == 2 and kept[1].endswith("_2")
+    assert set(kept) <= _cols(pg_config, "users")
+
+
+def test_an_empty_schema_setting_is_the_default_schema(pg_config):
+    # effective_namespace reads "" as public (the collision check, the Catalog, the wizard) while
+    # the connector used the empty name, and every statement failed (#330).
+    dest = PostgresDestination()
+    dest.connect({**pg_config, "schema": ""})
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT schemaname FROM pg_tables WHERE tablename = 'users'") == [("public",)]
+
+
+def test_drop_final_table_gives_up_on_a_lock_instead_of_hanging(pg_config):
+    # Deleting a pipeline with its table waited without limit behind a session reading the
+    # table, and every new reader queued behind the waiting drop (#331).
+    import time
+
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    reader = psycopg2.connect(**pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        with reader.cursor() as cur:
+            cur.execute("SELECT count(*) FROM public.users")  # holds ACCESS SHARE
+        started = time.monotonic()
+        with pytest.raises(RuntimeError, match="another session is using the table"):
+            dest.drop_final_table("users")
+        assert time.monotonic() - started < 15
+        assert _rows(pg_config, "SELECT to_regclass('public.users')")[0][0] is not None
+        reader.rollback()
+        dest.drop_final_table("users")
+        assert _rows(pg_config, "SELECT to_regclass('public.users')")[0][0] is None
+    finally:
+        reader.close()
+        dest.close()
+
+
+def test_the_catalog_shows_the_key_of_a_table_whose_key_is_ferrymans_index(pg_config):
+    # A table that existed without a primary key gets Ferryman's unique index, the key the
+    # pipeline dedups on; the Catalog showed it as having no key (#333).
+    _exec(pg_config, "CREATE TABLE users (name text, id int)")
+    _prepare_table(pg_config)
+    dest = _catalog(pg_config)
+    try:
+        assert dest.describe_table("public", "users").key == ["id"]
+    finally:
+        dest.close()
+
+
+def test_the_catalog_shows_no_key_for_a_table_with_some_other_unique_index(pg_config):
+    _exec(pg_config, "CREATE TABLE notes (id int, body text)", "CREATE UNIQUE INDEX notes_id ON notes (id)")
+    dest = _catalog(pg_config)
+    try:
+        assert dest.describe_table("public", "notes").key == []
+    finally:
+        dest.close()
+
+
+@pytest.mark.parametrize("ddl", ["CREATE TYPE users AS ENUM ('active')", "CREATE DOMAIN users AS text"])
+def test_a_target_name_held_by_an_enum_or_a_domain_is_a_config_error(pg_config, ddl):
+    # Neither is a relation, but a table's row type needs the name (review of #341).
+    _exec(pg_config, ddl)
+    try:
+        with pytest.raises(PipelineConfigError, match="public.users is a type: name another destination table"):
+            _prepare_table(pg_config)
+    finally:
+        _exec(pg_config, "DROP TYPE IF EXISTS users CASCADE", "DROP DOMAIN IF EXISTS users CASCADE")
+
+
+def test_a_kept_name_never_takes_the_name_of_a_source_column_yet_to_be_added(pg_config):
+    from ferryman.connectors.destinations.postgres import _kept_name
+
+    clash = _kept_name("val", set())
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)", "INSERT INTO users VALUES (1, 'abc')")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "val": "integer", clash: "text"})
+    changes = _prepare_with(pg_config, schema).changes
+    kept = [c["kept_as"] for c in changes if c["change"] == "kept_as"]
+    assert kept == [f"{clash}_2"]
+    assert {clash, f"{clash}_2", "val"} <= _cols(pg_config, "users")

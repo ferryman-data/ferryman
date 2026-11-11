@@ -364,7 +364,7 @@ class AzureSqlDestination(BaseDestination):
         # Not pinned to the checked address, as AzureSqlSource: Azure SQL refuses a login made to
         # an IP address.
         check_endpoint(config["server"], config.get("port", 1433), destination=True)
-        self._schema = config.get("schema", "dbo")
+        self._schema = config.get("schema") or "dbo"
         self._conn = open_connection(config, self.cloud_token)
 
     def _cursor(self):
@@ -658,7 +658,9 @@ class AzureSqlDestination(BaseDestination):
                 # The destination column already holds every value of the source's.
                 pass
             else:
-                changes.append(self._rebuild(schema, table, name, existing, target, pk, type_change))
+                changes.append(self._rebuild(
+                    schema, table, name, existing, target, pk, type_change, set(source_schema.columns)
+                ))
                 if changes[-1]["change"] == "kept_as":
                     added.add(name)
 
@@ -890,7 +892,7 @@ class AzureSqlDestination(BaseDestination):
             by_index.setdefault(index_id, set()).add(name)
         return set(pk) in by_index.values()
 
-    def _rebuild(self, schema, table, name, existing, target, pk, type_change) -> dict:
+    def _rebuild(self, schema, table, name, existing, target, pk, type_change, incoming) -> dict:
         current = existing[name]["type"]
         if type_change != TypeChangePolicy.REBUILD:
             raise PipelineConfigError(
@@ -931,7 +933,9 @@ class AzureSqlDestination(BaseDestination):
             except pyodbc.Error:
                 self._conn.rollback()
 
-        kept = _kept_name(name, set(existing) | set(_CURATED))
+        # Read now: a rebuild earlier in this run has taken a name `existing` doesn't have. And
+        # never the name of a source column this run has yet to add.
+        kept = _kept_name(name, set(self._columns(schema, table)) | incoming | set(_CURATED))
         marks = self._marks(schema, table)
         try:
             self._run("EXEC sp_rename ?, ?, N'COLUMN'", f"{final}.{col}", kept)

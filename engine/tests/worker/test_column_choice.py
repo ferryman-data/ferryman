@@ -144,3 +144,24 @@ def test_a_full_load_needs_no_cursor_in_its_choice(session, tenant):
     run, _ = _run(session, tenant, {"columns": ["id", "name"]}, dst=dst, read_strategy=ReadStrategy.FULL_LOAD)
     assert run.status == RunStatus.SUCCEEDED, run.error_message
     assert [r.data for r in staged] == [{"id": 1, "name": "a"}]
+
+
+LONG = "customer_shipping_address_line_two_as_entered_by_the_customer_at_checkout"
+
+
+def test_a_copied_column_longer_than_the_destination_allows_is_a_config_error_before_any_table(session, tenant):
+    # Checked on every run (#324): a source can grow such a column after the pipeline was made.
+    dst, _ = _dst()
+    dst.max_name_bytes = 63
+    dst.name = "postgres"
+    run, _ = _run(session, tenant, {"cursor_column": "updated_at"}, source=_Source({**COLUMNS, LONG: "text"}), dst=dst)
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "is 73 bytes; postgres allows 63" in run.error_message
+    dst.prepare_staging_table.assert_not_called()
+
+
+def test_a_long_column_left_out_is_no_problem(session, tenant):
+    dst, _ = _dst()
+    dst.max_name_bytes = 63
+    run, _ = _run(session, tenant, CHOSEN, source=_Source({**COLUMNS, LONG: "text"}), dst=dst)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message

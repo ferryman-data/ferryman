@@ -18,6 +18,7 @@ from ferryman.connectors.registry import ConnectorRegistry
 from ferryman.connectors.validation import (
     apply_namespace,
     apply_read_options,
+    check_column_names,
     chosen_columns,
     validate_capabilities,
     validate_chosen_columns,
@@ -302,6 +303,7 @@ class RunExecutor:
             keep = chosen_columns(pipeline.read_config)
             copied = _copied(schema, keep)
             source.copied_columns = list(copied.columns) if keep is not None else None
+            check_column_names(destination, copied.columns)
             prepared = destination.prepare_staging_table(
                 staging_table, target_table, copied, pipeline.primary_key_columns,
                 type_change=pipeline.type_change,

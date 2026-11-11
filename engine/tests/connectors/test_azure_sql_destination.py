@@ -649,6 +649,18 @@ def test_rebuild_and_widening_never_touch_a_key_column(cfg):
     assert _type(cfg, "users", "id") == "int"
 
 
+def test_two_long_columns_rebuilt_in_one_run_get_kept_names_of_their_own(cfg):
+    # Both names are cut to the same 112 characters before the suffix; the second rebuild chose
+    # the name the first had just taken (#329, found on Postgres).
+    a, b = "m" * 119 + "a", "m" * 119 + "b"
+    _load(cfg, [_rec({"id": 1, a: "abc", b: "def"})], write_mode=WriteMode.APPEND,
+          schema=SourceSchema(stream="users", columns={"id": "integer", a: "text", b: "text"}))
+    _, changes = _load(cfg, [_rec({"id": 2, a: 5, b: 6})], write_mode=WriteMode.APPEND, policy=REBUILD,
+                       schema=SourceSchema(stream="users", columns={"id": "integer", a: "integer", b: "integer"}))
+    kept = [c["kept_as"] for c in changes.changes if c["change"] == "kept_as"]
+    assert len(kept) == 2 and len(set(kept)) == 2
+
+
 def test_a_rebuild_keeps_an_indexed_column_it_could_have_converted(cfg):
     # The ALTER fails on the index; the column is kept instead, and its index goes with it.
     _load(cfg, [_rec({"id": 1, "name": "7"})], schema=SourceSchema(

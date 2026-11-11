@@ -2367,6 +2367,27 @@ def test_a_column_list_with_malformed_read_options_is_refused_not_a_500(client, 
     assert check.status_code in (200, 422) and (check.status_code == 422 or check.json()["valid"] is False)
 
 
+def test_pre_flight_refuses_a_copied_column_longer_than_the_destination_allows(client, user, mocker):
+    from ferryman.connectors.base import SourceSchema
+
+    long = "customer_shipping_address_line_two_as_entered_by_the_customer_at_checkout"
+    fake_src = mocker.Mock()
+    fake_src.discover.return_value = SourceSchema(
+        stream="orders", columns={"id": "integer", "updated_at": "timestamptz", long: "text"},
+        not_null={"id"}, primary_key=["id"],
+    )
+    mocker.patch("ferryman.api.pipelines._connected_source", return_value=fake_src)
+    login(client, user)
+    s, d = _connections(client)
+    body = {k: v for k, v in _payload(s, d).items() if k != "name"}
+    errors = client.post("/pipelines/validate", json=body).json()["errors"]
+    assert [e for e in errors if "is 73 bytes; postgres allows 63" in e], errors
+    # Left out, it is no problem.
+    body["read_config"] = {"cursor_column": "updated_at", "columns": ["id", "updated_at"]}
+    errors = client.post("/pipelines/validate", json=body).json()["errors"]
+    assert not [e for e in errors if "bytes" in e], errors
+
+
 def test_pre_flight_refuses_a_column_the_source_does_not_have(client, user, mocker):
     from ferryman.connectors.base import SourceSchema
 

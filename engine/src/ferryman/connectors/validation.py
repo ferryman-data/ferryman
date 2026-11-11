@@ -206,21 +206,33 @@ def check_name_lengths(destination, namespace: str | None, table: str) -> None:
     # refuses one past 128 characters, at the first run: checked in UTF-16 units, as nvarchar
     # counts them (an emoji is two).
     label = (getattr(destination, "namespace_label", "") or "namespace").lower()
+    for what, name in (("table", table), (label, namespace)):
+        if name is not None:
+            _check_name_length(destination, what, name)
+
+
+def check_column_names(destination, columns) -> None:
+    # The same limits for the columns a run copies. Postgres cut a longer name when it made the
+    # table, and the values, staged under the whole name, were stored as NULL; the next run
+    # then tried to add the column again. Unlike the table's name this is checked on every
+    # run: a source can grow a long column later.
+    for name in columns:
+        _check_name_length(destination, "column", name)
+
+
+def _check_name_length(destination, what: str, name: str) -> None:
     for unit, limit, size_of in (
         ("bytes", getattr(destination, "max_name_bytes", None), lambda n: len(n.encode("utf-8"))),
         ("characters", getattr(destination, "max_name_chars", None), lambda n: len(n.encode("utf-16-le")) // 2),
     ):
         if limit is None:
             continue
-        for what, name in (("table", table), (label, namespace)):
-            if name is None:
-                continue
-            size = size_of(name)
-            if size > limit:
-                shown = name if len(name) <= 30 else f"{name[:30]}…"
-                raise PipelineConfigError(
-                    f"The {what} name '{shown}' is {size} {unit}; {destination.name} allows {limit}."
-                )
+        size = size_of(name)
+        if size > limit:
+            shown = name if len(name) <= 30 else f"{name[:30]}…"
+            raise PipelineConfigError(
+                f"The {what} name '{shown}' is {size} {unit}; {destination.name} allows {limit}."
+            )
 
 
 def check_target_table(destination, table: str) -> None:

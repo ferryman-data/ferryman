@@ -433,7 +433,7 @@ class PostgresDestination(BaseDestination):
 
     def _open(self, config: dict, namespaces_only: bool) -> None:
         endpoint = check_endpoint(config["host"], config.get("port", 5432), destination=True)
-        self._schema = None if namespaces_only else config.get("schema", "public")
+        self._schema = None if namespaces_only else config.get("schema") or "public"
         self._conn = psycopg2.connect(
             host=config["host"],
             # libpq connects to hostaddr and still checks the TLS certificate against host.
@@ -530,6 +530,19 @@ class PostgresDestination(BaseDestination):
                     (oid,),
                 )
                 key = [name for (name,) in cur.fetchall()]
+                if not key:
+                    # No primary key, but the key a pipeline dedups on: Ferryman's own unique
+                    # index, made for a table that existed or whose key an edit replaced.
+                    cur.execute(
+                        "SELECT a.attname FROM pg_index i "
+                        "JOIN pg_class ic ON ic.oid = i.indexrelid "
+                        "JOIN pg_attribute a ON a.attrelid = i.indrelid "
+                        "AND a.attnum = ANY ((i.indkey::int2[])[0:i.indnkeyatts - 1]) "
+                        "WHERE i.indrelid = %s AND ic.relname = %s AND i.indisunique AND i.indisvalid "
+                        "ORDER BY array_position(i.indkey::int2[], a.attnum)",
+                        (oid, _unique_index_name(table)),
+                    )
+                    key = [name for (name,) in cur.fetchall()]
         finally:
             self._conn.rollback()
         ours = {_CURATED_TS, _CURATED_DELETED} <= {c.name for c in columns}
@@ -590,20 +603,52 @@ class PostgresDestination(BaseDestination):
         return {name for (name,) in cur.fetchall()}
 
     def _final_columns(self, cur, schema: str, table: str) -> dict[str, str]:
+        # A table's or a partitioned table's columns: a view, an index or a type of the same
+        # name has columns in pg_attribute too, and is nothing a run can write.
         cur.execute(
             "SELECT a.attname, format_type(a.atttypid, a.atttypmod) "
             "FROM pg_attribute a "
             "JOIN pg_class c ON c.oid = a.attrelid "
             "JOIN pg_namespace n ON n.oid = c.relnamespace "
-            "WHERE n.nspname = %s AND c.relname = %s AND a.attnum > 0 AND NOT a.attisdropped "
+            "WHERE n.nspname = %s AND c.relname = %s AND c.relkind IN ('r', 'p') "
+            "AND a.attnum > 0 AND NOT a.attisdropped "
             "ORDER BY a.attnum",
             (schema, table),
         )
         return {name: dtype for name, dtype in cur.fetchall()}
 
+    def _refuse_another_kind(self, cur, schema: str, table: str) -> None:
+        # The name is taken by something that isn't a table. Postgres keeps tables, views,
+        # indexes, sequences and composite types under one set of names.
+        cur.execute(
+            "SELECT c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = %s AND c.relname = %s AND c.relkind NOT IN ('r', 'p')",
+            (schema, table),
+        )
+        found = cur.fetchone()
+        if found:
+            kind = {
+                "v": "a view", "m": "a materialized view", "i": "an index", "I": "an index",
+                "S": "a sequence", "c": "a type", "f": "a foreign table",
+            }.get(found[0], "not a table")
+            raise PipelineConfigError(
+                f"{schema}.{table} is {kind}: name another destination table"
+            )
+
+    def _identity_columns(self, cur, schema: str, table: str) -> set[str]:
+        cur.execute(
+            "SELECT a.attname FROM pg_attribute a "
+            "JOIN pg_class c ON c.oid = a.attrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = %s AND c.relname = %s "
+            "AND a.attnum > 0 AND NOT a.attisdropped AND a.attidentity <> ''",
+            (schema, table),
+        )
+        return {name for (name,) in cur.fetchall()}
+
     def _has_unique_on(self, cur, schema: str, table: str, pk_cols: list[str]) -> bool:
         # Only an index ON CONFLICT (pk) can infer: unique, valid, not partial, no
-        # expressions. Comparing key columns only (the first indnkeyatts), so INCLUDE columns
+        # expressions, and not a deferrable constraint's, which it refuses as an arbiter. Comparing key columns only (the first indnkeyatts), so INCLUDE columns
         # don't hide a usable index. A partial index used to pass, no index got created, and
         # every merge failed.
         cur.execute(
@@ -614,12 +659,36 @@ class PostgresDestination(BaseDestination):
             "JOIN pg_attribute a ON a.attrelid = c.oid "
             "AND a.attnum = ANY((i.indkey::int2[])[0:i.indnkeyatts - 1]) "
             "WHERE n.nspname = %s AND c.relname = %s AND i.indisunique "
-            "AND i.indisvalid AND i.indisready AND i.indpred IS NULL AND i.indexprs IS NULL "
+            "AND i.indisvalid AND i.indisready AND i.indimmediate "
+            "AND i.indpred IS NULL AND i.indexprs IS NULL "
             "GROUP BY i.indexrelid",
             (schema, table),
         )
         target = sorted(pk_cols)
         return any(sorted(cols) == target for (cols,) in cur.fetchall())
+
+    def _refuse_deferrable_key(self, cur, schema: str, table: str, pk_cols: list[str]) -> None:
+        # ON CONFLICT refuses the statement when a deferrable constraint's index is on the
+        # key's columns, whatever other index is: a second, plain index doesn't help.
+        cur.execute(
+            "SELECT con.conname, array_agg(a.attname) "
+            "FROM pg_index i "
+            "JOIN pg_class c ON c.oid = i.indrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "JOIN pg_constraint con ON con.conindid = i.indexrelid AND con.conrelid = c.oid "
+            "JOIN pg_attribute a ON a.attrelid = c.oid "
+            "AND a.attnum = ANY((i.indkey::int2[])[0:i.indnkeyatts - 1]) "
+            "WHERE n.nspname = %s AND c.relname = %s AND i.indisunique AND NOT i.indimmediate "
+            "GROUP BY con.conname",
+            (schema, table),
+        )
+        target = sorted(pk_cols)
+        for constraint, cols in cur.fetchall():
+            if sorted(cols) == target:
+                raise PipelineConfigError(
+                    f"{schema}.{table}'s constraint {constraint} is DEFERRABLE, and rows can't be "
+                    f"merged on a deferrable key: make it NOT DEFERRABLE"
+                )
 
     def prepare_staging_table(
         self,
@@ -683,6 +752,7 @@ class PostgresDestination(BaseDestination):
 
             existing = self._final_columns(cur, final_schema, final_table)
             if not existing:
+                self._refuse_another_kind(cur, final_schema, final_table)
                 final_defs = self._business_defs(current_schema, current_schema.not_null) + [
                     sql.SQL("{} timestamptz NOT NULL DEFAULT now()").format(
                         sql.Identifier(_CURATED_TS)
@@ -695,11 +765,18 @@ class PostgresDestination(BaseDestination):
                     if primary_key_columns
                     else sql.SQL("")
                 )
-                cur.execute(
-                    sql.SQL("CREATE TABLE {} ({}{})").format(
-                        final_ident, sql.SQL(", ").join(final_defs), pk_clause
+                try:
+                    cur.execute(
+                        sql.SQL("CREATE TABLE {} ({}{})").format(
+                            final_ident, sql.SQL(", ").join(final_defs), pk_clause
+                        )
                     )
-                )
+                except errors.DuplicateObject:
+                    # An enum or a domain of the name: not a relation, so not found above, but a
+                    # table's row type needs the same name.
+                    raise PipelineConfigError(
+                        f"{final_schema}.{final_table} is a type: name another destination table"
+                    ) from None
                 changes = SchemaChanges()
             else:
                 changes = self._reconcile_final(
@@ -715,6 +792,10 @@ class PostgresDestination(BaseDestination):
         # Columns new to the table this run: their existing rows have no value, so NOT NULL isn't
         # mirrored onto them.
         added: set[str] = set()
+        # Every column name the table has or this run gives it, so that two rebuilt columns
+        # whose long names share a beginning never get one kept name, and none takes the name
+        # of a source column the loop has yet to add.
+        taken = set(existing) | set(source_schema.columns) | {_CURATED_TS, _CURATED_DELETED}
 
         # Curated extraction-timestamp column — add to a pre-existing table if absent
         # (nullable; historical rows have no value).
@@ -749,6 +830,7 @@ class PostgresDestination(BaseDestination):
                 )
                 changes.append({"column": name, "change": "added", "to": target})
                 added.add(name)
+                taken.add(name)
             elif existing[name] != target:
                 if _is_widening(existing[name], target) and _widening_alter_keeps_values(
                     existing[name], target
@@ -767,10 +849,11 @@ class PostgresDestination(BaseDestination):
                     pass
                 else:
                     changes.append(self._rebuild_column(
-                        cur, schema, table, name, existing, target, pk_cols, type_change
+                        cur, schema, table, name, existing, target, pk_cols, type_change, taken
                     ))
                     if changes[-1]["change"] == "kept_as":
                         added.add(name)
+                        taken.add(changes[-1]["kept_as"])
 
         # Mirror NOT NULL on columns present in both. PK columns are skipped — their
         # nullability is owned by the key. Added columns stay nullable (existing rows
@@ -806,8 +889,10 @@ class PostgresDestination(BaseDestination):
                 )
                 changes.append({"column": name, "change": "not_null_dropped"})
         # Columns are never dropped, but one the source no longer sends must accept NULL:
-        # otherwise every insert fails on it, forever. The curated columns are Ferryman's.
-        for name in existing_nn - set(source_schema.columns) - set(pk_cols):
+        # otherwise every insert fails on it, forever. The curated columns are Ferryman's, and
+        # an identity column fills itself: its NOT NULL can't be dropped, and needn't be.
+        identity = self._identity_columns(cur, schema, table)
+        for name in existing_nn - set(source_schema.columns) - set(pk_cols) - identity:
             if name in (_CURATED_TS, _CURATED_DELETED):
                 continue
             cur.execute(
@@ -826,6 +911,7 @@ class PostgresDestination(BaseDestination):
             and c not in (_CURATED_TS, _CURATED_DELETED)
             and not (marks.get(c) or "").startswith(_KEPT)
         ]
+        self._refuse_deferrable_key(cur, schema, table, pk_cols)
         if pk_cols and not self._has_unique_on(cur, schema, table, pk_cols):
             index_name = _unique_index_name(table)
             self._free_index_name(cur, schema, table, index_name)
@@ -842,6 +928,13 @@ class PostgresDestination(BaseDestination):
                     f"Final table {schema}.{table} has duplicate primary keys; "
                     f"cannot create the unique index required for MERGE/CDC"
                 )
+            except errors.FeatureNotSupported:
+                # A partitioned table takes a unique index only on columns that include its
+                # partition key.
+                raise PipelineConfigError(
+                    f"{schema}.{table} can't have a unique index on {', '.join(pk_cols)}: a "
+                    f"partitioned table's key must include the columns it is partitioned by"
+                ) from None
         return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source)
 
     def _replace_conflicting_key(self, cur, schema, table, pk_cols, source_schema) -> dict | None:
@@ -955,7 +1048,7 @@ class PostgresDestination(BaseDestination):
                 f"key columns, then run the pipeline again."
             )
 
-    def _rebuild_column(self, cur, schema, table, name, existing, target, pk_cols, type_change):
+    def _rebuild_column(self, cur, schema, table, name, existing, target, pk_cols, type_change, taken):
         current = existing[name]
         if type_change != TypeChangePolicy.REBUILD:
             raise PipelineConfigError(
@@ -969,12 +1062,18 @@ class PostgresDestination(BaseDestination):
                 f"It is part of the primary key, which a rebuild never changes: change the "
                 f"destination column yourself."
             )
-        if self._used_by_view(cur, schema, table, name):
-            # Postgres refuses to retype a column a view reads, and a rename would leave the view
-            # reading the old values for good.
+        dependent = self._dependent(cur, schema, table, name)
+        if dependent:
+            # Postgres refuses to retype a column a view, a generated column, a trigger or a
+            # policy reads, and a rename would leave it reading the old values for good.
+            kind, what = dependent
             raise PipelineConfigError(
                 f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target}, "
-                f"and a view uses the column. Drop or change the view, then run the pipeline again."
+                + (
+                    "and a view uses the column. Drop or change the view, then run the pipeline again."
+                    if kind == "pg_rewrite"
+                    else f"and {what} uses the column. Drop or change it, then run the pipeline again."
+                )
             )
         final_ident = sql.Identifier(schema, table)
         # Converted in place only when no stored value changes: every value must convert and
@@ -1001,12 +1100,21 @@ class PostgresDestination(BaseDestination):
                     )
             except _NOT_CONVERTIBLE:
                 lossless = False
+            except (errors.FeatureNotSupported, errors.UndefinedObject) as exc:
+                # Something else of the table's stands in the way (an index the new type has no
+                # ordering for). Renaming the column would leave it on the old values.
+                cur.execute("ROLLBACK TO SAVEPOINT dr_convert")
+                raise PipelineConfigError(
+                    f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target}, "
+                    f"and the database refused to change the column: {exc.diag.message_primary}. "
+                    f"Change what depends on the column, then run the pipeline again."
+                ) from None
             if lossless:
                 cur.execute("RELEASE SAVEPOINT dr_convert")
                 return {"column": name, "change": "converted", "from": current, "to": target}
             cur.execute("ROLLBACK TO SAVEPOINT dr_convert")
 
-        kept = _kept_name(name, set(existing) | {_CURATED_TS, _CURATED_DELETED})
+        kept = _kept_name(name, taken)
         cur.execute(
             sql.SQL("ALTER TABLE {} RENAME COLUMN {} TO {}").format(
                 final_ident, sql.Identifier(name), sql.Identifier(kept)
@@ -1032,16 +1140,21 @@ class PostgresDestination(BaseDestination):
         )
         return {"column": name, "change": "kept_as", "from": current, "to": target, "kept_as": kept}
 
-    def _used_by_view(self, cur, schema: str, table: str, column: str) -> bool:
+    def _dependent(self, cur, schema: str, table: str, column: str) -> tuple[str, str] | None:
+        # Something that reads the column and would follow a rename of it: a view's rule,
+        # another column generated from it, a trigger or a row-security policy. The catalog
+        # they are in, and the database's own words for the first one found.
         cur.execute(
-            "SELECT 1 FROM pg_depend d JOIN pg_attribute a "
+            "SELECT d.classid::regclass::text, pg_describe_object(d.classid, d.objid, d.objsubid) "
+            "FROM pg_depend d JOIN pg_attribute a "
             "ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid "
-            "WHERE d.classid = 'pg_rewrite'::regclass "
+            "WHERE d.classid IN ('pg_rewrite'::regclass, 'pg_attrdef'::regclass, "
+            "'pg_trigger'::regclass, 'pg_policy'::regclass) AND d.deptype = 'n' "
             "AND d.refobjid = to_regclass(format('%%I.%%I', %s::text, %s::text)) "
-            "AND a.attname = %s LIMIT 1",
+            "AND a.attname = %s ORDER BY d.classid = 'pg_rewrite'::regclass DESC LIMIT 1",
             (schema, table, column),
         )
-        return cur.fetchone() is not None
+        return cur.fetchone()
 
     def _marks(self, cur, schema: str, table: str) -> dict[str, str]:
         cur.execute(
@@ -1646,9 +1759,21 @@ class PostgresDestination(BaseDestination):
             raise
 
     def _drop(self, ident) -> None:
-        with self._conn.cursor() as cur:
-            cur.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(ident))
-        self._conn.commit()
+        # Bounded as drop_staging_table is: behind a session with the table open, the drop
+        # waited without limit, and every new reader of the table queued behind the drop.
+        try:
+            with self._conn.cursor() as cur:
+                cur.execute("SET LOCAL lock_timeout = '5s'")
+                cur.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(ident))
+            self._conn.commit()
+        except errors.LockNotAvailable:
+            self._conn.rollback()
+            raise RuntimeError(
+                "another session is using the table; try again when it has finished"
+            ) from None
+        except Exception:
+            self._conn.rollback()
+            raise
 
     def cancel(self) -> None:
         # As PostgresSource.cancel. The canceled statement's transaction rolls back, so a

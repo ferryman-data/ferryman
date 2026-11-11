@@ -5,6 +5,7 @@ import pytest
 from ferryman.connectors.destinations.postgres import PostgresDestination
 from ferryman.connectors.validation import (
     apply_namespace,
+    check_column_names,
     check_name_lengths,
     check_target_table,
     database_of,
@@ -898,3 +899,18 @@ def test_an_exact_database_of_keeps_the_database_name_as_given():
 
 def test_a_connector_without_database_settings_is_only_ever_itself():
     assert database_of(SimpleNamespace(name="x", database_settings={}), {"host": "h"}) is None
+
+
+def test_a_column_over_the_destinations_limit_is_a_config_error_naming_it():
+    # Postgres cut the name when it made the table and stored the column's values as NULL (#324).
+    long = "customer_shipping_address_line_two_as_entered_by_the_customer_at_checkout"
+    with pytest.raises(PipelineConfigError, match=r"column name 'customer_shipping_address_line…' is 73 bytes.*63"):
+        check_column_names(_target_dest(max_name_bytes=63), ["id", long])
+    check_column_names(_target_dest(max_name_bytes=63), ["id", "c" * 63])
+    check_column_names(_target_dest(max_name_bytes=None), ["id", long])
+
+
+def test_a_column_is_counted_as_its_destination_counts_names():
+    with pytest.raises(PipelineConfigError, match="129 characters"):
+        check_column_names(_target_dest(max_name_bytes=None, max_name_chars=128), ["c" * 129])
+    check_column_names(_target_dest(max_name_bytes=None, max_name_chars=128), ["é" * 128])

@@ -692,3 +692,48 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Still in the message:** a Cosmos DB document's `id`, which is how the document is found, and which a container may have made out of personal data. Left, because without it the message points nowhere.
 - **Tested** for a file's row and a document. The Delta change feed's message has no test of its own: it uses the same helper, and reaching it needs a feed whose rows stop fitting the table's schema.
 - **Not changed, the same kind of thing:** the Blob Storage source's "The watermark … isn't a value of …" quotes a stored cursor value, and the SQL Server source's "made no progress past …" (a `RuntimeError`) quotes a row's key. Filed separately.
+
+## A copied column's name is held to the destination's limit (2026-11-11)
+
+- **Found in** the project review (#324), reproduced on a local PostgreSQL 16. A source that allows longer names than Postgres (SQL Server, a CSV header, a JSON key, a Parquet or Delta column, a Cosmos DB property) had a 73-character column. Postgres cut the name at 63 bytes when the table was made; `write_staging` then looked each record up under the cut name, found nothing, and stored NULL for every row, with nothing logged. The next run tried to add the full name again and failed as `DuplicateColumn`, FAILED and retried, for good.
+- **Now** `validation.check_column_names` holds each copied column's name to the destination's `max_name_bytes` or `max_name_chars`, as `check_name_lengths` holds the table's: a `CONFIG_ERROR` naming the column, before any table is made. On every run, since a source can grow such a column after the pipeline exists, and at `/pipelines/validate`.
+- **Only the columns copied:** one left out (#210) is never created, so its name is no problem, and leaving it out is the fix the guide gives.
+- **Not done:** pre-flight still passes a source column named `_extracted_at`, `_deleted_at` or `_dr_…`, which the first run refuses as a `CONFIG_ERROR`. Each destination holds that rule itself; moving it to pre-flight is a separate change.
+- **Not run:** SQL Server's side. It refuses a name past 128 characters loudly, so the check there turns a retried FAILED into a `CONFIG_ERROR`.
+
+## Destination objects a run can't work with are configuration errors (2026-11-11)
+
+- **Found in** the project review (#328), each reproduced on a local PostgreSQL 16. `prepare_staging_table` is where a destination's problems become `CONFIG_ERROR`, and four did not: each failed the same way on every retry, as FAILED with the database's own message.
+- **A name held by something that isn't a table.** `_final_columns` matched any relation of the name, so a view, materialized view, index, sequence or composite type was taken for an existing table and altered (`WrongObjectType`). It reads tables and partitioned tables only now, and `_refuse_another_kind` names what holds the name.
+- **An identity column the source lacks.** Every NOT NULL column the source doesn't send has its NOT NULL dropped, so inserts go on; an identity column refuses that, and needs none of it, since it fills itself. Skipped (`_identity_columns`). A `bigserial` column still loses its NOT NULL, as before.
+- **A deferrable key.** `ON CONFLICT` refuses a deferrable constraint as its arbiter. `_has_unique_on` now requires `indimmediate`, but that alone changed nothing: with Ferryman's own plain index added beside it, Postgres still refused the statement (tried). So a deferrable unique constraint on exactly the key's columns is refused by name (`_refuse_deferrable_key`), saying to make it NOT DEFERRABLE.
+- **A partitioned table whose partition column isn't in the key.** The unique index can't be made (`FeatureNotSupported`); it now says why.
+- **Review of #341 (Copilot):** an enum or a domain of the target's name is not a relation, so `_refuse_another_kind` didn't find it, and `CREATE TABLE` then failed because the table's row type needs the name (`DuplicateObject`, tried with both). Caught there and reported the same way.
+- **Not changed:** the Catalog and the wizard's taken tables still list only tables, so a view of the target's name is found at the first run, not before.
+
+## A rebuild refuses a column anything else reads, and never reuses a kept name (2026-11-11)
+
+- **Found in** the project review (#329), reproduced on a local PostgreSQL 16. A rebuild was refused when a view read the column, because a rename would leave the view on the old values for good. Other things that read a column were not looked for.
+- **A generated column** followed the rename silently: it went on computing from the kept column, so it was NULL for every row inserted from then on. **A trigger or a row-security policy** on the column would follow the same way. And when every stored value converted, the in-place `ALTER` was refused for each of them with `FeatureNotSupported`, which nothing caught: FAILED, on every retry.
+- **Now** `_dependent` asks `pg_depend` for anything of those four kinds that reads the column (dependency type `n` from `pg_rewrite`, `pg_attrdef`, `pg_trigger`, `pg_policy`; a column's own default is type `a` and doesn't count) and the rebuild is a `CONFIG_ERROR` naming it in the database's words (`pg_describe_object`). A refusal for another reason (an index the new type has no ordering for) is caught and reported the same way, the table left as it was.
+- **Not covered:** a CHECK or foreign-key constraint and a plain index on the column. They follow a rename to the kept column too, so the new column has neither. That loses a user's constraint without saying so; left for a decision, since refusing would stop rebuilds on any indexed column.
+- **Kept names.** `_kept_name` was given the table's columns as read before the loop, so two columns whose long names share their first 47 bytes, rebuilt in one run, both got `<47 bytes>_before_<date>`; the second rename failed and every run after. The names a run takes are now added as it goes (`taken`). SQL Server had the same shape (the first 112 characters) and now reads the table's columns at each rebuild; its test runs only in CI. Delta already counted the names in its plan.
+- **Review of #341 (Copilot):** a kept name could also be the name of a source column the loop had yet to add (`amount_before_<today>` arriving in the same run that rebuilds `amount`), whose `ADD COLUMN` then failed. The source's column names are reserved from the start, on Postgres and SQL Server.
+
+## An empty namespace setting is the default, for the connector too (2026-11-11)
+
+- **Found in** the project review (#330), reproduced on Postgres: `effective_namespace` reads a connection's namespace as `override or config.get(key) or default`, so a stored `"schema": ""` was `public` to the collision check, `/targets`, the Catalog and the executor's namespace check, while the Postgres and SQL Server connectors read `config.get("schema", "public")` and used the empty name. Every statement failed (`zero-length delimited identifier`), FAILED and retried. The SPA drops blank settings; an API client can store one.
+- **Now** the four connectors read `config.get("schema") or <default>`, as `effective_namespace` does and as Blob Storage and Cosmos DB already read theirs.
+- **Not done:** `minLength: 1` on the property, which the issue suggested. The API already treats an unset, empty and null setting alike on purpose (`test_update_treats_unset_empty_and_null_alike` creates a connection with `"schema": ""`), so refusing one would be a second rule for the same thing.
+- **SQL Server's two lines** are the same change, by reading; no SQL Server here.
+
+## Dropping a pipeline's table gives up on a lock (2026-11-11)
+
+- **Found in** the project review (#331), reproduced on Postgres: `DELETE /pipelines/{id}?drop_destination_table=true` while another session had the table open in a transaction blocked in `DROP TABLE` until that session ended (twelve seconds and counting in the reproduction). Meanwhile the pipeline sat committed as DISABLED, and the waiting drop blocked every new reader of the table.
+- **Now** `_drop` sets `lock_timeout` to five seconds and rolls back, as `drop_staging_table` has done for the same reason. The API already answers a failed drop with a 502 naming the table and restores the pipeline's status; the message says another session is using the table.
+
+## The Catalog shows the key a pipeline dedups on (2026-11-11)
+
+- **From the project review (#333):** `describe_table` read only the primary key, so a table whose key is Ferryman's own unique index (a table that existed without one, or one whose key an edit replaced, #133) showed no key though every write dedups on one.
+- **Now**, when there is no primary key, the key is the columns of the index named `_unique_index_name(table)` on that table. Any other unique index is still not a key: nothing says a pipeline uses it.
+- **Postgres only.** SQL Server's and Delta's Catalog answers were not looked at for the same gap.
