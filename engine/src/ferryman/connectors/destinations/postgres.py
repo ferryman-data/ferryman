@@ -101,10 +101,25 @@ def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
             return name
 
 
+# A type as format_type writes a built-in one: a name, a length or precision and scale, a time
+# zone clause, an array's brackets. Nothing else.
+_TYPE_SHAPE = re.compile(
+    r" *([a-z][a-z ]*?) *(\( *[0-9]+ *(?:, *-?[0-9]+ *)?\))? *((?:with|without) time zone)? *(\[\])? *",
+    re.ASCII | re.IGNORECASE,
+)
+
+
 def _ddl_type(type_str: str) -> str:
     # Built-in types (and arrays of them) are emitted verbatim, preserving
     # length/precision. Anything else (enum/domain/composite/custom) is stored as text.
-    return type_str if _base_type(type_str) in _BUILTIN_BASE else "text"
+    # The string comes from the source and goes into DDL as SQL, so the whole of it has to be
+    # a type and nothing more: a check of the name alone let the rest carry statements.
+    m = _TYPE_SHAPE.fullmatch(type_str)
+    if not m:
+        return "text"
+    name = " ".join(m.group(1).lower().split())
+    base = f"{name} {m.group(3).lower()}" if m.group(3) else name
+    return type_str if base in _BUILTIN_BASE else "text"
 
 
 def _params(type_str: str):
