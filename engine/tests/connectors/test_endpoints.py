@@ -18,6 +18,30 @@ def test_link_local_addresses_are_refused():
         check_endpoint("169.254.169.254", 5432)
 
 
+@pytest.mark.parametrize("host", ["64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1", "::169.254.169.254", "::ffff:169.254.169.254"])
+def test_a_link_local_address_carried_inside_an_ipv6_one_is_refused(host):
+    # NAT64, 6to4, IPv4-compatible and IPv4-mapped forms of 169.254.169.254 (#332).
+    with pytest.raises(PipelineConfigError, match="link-local address 169.254.169.254"):
+        check_endpoint(host, 5432)
+
+
+@pytest.mark.parametrize("host", ["fd00:ec2::254", "168.63.129.16", "100.100.100.200", "192.0.0.192", "64:ff9b::a83f:8110"])
+def test_cloud_metadata_addresses_outside_the_link_local_range_are_refused(host):
+    with pytest.raises(PipelineConfigError, match="cloud platform's own service address"):
+        check_endpoint(host, 5432)
+
+
+def test_an_ordinary_address_through_nat64_is_allowed_and_connected_to_as_given():
+    # An IPv6-only network reaches IPv4 databases this way; the gateway's address is what to dial.
+    assert check_endpoint("64:ff9b::a00:5", 5432).address == "64:ff9b::a00:5"
+    assert check_endpoint("::1", 5432).address == "::1"
+
+
+def test_the_control_plane_is_matched_through_an_address_that_carries_its_own():
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint("64:ff9b::7f00:1", 5999)
+
+
 def test_the_control_plane_database_server_is_refused():
     # H-14: any member could point a connection at Ferryman's own database and stream
     # `secrets` / `users` out of it.
@@ -39,6 +63,84 @@ def test_control_plane_url_without_a_port_means_5432(monkeypatch):
     monkeypatch.setenv("FERRYMAN_DB_URL", "postgresql://u:p@127.0.0.1/ferryman")
     with pytest.raises(PipelineConfigError, match="control-plane"):
         check_endpoint("127.0.0.1", 5432)
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "0"])
+def test_the_unspecified_address_is_refused(host):
+    # A connect to it reaches this machine: with the control plane on loopback, every spelling
+    # of 127.0.0.1 was refused and 0.0.0.0 reached the same server (#325).
+    with pytest.raises(PipelineConfigError, match="not a server's address"):
+        check_endpoint(host, 5999)
+
+
+@pytest.mark.parametrize("url", [
+    "postgresql://u@/ferryman?host=127.0.0.1&port=5999",
+    "postgresql://u@/ferryman?host=127.0.0.1:5999",
+    "postgresql+psycopg2://u@/ferryman?host=10.9.9.9,127.0.0.1&port=5999,5999",
+    "postgresql+psycopg2://u@/ferryman?host=10.9.9.9:5999&host=127.0.0.1:5999",
+])
+def test_the_control_plane_is_found_when_its_url_names_the_host_in_the_query(monkeypatch, url):
+    monkeypatch.setenv("FERRYMAN_DB_URL", url)
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint("127.0.0.1", 5999)
+    check_endpoint("127.0.0.1", 5432)
+
+
+@pytest.mark.parametrize("url", [
+    "postgresql://u@127.0.0.1/ferryman?port=5999",
+    "postgresql://u@10.9.9.9:5432/ferryman?host=127.0.0.1&port=5999",
+    "postgresql://u@10.9.9.9/ferryman?hostaddr=127.0.0.1&port=5999",
+])
+def test_a_host_or_port_in_the_query_replaces_the_urls_own_as_it_does_for_the_driver(monkeypatch, url):
+    # SQLAlchemy hands the driver the query's host and port over the URL's (review of #338).
+    monkeypatch.setenv("FERRYMAN_DB_URL", url)
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint("127.0.0.1", 5999)
+    check_endpoint("127.0.0.1", 5432)
+
+
+def test_an_empty_hostaddr_entry_leaves_that_hosts_name_in_use(monkeypatch):
+    # libpq's rule (review of #338): only the entries given replace their hosts.
+    monkeypatch.setenv(
+        "FERRYMAN_DB_URL", "postgresql://u@/ferryman?host=127.0.0.3,db-b.invalid&hostaddr=,127.0.0.2&port=5999,5999"
+    )
+    for host in ("127.0.0.3", "127.0.0.2"):
+        with pytest.raises(PipelineConfigError, match="control-plane"):
+            check_endpoint(host, 5999)
+    check_endpoint("127.0.0.1", 5999)
+
+
+@pytest.mark.parametrize("ports, guarded, free", [
+    ("5999,", ("127.0.0.2", 5432), ("127.0.0.2", 5999)),
+    (",5999", ("127.0.0.1", 5432), ("127.0.0.1", 5999)),
+])
+def test_an_empty_port_in_a_list_is_that_hosts_default(monkeypatch, ports, guarded, free):
+    # libpq's rule; dropping the empty entry gave the host its neighbor's port.
+    monkeypatch.setenv("FERRYMAN_DB_URL", f"postgresql://u@/ferryman?host=127.0.0.1,127.0.0.2&port={ports}")
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint(*guarded)
+    check_endpoint(*free)
+
+
+@pytest.mark.parametrize("url", ["postgresql://u@/ferryman?host=/var/run/postgresql", "postgresql://u@/ferryman"])
+def test_a_control_plane_reached_by_socket_is_this_machine(monkeypatch, url):
+    monkeypatch.setenv("FERRYMAN_DB_URL", url)
+    with pytest.raises(PipelineConfigError, match="control-plane"):
+        check_endpoint("localhost", 5432)
+    check_endpoint("10.0.0.5", 5432)
+
+
+def test_a_control_plane_host_that_does_not_resolve_refuses_instead_of_matching_nothing(monkeypatch):
+    # While the name failed to resolve, the guard compared against no address at all, and a
+    # connection given as the server's own IP address passed.
+    monkeypatch.setenv("FERRYMAN_DB_URL", "postgresql://u:p@ferryman-db.invalid:5999/ferryman")
+    with pytest.raises(UnresolvedHost, match="Ferryman's own database host"):
+        check_endpoint("127.0.0.1", 5999)
+
+
+def test_a_database_that_is_not_postgres_has_no_server_to_keep_off(monkeypatch):
+    monkeypatch.setenv("FERRYMAN_DB_URL", "sqlite://")
+    check_endpoint("127.0.0.1", 5432)
 
 
 def test_a_destination_on_the_control_plane_is_refused_by_default():

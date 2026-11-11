@@ -5,6 +5,8 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from ferryman.db.models.cloud_credential import CloudCredential
+from ferryman.db.models.connection import Connection
 from ferryman.db.models.role import Role
 from ferryman.db.models.user import User
 from ferryman.enums import UserRole
@@ -76,7 +78,28 @@ def role_for_grant(db, actor: User, key: str) -> RoleInfo:
     if info is None:
         raise HTTPException(status_code=400, detail=f"Unknown role: {key}")
     _only_what_you_hold(db, actor, info.permissions)
+    reaches_no_further(db, actor, info.key)
     return info
+
+
+def reaches_no_further(db, actor: User, role_key: str) -> None:
+    # A role is also a grant of every connection and cloud credential restricted to it
+    # (access_roles), which no permission shows. Putting someone in such a role, or taking over
+    # an account that has it, would use credentials the actor was refused: someone allowed to
+    # create users made a member of the role and signed in as them.
+    mine = str(actor.role)
+    if mine == UserRole.ADMIN.value or mine == role_key:
+        return
+    for model in (Connection, CloudCredential):
+        restricted = db.scalars(
+            select(model.access_roles).where(model.tenant_id == actor.tenant_id, model.access_roles.is_not(None))
+        )
+        for access in restricted:
+            if (role_key == UserRole.ADMIN.value or role_key in access) and mine not in access:
+                raise HTTPException(
+                    status_code=403,
+                    detail="That role can use connections or cloud credentials your role has no access to",
+                )
 
 
 def _only_what_you_hold(db, actor: User, permissions) -> None:

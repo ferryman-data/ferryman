@@ -87,6 +87,89 @@ def test_a_connection_for_admins_only_refuses_a_member_everywhere_its_credential
     assert "don't have access" in r.json()["detail"]
 
 
+# --- a role is a grant of what is restricted to it (#265) ---
+
+
+def _role(admin, name, permissions):
+    r = admin.post("/roles", json={"name": name, "permissions": permissions})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+@pytest.fixture
+def helpdesk(admin, new_client, api_engine, tenant):
+    # Finance may use connections; Helpdesk holds all of that and manages users besides, so by
+    # permissions alone Finance is a role Helpdesk may hand out.
+    use = ["connections:view", "connections:use", "connections:test"]
+    finance = _role(admin, "finance", use)
+    desk = _role(admin, "helpdesk", [
+        *use, "users:view", "users:create", "users:update", "users:set_role", "users:delete", "roles:view",
+    ])
+    client = new_client()
+    login(client, _user_with_role(api_engine, tenant.id, desk, "desk@b.com"))
+    teller = _user_with_role(api_engine, tenant.id, finance, "teller@b.com")
+    other = _user_with_role(api_engine, tenant.id, desk, "other@b.com")
+    ids = {u["email"]: u["id"] for u in admin.get("/users").json()}
+    return SimpleNamespace(
+        client=client, finance=finance, desk=desk, teller=ids[teller.email], other=ids[other.email],
+    )
+
+
+REACH = "That role can use connections or cloud credentials your role has no access to"
+
+
+def test_nobody_puts_a_user_in_a_role_that_uses_a_connection_they_cant(admin, helpdesk):
+    conn = _connection(admin, access_roles=[helpdesk.finance])
+    assert helpdesk.client.post(f"/connections/{conn['id']}/test").status_code == 403
+
+    made = helpdesk.client.post("/users", json={"email": "new@b.com", "password": "password123", "role": helpdesk.finance})
+    moved = helpdesk.client.put(f"/users/{helpdesk.other}/role", json={"role": helpdesk.finance})
+
+    assert (made.status_code, made.json()["detail"]) == (403, REACH)
+    assert (moved.status_code, moved.json()["detail"]) == (403, REACH)
+    assert "new@b.com" not in [u["email"] for u in admin.get("/users").json()]
+
+
+def test_nobody_takes_over_an_account_whose_role_uses_a_connection_they_cant(admin, helpdesk):
+    _connection(admin, access_roles=[helpdesk.finance])
+
+    reset = helpdesk.client.patch(f"/users/{helpdesk.teller}", json={"password": "password456"})
+    removed = helpdesk.client.delete(f"/users/{helpdesk.teller}")
+
+    assert (reset.status_code, reset.json()["detail"]) == (403, REACH)
+    assert removed.status_code == 403
+
+
+def test_a_role_restricted_to_nothing_more_can_still_be_given(admin, helpdesk):
+    # Open to both roles, or to the actor's own as well: nothing the actor couldn't already use.
+    _connection(admin)
+    _connection(admin, access_roles=[helpdesk.finance, helpdesk.desk])
+
+    made = helpdesk.client.post("/users", json={"email": "new@b.com", "password": "password123", "role": helpdesk.finance})
+    reset = helpdesk.client.patch(f"/users/{helpdesk.teller}", json={"password": "password456"})
+
+    assert (made.status_code, reset.status_code) == (201, 200)
+
+
+def test_a_role_that_uses_a_cloud_credential_they_cant_is_refused_too(admin, helpdesk):
+    made = admin.post("/cloud-credentials", json={
+        "name": "lake", "provider": "azure", "access_roles": [helpdesk.finance],
+        "settings": {"directory_id": "11111111-2222-3333-4444-555555555555", "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"},
+        "secret": "s3cret-value",
+    })
+    assert made.status_code == 201, made.text
+
+    r = helpdesk.client.post("/users", json={"email": "new@b.com", "password": "password123", "role": helpdesk.finance})
+
+    assert (r.status_code, r.json()["detail"]) == (403, REACH)
+
+
+def test_an_admin_gives_any_role(admin, helpdesk):
+    _connection(admin, access_roles=[helpdesk.finance])
+    r = admin.post("/users", json={"email": "new@b.com", "password": "password123", "role": helpdesk.finance})
+    assert r.status_code == 201, r.text
+
+
 def test_testing_a_connection_is_gated_too(admin, new_client, api_engine, tenant):
     role = admin.post("/roles", json={"name": "testers", "permissions": ["connections:view", "connections:test"]})
     assert role.status_code == 201, role.text

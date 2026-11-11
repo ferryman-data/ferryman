@@ -7,7 +7,7 @@ from typing import Iterator
 from ferryman import cloud
 from ferryman.connectors.base import BaseSource, JsonText, SourceSchema
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
-from ferryman.connectors.json_values import _fit, _json_text, _json_type, _wider
+from ferryman.connectors.json_values import _fit, _json_text, _json_type, _kind, _wider
 from ferryman.enums import ReadStrategy
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -376,7 +376,7 @@ class AzureCosmosSource(BaseSource):
             except ValueError:
                 raise PipelineConfigError(
                     f"Document {row[ID_COLUMN]} in {self._database}/{stream}: {column} holds "
-                    f"{str(body[column])[:40]!r}, which doesn't fit its type {pg_type}, worked out from the "
+                    f"{_kind(body[column])}, which doesn't fit its type {pg_type}, worked out from the "
                     f"container's newest documents"
                 ) from None
         return row

@@ -2386,3 +2386,68 @@ def test_the_catalog_never_shows_where_ferrymans_own_tables_live(pg_config, monk
         assert [t.name for t in dest.list_tables("dst")[0]] == ["facts"]
     finally:
         dest.close()
+
+
+@pytest.mark.parametrize("declared", [
+    "integer", "numeric(10,2)", "numeric(5,-2)", "character varying(50)", "CHARACTER VARYING ( 50 )",
+    "timestamp(3) without time zone", "timestamp with time zone", "time(3) with time zone",
+    "interval(3)", "integer[]", "character varying(10)[]", " double precision ",
+])
+def test_a_built_in_type_is_declared_as_the_source_wrote_it(declared):
+    from ferryman.connectors.destinations.postgres import _ddl_type
+
+    assert _ddl_type(declared) == declared
+
+
+@pytest.mark.parametrize("declared", [
+    "numeric(1)); DROP TABLE users; --",
+    "integer; DROP TABLE users",
+    "integer DEFAULT 1",
+    "text COLLATE \"C\"",
+    "character varying(50) NOT NULL",
+    "numeric(1,2,3)",
+    "numeric(1) (2)",
+    "integer with time zone",
+    "integer\n; DROP TABLE users",
+    "numeric(١)",
+    "mood", "public.mood", "interval year to month", "integer[][]", "",
+])
+def test_anything_but_a_whole_built_in_type_is_declared_as_text(declared):
+    from ferryman.connectors.destinations.postgres import _ddl_type
+
+    assert _ddl_type(declared) == "text"
+
+
+def test_a_long_run_of_spaces_is_refused_at_once():
+    # The pattern took spaces in four overlapping places and backtracked through them for
+    # seconds before refusing (review of #338).
+    import time
+
+    from ferryman.connectors.destinations.postgres import _ddl_type
+
+    started = time.monotonic()
+    for spaces in (90, 5000):
+        assert _ddl_type("integer" + " " * spaces + "!") == "text"
+        assert _ddl_type("character" + " " * spaces + "varying" + " " * spaces + "!") == "text"
+    assert time.monotonic() - started < 0.5
+    assert _ddl_type("integer" + " " * 200) == "text"
+
+
+def test_a_type_string_that_carries_statements_creates_a_text_column_and_runs_none(pg_config):
+    # The source's type string goes into DDL as SQL (#327): a check of its first word let the
+    # rest of it run.
+    _exec(pg_config, "CREATE TABLE victim (a int)")
+    schema = SourceSchema(stream="users", columns={
+        "id": "integer",
+        "name": "numeric(1)); DROP TABLE IF EXISTS victim; CREATE TABLE IF NOT EXISTS pwned (a int",
+    })
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, PK)
+    finally:
+        dest.close()
+
+    assert _col_type(pg_config, "users", "name") == "text"
+    tables = {r[0] for r in _rows(pg_config, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")}
+    assert "victim" in tables and "pwned" not in tables

@@ -84,9 +84,9 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - fixed once the pipeline exists, like its namespace (`api/pipelines.py:_kept_namespace`), except a property marked `x-editable`, which must decide no columns;
   - `x-when` shows a field only while another has that value (or one of a list of them), `x-enum-titles` names each choice;
   - `discover` returns the settings it read with, defaults filled in (`SourceSchema.read_options`).
-- `connect()` calls `endpoints.check_endpoint` first. It refuses link-local addresses and the control-plane server; destinations may use the control-plane server only under `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION`, and never its schema. Every connect is bounded by `CONNECT_TIMEOUT_SECONDS`.
+- `connect()` calls `endpoints.check_endpoint` first. It refuses link-local and unspecified (`0.0.0.0`, `::`) addresses, the cloud platform addresses in `_METADATA`, any of those carried inside an IPv6 address (`_reaches`), and the control-plane server, whose addresses it reads from `FERRYMAN_DB_URL` as the driver does (`_database_hosts`) and never takes as "none" when they don't resolve; destinations may use the control-plane server only under `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION`, and never its schema. Every connect is bounded by `CONNECT_TIMEOUT_SECONDS`.
 - Connect to the address `check_endpoint` returns (`Endpoint.address`), never to the name again: Postgres passes it as libpq's `hostaddr` beside `host`, and HTTPS goes through `endpoints.PinnedHTTPS` with `NoRedirects` (alert sends) or `endpoints.pinned_pool` (Blob Storage, urllib3, redirects off). An unresolvable host raises `UnresolvedHost` (retryable, not `CONFIG_ERROR`). SQL Server is the documented exception: Azure SQL refuses logins made to an IP address. So are Delta reads and writes, which delta-rs makes itself to `<account>.blob.core.windows.net`, with the endpoint and `use_emulator` set and `skip_signature` when there is no credential (`blob.delta_options`), and Cosmos DB, whose SDK connects to `<account>.documents.azure.com` with endpoint discovery off (`azure_cosmos._client`), never a regional host.
-- `SourceSchema` types are canonical Postgres names (`character varying`, not `varchar`), because they feed the destinations' DDL. A non-Postgres source translates them (`AzureSqlSource._sqlserver_to_pg_type`), and a non-Postgres destination maps them (`destinations/azure_sql._target_type`).
+- `SourceSchema` types are canonical Postgres names (`character varying`, not `varchar`), because they feed the destinations' DDL. They are the source's word and never go into SQL unchecked: the Postgres destination declares one only when the whole string is a built-in type (`_ddl_type`), else `text`; the others build their types from the numbers they parse out. A non-Postgres source translates them (`AzureSqlSource._sqlserver_to_pg_type`), and a non-Postgres destination maps them (`destinations/azure_sql._target_type`).
 - `pyodbc` is optional and imported inside `connectors/sqlserver.open_connection()`, the one way the SQL Server source and destination connect. `odbc_driver` is an allow-list. Brace-quote every free-text ODBC value (`_braced`).
 - **Azure Blob Storage** (`AzureBlobSource`):
   - A stream is a folder, subfolders included, or `*` (`WHOLE_CONTAINER`), every folder and the container's top. The pipeline's `file_format` picks its files by extension, else the format most of them have, and `file_name_contains` by name. A `.json` file is one object, one row (`_json_object`). JSON and JSON Lines read with `json_columns: payload` are one `jsonb` column, `payload`, never sampled or typed. A folder with a `_delta_log/` is a Delta table, read only as `delta` (`_is_delta`), and a folder inside one is refused. A folder above one skips the table's files (`_tables`, `_in_table`); a container that is one isn't read whole. Only `list_streams` (`_LIST_LIMIT`), a level of the folder picker (`_LEVEL_LIMIT`) and setting a pipeline up (`_SETUP_NAMES`) are bounded, never a read's. CSV's delimiter, header row, quote and encoding are read options too, never connection settings. CSV is parsed with `strict=True` (`_dialect`): malformed quoting is `CONFIG_ERROR`, never rows read past it.
@@ -289,6 +289,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - One alert per incident, through guarded updates of `alert_failure_at` / `alert_sla_at`.
   - The dispatcher leases deliveries and sends in order per channel and pipeline.
   - Only `alerts.headline` leaves Ferryman, never a traceback.
+  - A `PipelineConfigError`'s message is that headline, so it names the file, row and column and the kind of value (`json_values._kind`), never the value.
   - Every send passes `check_url` and `check_endpoint`.
 - Record totals (`api/runs.py:_stats`) count successful runs only, summed by the server.
 - `scripts/seed.py` has no default credentials and passes `role` explicitly.
@@ -309,7 +310,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Permissions:**
   - They live in `permissions.py` (catalog, `DESCRIPTIONS`, `IMPLIES`, built-in roles) and are read from the database on every request.
   - Built-in roles are closed under `IMPLIES`.
-  - Nobody grants what they don't hold or acts on someone more powerful.
+  - Nobody grants what they don't hold or acts on someone more powerful. A role is also a grant of every connection and cloud credential restricted to it: nobody puts a user in, or takes over an account of, a role whose `access_roles` reach one their own role doesn't (`roles.reaches_no_further`, Admin exempt).
   - `pipelines:operate` (run, pause, cancel) stays apart from `pipelines:update` (edits that can destroy data).
   - A connection's `access_roles` (null: everyone with `connections:use`; a list: Admin plus those roles) gate every use of its credentials through `connection_access.require_use`: test, streams, namespaces, schema, the Catalog's tables, connection update and delete, pipeline create and validate, behavior edits, and delete with `drop_destination_table`. Viewing and operating existing pipelines are not gated.
   - The Catalog's routes (`/connections/{id}/tables`, `/connections/{id}/table`) need only `connections:use`; the pipeline writing each table is looked up only for someone holding `pipelines:view` (`pipelines_shown`), so a table with Ferryman's columns is "no pipeline" only when they were looked up.
@@ -341,7 +342,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - CSRF: `X-Requested-With` on every non-GET request.
 - **Responses and limits:**
   - 422s return only `loc`/`msg`/`type`.
-  - Login and key limits are in-process (`api/throttle.py`).
+  - Login and key limits are in-process (`api/throttle.py`). Each counts a request before it is checked (`take`), never after, and keeps a bounded number of keys.
   - `/docs` and `/redoc` use relative URLs.
 - `/test`, `/streams`, `/schema` and pipeline delete resolve secrets through `secrets.db_then_env_resolver`, inside their `try`.
 - The API image carries the connector drivers, because it connects for `/test`, `/streams` and `/schema`.

@@ -259,3 +259,20 @@ Notes:
 - **Considered:** leaving `discovery` out of run responses, the smallest change. Kept as a summary because `newest`, the newest file read, is the one fact an operator checks when a folder seems behind.
 - **Cost:** one more query a page of runs, for the source connectors of its pipelines.
 - **API change:** a client that read `discovery.seen` from a run gets `discovery.seen_files` instead. Nothing in the SPA read it, and the edit form takes the saved columns from its own route (`_saved_discovery`), which is unchanged.
+
+## A role is a grant of what is restricted to it (2026-11-11)
+
+- **Found in** the project review (#265), reproduced: the two rules "nobody grants what they don't hold" and "a connection's `access_roles` gate its credentials" were each sound and never met. The first compared permission sets only; the second is a grant by role id, which no permission shows.
+- **The path:** a Helpdesk role (use connections, manage users) was refused on a connection restricted to Finance, then created a Finance user, whose permissions are a subset of its own, signed in as them and used the connection. Resetting an existing Finance user's password, or moving a third user into Finance, did the same. A cloud credential restricted to a role was reached the same way.
+- **The rule now** (`roles.reaches_no_further`, called by `role_for_grant` and `users._not_more_powerful`): a user who isn't an administrator can't put anyone in, or reset, re-role or delete an account of, a role that is listed in the `access_roles` of a connection or cloud credential their own role isn't listed in. Their own role is always allowed. Granting Admin counts as reaching every restricted one.
+- **The refusal names nothing:** the actor may not hold `connections:view`, so the 403 says only that the role can use connections or cloud credentials theirs can't.
+- **Cost:** one query per model on each of those four actions, reading only the restricted rows' `access_roles`.
+- **Not covered:** an API key's `connection_ids`, which lists only connections its maker can use and is checked when the key is made.
+
+## The sign-in limit counts an attempt before it checks it (2026-11-11)
+
+- **Found in** the project review (#268), reproduced: `authenticate` read the limit, ran the password check (argon2, tens of milliseconds), then recorded the failure. Forty wrong passwords sent at once all read "no failures yet": 40 answers of 401 and none of 429, where the limit means five. `PUT /me/password` had the same shape.
+- **Now** `LoginThrottle.take` counts the attempt under its lock before anything is checked, as `KeyRateLimit.take` already did, and a correct password takes the count back (`reset`). A correct password offered while five wrong ones are still counted is refused, as before.
+- **Bounds:** sign-in took an email and a password of any length, and the limit kept each email whole as a dictionary key for fifteen minutes (a 2 MB email was reproduced as a 2 MB key). `SignInEmail` is capped at 320 as `Email` is, and an offered password at 1,024 as `NewPassword` is; neither longer one could match an account. Both limits now keep at most 10,000 keys, the oldest going first: a flood of new emails costs its sender bounded memory, and each guess it frees on another key costs it thousands of requests.
+- **Review of #338 (Copilot):** two faults in that cap. Once the expired keys were pruned the table could be under the cap, and the slice that drops the overflow then had a negative end, which deleted live counters instead of none; the overflow is clamped at zero. And the key rate limit only pruned expired keys, so more than 10,000 live keys in a minute still grew it; it now drops the oldest too, as the sign-in limit does.
+- **Still true:** the limits are in-process, so each API replica keeps its own count.

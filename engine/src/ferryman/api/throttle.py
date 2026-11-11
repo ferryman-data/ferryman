@@ -4,6 +4,12 @@ import time
 from collections import deque
 
 
+# The most keys either limit keeps. Past it the oldest go: a flood of new keys must cost its
+# sender memory no more than this, and the few guesses it frees elsewhere cost it thousands of
+# requests each.
+_MAX_KEYS = 10_000
+
+
 class LoginThrottle:
     # Failed logins per (client address, email) in a sliding window. Keyed on both so an
     # attacker can't lock a victim out from another address. In-process: each API replica
@@ -21,23 +27,25 @@ class LoginThrottle:
             entries.popleft()
         return entries
 
-    def retry_after(self, key: tuple) -> int | None:
+    def take(self, key: tuple) -> int | None:
+        # Counts the attempt and returns None, or refuses it and returns the seconds to wait.
+        # Counted before the password is checked, under the lock: checked first and counted
+        # after, every guess sent at once passed the check before any of them was counted.
+        # reset() takes a successful one back.
         with self._lock:
             now = self._clock()
             entries = self._recent(key, now)
-            if len(entries) < self._max:
-                return None
-            return max(1, math.ceil(entries[0] + self._window - now))
-
-    def record_failure(self, key: tuple) -> None:
-        with self._lock:
-            now = self._clock()
-            entries = self._recent(key, now)
+            if len(entries) >= self._max:
+                return max(1, math.ceil(entries[0] + self._window - now))
             entries.append(now)
+            self._failures.pop(key, None)
             self._failures[key] = entries
-            if len(self._failures) > 10_000:
+            if len(self._failures) > _MAX_KEYS:
                 for k in [k for k in self._failures if not self._recent(k, now)]:
                     del self._failures[k]
+                for k in list(self._failures)[: max(0, len(self._failures) - _MAX_KEYS)]:
+                    del self._failures[k]
+            return None
 
     def reset(self, key: tuple) -> None:
         with self._lock:
@@ -60,13 +68,17 @@ class KeyRateLimit:
             return None
         with self._lock:
             now = self._clock()
-            hits = self._hits.setdefault(key, deque())
+            hits = self._hits.get(key, deque())
             while hits and hits[0] <= now - self._window:
                 hits.popleft()
             if len(hits) >= self._max:
                 return max(1, math.ceil(hits[0] + self._window - now))
             hits.append(now)
-            if len(self._hits) > 10_000:
+            self._hits.pop(key, None)
+            self._hits[key] = hits
+            if len(self._hits) > _MAX_KEYS:
                 for k in [k for k, h in self._hits.items() if not h or h[-1] <= now - self._window]:
+                    del self._hits[k]
+                for k in list(self._hits)[: max(0, len(self._hits) - _MAX_KEYS)]:
                     del self._hits[k]
             return None

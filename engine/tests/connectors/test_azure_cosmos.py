@@ -443,8 +443,10 @@ def test_a_column_list_reads_only_its_columns_whatever_else_documents_hold(cosmo
 def test_a_value_that_doesnt_fit_its_sampled_type_is_refused_naming_it(cosmos, monkeypatch):
     monkeypatch.setattr(azure_cosmos, "_SAMPLE_DOCUMENTS", 1)
     cosmos.containers["orders"].documents = [_document("old", 1, qty="many"), _document("new", 2, qty=2)]
-    with pytest.raises(PipelineConfigError, match=r"Document old .*qty holds 'many'.*bigint"):
+    with pytest.raises(PipelineConfigError, match=r"Document old .*qty holds text.*bigint") as refused:
         _rows(_source())
+    # The message is the line alerts send out (#257): the kind of value, never the value.
+    assert "many" not in str(refused.value)
 
 
 def test_a_canceled_read_stops_at_the_next_document(cosmos):

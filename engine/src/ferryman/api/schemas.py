@@ -9,7 +9,10 @@ from ferryman.db.models.pipeline import DEFAULT_MAX_RETRIES, DEFAULT_RETRY_DELAY
 
 # An email is stored and looked up trimmed and lowercase, so Bob@Example.com and
 # bob@example.com are one user (users.email is unique only exactly).
-SignInEmail = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True)]
+# Bounded as Email is: a longer one names no user, and the sign-in limit keeps each as a key.
+SignInEmail = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, max_length=320)]
+# A password offered, bounded as NewPassword is: a longer one matches no stored password.
+OfferedPassword = Annotated[str, Field(max_length=1024)]
 # A shape check, not full validation (that needs email-validator): it stops empty and
 # obviously unusable addresses. Logins are by email alone, so a user can't be created
 # without one that works.
@@ -32,7 +35,7 @@ RoleDescription = Annotated[str, Field(max_length=255)]
 
 class LoginRequest(BaseModel):
     email: SignInEmail
-    password: str
+    password: OfferedPassword
 
 NewPassword = Annotated[str, Field(min_length=8, max_length=1024)]
 # A run's time limit: at least a minute (it is checked once per heartbeat, every 30 s by
@@ -57,7 +60,7 @@ class PasswordReset(BaseModel):
 
 
 class OwnPasswordChange(BaseModel):
-    current_password: str
+    current_password: OfferedPassword
     new_password: NewPassword
 
 

@@ -30,6 +30,28 @@ class Endpoint:
     control_plane: bool
 
 
+# Metadata and platform services that sit outside the link-local range: AWS's over IPv6, Azure's
+# WireServer, Alibaba Cloud's and Oracle Cloud's.
+_METADATA = frozenset(
+    ipaddress.ip_address(a) for a in ("fd00:ec2::254", "168.63.129.16", "100.100.100.200", "192.0.0.192")
+)
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
+
+
+def _reaches(address) -> list:
+    # The address, and the IPv4 address an IPv6 one carries inside it (NAT64, 6to4, the old
+    # IPv4-compatible form): a gateway delivers such a packet to the IPv4 host, so a rule
+    # about that host has to see it. The address itself is still what is connected to.
+    out = [address]
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.sixtofour:
+            out.append(address.sixtofour)
+        elif address in _NAT64 or (address in _IPV4_COMPATIBLE and int(address) > 1):
+            out.append(ipaddress.IPv4Address(int(address) & 0xFFFFFFFF))
+    return out
+
+
 def _resolve(host: str, port: int) -> list:
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
@@ -46,8 +68,47 @@ def _resolve(host: str, port: int) -> list:
 
 
 def _control_plane(settings: Settings) -> set:
+    # Every (address, port) of Ferryman's own database server, read from its URL as the driver
+    # reads it: the host may be in the query string, a list, or a socket directory (then the
+    # server is this machine). A host that doesn't resolve raises, never answers "nothing":
+    # compared against nothing, every connection passed for as long as the lookup failed.
     url = make_url(settings.db_url)
-    return set(_resolve(url.host, url.port or 5432)) if url.host else set()
+    if url.get_backend_name() != "postgresql":
+        return set()
+    found = set()
+    for host, port in _database_hosts(url):
+        resolved = _resolve(host, port)
+        if not resolved:
+            raise UnresolvedHost(f"could not resolve Ferryman's own database host {host!r}, to keep connections off it")
+        found.update(resolved)
+    return found
+
+
+def _database_hosts(url) -> list[tuple[str, int]]:
+    # Where the driver will connect, from the arguments SQLAlchemy's dialect hands it rather
+    # than the URL's own host: a `host` or `port` in the query string replaces the URL's. Then
+    # libpq's reading of them: a `hostaddr` entry is connected to in place of its `host` and an
+    # empty one leaves the name in use, each is a comma list, one port serves every host, an
+    # empty port is the default, and a host that is a socket directory, or no host at all,
+    # means this machine.
+    args = url.get_dialect()().create_connect_args(url)[1]
+    hosts = str(args.get("host") or "").split(",")
+    addresses = str(args.get("hostaddr") or "").split(",")
+    # libpq refuses lists of different lengths; padded here, so that an address with no host
+    # of its own is guarded all the same.
+    hosts += [""] * (len(addresses) - len(hosts))
+    hosts = [a.strip() or h for h, a in zip(hosts, addresses + [""] * len(hosts))]
+    ports = [int(p) if p.strip() else 5432 for p in str(args.get("port") or "").split(",")]
+    out = []
+    for i, entry in enumerate(hosts):
+        host = entry.strip()
+        if not host or host.startswith("/"):
+            host = "localhost"
+        # libpq refuses a port list of another length than the host list; every port is taken
+        # then, so that nothing it might have meant is left unguarded.
+        mine = ports if len(ports) == 1 else [ports[i]] if len(ports) == len(hosts) else ports
+        out.extend((host, port) for port in mine)
+    return out
 
 
 def check_endpoint(host: str, port: int, *, destination: bool = False) -> Endpoint:
@@ -68,14 +129,27 @@ def check_endpoint(host: str, port: int, *, destination: bool = False) -> Endpoi
         # Left to the driver, a name could fail this lookup and answer the driver's.
         raise UnresolvedHost(f"could not resolve host name {host!r}")
     for address, _ in resolved:
-        if address.is_link_local:
+        if address.is_unspecified:
+            # 0.0.0.0 and :: name no server, and a connect to one reaches this machine: it
+            # passed for the control plane's own address when that is loopback.
             raise PipelineConfigError(
-                f"{host} resolves to the link-local address {address}; Ferryman does not "
-                f"connect to link-local addresses"
+                f"{host} resolves to {address}, which is not a server's address"
             )
+        for reached in _reaches(address):
+            if reached.is_link_local:
+                raise PipelineConfigError(
+                    f"{host} resolves to the link-local address {reached}; Ferryman does not "
+                    f"connect to link-local addresses"
+                )
+            if reached in _METADATA:
+                raise PipelineConfigError(
+                    f"{host} resolves to {reached}, a cloud platform's own service address; "
+                    f"Ferryman does not connect to it"
+                )
     settings = Settings()
     address = str(resolved[0][0])
-    if not set(resolved) & _control_plane(settings):
+    reached = {(inner, port) for outer, port in resolved for inner in _reaches(outer)}
+    if not reached & _control_plane(settings):
         return Endpoint(address, control_plane=False)
     # A deployment may opt in to writing results there (FERRYMAN_ALLOW_CONTROL_PLANE_
     # DESTINATION). Never for sources: reading is how secrets and users would leave. The
