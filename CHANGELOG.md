@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.1](https://github.com/ferryman-data/ferryman/compare/v0.21.0...v0.21.1) (2026-11-12)
+
+
+### Bug fixes
+
+* check the pipeline again when pre-flight's request changes, and drop the row cap's hold with its field ([e4487ba](https://github.com/ferryman-data/ferryman/commit/e4487ba77e7db1845736a8c4b16ccbbac5a7f1c3))
+
 ## [0.21.0](https://github.com/ferryman-data/ferryman/compare/v0.20.2...v0.21.0) (2026-11-12)
 
 
