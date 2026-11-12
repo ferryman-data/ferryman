@@ -1,6 +1,6 @@
 # Deployment
 
-**This repository does not ship a production deployment.** `docker-compose.yml` is a development stack with public credentials. What it gives you are four images (three engine images and the web image), published for each release, and the rules below.
+Ferryman is four images (three engine images and the web image), published for each release, and the rules below. For one machine there is a ready compose file, [`docker-compose.release.yml`](#one-machine-with-docker-compose), which runs them with a Postgres of its own; anywhere else, you put the pieces together yourself. `docker-compose.yml` is a development stack with public credentials: never deploy it.
 
 ## What to run
 
@@ -24,6 +24,52 @@ The images run as an unprivileged user (uid 10001) and start their process direc
 4. Create the first users with `python scripts/seed.py` from the API image, passing the four `FERRYMAN_SEED_*` variables shown in [Running locally](./running-locally.md#apps-on-your-machine-database-in-docker). It creates one organization, an admin and a member, and is safe to run again. Do not set `FERRYMAN_DEMO_DB_URL` outside development.
 5. Start the API, the scheduler and at least one worker.
 6. Run the web image, and put TLS in front of it.
+
+## One machine, with Docker Compose
+
+[`docker-compose.release.yml`](https://github.com/ferryman-data/ferryman/blob/master/docker-compose.release.yml) follows the steps above with the published images: a Postgres 16, the migration, the API, the scheduler, one worker and the web image. It builds nothing, so the file is all you need from the repository. It has no default secrets and stops with the variable's name when one is missing. It needs Docker Compose 2.17 or later.
+
+Put an `.env` file beside it:
+
+```bash
+FERRYMAN_VERSION=0.21.0
+POSTGRES_PASSWORD=
+FERRYMAN_SECRET_KEY=
+FERRYMAN_API_SESSION_SECRET=
+FERRYMAN_PUBLIC_URL=https://ferryman.example.com
+```
+
+| Variable | What to set |
+|---|---|
+| `FERRYMAN_VERSION` | The release to run, as `X.Y.Z`. All four images take it. |
+| `POSTGRES_PASSWORD` | The password of the Postgres the file starts. It goes into `FERRYMAN_DB_URL`, so use letters and digits only (`openssl rand -hex 24`). Postgres reads it only when the volume is first created. |
+| `FERRYMAN_SECRET_KEY` | A Fernet key: `docker run --rm ghcr.io/ferryman-data/ferryman-api:0.21.0 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep a copy somewhere else: without it, no stored connection password can be read. |
+| `FERRYMAN_API_SESSION_SECRET` | A private random value (`openssl rand -hex 32`). |
+| `FERRYMAN_PUBLIC_URL` | Optional. Where people open the web app, so alerts link to their pipeline. |
+| `FERRYMAN_HTTP_PORT` | Optional. The port the web image is published on, on `127.0.0.1` only (`8080`). |
+
+Then:
+
+```bash
+docker compose -f docker-compose.release.yml up -d
+```
+
+Create the first users once, passing the four `FERRYMAN_SEED_*` variables shown in [Running locally](./running-locally.md#apps-on-your-machine-database-in-docker):
+
+```bash
+FERRYMAN_SEED_EMAIL=admin@example.com FERRYMAN_SEED_PASSWORD=change-me \
+FERRYMAN_SEED_MEMBER_EMAIL=member@example.com FERRYMAN_SEED_MEMBER_PASSWORD=change-me-too \
+  docker compose -f docker-compose.release.yml --profile seed run --rm seed
+```
+
+What it leaves to you:
+
+- **TLS.** The web image is published on `127.0.0.1` only, and the session cookie is `Secure`: put a TLS proxy on the machine in front of that port. The proxy reaches the web container from the compose network's gateway, so add `FERRYMAN_TRUSTED_PROXIES=10.211.89.10,10.211.89.1` to `.env`; without it the API sees every client as the proxy, and they share one sign-in limit. Leave it unset when nothing is in front. To try the stack over plain http on the machine itself, set `FERRYMAN_API_SESSION_HTTPS_ONLY=false`, and never on a deployment people use.
+- **Backups.** Everything Ferryman keeps is in the `pgdata` volume. Back it up, and `FERRYMAN_SECRET_KEY` with it.
+- **Other settings.** The file passes only the variables above. Add any other [setting](./configuration.md) under `x-engine-env` in your copy, where every engine process reads it.
+- **More workers:** `docker compose -f docker-compose.release.yml up -d --scale worker=3`.
+- **Upgrading:** read the release's **⚠ BREAKING CHANGES**, change `FERRYMAN_VERSION`, and run `up -d` again. The migration runs first, and the rest start only when it has finished.
+- **Pulling the images.** They are `linux/amd64` only. If `docker compose pull` is refused, sign in to `ghcr.io` first (`docker login ghcr.io`).
 
 ## Releases and versions
 

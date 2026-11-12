@@ -123,6 +123,7 @@ Ferryman moves tables between databases on a schedule, through a database-backed
   - a new metric, in the Metrics table in `docs/site/deployment.md`;
   - a new route, in `tests/api/test_route_permissions.py`.
 - **Deployment settings** read by both the API and the workers (`FERRYMAN_RUN_TIMEOUT_SECONDS`, `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION`) are set on both; so are the workers' `FERRYMAN_WORKER_HEARTBEAT_SECONDS` and the scheduler's `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS`, on workers and scheduler.
+- **Compose files:** `docker-compose.yml` builds the working tree, for development and the `e2e` job; `docker-compose.release.yml` runs the published images and never has a `build:` or a default secret. A new service, or a setting every deployment needs, goes in both, and in `docs/site/deployment.md`.
 - **Review instructions:** `.github/copilot-instructions.md` points Copilot's reviews at the invariants and pairs above. Change it when they change.
 - **The guide:** `docs/site/` is the one place behavior is described for users and operators. Keep it accurate when behavior changes. `README.md` is the repository's front door: what Ferryman is, links into the guide, and how to contribute; never a second copy of a page.
 
@@ -133,7 +134,7 @@ Ferryman moves tables between databases on a schedule, through a database-backed
   - in `web/`: `npm run lint` (ESLint and Stylelint), `npm run format:check`, `npm test` and `npm run build`;
   - for a change to a flow `web/e2e/` covers, `npm run e2e` against a running stack;
   - for a change to `docs/site/`, `npm run build` there: a dead link fails it.
-- **CI** (`.github/workflows/ci.yml`) has seven jobs: `workflows` (actionlint and shellcheck over the workflows and their scripts, never skipped), `engine`, `azure-sql`, `images`, `web`, `docs` (the guide builds) and `e2e` (Playwright against the compose stack). It sets `FERRYMAN_REQUIRE_DOCKER` and `FERRYMAN_REQUIRE_MSSQL`, so a missing dependency fails instead of skipping. On a pull request, its `changes` job skips a job whose paths it doesn't touch; a push to `master` runs them all. Merge only when every job is green or skipped.
+- **CI** (`.github/workflows/ci.yml`) has seven jobs: `workflows` (actionlint and shellcheck over the workflows and their scripts, and `docker compose config` on the release compose file, never skipped), `engine`, `azure-sql`, `images`, `web`, `docs` (the guide builds) and `e2e` (Playwright against the compose stack). It sets `FERRYMAN_REQUIRE_DOCKER` and `FERRYMAN_REQUIRE_MSSQL`, so a missing dependency fails instead of skipping. On a pull request, its `changes` job skips a job whose paths it doesn't touch; a push to `master` runs them all. Merge only when every job is green or skipped.
 - **Pull requests and merging:**
   - A pull request may carry several changes, one commit per change with its own type and message: release-please lists each commit, so the changelog stays per change. Its branch is named for its largest change's type (`feat/…`, `fix/…`, `chore/…`, `docs/…`).
   - Its title is a plain sentence, never a conventional commit (`feat: …`): the merge commit's body is the title, and release-please counts a typed one as a second commit.
