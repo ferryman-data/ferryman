@@ -123,6 +123,9 @@ class MeOut(UserOut):
     tenant_name: str
     # What this user may do; the SPA hides what it can't, the API refuses it regardless.
     permissions: list[str]
+    # The version this deployment runs (ferryman.VERSION), which the SPA shows in its sidebar:
+    # here, so only someone signed in is told it, and the SPA carries no copy of its own.
+    version: str
 
 
 class OrganizationUpdate(BaseModel):

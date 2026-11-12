@@ -1,6 +1,7 @@
 from fastapi import HTTPException
 from sqlalchemy import select, update
 
+from ferryman import VERSION
 from ferryman.api import roles
 from ferryman.api.security import DUMMY_HASH, hash_password, verify_password
 from ferryman.db.models.tenant import Tenant
@@ -70,4 +71,5 @@ def me(session, user: User) -> dict:
         "role_name": roles.role_name(session, user),
         "tenant_name": tenant.name,
         "permissions": sorted(roles.permissions_of(session, user)),
+        "version": VERSION,
     }

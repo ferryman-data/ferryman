@@ -10,6 +10,8 @@ export interface User {
   permissions: string[]
   // The role's display name: ADMIN and MEMBER, or a custom role's name.
   role_name?: string
+  // /me and login only: the version the deployment runs, shown in the sidebar.
+  version?: string
 }
 
 export interface Role {

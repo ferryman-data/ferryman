@@ -747,3 +747,11 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Now** `Layout` titles the page from the menu, "Runs · Ferryman", by the longest link its path starts with, so `/pipelines/new` is Pipelines. A page chosen from the menu takes focus on `main#main`, once the drawer has closed. The drawer is open on the path it was opened on (`openOn`), so any change of path closes it without an effect.
 - **Not per object:** a pipeline's own page is titled "Pipelines", not by its name. The name arrives with the page's data, after the route has changed; taking the title from the page's `h1` was the issue's other suggestion and would need each page to report it.
 - **Not checked** with a screen reader (#246), nor in a browser: the test asserts the title and `document.activeElement` under jsdom.
+
+## The sidebar shows the version the deployment runs (2026-11-12)
+
+- **Asked for** 2026-11-12: the build's version somewhere in the UI, the sidebar or the background.
+- **Where:** the foot of the sidebar, after the account actions, as "Ferryman 0.23.0" in the muted mono the email uses. Not the background: `web/CLAUDE.md` allows no background patterns but the sign-in page's water, and text behind content is neither readable nor selectable for a bug report. Hidden in the 56px rail, as the organization and email are; shown in the full sidebar and the drawer.
+- **From the API:** `/me` and the login answer carry `version`, which is `ferryman.VERSION`. The SPA holds no copy, since the version lives only in `engine/pyproject.toml`, and building one into the web image would be a second place for it. Only someone signed in is told it; the sign-in page shows none.
+- **It is the API's version.** During a rolling upgrade a new web image can show an older API's number until the API is replaced; the product has one version, so they agree once the deployment settles.
+- **Not retaken:** the guide's screenshots that show the sidebar. They come from `npm run screenshots` against a fresh stack, which wasn't available where this was written.

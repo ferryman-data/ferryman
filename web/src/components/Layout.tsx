@@ -396,6 +396,9 @@ export default function Layout() {
               </button>
             </>
           )}
+          {/* Which build this is, for a bug report or after an upgrade: the API's own answer
+              (/me), so the SPA holds no copy of the version. */}
+          {user?.version && <span className="version">Ferryman {user.version}</span>}
         </div>
       </aside>
       <main className="content" id="main" tabIndex={-1} inert={open}>

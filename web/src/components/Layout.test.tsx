@@ -154,6 +154,18 @@ describe('Layout footer', () => {
   })
 })
 
+describe('Layout version', () => {
+  it('shows the version the deployment runs, as the API gave it', () => {
+    renderShell('ADMIN', { version: '0.23.0' })
+    expect(screen.getByText('Ferryman 0.23.0')).toHaveClass('version')
+  })
+
+  it('shows none when the API gave none', () => {
+    renderShell('ADMIN')
+    expect(document.querySelector('.sidebar-footer .version')).toBeNull()
+  })
+})
+
 describe('Layout skip link', () => {
   it('offers a skip link to the main content as the first stop', () => {
     // UX-04: seven tab stops (nav, theme toggle, sign out) came before the content on

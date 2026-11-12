@@ -56,6 +56,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A filtered-to-nothing result offers to clear the filters.
   - Every list's empty or filtered-to-nothing row is `components/EmptyRow`.
 - Follow a run in flight with `lib/usePolling.ts`. Poll only while something on screen is active; stages and `isActive` are in `lib/runs.ts`.
+- The version shown at the foot of the sidebar is `/me`'s `version`, the API's own (`ferryman.VERSION`). Never build a version into the SPA or write one in it.
 - Whether a connection may be used is the server's `usable`. An unusable one stays listed, tagged Restricted, with nothing that would use it; the wizard shows it disabled with "No access".
 - Where a pipeline reads, writes and runs next is the server's answer (`reads_from`, `writes_to`, `next_run`, `retry`). Display it; never re-derive it. So is a related object's name (`source_connection_name`, `destination_connection_name`, a run's `pipeline_name`): never looked up by listing another resource. A place is shown joined with its own `separator` (`lib/target.ts:placeText`: `sales.orders`, `lake/sales/orders`), never a literal `.`.
 - A page fetches only what its route's permission implies; anything more is fetched, and shown, only after `can(...)`. A role valid under `IMPLIES` never sees a load error.
