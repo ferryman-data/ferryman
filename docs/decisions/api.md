@@ -305,3 +305,10 @@ Notes:
 - **Found in** the project review (#272), from the route table. `POST /pipelines/{id}/runs` returns a run's id and `POST /runs/{id}/cancel` takes one, but the only reads were the two paged lists: a script that queued a run had to page a list and search for it.
 - **Now** `GET /runs/{run_id}` (`runs:view`) returns the run exactly as a list item (`_serialize_page`), so `retry` and the checkpoint view match. The run lists take `queued_after` (inclusive) and `queued_before` (exclusive), so windows laid end to end neither miss nor repeat a run, and `status` may be repeated. A time with no offset is UTC.
 - **Not added:** single reads of users, roles, API keys and alert channels, which the issue left as a question. Nobody has asked for them.
+
+## A pipeline list reads each latest run by one index probe (2026-11-12)
+
+- **Found in** the project review (#273), by reading. `_latest_runs`, behind `GET /pipelines`, `GET /pipelines/{id}` and `GET /flow`, ranked every run of every pipeline listed with `row_number()` and kept rank 1, so each call read all the run history retention keeps, and the Pipelines page polls it while a run is active.
+- **Measured** on PostgreSQL 16 with 200 pipelines of 2,500 runs each (500,000 runs, rows about 950 bytes wide), best of three: 1,058 ms and 504,826 buffers before; 2.4 ms and 2,805 buffers after. Both return the same 200 runs.
+- **Now** a correlated `ORDER BY queued_at DESC, id DESC LIMIT 1` per pipeline, the shape retention's `_protected_runs` and the scheduler's `_latest_run` already use, read through `ix_pipeline_runs_pipeline_queued`.
+- **Left open in #273:** `limit`/`offset` and filters on `GET /pipelines`, and one list shape and one id and timestamp form across the API. Each changes what integrators get back, and needs deciding first.

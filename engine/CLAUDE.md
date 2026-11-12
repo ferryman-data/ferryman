@@ -267,7 +267,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Retries own a failed pipeline until `attempt > max_retries`.
   - `evaluator.upcoming_run` is the one rule for what runs next. A SUCCEEDED run whose checkpoint has a `resume` is followed at once (`continue`), whatever the schedule, while the pipeline is ACTIVE, no restart is pending and the run was queued since the pipeline's `moved_at`.
 - **Database guards:** the database enforces one active run per pipeline (`uix_pipeline_runs_one_active`) and one run per slot. The API and scheduler checks only give the friendly answer.
-- **Per-tick cost:** keep it to one indexed latest-run query per pipeline. Never a scan of run history: the SLA check's latest success has its own partial index (`ix_pipeline_runs_succeeded`).
+- **Per-tick cost:** keep it to one indexed latest-run query per pipeline. Never a scan of run history: the SLA check's latest success has its own partial index (`ix_pipeline_runs_succeeded`). The API's lists follow the same rule (`api/pipelines._latest_runs`): never rank or scan the run history to find each pipeline's latest run.
 
 ## Operations (why: `docs/decisions/operations.md`)
 

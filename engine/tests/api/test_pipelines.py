@@ -2439,3 +2439,35 @@ def test_preflight_takes_every_field_create_checks():
 
     # A name clash is the database's to find, and a description is checked by its model alone.
     assert set(PipelineCreate.model_fields) - set(PipelineValidateRequest.model_fields) == {"name", "description"}
+
+
+def test_each_pipeline_s_latest_run_is_its_own_and_a_tie_goes_to_the_higher_id(client, user, api_engine):
+    # #273: read by one probe per pipeline, in the (queued_at, id) order every other reader uses.
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy.orm import Session
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
+
+    login(client, user)
+    s, d = _connections(client)
+    a = client.post("/pipelines", json=_payload(s, d, name="a", stream="a_t")).json()
+    b = client.post("/pipelines", json=_payload(s, d, name="b", stream="b_t")).json()
+    now = datetime.now(timezone.utc)
+    low, high = sorted((uuid.uuid4(), uuid.uuid4()))
+    with Session(api_engine) as session:
+        session.add_all([
+            PipelineRun(id=high, tenant_id=user.tenant_id, pipeline_id=uuid.UUID(a["id"]),
+                        status=RunStatus.SUCCEEDED, attempt=1, queued_at=now),
+            PipelineRun(id=low, tenant_id=user.tenant_id, pipeline_id=uuid.UUID(a["id"]),
+                        status=RunStatus.FAILED, attempt=1, queued_at=now),
+            PipelineRun(id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(b["id"]),
+                        status=RunStatus.CANCELED, attempt=1, queued_at=now - timedelta(days=40)),
+        ])
+        session.commit()
+
+    listed = {p["name"]: p["last_run"] for p in client.get("/pipelines").json()}
+    flow = {p["name"]: p["last_run"] for p in client.get("/flow").json()["pipelines"]}
+
+    assert listed["a"]["id"] == str(high) and listed["b"]["status"] == "CANCELED"
+    assert flow == listed
+    assert client.get(f"/pipelines/{a['id']}").json()["last_run"]["id"] == str(high)

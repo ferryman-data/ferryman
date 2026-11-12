@@ -6,9 +6,8 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import update as sa_update
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import aliased
 
 from ferryman.api.connection_access import require_use
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
@@ -273,21 +272,20 @@ def _check_retries(max_retries: int, delay: int) -> None:
 
 
 def _latest_runs(session, pipeline_ids) -> dict:
-    ranked = (
-        select(
-            PipelineRun,
-            func.row_number()
-            .over(
-                partition_by=PipelineRun.pipeline_id,
-                order_by=(PipelineRun.queued_at.desc(), PipelineRun.id.desc()),
-            )
-            .label("rank"),
-        )
-        .where(PipelineRun.pipeline_id.in_(list(pipeline_ids)))
-        .subquery()
+    # One index probe per pipeline (ix_pipeline_runs_pipeline_queued), as the scheduler and
+    # retention read it. Ranking every run of every pipeline read the whole run history on each
+    # call, and the Pipelines page polls this (#273).
+    newest = (
+        select(PipelineRun.id)
+        .where(PipelineRun.pipeline_id == Pipeline.id)
+        .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
+        .limit(1)
+        .correlate(Pipeline)
+        .scalar_subquery()
     )
-    latest = aliased(PipelineRun, ranked)
-    rows = session.scalars(select(latest).where(ranked.c.rank == 1))
+    rows = session.scalars(
+        select(PipelineRun).where(PipelineRun.id.in_(select(newest).where(Pipeline.id.in_(list(pipeline_ids)))))
+    )
     return {r.pipeline_id: r for r in rows}
 
 
