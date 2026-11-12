@@ -2670,3 +2670,21 @@ def test_the_rows_a_truncate_removes_are_not_taken_off_the_skipped_count(pg_conf
         dest.close()
 
     assert (result.records_inserted, result.records_deleted, result.records_skipped) == (1, 3, 2)
+
+
+def test_a_delete_after_a_truncate_removes_nothing_of_its_own(pg_config):
+    # Review of #355: the row is the TRUNCATE's to remove, so both events wrote nothing.
+    first = _prepared_dest(pg_config, [_rec(1, "Ada")])
+    try:
+        first.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        first.close()
+    dest = _prepared_dest(pg_config, [
+        Record(stream="users", data={}, extracted_at=datetime.now(timezone.utc), operation=Operation.TRUNCATE),
+        _rec(1, "Ada", operation=Operation.DELETE),
+    ])
+    try:
+        result = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
+    finally:
+        dest.close()
+    assert (result.records_inserted, result.records_deleted, result.records_skipped) == (0, 1, 2)

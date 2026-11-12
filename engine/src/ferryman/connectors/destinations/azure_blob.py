@@ -989,7 +989,9 @@ class AzureBlobDestination(BaseDestination):
             removed = 0
             if soft:
                 removed = self._marks(staging_table, table, newest, pk, deletes=True, absent=False)
-            elif delete_strategy == DeleteStrategy.HARD_DELETE:
+            elif delete_strategy == DeleteStrategy.HARD_DELETE and not truncated:
+                # After a TRUNCATE every row the table had is the truncate's to remove, as on
+                # Postgres and SQL Server, which empty the table before a later delete looks.
                 removed = self._scalar(
                     staging_table,
                     f"SELECT COUNT(*) AS n FROM final t JOIN ({newest}) s ON {self._on(pk)} "

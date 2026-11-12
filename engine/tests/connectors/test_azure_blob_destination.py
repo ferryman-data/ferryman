@@ -981,3 +981,11 @@ def test_the_rows_a_truncate_removes_are_not_taken_off_the_skipped_count(lake):
     ])
 
     assert (result.records_inserted, result.records_deleted, result.records_skipped) == (1, 3, 2)
+
+
+def test_a_delete_after_a_truncate_removes_nothing_of_its_own(lake):
+    # Review of #355: the row is the TRUNCATE's to remove, so both events wrote nothing. It was
+    # counted as the delete's, against the table as it was before the truncate.
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    result = _apply(lake, [_rec({}, Operation.TRUNCATE), _rec({"id": 1}, Operation.DELETE)])
+    assert (result.records_inserted, result.records_deleted, result.records_skipped) == (0, 1, 2)
