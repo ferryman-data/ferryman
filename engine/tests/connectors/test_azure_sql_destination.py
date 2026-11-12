@@ -1062,6 +1062,11 @@ def test_a_clr_column_the_source_lacks_does_not_fail_the_run(cfg):
     ("varchar(50)", "text", "nvarchar(max)"),
     ("varchar(max)", "character varying(50)", "nvarchar(max)"),
     ("char(3)", "character varying(2)", "nvarchar(3)"),
+    # A fixed-width source: nvarchar all the same, since converting into nchar pads every value,
+    # which is no widening (review of #355).
+    ("varchar(3)", "character(10)", "nvarchar(10)"),
+    ("char(3)", "character(10)", "nvarchar(10)"),
+    ("varchar(10)", "character(10)", "nvarchar(10)"),
 ])
 def test_an_existing_varchar_column_becomes_unicode_and_keeps_its_length(cfg, declared, source, becomes):
     # #255: the widening rule read the wrong way round, so a varchar column on a table made
@@ -1133,3 +1138,28 @@ def test_the_rows_a_truncate_removes_are_not_taken_off_the_skipped_count(cfg):
     ])
 
     assert (result.records_inserted, result.records_deleted, result.records_skipped) == (1, 3, 2)
+
+
+def test_a_varchar_key_column_is_kept_and_refuses_a_character_it_cannot_store(cfg):
+    # Review of #355: an indexed key column can't be altered, so widening it to nvarchar stopped
+    # every run on a table keyed on a varchar, plain ASCII included, which ran before. It is
+    # kept, and a character its code page lacks is refused where CONVERT would store another.
+    _sql(cfg, "CREATE TABLE {s}.users (code varchar(100) COLLATE Latin1_General_CI_AS NOT NULL PRIMARY KEY, "
+              "name nvarchar(50))")
+    schema = SourceSchema(stream="users", columns={"code": "character varying(50)", "name": "text"})
+
+    _load(cfg, [_rec({"code": "abc", "name": "a"})], schema=schema, pk=["code"])
+    _load(cfg, [_rec({"code": "abc", "name": "b"}), _rec({"code": "d\u00e9f", "name": "c"})], schema=schema, pk=["code"])
+
+    assert _type(cfg, "users", "code") == "varchar(100)"
+    assert sorted(_sql(cfg, "SELECT code, name FROM {s}.users")) == [("abc", "b"), ("d\u00e9f", "c")]
+    with pytest.raises(PipelineConfigError, match="column code has a character the destination column's type, varchar\\(100\\), can't store"):
+        _load(cfg, [_rec({"code": "\u03a9", "name": "x"})], schema=schema, pk=["code"])
+    assert len(_sql(cfg, "SELECT code FROM {s}.users")) == 2
+
+
+def test_a_delete_after_a_truncate_removes_nothing_of_its_own(cfg):
+    # Review of #355: the row is the TRUNCATE's to remove, so both events wrote nothing.
+    _load(cfg, [_rec({"id": 1, "name": "Ada"})])
+    result = _apply(cfg, [_rec({}, Operation.TRUNCATE), _rec({"id": 1}, Operation.DELETE)])
+    assert (result.records_inserted, result.records_deleted, result.records_skipped) == (0, 1, 2)

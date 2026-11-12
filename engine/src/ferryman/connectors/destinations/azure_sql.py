@@ -188,12 +188,12 @@ def _unicode_of(current: str, target: str) -> str:
     # sends. A shorter target alone would be no widening, and a rebuild.
     if _base(current) not in ("varchar", "char") or _base(target) not in ("nvarchar", "nchar"):
         return target
+    # Always nvarchar, for an nchar target too: converting into nchar(n) pads every value
+    # (_keeps_values), so it was no widening and went to a rebuild.
     cl, tl = _length(current), _length(target)
-    if tl is None:
-        return target
-    if cl is None or max(cl, tl) > 4000:
+    if cl is None or tl is None or max(cl, tl) > 4000:
         return "nvarchar(max)"
-    return target if tl >= cl else f"nvarchar({cl})"
+    return f"nvarchar({max(cl, tl)})"
 
 
 def _keeps_values(current: str, target: str) -> bool:
@@ -659,6 +659,11 @@ class AzureSqlDestination(BaseDestination):
                 added.add(name)
                 continue
             current = existing[name]["type"]
+            if name in pk and _base(current) in ("varchar", "char") and _base(target) in _TEXT:
+                # An indexed key column can't be altered, so a code-page one is kept as it was
+                # before #255: its values are checked as they are merged, for length in bytes
+                # (_check_lengths) and for characters it can't store (_check_characters).
+                continue
             target = _unicode_of(current, target)
             if current == target:
                 continue
@@ -1030,6 +1035,7 @@ class AzureSqlDestination(BaseDestination):
         # final table's type and collation, so it compares with the final table's directly.
         staging = self._staging(staging_table)
         self._check_lengths(staging, final_cols, data_cols)
+        self._check_characters(staging, final_cols, data_cols)
         keys = ", ".join(self._convert(f"{_qi(c)}", final_cols[c]) for c in pk)
         values = ", ".join(f"{self._convert(f's.{_qi(c)}', final_cols[c])} AS {_qi(c)}" for c in data_cols)
         self._run("DROP TABLE IF EXISTS #dr_latest")
@@ -1081,6 +1087,27 @@ class AzureSqlDestination(BaseDestination):
                 unit = "characters" if _base(final_cols[c]["type"]) in ("nvarchar", "nchar") else "bytes"
                 raise PipelineConfigError(
                     f"A value of column {c} is longer than the destination column's {n} {unit}."
+                )
+
+    def _check_characters(self, staging: str, final_cols: dict, data_cols) -> None:
+        # CONVERT into a code page stores a character it lacks as another letter or "?", without
+        # a word (N'\u03a9' becomes 'O' under Latin1): in a key, onto another row's key. Refused
+        # instead, naming the column. Only a key column is still varchar or char when it is
+        # merged; any other was made nvarchar (_unicode_of).
+        for c in data_cols:
+            sqltype = final_cols[c]["type"]
+            if _base(sqltype) not in ("varchar", "char"):
+                continue
+            collate = f" COLLATE {final_cols[c]['collation']}" if final_cols[c]["collation"] else ""
+            back = f"CONVERT(nvarchar(max), CONVERT(varchar(max), {_qi(c)}{collate}))"
+            if self._rows(
+                f"SELECT TOP 1 1 FROM {staging} WHERE {_qi(c)} IS NOT NULL "
+                f"AND {back} COLLATE {_KEY_COLLATION} <> {_qi(c)} COLLATE {_KEY_COLLATION}"
+            ):
+                raise PipelineConfigError(
+                    f"A value of column {c} has a character the destination column's type, {sqltype}, can't "
+                    f"store. Change the column to nvarchar: drop the table's primary key or unique index on "
+                    f"it, alter the column, add the key again, then run the pipeline again."
                 )
 
     def _match(self, pk, left: str = "f", right: str = "l") -> str:
