@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.22.0](https://github.com/ferryman-data/ferryman/compare/v0.21.2...v0.22.0) (2026-11-12)
+
+
+### Features
+
+* read one run by its id, and filter run lists by time and several statuses ([4c9d429](https://github.com/ferryman-data/ferryman/commit/4c9d429c63a90a0171c3329ee41abd9d7b86e631)), closes [#272](https://github.com/ferryman-data/ferryman/issues/272)
+
+
+### Bug fixes
+
+* bound the names, columns, namespaces, descriptions and offsets a request sets ([6a40aef](https://github.com/ferryman-data/ferryman/commit/6a40aefe5d915d1ae8af4471b0ced6dbac80406f)), closes [#269](https://github.com/ferryman-data/ferryman/issues/269)
+* have pre-flight refuse a type_change, blank stream or time limit create refuses ([8ffcbdd](https://github.com/ferryman-data/ferryman/commit/8ffcbdd8f755b99e171d36fbeacc8acebd3a80fa)), closes [#271](https://github.com/ferryman-data/ferryman/issues/271)
+* keep a watermark and a paging key out of two source errors ([04ab460](https://github.com/ferryman-data/ferryman/commit/04ab4607fff7cea2bb5f1ae231d5eac4b0e87a77)), closes [#337](https://github.com/ferryman-data/ferryman/issues/337)
+* refuse deleting a role a connection or cloud credential is restricted to ([8612429](https://github.com/ferryman-data/ferryman/commit/8612429604e22686ae364587c502d83cbe8ca68c)), closes [#266](https://github.com/ferryman-data/ferryman/issues/266)
+* refuse two pipelines made at once onto one table through different connections ([8a1df8f](https://github.com/ferryman-data/ferryman/commit/8a1df8f2fbee693079bb16bcb49af37c3ff24391)), closes [#267](https://github.com/ferryman-data/ferryman/issues/267)
+
+
+### Performance
+
+* read each pipeline's latest run by one index probe in the pipeline lists ([2aff15c](https://github.com/ferryman-data/ferryman/commit/2aff15c9d301af40171b7eba7fd567657b90593d)), closes [#273](https://github.com/ferryman-data/ferryman/issues/273)
+
 ## [0.21.2](https://github.com/ferryman-data/ferryman/compare/v0.21.1...v0.21.2) (2026-11-12)
 
 
