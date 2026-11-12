@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from ferryman.api.connection_access import require_use
-from ferryman.api.places import assert_not_its_source, others_writing, target_label
+from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.queued import cancel_queued
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
@@ -544,6 +544,7 @@ def create_pipeline(session, tenant_id, payload) -> dict:
     _check_target(dst, dst_row, target_config)
     _check_target_names(dst, dst_row, target_config, payload.stream)
     assert_not_its_source(src, src_row, dst, dst_row, payload.read_config, target_config, payload.stream)
+    lock_database(session, dst, dst_row)
     _assert_target_free(session, dst, dst_row, target_config, payload.stream)
 
     row = Pipeline(

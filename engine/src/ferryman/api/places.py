@@ -1,5 +1,8 @@
+import hashlib
+import json
+
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from ferryman.connectors.validation import database_of, effective_source, effective_target
 from ferryman.db.models.connection import Connection
@@ -21,9 +24,26 @@ def same_database(session, dst, row) -> dict:
             Connection.is_destination.is_(True),
             Connection.id != row.id,
         )
+        # Read afresh: after lock_database's wait, another connection may have just moved here.
+        .execution_options(populate_existing=True)
     )
     found.update((c.id, c) for c in others if database_of(dst, c.config) == here)
     return found
+
+
+def lock_database(session, dst, row) -> None:
+    # Held to the end of the transaction, before the check that a place is free: a pipeline
+    # create locks only its own connections, and a connection edit only its own, so two requests
+    # reaching one database through different connections each read "free" before either
+    # committed, and both wrote one table (#267). Keyed on the organization and the database as
+    # same_database matches it, so it serializes exactly the requests that check compares. An
+    # advisory lock, not the other connections' rows: taken after one's own row, those deadlock.
+    # (No-op on SQLite, which the API tests use; real on Postgres.)
+    here = database_of(dst, row.config)
+    if here is None or session.get_bind().dialect.name != "postgresql":
+        return
+    digest = hashlib.sha256(json.dumps([str(row.tenant_id), *here]).encode()).digest()
+    session.execute(select(func.pg_advisory_xact_lock(int.from_bytes(digest[:8], "big", signed=True))))
 
 
 def targets_on(session, dst, row) -> list[tuple]:

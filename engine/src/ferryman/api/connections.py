@@ -13,7 +13,9 @@ from sqlalchemy.exc import IntegrityError
 from ferryman import cloud
 from ferryman.api.cloud_credentials import can_attach
 from ferryman.api.connection_access import check_access_roles, require_use
-from ferryman.api.places import assert_not_its_source, moved, others_writing, same_name, target_label, targets_on
+from ferryman.api.places import (
+    assert_not_its_source, lock_database, moved, others_writing, same_name, target_label, targets_on,
+)
 from ferryman.api.principal import Principal
 from ferryman.connectors.base import BaseSource
 from ferryman.connectors.registry import get_registry
@@ -466,6 +468,8 @@ def _check_namespaces(session, row, new_config, connectors) -> None:
 def _check_new_places(session, row, connectors, moving) -> None:
     # Where the moved pipelines will read and write, under the rules create checks: never a
     # table another pipeline writes in that database, never the table a pipeline reads.
+    if any("destination" in ends for _, ends in moving):
+        lock_database(session, connectors["destination"], row)
     for p, ends in moving:
         if "destination" in ends:
             dst = connectors["destination"]
