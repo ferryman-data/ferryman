@@ -1231,6 +1231,9 @@ class AzureSqlDestination(BaseDestination):
                 )[0]
                 if snapshot == 0:
                     self._refuse_an_empty_snapshot(final, f"{schema}.{table}", soft=soft)
+            (staged,) = self._rows(f"SELECT COUNT_BIG(*) FROM {staging}")[0]
+            # The rows a delete event removed or marked, of `deleted`.
+            removed = 0
             deleted = 0
             conditions = ["(_dr_operation IS NULL OR _dr_operation <> 'TRUNCATE')"]
             truncated_at = None
@@ -1280,17 +1283,18 @@ class AzureSqlDestination(BaseDestination):
             self._latest(staging_table, final_cols, data_cols, pk, where, extra)
 
             if delete_strategy == DeleteStrategy.HARD_DELETE:
-                deleted += self._run(
+                removed = self._run(
                     f"DELETE f FROM {final} f WHERE EXISTS (SELECT 1 FROM #dr_latest l "
                     f"WHERE l._dr_operation = 'DELETE' AND {self._match(pk)})"
                 )
             elif soft:
                 # A key the table doesn't have is left alone, as on Postgres.
-                deleted += self._run(
+                removed = self._run(
                     f"UPDATE f SET {deleted_col} = SYSDATETIMEOFFSET() FROM {final} f "
                     f"WHERE f.{deleted_col} IS NULL AND EXISTS (SELECT 1 FROM #dr_latest l "
                     f"WHERE l._dr_operation = 'DELETE' AND {self._match(pk)})"
                 )
+            deleted += removed
 
             def value(c: str, current: str) -> str:
                 if c not in sent_flags:
@@ -1351,8 +1355,14 @@ class AzureSqlDestination(BaseDestination):
         except BaseException:
             self._conn.rollback()
             raise
+        # What a change batch skipped: the events it staged that wrote nothing, as merge_to_final
+        # counts them (staged - written). An unchanged row, a delete of a row the table doesn't have
+        # or under IGNORE, an event a later one for its key replaced, an event before a TRUNCATE,
+        # the TRUNCATE itself. Rows a delete event removed are taken off, never the rows a TRUNCATE
+        # or a snapshot's absent keys removed: one event removes many of those (#245).
         return WriteResult(
-            records_written=inserted + updated, records_skipped=0, bytes_written=0,
+            records_written=inserted + updated,
+            records_skipped=max(0, int(staged) - inserted - updated - removed), bytes_written=0,
             records_inserted=inserted, records_updated=updated, records_deleted=deleted,
         )
 

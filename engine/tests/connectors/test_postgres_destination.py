@@ -2621,3 +2621,52 @@ def test_a_kept_name_never_takes_the_name_of_a_source_column_yet_to_be_added(pg_
     kept = [c["kept_as"] for c in changes if c["change"] == "kept_as"]
     assert kept == [f"{clash}_2"]
     assert {clash, f"{clash}_2", "val"} <= _cols(pg_config, "users")
+
+@pytest.mark.parametrize("delete, counts", [
+    # inserted, updated, deleted, skipped
+    (DeleteStrategy.HARD_DELETE, (1, 1, 1, 3)),
+    (DeleteStrategy.SOFT_DELETE, (1, 1, 1, 3)),
+    (DeleteStrategy.IGNORE, (1, 1, 0, 4)),
+])
+def test_a_change_batch_counts_the_events_that_wrote_nothing(pg_config, delete, counts):
+    # #245: a change batch reported no skipped rows at all. It counts the events that wrote
+    # nothing, as a full load does: here the unchanged update of 2, the insert of 4 its update
+    # replaced, the delete of 9 the table never had, and under IGNORE the delete of 3 as well.
+    first = _prepared_dest(pg_config, [_rec(1, "Ada"), _rec(2, "Bo"), _rec(3, "Cy")])
+    try:
+        first.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        first.close()
+    dest = _prepared_dest(pg_config, [
+        _rec(1, "Ada2", operation=Operation.UPDATE), _rec(2, "Bo", operation=Operation.UPDATE),
+        _rec(4, "x", operation=Operation.INSERT), _rec(4, "y", operation=Operation.UPDATE),
+        _rec(3, "Cy", operation=Operation.DELETE), _rec(9, "z", operation=Operation.DELETE),
+    ])
+    try:
+        result = dest.apply_changes(STAGING, "users", PK, delete)
+    finally:
+        dest.close()
+
+    assert (
+        result.records_inserted, result.records_updated, result.records_deleted, result.records_skipped
+    ) == counts
+
+
+def test_the_rows_a_truncate_removes_are_not_taken_off_the_skipped_count(pg_config):
+    # One event removes many: the update before it and the TRUNCATE itself wrote nothing.
+    first = _prepared_dest(pg_config, [_rec(1, "Ada"), _rec(2, "Bo"), _rec(3, "Cy")])
+    try:
+        first.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        first.close()
+    dest = _prepared_dest(pg_config, [
+        _rec(1, "Ada2", operation=Operation.UPDATE),
+        Record(stream="users", data={}, extracted_at=datetime.now(timezone.utc), operation=Operation.TRUNCATE),
+        _rec(5, "Eve", operation=Operation.INSERT),
+    ])
+    try:
+        result = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
+    finally:
+        dest.close()
+
+    assert (result.records_inserted, result.records_deleted, result.records_skipped) == (1, 3, 2)

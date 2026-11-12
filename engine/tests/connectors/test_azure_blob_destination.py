@@ -947,3 +947,37 @@ def test_a_table_something_else_made_gets_the_curated_columns(lake, write_mode, 
         # A row it never wrote has no stamp: the column is nullable for those.
         assert rows[2]["_extracted_at"] is None
     assert _dest(lake).describe_table("data", "users").ferryman is True
+
+@pytest.mark.parametrize("delete, counts", [
+    # inserted, updated, deleted, skipped
+    (DeleteStrategy.HARD_DELETE, (1, 1, 1, 3)),
+    (DeleteStrategy.SOFT_DELETE, (1, 1, 1, 3)),
+    (DeleteStrategy.IGNORE, (1, 1, 0, 4)),
+])
+def test_a_change_batch_counts_the_events_that_wrote_nothing(lake, delete, counts):
+    # #245: a change batch reported no skipped rows at all. It counts the events that wrote
+    # nothing, as a full load does: here the unchanged update of 2, the insert of 4 its update
+    # replaced, the delete of 9 the table never had, and under IGNORE the delete of 3 as well.
+    _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"}), _rec({"id": 3, "name": "Cy"})])
+
+    result = _apply(lake, [
+        _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE), _rec({"id": 2, "name": "Bo"}, Operation.UPDATE),
+        _rec({"id": 4, "name": "x"}, Operation.INSERT), _rec({"id": 4, "name": "y"}, Operation.UPDATE),
+        _rec({"id": 3}, Operation.DELETE), _rec({"id": 9}, Operation.DELETE),
+    ], delete=delete)
+
+    assert (
+        result.records_inserted, result.records_updated, result.records_deleted, result.records_skipped
+    ) == counts
+
+
+def test_the_rows_a_truncate_removes_are_not_taken_off_the_skipped_count(lake):
+    # One event removes many: the update before it and the TRUNCATE itself wrote nothing.
+    _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"}), _rec({"id": 3, "name": "Cy"})])
+
+    result = _apply(lake, [
+        _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE), _rec({}, Operation.TRUNCATE),
+        _rec({"id": 5, "name": "Eve"}, Operation.INSERT),
+    ])
+
+    assert (result.records_inserted, result.records_deleted, result.records_skipped) == (1, 3, 2)

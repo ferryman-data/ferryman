@@ -789,3 +789,12 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Found in** the project review (#256), reproduced there with deltalake 1.6.6. `_reconcile` reconciled only the source's columns, where the Postgres and SQL Server destinations both add `_extracted_at` and `_deleted_at` to a table that existed first. On a table made by Spark or Databricks, a `MERGE` or `APPEND` named `_extracted_at` in its updates and delta-rs dropped the unknown column without a word (the run SUCCEEDED, the stamp never written, the Catalog never showing the table as Ferryman's); `SOFT_DELETE` failed on `No field named t._deleted_at`, a `CONFIG_ERROR` naming no fix.
 - **Now** `_reconcile` adds whichever of the two is missing, both nullable: the rows already there have no stamp. They are not among the run's `changes`, which are the source's.
 - **Tested** on Azurite under `MERGE`, `APPEND`, `REPLACE` and `MERGE` with `SOFT_DELETE`, on a table written by `write_deltalake`, not by Spark.
+
+## A change batch counts what it skipped (2026-11-12)
+
+- **Left over from #240** (#245): since a change that leaves a row as the table has it writes nothing, a `CDC` or `CHANGE_TRACKING` run's unchanged rows were in no count. All three destinations' `apply_changes` returned `records_skipped=0`, and the guide said such a run reports none.
+- **Defined** as `merge_to_final` defines it, staged less written: the events staged that wrote nothing. `skipped = staged - inserted - updated - removed`, where `removed` is the rows a delete event removed or marked. So it counts an unchanged row, a delete of a row the table doesn't have or under `IGNORE`, an event a later one for its key replaced, an event before a `TRUNCATE`, and the `TRUNCATE` record.
+- **Not taken off:** the rows a `TRUNCATE` or a snapshot's absent keys removed. One event removes many, and the count would go negative. It is clamped at zero for a snapshot's refill, which can update a row the batch also wrote.
+- **Per event, not per key,** which was considered: a key's replaced events would not count, but a full load counts a key's duplicate staged rows, and the two would disagree.
+- **Delta** counts the rows its delete events will remove before the merge, since the merge's metrics don't tell them from a truncate's.
+- **Tested** with one batch on PostgreSQL 16, SQL Server 2022 and Delta on Azurite, under `HARD_DELETE`, `SOFT_DELETE` and `IGNORE`, and with a `TRUNCATE`: the same counts from each.
