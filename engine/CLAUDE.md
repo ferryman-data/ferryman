@@ -151,6 +151,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **The final table** holds business columns plus exactly two curated columns, `_extracted_at` and `_deleted_at`. Source columns with those names, or starting with `_dr_`, are a `CONFIG_ERROR`.
 - `write_staging` uses COPY with the hand serializer `_copy_field`:
   - `JsonText` and `ServerText` are written verbatim;
+  - a value Python's type can't hold exactly (an infinite or BC date, an interval, a built-in range, a time of `24:00:00`) leaves the Postgres source as `ServerText` (`_register_lossless_types`), never as psycopg2's object;
   - JSON is never decoded and re-encoded;
   - U+0000 is dropped.
 - **Schema mirroring:**

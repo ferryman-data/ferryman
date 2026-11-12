@@ -749,3 +749,10 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Found in** the project review (#259), by trace: `_yield_rows` closed its cursor and nothing more, and the executor closes the source only in the run's `finally`. Through a 20-minute merge the source session sat idle in transaction holding `ACCESS SHARE` on the table; an `ALTER TABLE` waits behind that, and every query on the table then queues behind the waiting DDL.
 - **Now** `_yield_rows` rolls back after closing its cursor, guarded for a connection already broken. Tested on PostgreSQL 16 for a full, an incremental and a capped read: the session is idle and an `ALTER TABLE` with a 2-second `lock_timeout` goes through. The test fails without the rollback.
 - **Not measured:** how long a real merge held it. The CDC snapshot reads through the same method, so it ends there too.
+
+## Ranges and a time of 24:00:00 keep the server's text (2026-11-12)
+
+- **Found in** the second review pass (#326), reproduced on PostgreSQL 16 through the real source and destination. psycopg2 parses the six built-in range types into a `Range`, and the destination's COPY serializer fell through to `str()`: `[1,)` was stored as `[1, None)`, which no range type parses back, while a CDC change carried the server's own text, so one column held two renderings and each switch counted as a changed row. A `time` or `timetz` of `24:00:00` became `datetime.time`, which stops at 23:59:59.999999, and arrived as `00:00:00`.
+- **Now** `_register_lossless_types` returns the server's text (`ServerText`) for the built-in ranges, for their arrays whole, and for a time that starts `24:`; every other time is still a `datetime.time`. Other range types and multiranges have no psycopg2 caster and already arrived as text.
+- **A guard:** `_copy_field` raises on a `Range`, so the rendering can't come back through another source. It does not look inside a list.
+- **Tested** end to end for a full load, the destination's `::text` equal to the source's. The CDC half was read, not run: wal2json hands both over as text.

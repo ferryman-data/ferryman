@@ -49,6 +49,12 @@ def _wal2json_name(name: str) -> str:
     return "".join("\\" + ch if ch in " ',.*\\" else ch for ch in name)
 
 
+# int4range, numrange, tsrange, tstzrange, daterange, int8range, and their arrays: the ranges
+# psycopg2 has casters for. Another range type, or a multirange, already arrives as text.
+_RANGE_OIDS = (3904, 3906, 3908, 3910, 3912, 3926)
+_RANGE_ARRAY_OIDS = (3905, 3907, 3909, 3911, 3913, 3927)
+
+
 def _keep_unrepresentable(base):
     # datetime/date can't hold infinity, a BC year or a year past 9999: psycopg2 maps
     # infinity to 9999-12-31 and raises ValueError on the other two. Leave those as the
@@ -88,6 +94,24 @@ def _register_lossless_types(conn) -> None:
         extensions.new_array_type(extensions.PYINTERVALARRAY.values, "DR_INTERVALARRAY", interval),
         conn,
     )
+    # time stops at 23:59:59.999999, and psycopg2 hands 24:00:00 (a closing hour) over as 00:00:00.
+    clock = extensions.new_type(
+        extensions.PYTIME.values,
+        "DR_TIME",
+        lambda v, cur: ServerText(v) if v is not None and v.startswith("24:") else extensions.PYTIME(v, cur),
+    )
+    extensions.register_type(clock, conn)
+    extensions.register_type(
+        extensions.new_array_type(extensions.PYTIMEARRAY.values, "DR_TIMEARRAY", clock), conn
+    )
+    # psycopg2 parses a built-in range into a Range, whose str() is Python's rendering: an open
+    # bound became the word None, which no range type parses back, and a CDC change carries the
+    # server's text, so one column held both. The server's text, for a range and for an array
+    # of them whole (its elements' quoting is the server's too).
+    ranges = extensions.new_type(
+        _RANGE_OIDS + _RANGE_ARRAY_OIDS, "DR_RANGE", lambda v, cur: None if v is None else ServerText(v)
+    )
+    extensions.register_type(ranges, conn)
 
 
 def _change_value(column: dict):

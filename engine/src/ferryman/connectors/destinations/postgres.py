@@ -10,6 +10,7 @@ from typing import Iterator
 
 import psycopg2
 from psycopg2 import errors, sql
+from psycopg2.extras import Range
 
 from ferryman import cloud
 from ferryman.connectors.base import (
@@ -294,6 +295,10 @@ def _copy_field(value, kind: str) -> str:
         return _escape(str(value))
     if isinstance(value, (dict, list)):
         return _escape(json.dumps(_without_nul(value), default=str))
+    if isinstance(value, Range):
+        # Its str() is Python's rendering ("[1, None)"), which no range type parses back: a
+        # source hands over the server's text (ServerText), never the object (#326).
+        raise TypeError("a range must be staged as its source's text, not as a psycopg2 Range")
     return _escape(str(value))
 
 
