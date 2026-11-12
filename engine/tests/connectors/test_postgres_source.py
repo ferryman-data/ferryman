@@ -593,3 +593,81 @@ def test_a_read_that_has_ended_holds_no_lock_on_the_source_table(pg_config, stat
     finally:
         src.close()
 
+
+class _CountingConnection:
+    # Stands in for the source's connection: counts the statements a change costs.
+    def __init__(self, columns):
+        self.statements = []
+        self._columns = columns
+
+    def cursor(self):
+        conn = self
+
+        class _Cursor:
+            description = [type("D", (), {"name": c})() for c in conn._columns]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def execute(self, statement, params=None):
+                conn.statements.append(statement)
+
+            def fetchone(self):
+                return None
+
+        return _Cursor()
+
+    def rollback(self):
+        pass
+
+
+def _update(columns: dict, identity: dict) -> dict:
+    def cols(values):
+        return [{"name": k, "type": "text", "value": v} for k, v in values.items()]
+
+    return {"action": "U", "schema": "public", "table": "t", "columns": cols(columns), "identity": cols(identity)}
+
+
+def _parsed(key, change, columns=("id", "name", "note")):
+    src = PostgresSource()
+    src._conn = _CountingConnection(columns)
+    src._cdc_key = key
+    records = [r for _ in range(3) for r in src._parse_change(change, "t", "public", "t")]
+    return [(r.operation.value, r.data) for r in records], len(src._conn.statements)
+
+
+def test_an_update_under_replica_identity_full_is_one_staged_row_and_no_statement():
+    # #260: "identity" is the whole old row there, so comparing all of it called every UPDATE a
+    # key change: a DELETE staged beside it, and the source asked for its columns each time.
+    change = _update({"id": "1", "name": "new", "note": "n"}, {"id": "1", "name": "old", "note": "n"})
+
+    records, statements = _parsed(["id"], change)
+
+    assert records == [("UPDATE", {"id": "1", "name": "new", "note": "n"})] * 3
+    assert statements == 0
+
+
+def test_a_change_of_the_pipeline_s_key_still_deletes_the_old_row():
+    full = _update({"id": "2", "name": "a", "note": "n"}, {"id": "1", "name": "a", "note": "n"})
+    records, _ = _parsed(["id"], full)
+    assert records[:2] == [
+        ("DELETE", {"id": "1", "name": "a", "note": "n"}), ("UPDATE", {"id": "2", "name": "a", "note": "n"}),
+    ]
+
+    # The default identity logs only the old key, and only when it changed: the table's columns
+    # are asked for once a run, then the old row each time.
+    default = _update({"id": "2", "name": "a"}, {"id": "1"})
+    records, statements = _parsed(["id"], default)
+    assert [op for op, _ in records] == ["DELETE", "UPDATE"] * 3
+    assert statements == 1 + 3
+
+
+@pytest.mark.parametrize("key", [None, ["email"]])
+def test_without_the_key_in_the_identity_any_changed_column_counts(key):
+    # A read given no key, or a key "identity" doesn't hold, can't tell: it keeps the DELETE.
+    change = _update({"id": "1", "name": "new", "note": "n"}, {"id": "1", "name": "old", "note": "n"})
+    records, _ = _parsed(key, change)
+    assert [op for op, _ in records] == ["DELETE", "UPDATE"] * 3

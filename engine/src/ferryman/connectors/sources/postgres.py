@@ -192,6 +192,8 @@ class PostgresSource(BaseSource):
         self._address = None
         self._last_lsn = None
         self._full_snapshot = False
+        self._cdc_key = None
+        self._cdc_columns = None
         self._resume: dict | None = None
 
     def _connect_kwargs(self) -> dict:
@@ -405,6 +407,8 @@ class PostgresSource(BaseSource):
         schema_name, table = self._locate(stream)
         slot = state["slot"]
         prior_lsn = state.get("lsn")
+        self._cdc_key = state.get("key_columns")
+        self._cdc_columns = None
 
         with self._conn.cursor() as cur:
             cur.execute(
@@ -512,10 +516,13 @@ class PostgresSource(BaseSource):
             # An UPDATE carries "identity" (the old replica-identity values) when the key
             # changed, and always under REPLICA IDENTITY FULL. If the old key differs from the
             # new row, the row left that key; without a DELETE for it the old key's row stays
-            # in the final table. Under FULL with an unchanged key this stages DELETE then
-            # UPDATE of the same key, which collapses to the UPDATE.
+            # in the final table. The key is the pipeline's (state["key_columns"]), which every
+            # write dedups on: under FULL "identity" is the whole old row, and comparing all
+            # of it staged a DELETE and asked the source for its columns on every UPDATE
+            # (#260). Without the key, or with one "identity" doesn't hold, any column counts.
             old = values(obj.get("identity"))
-            key_changed = bool(old) and any(data.get(k) != v for k, v in old.items())
+            key = self._cdc_key if self._cdc_key and set(self._cdc_key) <= old.keys() else list(old)
+            key_changed = any(data.get(k) != old[k] for k in key)
             if key_changed:
                 records.append(Record(stream, old, now, Operation.DELETE))
             if old:
@@ -537,8 +544,11 @@ class PostgresSource(BaseSource):
         table_ident = sql.Identifier(schema_name, table)
         try:
             with self._conn.cursor() as cur:
-                cur.execute(sql.SQL("SELECT * FROM {} LIMIT 0").format(table_ident))
-                columns = [d.name for d in cur.description]
+                # Asked once a run: a column added mid-run is in the change's own "columns".
+                if self._cdc_columns is None:
+                    cur.execute(sql.SQL("SELECT * FROM {} LIMIT 0").format(table_ident))
+                    self._cdc_columns = [d.name for d in cur.description]
+                columns = self._cdc_columns
                 if not set(columns) - data.keys() or set(old) >= set(columns):
                     return
                 where = sql.SQL(" AND ").join(
@@ -549,8 +559,10 @@ class PostgresSource(BaseSource):
                     [data[k] for k in old],
                 )
                 row = cur.fetchone()
+                # The row's own columns, not the run's list: they may have changed since.
+                found = [d.name for d in cur.description]
             if row is not None:
-                for name, value in zip(columns, row):
+                for name, value in zip(found, row):
                     data.setdefault(name, value)
         finally:
             self._conn.rollback()

@@ -207,7 +207,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - It checkpoints the highest position received, never one read up front.
 - Re-snapshot whenever the slot can't replay from the checkpoint: no LSN, a missing slot, or `confirmed_flush_lsn` past the checkpoint. Never key this on `lsn is None` alone.
 - **Event handling:**
-  - A key-changing UPDATE emits a DELETE of the old key first.
+  - A key-changing UPDATE emits a DELETE of the old key first. The key is the pipeline's, passed in the CDC state (`key_columns`), never every column of `identity`, which under `REPLICA IDENTITY FULL` is the whole row.
   - TRUNCATE is a keyless record.
   - Unchanged TOASTed columns are filled at parse time.
 - **INCREMENTAL:**

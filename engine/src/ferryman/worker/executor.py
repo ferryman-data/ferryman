@@ -684,6 +684,7 @@ class RunExecutor:
                 "lsn": prior.get("lsn") if prior else None,
                 "table": pipeline.stream,
                 "checkpoint": prior,
+                "key_columns": list(pipeline.primary_key_columns),
             }
             return state, None, None
 
