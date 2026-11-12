@@ -476,7 +476,7 @@ class AzureSqlSource(BaseSource):
         cursor_column = None
         described = self._describe(schema_name, table)
         columns = [(row[0], row[1]) for row in described]
-        select_columns = columns if _needs_select_list(columns) else None
+        select_columns = self._select_columns(columns)
         params: list = []
         if state and state.get("row_limit"):
             yield from self._extract_capped(stream, schema_name, table, described, select_columns, state)
@@ -520,6 +520,15 @@ class AzureSqlSource(BaseSource):
             columns=select_columns,
         )
         yield from self._extract_one_query(stream, query, params)
+
+    def _select_columns(self, columns, also=()) -> list | None:
+        # What a read selects: only the columns the pipeline copies, when it names them, so a
+        # wide nvarchar(max) it leaves out never crosses the wire to be dropped by the executor
+        # (#263); else every column, by name only when one needs an expression (None: "*").
+        if self.copied_columns is not None:
+            keep = {*self.copied_columns, *also}
+            return [(name, dtype) for name, dtype in columns if name in keep]
+        return columns if _needs_select_list(columns) else None
 
     def _extract_one_query(self, stream, query, params) -> Iterator[Record]:
         cur = self._cursor()
@@ -657,9 +666,12 @@ class AzureSqlSource(BaseSource):
             # A version past the current one is from before the database was restored from a backup:
             # what the destination holds can't be reconciled by changes.
             if isinstance(prior, int) and min_valid <= prior <= current:
-                cur.execute(_build_changes_query(schema_name, table, key, columns), prior)
+                # The copied columns, and the table's key, which the join and a delete need
+                # whether or not the pipeline copies all of it.
+                changed = self._select_columns(columns, also=key) or columns
+                cur.execute(_build_changes_query(schema_name, table, key, changed), prior)
                 width = len(key)
-                names = [column for column, _ in columns]
+                names = [column for column, _ in changed]
                 while True:
                     rows = cur.fetchmany(_FETCH_SIZE)
                     if not rows:
@@ -693,7 +705,7 @@ class AzureSqlSource(BaseSource):
             )
         self._full_snapshot = True
         order = self._order(key, described)
-        select_columns = columns if _needs_select_list(columns) else None
+        select_columns = self._select_columns(columns)
         if order is not None:
             rows = self._extract_pages(stream, schema_name, table, order, select_columns, _key_page_filter(order))
         else:

@@ -777,3 +777,9 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **`_check_lengths` counts a `varchar`'s length in bytes,** in its collation's code page (`DATALENGTH(CONVERT(varchar(max), col COLLATE …))`): it counted characters, and under a UTF-8 or double-byte collation a value that passed was cut by `CONVERT`. Reached today only by a key column `_make_key_column` keeps as `varchar`.
 - **Left open:** a `varchar` under a UTF-8 collation does hold every character, and is still changed to `nvarchar`. That loses nothing; whether to leave such a column alone was not decided.
 - **Tested** on SQL Server 2022: five declared types each end as the expected `nvarchar`, a row already there and a row with `Ω中` both intact; the byte check under `Latin1_General_100_CI_AS_SC_UTF8`.
+
+## The SQL Server source selects only the copied columns (2026-11-12)
+
+- **Found in** the project review (#263), by reading: a gap the #210 record names (only Postgres selected the copied columns at the source). A pipeline that leaves out a wide `nvarchar(max)` or `varbinary(max)` column still pulled it over the wire on every read, for the executor to drop.
+- **Now** `AzureSqlSource._select_columns` filters by `copied_columns` for the full, incremental and capped reads, the change tracking snapshot and its changes query. A page's bookmark is selected apart from the list, so paging needs nothing kept. The changes query keeps the table's primary key as well: its join and a delete's record need it, and a pipeline's key may be only part of it.
+- **Tested** on SQL Server 2022 by the statements each read runs: none names the column left out. Not measured: how much time or memory it saves.

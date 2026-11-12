@@ -1392,3 +1392,90 @@ def test_a_page_that_makes_no_progress_names_the_key_columns_never_a_row_s_value
         list(src._extract_pages("people", "dbo", "people", order, None, lambda last: (None, [])))
 
     assert str(failed.value) == "paging dbo.people made no progress past the last row's id, email"
+
+
+def _copied_read(config, table, copied, state):
+    # The records of a read, the statements it ran on the table, and its checkpoint.
+    statements = []
+    src = AzureSqlSource()
+    src.connect({**config, "page_size": 2})
+    cursor = src._cursor
+
+    def recording():
+        cur = cursor()
+
+        class _Recording:
+            def execute(self, statement, *params):
+                statements.append(statement)
+                return cur.execute(statement, *params)
+
+            def __getattr__(self, name):
+                return getattr(cur, name)
+
+        return _Recording()
+
+    src._cursor = recording
+    src.copied_columns = copied
+    try:
+        records = list(src.extract(table, state))
+        return records, [s for s in statements if f"[{table}]" in s and "sys." not in s], src.checkpoint()
+    finally:
+        src.close()
+
+
+@pytest.mark.parametrize("state", [
+    None,
+    {"cursor_column": "v", "cursor_value": 0, "inclusive": True},
+    {"cursor_column": "v", "cursor_value": None, "inclusive": True, "row_limit": 2, "key_columns": ["id"]},
+])
+def test_a_read_selects_only_the_columns_the_pipeline_copies(mssql_config, state):
+    # #263: copied_columns was never read here, so a wide column the pipeline leaves out still
+    # crossed the wire on every read, for the executor to drop.
+    import uuid
+
+    table = f"wide_{uuid.uuid4().hex[:10]}"
+    _mssql_exec(
+        mssql_config,
+        f"CREATE TABLE dbo.{table} (id int NOT NULL PRIMARY KEY, v int, name nvarchar(20), "
+        f"blob nvarchar(max), place geography)",
+        f"INSERT INTO dbo.{table} (id, v, name, blob) VALUES (1, 10, N'a', N'x'), (2, 20, N'b', N'y'), (3, 30, N'c', N'z')",
+    )
+
+    records, statements, _ = _copied_read(mssql_config, table, ["id", "v", "name"], state)
+
+    assert [sorted(r.data) for r in records] == [["id", "name", "v"]] * (2 if state and "row_limit" in state else 3)
+    assert statements and not any("blob" in s or "place" in s for s in statements), statements
+    # Every column, as before, for a pipeline that names none.
+    records, statements, _ = _copied_read(mssql_config, table, None, state)
+    assert sorted(records[0].data) == ["blob", "id", "name", "place", "v"]
+
+
+def test_change_tracking_selects_the_copied_columns_and_the_table_s_key(ct_config):
+    # #263, for the snapshot and the changes query. The table's key stays whether or not the
+    # pipeline copies all of it: the join and a delete need it.
+    import uuid
+
+    table = f"ct_{uuid.uuid4().hex[:10]}"
+    _mssql_exec(
+        ct_config,
+        f"CREATE TABLE dbo.{table} (id int NOT NULL UNIQUE, line int NOT NULL, name nvarchar(20), "
+        f"blob nvarchar(max), PRIMARY KEY (line, id))",
+        f"ALTER TABLE dbo.{table} ENABLE CHANGE_TRACKING",
+        f"INSERT INTO dbo.{table} VALUES (1, 1, N'a', N'x'), (2, 2, N'b', N'y')",
+    )
+
+    records, statements, checkpoint = _copied_read(ct_config, table, ["id", "name"], {"checkpoint": None})
+    assert [sorted(r.data) for r in records] == [["id", "name"]] * 2
+    assert not any("blob" in s for s in statements), statements
+
+    _mssql_exec(
+        ct_config,
+        f"UPDATE dbo.{table} SET name = N'aa' WHERE id = 1",
+        f"DELETE FROM dbo.{table} WHERE id = 2",
+    )
+    records, statements, _ = _copied_read(ct_config, table, ["id", "name"], {"checkpoint": checkpoint})
+    assert _changes(records) == [
+        ("DELETE", [("id", 2), ("line", 2)]),
+        ("UPDATE", [("id", 1), ("line", 1), ("name", "aa")]),
+    ]
+    assert any("CHANGETABLE" in s for s in statements) and not any("blob" in s for s in statements), statements
