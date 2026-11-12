@@ -77,7 +77,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 
 - **Steps:** Route → Columns & key → Behavior → Schedule & review. The table's columns are shown once, on the key step (`KeyStep`), with the whole card's width; the edit form puts `KeyStep` under the behavior options.
 - **Behavior step** (read strategy → write mode → delete):
-  - It narrows downward only, and invalid options are hidden, not disabled.
+  - It narrows downward only, and invalid options are hidden, not disabled; one line under each group says which and why.
   - Each set of options is a `fieldset` named by its `legend` (`option-group`).
   - A row cap that isn't one blocks Next (`onRowCapInvalid`): the cap in state is then an earlier value.
   - Write mode is not narrowed by the delete strategy; the delete strategy auto-corrects instead.

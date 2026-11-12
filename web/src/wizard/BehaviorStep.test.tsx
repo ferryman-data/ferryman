@@ -208,4 +208,19 @@ describe('BehaviorStep groups', () => {
       expect(group.querySelectorAll('input[type=radio]').length).toBeGreaterThan(0)
     },
   )
+
+  it('says which options are not offered, and why', () => {
+    // Hidden options are the rule; that they are hidden, and why, was said nowhere (#311).
+    setup({
+      readReason: (v) => (v === 'INCREMENTAL' ? "this table can't be read incrementally" : null),
+      writeReason: (v) => (v === 'APPEND' ? "destination doesn't support APPEND" : null),
+    })
+    const read = screen.getByRole('group', { name: 'Read strategy' })
+    expect(read).toHaveTextContent("Not offered here: INCREMENTAL (this table can't be read incrementally).")
+    expect(screen.getByRole('group', { name: 'Write mode' })).toHaveTextContent(
+      "Not offered here: APPEND (destination doesn't support APPEND).",
+    )
+    expect(screen.getByRole('group', { name: 'Delete handling' })).not.toHaveTextContent('Not offered')
+    expect(offered('read')).toEqual(['FULL_LOAD'])
+  })
 })

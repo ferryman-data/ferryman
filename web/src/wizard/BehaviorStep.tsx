@@ -137,6 +137,7 @@ function OptionGroup({
   onPick: (v: string) => void
 }) {
   const available = opts.filter((o) => reason(o.value) === null)
+  const withheld = opts.filter((o) => reason(o.value) !== null)
   // A fieldset, so each radio is announced with its question: "MERGE, 1 of 3" belonged to
   // nothing, and two of the groups offer values that read alike.
   return (
@@ -146,6 +147,13 @@ function OptionGroup({
         <OptionCard key={o.value} opt={o} group={group} selected={selected} onPick={onPick} />
       ))}
       {available.length === 0 && <p className="muted small">No option here works with the choices above.</p>}
+      {/* The options stay hidden; why they are is said, or someone who came for CDC can't tell
+          whether it is the table, the connector or their other choices. */}
+      {withheld.length > 0 && (
+        <p className="muted small">
+          Not offered here: {withheld.map((o) => `${o.value} (${reason(o.value)})`).join(', ')}.
+        </p>
+      )}
     </fieldset>
   )
 }

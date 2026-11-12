@@ -699,3 +699,8 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Rows per run.** A value that isn't a cap (0, a number past 2,147,483,647) was shown but not applied, with its message only on blur; the wizard still held the earlier cap, and clicking Next blurred and navigated in one gesture, so the review step showed a cap no longer in the field. The field now tells its parent at once (`onRowCapInvalid`) and the wizard's blocker refuses Next with the reason. Letters in a number field arrive as an empty value, which read as "no cap" and cleared one already set: `validity.badInput` is taken as invalid.
 - **The limit is written with `en-US` grouping,** as everywhere else; it followed the browser's locale.
 - **Not done:** the edit form doesn't take `onRowCapInvalid`; it shows the message on blur as before and saves the cap last applied.
+
+## The Behavior step says what isn't offered (2026-11-12)
+
+- **From the project review (#311).** Options that don't apply are hidden, not disabled, on purpose. The wizard builds a sentence for each ("this table has no change feed to read", "destination doesn't support REPLACE") and showed it only in the Next button's blocker when the selected value was invalid, which the auto-correct effects make rare. Someone who came for CDC saw it absent and nothing said whether that was the table, the connector or their other choices.
+- **Now** one muted line under each group lists what isn't offered and why: "Not offered here: CDC (this table has no change feed to read)." The options stay hidden, so the rule stands.
