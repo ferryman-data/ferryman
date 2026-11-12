@@ -31,6 +31,13 @@ interface Props {
 // One preset row + custom value/unit pair. Used for the fixed interval, the SLA
 // target, the SLA floor and the run time limit so all four behave identically.
 // With defaultLabel, a first chip stands for "not set" (seconds null).
+// The mark on the chosen preset, beside its color.
+const ChosenMark = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true">
+    <path d="m3.5 8.5 3 3 6-7" />
+  </svg>
+)
+
 function DurationField({
   label,
   hint,
@@ -86,12 +93,14 @@ function DurationField({
           <button
             type="button"
             className={customValue === '' && seconds === null ? 'preset on' : 'preset'}
+            aria-pressed={customValue === '' && seconds === null}
             onClick={() => {
               setCustomValue('')
               setTooLong(false)
               onDefault()
             }}
           >
+            {customValue === '' && seconds === null && <ChosenMark />}
             {defaultLabel}
           </button>
         )}
@@ -100,12 +109,14 @@ function DurationField({
             key={pr.seconds}
             type="button"
             className={customValue === '' && seconds === pr.seconds ? 'preset on' : 'preset'}
+            aria-pressed={customValue === '' && seconds === pr.seconds}
             onClick={() => {
               setCustomValue('')
               setTooLong(false)
               onChange(pr.seconds)
             }}
           >
+            {customValue === '' && seconds === pr.seconds && <ChosenMark />}
             {pr.label}
           </button>
         ))}

@@ -706,3 +706,10 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 
 - **From the project review (#311).** Options that don't apply are hidden, not disabled, on purpose. The wizard builds a sentence for each ("this table has no change feed to read", "destination doesn't support REPLACE") and showed it only in the Next button's blocker when the selected value was invalid, which the auto-correct effects make rare. Someone who came for CDC saw it absent and nothing said whether that was the table, the connector or their other choices.
 - **Now** one muted line under each group lists what isn't offered and why: "Not offered here: CDC (this table has no change feed to read)." The options stay hidden, so the rule stands.
+
+## A field's tip can be put away and hovered, and a chosen preset says so (2026-11-12)
+
+- **Found in** the second review pass (#318), the first two by reading, the third from the browsers' default placeholder color; nothing was rendered then or now.
+- **The field tip** was shown by CSS alone on hover and focus of its button: it could not be dismissed without moving the pointer or focus, and moving the pointer onto it hid it (WCAG 1.4.13). Escape now puts it away until the pointer or focus leaves (`FieldTip`, a capture-phase listener that stops the key, so a dialog behind it stays open), and it stays while the pointer is on it or crossing the gap to it. Not rebuilt on `useBubble`: the tip's text must stay in the page as the field's `aria-describedby` target, where the bubble is a portal hidden from assistive tech.
+- **A chosen schedule preset** was marked by color only. It has `aria-pressed` and a check.
+- **A textarea's placeholder** takes `--muted`, as an input's does.

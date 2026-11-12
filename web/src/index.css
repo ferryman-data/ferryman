@@ -485,7 +485,9 @@ input:hover:not(:disabled),
 select:hover:not(:disabled) {
   border-color: var(--muted);
 }
-input::placeholder {
+/* A textarea's too: left to the browser it is about 2.35:1 on the light theme's field. */
+input::placeholder,
+textarea::placeholder {
   color: var(--muted);
 }
 /* A field that can't be changed (a read-only role) must not look like one that can: no fill,
@@ -1942,6 +1944,17 @@ table.grid td.last-run {
   background: var(--accent-soft);
   color: var(--text);
 }
+/* The chosen one carries a check too: never color alone. */
+.chip-presets .preset svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  margin-right: var(--space-1);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .summary {
   padding: var(--space-4);
   border-radius: var(--radius-md);
@@ -2049,10 +2062,28 @@ table.grid td.last-run {
   right: 0;
   max-width: 280px;
 }
+/* It stays while the pointer is on it, and across the gap to it (WCAG 1.4.13): shown, it takes
+   the pointer, and its ::after covers the gap down to the button. */
+.tip-text::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: var(--space-2);
+}
 .tip:hover + .tip-text,
-.tip:focus + .tip-text {
+.tip:focus + .tip-text,
+.tip-text:hover {
   visibility: visible;
   opacity: 1;
+  pointer-events: auto;
+}
+/* Put away with Escape (FieldTip), until the pointer or focus leaves. */
+.tip-wrap.dismissed .tip-text {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* Enum (radio-group) fields */
