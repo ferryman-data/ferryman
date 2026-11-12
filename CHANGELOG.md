@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.23.0](https://github.com/ferryman-data/ferryman/compare/v0.22.0...v0.23.0) (2026-11-12)
+
+
+### Features
+
+* name a connector module that failed to import where its connector is missed ([0dfdfc2](https://github.com/ferryman-data/ferryman/commit/0dfdfc21bfe48c20a257831285b7ddcbd964b18c)), closes [#334](https://github.com/ferryman-data/ferryman/issues/334)
+
+
+### Bug fixes
+
+* copy Postgres ranges and a time of 24:00:00 as the source has them ([174c81a](https://github.com/ferryman-data/ferryman/commit/174c81a020c86506ecb7fe39bfd1d5fee60f0da2)), closes [#326](https://github.com/ferryman-data/ferryman/issues/326)
+* end the Postgres source's read transaction when its rows are read ([e71099c](https://github.com/ferryman-data/ferryman/commit/e71099c0743226d5f4c7d2bf529817b07248c6dd)), closes [#259](https://github.com/ferryman-data/ferryman/issues/259)
+* keep a source and a destination module that both failed to import apart ([6850cf9](https://github.com/ferryman-data/ferryman/commit/6850cf9a07065cb74bb9f7b72b30448a9d4468ae))
+* leave a folder with an empty name out of the folder picker ([3f6f8c4](https://github.com/ferryman-data/ferryman/commit/3f6f8c4897a65e4b14268a03669be12a0bd3e398)), closes [#262](https://github.com/ferryman-data/ferryman/issues/262)
+* refuse a slash in a folder search, and check a connection lists folders before connecting ([b06a9e9](https://github.com/ferryman-data/ferryman/commit/b06a9e9b28413f82555352577988d77f7f330639)), closes [#270](https://github.com/ferryman-data/ferryman/issues/270)
+
+
+### Performance
+
+* stage a CDC update once under REPLICA IDENTITY FULL ([deb6386](https://github.com/ferryman-data/ferryman/commit/deb638683a3ad9e63bddff71036d462fb95be6e4)), closes [#260](https://github.com/ferryman-data/ferryman/issues/260)
+
 ## [0.22.0](https://github.com/ferryman-data/ferryman/compare/v0.21.2...v0.22.0) (2026-11-12)
 
 
