@@ -154,6 +154,21 @@ def test_delete_removes_the_credential_and_its_secret(client, user, api_engine):
         assert s.get(Secret, secret_id) is None
 
 
+def test_a_stored_role_that_no_longer_exists_is_dropped_when_sent_back(client, user, api_engine):
+    # #266, as for a connection: the form sends the stored list back and can't untick the id.
+    login(client, user)
+    gone = str(uuid.uuid4())
+    cid = _create(client, access_roles=["MEMBER"]).json()["id"]
+    with Session(api_engine) as s:
+        s.get(CloudCredential, uuid.UUID(cid)).access_roles = [gone, "MEMBER"]
+        s.commit()
+
+    saved = client.patch(f"/cloud-credentials/{cid}", json={"access_roles": [gone, "MEMBER"]})
+
+    assert (saved.status_code, saved.json()["access_roles"]) == (200, ["MEMBER"])
+    assert client.patch(f"/cloud-credentials/{cid}", json={"access_roles": [gone]}).status_code == 400
+
+
 def test_another_tenant_s_credential_is_not_found(client, user, api_engine, tenant):
     from ferryman.db.models.tenant import Tenant
 

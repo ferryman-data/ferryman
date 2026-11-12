@@ -737,3 +737,9 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **From the project review (#333):** `describe_table` read only the primary key, so a table whose key is Ferryman's own unique index (a table that existed without one, or one whose key an edit replaced, #133) showed no key though every write dedups on one.
 - **Now**, when there is no primary key, the key is the columns of the index named `_unique_index_name(table)` on that table. Any other unique index is still not a key: nothing says a pipeline uses it.
 - **Postgres only.** SQL Server's and Delta's Catalog answers were not looked at for the same gap.
+
+## Two more source errors named a row's value (2026-11-12)
+
+- **Found** while fixing #257, by reading (#337); neither was triggered. Blob Storage's "The watermark … isn't a value of" quoted the watermark, which is the highest cursor value read so far, in a `PipelineConfigError`, whose message `alerts.headline` sends as written. SQL Server's "paging … made no progress past" quoted the last row's key in a `RuntimeError`.
+- **Checked:** `headline` sends any other exception's line too, as `RuntimeError: <message>`, so the second reached alert channels as the first did.
+- **Now** the first names the kind of value (`json_values._kind`) and the second the key's columns.

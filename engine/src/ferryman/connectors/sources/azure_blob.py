@@ -1385,7 +1385,10 @@ def _cursor_predicate(folder: str, fields, state: dict) -> str:
         else:
             literal = "'" + str(value).replace("'", "''") + "'"
     except (ValueError, TypeError, ArithmeticError):
-        raise PipelineConfigError(f"The watermark {value!r} isn't a value of {folder}'s {column}") from None
+        # The watermark is a row's value, and this message goes out in alerts: its kind, never it.
+        raise PipelineConfigError(
+            f"The watermark, {_kind(value)}, isn't a value of {folder}'s {column}"
+        ) from None
     name = '"' + column.replace('"', '""') + '"'
     return f"{name} {'>=' if state.get('inclusive', True) else '>'} {literal} OR {name} IS NULL"
 

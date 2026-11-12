@@ -276,3 +276,39 @@ Notes:
 - **Bounds:** sign-in took an email and a password of any length, and the limit kept each email whole as a dictionary key for fifteen minutes (a 2 MB email was reproduced as a 2 MB key). `SignInEmail` is capped at 320 as `Email` is, and an offered password at 1,024 as `NewPassword` is; neither longer one could match an account. Both limits now keep at most 10,000 keys, the oldest going first: a flood of new emails costs its sender bounded memory, and each guess it frees on another key costs it thousands of requests.
 - **Review of #338 (Copilot):** two faults in that cap. Once the expired keys were pruned the table could be under the cap, and the slice that drops the overflow then had a negative end, which deleted live counters instead of none; the overflow is clamped at zero. And the key rate limit only pruned expired keys, so more than 10,000 live keys in a minute still grew it; it now drops the oldest too, as the sign-in limit does.
 - **Still true:** the limits are in-process, so each API replica keeps its own count.
+
+## A role named in an access list can't be deleted (2026-11-12)
+
+- **Found in** the project review (#266), reproduced for connections on SQLite, by trace for cloud credentials. `delete_role` refused only a role users hold. Deleted while a connection or cloud credential was restricted to it, its id stayed in `access_roles`; `check_access_roles` refused any id it didn't know, and both forms send the stored list back with a box only for roles that still exist. Every save failed with "Unknown roles" until the connection was opened to everyone.
+- **Now** the delete is refused (409) naming each connection and cloud credential restricted to the role, as a role users hold is. Chosen over removing the id in the delete's transaction: that would change who can use a connection without anyone asking for it.
+- **And `check_access_roles` drops** an id that is in the stored list and no longer a role, when it is sent back, for lists left by earlier deletes and for a delete that lands between a save's check and its commit (nothing locks the two against each other). An id that was never stored is still refused.
+- **The SPA is unchanged:** it still sends the stale id; the server drops it. Not tested in the forms themselves.
+
+## Create and pre-flight take one request model (2026-11-12)
+
+- **Found in** the project review (#271), reproduced for `type_change`, by trace for the rest. The same class as #134, in fields added since: `PipelineValidateRequest` had no `type_change` or `run_timeout_seconds`, so pre-flight ignored a value create refused, and its `if payload.stream:` took a blank stream as one and went on to connect, where create answers "stream is required".
+- **Now** both models extend `schemas._PipelineSpec`, which holds every field they share; only `name` and `description` are create's alone, and a test fails when a third appears. `validate_pipeline` runs create's `type_change` and blank-stream checks.
+
+## User-set names and paging are bounded where they arrive (2026-11-12)
+
+- **Found in** the project review (#269), each case accepted in a TestClient run on SQLite; the 500s on Postgres are reasoned (psycopg2 refuses a NUL in a string parameter, and an offset past bigint is out of range), not seen.
+- **Paging:** `offset` was clamped only from below. `api/paging.page` is now the one rule for `/runs`, `/pipelines/{id}/runs`, `/audit` and `/alerts/deliveries`, clamping both ends of both values. The issue suggested a 422; clamping was already the tested rule for `limit` and a negative `offset` (`test_out_of_range_paging_is_clamped_like_the_runs_list`), so the upper end follows it.
+- **Names of ours** (`Name`, `ShortName`, `RoleName`) refuse control characters, a NUL among them.
+- **Names of the source's and the destination's** (`Stream`, `ColumnName` for `primary_key_columns` and `read_config.cursor_column`, `Namespace` for a new namespace) are bounded at 255, never blank, and refuse control characters. They are not trimmed, although the issue suggested it: `" id"` is a legal column name and trimming would name another column. A `cursor_column` that isn't one is a 400 from `_check_read_config`, since `read_config` is a dict.
+- **A pipeline's description** is at most 2,000 characters and holds no NUL: every pipeline list returns it. The limit is ours; nothing was measured.
+- **Query parameters:** `namespace` is at most 255 characters and the Catalog's `name` 1,024, as `under` and `search` beside them, since a Delta table's name is a folder path.
+- **A blank new namespace** is now a 422 from the model, before the connect; it was the connector's 400 after it.
+- **Not done:** `read_config.columns`, `target_config` and connection settings are dicts checked by their own validators and were not in the issue.
+
+## A run is read by its id, and run lists filter by time (2026-11-12)
+
+- **Found in** the project review (#272), from the route table. `POST /pipelines/{id}/runs` returns a run's id and `POST /runs/{id}/cancel` takes one, but the only reads were the two paged lists: a script that queued a run had to page a list and search for it.
+- **Now** `GET /runs/{run_id}` (`runs:view`) returns the run exactly as a list item (`_serialize_page`), so `retry` and the checkpoint view match. The run lists take `queued_after` (inclusive) and `queued_before` (exclusive), so windows laid end to end neither miss nor repeat a run, and `status` may be repeated. A time with no offset is UTC.
+- **Not added:** single reads of users, roles, API keys and alert channels, which the issue left as a question. Nobody has asked for them.
+
+## A pipeline list reads each latest run by one index probe (2026-11-12)
+
+- **Found in** the project review (#273), by reading. `_latest_runs`, behind `GET /pipelines`, `GET /pipelines/{id}` and `GET /flow`, ranked every run of every pipeline listed with `row_number()` and kept rank 1, so each call read all the run history retention keeps, and the Pipelines page polls it while a run is active.
+- **Measured** on PostgreSQL 16 with 200 pipelines of 2,500 runs each (500,000 runs, rows about 950 bytes wide), best of three: 1,058 ms and 504,826 buffers before; 2.4 ms and 2,805 buffers after. Both return the same 200 runs.
+- **Now** a correlated `ORDER BY queued_at DESC, id DESC LIMIT 1` per pipeline, the shape retention's `_protected_runs` and the scheduler's `_latest_run` already use, read through `ix_pipeline_runs_pipeline_queued`.
+- **Left open in #273:** `limit`/`offset` and filters on `GET /pipelines`, and one list shape and one id and timestamp form across the API. Each changes what integrators get back, and needs deciding first.

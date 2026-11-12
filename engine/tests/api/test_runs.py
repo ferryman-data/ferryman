@@ -630,3 +630,62 @@ def test_a_checkpoint_without_discovery_shows_as_it_is(client, user, api_engine)
     login(client, user)
     [run] = client.get(f"/pipelines/{pid}/runs").json()["items"]
     assert run["checkpoint_data"] == _WATERMARK
+
+
+def test_a_run_is_read_by_its_id_as_a_list_shows_it(client, user, api_engine):
+    # #272: Run now returns an id and cancel takes one, but the only reads were the paged lists.
+    pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
+    assert client.get(f"/runs/{recent_id}").status_code == 401
+    login(client, user)
+
+    one = client.get(f"/runs/{recent_id}")
+
+    assert one.status_code == 200
+    assert one.json() == next(r for r in client.get("/runs").json()["items"] if r["id"] == recent_id)
+    assert (one.json()["retry"], one.json()["pipeline_name"]) == ("pending", "p")
+    queued = client.post(f"/pipelines/{pid}/runs").json()["id"]
+    assert client.get(f"/runs/{queued}").json()["status"] == "QUEUED"
+    assert client.get(f"/runs/{uuid.uuid4()}").status_code == 404
+    assert client.get("/runs/stats").status_code == 200
+
+
+def test_another_tenants_run_is_not_found_by_its_id(client, user, api_engine):
+    with Session(api_engine) as s:
+        other = Tenant(id=uuid.uuid4(), name="other")
+        s.add(other)
+        s.commit()
+        other_id = other.id
+    _, _, theirs = _seed(api_engine, other_id)
+    login(client, user)
+    assert client.get(f"/runs/{theirs}").status_code == 404
+
+
+def test_runs_are_filtered_by_when_they_were_queued_and_by_several_statuses(client, user, api_engine):
+    # #272: no filter by time, and status took one value.
+    pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
+    login(client, user)
+    with Session(api_engine) as s:
+        recent_at = s.get(PipelineRun, uuid.UUID(recent_id)).queued_at.replace(tzinfo=timezone.utc)
+    cut = (recent_at - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def ids(path, **params):
+        r = client.get(path, params=params)
+        assert r.status_code == 200, r.text
+        return [run["id"] for run in r.json()["items"]], r.json()["total"]
+
+    for path in ("/runs", f"/pipelines/{pid}/runs"):
+        assert ids(path, queued_after=cut) == ([recent_id], 1)
+        assert ids(path, queued_before=cut) == ([old_id], 1)
+        # From, up to and not including: the run queued at the boundary is in the window it starts.
+        exact = recent_at.isoformat()
+        assert ids(path, queued_after=exact) == ([recent_id], 1)
+        assert ids(path, queued_before=exact) == ([old_id], 1)
+        # Without an offset it is UTC, and another offset is the same moment.
+        assert ids(path, queued_after=cut[:-1]) == ([recent_id], 1)
+        elsewhere = (recent_at - timedelta(minutes=5) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%S+02:00")
+        assert ids(path, queued_after=elsewhere) == ([recent_id], 1)
+        assert ids(path, status=["FAILED", "SUCCEEDED"]) == ([recent_id, old_id], 2)
+        assert ids(path, status=["SUCCEEDED"], queued_after=cut) == ([], 0)
+        bad = client.get(path, params={"status": ["FAILED", "NOPE", "WHAT"]})
+        assert (bad.status_code, bad.json()["detail"]) == (400, "Invalid status: NOPE, WHAT")
+        assert client.get(path, params={"queued_after": "yesterday"}).status_code == 422

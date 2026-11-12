@@ -1,9 +1,10 @@
 from datetime import datetime
+import unicodedata
 import uuid
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, TypeAdapter, model_validator
 
 from ferryman.db.models.pipeline import DEFAULT_MAX_RETRIES, DEFAULT_RETRY_DELAY_SECONDS
 
@@ -24,13 +25,51 @@ Email = Annotated[
 ]
 
 
+def _no_control(value: str) -> str:
+    # A NUL in a string parameter is refused by psycopg2, which nothing catches (a 500), and no
+    # name has a use for a tab or a line break.
+    if any(unicodedata.category(c) == "Cc" for c in value):
+        raise ValueError("must not contain control characters")
+    return value
+
+
+def _no_nul(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("must not contain a NUL character")
+    return value
+
+
+def _not_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("must not be blank")
+    return value
+
+
 # A name is stored trimmed. Blank once trimmed, or longer than its column, it is refused here:
 # Postgres answered a name past its column with a 500, and SQLite, under the tests, with nothing.
-Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
-ShortName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-RoleName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
-Stream = Annotated[str, Field(min_length=1, max_length=255)]
-RoleDescription = Annotated[str, Field(max_length=255)]
+Name = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255), AfterValidator(_no_control)
+]
+ShortName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100), AfterValidator(_no_control)
+]
+RoleName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60), AfterValidator(_no_control)
+]
+# The source's and the destination's own names (a table, a column, a schema) are never trimmed:
+# a space is part of one. Blank, unbounded or holding a control character, they name nothing.
+Stream = Annotated[str, Field(min_length=1, max_length=255), AfterValidator(_no_control)]
+ColumnName = Annotated[
+    str, Field(min_length=1, max_length=255), AfterValidator(_not_blank), AfterValidator(_no_control)
+]
+Namespace = Annotated[
+    str, Field(min_length=1, max_length=255), AfterValidator(_not_blank), AfterValidator(_no_control)
+]
+# For a column named inside read_config, which is a dict: strict, so 5 is not a name.
+COLUMN_NAME = TypeAdapter(ColumnName)
+RoleDescription = Annotated[str, Field(max_length=255), AfterValidator(_no_nul)]
+# Every pipeline list returns it.
+Description = Annotated[str, Field(max_length=2000), AfterValidator(_no_nul)]
 
 
 class LoginRequest(BaseModel):
@@ -169,49 +208,42 @@ class AccessRoleOut(BaseModel):
     name: str
 
 
-class PipelineValidateRequest(BaseModel):
+class _PipelineSpec(BaseModel):
+    # What create and pre-flight both take, in one place: a field added for create alone was one
+    # pre-flight ignored, passing a body create then refused (#134, #271).
     source_connection_id: uuid.UUID
     destination_connection_id: uuid.UUID
     read_strategy: str
     write_mode: str
     delete_strategy: str
-    primary_key_columns: list[str]
-    # With a stream, pre-flight also connects to the source and runs the worker's checks
-    # (table exists, cursor column, unique key, CDC server settings).
-    stream: Stream | None = None
-    read_config: dict | None = None
-    target_config: dict | None = None
-    max_rows_per_run: RowCap | None = None
-    # Checked as create checks them when sent; the wizard asks before the schedule is chosen.
-    schedule_type: str | None = None
-    schedule_config: dict | None = None
-    # As create takes them: not sent is the default, null is refused.
-    max_retries: MaxRetries = DEFAULT_MAX_RETRIES
-    retry_delay_seconds: RetryDelay = DEFAULT_RETRY_DELAY_SECONDS
-
-
-class PipelineCreate(BaseModel):
-    name: Name
-    description: str | None = None
-    source_connection_id: uuid.UUID
-    destination_connection_id: uuid.UUID
-    stream: Stream
-    read_strategy: str
-    write_mode: str
-    delete_strategy: str
-    primary_key_columns: list[str]
+    primary_key_columns: list[ColumnName]
     read_config: dict | None = None
     target_config: dict | None = None
     # What a run does when a source column's type changes incompatibly: STOP or REBUILD.
     type_change: str = "STOP"
-    schedule_type: str
     schedule_config: dict | None = None
     # None: the deployment's default (FERRYMAN_RUN_TIMEOUT_SECONDS).
     run_timeout_seconds: RunTimeout | None = None
     # INCREMENTAL only; None: no cap.
     max_rows_per_run: RowCap | None = None
+    # Not sent is the default, null is refused.
     max_retries: MaxRetries = DEFAULT_MAX_RETRIES
     retry_delay_seconds: RetryDelay = DEFAULT_RETRY_DELAY_SECONDS
+
+
+class PipelineValidateRequest(_PipelineSpec):
+    # With a stream, pre-flight also connects to the source and runs the worker's checks
+    # (table exists, cursor column, unique key, CDC server settings).
+    stream: Stream | None = None
+    # Checked as create checks it when sent; the wizard asks before the schedule is chosen.
+    schedule_type: str | None = None
+
+
+class PipelineCreate(_PipelineSpec):
+    name: Name
+    description: Description | None = None
+    stream: Stream
+    schedule_type: str
 
 
 class PipelineUpdate(BaseModel):
@@ -219,11 +251,11 @@ class PipelineUpdate(BaseModel):
     # "explicitly null". The route (connections, stream) and status are deliberately
     # absent — changing them would retarget the destination table.
     name: Name | None = None
-    description: str | None = None
+    description: Description | None = None
     read_strategy: str | None = None
     write_mode: str | None = None
     delete_strategy: str | None = None
-    primary_key_columns: list[str] | None = None
+    primary_key_columns: list[ColumnName] | None = None
     read_config: dict | None = None
     type_change: str | None = None
     schedule_type: str | None = None
@@ -511,7 +543,7 @@ class NamespacesOut(BaseModel):
 
 
 class NamespaceCreate(BaseModel):
-    name: str
+    name: Namespace
 
 
 class WrittenTargetOut(BaseModel):

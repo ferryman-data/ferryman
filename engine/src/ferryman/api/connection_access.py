@@ -47,10 +47,14 @@ def role_options(db, tenant_id) -> list[dict]:
     ]
 
 
-def check_access_roles(db, tenant_id, access_roles: list | None) -> list | None:
+def check_access_roles(db, tenant_id, access_roles: list | None, stored: list | None = None) -> list | None:
+    # stored: the list being replaced. A role in it that no longer exists (deleted before a
+    # delete refused that, or in the moment between this check and a delete's) is dropped when a
+    # form sends it back, never refused: no form has a box to untick for it (#266).
     if access_roles is None:
         return None
     known = {option["key"] for option in role_options(db, tenant_id)}
+    access_roles = [key for key in access_roles if key in known or key not in (stored or ())]
     unknown = [key for key in access_roles if key not in known]
     if UserRole.ADMIN.value in unknown:
         raise HTTPException(status_code=400, detail="Admin always has access; list only the other roles")

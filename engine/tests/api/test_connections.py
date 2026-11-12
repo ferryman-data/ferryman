@@ -390,7 +390,8 @@ def test_a_reserved_or_unusable_namespace_name_is_refused(client, user, live_pg,
 
     r = client.post(f"/connections/{dst}/namespaces", json={"name": bad})
 
-    assert r.status_code == 400
+    # A blank one is refused by the request's model, before anything connects (#269).
+    assert r.status_code == (400 if bad.strip() else 422)
     assert client.get(f"/connections/{dst}/namespaces").json() == {"namespaces": ["public"]}
 
 

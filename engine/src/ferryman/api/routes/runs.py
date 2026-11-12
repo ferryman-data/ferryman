@@ -1,10 +1,12 @@
 import uuid
+from datetime import datetime
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from ferryman.api import audit, runs as svc
 from ferryman.api.deps import get_session, require
 from ferryman.api.schemas import RunStatsOut, RunOut, RunPage
+from ferryman.enums import RunStatus
 
 router = APIRouter()
 
@@ -12,13 +14,15 @@ router = APIRouter()
 @router.get("/runs", response_model=RunPage)
 def list_runs(
     pipeline_id: uuid.UUID | None = None,
-    status: str | None = None,
+    status: list[str] | None = Query(default=None, max_length=len(RunStatus)),
     limit: int = 50,
     offset: int = 0,
+    queued_after: datetime | None = None,
+    queued_before: datetime | None = None,
     actor=Depends(require("runs:view")),
     db=Depends(get_session),
 ):
-    return svc.list_runs(db, actor.tenant_id, pipeline_id, status, limit, offset)
+    return svc.list_runs(db, actor.tenant_id, pipeline_id, status, limit, offset, queued_after, queued_before)
 
 
 @router.get("/runs/stats", response_model=RunStatsOut)
@@ -26,16 +30,26 @@ def run_stats(actor=Depends(require("runs:view")), db=Depends(get_session)):
     return svc.run_stats(db, actor.tenant_id)
 
 
+# After /runs/stats, which it would otherwise take as an id.
+@router.get("/runs/{run_id}", response_model=RunOut)
+def get_run(run_id: uuid.UUID, actor=Depends(require("runs:view")), db=Depends(get_session)):
+    return svc.get_run(db, actor.tenant_id, run_id)
+
+
 @router.get("/pipelines/{pipeline_id}/runs", response_model=RunPage)
 def list_pipeline_runs(
     pipeline_id: uuid.UUID,
-    status: str | None = None,
+    status: list[str] | None = Query(default=None, max_length=len(RunStatus)),
     limit: int = 50,
     offset: int = 0,
+    queued_after: datetime | None = None,
+    queued_before: datetime | None = None,
     actor=Depends(require("runs:view")),
     db=Depends(get_session),
 ):
-    return svc.list_pipeline_runs(db, actor.tenant_id, pipeline_id, status, limit, offset)
+    return svc.list_pipeline_runs(
+        db, actor.tenant_id, pipeline_id, status, limit, offset, queued_after, queued_before
+    )
 
 
 @router.get("/pipelines/{pipeline_id}/stats", response_model=RunStatsOut)

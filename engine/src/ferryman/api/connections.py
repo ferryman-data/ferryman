@@ -13,7 +13,9 @@ from sqlalchemy.exc import IntegrityError
 from ferryman import cloud
 from ferryman.api.cloud_credentials import can_attach
 from ferryman.api.connection_access import check_access_roles, require_use
-from ferryman.api.places import assert_not_its_source, moved, others_writing, same_name, target_label, targets_on
+from ferryman.api.places import (
+    assert_not_its_source, lock_database, moved, others_writing, same_name, target_label, targets_on,
+)
 from ferryman.api.principal import Principal
 from ferryman.connectors.base import BaseSource
 from ferryman.connectors.registry import get_registry
@@ -358,7 +360,7 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
         row.config = stored
         row.cloud_credential_id = credential.id if credential else None
         if "access_roles" in payload.model_fields_set:
-            row.access_roles = check_access_roles(session, tenant_id, payload.access_roles)
+            row.access_roles = check_access_roles(session, tenant_id, payload.access_roles, row.access_roles)
         _drop_unreferenced_secrets(session, tenant_id, replaced)
         _check_new_places(session, row, connectors, moving)
         # The clock runs are queued by (database_now): since_move compares the two.
@@ -466,6 +468,8 @@ def _check_namespaces(session, row, new_config, connectors) -> None:
 def _check_new_places(session, row, connectors, moving) -> None:
     # Where the moved pipelines will read and write, under the rules create checks: never a
     # table another pipeline writes in that database, never the table a pipeline reads.
+    if any("destination" in ends for _, ends in moving):
+        lock_database(session, connectors["destination"], row)
     for p, ends in moving:
         if "destination" in ends:
             dst = connectors["destination"]

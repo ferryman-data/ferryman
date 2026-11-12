@@ -6,13 +6,13 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import update as sa_update
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import aliased
 
 from ferryman.api.connection_access import require_use
-from ferryman.api.places import assert_not_its_source, others_writing, target_label
+from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.queued import cancel_queued
+from ferryman.api.schemas import COLUMN_NAME
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
     apply_namespace,
@@ -121,11 +121,17 @@ _SCHEDULE_CONFIGS = {
 
 
 def _check_read_config(read_strategy: ReadStrategy, read_config: dict | None, primary_key: list[str]) -> None:
-    if read_strategy == ReadStrategy.INCREMENTAL and not (read_config or {}).get("cursor_column"):
+    cursor = (read_config or {}).get("cursor_column")
+    if read_strategy == ReadStrategy.INCREMENTAL and not cursor:
         raise HTTPException(
             status_code=400,
             detail="read_config.cursor_column is required for INCREMENTAL pipelines",
         )
+    if cursor:
+        try:
+            COLUMN_NAME.validate_python(cursor, strict=True)
+        except ValidationError:
+            raise HTTPException(status_code=400, detail="read_config.cursor_column must be a column's name")
     try:
         validate_chosen_columns(read_config, read_strategy, primary_key)
     except PipelineConfigError as exc:
@@ -266,21 +272,20 @@ def _check_retries(max_retries: int, delay: int) -> None:
 
 
 def _latest_runs(session, pipeline_ids) -> dict:
-    ranked = (
-        select(
-            PipelineRun,
-            func.row_number()
-            .over(
-                partition_by=PipelineRun.pipeline_id,
-                order_by=(PipelineRun.queued_at.desc(), PipelineRun.id.desc()),
-            )
-            .label("rank"),
-        )
-        .where(PipelineRun.pipeline_id.in_(list(pipeline_ids)))
-        .subquery()
+    # One index probe per pipeline (ix_pipeline_runs_pipeline_queued), as the scheduler and
+    # retention read it. Ranking every run of every pipeline read the whole run history on each
+    # call, and the Pipelines page polls this (#273).
+    newest = (
+        select(PipelineRun.id)
+        .where(PipelineRun.pipeline_id == Pipeline.id)
+        .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
+        .limit(1)
+        .correlate(Pipeline)
+        .scalar_subquery()
     )
-    latest = aliased(PipelineRun, ranked)
-    rows = session.scalars(select(latest).where(ranked.c.rank == 1))
+    rows = session.scalars(
+        select(PipelineRun).where(PipelineRun.id.in_(select(newest).where(Pipeline.id.in_(list(pipeline_ids)))))
+    )
     return {r.pipeline_id: r for r in rows}
 
 
@@ -408,6 +413,9 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
     src_row = _config_row(session, tenant_id, payload.source_connection_id, "source")
     try:
         # Every check create makes on what was sent, so pre-flight never passes a body create refuses.
+        if payload.stream is not None and not payload.stream.strip():
+            raise HTTPException(status_code=400, detail="stream is required")
+        _type_change(payload.type_change)
         _check_read_config(read_strategy, payload.read_config, payload.primary_key_columns)
         _check_namespace(src, src_row, payload.read_config)
         _check_read_options(src, payload.read_config)
@@ -544,6 +552,7 @@ def create_pipeline(session, tenant_id, payload) -> dict:
     _check_target(dst, dst_row, target_config)
     _check_target_names(dst, dst_row, target_config, payload.stream)
     assert_not_its_source(src, src_row, dst, dst_row, payload.read_config, target_config, payload.stream)
+    lock_database(session, dst, dst_row)
     _assert_target_free(session, dst, dst_row, target_config, payload.stream)
 
     row = Pipeline(

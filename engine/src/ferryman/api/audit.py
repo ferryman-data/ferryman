@@ -3,6 +3,7 @@ import uuid
 
 from sqlalchemy import func, select
 
+from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.db.models.audit import AuditEvent
 
 log = logging.getLogger(__name__)
@@ -42,13 +43,10 @@ def changed_fields(body) -> dict:
     return {"fields": sorted(body.model_dump(exclude_unset=True))}
 
 
-_DEFAULT_LIMIT = 50
-_MAX_LIMIT = 200
 
 
-def list_events(db, tenant_id: uuid.UUID, limit=_DEFAULT_LIMIT, offset=0, action: str | None = None) -> dict:
-    limit = max(1, min(limit, _MAX_LIMIT))
-    offset = max(0, offset)
+def list_events(db, tenant_id: uuid.UUID, limit=DEFAULT_LIMIT, offset=0, action: str | None = None) -> dict:
+    limit, offset = page(limit, offset)
     filters = [AuditEvent.tenant_id == tenant_id]
     if action:
         filters.append(AuditEvent.action.startswith(action, autoescape=True))

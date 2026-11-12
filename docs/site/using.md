@@ -149,7 +149,7 @@ A deployment is one organization: everyone who signs in works in it, and every c
 
 ## Users, roles and the audit log
 
-Two roles are built in: **Admin** may do everything; **Member** may view, create, edit and operate pipelines, view and use connections, and view runs. Admins can define **custom roles** from individual permissions (each shown in plain words in the role editor) and give them to users. Nobody can grant a permission they don't hold, or reset the password of, change the role of or delete a user whose role allows more than theirs.
+Two roles are built in: **Admin** may do everything; **Member** may view, create, edit and operate pipelines, view and use connections, and view runs. Admins can define **custom roles** from individual permissions (each shown in plain words in the role editor) and give them to users. A custom role can be deleted once no user has it and no connection or cloud credential is restricted to it. Nobody can grant a permission they don't hold, or reset the password of, change the role of or delete a user whose role allows more than theirs.
 
 Anyone signed in can change their own password with **Change password**, under their email at the foot of the sidebar: it asks for the current password, and signs them out everywhere, this session included, to sign in again with the new password. Wrong current passwords count toward the sign-in limit below. An admin can't reset their own password from the Users page, which doesn't ask for the current one.
 
@@ -191,6 +191,8 @@ Send the key in an `Authorization` header. Through the web app the API is under 
 curl -H "Authorization: Bearer drk_…" https://ferryman.example.com/api/pipelines
 curl -X POST -H "Authorization: Bearer drk_…" https://ferryman.example.com/api/pipelines/<pipeline id>/runs
 ```
+
+Starting a run answers with the run, `id` included; read it again at `/api/runs/<run id>` until its `status` is `SUCCEEDED`, `FAILED`, `CANCELED` or `CONFIG_ERROR`. The run lists (`/api/runs`, `/api/pipelines/<pipeline id>/runs`) take `queued_after` and `queued_before` (ISO 8601 times, UTC when no offset is given; from the first up to, not including, the second) and `status`, which may be repeated.
 
 Only `Authorization: Bearer drk_…` is read as a key. Such a request is judged by the key alone (a session cookie is ignored) and needs no `X-Requested-With` header, which every other state-changing request must carry. Any other `Authorization` header, such as one a login proxy adds, is ignored and the session decides. Keys start with `drk_`, so a secret scanner can be given that pattern.
 

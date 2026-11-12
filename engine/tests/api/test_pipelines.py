@@ -2405,3 +2405,69 @@ def test_pre_flight_refuses_a_column_the_source_does_not_have(client, user, mock
     body["read_config"] = {"cursor_column": "updated_at", "columns": ["id", "updated_at"]}
     errors = client.post("/pipelines/validate", json=body).json()["errors"]
     assert not [e for e in errors if "has no column" in e], errors
+
+
+@pytest.mark.parametrize(
+    "over, refusal",
+    [
+        ({"type_change": "BOGUS"}, "Invalid value: 'BOGUS' is not STOP or REBUILD"),
+        ({"type_change": 5}, None),
+        ({"stream": " "}, "stream is required"),
+        ({"run_timeout_seconds": 5}, None),
+    ],
+)
+def test_preflight_refuses_what_create_refuses(client, user, over, refusal):
+    # #271: fields added to create since #134 (type_change, run_timeout_seconds) weren't in
+    # pre-flight's model, which ignored them, and a blank stream went on to connect.
+    # refusal None: refused by the request model, at both.
+    login(client, user)
+    s, d = _connections(client)
+    body = _payload(s, d, **over)
+
+    created = client.post("/pipelines", json=body)
+    checked = client.post("/pipelines/validate", json={k: v for k, v in body.items() if k != "name"})
+
+    if refusal is None:
+        assert (created.status_code, checked.status_code) == (422, 422)
+    else:
+        assert (created.status_code, created.json()["detail"]) == (400, refusal)
+        assert checked.json() == {"valid": False, "errors": [refusal]}
+
+
+def test_preflight_takes_every_field_create_checks():
+    from ferryman.api.schemas import PipelineCreate, PipelineValidateRequest
+
+    # A name clash is the database's to find, and a description is checked by its model alone.
+    assert set(PipelineCreate.model_fields) - set(PipelineValidateRequest.model_fields) == {"name", "description"}
+
+
+def test_each_pipeline_s_latest_run_is_its_own_and_a_tie_goes_to_the_higher_id(client, user, api_engine):
+    # #273: read by one probe per pipeline, in the (queued_at, id) order every other reader uses.
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy.orm import Session
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
+
+    login(client, user)
+    s, d = _connections(client)
+    a = client.post("/pipelines", json=_payload(s, d, name="a", stream="a_t")).json()
+    b = client.post("/pipelines", json=_payload(s, d, name="b", stream="b_t")).json()
+    now = datetime.now(timezone.utc)
+    low, high = sorted((uuid.uuid4(), uuid.uuid4()))
+    with Session(api_engine) as session:
+        session.add_all([
+            PipelineRun(id=high, tenant_id=user.tenant_id, pipeline_id=uuid.UUID(a["id"]),
+                        status=RunStatus.SUCCEEDED, attempt=1, queued_at=now),
+            PipelineRun(id=low, tenant_id=user.tenant_id, pipeline_id=uuid.UUID(a["id"]),
+                        status=RunStatus.FAILED, attempt=1, queued_at=now),
+            PipelineRun(id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(b["id"]),
+                        status=RunStatus.CANCELED, attempt=1, queued_at=now - timedelta(days=40)),
+        ])
+        session.commit()
+
+    listed = {p["name"]: p["last_run"] for p in client.get("/pipelines").json()}
+    flow = {p["name"]: p["last_run"] for p in client.get("/flow").json()["pipelines"]}
+
+    assert listed["a"]["id"] == str(high) and listed["b"]["status"] == "CANCELED"
+    assert flow == listed
+    assert client.get(f"/pipelines/{a['id']}").json()["last_run"]["id"] == str(high)

@@ -112,7 +112,7 @@ def update_credential(db, fernet, tenant_id, credential_id, body) -> CloudCreden
         db.flush()
         db.delete(db.get(Secret, old))
     if "access_roles" in patch:
-        row.access_roles = check_access_roles(db, tenant_id, patch["access_roles"])
+        row.access_roles = check_access_roles(db, tenant_id, patch["access_roles"], row.access_roles)
     _commit_unique(db)
     return row
 
