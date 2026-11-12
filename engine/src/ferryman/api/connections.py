@@ -829,11 +829,13 @@ def list_streams_for(session, fernet, tenant_id, conn_id, namespace=None) -> dic
 
 def list_stream_folders_for(session, fernet, tenant_id, conn_id, namespace=None, under="", search="") -> dict:
     info = get_connection(session, tenant_id, conn_id)
+    # Asked of the connector before anything connects: an unreachable database answered "could
+    # not resolve host" where this was the answer, after its secrets were resolved (#270).
+    if "source" in info["roles"] and not _connector_for("source", info["connector"]).browsable_streams:
+        raise HTTPException(status_code=400, detail="This connection lists its tables whole")
     src = None
     try:
         src = _connected_source(session, fernet, tenant_id, info, namespace)
-        if not src.browsable_streams:
-            raise HTTPException(status_code=400, detail="This connection lists its tables whole")
         level = src.list_stream_level(under, search)
         return {
             **dataclasses.asdict(level),

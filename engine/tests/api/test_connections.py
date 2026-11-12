@@ -820,7 +820,7 @@ def test_stream_folders_needs_a_login(client):
 def test_stream_folders_is_only_for_a_source_whose_streams_are_folders(client, user, mocker):
     from ferryman.connectors.sources.postgres import PostgresSource
 
-    mocker.patch.object(PostgresSource, "connect")
+    connect = mocker.patch.object(PostgresSource, "connect")
     mocker.patch.object(PostgresSource, "close")
     login(client, user)
     src = client.post("/connections", json=_PG).json()
@@ -828,6 +828,8 @@ def test_stream_folders_is_only_for_a_source_whose_streams_are_folders(client, u
 
     r = client.get(f"/connections/{src['id']}/stream-folders")
     assert (r.status_code, r.json()["detail"]) == (400, "This connection lists its tables whole")
+    # #270: said before anything connects; an unreachable database answered its own error.
+    connect.assert_not_called()
     assert client.get(f"/connections/{wh['id']}/stream-folders").status_code == 400
 
 

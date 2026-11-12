@@ -464,6 +464,10 @@ class AzureBlobSource(BaseSource):
         # container. A folder is offered whether or not it holds readable files, which only
         # listing it whole would tell: one that holds none has no columns (discover).
         under = under.strip("/")
+        # The rules below are checked on `under`: with a slash, a search listed inside a hidden
+        # folder or a Delta table that `under` would have refused (#270).
+        if "/" in search:
+            raise PipelineConfigError("A search is the start of one folder's name, so it can't hold a /")
         if _hidden(under) and under:
             raise PipelineConfigError(f"{under} is a hidden folder (its name, or a folder's above it, starts with _ or .)")
         container = self._require_container()

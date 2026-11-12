@@ -564,6 +564,18 @@ def test_a_hidden_folder_has_no_level(storage):
         _source().list_stream_level("sales/_temporary")
 
 
+def test_a_search_holding_a_slash_is_refused(storage):
+    # #270: the hidden-folder and Delta-table rules are checked on `under`, and the listing's
+    # prefix is `under` + `search`: a slash in the search listed inside either.
+    storage.put("lake/orders/_delta_log/00000000000000000000.json", b"{}", NOW)
+    storage.put("lake/orders/date=2026-01-01/part-0.parquet", b"x", NOW)
+    storage.put("_tmp/job1/a.csv", b"id\n1\n", NOW)
+    for search in ("lake/orders/", "_tmp/", "/"):
+        with pytest.raises(PipelineConfigError, match="can't hold a /"):
+            _source().list_stream_level("", search)
+    assert _source().list_stream_level("lake", "ord") == StreamLevel(folders=["lake/orders"])
+
+
 def test_a_folder_with_an_empty_name_is_left_out_of_its_level(storage):
     # #262: a blob named a//b.csv gives the folder "a//" under "a/". With every trailing slash
     # stripped it was "a" again: its own child, opening onto the same level without end.
