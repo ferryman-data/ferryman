@@ -740,3 +740,10 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Now** `Tooltip` takes `reason`. With one, the button is `aria-disabled`, not `disabled`: it stays focusable, its click does nothing, the bubble and the description are the reason, and a tap shows it. Native `disabled` stays for a button that is only busy. `DeleteButton` passes its own `reason` through.
 - **A bubble opened by keyboard focus** closed when the pointer crossed its button and left. Focus is tracked apart from the pointer, and a pointer leaving does nothing while the button is focused.
 - **On touch,** the tap that opened a dialog also opened the bubble, above the dialog's backdrop. Acting on the button now puts its bubble away. Opening on hover only for a mouse pointer, the issue's other suggestion, was not done: it needs pointer events the tests don't fire.
+
+## A route change titles the page and moves focus to it (2026-11-12)
+
+- **Found in** the second review pass (#308): `document.title` appeared nowhere, so every tab, history entry and bookmark read "Ferryman" (WCAG 2.4.2), and nothing moved focus or was announced when a menu link replaced the page. In the drawer the chosen link was hidden as it closed, so focus fell to the document. And only a link's click closed the drawer: the browser's Back changed the page behind it, still inert.
+- **Now** `Layout` titles the page from the menu, "Runs · Ferryman", by the longest link its path starts with, so `/pipelines/new` is Pipelines. A page chosen from the menu takes focus on `main#main`, once the drawer has closed. The drawer is open on the path it was opened on (`openOn`), so any change of path closes it without an effect.
+- **Not per object:** a pipeline's own page is titled "Pipelines", not by its name. The name arrives with the page's data, after the route has changed; taking the title from the page's `h1` was the issue's other suggestion and would need each page to report it.
+- **Not checked** with a screen reader (#246), nor in a browser: the test asserts the title and `document.activeElement` under jsdom.

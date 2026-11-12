@@ -223,6 +223,19 @@ describe('Layout mobile menu', () => {
     expect(sidebar().classList.contains('open')).toBe(false)
   })
 
+  it('gives focus to the page a menu link opens, and titles it', () => {
+    // #308: the drawer closed and hid the focused link, so focus fell to the document, and every
+    // page was titled "Ferryman".
+    shell()
+    expect(document.title).toBe('Overview · Ferryman')
+    fireEvent.click(toggle())
+    fireEvent.click(screen.getByRole('link', { name: 'Pipelines' }))
+
+    expect(sidebar().classList.contains('open')).toBe(false)
+    expect(document.activeElement).toBe(screen.getByRole('main'))
+    expect(document.title).toBe('Pipelines · Ferryman')
+  })
+
   it('does not answer Escape while closed', () => {
     shell()
     const before = document.activeElement

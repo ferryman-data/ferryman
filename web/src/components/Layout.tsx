@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useTheme } from '../theme'
 import { useMatches } from '../lib/useMatches'
@@ -136,6 +136,18 @@ export function navItemsFor(permissions: readonly string[] | undefined) {
   )
 }
 
+// A page's title, for the tab, the history and a screen reader: the section the path is in, then
+// the product. Every page was titled "Ferryman" alone (WCAG 2.4.2). The longest link the path
+// starts with names it, so /pipelines/new is Pipelines.
+function pageTitle(pathname: string) {
+  const section = NAV.filter((n) =>
+    n.to === '/' ? pathname === '/' : (pathname + '/').startsWith(n.to + '/'),
+  )
+    .sort((a, b) => b.to.length - a.to.length)
+    .at(0)
+  return section ? `${section.label} · Ferryman` : 'Ferryman'
+}
+
 // The menu as it is shown: the links someone may see, grouped by section. A section none of whose
 // links they may see is left out, heading and all, so it never names pages they can't open.
 export function navSectionsFor(permissions: readonly string[] | undefined) {
@@ -161,8 +173,16 @@ export default function Layout() {
   const { user, logout } = useAuth()
   const { theme, toggle } = useTheme()
   const toast = useToast()
+  const { pathname } = useLocation()
   // The sidebar is a drawer only below DRAWER_QUERY (CSS); the state means nothing elsewhere.
-  const [open, setOpen] = useState(false)
+  // It is open on the path it was opened on, so any change of page closes it, the browser's Back
+  // included: only a link's click did, and Back changed the page behind an open drawer, still inert.
+  const [openOn, setOpenOn] = useState<string | null>(null)
+  const open = openOn === pathname
+  const setOpen = (next: boolean | ((was: boolean) => boolean)) =>
+    setOpenOn((typeof next === 'function' ? next(open) : next) ? pathname : null)
+  // Set by a menu link's click: the page it leads to takes focus.
+  const fromMenu = useRef(false)
   const [changingPassword, setChangingPassword] = useState(false)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const firstLink = useRef<HTMLAnchorElement>(null)
@@ -177,10 +197,23 @@ export default function Layout() {
   }, [open])
 
   useEffect(() => {
+    document.title = pageTitle(pathname)
+  }, [pathname])
+
+  // A page chosen from the menu takes focus, on main: focus stayed on the link, which in the
+  // drawer is hidden once it closes, so it fell to the document and nothing said a page had
+  // opened. After the drawer has closed, since main is inert while it is open.
+  useEffect(() => {
+    if (!fromMenu.current || open) return
+    fromMenu.current = false
+    document.getElementById('main')?.focus()
+  }, [pathname, open])
+
+  useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setOpen(false)
+        setOpenOn(null)
         toggleRef.current?.focus()
         return
       }
@@ -215,7 +248,7 @@ export default function Layout() {
     if (typeof window.matchMedia !== 'function') return
     const query = window.matchMedia(DRAWER_QUERY)
     const onChange = (e: MediaQueryListEvent) => {
-      if (!e.matches) setOpen(false)
+      if (!e.matches) setOpenOn(null)
     }
     query.addEventListener('change', onChange)
     return () => query.removeEventListener('change', onChange)
@@ -282,7 +315,10 @@ export default function Layout() {
                         ref={si === 0 && i === 0 ? firstLink : undefined}
                         to={n.to}
                         end={n.end}
-                        onClick={() => setOpen(false)}
+                        onClick={() => {
+                          fromMenu.current = true
+                          setOpen(false)
+                        }}
                         className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}
                       >
                         <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">

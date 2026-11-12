@@ -132,6 +132,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Focus:**
   - The only focus indicator is the global `:focus-visible` outline, `--focus-ring` wide at `--focus-offset`. No per-component ring, no accent halo (`box-shadow`) on hover or an open control, and never `outline: none` on a control: only on an element code focuses and the user can't (`tabindex="-1"`), with a Stylelint exception comment saying so.
   - The shell starts with a skip link to `main#main`.
+  - A change of route titles the page (`Layout`'s `pageTitle`: its menu section, then "Ferryman") and, when it came from the menu, focuses `main#main`. The drawer is open only on the path it was opened on, so any route change closes it.
 - **Icon buttons:**
   - A repeated icon button names its object in its `aria-label` ("Delete orders"). Its short label is a `components/Tooltip` around it, shown on hover and keyboard focus. Never `title`. Why it can't be used is that Tooltip's `reason`, which makes the button `aria-disabled` and keeps it focusable, so the keyboard and touch reach the reason; never native `disabled` for a button with a reason, only for one that is busy.
   - Its hover color is an `act-*` class: run, resume and enable `--ok`; pause `--warn`; disable `--tag-magenta`; restart and test `--info`; edit `--tag-blue`; delete (`.danger`) `--danger`; anything else `--accent`.
