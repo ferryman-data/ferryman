@@ -131,7 +131,8 @@ def _target_type(pg_type: str, key: bool = False) -> str:
 
 def _format_type(type_name: str, max_length: int, precision: int, scale: int) -> str:
     # A column's type as sys.columns describes it, written as _target_type writes types.
-    t = type_name.lower()
+    # A type the server won't name is one nothing here converts into or widens.
+    t = (type_name or "unknown").lower()
     if t in ("nvarchar", "nchar"):
         return f"{t}(max)" if max_length == -1 else f"{t}({max_length // 2})"
     if t in ("varchar", "char", "varbinary", "binary"):
@@ -495,8 +496,11 @@ class AzureSqlDestination(BaseDestination):
 
     def _columns(self, schema: str, table: str) -> dict[str, dict]:
         rows = self._rows(
-            "SELECT c.name, TYPE_NAME(c.system_type_id), c.max_length, c.precision, c.scale, "
-            "c.is_nullable, c.collation_name FROM sys.columns c "
+            # The system type, so an alias type compares as what it is made from; the CLR types
+            # (geography, geometry, hierarchyid) share one system_type_id that TYPE_NAME can't
+            # name, and with a NULL type for one every run failed on it (#258).
+            "SELECT c.name, COALESCE(TYPE_NAME(c.system_type_id), TYPE_NAME(c.user_type_id)), "
+            "c.max_length, c.precision, c.scale, c.is_nullable, c.collation_name FROM sys.columns c "
             "WHERE c.object_id = OBJECT_ID(?) ORDER BY c.column_id",
             self._ident(schema, table),
         )

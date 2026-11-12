@@ -177,7 +177,8 @@ def _type(cfg, table, column):
 
     (row,) = _sql(
         cfg,
-        "SELECT TYPE_NAME(c.system_type_id), c.max_length, c.precision, c.scale FROM sys.columns c "
+        "SELECT COALESCE(TYPE_NAME(c.system_type_id), TYPE_NAME(c.user_type_id)), c.max_length, c.precision, "
+        "c.scale FROM sys.columns c "
         "WHERE c.object_id = OBJECT_ID(?) AND c.name = ?",
         f"{cfg['schema']}.{table}", column,
     )
@@ -1032,3 +1033,17 @@ def test_the_catalog_names_a_clr_type_column(cfg):
     finally:
         dest.close()
     assert [(c.name, c.type) for c in table.columns] == [("id", "int"), ("spot", "geography"), ("node", "hierarchyid")]
+
+
+def test_a_clr_column_the_source_lacks_does_not_fail_the_run(cfg):
+    # #258: geography, geometry and hierarchyid share one system_type_id that TYPE_NAME can't
+    # name, so the table's columns were read with a NULL type and every run failed on it.
+    _sql(cfg, "CREATE TABLE {s}.users (id int NOT NULL PRIMARY KEY, name nvarchar(50), place geography, "
+              "shape geometry, node hierarchyid)")
+
+    _load(cfg, [_rec({"id": 1, "name": "a"})])
+    _load(cfg, [_rec({"id": 1, "name": "b"}), _rec({"id": 2, "name": "c"})])
+    _apply(cfg, [_rec({"id": 2, "name": "d"}, Operation.UPDATE)])
+
+    assert _users(cfg) == [(1, "b"), (2, "d")]
+    assert [_type(cfg, "users", c) for c in ("place", "shape", "node")] == ["geography", "geometry", "hierarchyid"]
