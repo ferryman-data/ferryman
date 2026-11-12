@@ -1143,6 +1143,42 @@ describe('Wizard rows per run', () => {
     fireEvent.change(field, { target: { value: '500' } })
     await waitFor(() => expect(nextButton().disabled).toBe(false))
   })
+
+  it('lets Next go again once the field with the bad row cap is gone', async () => {
+    // The field comes back showing the cap in state, a valid one, after Back and Next or a
+    // change of read strategy; the wizard still held Next on the text that went with it.
+    seedDraft({
+      sourceConnId: 's1',
+      stream: 'orders',
+      destConnId: 'd1',
+      readStrategy: 'INCREMENTAL',
+      cursorColumn: 'id',
+      writeMode: 'MERGE',
+      deleteStrategy: 'IGNORE',
+      primaryKey: ['id'],
+      maxRowsPerRun: 1000,
+    })
+    renderWizard('/pipelines/new?step=3')
+    const rowCap = () =>
+      screen.findByRole('spinbutton', { name: 'Rows per run' }) as Promise<HTMLInputElement>
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.change(await rowCap(), { target: { value: '0' } })
+    expect(nextButton().disabled).toBe(true)
+
+    fireEvent.click(screen.getByText('Back'))
+    await waitFor(() => expect(location).toBe('/pipelines/new?step=2'))
+    fireEvent.click(nextButton())
+    expect((await rowCap()).value).toBe('1000')
+    expect(nextButton().disabled).toBe(false)
+
+    fireEvent.change(await rowCap(), { target: { value: '0' } })
+    expect(nextButton().disabled).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: /FULL_LOAD/ }))
+    await waitFor(() => expect(screen.queryByRole('spinbutton', { name: 'Rows per run' })).toBeNull())
+    fireEvent.click(screen.getByRole('radio', { name: /INCREMENTAL/ }))
+    expect((await rowCap()).value).toBe('1000')
+    expect(nextButton().disabled).toBe(false)
+  })
 })
 
 describe('Wizard column checks', () => {
@@ -2014,6 +2050,42 @@ describe('Wizard destination target', () => {
 
     await waitFor(() => expect(tableInput().value).toBe('orders_copy'))
     expect(targetSchemaTrigger().textContent).toContain('archive')
+  })
+
+  it('checks again, and drops the earlier answer, when what it would send changes on the last step', async () => {
+    // On a reload the pipelines already writing the destination can arrive after the columns:
+    // pre-flight had by then passed `orders`, and its answer stayed over `sales_orders`.
+    seedDraft({
+      sourceConnId: 's1',
+      namespace: 'sales',
+      stream: 'orders',
+      destConnId: 'd1',
+      readStrategy: 'FULL_LOAD',
+      writeMode: 'MERGE',
+      deleteStrategy: 'IGNORE',
+      primaryKey: ['id'],
+    })
+    let targets: (v: Awaited<ReturnType<typeof api.listTargets>>) => void = () => {}
+    vi.spyOn(api, 'listTargets').mockImplementation(() => new Promise((resolve) => (targets = resolve)))
+    const answers: ((v: { valid: boolean; errors: string[] }) => void)[] = []
+    const validate = vi
+      .spyOn(api, 'validatePipeline')
+      .mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+    renderWizard('/pipelines/new?step=4')
+    await waitFor(() => expect(answers.length).toBe(1))
+    await act(async () => answers[0]({ valid: true, errors: [] }))
+    await screen.findByText(/Pre-flight passed/)
+
+    await act(async () =>
+      targets({
+        targets: [{ namespace: 'sales', table: 'orders', pipeline: { id: 'p1', name: 'sales-orders' } }],
+      }),
+    )
+    await waitFor(() => expect(answers.length).toBe(2))
+    expect(screen.queryByText(/Pre-flight passed/)).toBeNull()
+    expect(validate.mock.calls[1][0].target_config).toMatchObject({ table: 'sales_orders' })
+    await act(async () => answers[1]({ valid: false, errors: ['key is not unique'] }))
+    expect(screen.getByText(/key is not unique/)).toBeInTheDocument()
   })
 })
 

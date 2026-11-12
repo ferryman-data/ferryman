@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import type { CatalogOptions } from '../api/client'
 import Select from '../components/Select'
 import { MAX_ROWS_PER_RUN } from '../lib/schedule'
@@ -87,6 +87,9 @@ function RowCapField({
       onChange(value === '' ? null : Number(value))
     }
   }
+  // The field goes with its text when the step or the read strategy changes, and comes back
+  // showing the cap in state, which is valid: the parent must not stay held on what is gone.
+  useEffect(() => () => onInvalid?.(false), [onInvalid])
   const hintId = useId()
   return (
     <div className="field">

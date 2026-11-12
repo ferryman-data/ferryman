@@ -332,8 +332,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     shownStep.current = step
     heading.current?.focus()
   }, [step])
-  const [validation, setValidation] = useState<ValidateResult | null>(null)
-  const [validationWarning, setValidationWarning] = useState<string | null>(null)
+  // A pre-flight answer is kept with the request it answers, and shown only while that is still
+  // what would be sent.
+  const [preflight, setPreflight] = useState<{
+    key: string
+    result: ValidateResult | null
+    warning: string | null
+  } | null>(null)
   // A slot per request: sharing one, a failed table list stayed above every step after another
   // source was picked, and hid "Loading tables…" for the one that worked.
   const [error, setErrorFor, errors] = useErrorSlots()
@@ -420,8 +425,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const next = () => {
     if (step === 2) {
       // Entering Schedule & review: clear the previous validation; the effect below runs it again.
-      setValidation(null)
-      setValidationWarning(null)
+      setPreflight(null)
     }
     goTo(step + 1)
   }
@@ -430,13 +434,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // at this step neither had arrived, and it checked a pipeline with the default namespace and
   // target and no column list, then never ran again.
   const preflightReady = step === 3 && connectionsLoaded && connectorsLoaded && schemaState === 'loaded'
-  useEffect(() => {
-    if (!preflightReady) return
-    // Latest wins: after Back, a change and Next, a slower answer for the old configuration
-    // must not replace the new one's.
-    const isCurrent = beginValidationRequest()
-    api
-      .validatePipeline({
+  const preflightBody = preflightReady
+    ? {
         source_connection_id: sourceConnId,
         destination_connection_id: destConnId,
         read_strategy: readStrategy,
@@ -447,19 +446,36 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         read_config: readConfig(),
         target_config: targetConfig(),
         ...(rowCap !== null && { max_rows_per_run: rowCap }),
-      })
-      .then((v) => {
-        if (isCurrent()) setValidation(v)
+      }
+    : null
+  // What it sends can still change on this step: the pipelines already writing the destination
+  // arrive apart from the columns and move the default target, and a strategy auto-corrects. An
+  // answer for the earlier request is then not shown, and the new one is asked.
+  const preflightKey = preflightBody && JSON.stringify(preflightBody)
+  useEffect(() => {
+    if (!preflightBody || !preflightKey) return
+    const key = preflightKey
+    // Latest wins: a slower answer for an earlier configuration must not replace the new one's.
+    const isCurrent = beginValidationRequest()
+    api
+      .validatePipeline(preflightBody)
+      .then((result) => {
+        if (isCurrent()) setPreflight({ key, result, warning: null })
       })
       .catch(() => {
         if (isCurrent())
-          setValidationWarning('Pre-flight validation could not run — the server will validate on create.')
+          setPreflight({
+            key,
+            result: null,
+            warning: 'Pre-flight validation could not run — the server will validate on create.',
+          })
       })
-    // Only on entering Schedule & review with those in hand: every input it sends is edited on an
-    // earlier step (the row cap on Behavior; the schedule isn't sent), and going back to change
-    // one, then Next, runs it again.
+    // `preflightKey` is `preflightBody` as text: the body is a new object on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preflightReady])
+  }, [preflightKey])
+  const answered = preflight !== null && preflight.key === preflightKey ? preflight : null
+  const validation = answered?.result ?? null
+  const validationWarning = answered?.warning ?? null
 
   // Choices made for one source/table don't carry over to another: the primary key and
   // cursor name columns of the old table, and the new source may not support the read

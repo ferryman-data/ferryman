@@ -79,7 +79,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Behavior step** (read strategy → write mode → delete):
   - It narrows downward only, and invalid options are hidden, not disabled; one line under each group says which and why.
   - Each set of options is a `fieldset` named by its `legend` (`option-group`).
-  - A row cap that isn't one blocks Next (`onRowCapInvalid`): the cap in state is then an earlier value.
+  - A row cap that isn't one blocks Next (`onRowCapInvalid`): the cap in state is then an earlier value. The field clears that when it unmounts.
   - Write mode is not narrowed by the delete strategy; the delete strategy auto-corrects instead.
   - The auto-correct effects in `Wizard.tsx` and `PipelineEditForm.tsx` depend on `writeMode` and the destination connector.
 - **Route changes:**
@@ -105,6 +105,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Wizard persistence:**
   - The wizard is `/pipelines/new?step=N`. Only an integer names a step.
   - Its draft lives in `sessionStorage` (`wizard/draft.ts`), type-checked on load, kept with its maker's user id and given back only to them, and cleared on create and Cancel.
+  - Pre-flight runs again whenever what it would send changes, and an answer shows only for the request it answered (`preflightKey`).
   - The draft restores choices, never the table's columns: every step past Route is blocked, and pre-flight held, until they are read again (`schemaState`), and the key step says whether they are loading, failed to load or are none.
 - **Forms:**
   - The primary action is a `type="submit"` button in a real `<form onSubmit noValidate>`; every other button inside is `type="button"`.
