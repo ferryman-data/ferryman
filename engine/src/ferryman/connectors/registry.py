@@ -31,7 +31,7 @@ class ConnectorRegistry:
     def __init__(self) -> None:
         self._sources: dict[str, Type[BaseSource]] = {}
         self._destinations: dict[str, Type[BaseDestination]] = {}
-        # Module name -> the error's line, for each module autodiscover skipped.
+        # Module ("sources.azure_sql") -> the error's line, for each one autodiscover skipped.
         self.failed: dict[str, str] = {}
 
     def register_source(self, cls: Type[BaseSource]) -> None:
@@ -79,7 +79,9 @@ class ConnectorRegistry:
                 except Exception as exc:
                     # One broken connector must not take the catalog and every run with it.
                     log.exception("Skipping connector module %s: import failed", module_name)
-                    self.failed[module_name] = f"{type(exc).__name__}: {exc}".splitlines()[0][:200]
+                    # By package too: sources and destinations each have a postgres module.
+                    failed = f"{pkg.__name__.rsplit('.', 1)[-1]}.{module_name}"
+                    self.failed[failed] = f"{type(exc).__name__}: {exc}".splitlines()[0][:200]
                     continue
                 for attr_name in dir(module):
                     attr = getattr(module, attr_name)
