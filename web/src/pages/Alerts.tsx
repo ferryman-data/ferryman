@@ -220,12 +220,13 @@ export default function Alerts() {
                       <>
                         {/* A turned-off channel sends nothing, a test included: the tooltip says so. */}
                         <Tooltip
-                          text={c.enabled ? 'Send a test alert' : 'Turn the channel on to send a test'}
+                          text="Send a test alert"
+                          reason={c.enabled ? null : 'Turn the channel on to send a test'}
                         >
                           <button
                             type="button"
                             className="btn-icon act-test"
-                            disabled={busy || !c.enabled}
+                            disabled={busy}
                             aria-label={`Send a test alert to ${c.name}`}
                             onClick={() => void sendTest(c)}
                           >

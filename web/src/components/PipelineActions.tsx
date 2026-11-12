@@ -94,22 +94,22 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
       <div className="row-actions">
         {canOperate && (
           <>
-            <Tooltip text={blocked ?? 'Run now'}>
+            <Tooltip text="Run now" reason={blocked}>
               <button
                 type="button"
                 className="btn-icon act-run"
-                disabled={busy || disabled}
+                disabled={busy}
                 aria-label={`Run ${pipeline.name} now`}
                 onClick={() => void act(() => api.triggerRun(pipeline.id), 'run queued')}
               >
                 <RunIcon />
               </button>
             </Tooltip>
-            <Tooltip text={blocked ?? toggleLabel}>
+            <Tooltip text={toggleLabel} reason={blocked}>
               <button
                 type="button"
                 className={paused ? 'btn-icon act-resume' : 'btn-icon act-pause'}
-                disabled={busy || disabled}
+                disabled={busy}
                 aria-label={`${toggleLabel} for ${pipeline.name}`}
                 onClick={() =>
                   void act(

@@ -118,10 +118,24 @@ describe('PipelineActions — disable', () => {
   it('blocks run and pause while disabled, and offers enable', () => {
     render(withToasts(<PipelineActions pipeline={pipeline({ status: 'DISABLED' })} onChanged={() => {}} />))
 
-    expect(screen.getByRole('button', { name: /run demo now/i }).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByRole('button', { name: /pause schedule/i }).hasAttribute('disabled')).toBe(true)
+    // #309: aria-disabled, not disabled, so the keyboard reaches the button and its reason.
+    const run = screen.getByRole('button', { name: /run demo now/i })
+    const pause = screen.getByRole('button', { name: /pause schedule/i })
+    for (const button of [run, pause]) {
+      expect(button).toHaveAttribute('aria-disabled', 'true')
+      expect(button).not.toBeDisabled()
+      expect(button).toHaveAccessibleDescription('Pipeline is disabled')
+    }
     expect(screen.getByRole('button', { name: 'Enable Demo' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /run demo now/i })).toHaveAccessibleDescription(/disabled/i)
+  })
+
+  it('does nothing when a blocked action is activated', () => {
+    const trigger = vi.spyOn(api, 'triggerRun').mockResolvedValue({} as never)
+    render(withToasts(<PipelineActions pipeline={pipeline({ status: 'DISABLED' })} onChanged={() => {}} />))
+
+    fireEvent.click(screen.getByRole('button', { name: /run demo now/i }))
+
+    expect(trigger).not.toHaveBeenCalled()
   })
 
   it('enables a disabled pipeline', async () => {

@@ -120,7 +120,7 @@ describe('Alerts', () => {
     expect(test).toHaveClass('btn-icon', 'act-test')
     expect(test).toHaveAccessibleDescription('Send a test alert')
     const off = screen.getByRole('button', { name: 'Send a test alert to quiet' })
-    expect(off).toBeDisabled()
+    expect(off).toHaveAttribute('aria-disabled', 'true')
     expect(off).toHaveAccessibleDescription('Turn the channel on to send a test')
     expect(screen.getByRole('button', { name: 'Turn on quiet' })).toHaveClass('act-enable')
     expect(screen.getByRole('button', { name: 'Change the webhook URL of quiet' })).toHaveClass('act-edit')

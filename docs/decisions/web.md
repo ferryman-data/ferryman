@@ -732,3 +732,11 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Now** one component, `components/ErrorText`, renders every such reason: `role="alert"`, and scrolled into view (`block: 'nearest'`, so not at all when already visible) when it appears and when its text changes. 35 paragraphs became it, the page-load error on every list page and `PageState` among them. With the top bar's `scroll-padding-top` it stops below the bar.
 - **Left as a paragraph:** the edit form's caution about changing a primary key (`error small`), which is a warning shown with the choice, not a request's outcome.
 - **Scrolled into view, not moved beside the actions** as `ConfirmDialog` has it: the forms differ in where their actions sit, and one behavior covers all of them. Not checked with a screen reader (#246 covers that).
+
+## A button that can't be used keeps its place in the tab order (2026-11-12)
+
+- **Found in** the second review pass (#309), the first two by tracing, the third from how touch browsers make up mouse events; not run on a device, then or now.
+- **The reason a button is disabled** lived in its `Tooltip`, on a button with native `disabled`, which takes no focus: Run and Pause on a disabled pipeline, a test on a turned-off alert channel, Delete on a role users hold. A sighted keyboard user, or anyone on touch, never saw why. The same conclusion was reached for checkboxes earlier (`lib/roles.ts`).
+- **Now** `Tooltip` takes `reason`. With one, the button is `aria-disabled`, not `disabled`: it stays focusable, its click does nothing, the bubble and the description are the reason, and a tap shows it. Native `disabled` stays for a button that is only busy. `DeleteButton` passes its own `reason` through.
+- **A bubble opened by keyboard focus** closed when the pointer crossed its button and left. Focus is tracked apart from the pointer, and a pointer leaving does nothing while the button is focused.
+- **On touch,** the tap that opened a dialog also opened the bubble, above the dialog's backdrop. Acting on the button now puts its bubble away. Opening on hover only for a mouse pointer, the issue's other suggestion, was not done: it needs pointer events the tests don't fire.

@@ -258,4 +258,84 @@ describe('FullText', () => {
     expect(value).not.toHaveAttribute('aria-describedby')
     expect(value).not.toHaveAttribute('title')
   })
+
+  // #309 ---------------------------------------------------------------------------------------
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  // jsdom never matches :focus-visible, so keyboard focus is stubbed, as above.
+  const keyboardFocus = () => {
+    const matches = Element.prototype.matches
+    vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, sel: string) {
+      return sel === ':focus-visible' ? true : matches.call(this, sel)
+    })
+  }
+
+  it('keeps a button with a reason in the tab order, shows the reason on focus, and ignores its click', () => {
+    // A disabled button takes no focus, so its reason reached only a mouse.
+    const onClick = vi.fn()
+    render(
+      <Tooltip text="Run now" reason="Pipeline is disabled">
+        <button aria-label="Run orders now" disabled={false} onClick={onClick}>
+          run
+        </button>
+      </Tooltip>,
+    )
+    const button = screen.getByRole('button', { name: 'Run orders now' })
+
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).not.toBeDisabled()
+    expect(button).toHaveAccessibleDescription('Pipeline is disabled')
+    keyboardFocus()
+    act(() => button.focus())
+    expect(screen.getByTestId('tooltip').textContent).toBe('Pipeline is disabled')
+    fireEvent.click(button)
+    expect(onClick).not.toHaveBeenCalled()
+    // A tap is how touch reads the reason: the bubble stays.
+    expect(screen.getByTestId('tooltip')).toBeInTheDocument()
+  })
+
+  it('keeps a bubble opened by focus when the pointer crosses the button and leaves', () => {
+    vi.useFakeTimers()
+    try {
+      render(
+        <Tooltip text="Run now">
+          <button aria-label="Run orders now">run</button>
+        </Tooltip>,
+      )
+      const button = screen.getByRole('button', { name: 'Run orders now' })
+      keyboardFocus()
+      act(() => button.focus())
+      fireEvent.mouseEnter(button.parentElement!)
+      fireEvent.mouseLeave(button.parentElement!)
+      act(() => {
+        vi.advanceTimersByTime(500)
+      })
+      expect(screen.getByTestId('tooltip')).toBeInTheDocument()
+      act(() => button.blur())
+      expect(screen.queryByTestId('tooltip')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('puts the bubble away when its button is acted on', () => {
+    // On touch the tap that opened a dialog also opened the bubble, which then sat above it.
+    const onClick = vi.fn()
+    render(
+      <Tooltip text="Delete">
+        <button aria-label="Delete orders" onClick={onClick}>
+          x
+        </button>
+      </Tooltip>,
+    )
+    const button = screen.getByRole('button', { name: 'Delete orders' })
+    fireEvent.mouseEnter(button.parentElement!)
+    expect(screen.getByTestId('tooltip')).toBeInTheDocument()
+    fireEvent.click(button)
+    expect(onClick).toHaveBeenCalled()
+    expect(screen.queryByTestId('tooltip')).toBeNull()
+  })
 })

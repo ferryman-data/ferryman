@@ -501,7 +501,6 @@ textarea:disabled {
   color: var(--text-2);
   cursor: not-allowed;
 }
-
 /* ---------- Login ---------- */
 .login {
   min-height: 100vh;
@@ -2460,14 +2459,14 @@ table.grid td.actions-cell .row-actions {
 .btn-icon.danger {
   --act: var(--danger);
 }
-.btn-icon:hover:not(:disabled),
-.page-head .btn-icon:hover:not(:disabled) {
+.btn-icon:hover:not(:disabled):not([aria-disabled='true']),
+.page-head .btn-icon:hover:not(:disabled):not([aria-disabled='true']) {
   border-color: color-mix(in srgb, var(--act) 55%, var(--border));
   background: var(--surface-3);
   color: var(--act);
 }
-.btn-icon:active:not(:disabled),
-.page-head .btn-icon:active:not(:disabled) {
+.btn-icon:active:not(:disabled):not([aria-disabled='true']),
+.page-head .btn-icon:active:not(:disabled):not([aria-disabled='true']) {
   border-color: var(--act);
 }
 /* Busy overrides the disabled dimming: the button stays disabled to block a second
@@ -2484,6 +2483,12 @@ table.grid td.actions-cell .row-actions {
 }
 .has-tip > :disabled {
   pointer-events: none;
+}
+/* A button that can't be used, with its reason (Tooltip's `reason`): dimmed like a disabled one,
+   but focusable, so the reason opens on keyboard focus and on a tap. */
+.has-tip.blocked > [aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .has-tip:has(> :disabled) {
   cursor: not-allowed;

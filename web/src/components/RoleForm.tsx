@@ -154,8 +154,9 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
             <>
               <DeleteButton
                 label={`Delete ${existing.name}`}
-                title={inUse ? usersText(existing.user_count) : 'Delete role'}
-                disabled={busy || inUse}
+                title="Delete role"
+                reason={inUse ? usersText(existing.user_count) : null}
+                disabled={busy}
                 onClick={() => setConfirmingDelete(true)}
               />
               {inUse && (

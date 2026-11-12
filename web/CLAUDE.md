@@ -133,7 +133,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - The only focus indicator is the global `:focus-visible` outline, `--focus-ring` wide at `--focus-offset`. No per-component ring, no accent halo (`box-shadow`) on hover or an open control, and never `outline: none` on a control: only on an element code focuses and the user can't (`tabindex="-1"`), with a Stylelint exception comment saying so.
   - The shell starts with a skip link to `main#main`.
 - **Icon buttons:**
-  - A repeated icon button names its object in its `aria-label` ("Delete orders"). Its short label, or the reason it is disabled, is a `components/Tooltip` around it, shown on hover and keyboard focus. Never `title`.
+  - A repeated icon button names its object in its `aria-label` ("Delete orders"). Its short label is a `components/Tooltip` around it, shown on hover and keyboard focus. Never `title`. Why it can't be used is that Tooltip's `reason`, which makes the button `aria-disabled` and keeps it focusable, so the keyboard and touch reach the reason; never native `disabled` for a button with a reason, only for one that is busy.
   - Its hover color is an `act-*` class: run, resume and enable `--ok`; pause `--warn`; disable `--tag-magenta`; restart and test `--info`; edit `--tag-blue`; delete (`.danger`) `--danger`; anything else `--accent`.
   - The Tooltip bubble never takes pointer events (it covers part of the button above); it stays open on hover by position (`useBubble`).
   - Row deletes use `components/DeleteButton`.
