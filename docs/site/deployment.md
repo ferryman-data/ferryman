@@ -29,7 +29,7 @@ The images run as an unprivileged user (uid 10001) and start their process direc
 
 [`docker-compose.release.yml`](https://github.com/ferryman-data/ferryman/blob/master/docker-compose.release.yml) follows the steps above with the published images: a Postgres 16, the migration, the API, the scheduler, one worker and the web image. It builds nothing, so the file is all you need from the repository. It has no default secrets and stops with the variable's name when one is missing. It needs Docker Compose 2.17 or later.
 
-Put an `.env` file beside it:
+Put an `.env` file beside it. [`.example.env`](https://github.com/ferryman-data/ferryman/blob/master/.example.env) is one to copy, with every variable and how to generate each secret:
 
 ```bash
 FERRYMAN_VERSION=0.21.0

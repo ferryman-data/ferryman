@@ -1,6 +1,6 @@
 # Ferryman from its published images (ghcr.io/ferryman-data/ferryman-*), on one machine.
 # Nothing here is built from this repository: the file works on its own, in any directory,
-# beside an .env file. It has no default secrets, and refuses to start without them.
+# beside an .env file (.example.env is one to copy). It has no default secrets, and refuses to start without them.
 # docker-compose.yml is the development stack; this is not it.
 #
 #   docker compose -f docker-compose.release.yml up -d
