@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.24.0](https://github.com/ferryman-data/ferryman/compare/v0.23.0...v0.24.0) (2026-11-12)
+
+
+### Features
+
+* count the changes a CDC or change tracking run skipped ([5380608](https://github.com/ferryman-data/ferryman/commit/53806084469093ad03495c8cab3e21bbe1445742)), closes [#245](https://github.com/ferryman-data/ferryman/issues/245)
+
+
+### Bug fixes
+
+* add _extracted_at and _deleted_at to a Delta table Ferryman didn't make ([0f67d05](https://github.com/ferryman-data/ferryman/commit/0f67d050eebeb80f983d4748983e1ce1937d0acc)), closes [#256](https://github.com/ferryman-data/ferryman/issues/256)
+* count a delete after a truncate as skipped on Delta, as the other destinations do ([369245f](https://github.com/ferryman-data/ferryman/commit/369245fff60a8004a861059c2461be821288c700))
+* keep a varchar key column on SQL Server, and widen fixed-width text to nvarchar ([5a615e0](https://github.com/ferryman-data/ferryman/commit/5a615e05ccaa07ce2b6eab07c53c3a8b53695433))
+* keep every character when a SQL Server table's column is varchar ([7414637](https://github.com/ferryman-data/ferryman/commit/74146375e7ef27f66217ee853348307f62bbd5bd)), closes [#255](https://github.com/ferryman-data/ferryman/issues/255)
+* run on a SQL Server table that has a geography, geometry or hierarchyid column ([f929113](https://github.com/ferryman-data/ferryman/commit/f9291139050266fe040c35cfd7d2e7e83ee43496)), closes [#258](https://github.com/ferryman-data/ferryman/issues/258)
+* write a varchar key on SQL Server in its own code page, not the database's ([eca2751](https://github.com/ferryman-data/ferryman/commit/eca27511db010ff864759dcefb32be6ed630006f))
+
+
+### Performance
+
+* read only the columns a pipeline copies from SQL Server ([c4f0541](https://github.com/ferryman-data/ferryman/commit/c4f0541d7759e45fce7998c79dfc1245aaebf9a7)), closes [#263](https://github.com/ferryman-data/ferryman/issues/263)
+
 ## [0.23.0](https://github.com/ferryman-data/ferryman/compare/v0.22.0...v0.23.0) (2026-11-12)
 
 
