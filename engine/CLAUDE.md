@@ -60,7 +60,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 
 ## Connectors (why: `docs/decisions/engine-data.md`)
 
-- The base classes are in `connectors/base.py`. Sources go in `connectors/sources/`, destinations in `connectors/destinations/`, and the registry discovers them. A module that fails to import is logged and skipped; two classes under one `name` raise.
+- The base classes are in `connectors/base.py`. Sources go in `connectors/sources/`, destinations in `connectors/destinations/`, and the registry discovers them. A module that fails to import is logged, skipped and kept in `registry.failed`, which a "connector not found" names and `ferryman_connector_import_failures` counts; two classes under one `name` raise.
 - **Connections** (why: `docs/decisions/engine-data.md`):
   - A connection is one `connections` row that is a source, a destination or both (`is_source`, `is_destination`; the API's `roles`). Check a role with `"source" in roles`, never by table.
   - One that is both is validated against `validation.connection_schema`, and each connector gets only its own role's settings (`settings_for`, in `resolve_connection`).

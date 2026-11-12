@@ -126,6 +126,7 @@ No metric carries a pipeline or organization label: series would grow with every
 | `ferryman_runs_finished_total{outcome}` | counter | worker | Runs a worker stopped executing: `succeeded`, `failed`, `config_error`, `canceled`, `timed_out` (stopped at its time limit), `handed_back` (a graceful stop returned it to the queue) or `claim_lost` (canceled, or re-queued under it). |
 | `ferryman_run_duration_seconds{outcome}` | histogram | worker | Time a worker spent on a run, claim to finish. |
 | `ferryman_rows_total{kind}` | counter | worker | Rows moved by successful runs: `extracted`, `inserted`, `updated`, `deleted` (the last three only where the destination can tell). |
+| `ferryman_connector_import_failures` | gauge | API, worker | Connector modules the process could not import, counted when it first loads its connectors (a worker at startup, the API on first use). Above 0, its connectors are missing there: the catalog doesn't list them and runs of their pipelines fail, naming the module and its error. A fault in the image, not a setting. |
 | `ferryman_worker_busy` | gauge | worker | 1 while executing a run. Averaged over workers, it is utilization. |
 | `ferryman_worker_loop_errors_total` | counter | worker | Claiming or bookkeeping that raised, apart from runs' own failures. |
 | `ferryman_heartbeat_failures_total` | counter | worker | Claim heartbeats that could not reach the database. Enough in a row and the sweep re-queues a live run. |
