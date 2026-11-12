@@ -1163,3 +1163,30 @@ def test_a_delete_after_a_truncate_removes_nothing_of_its_own(cfg):
     _load(cfg, [_rec({"id": 1, "name": "Ada"})])
     result = _apply(cfg, [_rec({}, Operation.TRUNCATE), _rec({"id": 1}, Operation.DELETE)])
     assert (result.records_inserted, result.records_deleted, result.records_skipped) == (0, 1, 2)
+
+
+def test_a_varchar_key_in_another_code_page_than_the_database_s_is_written_in_its_own(cfg):
+    # Second review of #355: the value was converted to varchar first, in the database's code
+    # page, and given the column's collation after. A Greek key in a Latin1 database passed
+    # the character check, which reads the column's code page, and was then stored as another
+    # letter, onto another row's key.
+    _sql(cfg, "CREATE TABLE {s}.users (code varchar(100) COLLATE Greek_CI_AS NOT NULL PRIMARY KEY, "
+              "name nvarchar(50))")
+    schema = SourceSchema(stream="users", columns={"code": "character varying(50)", "name": "text"})
+
+    _load(cfg, [_rec({"code": "Ω", "name": "omega"}), _rec({"code": "O", "name": "latin"})],
+          schema=schema, pk=["code"])
+    dest = _dest(cfg)
+    try:
+        changes = dest.prepare_staging_table(STAGING, "users", schema, ["code"])
+        dest.write_staging(STAGING, iter([
+            _rec({"code": "αβ", "name": "ab"}, Operation.INSERT),
+            _rec({"code": "Ω", "name": "omega2"}, Operation.UPDATE),
+        ]))
+        dest.apply_changes(STAGING, "users", ["code"], DeleteStrategy.HARD_DELETE, refill=changes.refill)
+    finally:
+        dest.close()
+
+    assert sorted(_sql(cfg, "SELECT CONVERT(nvarchar(100), code), name FROM {s}.users")) == [
+        ("O", "latin"), ("Ω", "omega2"), ("αβ", "ab"),
+    ]

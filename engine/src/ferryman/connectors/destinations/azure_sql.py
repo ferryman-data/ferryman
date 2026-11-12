@@ -1024,6 +1024,13 @@ class AzureSqlDestination(BaseDestination):
             cur.close()
 
     def _convert(self, expr: str, info: dict) -> str:
+        # Into a varchar or char, the collation goes on the value before it is converted: the
+        # conversion uses its input's code page, so given after, the value went through the
+        # database's. A Greek key in a Latin1 database became another letter (N'\u03a9' to
+        # 'O'), on another row's key, having passed _check_characters, which reads the
+        # column's code page.
+        if info["collation"] and _base(info["type"]) in ("varchar", "char"):
+            expr = f"{expr} COLLATE {info['collation']}"
         out = f"CONVERT({info['type']}, {expr}{_style(info['type'])})"
         if info["collation"]:
             out += f" COLLATE {info['collation']}"
