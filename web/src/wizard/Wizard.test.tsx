@@ -832,6 +832,28 @@ describe('Wizard request races', () => {
 })
 
 describe('Wizard initial load', () => {
+  it("drops one source's failure when another is picked, and shows the new one loading", async () => {
+    // Every request shared one error: source A's failed table list stayed above every step
+    // after B was picked, and hid "Loading tables…" while B's list was on its way (#275).
+    let answer: (v: { streams: string[] }) => void = () => {}
+    vi.spyOn(api, 'listStreams').mockImplementation((id: string) =>
+      id === 's1'
+        ? Promise.reject(new Error('Could not connect to pg-src'))
+        : new Promise((r) => (answer = r)),
+    )
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
+    // The reason as written, not "Error: …".
+    expect(await screen.findByText('Could not connect to pg-src')).toBeInTheDocument()
+
+    await choose('Source connection', 'sql-src (SQL Server / Azure SQL)')
+    await screen.findByText('Loading tables…')
+    expect(screen.queryByText(/Could not connect to pg-src/)).toBeNull()
+    await act(async () => answer({ streams: ['orders'] }))
+    await choose('Table / stream', 'orders')
+  })
+
   it('reports a failed load instead of rendering an empty wizard', async () => {
     // M-25: the initial loads had no error handling: an unhandled rejection and a blank
     // Behavior step with Next permanently disabled, and no message.

@@ -26,7 +26,8 @@ import {
   retryProblem,
 } from '../lib/schedule'
 import { useLatestRequest } from '../lib/latest'
-import { loadFailed } from '../lib/errors'
+import { errorMessage, loadFailed } from '../lib/errors'
+import { useErrorSlots } from '../lib/errorSlots'
 import { clearDraft, loadDraft, saveDraft } from './draft'
 import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
 
@@ -320,7 +321,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }, [step])
   const [validation, setValidation] = useState<ValidateResult | null>(null)
   const [validationWarning, setValidationWarning] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // A slot per request: sharing one, a failed table list stayed above every step after another
+  // source was picked, and hid "Loading tables…" for the one that worked.
+  const [error, setErrorFor, errors] = useErrorSlots()
   const beginNamespacesRequest = useLatestRequest()
   const beginDestRequest = useLatestRequest()
   const beginCreateNsRequest = useLatestRequest()
@@ -470,6 +473,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const supported = connector?.supported_strategies ?? []
     if (supported.length > 0 && !supported.includes(readStrategy)) setReadStrategy(supported[0])
     beginSchemaRequest()
+    // What failed for the source before says nothing about this one.
+    for (const slot of ['namespaces', 'streams', 'schema']) setErrorFor(slot, null)
     // A source with a level above its tables that the connection leaves open is asked for it
     // first: listing tables before it is chosen would show the wrong ones.
     if (connector?.namespace && !configuredValue(conn, connector.namespace.key)) {
@@ -500,6 +505,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
   async function loadDestination(conn: Connection | undefined, connector: ConnectorCatalogEntry | undefined) {
     const isCurrent = beginDestRequest()
+    setErrorFor('destination', null)
     if (!conn) return
     const ns = connector?.namespace
     // The pipelines already writing here come from the control plane, never the destination:
@@ -520,7 +526,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         }),
       )
     for (const result of await Promise.allSettled(loads))
-      if (result.status === 'rejected' && isCurrent()) setError(String(result.reason))
+      if (result.status === 'rejected' && isCurrent()) setErrorFor('destination', errorMessage(result.reason))
   }
   // Creating a namespace is deliberate and happens here, never in a run: the run would only
   // fail on a missing one.
@@ -536,7 +542,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       setDestNsEdit(name)
       return true
     } catch (e) {
-      if (isCurrent()) setCreateNsError(e instanceof Error ? e.message : String(e))
+      if (isCurrent()) setCreateNsError(errorMessage(e))
     } finally {
       if (isCurrent()) setCreatingNs(false)
     }
@@ -558,6 +564,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setCursorColumn('')
     resetReadOptions()
     beginSchemaRequest()
+    setErrorFor('schema', null)
     await loadStreams(sourceConnId, n)
   }
   const selectStream = async (s: string) => {
@@ -602,17 +609,19 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
   async function loadNamespaces(id: string) {
     const isCurrent = beginNamespacesRequest()
+    setErrorFor('namespaces', null)
     if (!id) return
     try {
       const { namespaces } = await api.listNamespaces(id, 'source')
       if (isCurrent()) setNamespaces(namespaces)
     } catch (e) {
-      if (isCurrent()) setError(String(e))
+      if (isCurrent()) setErrorFor('namespaces', errorMessage(e))
     }
   }
   // A source picked after this one supersedes it, and a stream picked under it is stale.
   async function loadStreams(id: string, ns?: string) {
     const isCurrent = beginStreamsRequest()
+    setErrorFor('streams', null)
     if (!id) return
     // Folders are asked for a level at a time, when their picker opens (loadFolders).
     const connector = connections.find((c) => c.id === id)?.connector
@@ -624,7 +633,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         setTaken(pipelines ?? {})
       }
     } catch (e) {
-      if (isCurrent()) setError(String(e))
+      if (isCurrent()) setErrorFor('streams', errorMessage(e))
     }
   }
   // The answer also names the folders pipelines already read, as a table list's does.
@@ -636,6 +645,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
   async function loadColumns(id: string, s: string, ns?: string, settings?: ReadOptions) {
     const isCurrent = beginSchemaRequest()
+    setErrorFor('schema', null)
     if (!id || !s) return
     setSchemaState('loading')
     try {
@@ -657,7 +667,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     } catch (e) {
       if (isCurrent()) {
         setSchemaState('failed')
-        setError(String(e))
+        setErrorFor('schema', errorMessage(e))
       }
     }
   }
@@ -672,18 +682,18 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         if (draft.sourceConnId && !c.some((x) => x.id === draft.sourceConnId)) void selectSource('')
         if (draft.destConnId && !c.some((x) => x.id === draft.destConnId)) setDestConnId('')
       })
-      .catch((e) => setError(loadFailed('connections', e)))
+      .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
     api
       .catalogConnectors()
       .then((c) => {
         setConnectors(c)
         setConnectorsLoaded(true)
       })
-      .catch((e) => setError(loadFailed('connectors', e)))
+      .catch((e) => setErrorFor('connectors', loadFailed('connectors', e)))
     api
       .catalogOptions()
       .then(setOptions)
-      .catch((e) => setError(loadFailed('pipeline options', e)))
+      .catch((e) => setErrorFor('options', loadFailed('pipeline options', e)))
     // Mount only: the restore reads the draft as it was loaded, not later edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -777,7 +787,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const why = blocker()
 
   const doCreate = async () => {
-    setError(null)
+    setErrorFor('create', null)
     try {
       await api.createPipeline({
         name: name.trim(),
@@ -805,7 +815,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       clearDraft()
       onDone()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to create pipeline')
+      setErrorFor('create', errorMessage(e, 'Failed to create pipeline'))
     }
   }
 
@@ -847,7 +857,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           namespaces={namespaces}
           stream={stream}
           streams={streams}
-          streamsError={error}
+          streamsError={errors.streams ?? null}
           taken={taken}
           loadFolders={sourceConnector?.browsable_streams ? loadFolders : undefined}
           onSelectSource={(id) => void selectSource(id)}

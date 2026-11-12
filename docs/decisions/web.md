@@ -666,3 +666,9 @@ Issue #105, from the 2026-10-27 audit.
 - **The key step says which** (#284): "Loading columns…", "The columns could not be read" with Try again, or "Nothing to read here" for a table or folder with no columns. It was a "Primary key — Required" label over nothing in all three cases, with a dead Next.
 - **The edit form is unchanged:** it passes no state, and reads its columns before it shows the step.
 - **Tested** in `Wizard.test.tsx` by mounting at `?step=4` and `?step=2` with a draft and holding or failing the schema request. Not run in a browser.
+
+## Each wizard request has its own error (2026-11-12)
+
+- **Found in** the project review (#275): the wizard kept one `error` for every load and cleared it only when Create was pressed. Source A's failed table list stayed above the form on every step after source B was picked and worked, and while B's tables loaded the route step showed nothing, because a list with an error shows no "Loading…": the frozen look that line exists to prevent. The rule that each of a page's requests has its own error slot was already written; the wizard predated it.
+- **Now** `useErrorSlots`, a slot per request (connections, connectors, options, namespaces, streams, schema, destination, create). A request clears its own slot when it starts, and choosing a source, a namespace or a destination clears the slots of what hung off the old choice, including for requests that never start (a namespace still to choose). Only the streams slot reaches the route step's list.
+- **Wording:** these used `String(e)`, so the banner read "Error: Could not connect…". They use `errorMessage`, as the rest of the app does; so does the folder picker.
