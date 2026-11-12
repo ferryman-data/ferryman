@@ -41,6 +41,8 @@ type WrittenTarget = {
   pipeline: { id: string; name: string }
 }
 
+type SchemaState = 'none' | 'loading' | 'loaded' | 'failed'
+
 function configuredValue(conn: Connection | undefined, key: string): string {
   const v = conn?.config[key]
   return typeof v === 'string' ? v : ''
@@ -62,6 +64,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [streams, setStreams] = useState<string[] | null>(null)
   const [taken, setTaken] = useState<Record<string, { id: string; name: string }>>({})
   const [columns, setColumns] = useState<Record<string, string>>({})
+  // Whether the table's columns have been read: `columns` is {} while they load, when the read
+  // failed and when the table has none, and those are three different things to say and to do.
+  const [schemaState, setSchemaState] = useState<SchemaState>(draft.stream ? 'loading' : 'none')
   // How the source reads the stream (a folder's file format and CSV settings), for a source
   // that takes such settings: what the user changed is state; the rest is the server's answer,
   // the settings the shown columns were read with.
@@ -405,8 +410,12 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     goTo(step + 1)
   }
 
+  // Everything pre-flight sends is derived from the catalog and the table's columns; on a reload
+  // at this step neither had arrived, and it checked a pipeline with the default namespace and
+  // target and no column list, then never ran again.
+  const preflightReady = step === 3 && connectionsLoaded && connectorsLoaded && schemaState === 'loaded'
   useEffect(() => {
-    if (step !== 3) return
+    if (!preflightReady) return
     // Latest wins: after Back, a change and Next, a slower answer for the old configuration
     // must not replace the new one's.
     const isCurrent = beginValidationRequest()
@@ -430,11 +439,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         if (isCurrent())
           setValidationWarning('Pre-flight validation could not run — the server will validate on create.')
       })
-    // Only on entering Schedule & review: every input it sends is edited on an earlier step (the
-    // row cap on Behavior; the schedule isn't sent), and going back to change one, then Next,
-    // runs it again.
+    // Only on entering Schedule & review with those in hand: every input it sends is edited on an
+    // earlier step (the row cap on Behavior; the schedule isn't sent), and going back to change
+    // one, then Next, runs it again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step])
+  }, [preflightReady])
 
   // Choices made for one source/table don't carry over to another: the primary key and
   // cursor name columns of the old table, and the new source may not support the read
@@ -446,6 +455,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setNamespaces(null)
     setStream('')
     setColumns({})
+    setSchemaState('none')
     setStreams(null)
     setTaken({})
     setPkEdit([])
@@ -537,6 +547,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     resetTargetEdits()
     setStream('')
     setColumns({})
+    setSchemaState('none')
     setStreams(null)
     setTaken({})
     setPkEdit([])
@@ -584,6 +595,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const shown = shownReadOptions(readSchema, { ...(readOptionsRead ?? {}), ...edits })
     if (readOptionProblem(readSchema, shown)) {
       beginSchemaRequest()
+      setSchemaState('none')
       return
     }
     await loadColumns(sourceConnId, stream, chosenNamespace || undefined, shown)
@@ -625,6 +637,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   async function loadColumns(id: string, s: string, ns?: string, settings?: ReadOptions) {
     const isCurrent = beginSchemaRequest()
     if (!id || !s) return
+    setSchemaState('loading')
     try {
       const { columns, primary_key, cursor_columns, read_options, sampled, cdc } = await api.streamSchema(
         id,
@@ -639,9 +652,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         setNoCdc(cdc === false)
         setReadOptionsRead(read_options ?? null)
         setColumnsSampled(sampled ?? false)
+        setSchemaState('loaded')
       }
     } catch (e) {
-      if (isCurrent()) setError(String(e))
+      if (isCurrent()) {
+        setSchemaState('failed')
+        setError(String(e))
+      }
     }
   }
 
@@ -724,12 +741,23 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       if (target) return target
       return null
     }
+    // Every step past the route works on the table's columns. A reload restores the key and the
+    // columns left out from the draft before they are read again: Create in that moment, or
+    // after the read failed, sent no column list, and the pipeline copied every column.
+    if (schemaState === 'loading') return "Reading the table's columns…"
+    if (schemaState !== 'loaded')
+      return step === 1
+        ? "The table's columns could not be read."
+        : "The table's columns could not be read: go back to Columns & key."
     if (step === 1) {
+      if (columnNames.length === 0) return 'There are no columns to copy.'
       if (primaryKey.length === 0) return 'Pick at least one primary-key column.'
       if (!primaryKey.every((c) => Object.hasOwn(columns, c)))
         return 'Pick primary-key columns from this table.'
       return null
     }
+    if (!primaryKey.every((c) => Object.hasOwn(columns, c)))
+      return "The primary key names a column this table doesn't have: go back to Columns & key."
     if (step === 2) {
       const read = readReason(readStrategy)
       if (read) return `Pick another read strategy: ${read}.`
@@ -861,6 +889,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       )}
       {step === 1 && (
         <KeyStep
+          state={schemaState}
+          onRetry={() =>
+            void loadColumns(sourceConnId, stream, chosenNamespace || undefined, readOptions ?? undefined)
+          }
           columns={columns}
           primaryKey={primaryKey}
           primaryKeyLocked={sourceKey.length > 0}

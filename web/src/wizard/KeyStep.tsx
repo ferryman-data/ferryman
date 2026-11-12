@@ -1,6 +1,11 @@
 import ColumnTable from '../components/ColumnTable'
 
 interface Props {
+  // Whether the columns have been read: an empty table of them is loading, a failure or a table
+  // with nothing to read, and the step says which.
+  // The wizard's; the edit form reads its columns before it shows this.
+  state?: 'none' | 'loading' | 'loaded' | 'failed'
+  onRetry?: () => void
   columns: Record<string, string>
   primaryKey: string[]
   // The key is the source's own, so it is shown and not editable.
@@ -26,6 +31,25 @@ export default function KeyStep(p: Props) {
       <div className="label">
         Primary key — the dedup key <span className="req">Required</span>
       </div>
+      {p.state === 'loading' && (
+        <p className="muted" role="status">
+          Loading columns…
+        </p>
+      )}
+      {p.state === 'failed' && (
+        <p className="muted">
+          The columns could not be read.{' '}
+          <button type="button" className="link" onClick={p.onRetry}>
+            Try again
+          </button>
+        </p>
+      )}
+      {p.state === 'loaded' && names.length === 0 && (
+        <p className="muted">
+          Nothing to read here: no columns were found. Go back to Route and check the table and how it is
+          read.
+        </p>
+      )}
       {p.primaryKeyLocked && <p className="muted small">Primary key taken from the source's own key.</p>}
       {names.length > 0 && p.copied && (
         <p className="muted small" role="status">

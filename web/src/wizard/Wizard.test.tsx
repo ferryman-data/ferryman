@@ -1005,6 +1005,77 @@ describe('Wizard URL and pre-flight edge cases', () => {
     expect(screen.getByText(/key is not unique/)).toBeInTheDocument()
     expect(screen.queryByText(/Pre-flight passed/)).toBeNull()
   })
+
+  const createButton = () => screen.getByRole('button', { name: 'Create pipeline' }) as HTMLButtonElement
+
+  it('does not create from a reloaded last step until the columns are read again, and then sends the list', async () => {
+    // The draft restores the key and the columns left out; the columns themselves are read
+    // again. Until they were, the column list sent was empty, so Create made a pipeline that
+    // copied every column, the one left out included (#274).
+    sessionStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({ ...fullDraft, leftOut: ['name'], name: 'p', nameTouched: true }),
+    )
+    let answer: (v: {
+      stream: string
+      columns: Record<string, string>
+      not_null: string[]
+    }) => void = () => {}
+    vi.spyOn(api, 'streamSchema').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    const validate = vi.spyOn(api, 'validatePipeline')
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({ id: 'p1' } as never)
+    renderWizard('/pipelines/new?step=4')
+
+    await screen.findByText('Schedule & review')
+    await screen.findByText("Reading the table's columns…")
+    expect(createButton().disabled).toBe(true)
+    // Pre-flight waits too: it would have checked a pipeline with no column list.
+    expect(validate).not.toHaveBeenCalled()
+
+    await act(async () =>
+      answer({ stream: 'orders', columns: { id: 'integer', name: 'text' }, not_null: [] }),
+    )
+    await waitFor(() => expect(createButton().disabled).toBe(false))
+    expect(validate.mock.calls[0][0].read_config).toEqual({ columns: ['id'] })
+    fireEvent.click(createButton())
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].read_config).toEqual({ columns: ['id'] })
+  })
+
+  it('does not create from a reloaded last step when the columns could not be read', async () => {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...fullDraft, leftOut: ['name'] }))
+    vi.spyOn(api, 'streamSchema').mockRejectedValue(new Error('could not connect'))
+    renderWizard('/pipelines/new?step=4')
+    await screen.findByText("The table's columns could not be read: go back to Columns & key.")
+    expect(createButton().disabled).toBe(true)
+  })
+
+  it('says the columns are loading, then offers to try again when the read failed', async () => {
+    // The step was a "Primary key" label over nothing, in both cases (#284).
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(fullDraft))
+    let fail: (e: Error) => void = () => {}
+    const schema = vi
+      .spyOn(api, 'streamSchema')
+      .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+    renderWizard('/pipelines/new?step=2')
+    await screen.findByText('Loading columns…')
+    // The draft says so from the first render; the request itself waits for the catalog.
+    await waitFor(() => expect(schema).toHaveBeenCalledTimes(1))
+    await act(async () => fail(new Error('could not connect')))
+    await screen.findByText(/The columns could not be read\./)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByText('id')
+    expect(schema).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText(/could not be read/)).toBeNull()
+  })
+
+  it('says so when the table has nothing to read', async () => {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...fullDraft, primaryKey: [] }))
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({ stream: 'orders', columns: {}, not_null: [] })
+    renderWizard('/pipelines/new?step=2')
+    await screen.findByText(/Nothing to read here: no columns were found\./)
+    await screen.findByText('There are no columns to copy.')
+  })
 })
 
 describe('Wizard column checks', () => {

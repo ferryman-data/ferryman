@@ -103,6 +103,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Wizard persistence:**
   - The wizard is `/pipelines/new?step=N`. Only an integer names a step.
   - Its draft lives in `sessionStorage` (`wizard/draft.ts`), type-checked on load and cleared on create and Cancel.
+  - The draft restores choices, never the table's columns: every step past Route is blocked, and pre-flight held, until they are read again (`schemaState`), and the key step says whether they are loading, failed to load or are none.
 - **Forms:**
   - The primary action is a `type="submit"` button in a real `<form onSubmit noValidate>`; every other button inside is `type="button"`.
   - **Where a create form goes:** up to about four short fields, a `ConfirmDialog` with `asForm` (users, alert channels); anything larger, its own page at `/…/new` and `/…/:id`, headed by `Breadcrumb` (connections, pipelines, roles, API keys). Never a form revealed inside a list page.
