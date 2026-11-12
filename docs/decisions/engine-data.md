@@ -783,3 +783,9 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Found in** the project review (#263), by reading: a gap the #210 record names (only Postgres selected the copied columns at the source). A pipeline that leaves out a wide `nvarchar(max)` or `varbinary(max)` column still pulled it over the wire on every read, for the executor to drop.
 - **Now** `AzureSqlSource._select_columns` filters by `copied_columns` for the full, incremental and capped reads, the change tracking snapshot and its changes query. A page's bookmark is selected apart from the list, so paging needs nothing kept. The changes query keeps the table's primary key as well: its join and a delete's record need it, and a pipeline's key may be only part of it.
 - **Tested** on SQL Server 2022 by the statements each read runs: none names the column left out. Not measured: how much time or memory it saves.
+
+## A Delta table something else made gets the curated columns (2026-11-12)
+
+- **Found in** the project review (#256), reproduced there with deltalake 1.6.6. `_reconcile` reconciled only the source's columns, where the Postgres and SQL Server destinations both add `_extracted_at` and `_deleted_at` to a table that existed first. On a table made by Spark or Databricks, a `MERGE` or `APPEND` named `_extracted_at` in its updates and delta-rs dropped the unknown column without a word (the run SUCCEEDED, the stamp never written, the Catalog never showing the table as Ferryman's); `SOFT_DELETE` failed on `No field named t._deleted_at`, a `CONFIG_ERROR` naming no fix.
+- **Now** `_reconcile` adds whichever of the two is missing, both nullable: the rows already there have no stamp. They are not among the run's `changes`, which are the source's.
+- **Tested** on Azurite under `MERGE`, `APPEND`, `REPLACE` and `MERGE` with `SOFT_DELETE`, on a table written by `write_deltalake`, not by Spark.

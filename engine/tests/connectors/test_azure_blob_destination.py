@@ -915,3 +915,35 @@ def test_the_catalog_describes_a_delta_table_and_knows_one_it_lacks(lake):
         ("_extracted_at", "timestamp", False), ("_deleted_at", "timestamp", True),
     ]
     assert (table.key, table.rows, table.bytes, table.ferryman) == ([], None, None, True)
+
+
+@pytest.mark.parametrize("write_mode, delete", [
+    (WriteMode.MERGE, DeleteStrategy.IGNORE),
+    (WriteMode.APPEND, DeleteStrategy.IGNORE),
+    (WriteMode.REPLACE, DeleteStrategy.IGNORE),
+    (WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
+])
+def test_a_table_something_else_made_gets_the_curated_columns(lake, write_mode, delete):
+    # #256: only the source's columns were reconciled. On a table made by Spark, delta-rs dropped
+    # _extracted_at from the merge without a word, and SOFT_DELETE failed on
+    # "No field named t._deleted_at".
+    write_deltalake(lake.uri("users"), pa.table({"id": pa.array([1, 2], pa.int32()), "name": ["Ada", "Bob"]}),
+                    storage_options=lake.options)
+
+    _, changes = _load(lake, [_rec({"id": 1, "name": "Ada2"}), _rec({"id": 3, "name": "Cy"})],
+                       write_mode=write_mode, delete=delete)
+
+    # Ferryman's own columns are no change of the source's.
+    assert changes.changes == []
+    rows = {r["id"]: r for r in _table(lake).to_pyarrow_table().to_pylist()}
+    assert {"_extracted_at", "_deleted_at"} <= set(rows[3])
+    assert rows[3]["_extracted_at"] is not None and rows[3]["_deleted_at"] is None
+    if write_mode == WriteMode.MERGE:
+        assert rows[1]["name"] == "Ada2" and rows[1]["_extracted_at"] is not None
+    if delete == DeleteStrategy.SOFT_DELETE:
+        # The row the snapshot no longer has is marked, where the read of t._deleted_at failed.
+        assert rows[2]["_deleted_at"] is not None
+    elif write_mode != WriteMode.REPLACE:
+        # A row it never wrote has no stamp: the column is nullable for those.
+        assert rows[2]["_extracted_at"] is None
+    assert _dest(lake).describe_table("data", "users").ferryman is True

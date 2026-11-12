@@ -545,6 +545,14 @@ class AzureBlobDestination(BaseDestination):
             added += new
             rewrite = True
 
+        # A table something else made (Spark, Databricks) has neither curated column. Added
+        # here, as the other destinations add them, and nullable, for the rows it already has:
+        # without them delta-rs dropped _extracted_at from a merge without a word, and
+        # SOFT_DELETE failed on "No field named t._deleted_at" (#256). Not a schema change of
+        # the source's, so not among `changes`.
+        stamp = pa.timestamp("us", "UTC")
+        added += [pa.field(name, stamp) for name in _CURATED if name not in by_name]
+
         # Key columns are made NOT NULL and the rest nullable: one that left the key with an edit
         # takes empty values again, or a row without it fails the write (#133). A rewrite carries it
         # in its schema; otherwise only the table's metadata changes.
