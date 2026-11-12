@@ -4,7 +4,6 @@
 # docker-compose.yml is the development stack; this is not it.
 #
 #   docker compose -f docker-compose.release.yml up -d
-#   docker compose -f docker-compose.release.yml --profile seed run --rm seed   # first users, once
 #
 # The guide's Deployment page says what goes in .env, how to upgrade, and what this leaves to
 # you: TLS in front of the web port, and backups of the `pgdata` volume.
@@ -49,13 +48,22 @@ services:
       db:
         condition: service_healthy
 
-  # The first users: one organization, an admin and a member. Safe to run again. Only with
-  # `--profile seed`; the script exits unless all four variables are set.
+  # The first users: one organization, an admin and a member. Runs on every `up`, after the
+  # migration, once .env has the four FERRYMAN_SEED_* variables, and does nothing without
+  # them. It never changes an account that exists, so take the variables out of .env after
+  # the first start: they are passwords.
   seed:
     image: ghcr.io/ferryman-data/ferryman-api:${FERRYMAN_VERSION:?set FERRYMAN_VERSION in .env, as X.Y.Z}
     platform: linux/amd64
-    profiles: ["seed"]
-    command: python scripts/seed.py
+    command:
+      - sh
+      - -c
+      - |
+        if [ -z "$$FERRYMAN_SEED_EMAIL" ]; then
+          echo "seed: skipped, FERRYMAN_SEED_EMAIL is not set"
+        else
+          exec python scripts/seed.py
+        fi
     environment:
       <<: *engine-env
       FERRYMAN_SEED_EMAIL: ${FERRYMAN_SEED_EMAIL:-}

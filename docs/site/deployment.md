@@ -48,19 +48,22 @@ FERRYMAN_PUBLIC_URL=https://ferryman.example.com
 | `FERRYMAN_PUBLIC_URL` | Optional. Where people open the web app, so alerts link to their pipeline. |
 | `FERRYMAN_HTTP_PORT` | Optional. The port the web image is published on, on `127.0.0.1` only (`8080`). |
 
+For the first start, add the first users' sign-ins to `.env` too. The stack creates one organization, an admin and a member from them, after the migration:
+
+```bash
+FERRYMAN_SEED_EMAIL=admin@example.com
+FERRYMAN_SEED_PASSWORD=
+FERRYMAN_SEED_MEMBER_EMAIL=member@example.com
+FERRYMAN_SEED_MEMBER_PASSWORD=
+```
+
 Then:
 
 ```bash
 docker compose -f docker-compose.release.yml up -d
 ```
 
-Create the first users once, passing the four `FERRYMAN_SEED_*` variables shown in [Running locally](./running-locally.md#apps-on-your-machine-database-in-docker):
-
-```bash
-FERRYMAN_SEED_EMAIL=admin@example.com FERRYMAN_SEED_PASSWORD=change-me \
-FERRYMAN_SEED_MEMBER_EMAIL=member@example.com FERRYMAN_SEED_MEMBER_PASSWORD=change-me-too \
-  docker compose -f docker-compose.release.yml --profile seed run --rm seed
-```
+`docker compose -f docker-compose.release.yml logs seed` says which accounts it created, or which variable is missing. Once you can sign in, take the four lines out of `.env`: they are passwords, and the seed never changes an account that exists, so it isn't how a password is reset. Without them the seed does nothing.
 
 What it leaves to you:
 
