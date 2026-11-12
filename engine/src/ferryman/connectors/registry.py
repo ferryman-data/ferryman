@@ -3,9 +3,16 @@ import logging
 import pkgutil
 from typing import Type
 
+from prometheus_client import Gauge
+
 from ferryman.connectors.base import BaseDestination, BaseSource
 
 log = logging.getLogger(__name__)
+
+IMPORT_FAILURES = Gauge(
+    "ferryman_connector_import_failures",
+    "Connector modules this process could not import; their connectors are missing from it.",
+)
 
 
 def _register(registered: dict, cls) -> None:
@@ -24,6 +31,8 @@ class ConnectorRegistry:
     def __init__(self) -> None:
         self._sources: dict[str, Type[BaseSource]] = {}
         self._destinations: dict[str, Type[BaseDestination]] = {}
+        # Module ("sources.azure_sql") -> the error's line, for each one autodiscover skipped.
+        self.failed: dict[str, str] = {}
 
     def register_source(self, cls: Type[BaseSource]) -> None:
         _register(self._sources, cls)
@@ -33,13 +42,22 @@ class ConnectorRegistry:
 
     def get_source(self, name: str) -> BaseSource:
         if name not in self._sources:
-            raise KeyError(f"Source connector not found: {name}")
+            raise KeyError(f"Source connector not found: {name}{self._failed_note()}")
         return self._sources[name]()
 
     def get_destination(self, name: str) -> BaseDestination:
         if name not in self._destinations:
-            raise KeyError(f"Destination connector not found: {name}")
+            raise KeyError(f"Destination connector not found: {name}{self._failed_note()}")
         return self._destinations[name]()
+
+    def _failed_note(self) -> str:
+        # A module that failed to import left only a log line at startup, and every run of its
+        # pipelines then failed as "not found" with nothing pointing at why (#334). A module's
+        # name isn't its connector's, so every skipped module is named.
+        if not self.failed:
+            return ""
+        modules = "; ".join(f"{module} ({error})" for module, error in sorted(self.failed.items()))
+        return f". Connector modules that failed to load in this process: {modules}"
 
     def list_sources(self) -> list[str]:
         return list(self._sources.keys())
@@ -58,9 +76,12 @@ class ConnectorRegistry:
             for _, module_name, _ in pkgutil.iter_modules(pkg.__path__):
                 try:
                     module = importlib.import_module(f"{pkg.__name__}.{module_name}")
-                except Exception:
+                except Exception as exc:
                     # One broken connector must not take the catalog and every run with it.
                     log.exception("Skipping connector module %s: import failed", module_name)
+                    # By package too: sources and destinations each have a postgres module.
+                    failed = f"{pkg.__name__.rsplit('.', 1)[-1]}.{module_name}"
+                    self.failed[failed] = f"{type(exc).__name__}: {exc}".splitlines()[0][:200]
                     continue
                 for attr_name in dir(module):
                     attr = getattr(module, attr_name)
@@ -72,6 +93,7 @@ class ConnectorRegistry:
                         and not getattr(attr, "__abstractmethods__", None)
                     ):
                         register(attr)
+        IMPORT_FAILURES.set(len(self.failed))
 
 
 _registry: ConnectorRegistry | None = None

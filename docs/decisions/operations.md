@@ -151,3 +151,12 @@ The reproduction was `DATAROUTE_WORKER_HEARTBEAT_SECONDS=9999 DATAROUTE_SECRET_K
 - **Left to the operator:** TLS, backups, and any setting beyond the ones it passes. No demo database and no SQL Server sample.
 - **Not run.** No Docker where it was written, and CI can't start it meaningfully: it would run the last release, not the change under test. The `workflows` job checks that it parses and resolves (`docker compose config`). A first real start is the maintainer's.
 - **Later:** a Helm chart, asked for at the same time and put after this.
+
+## A connector module that failed to import is counted and named (2026-11-12)
+
+- **Found in** the second review pass (#334), by reading; not run. Skipping a module that fails to import is the recorded decision (one broken connector doesn't stop the rest). What followed it was the fault: the process started and reported ready, the catalog no longer listed the connector, and every run of its pipelines ended `KeyError: 'Source connector not found: …'`, retried, with one log entry at startup the only pointer. The optional drivers are imported lazily, so an import-time failure is a defect in an image.
+- **Now** the registry keeps each skipped module with its error's first line (`ConnectorRegistry.failed`). A "connector not found" names them, in the run's error and so in its alert, and `ferryman_connector_import_failures` counts them per process.
+- **Every skipped module is named,** not the one at fault: a module's name isn't its connector's (`sources.azure_sql` holds `azuresql`), and a module that never loaded can't say what it would have registered.
+- **Still FAILED and retried,** not `CONFIG_ERROR`: a worker with a broken image may be replaced by a good one. `/readyz` is unchanged: readiness is the database, and an unready worker with one broken connector would stop the runs of every other.
+- **The gauge is set when the registry is first built,** which is on first use, not at startup: the worker builds it as it starts, the API on its first request that needs a connector. Nothing under `scheduler/` builds one, so the scheduler does not report it.
+- **Review of #353 (Copilot):** the skipped modules were kept by bare name, and the sources and destinations packages each have a `postgres`, an `azure_sql` and an `azure_blob`: when both of a pair failed, one error replaced the other and the gauge counted one. They are kept as `sources.<module>` and `destinations.<module>`.

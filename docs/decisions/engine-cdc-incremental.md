@@ -158,3 +158,10 @@ Not built: emptying the destination first, rewinding CDC to an earlier LSN (the 
   - each destination's `apply_changes` under SOFT_DELETE: a delete marks, a returning key clears, a mark keeps its time, a key never written stays out, a truncate and a full snapshot. Postgres and Delta ran locally; SQL Server runs in CI's `azure-sql` job;
   - end to end through the worker: Postgres CDC (`test_postgres_e2e.py`, CI only, since the wal2json image can't build here) and SQL Server change tracking into Postgres (`test_azure_sql.py`, CI's `azure-sql` job).
 
+## A key change is decided on the pipeline's key (2026-11-12)
+
+- **Found in** the project review (#260), by trace; not timed. `_parse_change` called an UPDATE a key change when any column in wal2json's `identity` differed from the new row. Under `REPLICA IDENTITY FULL` that is the whole old row, so every UPDATE staged a DELETE beside it (which the merge collapses) and ran `SELECT * … LIMIT 0` and a rollback on the source before finding nothing to fill.
+- **Now** the executor passes the pipeline's key in the CDC state (`key_columns`) and the change is a key change only when one of those columns differs. The pipeline's key, not the table's primary key as the issue suggested: the destination dedups on the pipeline's, which may be another unique key inside the replica identity. A read given no key, or a key `identity` doesn't hold, compares every column as before.
+- **The table's column list** is asked for once a run. A row fetched to fill an omitted column is matched to its own result's columns, not that list.
+- **Tested** on `_parse_change` alone, with a connection that counts statements: the wal2json image didn't build where this was written, so the CDC end-to-end tests ran only in CI.
+- **Review of #353 (Copilot):** nothing ran an UPDATE through the executor with a pipeline key other than the table's primary key, the case the choice of key is for. `test_cdc_key_change_follows_the_pipeline_s_key_not_the_table_s_end_to_end` does, under `REPLICA IDENTITY FULL` with `email` as the key. Written where the wal2json image didn't build, so CI ran it first.

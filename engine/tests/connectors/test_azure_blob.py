@@ -564,6 +564,50 @@ def test_a_hidden_folder_has_no_level(storage):
         _source().list_stream_level("sales/_temporary")
 
 
+def test_a_search_holding_a_slash_is_refused(storage):
+    # #270: the hidden-folder and Delta-table rules are checked on `under`, and the listing's
+    # prefix is `under` + `search`: a slash in the search listed inside either.
+    storage.put("lake/orders/_delta_log/00000000000000000000.json", b"{}", NOW)
+    storage.put("lake/orders/date=2026-01-01/part-0.parquet", b"x", NOW)
+    storage.put("_tmp/job1/a.csv", b"id\n1\n", NOW)
+    for search in ("lake/orders/", "_tmp/", "/"):
+        with pytest.raises(PipelineConfigError, match="can't hold a /"):
+            _source().list_stream_level("", search)
+    assert _source().list_stream_level("lake", "ord") == StreamLevel(folders=["lake/orders"])
+
+
+def test_a_folder_with_an_empty_name_is_left_out_of_its_level(storage):
+    # #262: a blob named a//b.csv gives the folder "a//" under "a/". With every trailing slash
+    # stripped it was "a" again: its own child, opening onto the same level without end.
+    storage.put("a//b.csv", b"id\n1\n", NOW)
+    storage.put("a/real/c.csv", b"id\n1\n", NOW)
+    storage.put("/x.csv", b"id\n1\n", NOW)
+
+    assert _source().list_stream_level("") == StreamLevel(folders=["a"], whole="*")
+    assert _source().list_stream_level("a") == StreamLevel(folders=["a/real"])
+
+
+def test_a_name_storage_sent_percent_encoded_is_decoded():
+    # #262, from the List Blobs reference, not seen from Storage: from 2021-02-12 a name with a
+    # character XML can't carry is percent-encoded and marked Encoded="true".
+    import xml.etree.ElementTree as ET
+
+    from ferryman.connectors.blob import _blob_of, _name
+
+    prefix = ET.fromstring('<BlobPrefix><Name Encoded="true">odd%EF%BF%BEname/</Name></BlobPrefix>')
+    plain = ET.fromstring("<BlobPrefix><Name>100%25/</Name></BlobPrefix>")
+    blob = ET.fromstring(
+        '<Blob><Name Encoded="true">a%EF%BF%BF.csv</Name><Properties>'
+        "<Last-Modified>Mon, 01 Jan 2024 00:00:00 GMT</Last-Modified><Etag>0x1</Etag>"
+        "<Content-Length>3</Content-Length></Properties></Blob>"
+    )
+
+    assert _name(prefix) == "odd\ufffename/"
+    # Only a marked name: an unmarked one that holds a percent sign is the name itself.
+    assert _name(plain) == "100%25/"
+    assert _blob_of(blob).name == "a\uffff.csv"
+
+
 def test_an_empty_folder_has_no_columns(storage):
     assert _source().discover("sales").columns == {}
 

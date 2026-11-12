@@ -60,7 +60,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 
 ## Connectors (why: `docs/decisions/engine-data.md`)
 
-- The base classes are in `connectors/base.py`. Sources go in `connectors/sources/`, destinations in `connectors/destinations/`, and the registry discovers them. A module that fails to import is logged and skipped; two classes under one `name` raise.
+- The base classes are in `connectors/base.py`. Sources go in `connectors/sources/`, destinations in `connectors/destinations/`, and the registry discovers them. A module that fails to import is logged, skipped and kept in `registry.failed`, which a "connector not found" names and `ferryman_connector_import_failures` counts; two classes under one `name` raise.
 - **Connections** (why: `docs/decisions/engine-data.md`):
   - A connection is one `connections` row that is a source, a destination or both (`is_source`, `is_destination`; the API's `roles`). Check a role with `"source" in roles`, never by table.
   - One that is both is validated against `validation.connection_schema`, and each connector gets only its own role's settings (`settings_for`, in `resolve_connection`).
@@ -151,6 +151,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **The final table** holds business columns plus exactly two curated columns, `_extracted_at` and `_deleted_at`. Source columns with those names, or starting with `_dr_`, are a `CONFIG_ERROR`.
 - `write_staging` uses COPY with the hand serializer `_copy_field`:
   - `JsonText` and `ServerText` are written verbatim;
+  - a value Python's type can't hold exactly (an infinite or BC date, an interval, a built-in range, a time of `24:00:00`) leaves the Postgres source as `ServerText` (`_register_lossless_types`), never as psycopg2's object;
   - JSON is never decoded and re-encoded;
   - U+0000 is dropped.
 - **Schema mirroring:**
@@ -207,7 +208,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - It checkpoints the highest position received, never one read up front.
 - Re-snapshot whenever the slot can't replay from the checkpoint: no LSN, a missing slot, or `confirmed_flush_lsn` past the checkpoint. Never key this on `lsn is None` alone.
 - **Event handling:**
-  - A key-changing UPDATE emits a DELETE of the old key first.
+  - A key-changing UPDATE emits a DELETE of the old key first. The key is the pipeline's, passed in the CDC state (`key_columns`), never every column of `identity`, which under `REPLICA IDENTITY FULL` is the whole row.
   - TRUNCATE is a keyless record.
   - Unchanged TOASTed columns are filled at parse time.
 - **INCREMENTAL:**
@@ -347,6 +348,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - CSRF: `X-Requested-With` on every non-GET request.
 - **Responses and limits:**
   - 422s return only `loc`/`msg`/`type`.
+  - A list that can grow without bound (runs, audit events, alert deliveries) returns `{items, total}` with `limit` and `offset`; a small bounded one (pipelines, connections, users, roles, keys) a bare array. Never change one into the other: it breaks every client (#273).
   - A paged list clamps `limit` and `offset` through `api/paging.page`, never refuses them.
   - A user-set string in a request model takes a bounded type from `schemas.py`, never a bare `str`: `Name`/`ShortName` for names of ours (trimmed), `Stream`/`ColumnName`/`Namespace` for the source's and destination's (never trimmed), `Description`. A string query parameter takes a `max_length`.
   - Login and key limits are in-process (`api/throttle.py`). Each counts a request before it is checked (`take`), never after, and keeps a bounded number of keys.

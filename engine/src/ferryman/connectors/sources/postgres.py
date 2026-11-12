@@ -49,6 +49,12 @@ def _wal2json_name(name: str) -> str:
     return "".join("\\" + ch if ch in " ',.*\\" else ch for ch in name)
 
 
+# int4range, numrange, tsrange, tstzrange, daterange, int8range, and their arrays: the ranges
+# psycopg2 has casters for. Another range type, or a multirange, already arrives as text.
+_RANGE_OIDS = (3904, 3906, 3908, 3910, 3912, 3926)
+_RANGE_ARRAY_OIDS = (3905, 3907, 3909, 3911, 3913, 3927)
+
+
 def _keep_unrepresentable(base):
     # datetime/date can't hold infinity, a BC year or a year past 9999: psycopg2 maps
     # infinity to 9999-12-31 and raises ValueError on the other two. Leave those as the
@@ -88,6 +94,24 @@ def _register_lossless_types(conn) -> None:
         extensions.new_array_type(extensions.PYINTERVALARRAY.values, "DR_INTERVALARRAY", interval),
         conn,
     )
+    # time stops at 23:59:59.999999, and psycopg2 hands 24:00:00 (a closing hour) over as 00:00:00.
+    clock = extensions.new_type(
+        extensions.PYTIME.values,
+        "DR_TIME",
+        lambda v, cur: ServerText(v) if v is not None and v.startswith("24:") else extensions.PYTIME(v, cur),
+    )
+    extensions.register_type(clock, conn)
+    extensions.register_type(
+        extensions.new_array_type(extensions.PYTIMEARRAY.values, "DR_TIMEARRAY", clock), conn
+    )
+    # psycopg2 parses a built-in range into a Range, whose str() is Python's rendering: an open
+    # bound became the word None, which no range type parses back, and a CDC change carries the
+    # server's text, so one column held both. The server's text, for a range and for an array
+    # of them whole (its elements' quoting is the server's too).
+    ranges = extensions.new_type(
+        _RANGE_OIDS + _RANGE_ARRAY_OIDS, "DR_RANGE", lambda v, cur: None if v is None else ServerText(v)
+    )
+    extensions.register_type(ranges, conn)
 
 
 def _change_value(column: dict):
@@ -192,6 +216,8 @@ class PostgresSource(BaseSource):
         self._address = None
         self._last_lsn = None
         self._full_snapshot = False
+        self._cdc_key = None
+        self._cdc_columns = None
         self._resume: dict | None = None
 
     def _connect_kwargs(self) -> dict:
@@ -305,6 +331,13 @@ class PostgresSource(BaseSource):
                 )
         finally:
             cur.close()
+            # Ended here, not at close(): left open, the read's transaction held ACCESS SHARE on
+            # the source table through the whole destination merge, and an ALTER TABLE waiting
+            # behind it queued every query on the table (#259).
+            try:
+                self._conn.rollback()
+            except psycopg2.Error:
+                pass
 
     def row_cap_problem(self, read_options: dict) -> str | None:
         return None
@@ -398,6 +431,8 @@ class PostgresSource(BaseSource):
         schema_name, table = self._locate(stream)
         slot = state["slot"]
         prior_lsn = state.get("lsn")
+        self._cdc_key = state.get("key_columns")
+        self._cdc_columns = None
 
         with self._conn.cursor() as cur:
             cur.execute(
@@ -505,10 +540,13 @@ class PostgresSource(BaseSource):
             # An UPDATE carries "identity" (the old replica-identity values) when the key
             # changed, and always under REPLICA IDENTITY FULL. If the old key differs from the
             # new row, the row left that key; without a DELETE for it the old key's row stays
-            # in the final table. Under FULL with an unchanged key this stages DELETE then
-            # UPDATE of the same key, which collapses to the UPDATE.
+            # in the final table. The key is the pipeline's (state["key_columns"]), which every
+            # write dedups on: under FULL "identity" is the whole old row, and comparing all
+            # of it staged a DELETE and asked the source for its columns on every UPDATE
+            # (#260). Without the key, or with one "identity" doesn't hold, any column counts.
             old = values(obj.get("identity"))
-            key_changed = bool(old) and any(data.get(k) != v for k, v in old.items())
+            key = self._cdc_key if self._cdc_key and set(self._cdc_key) <= old.keys() else list(old)
+            key_changed = any(data.get(k) != old[k] for k in key)
             if key_changed:
                 records.append(Record(stream, old, now, Operation.DELETE))
             if old:
@@ -530,8 +568,11 @@ class PostgresSource(BaseSource):
         table_ident = sql.Identifier(schema_name, table)
         try:
             with self._conn.cursor() as cur:
-                cur.execute(sql.SQL("SELECT * FROM {} LIMIT 0").format(table_ident))
-                columns = [d.name for d in cur.description]
+                # Asked once a run: a column added mid-run is in the change's own "columns".
+                if self._cdc_columns is None:
+                    cur.execute(sql.SQL("SELECT * FROM {} LIMIT 0").format(table_ident))
+                    self._cdc_columns = [d.name for d in cur.description]
+                columns = self._cdc_columns
                 if not set(columns) - data.keys() or set(old) >= set(columns):
                     return
                 where = sql.SQL(" AND ").join(
@@ -542,8 +583,10 @@ class PostgresSource(BaseSource):
                     [data[k] for k in old],
                 )
                 row = cur.fetchone()
+                # The row's own columns, not the run's list: they may have changed since.
+                found = [d.name for d in cur.description]
             if row is not None:
-                for name, value in zip(columns, row):
+                for name, value in zip(found, row):
                     data.setdefault(name, value)
         finally:
             self._conn.rollback()

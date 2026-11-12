@@ -118,3 +118,16 @@ def test_a_nul_character_is_dropped_inside_array_elements():
 def test_a_nul_character_is_dropped_inside_json_strings_and_keys():
     # json.dumps writes it as the escape \u0000, which jsonb rejects.
     assert _copy_field({"k\x00": ["a\x00b"]}, "json") == '{"k": ["ab"]}'
+
+
+def test_a_psycopg2_range_is_refused_not_written_as_python_renders_it():
+    # #326: str() of one is "[1, None)", which no range type parses back.
+    import pytest
+    from psycopg2.extras import NumericRange
+
+    from ferryman.connectors.base import ServerText
+    from ferryman.connectors.destinations.postgres import _copy_field
+
+    with pytest.raises(TypeError, match="staged as its source's text"):
+        _copy_field(NumericRange(1, None), "scalar")
+    assert _copy_field(ServerText("[1,)"), "scalar") == "[1,)"

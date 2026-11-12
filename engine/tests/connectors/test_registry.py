@@ -124,6 +124,51 @@ def test_a_connector_module_that_fails_to_import_is_skipped(extra_source_modules
     assert "zz_broken" in log.exception.call_args.args
 
 
+def test_a_module_that_failed_to_import_is_named_where_its_connector_is_missed(
+    extra_source_modules, tmp_path, monkeypatch, mocker
+):
+    # #334: after the log line at startup, every run of its pipelines failed as "connector not
+    # found", with nothing pointing at the import.
+    import sys
+
+    import ferryman.connectors.destinations as destinations_pkg
+    from prometheus_client import REGISTRY
+
+    extra_source_modules(zz_broken="raise ImportError('no driver here\\nsecond line')\n")
+    # A destination module of the same name, as postgres and azure_sql are in both packages:
+    # keyed by the bare name, one error replaced the other and the gauge counted one.
+    there = tmp_path / "destinations"
+    there.mkdir()
+    (there / "zz_broken.py").write_text("raise RuntimeError('other fault')\n")
+    monkeypatch.setattr(destinations_pkg, "__path__", [*destinations_pkg.__path__, str(there)])
+    monkeypatch.delitem(sys.modules, f"{destinations_pkg.__name__}.zz_broken", raising=False)
+    mocker.patch("ferryman.connectors.registry.log")
+
+    registry = ConnectorRegistry()
+    registry.autodiscover()
+
+    assert registry.failed == {
+        "sources.zz_broken": "ImportError: no driver here",
+        "destinations.zz_broken": "RuntimeError: other fault",
+    }
+    assert REGISTRY.get_sample_value("ferryman_connector_import_failures") == 2
+    note = (
+        "Connector modules that failed to load in this process: destinations.zz_broken "
+        "(RuntimeError: other fault); sources.zz_broken (ImportError: no driver here)"
+    )
+    with pytest.raises(KeyError) as missed:
+        registry.get_source("zz")
+    assert missed.value.args == (f"Source connector not found: zz. {note}",)
+    with pytest.raises(KeyError) as missed:
+        registry.get_destination("zz")
+    assert missed.value.args == (f"Destination connector not found: zz. {note}",)
+
+    # A registry whose modules all loaded says nothing more than before.
+    with pytest.raises(KeyError) as missed:
+        ConnectorRegistry().get_source("zz")
+    assert missed.value.args == ("Source connector not found: zz",)
+
+
 def test_autodiscovery_refuses_two_connectors_with_one_name(extra_source_modules):
     extra_source_modules(zz_clash=(
         "from ferryman.connectors.sources.postgres import PostgresSource\n"

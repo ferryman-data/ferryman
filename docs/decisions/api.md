@@ -312,3 +312,9 @@ Notes:
 - **Measured** on PostgreSQL 16 with 200 pipelines of 2,500 runs each (500,000 runs, rows about 950 bytes wide), best of three: 1,058 ms and 504,826 buffers before; 2.4 ms and 2,805 buffers after. Both return the same 200 runs.
 - **Now** a correlated `ORDER BY queued_at DESC, id DESC LIMIT 1` per pipeline, the shape retention's `_protected_runs` and the scheduler's `_latest_run` already use, read through `ix_pipeline_runs_pipeline_queued`.
 - **Left open in #273:** `limit`/`offset` and filters on `GET /pipelines`, and one list shape and one id and timestamp form across the API. Each changes what integrators get back, and needs deciding first.
+
+## stream-folders refuses a slash in `search`, and asks the connector before it connects (2026-11-12)
+
+- **Found in** the project review (#270), reproduced against `list_stream_level` with a fake service and through the route. The folder picker's two rules, no hidden folder and no folders inside a Delta table, were checked on `under`, while the listing's prefix is `under + search`: `search=sales/` listed a Delta table's partition folders as streams and `search=_tmp/` a hidden folder's. Not a leak (the caller had passed `require_use`), and the SPA never sends a slash there.
+- **Now** `list_stream_level` refuses a `search` holding `/` (400, through the route's "Could not list folders").
+- **And** the route answers "This connection lists its tables whole" from the registry's connector, before resolving secrets or connecting: for an unreachable Postgres database it had answered the connect's error.

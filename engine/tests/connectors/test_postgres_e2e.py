@@ -858,6 +858,40 @@ def test_cdc_primary_key_change_under_replica_identity_full(cdc_pg_config, sessi
     assert _ids(cdc_pg_config, "dst") == _ids(cdc_pg_config, "src") == [(1, "a2"), (20, "b")]
 
 
+def test_cdc_key_change_follows_the_pipeline_s_key_not_the_table_s_end_to_end(cdc_pg_config, session, tenant):
+    # #260: a key change is decided on the pipeline's key, which the executor hands the source.
+    # Here that is email, not the table's primary key: a changed id is the same row, updated,
+    # and a changed email leaves its old key, whose row must go.
+    src = psycopg2.connect(**cdc_pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.users (id int PRIMARY KEY, email text UNIQUE NOT NULL, name text)")
+        cur.execute("ALTER TABLE src.users REPLICA IDENTITY FULL")
+        cur.execute("INSERT INTO src.users VALUES (1, 'a@x', 'a'), (2, 'b@x', 'b'), (3, 'c@x', 'c')")
+    run = _pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "cdc-own-key",
+                    stream="users", delete_strategy=DeleteStrategy.HARD_DELETE)
+    pipeline = session.scalars(sa.select(Pipeline).where(Pipeline.name == "cdc-own-key")).one()
+    pipeline.primary_key_columns = ["email"]
+    session.commit()
+    run()
+    with src.cursor() as cur:
+        cur.execute("UPDATE src.users SET id = 10 WHERE email = 'a@x'")
+        cur.execute("UPDATE src.users SET email = 'b2@x' WHERE id = 2")
+        cur.execute("UPDATE src.users SET name = 'c2' WHERE id = 3")
+    run()
+    src.close()
+
+    rows = {}
+    check = psycopg2.connect(**cdc_pg_config)
+    with check.cursor() as cur:
+        for schema in ("src", "dst"):
+            cur.execute(f"SELECT id, email, name FROM {schema}.users ORDER BY email")
+            rows[schema] = cur.fetchall()
+    check.close()
+    assert rows["dst"] == rows["src"] == [(10, "a@x", "a"), (2, "b2@x", "b"), (3, "c@x", "c2")]
+
+
 def test_cdc_rejects_a_primary_key_outside_the_replica_identity_end_to_end(
     cdc_pg_config, session, tenant
 ):
@@ -1053,6 +1087,41 @@ def test_values_python_cannot_represent_round_trip_end_to_end(pg_config, session
             rows[schema] = cur.fetchall()
     check.close()
     assert rows["dst"] == rows["src"]
+
+
+def test_ranges_and_a_time_of_24_round_trip_end_to_end(pg_config, session, tenant):
+    # #326: psycopg2 parsed a range into its own object, stored as Python renders it (an open
+    # bound as the word None, which no range type parses back), and a time of 24:00:00, which
+    # datetime.time can't hold, arrived as 00:00:00.
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute(
+            "CREATE TABLE src.spans (id int PRIMARY KEY, i int4range, b int8range, n numrange, d daterange, "
+            "ts tsrange, tz tstzrange, ia int4range[], t time, ttz timetz, ta time[])"
+        )
+        cur.execute(
+            "INSERT INTO src.spans VALUES "
+            "(1, '[1,)', '(,5]', '(1.5,2.5]', '[2020-01-01,)', '[2020-01-01 00:00,2020-02-01 00:00)', "
+            "'[2020-01-01 00:00+00,2020-02-01 00:00+00)', ARRAY['[1,5)'::int4range, 'empty'], "
+            "'24:00:00', '24:00:00+00', ARRAY['24:00:00'::time, '09:30:00']), "
+            "(2, 'empty', NULL, NULL, NULL, NULL, NULL, NULL, '09:30:00.5', '09:30:00+02', NULL)"
+        )
+    src.close()
+    _pipeline(session, tenant, pg_config, ReadStrategy.FULL_LOAD, "spans", stream="spans")()
+    check = psycopg2.connect(**pg_config)
+    with check.cursor() as cur:
+        rows = {}
+        for schema in ("src", "dst"):
+            cur.execute(
+                "SELECT id, i::text, b::text, n::text, d::text, ts::text, tz::text, ia::text, t::text, "
+                f"ttz::text, ta::text FROM {schema}.spans ORDER BY id"
+            )
+            rows[schema] = cur.fetchall()
+    check.close()
+    assert rows["dst"] == rows["src"]
+    assert rows["dst"][0][1:3] == ("[1,)", "(,6)") and rows["dst"][0][8] == "24:00:00"
 
 
 def test_dates_beyond_year_9999_round_trip_end_to_end(pg_config, session, tenant):
