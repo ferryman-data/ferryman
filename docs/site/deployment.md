@@ -29,7 +29,7 @@ The images run as an unprivileged user (uid 10001) and start their process direc
 
 [`docker-compose.release.yml`](https://github.com/ferryman-data/ferryman/blob/master/docker-compose.release.yml) follows the steps above with the published images: a Postgres 16, the migration, the API, the scheduler, one worker and the web image. It builds nothing, so the file is all you need from the repository. It has no default secrets and stops with the variable's name when one is missing. It needs Docker Compose 2.17 or later.
 
-Put an `.env` file beside it:
+Put an `.env` file beside it. [`.env.example`](https://github.com/ferryman-data/ferryman/blob/master/.env.example) is one to copy, with every variable and how to generate each secret:
 
 ```bash
 FERRYMAN_VERSION=0.21.0
@@ -43,10 +43,19 @@ FERRYMAN_PUBLIC_URL=https://ferryman.example.com
 |---|---|
 | `FERRYMAN_VERSION` | The release to run, as `X.Y.Z`. All four images take it. |
 | `POSTGRES_PASSWORD` | The password of the Postgres the file starts. It goes into `FERRYMAN_DB_URL`, so use letters and digits only (`openssl rand -hex 24`). Postgres reads it only when the volume is first created. |
-| `FERRYMAN_SECRET_KEY` | A Fernet key: `docker run --rm ghcr.io/ferryman-data/ferryman-api:0.21.0 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep a copy somewhere else: without it, no stored connection password can be read. |
+| `FERRYMAN_SECRET_KEY` | A Fernet key: `docker run --rm --platform linux/amd64 ghcr.io/ferryman-data/ferryman-api:0.21.0 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep a copy somewhere else: without it, no stored connection password can be read. |
 | `FERRYMAN_API_SESSION_SECRET` | A private random value (`openssl rand -hex 32`). |
 | `FERRYMAN_PUBLIC_URL` | Optional. Where people open the web app, so alerts link to their pipeline. |
 | `FERRYMAN_HTTP_PORT` | Optional. The port the web image is published on, on `127.0.0.1` only (`8080`). |
+
+For the first start, add the first users' sign-ins to `.env` too. The stack creates one organization, an admin and a member from them, after the migration:
+
+```bash
+FERRYMAN_SEED_EMAIL=admin@example.com
+FERRYMAN_SEED_PASSWORD=
+FERRYMAN_SEED_MEMBER_EMAIL=member@example.com
+FERRYMAN_SEED_MEMBER_PASSWORD=
+```
 
 Then:
 
@@ -54,13 +63,7 @@ Then:
 docker compose -f docker-compose.release.yml up -d
 ```
 
-Create the first users once, passing the four `FERRYMAN_SEED_*` variables shown in [Running locally](./running-locally.md#apps-on-your-machine-database-in-docker):
-
-```bash
-FERRYMAN_SEED_EMAIL=admin@example.com FERRYMAN_SEED_PASSWORD=change-me \
-FERRYMAN_SEED_MEMBER_EMAIL=member@example.com FERRYMAN_SEED_MEMBER_PASSWORD=change-me-too \
-  docker compose -f docker-compose.release.yml --profile seed run --rm seed
-```
+`docker compose -f docker-compose.release.yml logs seed` says which accounts it created, or which variable is missing. Once you can sign in, take the four lines out of `.env`: they are passwords, and the seed never changes an account that exists, so it isn't how a password is reset. Without them the seed does nothing.
 
 What it leaves to you:
 
@@ -69,7 +72,7 @@ What it leaves to you:
 - **Other settings.** The file passes only the variables above. Add any other [setting](./configuration.md) under `x-engine-env` in your copy, where every engine process reads it.
 - **More workers:** `docker compose -f docker-compose.release.yml up -d --scale worker=3`.
 - **Upgrading:** read the release's **⚠ BREAKING CHANGES**, change `FERRYMAN_VERSION`, and run `up -d` again. The migration runs first, and the rest start only when it has finished.
-- **Pulling the images.** They are `linux/amd64` only. If `docker compose pull` is refused, sign in to `ghcr.io` first (`docker login ghcr.io`).
+- **On an arm64 machine** (Apple Silicon), the images run under emulation: they are published for `linux/amd64` only, and the file asks for that platform. Slower, and fine for a trial; in Docker Desktop, turn on Rosetta.
 
 ## Releases and versions
 
