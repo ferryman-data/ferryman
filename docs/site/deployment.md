@@ -69,7 +69,7 @@ What it leaves to you:
 - **Other settings.** The file passes only the variables above. Add any other [setting](./configuration.md) under `x-engine-env` in your copy, where every engine process reads it.
 - **More workers:** `docker compose -f docker-compose.release.yml up -d --scale worker=3`.
 - **Upgrading:** read the release's **⚠ BREAKING CHANGES**, change `FERRYMAN_VERSION`, and run `up -d` again. The migration runs first, and the rest start only when it has finished.
-- **Pulling the images.** They are `linux/amd64` only. If `docker compose pull` is refused, sign in to `ghcr.io` first (`docker login ghcr.io`).
+- **On an arm64 machine** (Apple Silicon), the images run under emulation: they are published for `linux/amd64` only, and the file asks for that platform. Slower, and fine for a trial; in Docker Desktop, turn on Rosetta.
 
 ## Releases and versions
 
