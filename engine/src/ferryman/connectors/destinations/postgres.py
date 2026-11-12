@@ -1444,6 +1444,10 @@ class PostgresDestination(BaseDestination):
                 if cur.fetchone()[0] == 0:
                     self._refuse_an_empty_snapshot(cur, final_ident, f"{final_schema}.{final_table}", soft=soft)
 
+            cur.execute(sql.SQL("SELECT count(*) FROM {}").format(staging_ident))
+            staged = cur.fetchone()[0]
+            # The rows a delete event removed or marked, of `deleted`.
+            removed = 0
             ts_col = sql.Identifier(_CURATED_TS)
             insert_cols = sql.SQL("{}, {}").format(col_list, ts_col)
             deleted = 0
@@ -1487,6 +1491,7 @@ class PostgresDestination(BaseDestination):
                     )
                 )
                 deleted += cur.rowcount
+                removed = cur.rowcount
             elif soft:
                 # A key's last change a DELETE marks its row; a key the table doesn't have is
                 # left alone (a row of only its key would break the columns kept NOT NULL).
@@ -1500,6 +1505,7 @@ class PostgresDestination(BaseDestination):
                     )
                 )
                 deleted += cur.rowcount
+                removed = cur.rowcount
 
             update_cols = [c for c in data_cols if c not in pk]
             conflict = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
@@ -1594,8 +1600,14 @@ class PostgresDestination(BaseDestination):
                 )
 
         self._conn.commit()
+        # What a change batch skipped: the events it staged that wrote nothing, as merge_to_final
+        # counts them (staged - written). An unchanged row, a delete of a row the table doesn't have
+        # or under IGNORE, an event a later one for its key replaced, an event before a TRUNCATE,
+        # the TRUNCATE itself. Rows a delete event removed are taken off, never the rows a TRUNCATE
+        # or a snapshot's absent keys removed: one event removes many of those (#245).
         return WriteResult(
-            records_written=inserted + updated, records_skipped=0, bytes_written=0,
+            records_written=inserted + updated,
+            records_skipped=max(0, staged - inserted - updated - removed), bytes_written=0,
             records_inserted=inserted, records_updated=updated, records_deleted=deleted,
         )
 

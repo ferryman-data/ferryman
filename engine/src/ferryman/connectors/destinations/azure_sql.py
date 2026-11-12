@@ -131,7 +131,8 @@ def _target_type(pg_type: str, key: bool = False) -> str:
 
 def _format_type(type_name: str, max_length: int, precision: int, scale: int) -> str:
     # A column's type as sys.columns describes it, written as _target_type writes types.
-    t = type_name.lower()
+    # A type the server won't name is one nothing here converts into or widens.
+    t = (type_name or "unknown").lower()
     if t in ("nvarchar", "nchar"):
         return f"{t}(max)" if max_length == -1 else f"{t}({max_length // 2})"
     if t in ("varchar", "char", "varbinary", "binary"):
@@ -163,7 +164,10 @@ def _is_widening(current: str, target: str) -> bool:
     if cb == tb == "decimal":
         (cp, cs), (tp, ts) = ((int(x) for x in _params(current)), (int(x) for x in _params(target)))
         return tp - ts >= cp - cs and ts >= cs
-    if cb in _TEXT and tb in _TEXT and (cb.startswith("n") or not tb.startswith("n")):
+    # Unicode text holds what a code page's does, never the other way: the rule read the wrong
+    # way round, so an existing varchar column passed for holding every nvarchar value, and a
+    # character outside its code page was stored as "?" by a run that SUCCEEDED (#255).
+    if cb in _TEXT and tb in _TEXT and (tb.startswith("n") or not cb.startswith("n")):
         cl, tl = _length(current), _length(target)
         if tl is None:
             return True
@@ -176,6 +180,20 @@ def _is_widening(current: str, target: str) -> bool:
     if cb == tb and cb in _FRACTIONAL:
         return int(_params(target)[0]) >= int(_params(current)[0])
     return False
+
+
+def _unicode_of(current: str, target: str) -> str:
+    # The type an existing code-page column (varchar, char) takes for a Unicode target: as long
+    # as the longer of the two, so it keeps every value it has and holds every one the source
+    # sends. A shorter target alone would be no widening, and a rebuild.
+    if _base(current) not in ("varchar", "char") or _base(target) not in ("nvarchar", "nchar"):
+        return target
+    # Always nvarchar, for an nchar target too: converting into nchar(n) pads every value
+    # (_keeps_values), so it was no widening and went to a rebuild.
+    cl, tl = _length(current), _length(target)
+    if cl is None or tl is None or max(cl, tl) > 4000:
+        return "nvarchar(max)"
+    return f"nvarchar({max(cl, tl)})"
 
 
 def _keeps_values(current: str, target: str) -> bool:
@@ -495,8 +513,11 @@ class AzureSqlDestination(BaseDestination):
 
     def _columns(self, schema: str, table: str) -> dict[str, dict]:
         rows = self._rows(
-            "SELECT c.name, TYPE_NAME(c.system_type_id), c.max_length, c.precision, c.scale, "
-            "c.is_nullable, c.collation_name FROM sys.columns c "
+            # The system type, so an alias type compares as what it is made from; the CLR types
+            # (geography, geometry, hierarchyid) share one system_type_id that TYPE_NAME can't
+            # name, and with a NULL type for one every run failed on it (#258).
+            "SELECT c.name, COALESCE(TYPE_NAME(c.system_type_id), TYPE_NAME(c.user_type_id)), "
+            "c.max_length, c.precision, c.scale, c.is_nullable, c.collation_name FROM sys.columns c "
             "WHERE c.object_id = OBJECT_ID(?) ORDER BY c.column_id",
             self._ident(schema, table),
         )
@@ -638,6 +659,12 @@ class AzureSqlDestination(BaseDestination):
                 added.add(name)
                 continue
             current = existing[name]["type"]
+            if name in pk and _base(current) in ("varchar", "char") and _base(target) in _TEXT:
+                # An indexed key column can't be altered, so a code-page one is kept as it was
+                # before #255: its values are checked as they are merged, for length in bytes
+                # (_check_lengths) and for characters it can't store (_check_characters).
+                continue
+            target = _unicode_of(current, target)
             if current == target:
                 continue
             if _is_widening(current, target) and _keeps_values(current, target):
@@ -997,6 +1024,13 @@ class AzureSqlDestination(BaseDestination):
             cur.close()
 
     def _convert(self, expr: str, info: dict) -> str:
+        # Into a varchar or char, the collation goes on the value before it is converted: the
+        # conversion uses its input's code page, so given after, the value went through the
+        # database's. A Greek key in a Latin1 database became another letter (N'\u03a9' to
+        # 'O'), on another row's key, having passed _check_characters, which reads the
+        # column's code page.
+        if info["collation"] and _base(info["type"]) in ("varchar", "char"):
+            expr = f"{expr} COLLATE {info['collation']}"
         out = f"CONVERT({info['type']}, {expr}{_style(info['type'])})"
         if info["collation"]:
             out += f" COLLATE {info['collation']}"
@@ -1008,6 +1042,7 @@ class AzureSqlDestination(BaseDestination):
         # final table's type and collation, so it compares with the final table's directly.
         staging = self._staging(staging_table)
         self._check_lengths(staging, final_cols, data_cols)
+        self._check_characters(staging, final_cols, data_cols)
         keys = ", ".join(self._convert(f"{_qi(c)}", final_cols[c]) for c in pk)
         values = ", ".join(f"{self._convert(f's.{_qi(c)}', final_cols[c])} AS {_qi(c)}" for c in data_cols)
         self._run("DROP TABLE IF EXISTS #dr_latest")
@@ -1041,8 +1076,13 @@ class AzureSqlDestination(BaseDestination):
             n = _length(sqltype)
             if n is None:
                 continue
-            if _base(sqltype) in _TEXT:
+            if _base(sqltype) in ("nvarchar", "nchar"):
                 checks.append((c, n, f"LEN({_qi(c)} + N'x') - 1 > {n}"))
+            elif _base(sqltype) in _TEXT:
+                # A varchar's length is bytes in its collation's code page: under a double-byte
+                # or UTF-8 one, a value of n characters can be longer, and CONVERT would cut it.
+                collate = f" COLLATE {final_cols[c]['collation']}" if final_cols[c]["collation"] else ""
+                checks.append((c, n, f"DATALENGTH(CONVERT(varchar(max), {_qi(c)}{collate})) > {n}"))
             elif _base(sqltype) in ("varbinary", "binary"):
                 checks.append((c, n, f"(LEN({_qi(c)}) - 2) / 2 > {n}"))
         if not checks or not self._rows(
@@ -1051,9 +1091,30 @@ class AzureSqlDestination(BaseDestination):
             return
         for c, n, cond in checks:
             if self._rows(f"SELECT TOP 1 1 FROM {staging} WHERE {cond}"):
-                unit = "characters" if _base(final_cols[c]["type"]) in _TEXT else "bytes"
+                unit = "characters" if _base(final_cols[c]["type"]) in ("nvarchar", "nchar") else "bytes"
                 raise PipelineConfigError(
                     f"A value of column {c} is longer than the destination column's {n} {unit}."
+                )
+
+    def _check_characters(self, staging: str, final_cols: dict, data_cols) -> None:
+        # CONVERT into a code page stores a character it lacks as another letter or "?", without
+        # a word (N'\u03a9' becomes 'O' under Latin1): in a key, onto another row's key. Refused
+        # instead, naming the column. Only a key column is still varchar or char when it is
+        # merged; any other was made nvarchar (_unicode_of).
+        for c in data_cols:
+            sqltype = final_cols[c]["type"]
+            if _base(sqltype) not in ("varchar", "char"):
+                continue
+            collate = f" COLLATE {final_cols[c]['collation']}" if final_cols[c]["collation"] else ""
+            back = f"CONVERT(nvarchar(max), CONVERT(varchar(max), {_qi(c)}{collate}))"
+            if self._rows(
+                f"SELECT TOP 1 1 FROM {staging} WHERE {_qi(c)} IS NOT NULL "
+                f"AND {back} COLLATE {_KEY_COLLATION} <> {_qi(c)} COLLATE {_KEY_COLLATION}"
+            ):
+                raise PipelineConfigError(
+                    f"A value of column {c} has a character the destination column's type, {sqltype}, can't "
+                    f"store. Change the column to nvarchar: drop the table's primary key or unique index on "
+                    f"it, alter the column, add the key again, then run the pipeline again."
                 )
 
     def _match(self, pk, left: str = "f", right: str = "l") -> str:
@@ -1204,6 +1265,9 @@ class AzureSqlDestination(BaseDestination):
                 )[0]
                 if snapshot == 0:
                     self._refuse_an_empty_snapshot(final, f"{schema}.{table}", soft=soft)
+            (staged,) = self._rows(f"SELECT COUNT_BIG(*) FROM {staging}")[0]
+            # The rows a delete event removed or marked, of `deleted`.
+            removed = 0
             deleted = 0
             conditions = ["(_dr_operation IS NULL OR _dr_operation <> 'TRUNCATE')"]
             truncated_at = None
@@ -1253,17 +1317,18 @@ class AzureSqlDestination(BaseDestination):
             self._latest(staging_table, final_cols, data_cols, pk, where, extra)
 
             if delete_strategy == DeleteStrategy.HARD_DELETE:
-                deleted += self._run(
+                removed = self._run(
                     f"DELETE f FROM {final} f WHERE EXISTS (SELECT 1 FROM #dr_latest l "
                     f"WHERE l._dr_operation = 'DELETE' AND {self._match(pk)})"
                 )
             elif soft:
                 # A key the table doesn't have is left alone, as on Postgres.
-                deleted += self._run(
+                removed = self._run(
                     f"UPDATE f SET {deleted_col} = SYSDATETIMEOFFSET() FROM {final} f "
                     f"WHERE f.{deleted_col} IS NULL AND EXISTS (SELECT 1 FROM #dr_latest l "
                     f"WHERE l._dr_operation = 'DELETE' AND {self._match(pk)})"
                 )
+            deleted += removed
 
             def value(c: str, current: str) -> str:
                 if c not in sent_flags:
@@ -1324,8 +1389,14 @@ class AzureSqlDestination(BaseDestination):
         except BaseException:
             self._conn.rollback()
             raise
+        # What a change batch skipped: the events it staged that wrote nothing, as merge_to_final
+        # counts them (staged - written). An unchanged row, a delete of a row the table doesn't have
+        # or under IGNORE, an event a later one for its key replaced, an event before a TRUNCATE,
+        # the TRUNCATE itself. Rows a delete event removed are taken off, never the rows a TRUNCATE
+        # or a snapshot's absent keys removed: one event removes many of those (#245).
         return WriteResult(
-            records_written=inserted + updated, records_skipped=0, bytes_written=0,
+            records_written=inserted + updated,
+            records_skipped=max(0, int(staged) - inserted - updated - removed), bytes_written=0,
             records_inserted=inserted, records_updated=updated, records_deleted=deleted,
         )
 

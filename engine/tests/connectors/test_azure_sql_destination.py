@@ -72,6 +72,13 @@ def test_each_source_type_has_a_sql_server_type(pg, key, sql):
     ("nvarchar(10)", "nvarchar(max)", True),
     ("nvarchar(max)", "nvarchar(10)", False),
     ("nchar(3)", "nvarchar(3)", True),
+    # #255: Unicode text holds a code page's, never the other way.
+    ("varchar(50)", "nvarchar(50)", True),
+    ("varchar(50)", "nvarchar(max)", True),
+    ("varchar(100)", "nvarchar(50)", False),
+    ("nvarchar(50)", "varchar(100)", False),
+    ("nvarchar(50)", "varchar(max)", False),
+    ("varchar(10)", "varchar(20)", True),
     ("real", "float", True),
     ("datetime2(3)", "datetime2(6)", True),
     ("datetime2(6)", "datetime2(3)", False),
@@ -177,7 +184,8 @@ def _type(cfg, table, column):
 
     (row,) = _sql(
         cfg,
-        "SELECT TYPE_NAME(c.system_type_id), c.max_length, c.precision, c.scale FROM sys.columns c "
+        "SELECT COALESCE(TYPE_NAME(c.system_type_id), TYPE_NAME(c.user_type_id)), c.max_length, c.precision, "
+        "c.scale FROM sys.columns c "
         "WHERE c.object_id = OBJECT_ID(?) AND c.name = ?",
         f"{cfg['schema']}.{table}", column,
     )
@@ -1032,3 +1040,153 @@ def test_the_catalog_names_a_clr_type_column(cfg):
     finally:
         dest.close()
     assert [(c.name, c.type) for c in table.columns] == [("id", "int"), ("spot", "geography"), ("node", "hierarchyid")]
+
+
+def test_a_clr_column_the_source_lacks_does_not_fail_the_run(cfg):
+    # #258: geography, geometry and hierarchyid share one system_type_id that TYPE_NAME can't
+    # name, so the table's columns were read with a NULL type and every run failed on it.
+    _sql(cfg, "CREATE TABLE {s}.users (id int NOT NULL PRIMARY KEY, name nvarchar(50), place geography, "
+              "shape geometry, node hierarchyid)")
+
+    _load(cfg, [_rec({"id": 1, "name": "a"})])
+    _load(cfg, [_rec({"id": 1, "name": "b"}), _rec({"id": 2, "name": "c"})])
+    _apply(cfg, [_rec({"id": 2, "name": "d"}, Operation.UPDATE)])
+
+    assert _users(cfg) == [(1, "b"), (2, "d")]
+    assert [_type(cfg, "users", c) for c in ("place", "shape", "node")] == ["geography", "geometry", "hierarchyid"]
+
+
+@pytest.mark.parametrize("declared, source, becomes", [
+    ("varchar(100)", "character varying(50)", "nvarchar(100)"),
+    ("varchar(20)", "character varying(50)", "nvarchar(50)"),
+    ("varchar(50)", "text", "nvarchar(max)"),
+    ("varchar(max)", "character varying(50)", "nvarchar(max)"),
+    ("char(3)", "character varying(2)", "nvarchar(3)"),
+    # A fixed-width source: nvarchar all the same, since converting into nchar pads every value,
+    # which is no widening (review of #355).
+    ("varchar(3)", "character(10)", "nvarchar(10)"),
+    ("char(3)", "character(10)", "nvarchar(10)"),
+    ("varchar(10)", "character(10)", "nvarchar(10)"),
+])
+def test_an_existing_varchar_column_becomes_unicode_and_keeps_its_length(cfg, declared, source, becomes):
+    # #255: the widening rule read the wrong way round, so a varchar column on a table made
+    # first passed for holding every nvarchar value: a character outside its code page was
+    # stored as "?" and the run SUCCEEDED. It is widened to Unicode, as long as the longer of
+    # the two, so the values it has and the ones the source sends all fit.
+    _sql(cfg, f"CREATE TABLE {{s}}.users (id int NOT NULL PRIMARY KEY, name {declared} COLLATE Latin1_General_CI_AS)")
+    _sql(cfg, "INSERT INTO {s}.users (id, name) VALUES (9, 'ab')")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": source})
+
+    _, changes = _load(cfg, [_rec({"id": 1, "name": "\u03a9\u4e2d"})], schema=schema)
+
+    assert _type(cfg, "users", "name") == becomes
+    assert {"column": "name", "change": "widened", "from": declared, "to": becomes} in changes.changes
+    stored = dict(_sql(cfg, "SELECT id, name FROM {s}.users"))
+    assert stored[1] == "\u03a9\u4e2d"
+    assert stored[9].rstrip() == "ab"
+
+
+def test_a_varchar_column_s_length_is_checked_in_bytes(cfg):
+    # #255: a varchar's length is bytes, and the check counted characters: under a UTF-8
+    # collation a value that passed was still cut by CONVERT.
+    dest = _dest(cfg)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(STAGING, iter([_rec({"id": 1, "name": "\u00e9\u00e9\u00e9"})]))
+        staging = dest._staging(STAGING)
+        utf8 = {"type": "varchar(3)", "nullable": True, "collation": "Latin1_General_100_CI_AS_SC_UTF8"}
+        latin = {"type": "varchar(3)", "nullable": True, "collation": "Latin1_General_CI_AS"}
+        unicode_ = {"type": "nvarchar(3)", "nullable": True, "collation": "Latin1_General_CI_AS"}
+
+        dest._check_lengths(staging, {"name": latin}, ["name"])
+        dest._check_lengths(staging, {"name": unicode_}, ["name"])
+        with pytest.raises(PipelineConfigError, match="^A value of column name is longer than the destination column's 3 bytes.$"):
+            dest._check_lengths(staging, {"name": utf8}, ["name"])
+    finally:
+        dest.close()
+
+@pytest.mark.parametrize("delete, counts", [
+    # inserted, updated, deleted, skipped
+    (DeleteStrategy.HARD_DELETE, (1, 1, 1, 3)),
+    (DeleteStrategy.SOFT_DELETE, (1, 1, 1, 3)),
+    (DeleteStrategy.IGNORE, (1, 1, 0, 4)),
+])
+def test_a_change_batch_counts_the_events_that_wrote_nothing(cfg, delete, counts):
+    # #245: a change batch reported no skipped rows at all. It counts the events that wrote
+    # nothing, as a full load does: here the unchanged update of 2, the insert of 4 its update
+    # replaced, the delete of 9 the table never had, and under IGNORE the delete of 3 as well.
+    _load(cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"}), _rec({"id": 3, "name": "Cy"})])
+
+    result = _apply(cfg, [
+        _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE), _rec({"id": 2, "name": "Bo"}, Operation.UPDATE),
+        _rec({"id": 4, "name": "x"}, Operation.INSERT), _rec({"id": 4, "name": "y"}, Operation.UPDATE),
+        _rec({"id": 3}, Operation.DELETE), _rec({"id": 9}, Operation.DELETE),
+    ], delete=delete)
+
+    assert (
+        result.records_inserted, result.records_updated, result.records_deleted, result.records_skipped
+    ) == counts
+
+
+def test_the_rows_a_truncate_removes_are_not_taken_off_the_skipped_count(cfg):
+    # One event removes many: the update before it and the TRUNCATE itself wrote nothing.
+    _load(cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"}), _rec({"id": 3, "name": "Cy"})])
+
+    result = _apply(cfg, [
+        _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE), _rec({}, Operation.TRUNCATE),
+        _rec({"id": 5, "name": "Eve"}, Operation.INSERT),
+    ])
+
+    assert (result.records_inserted, result.records_deleted, result.records_skipped) == (1, 3, 2)
+
+
+def test_a_varchar_key_column_is_kept_and_refuses_a_character_it_cannot_store(cfg):
+    # Review of #355: an indexed key column can't be altered, so widening it to nvarchar stopped
+    # every run on a table keyed on a varchar, plain ASCII included, which ran before. It is
+    # kept, and a character its code page lacks is refused where CONVERT would store another.
+    _sql(cfg, "CREATE TABLE {s}.users (code varchar(100) COLLATE Latin1_General_CI_AS NOT NULL PRIMARY KEY, "
+              "name nvarchar(50))")
+    schema = SourceSchema(stream="users", columns={"code": "character varying(50)", "name": "text"})
+
+    _load(cfg, [_rec({"code": "abc", "name": "a"})], schema=schema, pk=["code"])
+    _load(cfg, [_rec({"code": "abc", "name": "b"}), _rec({"code": "d\u00e9f", "name": "c"})], schema=schema, pk=["code"])
+
+    assert _type(cfg, "users", "code") == "varchar(100)"
+    assert sorted(_sql(cfg, "SELECT code, name FROM {s}.users")) == [("abc", "b"), ("d\u00e9f", "c")]
+    with pytest.raises(PipelineConfigError, match="column code has a character the destination column's type, varchar\\(100\\), can't store"):
+        _load(cfg, [_rec({"code": "\u03a9", "name": "x"})], schema=schema, pk=["code"])
+    assert len(_sql(cfg, "SELECT code FROM {s}.users")) == 2
+
+
+def test_a_delete_after_a_truncate_removes_nothing_of_its_own(cfg):
+    # Review of #355: the row is the TRUNCATE's to remove, so both events wrote nothing.
+    _load(cfg, [_rec({"id": 1, "name": "Ada"})])
+    result = _apply(cfg, [_rec({}, Operation.TRUNCATE), _rec({"id": 1}, Operation.DELETE)])
+    assert (result.records_inserted, result.records_deleted, result.records_skipped) == (0, 1, 2)
+
+
+def test_a_varchar_key_in_another_code_page_than_the_database_s_is_written_in_its_own(cfg):
+    # Second review of #355: the value was converted to varchar first, in the database's code
+    # page, and given the column's collation after. A Greek key in a Latin1 database passed
+    # the character check, which reads the column's code page, and was then stored as another
+    # letter, onto another row's key.
+    _sql(cfg, "CREATE TABLE {s}.users (code varchar(100) COLLATE Greek_CI_AS NOT NULL PRIMARY KEY, "
+              "name nvarchar(50))")
+    schema = SourceSchema(stream="users", columns={"code": "character varying(50)", "name": "text"})
+
+    _load(cfg, [_rec({"code": "Ω", "name": "omega"}), _rec({"code": "O", "name": "latin"})],
+          schema=schema, pk=["code"])
+    dest = _dest(cfg)
+    try:
+        changes = dest.prepare_staging_table(STAGING, "users", schema, ["code"])
+        dest.write_staging(STAGING, iter([
+            _rec({"code": "αβ", "name": "ab"}, Operation.INSERT),
+            _rec({"code": "Ω", "name": "omega2"}, Operation.UPDATE),
+        ]))
+        dest.apply_changes(STAGING, "users", ["code"], DeleteStrategy.HARD_DELETE, refill=changes.refill)
+    finally:
+        dest.close()
+
+    assert sorted(_sql(cfg, "SELECT CONVERT(nvarchar(100), code), name FROM {s}.users")) == [
+        ("O", "latin"), ("Ω", "omega2"), ("αβ", "ab"),
+    ]

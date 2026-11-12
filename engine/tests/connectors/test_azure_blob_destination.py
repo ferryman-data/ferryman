@@ -915,3 +915,77 @@ def test_the_catalog_describes_a_delta_table_and_knows_one_it_lacks(lake):
         ("_extracted_at", "timestamp", False), ("_deleted_at", "timestamp", True),
     ]
     assert (table.key, table.rows, table.bytes, table.ferryman) == ([], None, None, True)
+
+
+@pytest.mark.parametrize("write_mode, delete", [
+    (WriteMode.MERGE, DeleteStrategy.IGNORE),
+    (WriteMode.APPEND, DeleteStrategy.IGNORE),
+    (WriteMode.REPLACE, DeleteStrategy.IGNORE),
+    (WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
+])
+def test_a_table_something_else_made_gets_the_curated_columns(lake, write_mode, delete):
+    # #256: only the source's columns were reconciled. On a table made by Spark, delta-rs dropped
+    # _extracted_at from the merge without a word, and SOFT_DELETE failed on
+    # "No field named t._deleted_at".
+    write_deltalake(lake.uri("users"), pa.table({"id": pa.array([1, 2], pa.int32()), "name": ["Ada", "Bob"]}),
+                    storage_options=lake.options)
+
+    _, changes = _load(lake, [_rec({"id": 1, "name": "Ada2"}), _rec({"id": 3, "name": "Cy"})],
+                       write_mode=write_mode, delete=delete)
+
+    # Ferryman's own columns are no change of the source's.
+    assert changes.changes == []
+    rows = {r["id"]: r for r in _table(lake).to_pyarrow_table().to_pylist()}
+    assert {"_extracted_at", "_deleted_at"} <= set(rows[3])
+    assert rows[3]["_extracted_at"] is not None and rows[3]["_deleted_at"] is None
+    if write_mode == WriteMode.MERGE:
+        assert rows[1]["name"] == "Ada2" and rows[1]["_extracted_at"] is not None
+    if delete == DeleteStrategy.SOFT_DELETE:
+        # The row the snapshot no longer has is marked, where the read of t._deleted_at failed.
+        assert rows[2]["_deleted_at"] is not None
+    elif write_mode != WriteMode.REPLACE:
+        # A row it never wrote has no stamp: the column is nullable for those.
+        assert rows[2]["_extracted_at"] is None
+    assert _dest(lake).describe_table("data", "users").ferryman is True
+
+@pytest.mark.parametrize("delete, counts", [
+    # inserted, updated, deleted, skipped
+    (DeleteStrategy.HARD_DELETE, (1, 1, 1, 3)),
+    (DeleteStrategy.SOFT_DELETE, (1, 1, 1, 3)),
+    (DeleteStrategy.IGNORE, (1, 1, 0, 4)),
+])
+def test_a_change_batch_counts_the_events_that_wrote_nothing(lake, delete, counts):
+    # #245: a change batch reported no skipped rows at all. It counts the events that wrote
+    # nothing, as a full load does: here the unchanged update of 2, the insert of 4 its update
+    # replaced, the delete of 9 the table never had, and under IGNORE the delete of 3 as well.
+    _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"}), _rec({"id": 3, "name": "Cy"})])
+
+    result = _apply(lake, [
+        _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE), _rec({"id": 2, "name": "Bo"}, Operation.UPDATE),
+        _rec({"id": 4, "name": "x"}, Operation.INSERT), _rec({"id": 4, "name": "y"}, Operation.UPDATE),
+        _rec({"id": 3}, Operation.DELETE), _rec({"id": 9}, Operation.DELETE),
+    ], delete=delete)
+
+    assert (
+        result.records_inserted, result.records_updated, result.records_deleted, result.records_skipped
+    ) == counts
+
+
+def test_the_rows_a_truncate_removes_are_not_taken_off_the_skipped_count(lake):
+    # One event removes many: the update before it and the TRUNCATE itself wrote nothing.
+    _load(lake, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"}), _rec({"id": 3, "name": "Cy"})])
+
+    result = _apply(lake, [
+        _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE), _rec({}, Operation.TRUNCATE),
+        _rec({"id": 5, "name": "Eve"}, Operation.INSERT),
+    ])
+
+    assert (result.records_inserted, result.records_deleted, result.records_skipped) == (1, 3, 2)
+
+
+def test_a_delete_after_a_truncate_removes_nothing_of_its_own(lake):
+    # Review of #355: the row is the TRUNCATE's to remove, so both events wrote nothing. It was
+    # counted as the delete's, against the table as it was before the truncate.
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    result = _apply(lake, [_rec({}, Operation.TRUNCATE), _rec({"id": 1}, Operation.DELETE)])
+    assert (result.records_inserted, result.records_deleted, result.records_skipped) == (0, 1, 2)

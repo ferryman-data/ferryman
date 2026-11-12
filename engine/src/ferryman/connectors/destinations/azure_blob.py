@@ -545,6 +545,14 @@ class AzureBlobDestination(BaseDestination):
             added += new
             rewrite = True
 
+        # A table something else made (Spark, Databricks) has neither curated column. Added
+        # here, as the other destinations add them, and nullable, for the rows it already has:
+        # without them delta-rs dropped _extracted_at from a merge without a word, and
+        # SOFT_DELETE failed on "No field named t._deleted_at" (#256). Not a schema change of
+        # the source's, so not among `changes`.
+        stamp = pa.timestamp("us", "UTC")
+        added += [pa.field(name, stamp) for name in _CURATED if name not in by_name]
+
         # Key columns are made NOT NULL and the rest nullable: one that left the key with an edit
         # takes empty values again, or a row without it fails the write (#133). A rewrite carries it
         # in its schema; otherwise only the table's metadata changes.
@@ -975,9 +983,24 @@ class AzureBlobDestination(BaseDestination):
                 f"ROW_NUMBER() OVER (PARTITION BY {keys} ORDER BY _dr_seq DESC) AS _dr_rn FROM stg WHERE {where}) "
                 f"WHERE _dr_rn = 1"
             )
-            marked = (
-                self._marks(staging_table, table, newest, pk, deletes=True, absent=truncated or full_snapshot)
-                if soft else 0
+            staged = self._scalar(staging_table, "SELECT COUNT(*) AS n FROM stg")
+            # The rows a delete event will remove or mark, counted before the merge: its metrics
+            # don't tell them from the rows a TRUNCATE or a snapshot's absent keys remove.
+            removed = 0
+            if soft:
+                removed = self._marks(staging_table, table, newest, pk, deletes=True, absent=False)
+            elif delete_strategy == DeleteStrategy.HARD_DELETE and not truncated:
+                # After a TRUNCATE every row the table had is the truncate's to remove, as on
+                # Postgres and SQL Server, which empty the table before a later delete looks.
+                removed = self._scalar(
+                    staging_table,
+                    f"SELECT COUNT(*) AS n FROM final t JOIN ({newest}) s ON {self._on(pk)} "
+                    f"WHERE (s._dr_operation = 'DELETE')",
+                    table,
+                )
+            marked = removed + (
+                self._marks(staging_table, table, newest, pk, deletes=False, absent=True)
+                if soft and (truncated or full_snapshot) else 0
             )
             latest = self._query(staging_table, newest)
             sets = {}
@@ -1025,8 +1048,14 @@ class AzureBlobDestination(BaseDestination):
         if soft:
             # Delta counts a row marked deleted as updated.
             updated, deleted = updated - marked, marked
+        # What a change batch skipped: the events it staged that wrote nothing, as merge_to_final
+        # counts them (staged - written). An unchanged row, a delete of a row the table doesn't have
+        # or under IGNORE, an event a later one for its key replaced, an event before a TRUNCATE,
+        # the TRUNCATE itself. Rows a delete event removed are taken off, never the rows a TRUNCATE
+        # or a snapshot's absent keys removed: one event removes many of those (#245).
         return WriteResult(
-            records_written=inserted + updated, records_skipped=0, bytes_written=0,
+            records_written=inserted + updated,
+            records_skipped=max(0, staged - inserted - updated - removed), bytes_written=0,
             records_inserted=inserted, records_updated=updated, records_deleted=deleted,
         )
 
