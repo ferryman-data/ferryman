@@ -1119,6 +1119,32 @@ describe('Wizard URL and pre-flight edge cases', () => {
   })
 })
 
+describe('Wizard rows per run', () => {
+  it('does not go on from Behavior while the field holds something that is not a cap', async () => {
+    seedDraft({
+      sourceConnId: 's1',
+      stream: 'orders',
+      destConnId: 'd1',
+      readStrategy: 'INCREMENTAL',
+      cursorColumn: 'id',
+      writeMode: 'MERGE',
+      deleteStrategy: 'IGNORE',
+      primaryKey: ['id'],
+      maxRowsPerRun: 1000,
+    })
+    renderWizard('/pipelines/new?step=3')
+    const field = (await screen.findByRole('spinbutton', { name: 'Rows per run' })) as HTMLInputElement
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.change(field, { target: { value: '0' } })
+    expect(nextButton().disabled).toBe(true)
+    expect(
+      screen.getByText(/Rows per run takes a whole number from 1 to 2,147,483,647, or nothing\./),
+    ).toBeInTheDocument()
+    fireEvent.change(field, { target: { value: '500' } })
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+  })
+})
+
 describe('Wizard column checks', () => {
   it('does not take an inherited property name for a column of the table', async () => {
     // `'constructor' in columns` is true for any object, so a key named like an inherited

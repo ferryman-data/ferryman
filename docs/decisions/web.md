@@ -691,3 +691,11 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Empty meant "the default" for the table's name.** The record above weighs that for the route's defaults; it didn't weigh typing. Deleting the last character of `orders` brought `orders` back under the caret, so typing `customers` after it gave `orderscustomers`, the field's placeholder could never show, and "Give the destination table a name." was unreachable. What the user typed is now `null` until they type: an emptied field stays empty and blocks Next with that sentence. A change of route still resets it to the default.
 - **The schema field is unchanged:** it is a select, with nothing to empty.
 - **In the draft** the table is `string | null`, so a reload keeps an emptied field empty.
+
+## The Behavior step: named groups, and a row cap that holds Next (2026-11-12)
+
+- **From the project review (#310).** "Read strategy", "Write mode", "Delete handling" and "If a column's type changes" were plain `div`s beside their radios, so a screen reader announced "MERGE, radio button, 1 of 3" with no word for which question it answered, and two of the groups offer values that read alike. Each is a `fieldset` with a `legend` now, as the app's other radio sets are (`RestartPipeline`, `CloudCredentialForm`). The same component is the edit form's.
+- **Spacing kept:** measured in Chromium against the old markup with the app's stylesheet: label, cards and the next group sit where they did (`fieldset.option-group`).
+- **Rows per run.** A value that isn't a cap (0, a number past 2,147,483,647) was shown but not applied, with its message only on blur; the wizard still held the earlier cap, and clicking Next blurred and navigated in one gesture, so the review step showed a cap no longer in the field. The field now tells its parent at once (`onRowCapInvalid`) and the wizard's blocker refuses Next with the reason. Letters in a number field arrive as an empty value, which read as "no cap" and cleared one already set: `validity.badInput` is taken as invalid.
+- **The limit is written with `en-US` grouping,** as everywhere else; it followed the browser's locale.
+- **Not done:** the edit form doesn't take `onRowCapInvalid`; it shows the message on blur as before and saves the cap last applied.

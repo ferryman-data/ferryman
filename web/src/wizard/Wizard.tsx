@@ -23,6 +23,7 @@ import ScheduleStep from './ScheduleStep'
 import {
   DEFAULT_MAX_RETRIES,
   DEFAULT_RETRY_DELAY_SECONDS,
+  MAX_ROWS_PER_RUN,
   buildScheduleConfig,
   retryProblem,
 } from '../lib/schedule'
@@ -120,6 +121,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   )
   // Only an INCREMENTAL read is capped; a cap left from before a change of strategy isn't sent.
   const rowCap = readStrategy === 'INCREMENTAL' ? maxRowsPerRun : null
+  // The cap's field holds text that isn't a cap; `maxRowsPerRun` is then what it held before.
+  const [rowCapInvalid, setRowCapInvalid] = useState(false)
   // What the user typed. The suggestion below is derived from the route, so it follows it.
   const [nameEdit, setNameEdit] = useState(draft.name ?? '')
   const [nameTouched, setNameTouched] = useState(draft.nameTouched ?? false)
@@ -786,6 +789,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         !(Object.hasOwn(columns, cursor) && cursorChoices.includes(cursor))
       )
         return 'Pick a cursor column for INCREMENTAL.'
+      if (readStrategy === 'INCREMENTAL' && rowCapInvalid)
+        return `Rows per run takes a whole number from 1 to ${MAX_ROWS_PER_RUN.toLocaleString('en-US')}, or nothing.`
       const write = writeReason(writeMode)
       if (write) return `Pick another write mode: ${write}.`
       const del = deleteReason(deleteStrategy)
@@ -951,6 +956,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onCursor={setCursorColumn}
           maxRowsPerRun={maxRowsPerRun}
           onMaxRowsPerRun={setMaxRowsPerRun}
+          onRowCapInvalid={setRowCapInvalid}
           cdcPrerequisites={sourceConnector?.cdc_prerequisites}
         />
       )}

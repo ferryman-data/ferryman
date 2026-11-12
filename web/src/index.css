@@ -1858,6 +1858,25 @@ table.grid td.last-run {
     border-color var(--t),
     background var(--t);
 }
+/* A set of option cards under its question (the wizard's Behavior step): a fieldset, so the
+   question names the radios. Spaced as the cards and their label were when they sat directly
+   in the form: the label 8px below the form's gap, 16px above the first card, cards 8px apart. */
+.form fieldset.option-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  border: 0;
+}
+.form fieldset.option-group > legend.label {
+  margin: 0 0 var(--space-4);
+  padding: 0;
+}
+.form fieldset.option-group > .option-card {
+  margin: 0;
+}
 /* Option cards are 8px apart everywhere; as direct children of a form they would also
    take the form's 16px gap. */
 .form > .option-card {

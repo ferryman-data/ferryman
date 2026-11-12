@@ -29,6 +29,9 @@ interface Props {
   // The most rows one INCREMENTAL run reads; null: no cap.
   maxRowsPerRun: number | null
   onMaxRowsPerRun: (n: number | null) => void
+  // Whether the row cap's text is something other than a cap: the value applied is then an
+  // earlier one, which the wizard must not go on with.
+  onRowCapInvalid?: (invalid: boolean) => void
   cdcPrerequisites?: string[]
 }
 
@@ -55,17 +58,33 @@ function OptionCard({
 }
 
 // Empty is no cap. A value that isn't a whole number in range is shown, said so on blur, and not
-// applied, as the duration fields do.
-function RowCapField({ rows, onChange }: { rows: number | null; onChange: (n: number | null) => void }) {
+// applied, as the duration fields do; the parent is told at once, since the cap it holds is then
+// not the one in the field. `bad` is the browser's word for text a number field can't read
+// (letters): its value is then '', which is not "no cap".
+function RowCapField({
+  rows,
+  onChange,
+  onInvalid,
+}: {
+  rows: number | null
+  onChange: (n: number | null) => void
+  onInvalid?: (invalid: boolean) => void
+}) {
   const [text, setText] = useState(rows === null ? '' : String(rows))
   const [invalid, setInvalid] = useState(false)
-  const apply = (value: string) => {
-    setText(value)
+  const [unreadable, setUnreadable] = useState(false)
+  const fits = (value: string, bad: boolean) => {
     const n = Number(value)
-    const ok = value === '' || (Number.isInteger(n) && n >= 1 && n <= MAX_ROWS_PER_RUN)
+    return !bad && (value === '' || (Number.isInteger(n) && n >= 1 && n <= MAX_ROWS_PER_RUN))
+  }
+  const apply = (value: string, bad: boolean) => {
+    setText(value)
+    setUnreadable(bad)
+    const ok = fits(value, bad)
+    onInvalid?.(!ok)
     if (ok) {
       setInvalid(false)
-      onChange(value === '' ? null : n)
+      onChange(value === '' ? null : Number(value))
     }
   }
   const hintId = useId()
@@ -81,11 +100,8 @@ function RowCapField({ rows, onChange }: { rows: number | null; onChange: (n: nu
           placeholder="e.g. 1000000"
           value={text}
           aria-describedby={hintId}
-          onChange={(e) => apply(e.target.value)}
-          onBlur={() => {
-            const n = Number(text)
-            setInvalid(text !== '' && !(Number.isInteger(n) && n >= 1 && n <= MAX_ROWS_PER_RUN))
-          }}
+          onChange={(e) => apply(e.target.value, e.target.validity.badInput)}
+          onBlur={() => setInvalid(!fits(text, unreadable))}
         />
       </label>
       <p className="muted small" id={hintId}>
@@ -95,7 +111,7 @@ function RowCapField({ rows, onChange }: { rows: number | null; onChange: (n: nu
       </p>
       {invalid && (
         <p className="error small" role="alert">
-          A whole number from 1 to {MAX_ROWS_PER_RUN.toLocaleString()}; this value isn't applied.
+          A whole number from 1 to {MAX_ROWS_PER_RUN.toLocaleString('en-US')}; this value isn't applied.
         </p>
       )}
     </div>
@@ -121,14 +137,16 @@ function OptionGroup({
   onPick: (v: string) => void
 }) {
   const available = opts.filter((o) => reason(o.value) === null)
+  // A fieldset, so each radio is announced with its question: "MERGE, 1 of 3" belonged to
+  // nothing, and two of the groups offer values that read alike.
   return (
-    <>
-      <div className="label">{label}</div>
+    <fieldset className="option-group">
+      <legend className="label">{label}</legend>
       {available.map((o) => (
         <OptionCard key={o.value} opt={o} group={group} selected={selected} onPick={onPick} />
       ))}
       {available.length === 0 && <p className="muted small">No option here works with the choices above.</p>}
-    </>
+    </fieldset>
   )
 }
 
@@ -167,7 +185,7 @@ export default function BehaviorStep(p: Props) {
         </label>
       )}
       {p.readStrategy === 'INCREMENTAL' && (
-        <RowCapField rows={p.maxRowsPerRun} onChange={p.onMaxRowsPerRun} />
+        <RowCapField rows={p.maxRowsPerRun} onChange={p.onMaxRowsPerRun} onInvalid={p.onRowCapInvalid} />
       )}
       <OptionGroup
         label="Write mode"

@@ -175,4 +175,37 @@ describe('BehaviorStep rows per run', () => {
     fireEvent.change(field()!, { target: { value: '10' } })
     expect(screen.queryByRole('alert')).toBeNull()
   })
+
+  it.each(['0', String(2 ** 31)])(
+    'tells the wizard at once that %s is not a cap, and when it is one again',
+    (value) => {
+      // The cap in the wizard's state stayed the earlier one while the field showed this, and
+      // Next went on with it (#310).
+      const onRowCapInvalid = vi.fn()
+      setup({ readStrategy: 'INCREMENTAL', maxRowsPerRun: 1000, onRowCapInvalid })
+      fireEvent.change(field()!, { target: { value } })
+      expect(onRowCapInvalid).toHaveBeenLastCalledWith(true)
+      fireEvent.change(field()!, { target: { value: '10' } })
+      expect(onRowCapInvalid).toHaveBeenLastCalledWith(false)
+    },
+  )
+
+  it('writes the limit the same way in every locale', () => {
+    setup({ readStrategy: 'INCREMENTAL' })
+    fireEvent.change(field()!, { target: { value: '0' } })
+    fireEvent.blur(field()!)
+    expect(screen.getByRole('alert')).toHaveTextContent('2,147,483,647')
+  })
+})
+
+describe('BehaviorStep groups', () => {
+  it.each(['Read strategy', 'Write mode', 'Delete handling', "If a column's type changes"])(
+    'names the radios of "%s" with their question',
+    (name) => {
+      // A radio was announced as "MERGE, 1 of 2" with no word for which question it answered (#310).
+      setup()
+      const group = screen.getByRole('group', { name })
+      expect(group.querySelectorAll('input[type=radio]').length).toBeGreaterThan(0)
+    },
+  )
 })
