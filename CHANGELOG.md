@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.2](https://github.com/ferryman-data/ferryman/compare/v0.21.1...v0.21.2) (2026-11-12)
+
+
+### Bug fixes
+
+* restart the release stack's web container when its API is replaced ([1f9d128](https://github.com/ferryman-data/ferryman/commit/1f9d128f443f30ac120f479a6233c4cda6029cfc))
+
 ## [0.21.1](https://github.com/ferryman-data/ferryman/compare/v0.21.0...v0.21.1) (2026-11-12)
 
 
