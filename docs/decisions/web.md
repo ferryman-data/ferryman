@@ -719,3 +719,9 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Found in** the second review pass (#315), from the CSS; nothing was rendered. `.modal-backdrop` is fixed and centers the dialog, and neither it nor `.modal` had `overflow` or a `max-height`: a dialog taller than the window had its title above it and its buttons below, with nothing to scroll. A phone in landscape, a confirmation naming many pipelines, or 400% zoom reaches that.
 - **Now** `.modal` has `max-height: 100%` and scrolls, and `.modal-actions` is sticky at its bottom edge on the dialog's own fill, so the buttons stay in reach while the content scrolls under them.
 - **Measured** in Chromium, a dialog of 40 lines in an 800 by 360 window: the dialog spans 24 to 336px, its actions sit at 263 to 335px at every scroll position, and its last line ends above them. A dialog that fits is spaced as before.
+
+## What scrolls into view stops below the top bar (2026-11-12)
+
+- **Found in** the second review pass (#320): `index.css` had no `scroll-padding` or `scroll-margin`. Below 1024px the top bar is sticky, and the browser aligns what it scrolls into view to the page's edge, under the bar: the Catalog's pane when a table is chosen (`scrollIntoView({ block: 'start' })`), a control focused while tabbing back up a page (WCAG 2.4.11), the skip link's target.
+- **Now** the bar has a height token, `--topbar-h` (48px; it was its padding and content, about 45px), and in the drawer layout `html` has `scroll-padding-top` of that plus `--space-2`.
+- **Measured** in Chromium at 800px wide: the bar is 0 to 48px, and a pane scrolled to with `block: 'start'` lands at 56px. At 1280px, where there is no top bar, it lands at 0.

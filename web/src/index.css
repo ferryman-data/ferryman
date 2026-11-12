@@ -37,6 +37,8 @@
   --h-sm: 28px;
   --h-md: 32px;
   --h-lg: 36px;
+  /* The sticky top bar of the drawer layout; scroll-padding-top is measured from it. */
+  --topbar-h: 48px;
   --row-h: 32px;
   /* Rows carrying 28px action buttons: 6px above and below, so buttons in neighboring rows
      don't touch (at --row-h they sat 4px apart). */
@@ -3060,6 +3062,11 @@ td.empty .empty-action {
   .app {
     flex-direction: column;
   }
+  /* Whatever the browser scrolls into view (a focused control, the Catalog's pane, the skip
+     link's target) stops below the sticky top bar, not under it (WCAG 2.4.11). */
+  html {
+    scroll-padding-top: calc(var(--topbar-h) + var(--space-2));
+  }
   .topbar {
     display: flex;
     align-items: center;
@@ -3067,6 +3074,8 @@ td.empty .empty-action {
     position: sticky;
     top: 0;
     z-index: 30;
+    box-sizing: border-box;
+    height: var(--topbar-h);
     padding: var(--space-2) var(--space-4);
     background: var(--surface);
     border-bottom: 1px solid var(--border);
