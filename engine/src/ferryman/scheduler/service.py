@@ -93,7 +93,9 @@ class SchedulerService:
         # any worker's next beat. Long enough for one beat from each.
         self._sweep_grace = sweep_grace_seconds
         self._reaching_since: float | None = None
-        self._last_good_tick: float | None = None
+        self._last_good_start: float | None = None
+        # How far apart run() spaces the ticks: a gap is only abnormal beyond it.
+        self._interval: float = 0
         self._refused: dict = {}
         # Alert deliveries are kept as long as the runs they report.
         self._retention = {
@@ -111,6 +113,7 @@ class SchedulerService:
         shutdown: ShutdownFlag | None = None,
         progress: Progress | None = None,
     ) -> None:
+        self._interval = interval_seconds
         while not (shutdown is not None and shutdown.is_set()):
             if progress is not None:
                 progress.beat()
@@ -140,10 +143,15 @@ class SchedulerService:
         # is QUEUED again, or FAILED with no retry left, and the schedule takes over in this tick.
         now = time.monotonic()
         waits = self._sweep_grace > 0
-        # Counted from a tick that finished, never from one starting: a tick blocked on the
-        # database for the whole grace has seen nothing. A long gap since the last good tick
-        # (blocked, or the process stalled) is blindness as a failed tick is.
-        if waits and (self._last_good_tick is None or now - self._last_good_tick > self._sweep_grace):
+        # The wait is counted from a tick that finished, never from one starting, and starts
+        # again whenever this scheduler may have been blind for as long as the grace: the
+        # time since the last good tick began is more than the interval and the grace
+        # together. From its beginning, so a tick that itself sat blocked on the database
+        # counts; past the interval, so ticks spaced wider than the grace still sweep.
+        if waits and (
+            self._last_good_start is None
+            or now - self._last_good_start > self._interval + self._sweep_grace
+        ):
             self._reaching_since = None
         try:
             if not waits or (
@@ -152,11 +160,11 @@ class SchedulerService:
                 self._sweep_stale_claims()
             self._enqueue_due_runs()
         except Exception:
-            self._reaching_since = self._last_good_tick = None
+            self._reaching_since = self._last_good_start = None
             raise
-        self._last_good_tick = time.monotonic()
+        self._last_good_start = now
         if self._reaching_since is None:
-            self._reaching_since = self._last_good_tick
+            self._reaching_since = time.monotonic()
 
     def observe_queue(self) -> None:
         counts = dict(

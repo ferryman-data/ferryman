@@ -350,6 +350,55 @@ def test_a_long_gap_between_good_ticks_starts_the_wait_again(session, tenant, mo
     assert run.status == RunStatus.QUEUED
 
 
+def test_ticks_spaced_wider_than_the_grace_still_sweep(session, tenant, monkeypatch):
+    # A 60-second interval beside a 30-second grace: every healthy tick looked like a long gap,
+    # the wait began again each time, and a dead worker's run was never reclaimed (review of #343).
+    from ferryman.scheduler import service
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock["now"])
+    run = _stale_claimed_run(session, tenant)
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=60, sweep_grace_seconds=30)
+    svc._interval = 60
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.RUNNING
+    clock["now"] += 60
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.QUEUED
+
+
+def test_a_tick_that_sat_blocked_longer_than_the_grace_starts_the_wait_again(session, tenant, monkeypatch):
+    # It raised nothing, so the wait it had already served stood, and the next tick swept ten
+    # seconds after the database answered (review of #343).
+    from ferryman.scheduler import service
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock["now"])
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600, sweep_grace_seconds=300)
+    svc._interval = 10
+    svc.tick()
+    clock["now"] += 310
+    svc.tick()
+
+    clock["now"] += 10
+    real = svc._enqueue_due_runs
+    monkeypatch.setattr(svc, "_enqueue_due_runs", lambda: (clock.__setitem__("now", clock["now"] + 700), real())[1])
+    svc.tick()
+    monkeypatch.setattr(svc, "_enqueue_due_runs", real)
+
+    run = _stale_claimed_run(session, tenant)
+    clock["now"] += 10
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.RUNNING
+    clock["now"] += 300
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.QUEUED
+
+
 def test_a_claim_refreshed_during_the_grace_is_left_alone(session, tenant, monkeypatch):
     from ferryman.scheduler import service
 

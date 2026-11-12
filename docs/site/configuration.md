@@ -34,7 +34,7 @@ Before the rename to Ferryman the prefix was `DATAROUTE_`. Those names are never
 | `FERRYMAN_WORKER_POLL_INTERVAL_SECONDS` | `5` | How often an idle worker looks for work. Must be positive. |
 | `FERRYMAN_WORKER_HEARTBEAT_SECONDS` | `30` | How often a running worker renews its claim. Must be positive and at most half the stale threshold, or the process refuses to start. The workers read this and the scheduler reads the threshold, and each checks only its own environment: set both, alike, on both. |
 | `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS` | `600` | A run whose worker stops renewing its claim for this long is re-queued, which counts as an attempt. Must be at least twice the heartbeat; set on the workers too (see the heartbeat). |
-| `FERRYMAN_SCHEDULER_INTERVAL_SECONDS` | `10` | How often the scheduler ticks. Must be positive. |
+| `FERRYMAN_SCHEDULER_INTERVAL_SECONDS` | `10` | How often the scheduler ticks. Must be positive; keep it well under the heartbeat, so the scheduler notices when the database was unreachable. |
 
 **Scheduler: history and alerts**
 
