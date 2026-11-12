@@ -164,7 +164,10 @@ def _is_widening(current: str, target: str) -> bool:
     if cb == tb == "decimal":
         (cp, cs), (tp, ts) = ((int(x) for x in _params(current)), (int(x) for x in _params(target)))
         return tp - ts >= cp - cs and ts >= cs
-    if cb in _TEXT and tb in _TEXT and (cb.startswith("n") or not tb.startswith("n")):
+    # Unicode text holds what a code page's does, never the other way: the rule read the wrong
+    # way round, so an existing varchar column passed for holding every nvarchar value, and a
+    # character outside its code page was stored as "?" by a run that SUCCEEDED (#255).
+    if cb in _TEXT and tb in _TEXT and (tb.startswith("n") or not cb.startswith("n")):
         cl, tl = _length(current), _length(target)
         if tl is None:
             return True
@@ -177,6 +180,20 @@ def _is_widening(current: str, target: str) -> bool:
     if cb == tb and cb in _FRACTIONAL:
         return int(_params(target)[0]) >= int(_params(current)[0])
     return False
+
+
+def _unicode_of(current: str, target: str) -> str:
+    # The type an existing code-page column (varchar, char) takes for a Unicode target: as long
+    # as the longer of the two, so it keeps every value it has and holds every one the source
+    # sends. A shorter target alone would be no widening, and a rebuild.
+    if _base(current) not in ("varchar", "char") or _base(target) not in ("nvarchar", "nchar"):
+        return target
+    cl, tl = _length(current), _length(target)
+    if tl is None:
+        return target
+    if cl is None or max(cl, tl) > 4000:
+        return "nvarchar(max)"
+    return target if tl >= cl else f"nvarchar({cl})"
 
 
 def _keeps_values(current: str, target: str) -> bool:
@@ -642,6 +659,7 @@ class AzureSqlDestination(BaseDestination):
                 added.add(name)
                 continue
             current = existing[name]["type"]
+            target = _unicode_of(current, target)
             if current == target:
                 continue
             if _is_widening(current, target) and _keeps_values(current, target):
@@ -1045,8 +1063,13 @@ class AzureSqlDestination(BaseDestination):
             n = _length(sqltype)
             if n is None:
                 continue
-            if _base(sqltype) in _TEXT:
+            if _base(sqltype) in ("nvarchar", "nchar"):
                 checks.append((c, n, f"LEN({_qi(c)} + N'x') - 1 > {n}"))
+            elif _base(sqltype) in _TEXT:
+                # A varchar's length is bytes in its collation's code page: under a double-byte
+                # or UTF-8 one, a value of n characters can be longer, and CONVERT would cut it.
+                collate = f" COLLATE {final_cols[c]['collation']}" if final_cols[c]["collation"] else ""
+                checks.append((c, n, f"DATALENGTH(CONVERT(varchar(max), {_qi(c)}{collate})) > {n}"))
             elif _base(sqltype) in ("varbinary", "binary"):
                 checks.append((c, n, f"(LEN({_qi(c)}) - 2) / 2 > {n}"))
         if not checks or not self._rows(
@@ -1055,7 +1078,7 @@ class AzureSqlDestination(BaseDestination):
             return
         for c, n, cond in checks:
             if self._rows(f"SELECT TOP 1 1 FROM {staging} WHERE {cond}"):
-                unit = "characters" if _base(final_cols[c]["type"]) in _TEXT else "bytes"
+                unit = "characters" if _base(final_cols[c]["type"]) in ("nvarchar", "nchar") else "bytes"
                 raise PipelineConfigError(
                     f"A value of column {c} is longer than the destination column's {n} {unit}."
                 )

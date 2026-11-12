@@ -72,6 +72,13 @@ def test_each_source_type_has_a_sql_server_type(pg, key, sql):
     ("nvarchar(10)", "nvarchar(max)", True),
     ("nvarchar(max)", "nvarchar(10)", False),
     ("nchar(3)", "nvarchar(3)", True),
+    # #255: Unicode text holds a code page's, never the other way.
+    ("varchar(50)", "nvarchar(50)", True),
+    ("varchar(50)", "nvarchar(max)", True),
+    ("varchar(100)", "nvarchar(50)", False),
+    ("nvarchar(50)", "varchar(100)", False),
+    ("nvarchar(50)", "varchar(max)", False),
+    ("varchar(10)", "varchar(20)", True),
     ("real", "float", True),
     ("datetime2(3)", "datetime2(6)", True),
     ("datetime2(6)", "datetime2(3)", False),
@@ -1047,3 +1054,48 @@ def test_a_clr_column_the_source_lacks_does_not_fail_the_run(cfg):
 
     assert _users(cfg) == [(1, "b"), (2, "d")]
     assert [_type(cfg, "users", c) for c in ("place", "shape", "node")] == ["geography", "geometry", "hierarchyid"]
+
+
+@pytest.mark.parametrize("declared, source, becomes", [
+    ("varchar(100)", "character varying(50)", "nvarchar(100)"),
+    ("varchar(20)", "character varying(50)", "nvarchar(50)"),
+    ("varchar(50)", "text", "nvarchar(max)"),
+    ("varchar(max)", "character varying(50)", "nvarchar(max)"),
+    ("char(3)", "character varying(2)", "nvarchar(3)"),
+])
+def test_an_existing_varchar_column_becomes_unicode_and_keeps_its_length(cfg, declared, source, becomes):
+    # #255: the widening rule read the wrong way round, so a varchar column on a table made
+    # first passed for holding every nvarchar value: a character outside its code page was
+    # stored as "?" and the run SUCCEEDED. It is widened to Unicode, as long as the longer of
+    # the two, so the values it has and the ones the source sends all fit.
+    _sql(cfg, f"CREATE TABLE {{s}}.users (id int NOT NULL PRIMARY KEY, name {declared} COLLATE Latin1_General_CI_AS)")
+    _sql(cfg, "INSERT INTO {s}.users (id, name) VALUES (9, 'ab')")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": source})
+
+    _, changes = _load(cfg, [_rec({"id": 1, "name": "\u03a9\u4e2d"})], schema=schema)
+
+    assert _type(cfg, "users", "name") == becomes
+    assert {"column": "name", "change": "widened", "from": declared, "to": becomes} in changes.changes
+    stored = dict(_sql(cfg, "SELECT id, name FROM {s}.users"))
+    assert stored[1] == "\u03a9\u4e2d"
+    assert stored[9].rstrip() == "ab"
+
+
+def test_a_varchar_column_s_length_is_checked_in_bytes(cfg):
+    # #255: a varchar's length is bytes, and the check counted characters: under a UTF-8
+    # collation a value that passed was still cut by CONVERT.
+    dest = _dest(cfg)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(STAGING, iter([_rec({"id": 1, "name": "\u00e9\u00e9\u00e9"})]))
+        staging = dest._staging(STAGING)
+        utf8 = {"type": "varchar(3)", "nullable": True, "collation": "Latin1_General_100_CI_AS_SC_UTF8"}
+        latin = {"type": "varchar(3)", "nullable": True, "collation": "Latin1_General_CI_AS"}
+        unicode_ = {"type": "nvarchar(3)", "nullable": True, "collation": "Latin1_General_CI_AS"}
+
+        dest._check_lengths(staging, {"name": latin}, ["name"])
+        dest._check_lengths(staging, {"name": unicode_}, ["name"])
+        with pytest.raises(PipelineConfigError, match="^A value of column name is longer than the destination column's 3 bytes.$"):
+            dest._check_lengths(staging, {"name": utf8}, ["name"])
+    finally:
+        dest.close()

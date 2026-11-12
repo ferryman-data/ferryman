@@ -30,6 +30,7 @@
   - Keys that differ only in trailing spaces (`a` and `a `) are one key, as SQL Server compares them: a row with one overwrites the row with the other.
   - A `numeric` without precision becomes `decimal(38,18)`. Its values are rounded to 18 decimal places, and one with more than 20 digits before the point fails the run as a configuration error.
   - JSON and arrays are stored as JSON text.
+  - A `varchar` or `char` column on a table that existed first is changed to `nvarchar` when a pipeline copies into it, as long as the longer of its own length and the source's: a `varchar` can't hold every character the source can send. A key column kept as `varchar` has its length checked in bytes.
 - **Delta destination:**
   - A run signed in with a cloud credential uses one token, made when it connects; a run longer than the token's lifetime (about an hour) fails at its commit and is retried.
   - Each run stages its rows on the worker's local disk, compressed, so the worker needs room for one run's rows.
