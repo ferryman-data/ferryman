@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from ferryman.alerts import record_run_finished
+from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.api.queued import cancel_queued
 from ferryman.connectors.registry import get_registry
 from ferryman.db.models.connection import Connection
@@ -16,8 +17,6 @@ from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import database_now
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
 
-_DEFAULT_LIMIT = 50
-_MAX_LIMIT = 200
 
 
 def _iso(dt):
@@ -131,10 +130,9 @@ def _serialize_page(session, runs) -> list[dict]:
 
 
 def list_runs(
-    session, tenant_id, pipeline_id=None, status=None, limit=_DEFAULT_LIMIT, offset=0
+    session, tenant_id, pipeline_id=None, status=None, limit=DEFAULT_LIMIT, offset=0
 ) -> dict:
-    limit = max(1, min(limit, _MAX_LIMIT))
-    offset = max(0, offset)
+    limit, offset = page(limit, offset)
 
     filters = [PipelineRun.tenant_id == tenant_id]
     if pipeline_id is not None:
@@ -158,7 +156,7 @@ def list_runs(
 
 
 def list_pipeline_runs(
-    session, tenant_id, pipeline_id, status=None, limit=_DEFAULT_LIMIT, offset=0
+    session, tenant_id, pipeline_id, status=None, limit=DEFAULT_LIMIT, offset=0
 ) -> dict:
     pipeline = session.get(Pipeline, pipeline_id)
     if pipeline is None or pipeline.tenant_id != tenant_id:

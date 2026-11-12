@@ -288,3 +288,14 @@ Notes:
 
 - **Found in** the project review (#271), reproduced for `type_change`, by trace for the rest. The same class as #134, in fields added since: `PipelineValidateRequest` had no `type_change` or `run_timeout_seconds`, so pre-flight ignored a value create refused, and its `if payload.stream:` took a blank stream as one and went on to connect, where create answers "stream is required".
 - **Now** both models extend `schemas._PipelineSpec`, which holds every field they share; only `name` and `description` are create's alone, and a test fails when a third appears. `validate_pipeline` runs create's `type_change` and blank-stream checks.
+
+## User-set names and paging are bounded where they arrive (2026-11-12)
+
+- **Found in** the project review (#269), each case accepted in a TestClient run on SQLite; the 500s on Postgres are reasoned (psycopg2 refuses a NUL in a string parameter, and an offset past bigint is out of range), not seen.
+- **Paging:** `offset` was clamped only from below. `api/paging.page` is now the one rule for `/runs`, `/pipelines/{id}/runs`, `/audit` and `/alerts/deliveries`, clamping both ends of both values. The issue suggested a 422; clamping was already the tested rule for `limit` and a negative `offset` (`test_out_of_range_paging_is_clamped_like_the_runs_list`), so the upper end follows it.
+- **Names of ours** (`Name`, `ShortName`, `RoleName`) refuse control characters, a NUL among them.
+- **Names of the source's and the destination's** (`Stream`, `ColumnName` for `primary_key_columns` and `read_config.cursor_column`, `Namespace` for a new namespace) are bounded at 255, never blank, and refuse control characters. They are not trimmed, although the issue suggested it: `" id"` is a legal column name and trimming would name another column. A `cursor_column` that isn't one is a 400 from `_check_read_config`, since `read_config` is a dict.
+- **A pipeline's description** is at most 2,000 characters and holds no NUL: every pipeline list returns it. The limit is ours; nothing was measured.
+- **Query parameters:** `namespace` is at most 255 characters and the Catalog's `name` 1,024, as `under` and `search` beside them, since a Delta table's name is a folder path.
+- **A blank new namespace** is now a 422 from the model, before the connect; it was the connector's 400 after it.
+- **Not done:** `read_config.columns`, `target_config` and connection settings are dicts checked by their own validators and were not in the issue.

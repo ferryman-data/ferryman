@@ -13,6 +13,7 @@ from sqlalchemy.orm import aliased
 from ferryman.api.connection_access import require_use
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.queued import cancel_queued
+from ferryman.api.schemas import COLUMN_NAME
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
     apply_namespace,
@@ -121,11 +122,17 @@ _SCHEDULE_CONFIGS = {
 
 
 def _check_read_config(read_strategy: ReadStrategy, read_config: dict | None, primary_key: list[str]) -> None:
-    if read_strategy == ReadStrategy.INCREMENTAL and not (read_config or {}).get("cursor_column"):
+    cursor = (read_config or {}).get("cursor_column")
+    if read_strategy == ReadStrategy.INCREMENTAL and not cursor:
         raise HTTPException(
             status_code=400,
             detail="read_config.cursor_column is required for INCREMENTAL pipelines",
         )
+    if cursor:
+        try:
+            COLUMN_NAME.validate_python(cursor, strict=True)
+        except ValidationError:
+            raise HTTPException(status_code=400, detail="read_config.cursor_column must be a column's name")
     try:
         validate_chosen_columns(read_config, read_strategy, primary_key)
     except PipelineConfigError as exc:

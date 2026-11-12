@@ -114,7 +114,7 @@ def test_connection(
 @router.get("/connections/{conn_id}/streams", response_model=StreamsOut)
 def streams(
     conn_id: uuid.UUID,
-    namespace: str | None = None,
+    namespace: str | None = Query(default=None, max_length=255),
     actor=Depends(require("connections:use")),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
@@ -128,7 +128,7 @@ def streams(
 @router.get("/connections/{conn_id}/stream-folders", response_model=StreamFoldersOut)
 def stream_folders(
     conn_id: uuid.UUID,
-    namespace: str | None = None,
+    namespace: str | None = Query(default=None, max_length=255),
     under: str = Query(default="", max_length=1024),
     search: str = Query(default="", max_length=1024),
     actor=Depends(require("connections:use")),
@@ -168,7 +168,7 @@ def targets(
 @router.get("/connections/{conn_id}/tables", response_model=DestinationTablesOut)
 def destination_tables(
     conn_id: uuid.UUID,
-    namespace: str,
+    namespace: str = Query(max_length=255),
     actor=Depends(require("connections:use")),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
@@ -182,8 +182,8 @@ def destination_tables(
 @router.get("/connections/{conn_id}/table", response_model=DestinationTableInfoOut)
 def destination_table(
     conn_id: uuid.UUID,
-    namespace: str,
-    name: str,
+    namespace: str = Query(max_length=255),
+    name: str = Query(max_length=1024),
     actor=Depends(require("connections:use")),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
@@ -212,7 +212,7 @@ def create_namespace(
 def stream_schema(
     conn_id: uuid.UUID,
     stream: str,
-    namespace: str | None = None,
+    namespace: str | None = Query(default=None, max_length=255),
     options: str | None = None,
     pipeline_id: uuid.UUID | None = None,
     actor=Depends(require("connections:use")),

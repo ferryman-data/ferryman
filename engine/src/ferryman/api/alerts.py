@@ -6,13 +6,12 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from ferryman import alerts as engine
+from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.db.models.alert import AlertChannel, AlertDelivery
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.secret import Secret
 from ferryman.errors import SendError
 
-_DEFAULT_LIMIT = 50
-_MAX_LIMIT = 200
 
 
 def _channel(db, tenant_id, channel_id) -> AlertChannel:
@@ -127,9 +126,8 @@ def send_test(db, fernet, tenant_id, channel_id) -> dict:
     return {"ok": error is None, "error": error}
 
 
-def list_deliveries(db, tenant_id, limit=_DEFAULT_LIMIT, offset=0) -> dict:
-    limit = max(1, min(limit, _MAX_LIMIT))
-    offset = max(0, offset)
+def list_deliveries(db, tenant_id, limit=DEFAULT_LIMIT, offset=0) -> dict:
+    limit, offset = page(limit, offset)
     scope = AlertDelivery.tenant_id == tenant_id
     total = db.scalar(select(func.count()).select_from(AlertDelivery).where(scope))
     rows = db.scalars(
