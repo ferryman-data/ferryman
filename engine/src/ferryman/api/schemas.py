@@ -169,33 +169,11 @@ class AccessRoleOut(BaseModel):
     name: str
 
 
-class PipelineValidateRequest(BaseModel):
+class _PipelineSpec(BaseModel):
+    # What create and pre-flight both take, in one place: a field added for create alone was one
+    # pre-flight ignored, passing a body create then refused (#134, #271).
     source_connection_id: uuid.UUID
     destination_connection_id: uuid.UUID
-    read_strategy: str
-    write_mode: str
-    delete_strategy: str
-    primary_key_columns: list[str]
-    # With a stream, pre-flight also connects to the source and runs the worker's checks
-    # (table exists, cursor column, unique key, CDC server settings).
-    stream: Stream | None = None
-    read_config: dict | None = None
-    target_config: dict | None = None
-    max_rows_per_run: RowCap | None = None
-    # Checked as create checks them when sent; the wizard asks before the schedule is chosen.
-    schedule_type: str | None = None
-    schedule_config: dict | None = None
-    # As create takes them: not sent is the default, null is refused.
-    max_retries: MaxRetries = DEFAULT_MAX_RETRIES
-    retry_delay_seconds: RetryDelay = DEFAULT_RETRY_DELAY_SECONDS
-
-
-class PipelineCreate(BaseModel):
-    name: Name
-    description: str | None = None
-    source_connection_id: uuid.UUID
-    destination_connection_id: uuid.UUID
-    stream: Stream
     read_strategy: str
     write_mode: str
     delete_strategy: str
@@ -204,14 +182,29 @@ class PipelineCreate(BaseModel):
     target_config: dict | None = None
     # What a run does when a source column's type changes incompatibly: STOP or REBUILD.
     type_change: str = "STOP"
-    schedule_type: str
     schedule_config: dict | None = None
     # None: the deployment's default (FERRYMAN_RUN_TIMEOUT_SECONDS).
     run_timeout_seconds: RunTimeout | None = None
     # INCREMENTAL only; None: no cap.
     max_rows_per_run: RowCap | None = None
+    # Not sent is the default, null is refused.
     max_retries: MaxRetries = DEFAULT_MAX_RETRIES
     retry_delay_seconds: RetryDelay = DEFAULT_RETRY_DELAY_SECONDS
+
+
+class PipelineValidateRequest(_PipelineSpec):
+    # With a stream, pre-flight also connects to the source and runs the worker's checks
+    # (table exists, cursor column, unique key, CDC server settings).
+    stream: Stream | None = None
+    # Checked as create checks it when sent; the wizard asks before the schedule is chosen.
+    schedule_type: str | None = None
+
+
+class PipelineCreate(_PipelineSpec):
+    name: Name
+    description: str | None = None
+    stream: Stream
+    schedule_type: str
 
 
 class PipelineUpdate(BaseModel):

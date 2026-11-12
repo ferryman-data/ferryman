@@ -283,3 +283,8 @@ Notes:
 - **Now** the delete is refused (409) naming each connection and cloud credential restricted to the role, as a role users hold is. Chosen over removing the id in the delete's transaction: that would change who can use a connection without anyone asking for it.
 - **And `check_access_roles` drops** an id that is in the stored list and no longer a role, when it is sent back, for lists left by earlier deletes and for a delete that lands between a save's check and its commit (nothing locks the two against each other). An id that was never stored is still refused.
 - **The SPA is unchanged:** it still sends the stale id; the server drops it. Not tested in the forms themselves.
+
+## Create and pre-flight take one request model (2026-11-12)
+
+- **Found in** the project review (#271), reproduced for `type_change`, by trace for the rest. The same class as #134, in fields added since: `PipelineValidateRequest` had no `type_change` or `run_timeout_seconds`, so pre-flight ignored a value create refused, and its `if payload.stream:` took a blank stream as one and went on to connect, where create answers "stream is required".
+- **Now** both models extend `schemas._PipelineSpec`, which holds every field they share; only `name` and `description` are create's alone, and a test fails when a third appears. `validate_pipeline` runs create's `type_change` and blank-stream checks.
