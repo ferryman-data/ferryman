@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.21.0](https://github.com/ferryman-data/ferryman/compare/v0.20.2...v0.21.0) (2026-11-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0035 adds an index to pipeline_runs. Run alembic upgrade head before starting the new version; on a large run history the index build blocks writes to that table while it runs.
+* a process whose FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS is less than twice its FERRYMAN_WORKER_HEARTBEAT_SECONDS no longer starts. Raise the threshold or lower the heartbeat, on the workers and the scheduler alike. The defaults (600 and 30) need no change.
+
+### Bug fixes
+
+* count a run's known row counts when another is unknown ([31f8291](https://github.com/ferryman-data/ferryman/commit/31f8291ce4bbe36fffdb794efb6704a296ddca23))
+* count the sweep's wait from a tick that finished ([edf19a8](https://github.com/ferryman-data/ferryman/commit/edf19a89914a75bd22de97c5b72c0717c3203b26))
+* hold the stale-claim sweep until workers have had time to beat after an outage ([7badfab](https://github.com/ferryman-data/ferryman/commit/7badfab014aefcce2d096fb1a03289479b2a8f66)), closes [#249](https://github.com/ferryman-data/ferryman/issues/249)
+* interrupt the database call of a run that was canceled or reclaimed ([a95fd12](https://github.com/ferryman-data/ferryman/commit/a95fd124aef619599bd46b9d0b51ea15b84ce081)), closes [#250](https://github.com/ferryman-data/ferryman/issues/250)
+* measure the sweep's wait against the tick interval, from when a tick began ([6e8c4dd](https://github.com/ferryman-data/ferryman/commit/6e8c4dd01c2949d10d88024878c2f3697bca3744))
+* never rewrite a run that ended, and let nothing after success fail it ([9fe3417](https://github.com/ferryman-data/ferryman/commit/9fe34177627b1121bc4a9b1023d00556978d95d0)), closes [#247](https://github.com/ferryman-data/ferryman/issues/247)
+* record a panic in a connector as a failed run instead of losing the worker ([b3c6519](https://github.com/ferryman-data/ferryman/commit/b3c6519f5fe918f46694b502fc25f69ff988f74b)), closes [#248](https://github.com/ferryman-data/ferryman/issues/248)
+* refuse interval and batch settings that are zero or negative ([54a985d](https://github.com/ferryman-data/ferryman/commit/54a985d80b9a4393ec7f2159650e694f9f3a736a)), closes [#253](https://github.com/ferryman-data/ferryman/issues/253)
+* stamp a connection move with the clock runs are queued by ([a74e389](https://github.com/ferryman-data/ferryman/commit/a74e389bc483ef69657bc1a292fca719371cf492))
+* stamp a run's place in the queue from the database's clock ([6fe5084](https://github.com/ferryman-data/ferryman/commit/6fe508465bfd97cecbd0df09706cfe4158cf906d)), closes [#251](https://github.com/ferryman-data/ferryman/issues/251)
+* store a row count the destination can't tell as unknown, not as -1 ([0349d24](https://github.com/ferryman-data/ferryman/commit/0349d246962c113bdd82e67f70dfcd91108556a8))
+
+
+### Performance
+
+* index each pipeline's successful runs for the SLA check ([7fb00dd](https://github.com/ferryman-data/ferryman/commit/7fb00ddc4e3485cc2fc6902f0222d5659943b5c5)), closes [#254](https://github.com/ferryman-data/ferryman/issues/254)
+
 ## [0.20.2](https://github.com/ferryman-data/ferryman/compare/v0.20.1...v0.20.2) (2026-11-11)
 
 
