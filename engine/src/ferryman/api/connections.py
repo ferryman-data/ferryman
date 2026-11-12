@@ -360,7 +360,7 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
         row.config = stored
         row.cloud_credential_id = credential.id if credential else None
         if "access_roles" in payload.model_fields_set:
-            row.access_roles = check_access_roles(session, tenant_id, payload.access_roles)
+            row.access_roles = check_access_roles(session, tenant_id, payload.access_roles, row.access_roles)
         _drop_unreferenced_secrets(session, tenant_id, replaced)
         _check_new_places(session, row, connectors, moving)
         # The clock runs are queued by (database_now): since_move compares the two.

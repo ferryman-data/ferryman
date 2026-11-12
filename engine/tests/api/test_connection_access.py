@@ -218,6 +218,31 @@ def test_only_known_roles_can_be_listed_and_admin_needs_no_listing(admin):
     assert (r.status_code, "Admin always has access" in r.json()["detail"]) == (400, True)
 
 
+def test_a_stored_role_that_no_longer_exists_is_dropped_when_sent_back(admin, api_engine):
+    # #266: a role deleted while a connection named it left its id in the list. The form sends
+    # the stored list back with no box to untick it, and every save was a 400 until the
+    # connection was opened to everyone.
+    from ferryman.db.models.connection import Connection
+
+    gone = str(uuid.uuid4())
+    conn = _connection(admin, access_roles=["MEMBER"])
+    with Session(api_engine) as s:
+        s.get(Connection, uuid.UUID(conn["id"])).access_roles = [gone, "MEMBER"]
+        s.commit()
+
+    saved = admin.patch(
+        f"/connections/{conn['id']}", json={"name": conn["name"], "config": CFG, "access_roles": [gone, "MEMBER"]}
+    )
+
+    assert (saved.status_code, saved.json()["access_roles"]) == (200, ["MEMBER"])
+    # Only what was stored: an id never there is still refused, and so is the gone one from now on.
+    for unknown in (str(uuid.uuid4()), gone):
+        r = admin.patch(
+            f"/connections/{conn['id']}", json={"name": conn["name"], "config": CFG, "access_roles": [unknown]}
+        )
+        assert (r.status_code, r.json()["detail"]) == (400, f"Unknown roles: {unknown}")
+
+
 def test_an_update_keeps_the_list_unless_it_is_sent_and_null_opens_it(admin):
     conn = _connection(admin, access_roles=[])
     kept = admin.patch(f"/connections/{conn['id']}", json={"name": "renamed", "config": CFG}).json()

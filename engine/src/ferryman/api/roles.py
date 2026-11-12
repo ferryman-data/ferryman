@@ -218,11 +218,31 @@ def get_role(db, tenant_id, key: str) -> RoleInfo:
     return info
 
 
+def _restricted_to(db, tenant_id, key: str) -> list[str]:
+    # What is restricted to the role, each named with its kind.
+    out = []
+    for model, kind in ((Connection, "connection"), (CloudCredential, "cloud credential")):
+        rows = db.execute(
+            select(model.name, model.access_roles)
+            .where(model.tenant_id == tenant_id, model.access_roles.is_not(None))
+            .order_by(model.name)
+        )
+        out += [f"{kind} {name}" for name, access in rows if key in access]
+    return out
+
+
 def delete_role(db, actor: User, key: str) -> None:
     row = _editable(db, actor, key)
     n = _counts(db, actor.tenant_id).get(str(row.id), 0)
     if n:
         who = "1 user has" if n == 1 else f"{n} users have"
         raise HTTPException(status_code=409, detail=f"{who} this role. Give them another role first.")
+    # Deleted while named there, its id stayed in the list, where no form could untick it (#266).
+    restricted = _restricted_to(db, actor.tenant_id, str(row.id))
+    if restricted:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Restricted to this role: {', '.join(restricted)}. Take the role off them first.",
+        )
     db.delete(row)
     db.commit()
