@@ -43,7 +43,7 @@ FERRYMAN_PUBLIC_URL=https://ferryman.example.com
 |---|---|
 | `FERRYMAN_VERSION` | The release to run, as `X.Y.Z`. All four images take it. |
 | `POSTGRES_PASSWORD` | The password of the Postgres the file starts. It goes into `FERRYMAN_DB_URL`, so use letters and digits only (`openssl rand -hex 24`). Postgres reads it only when the volume is first created. |
-| `FERRYMAN_SECRET_KEY` | A Fernet key: `docker run --rm ghcr.io/ferryman-data/ferryman-api:0.21.0 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep a copy somewhere else: without it, no stored connection password can be read. |
+| `FERRYMAN_SECRET_KEY` | A Fernet key: `docker run --rm --platform linux/amd64 ghcr.io/ferryman-data/ferryman-api:0.21.0 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep a copy somewhere else: without it, no stored connection password can be read. |
 | `FERRYMAN_API_SESSION_SECRET` | A private random value (`openssl rand -hex 32`). |
 | `FERRYMAN_PUBLIC_URL` | Optional. Where people open the web app, so alerts link to their pipeline. |
 | `FERRYMAN_HTTP_PORT` | Optional. The port the web image is published on, on `127.0.0.1` only (`8080`). |
