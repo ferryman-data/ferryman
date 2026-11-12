@@ -1,3 +1,4 @@
+import { errorMessage } from '../lib/errors'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { StreamFolders } from '../api/client'
@@ -100,7 +101,7 @@ export default function FolderPicker({ value, onChange, load, taken, placeholder
     timer.current = window.setTimeout(() => {
       read()
         .then((found) => isCurrent() && setLevel(found))
-        .catch((e) => isCurrent() && setError(String(e)))
+        .catch((e) => isCurrent() && setError(errorMessage(e)))
     }, wait)
   }
 

@@ -35,43 +35,63 @@ afterEach(() => {
 
 describe('wizard draft', () => {
   it('round-trips through sessionStorage', () => {
-    saveDraft(draft)
-    expect(loadDraft()).toEqual(draft)
+    saveDraft(draft, 'u1')
+    expect(loadDraft('u1')).toEqual(draft)
   })
 
   it('keeps the chosen namespace, and drops one of the wrong type', () => {
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ namespace: 'sales' }))
-    expect(loadDraft()).toEqual({ namespace: 'sales' })
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ namespace: ['sales'] }))
-    expect(loadDraft()).toEqual({})
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ owner: 'u1', namespace: 'sales' }))
+    expect(loadDraft('u1')).toEqual({ namespace: 'sales' })
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ owner: 'u1', namespace: ['sales'] }))
+    expect(loadDraft('u1')).toEqual({})
   })
 
   it('keeps an unset time limit as null, and drops one of the wrong type', () => {
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ runTimeoutSeconds: null }))
-    expect(loadDraft()).toEqual({ runTimeoutSeconds: null })
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ runTimeoutSeconds: '3600' }))
-    expect(loadDraft()).toEqual({})
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ owner: 'u1', runTimeoutSeconds: null }))
+    expect(loadDraft('u1')).toEqual({ runTimeoutSeconds: null })
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ owner: 'u1', runTimeoutSeconds: '3600' }))
+    expect(loadDraft('u1')).toEqual({})
   })
 
   it('keeps an unset row cap as null, and drops one of the wrong type', () => {
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ maxRowsPerRun: null }))
-    expect(loadDraft()).toEqual({ maxRowsPerRun: null })
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ maxRowsPerRun: '1000' }))
-    expect(loadDraft()).toEqual({})
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ owner: 'u1', maxRowsPerRun: null }))
+    expect(loadDraft('u1')).toEqual({ maxRowsPerRun: null })
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ owner: 'u1', maxRowsPerRun: '1000' }))
+    expect(loadDraft('u1')).toEqual({})
+  })
+
+  it('keeps a table name that was emptied apart from one never typed', () => {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ owner: 'u1', destTable: '' }))
+    expect(loadDraft('u1')).toEqual({ destTable: '' })
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ owner: 'u1', destTable: null }))
+    expect(loadDraft('u1')).toEqual({ destTable: null })
+  })
+
+  it('is only given back to the user who made it', () => {
+    // The tab's storage outlives a session: the next person to sign in there got the last
+    // one's pipeline name, schedule and table (#280).
+    saveDraft(draft, 'u1')
+    expect(loadDraft('u2')).toEqual({})
+    expect(loadDraft('u1')).toEqual(draft)
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ namespace: 'sales' }))
+    expect(loadDraft('u1')).toEqual({})
   })
 
   it('is empty when nothing was saved', () => {
-    expect(loadDraft()).toEqual({})
+    expect(loadDraft('u1')).toEqual({})
   })
 
   it('drops fields of the wrong type instead of trusting them', () => {
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ stream: 7, primaryKey: 'id', name: 'ok' }))
-    expect(loadDraft()).toEqual({ name: 'ok' })
+    sessionStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({ owner: 'u1', stream: 7, primaryKey: 'id', name: 'ok' }),
+    )
+    expect(loadDraft('u1')).toEqual({ name: 'ok' })
   })
 
   it('ignores a corrupt entry', () => {
     sessionStorage.setItem(DRAFT_KEY, '{not json')
-    expect(loadDraft()).toEqual({})
+    expect(loadDraft('u1')).toEqual({})
   })
 
   it('survives storage that throws', () => {
@@ -81,13 +101,13 @@ describe('wizard draft', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('blocked')
     })
-    expect(() => saveDraft(draft)).not.toThrow()
-    expect(loadDraft()).toEqual({})
+    expect(() => saveDraft(draft, 'u1')).not.toThrow()
+    expect(loadDraft('u1')).toEqual({})
   })
 
   it('clears', () => {
-    saveDraft(draft)
+    saveDraft(draft, 'u1')
     clearDraft()
-    expect(loadDraft()).toEqual({})
+    expect(loadDraft('u1')).toEqual({})
   })
 })

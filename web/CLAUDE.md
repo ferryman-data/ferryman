@@ -77,12 +77,14 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 
 - **Steps:** Route → Columns & key → Behavior → Schedule & review. The table's columns are shown once, on the key step (`KeyStep`), with the whole card's width; the edit form puts `KeyStep` under the behavior options.
 - **Behavior step** (read strategy → write mode → delete):
-  - It narrows downward only, and invalid options are hidden, not disabled.
+  - It narrows downward only, and invalid options are hidden, not disabled; one line under each group says which and why.
+  - Each set of options is a `fieldset` named by its `legend` (`option-group`).
+  - A row cap that isn't one blocks Next (`onRowCapInvalid`): the cap in state is then an earlier value. The field clears that when it unmounts.
   - Write mode is not narrowed by the delete strategy; the delete strategy auto-corrects instead.
   - The auto-correct effects in `Wizard.tsx` and `PipelineEditForm.tsx` depend on `writeMode` and the destination connector.
 - **Route changes:**
   - Choices tied to the route reset in the handlers (`selectSource`, `selectStream`, the namespace change), not in effects.
-  - The source can't be chosen until the connector catalog has loaded (`sourcesReady`): what choosing one asks for is the catalog's answer.
+  - Neither end can be chosen until the connector catalog has loaded (`catalogReady`): what choosing one asks for is the catalog's answer.
   - The pipelines already writing a destination come from the control plane (`listTargets`), fetched apart from its namespaces, so a destination that can't be reached never hides them (`loadDestination`).
   - Next re-checks that the read strategy and the key and cursor columns still exist.
   - A source whose streams are folders (the catalog's `browsable_streams`) gets `components/FolderPicker` in place of the table list: a text field whose typed path is the stream as typed, and a list that asks for one level (`listStreamFolders`) only when it is opened, never `listStreams`. A folder a pipeline already reads is noted, not disabled: one folder can feed several pipelines by file name.
@@ -102,7 +104,9 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - It deselects a saved key or cursor column the table no longer has, and blocks Save with a notice.
 - **Wizard persistence:**
   - The wizard is `/pipelines/new?step=N`. Only an integer names a step.
-  - Its draft lives in `sessionStorage` (`wizard/draft.ts`), type-checked on load and cleared on create and Cancel.
+  - Its draft lives in `sessionStorage` (`wizard/draft.ts`), type-checked on load, kept with its maker's user id and given back only to them, and cleared on create and Cancel.
+  - Pre-flight runs again whenever what it would send changes, and an answer shows only for the request it answered (`preflightKey`).
+  - The draft restores choices, never the table's columns: every step past Route is blocked, and pre-flight held, until they are read again (`schemaState`), and the key step says whether they are loading, failed to load or are none.
 - **Forms:**
   - The primary action is a `type="submit"` button in a real `<form onSubmit noValidate>`; every other button inside is `type="button"`.
   - **Where a create form goes:** up to about four short fields, a `ConfirmDialog` with `asForm` (users, alert channels); anything larger, its own page at `/…/new` and `/…/:id`, headed by `Breadcrumb` (connections, pipelines, roles, API keys). Never a form revealed inside a list page.

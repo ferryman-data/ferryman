@@ -14,7 +14,7 @@ interface Props {
   connectors: ConnectorCatalogEntry[]
   // Whether the connector catalog has loaded: what choosing a source asks of it (its tables, a
   // level above them first, or folders a level at a time) is the catalog's answer.
-  sourcesReady: boolean
+  catalogReady: boolean
   sourceConnId: string
   destConnId: string
   // What the source calls the level above its tables ("Schema", "Database"); absent when it
@@ -66,7 +66,7 @@ export default function RouteStep(p: Props) {
         Source connection
         <Select
           value={p.sourceConnId}
-          disabled={!p.sourcesReady}
+          disabled={!p.catalogReady}
           placeholder="Select a connection…"
           options={p.sourceConns.map(connectionOption(p.connectors))}
           onChange={p.onSelectSource}
@@ -137,6 +137,7 @@ export default function RouteStep(p: Props) {
           Destination connection
           <Select
             value={p.destConnId}
+            disabled={!p.catalogReady}
             placeholder="Select a connection…"
             options={p.destConns.map(connectionOption(p.connectors))}
             onChange={p.onSelectDest}

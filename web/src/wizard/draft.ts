@@ -3,9 +3,10 @@ export type WizardDraft = {
   namespace: string
   stream: string
   destConnId: string
-  // What the user typed for where to write; empty means the wizard's default.
+  // What the user typed for where to write; empty means the wizard's default. The table is null
+  // until it is typed in, so an emptied field is kept empty.
   destNamespace: string
-  destTable: string
+  destTable: string | null
   // The read settings the user changed (a folder's file format); the rest come from the server.
   readOptions: Record<string, string | boolean>
   readStrategy: string
@@ -32,33 +33,35 @@ export type WizardDraft = {
 
 export const DRAFT_KEY = 'dr-pipeline-draft'
 
-const KINDS: Record<keyof WizardDraft, 'string' | 'number' | 'number?' | 'boolean' | 'strings' | 'options'> =
-  {
-    sourceConnId: 'string',
-    namespace: 'string',
-    stream: 'string',
-    destConnId: 'string',
-    destNamespace: 'string',
-    destTable: 'string',
-    readOptions: 'options',
-    readStrategy: 'string',
-    cursorColumn: 'string',
-    writeMode: 'string',
-    deleteStrategy: 'string',
-    typeChange: 'string',
-    primaryKey: 'strings',
-    leftOut: 'strings',
-    scheduleType: 'string',
-    intervalSeconds: 'number',
-    slaSeconds: 'number',
-    minIntervalSeconds: 'number',
-    runTimeoutSeconds: 'number?',
-    maxRowsPerRun: 'number?',
-    maxRetries: 'number',
-    retryDelaySeconds: 'number',
-    name: 'string',
-    nameTouched: 'boolean',
-  }
+const KINDS: Record<
+  keyof WizardDraft,
+  'string' | 'string?' | 'number' | 'number?' | 'boolean' | 'strings' | 'options'
+> = {
+  sourceConnId: 'string',
+  namespace: 'string',
+  stream: 'string',
+  destConnId: 'string',
+  destNamespace: 'string',
+  destTable: 'string?',
+  readOptions: 'options',
+  readStrategy: 'string',
+  cursorColumn: 'string',
+  writeMode: 'string',
+  deleteStrategy: 'string',
+  typeChange: 'string',
+  primaryKey: 'strings',
+  leftOut: 'strings',
+  scheduleType: 'string',
+  intervalSeconds: 'number',
+  slaSeconds: 'number',
+  minIntervalSeconds: 'number',
+  runTimeoutSeconds: 'number?',
+  maxRowsPerRun: 'number?',
+  maxRetries: 'number',
+  retryDelaySeconds: 'number',
+  name: 'string',
+  nameTouched: 'boolean',
+}
 
 function fits(kind: (typeof KINDS)[keyof WizardDraft], v: unknown): boolean {
   if (kind === 'strings') return Array.isArray(v) && v.every((x) => typeof x === 'string')
@@ -70,10 +73,15 @@ function fits(kind: (typeof KINDS)[keyof WizardDraft], v: unknown): boolean {
       Object.values(v).every((x) => typeof x === 'string' || typeof x === 'boolean')
     )
   if (kind === 'number?') return v === null || typeof v === 'number'
+  if (kind === 'string?') return v === null || typeof v === 'string'
   return typeof v === kind
 }
 
-export function loadDraft(): Partial<WizardDraft> {
+// A draft is its maker's: kept with their user id and given back only to them. The tab's
+// storage outlives a session, so the next person to sign in there was handed the last one's
+// pipeline name, schedule and table. A session that expires and is signed into again by the
+// same person keeps its draft.
+export function loadDraft(owner: string): Partial<WizardDraft> {
   let raw: unknown
   try {
     raw = JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '{}')
@@ -81,6 +89,7 @@ export function loadDraft(): Partial<WizardDraft> {
     return {}
   }
   if (!raw || typeof raw !== 'object') return {}
+  if ((raw as Record<string, unknown>).owner !== owner) return {}
   const out: Record<string, unknown> = {}
   for (const [key, kind] of Object.entries(KINDS)) {
     const v = (raw as Record<string, unknown>)[key]
@@ -89,9 +98,9 @@ export function loadDraft(): Partial<WizardDraft> {
   return out as Partial<WizardDraft>
 }
 
-export function saveDraft(draft: WizardDraft): void {
+export function saveDraft(draft: WizardDraft, owner: string): void {
   try {
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, owner }))
   } catch {
     // Private windows and blocked storage: the wizard still works, it just won't survive a reload.
   }

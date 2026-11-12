@@ -26,6 +26,11 @@ function LocationProbe() {
   return null
 }
 
+// A draft as the signed-in user (signInAs: u1) left it.
+function seedDraft(draft: object) {
+  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, owner: 'u1' }))
+}
+
 function renderWizard(at = '/pipelines/new', onCancel = () => {}) {
   return render(
     <ToastProvider>
@@ -832,6 +837,28 @@ describe('Wizard request races', () => {
 })
 
 describe('Wizard initial load', () => {
+  it("drops one source's failure when another is picked, and shows the new one loading", async () => {
+    // Every request shared one error: source A's failed table list stayed above every step
+    // after B was picked, and hid "Loading tables…" while B's list was on its way (#275).
+    let answer: (v: { streams: string[] }) => void = () => {}
+    vi.spyOn(api, 'listStreams').mockImplementation((id: string) =>
+      id === 's1'
+        ? Promise.reject(new Error('Could not connect to pg-src'))
+        : new Promise((r) => (answer = r)),
+    )
+    renderWizard()
+    await screen.findByText('Route')
+    await choose('Source connection', 'pg-src (PostgreSQL)')
+    // The reason as written, not "Error: …".
+    expect(await screen.findByText('Could not connect to pg-src')).toBeInTheDocument()
+
+    await choose('Source connection', 'sql-src (SQL Server / Azure SQL)')
+    await screen.findByText('Loading tables…')
+    expect(screen.queryByText(/Could not connect to pg-src/)).toBeNull()
+    await act(async () => answer({ streams: ['orders'] }))
+    await choose('Table / stream', 'orders')
+  })
+
   it('reports a failed load instead of rendering an empty wizard', async () => {
     // M-25: the initial loads had no error handling: an unhandled rejection and a blank
     // Behavior step with Next permanently disabled, and no message.
@@ -890,10 +917,7 @@ describe('Wizard survives leaving the page', () => {
   })
 
   it('drops a restored connection that no longer exists', async () => {
-    sessionStorage.setItem(
-      DRAFT_KEY,
-      JSON.stringify({ sourceConnId: 'gone', stream: 'orders', destConnId: 'd1', primaryKey: ['id'] }),
-    )
+    seedDraft({ sourceConnId: 'gone', stream: 'orders', destConnId: 'd1', primaryKey: ['id'] })
     renderWizard('/pipelines/new?step=2')
     await screen.findByText('Route')
     await waitFor(() =>
@@ -925,17 +949,14 @@ describe('Wizard when the connector catalog arrives after everything else', () =
         c.role === 'destination' ? { ...c, supported_write_modes: ['APPEND', 'MERGE'] } : c,
       ),
     )
-    sessionStorage.setItem(
-      DRAFT_KEY,
-      JSON.stringify({
-        sourceConnId: 's1',
-        stream: 'orders',
-        destConnId: 'd1',
-        readStrategy: 'FULL_LOAD',
-        writeMode: 'REPLACE',
-        primaryKey: ['id'],
-      }),
-    )
+    seedDraft({
+      sourceConnId: 's1',
+      stream: 'orders',
+      destConnId: 'd1',
+      readStrategy: 'FULL_LOAD',
+      writeMode: 'REPLACE',
+      primaryKey: ['id'],
+    })
     renderWizard('/pipelines/new?step=3')
     await screen.findByText('Behavior')
     await act(async () => release())
@@ -944,17 +965,14 @@ describe('Wizard when the connector catalog arrives after everything else', () =
 
   it('moves a restored read strategy the source does not support', async () => {
     const release = deferCatalog(connectors)
-    sessionStorage.setItem(
-      DRAFT_KEY,
-      JSON.stringify({
-        sourceConnId: 's2',
-        stream: 'orders',
-        destConnId: 'd1',
-        readStrategy: 'CDC',
-        writeMode: 'MERGE',
-        primaryKey: ['id'],
-      }),
-    )
+    seedDraft({
+      sourceConnId: 's2',
+      stream: 'orders',
+      destConnId: 'd1',
+      readStrategy: 'CDC',
+      writeMode: 'MERGE',
+      primaryKey: ['id'],
+    })
     renderWizard('/pipelines/new?step=3')
     await screen.findByText('Behavior')
     await act(async () => release())
@@ -976,7 +994,7 @@ describe('Wizard URL and pre-flight edge cases', () => {
   it('treats a non-integer ?step= as the first step, not a step that does not exist', async () => {
     // ?step=2.5 gave a fractional index that the clamp left alone: no step matched, so the
     // page was an empty card with Next and Create buttons.
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(fullDraft))
+    seedDraft(fullDraft)
     renderWizard('/pipelines/new?step=2.5')
     await screen.findByText('Route')
     await waitFor(() => expect(location).toBe('/pipelines/new?step=1'))
@@ -986,7 +1004,7 @@ describe('Wizard URL and pre-flight edge cases', () => {
     // The validate request had no latest-wins guard: after Back, a change and Next, a slow
     // answer for the old configuration could replace the new one, so "Pre-flight passed"
     // sat over a configuration that had not been checked.
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(fullDraft))
+    seedDraft(fullDraft)
     const answers: ((v: { valid: boolean; errors: string[] }) => void)[] = []
     vi.spyOn(api, 'validatePipeline').mockImplementation(
       () => new Promise((resolve) => answers.push(resolve)),
@@ -1005,24 +1023,177 @@ describe('Wizard URL and pre-flight edge cases', () => {
     expect(screen.getByText(/key is not unique/)).toBeInTheDocument()
     expect(screen.queryByText(/Pre-flight passed/)).toBeNull()
   })
+
+  const createButton = () => screen.getByRole('button', { name: 'Create pipeline' }) as HTMLButtonElement
+
+  it('does not create from a reloaded last step until the columns are read again, and then sends the list', async () => {
+    // The draft restores the key and the columns left out; the columns themselves are read
+    // again. Until they were, the column list sent was empty, so Create made a pipeline that
+    // copied every column, the one left out included (#274).
+    seedDraft({ ...fullDraft, leftOut: ['name'], name: 'p', nameTouched: true })
+    let answer: (v: {
+      stream: string
+      columns: Record<string, string>
+      not_null: string[]
+    }) => void = () => {}
+    vi.spyOn(api, 'streamSchema').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    const validate = vi.spyOn(api, 'validatePipeline')
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({ id: 'p1' } as never)
+    renderWizard('/pipelines/new?step=4')
+
+    await screen.findByText('Schedule & review')
+    await screen.findByText("Reading the table's columns…")
+    expect(createButton().disabled).toBe(true)
+    // Pre-flight waits too: it would have checked a pipeline with no column list.
+    expect(validate).not.toHaveBeenCalled()
+
+    await act(async () =>
+      answer({ stream: 'orders', columns: { id: 'integer', name: 'text' }, not_null: [] }),
+    )
+    await waitFor(() => expect(createButton().disabled).toBe(false))
+    expect(validate.mock.calls[0][0].read_config).toEqual({ columns: ['id'] })
+    fireEvent.click(createButton())
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].read_config).toEqual({ columns: ['id'] })
+  })
+
+  it('creates once however often Create is pressed, and says it is creating', async () => {
+    // Nothing disabled the button while the request was out: a double-click sent two (#280).
+    seedDraft({ ...fullDraft, name: 'p', nameTouched: true })
+    let done: (v: never) => void = () => {}
+    const create = vi.spyOn(api, 'createPipeline').mockImplementation(() => new Promise((r) => (done = r)))
+    renderWizard('/pipelines/new?step=4')
+    await waitFor(() => expect(createButton().disabled).toBe(false))
+    fireEvent.click(createButton())
+    fireEvent.click(screen.getByRole('button', { name: 'Creating…' }))
+    expect(create).toHaveBeenCalledTimes(1)
+    expect((screen.getByRole('button', { name: 'Creating…' }) as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => done({ id: 'p1' } as never))
+  })
+
+  it('lets Create be pressed again after a refusal', async () => {
+    seedDraft({ ...fullDraft, name: 'p', nameTouched: true })
+    const create = vi.spyOn(api, 'createPipeline').mockRejectedValueOnce(new Error('name already taken'))
+    renderWizard('/pipelines/new?step=4')
+    await waitFor(() => expect(createButton().disabled).toBe(false))
+    fireEvent.click(createButton())
+    await screen.findByText('name already taken')
+    create.mockResolvedValue({ id: 'p1' } as never)
+    fireEvent.click(createButton())
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2))
+  })
+
+  it('does not create from a reloaded last step when the columns could not be read', async () => {
+    seedDraft({ ...fullDraft, leftOut: ['name'] })
+    vi.spyOn(api, 'streamSchema').mockRejectedValue(new Error('could not connect'))
+    renderWizard('/pipelines/new?step=4')
+    await screen.findByText("The table's columns could not be read: go back to Columns & key.")
+    expect(createButton().disabled).toBe(true)
+  })
+
+  it('says the columns are loading, then offers to try again when the read failed', async () => {
+    // The step was a "Primary key" label over nothing, in both cases (#284).
+    seedDraft(fullDraft)
+    let fail: (e: Error) => void = () => {}
+    const schema = vi
+      .spyOn(api, 'streamSchema')
+      .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+    renderWizard('/pipelines/new?step=2')
+    await screen.findByText('Loading columns…')
+    // The draft says so from the first render; the request itself waits for the catalog.
+    await waitFor(() => expect(schema).toHaveBeenCalledTimes(1))
+    await act(async () => fail(new Error('could not connect')))
+    await screen.findByText(/The columns could not be read\./)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByText('id')
+    expect(schema).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText(/could not be read/)).toBeNull()
+  })
+
+  it('says so when the table has nothing to read', async () => {
+    seedDraft({ ...fullDraft, primaryKey: [] })
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({ stream: 'orders', columns: {}, not_null: [] })
+    renderWizard('/pipelines/new?step=2')
+    await screen.findByText(/Nothing to read here: no columns were found\./)
+    await screen.findByText('There are no columns to copy.')
+  })
+})
+
+describe('Wizard rows per run', () => {
+  it('does not go on from Behavior while the field holds something that is not a cap', async () => {
+    seedDraft({
+      sourceConnId: 's1',
+      stream: 'orders',
+      destConnId: 'd1',
+      readStrategy: 'INCREMENTAL',
+      cursorColumn: 'id',
+      writeMode: 'MERGE',
+      deleteStrategy: 'IGNORE',
+      primaryKey: ['id'],
+      maxRowsPerRun: 1000,
+    })
+    renderWizard('/pipelines/new?step=3')
+    const field = (await screen.findByRole('spinbutton', { name: 'Rows per run' })) as HTMLInputElement
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.change(field, { target: { value: '0' } })
+    expect(nextButton().disabled).toBe(true)
+    expect(
+      screen.getByText(/Rows per run takes a whole number from 1 to 2,147,483,647, or nothing\./),
+    ).toBeInTheDocument()
+    fireEvent.change(field, { target: { value: '500' } })
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+  })
+
+  it('lets Next go again once the field with the bad row cap is gone', async () => {
+    // The field comes back showing the cap in state, a valid one, after Back and Next or a
+    // change of read strategy; the wizard still held Next on the text that went with it.
+    seedDraft({
+      sourceConnId: 's1',
+      stream: 'orders',
+      destConnId: 'd1',
+      readStrategy: 'INCREMENTAL',
+      cursorColumn: 'id',
+      writeMode: 'MERGE',
+      deleteStrategy: 'IGNORE',
+      primaryKey: ['id'],
+      maxRowsPerRun: 1000,
+    })
+    renderWizard('/pipelines/new?step=3')
+    const rowCap = () =>
+      screen.findByRole('spinbutton', { name: 'Rows per run' }) as Promise<HTMLInputElement>
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.change(await rowCap(), { target: { value: '0' } })
+    expect(nextButton().disabled).toBe(true)
+
+    fireEvent.click(screen.getByText('Back'))
+    await waitFor(() => expect(location).toBe('/pipelines/new?step=2'))
+    fireEvent.click(nextButton())
+    expect((await rowCap()).value).toBe('1000')
+    expect(nextButton().disabled).toBe(false)
+
+    fireEvent.change(await rowCap(), { target: { value: '0' } })
+    expect(nextButton().disabled).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: /FULL_LOAD/ }))
+    await waitFor(() => expect(screen.queryByRole('spinbutton', { name: 'Rows per run' })).toBeNull())
+    fireEvent.click(screen.getByRole('radio', { name: /INCREMENTAL/ }))
+    expect((await rowCap()).value).toBe('1000')
+    expect(nextButton().disabled).toBe(false)
+  })
 })
 
 describe('Wizard column checks', () => {
   it('does not take an inherited property name for a column of the table', async () => {
     // `'constructor' in columns` is true for any object, so a key named like an inherited
     // property passed "exists in this table" and the pipeline was created with it.
-    sessionStorage.setItem(
-      DRAFT_KEY,
-      JSON.stringify({
-        sourceConnId: 's1',
-        stream: 'orders',
-        destConnId: 'd1',
-        readStrategy: 'FULL_LOAD',
-        writeMode: 'MERGE',
-        deleteStrategy: 'IGNORE',
-        primaryKey: ['constructor'],
-      }),
-    )
+    seedDraft({
+      sourceConnId: 's1',
+      stream: 'orders',
+      destConnId: 'd1',
+      readStrategy: 'FULL_LOAD',
+      writeMode: 'MERGE',
+      deleteStrategy: 'IGNORE',
+      primaryKey: ['constructor'],
+    })
     renderWizard('/pipelines/new?step=2')
     await screen.findByText('Columns & key')
     await waitFor(() =>
@@ -1234,10 +1405,7 @@ describe('Wizard source namespace', () => {
   })
 
   it('restores the chosen schema, its tables and the table after a reload', async () => {
-    sessionStorage.setItem(
-      DRAFT_KEY,
-      JSON.stringify({ sourceConnId: 's1', namespace: 'sales', stream: 'orders' }),
-    )
+    seedDraft({ sourceConnId: 's1', namespace: 'sales', stream: 'orders' })
     renderWizard()
 
     await waitFor(() => expect(api.listStreams).toHaveBeenCalledWith('s1', 'sales'))
@@ -1246,7 +1414,7 @@ describe('Wizard source namespace', () => {
   })
 
   it('does not list the default schema for a draft that never chose one', async () => {
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ sourceConnId: 's1' }))
+    seedDraft({ sourceConnId: 's1' })
     renderWizard()
 
     await waitFor(() => expect(api.listNamespaces).toHaveBeenCalledWith('s1', 'source'))
@@ -1336,6 +1504,27 @@ describe('Wizard destination target', () => {
     await choose('Destination connection', 'pg-dst (PostgreSQL)')
     await waitFor(() => expect(document.querySelector('input[placeholder="orders"]')).not.toBeNull())
   }
+
+  it('lets the table name be emptied and typed afresh', async () => {
+    // Empty meant "the default", so deleting the last character brought `orders` back under
+    // the caret and typing went on the end of it: `orderscustomers` (#307).
+    await toDestination()
+    await waitFor(() => expect(tableInput().value).toBe('orders'))
+    fireEvent.change(tableInput(), { target: { value: '' } })
+    expect(tableInput().value).toBe('')
+    expect(await screen.findByText('Give the destination table a name.')).toBeInTheDocument()
+    expect(nextButton().disabled).toBe(true)
+    fireEvent.change(tableInput(), { target: { value: 'customers' } })
+    expect(tableInput().value).toBe('customers')
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+  })
+
+  it('goes back to the default table name when the route changes', async () => {
+    await toDestination()
+    fireEvent.change(tableInput(), { target: { value: '' } })
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
+    await waitFor(() => expect(tableInput().value).toBe('orders'))
+  })
 
   it("prefills the target schema from the source's and the table from the stream", async () => {
     await toDestination()
@@ -1682,17 +1871,14 @@ describe('Wizard destination target', () => {
   })
 
   it('does not restore a suggestion from an earlier route as if the user had typed it', async () => {
-    sessionStorage.setItem(
-      DRAFT_KEY,
-      JSON.stringify({
-        sourceConnId: 's1',
-        namespace: 'sales',
-        stream: 'orders',
-        destConnId: 'd1',
-        name: 'old suggestion',
-        nameTouched: false,
-      }),
-    )
+    seedDraft({
+      sourceConnId: 's1',
+      namespace: 'sales',
+      stream: 'orders',
+      destConnId: 'd1',
+      name: 'old suggestion',
+      nameTouched: false,
+    })
     destNamespaces = ['public', 'sales']
     renderWizard('/pipelines/new?step=1')
     await screen.findByText('Route')
@@ -1851,22 +2037,55 @@ describe('Wizard destination target', () => {
   })
 
   it('restores a hand-typed table and schema after a reload', async () => {
-    sessionStorage.setItem(
-      DRAFT_KEY,
-      JSON.stringify({
-        sourceConnId: 's1',
-        namespace: 'sales',
-        stream: 'orders',
-        destConnId: 'd1',
-        destNamespace: 'archive',
-        destTable: 'orders_copy',
-      }),
-    )
+    seedDraft({
+      sourceConnId: 's1',
+      namespace: 'sales',
+      stream: 'orders',
+      destConnId: 'd1',
+      destNamespace: 'archive',
+      destTable: 'orders_copy',
+    })
     destNamespaces = ['public', 'archive']
     renderWizard()
 
     await waitFor(() => expect(tableInput().value).toBe('orders_copy'))
     expect(targetSchemaTrigger().textContent).toContain('archive')
+  })
+
+  it('checks again, and drops the earlier answer, when what it would send changes on the last step', async () => {
+    // On a reload the pipelines already writing the destination can arrive after the columns:
+    // pre-flight had by then passed `orders`, and its answer stayed over `sales_orders`.
+    seedDraft({
+      sourceConnId: 's1',
+      namespace: 'sales',
+      stream: 'orders',
+      destConnId: 'd1',
+      readStrategy: 'FULL_LOAD',
+      writeMode: 'MERGE',
+      deleteStrategy: 'IGNORE',
+      primaryKey: ['id'],
+    })
+    let targets: (v: Awaited<ReturnType<typeof api.listTargets>>) => void = () => {}
+    vi.spyOn(api, 'listTargets').mockImplementation(() => new Promise((resolve) => (targets = resolve)))
+    const answers: ((v: { valid: boolean; errors: string[] }) => void)[] = []
+    const validate = vi
+      .spyOn(api, 'validatePipeline')
+      .mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+    renderWizard('/pipelines/new?step=4')
+    await waitFor(() => expect(answers.length).toBe(1))
+    await act(async () => answers[0]({ valid: true, errors: [] }))
+    await screen.findByText(/Pre-flight passed/)
+
+    await act(async () =>
+      targets({
+        targets: [{ namespace: 'sales', table: 'orders', pipeline: { id: 'p1', name: 'sales-orders' } }],
+      }),
+    )
+    await waitFor(() => expect(answers.length).toBe(2))
+    expect(screen.queryByText(/Pre-flight passed/)).toBeNull()
+    expect(validate.mock.calls[1][0].target_config).toMatchObject({ table: 'sales_orders' })
+    await act(async () => answers[1]({ valid: false, errors: ['key is not unique'] }))
+    expect(screen.getByText(/key is not unique/)).toBeInTheDocument()
   })
 })
 
@@ -1975,15 +2194,12 @@ describe('Wizard source primary key', () => {
 
   it("restores the source's key, not a stale one, after a reload", async () => {
     vi.mocked(api.streamSchema).mockResolvedValue(sch(['id']))
-    sessionStorage.setItem(
-      DRAFT_KEY,
-      JSON.stringify({
-        sourceConnId: 's1',
-        stream: 'orders',
-        destConnId: 'd1',
-        primaryKey: ['name'],
-      }),
-    )
+    seedDraft({
+      sourceConnId: 's1',
+      stream: 'orders',
+      destConnId: 'd1',
+      primaryKey: ['name'],
+    })
     renderWizard('/pipelines/new?step=2')
     await screen.findByText('Columns & key')
 

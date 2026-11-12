@@ -14,7 +14,7 @@ function setup(over: Partial<Parameters<typeof RouteStep>[0]> = {}) {
     sourceConns,
     destConns,
     connectors,
-    sourcesReady: true,
+    catalogReady: true,
     sourceConnId: '',
     destConnId: '',
     namespace: '',
@@ -233,5 +233,15 @@ describe('RouteStep connection access', () => {
     expect(option).toHaveTextContent('No access: restricted to other roles')
     fireEvent.click(option)
     expect(onSelectSource).not.toHaveBeenCalled()
+  })
+})
+
+describe('RouteStep before the connector catalog answers', () => {
+  it("offers neither end: what choosing one asks for is the catalog's answer", () => {
+    // Only the source waited. A destination picked first was loaded as a connector that
+    // declares nothing: no taken tables and no schemas, and nothing asked again later (#280).
+    setup({ catalogReady: false, sourceConnId: 's1', stream: 'orders' })
+    expect(labeled('Source connection')).toBeDisabled()
+    expect(labeled('Destination connection')).toBeDisabled()
   })
 })

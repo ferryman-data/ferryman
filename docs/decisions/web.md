@@ -656,3 +656,53 @@ Issue #105, from the 2026-10-27 audit.
 - **Its second round:** an answer that arrived after the list was closed, or the picker gone, was still followed by the picker's second request for the top; its `load` is the wizard's, whose shared ticket then dropped a newly chosen source's table list, left loading. A closed or unmounted picker now asks nothing more.
 - **The same round:** choosing the source or container already chosen clears the wizard's folder without remounting the picker, which kept showing the old path while Next refused the empty choice. The field now follows a `value` changed from outside (state adjusted in render, not an effect).
 - **After the merge (Copilot's last review of #236):** the wizard asks for its connections and the connector catalog together, and a source chosen before the catalog answered was treated as one with a plain table list: a Blob Storage source got the old 50,000-name listing and no picker, and a source with a schema to choose first got its default's tables. The source selector is now disabled until the catalog has loaded.
+
+## The wizard waits for the table's columns (2026-11-12)
+
+- **Found in** the project review (#274), by trace. The draft restores the key, the cursor and the columns left out; the columns themselves are read again after a reload. Until they were, and for good if that read failed, the wizard's column list was empty, `columnsChoice([], ['ssn'], …)` answered "every column", and Create was enabled: a pipeline made in that window copied the column the user had left out, with nothing saying the choice was dropped.
+- **The same reload ran pre-flight too early.** Its effect ran once, on the first commit at the last step, before the connector catalog or the columns had arrived: it checked the default namespace, the default target and no column list, and never ran again, so "Pre-flight passed" could sit over a pipeline it hadn't checked.
+- **Now** the wizard keeps whether the columns have been read (`schemaState`: none, loading, loaded, failed). Every step past Route is blocked until they are, with the reason under the button as for any other blocker; the last two steps also refuse a key naming a column the table doesn't have. Pre-flight runs when the connections, the catalog and the columns are all in hand.
+- **And again when what it sends changes** (review of #345). The pipelines already writing the destination arrive apart from the columns and can move the default target (`orders` to `sales_orders`), and a strategy can auto-correct, both after pre-flight has run: its answer then sat over a pipeline it hadn't checked. The effect follows the request's body as text (`preflightKey`), and an answer is kept with the key it answered and shown only while they match, so nothing is cleared in an effect.
+- **Blocked in place, not sent back.** Capping the step at Columns & key until the columns arrive would move a reloading user off the step they were on for the length of one request.
+- **The key step says which** (#284): "Loading columns…", "The columns could not be read" with Try again, or "Nothing to read here" for a table or folder with no columns. It was a "Primary key — Required" label over nothing in all three cases, with a dead Next.
+- **The edit form is unchanged:** it passes no state, and reads its columns before it shows the step.
+- **Tested** in `Wizard.test.tsx` by mounting at `?step=4` and `?step=2` with a draft and holding or failing the schema request. Not run in a browser.
+
+## Each wizard request has its own error (2026-11-12)
+
+- **Found in** the project review (#275): the wizard kept one `error` for every load and cleared it only when Create was pressed. Source A's failed table list stayed above the form on every step after source B was picked and worked, and while B's tables loaded the route step showed nothing, because a list with an error shows no "Loading…": the frozen look that line exists to prevent. The rule that each of a page's requests has its own error slot was already written; the wizard predated it.
+- **Now** `useErrorSlots`, a slot per request (connections, connectors, options, namespaces, streams, schema, destination, create). A request clears its own slot when it starts, and choosing a source, a namespace or a destination clears the slots of what hung off the old choice, including for requests that never start (a namespace still to choose). Only the streams slot reaches the route step's list.
+- **Wording:** these used `String(e)`, so the banner read "Error: Could not connect…". They use `errorMessage`, as the rest of the app does; so does the folder picker.
+
+## Create once, both ends wait for the catalog, and a draft is its maker's (2026-11-12)
+
+Three small faults of the wizard from the project review (#280), each by trace.
+
+- **Create had no busy state.** A double-click on a slow connection sent two `POST /pipelines`: the second was refused onto a wizard already gone, or made a second pipeline where the destination declares no target to collide on. The button is now disabled and reads "Creating…" while the request is out, and a ref refuses a second call before the first render.
+- **Only the source waited for the connector catalog.** With a restored draft that had a table and no destination, a destination picked before the catalog answered was loaded as a connector that declares nothing: no taken tables and no schemas were fetched, nothing asked again, and Next was allowed (the server still refused at create). The flag is `catalogReady` now and gates both pickers.
+- **A draft outlived the session that made it.** Only Create and Cancel cleared it, so after a sign-out or an expired session the next person to sign in in that tab was handed the last one's pipeline name, schedule and table. The draft is stored with its maker's user id and loaded only for them.
+- **Keyed, not cleared on sign-out:** the suggested fix was to clear it at logout and in the 401 handler. That also throws it away for the same person signing back in after a session expired mid-wizard, which is the case the draft is for.
+- **An unowned draft is dropped:** one written before this change is not restored.
+
+## The destination fields: a create field that stays, and a table name that can be emptied (2026-11-12)
+
+Two faults in `TargetFields` from the project review (#307), by trace.
+
+- **The create field hid itself by comparing names.** "Create a schema…" showed its name field while `adding` was set and the typed name differed from the chosen schema. Typing `public_staging` with `public` chosen passes through `public`: the field and its button unmounted on the sixth character, focus was lost, and choosing "Create a schema…" again did nothing, since `adding` was already true. After one schema was created the same comparison kept the field from opening for a second. The only creatable destinations (Postgres, SQL Server) both have a default schema, so a name beginning with the chosen one is the ordinary case. The field now closes when the create succeeds, and clears its name.
+- **Empty meant "the default" for the table's name.** The record above weighs that for the route's defaults; it didn't weigh typing. Deleting the last character of `orders` brought `orders` back under the caret, so typing `customers` after it gave `orderscustomers`, the field's placeholder could never show, and "Give the destination table a name." was unreachable. What the user typed is now `null` until they type: an emptied field stays empty and blocks Next with that sentence. A change of route still resets it to the default.
+- **The schema field is unchanged:** it is a select, with nothing to empty.
+- **In the draft** the table is `string | null`, so a reload keeps an emptied field empty.
+
+## The Behavior step: named groups, and a row cap that holds Next (2026-11-12)
+
+- **From the project review (#310).** "Read strategy", "Write mode", "Delete handling" and "If a column's type changes" were plain `div`s beside their radios, so a screen reader announced "MERGE, radio button, 1 of 3" with no word for which question it answered, and two of the groups offer values that read alike. Each is a `fieldset` with a `legend` now, as the app's other radio sets are (`RestartPipeline`, `CloudCredentialForm`). The same component is the edit form's.
+- **Spacing kept:** measured in Chromium against the old markup with the app's stylesheet: label, cards and the next group sit where they did (`fieldset.option-group`).
+- **Rows per run.** A value that isn't a cap (0, a number past 2,147,483,647) was shown but not applied, with its message only on blur; the wizard still held the earlier cap, and clicking Next blurred and navigated in one gesture, so the review step showed a cap no longer in the field. The field now tells its parent at once (`onRowCapInvalid`) and the wizard's blocker refuses Next with the reason. Letters in a number field arrive as an empty value, which read as "no cap" and cleared one already set: `validity.badInput` is taken as invalid.
+- **The hold goes with the field** (review of #345). Back and Next, or a change of read strategy and back, bring the field back showing the cap in state, a valid one, while the wizard still held Next on the text that had gone. The field clears the hold when it unmounts.
+- **The limit is written with `en-US` grouping,** as everywhere else; it followed the browser's locale.
+- **Not done:** the edit form doesn't take `onRowCapInvalid`; it shows the message on blur as before and saves the cap last applied.
+
+## The Behavior step says what isn't offered (2026-11-12)
+
+- **From the project review (#311).** Options that don't apply are hidden, not disabled, on purpose. The wizard builds a sentence for each ("this table has no change feed to read", "destination doesn't support REPLACE") and showed it only in the Next button's blocker when the selected value was invalid, which the auto-correct effects make rare. Someone who came for CDC saw it absent and nothing said whether that was the table, the connector or their other choices.
+- **Now** one muted line under each group lists what isn't offered and why: "Not offered here: CDC (this table has no change feed to read)." The options stay hidden, so the rule stands.

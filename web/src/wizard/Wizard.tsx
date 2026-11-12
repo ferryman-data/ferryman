@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useCan } from '../auth/permissions'
+import { useAuth } from '../auth/AuthContext'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   api,
@@ -22,11 +23,13 @@ import ScheduleStep from './ScheduleStep'
 import {
   DEFAULT_MAX_RETRIES,
   DEFAULT_RETRY_DELAY_SECONDS,
+  MAX_ROWS_PER_RUN,
   buildScheduleConfig,
   retryProblem,
 } from '../lib/schedule'
 import { useLatestRequest } from '../lib/latest'
-import { loadFailed } from '../lib/errors'
+import { errorMessage, loadFailed } from '../lib/errors'
+import { useErrorSlots } from '../lib/errorSlots'
 import { clearDraft, loadDraft, saveDraft } from './draft'
 import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
 
@@ -41,6 +44,8 @@ type WrittenTarget = {
   pipeline: { id: string; name: string }
 }
 
+type SchemaState = 'none' | 'loading' | 'loaded' | 'failed'
+
 function configuredValue(conn: Connection | undefined, key: string): string {
   const v = conn?.config[key]
   return typeof v === 'string' ? v : ''
@@ -48,7 +53,9 @@ function configuredValue(conn: Connection | undefined, key: string): string {
 
 export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const can = useCan()
-  const [draft] = useState(loadDraft)
+  // The route only renders for someone signed in.
+  const owner = useAuth().user?.id ?? ''
+  const [draft] = useState(() => loadDraft(owner))
   const [params, setParams] = useSearchParams()
   const heading = useRef<HTMLHeadingElement>(null)
   const [connections, setConnections] = useState<Connection[]>([])
@@ -62,6 +69,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [streams, setStreams] = useState<string[] | null>(null)
   const [taken, setTaken] = useState<Record<string, { id: string; name: string }>>({})
   const [columns, setColumns] = useState<Record<string, string>>({})
+  // Whether the table's columns have been read: `columns` is {} while they load, when the read
+  // failed and when the table has none, and those are three different things to say and to do.
+  const [schemaState, setSchemaState] = useState<SchemaState>(draft.stream ? 'loading' : 'none')
   // How the source reads the stream (a folder's file format and CSV settings), for a source
   // that takes such settings: what the user changed is state; the rest is the server's answer,
   // the settings the shown columns were read with.
@@ -72,7 +82,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [destConnId, setDestConnId] = useState(draft.destConnId ?? '')
   // What the user typed for where to write; empty means the default derived from the route.
   const [destNsEdit, setDestNsEdit] = useState(draft.destNamespace ?? '')
-  const [destTableEdit, setDestTableEdit] = useState(draft.destTable ?? '')
+  // The table's name is null until it is typed in: an emptied field is the user's, and stays
+  // empty. Read as "the default", the last character deleted brought the default back under the
+  // caret, and typing a new name went on the end of it.
+  const [destTableEdit, setDestTableEdit] = useState<string | null>(draft.destTable ?? null)
   const [destNamespaces, setDestNamespaces] = useState<string[] | null>(null)
   const [targets, setTargets] = useState<WrittenTarget[]>([])
   const [creatingNs, setCreatingNs] = useState(false)
@@ -108,37 +121,42 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   )
   // Only an INCREMENTAL read is capped; a cap left from before a change of strategy isn't sent.
   const rowCap = readStrategy === 'INCREMENTAL' ? maxRowsPerRun : null
+  // The cap's field holds text that isn't a cap; `maxRowsPerRun` is then what it held before.
+  const [rowCapInvalid, setRowCapInvalid] = useState(false)
   // What the user typed. The suggestion below is derived from the route, so it follows it.
   const [nameEdit, setNameEdit] = useState(draft.name ?? '')
   const [nameTouched, setNameTouched] = useState(draft.nameTouched ?? false)
 
   useEffect(() => {
-    saveDraft({
-      sourceConnId,
-      namespace,
-      stream,
-      readOptions: readOptionsEdit,
-      destConnId,
-      destNamespace: destNsEdit,
-      destTable: destTableEdit,
-      readStrategy,
-      cursorColumn,
-      writeMode,
-      deleteStrategy,
-      typeChange,
-      primaryKey,
-      leftOut: leftOutEdit,
-      scheduleType,
-      intervalSeconds,
-      slaSeconds,
-      minIntervalSeconds,
-      runTimeoutSeconds,
-      maxRowsPerRun,
-      maxRetries,
-      retryDelaySeconds,
-      name: nameEdit,
-      nameTouched,
-    })
+    saveDraft(
+      {
+        sourceConnId,
+        namespace,
+        stream,
+        readOptions: readOptionsEdit,
+        destConnId,
+        destNamespace: destNsEdit,
+        destTable: destTableEdit,
+        readStrategy,
+        cursorColumn,
+        writeMode,
+        deleteStrategy,
+        typeChange,
+        primaryKey,
+        leftOut: leftOutEdit,
+        scheduleType,
+        intervalSeconds,
+        slaSeconds,
+        minIntervalSeconds,
+        runTimeoutSeconds,
+        maxRowsPerRun,
+        maxRetries,
+        retryDelaySeconds,
+        name: nameEdit,
+        nameTouched,
+      },
+      owner,
+    )
   }, [
     sourceConnId,
     namespace,
@@ -164,6 +182,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     retryDelaySeconds,
     nameEdit,
     nameTouched,
+    owner,
   ])
 
   // The step lives in the URL (?step=2) so a reload, Back/Forward and a trip out to add a
@@ -222,13 +241,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     sameName(ns, sourceNamespace) &&
     sameName(table, stream)
   const occupied = (ns: string, table: string) => Boolean(writtenBy(ns, table)) || isSourceTable(ns, table)
-  const baseTable = destTableEdit || defaultOf('table') || stream
+  const baseTable = destTableEdit ?? (defaultOf('table') || stream)
   // A default that another pipeline already writes, or that is the source table itself, gets the
   // source's namespace in front of it, if that is free; a typed name is the user's call and is
   // only reported.
   const suggestion = sourceNamespace ? `${sourceNamespace}_${baseTable}` : ''
   const targetTable =
-    destTableEdit ||
+    destTableEdit ??
     (occupied(targetNamespace, baseTable) && suggestion && !occupied(targetNamespace, suggestion)
       ? suggestion
       : baseTable)
@@ -313,9 +332,16 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     shownStep.current = step
     heading.current?.focus()
   }, [step])
-  const [validation, setValidation] = useState<ValidateResult | null>(null)
-  const [validationWarning, setValidationWarning] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // A pre-flight answer is kept with the request it answers, and shown only while that is still
+  // what would be sent.
+  const [preflight, setPreflight] = useState<{
+    key: string
+    result: ValidateResult | null
+    warning: string | null
+  } | null>(null)
+  // A slot per request: sharing one, a failed table list stayed above every step after another
+  // source was picked, and hid "Loading tables…" for the one that worked.
+  const [error, setErrorFor, errors] = useErrorSlots()
   const beginNamespacesRequest = useLatestRequest()
   const beginDestRequest = useLatestRequest()
   const beginCreateNsRequest = useLatestRequest()
@@ -399,19 +425,17 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const next = () => {
     if (step === 2) {
       // Entering Schedule & review: clear the previous validation; the effect below runs it again.
-      setValidation(null)
-      setValidationWarning(null)
+      setPreflight(null)
     }
     goTo(step + 1)
   }
 
-  useEffect(() => {
-    if (step !== 3) return
-    // Latest wins: after Back, a change and Next, a slower answer for the old configuration
-    // must not replace the new one's.
-    const isCurrent = beginValidationRequest()
-    api
-      .validatePipeline({
+  // Everything pre-flight sends is derived from the catalog and the table's columns; on a reload
+  // at this step neither had arrived, and it checked a pipeline with the default namespace and
+  // target and no column list, then never ran again.
+  const preflightReady = step === 3 && connectionsLoaded && connectorsLoaded && schemaState === 'loaded'
+  const preflightBody = preflightReady
+    ? {
         source_connection_id: sourceConnId,
         destination_connection_id: destConnId,
         read_strategy: readStrategy,
@@ -422,19 +446,36 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         read_config: readConfig(),
         target_config: targetConfig(),
         ...(rowCap !== null && { max_rows_per_run: rowCap }),
-      })
-      .then((v) => {
-        if (isCurrent()) setValidation(v)
+      }
+    : null
+  // What it sends can still change on this step: the pipelines already writing the destination
+  // arrive apart from the columns and move the default target, and a strategy auto-corrects. An
+  // answer for the earlier request is then not shown, and the new one is asked.
+  const preflightKey = preflightBody && JSON.stringify(preflightBody)
+  useEffect(() => {
+    if (!preflightBody || !preflightKey) return
+    const key = preflightKey
+    // Latest wins: a slower answer for an earlier configuration must not replace the new one's.
+    const isCurrent = beginValidationRequest()
+    api
+      .validatePipeline(preflightBody)
+      .then((result) => {
+        if (isCurrent()) setPreflight({ key, result, warning: null })
       })
       .catch(() => {
         if (isCurrent())
-          setValidationWarning('Pre-flight validation could not run — the server will validate on create.')
+          setPreflight({
+            key,
+            result: null,
+            warning: 'Pre-flight validation could not run — the server will validate on create.',
+          })
       })
-    // Only on entering Schedule & review: every input it sends is edited on an earlier step (the
-    // row cap on Behavior; the schedule isn't sent), and going back to change one, then Next,
-    // runs it again.
+    // `preflightKey` is `preflightBody` as text: the body is a new object on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step])
+  }, [preflightKey])
+  const answered = preflight !== null && preflight.key === preflightKey ? preflight : null
+  const validation = answered?.result ?? null
+  const validationWarning = answered?.warning ?? null
 
   // Choices made for one source/table don't carry over to another: the primary key and
   // cursor name columns of the old table, and the new source may not support the read
@@ -446,6 +487,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setNamespaces(null)
     setStream('')
     setColumns({})
+    setSchemaState('none')
     setStreams(null)
     setTaken({})
     setPkEdit([])
@@ -460,6 +502,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const supported = connector?.supported_strategies ?? []
     if (supported.length > 0 && !supported.includes(readStrategy)) setReadStrategy(supported[0])
     beginSchemaRequest()
+    // What failed for the source before says nothing about this one.
+    for (const slot of ['namespaces', 'streams', 'schema']) setErrorFor(slot, null)
     // A source with a level above its tables that the connection leaves open is asked for it
     // first: listing tables before it is chosen would show the wrong ones.
     if (connector?.namespace && !configuredValue(conn, connector.namespace.key)) {
@@ -473,7 +517,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // The defaults come from the route, so what was typed against the old one no longer applies.
   const resetTargetEdits = () => {
     setDestNsEdit('')
-    setDestTableEdit('')
+    setDestTableEdit(null)
   }
   const selectDest = (id: string) => {
     setDestConnId(id)
@@ -490,6 +534,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
   async function loadDestination(conn: Connection | undefined, connector: ConnectorCatalogEntry | undefined) {
     const isCurrent = beginDestRequest()
+    setErrorFor('destination', null)
     if (!conn) return
     const ns = connector?.namespace
     // The pipelines already writing here come from the control plane, never the destination:
@@ -510,7 +555,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         }),
       )
     for (const result of await Promise.allSettled(loads))
-      if (result.status === 'rejected' && isCurrent()) setError(String(result.reason))
+      if (result.status === 'rejected' && isCurrent()) setErrorFor('destination', errorMessage(result.reason))
   }
   // Creating a namespace is deliberate and happens here, never in a run: the run would only
   // fail on a missing one.
@@ -526,7 +571,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       setDestNsEdit(name)
       return true
     } catch (e) {
-      if (isCurrent()) setCreateNsError(e instanceof Error ? e.message : String(e))
+      if (isCurrent()) setCreateNsError(errorMessage(e))
     } finally {
       if (isCurrent()) setCreatingNs(false)
     }
@@ -537,6 +582,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     resetTargetEdits()
     setStream('')
     setColumns({})
+    setSchemaState('none')
     setStreams(null)
     setTaken({})
     setPkEdit([])
@@ -547,6 +593,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setCursorColumn('')
     resetReadOptions()
     beginSchemaRequest()
+    setErrorFor('schema', null)
     await loadStreams(sourceConnId, n)
   }
   const selectStream = async (s: string) => {
@@ -584,23 +631,26 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const shown = shownReadOptions(readSchema, { ...(readOptionsRead ?? {}), ...edits })
     if (readOptionProblem(readSchema, shown)) {
       beginSchemaRequest()
+      setSchemaState('none')
       return
     }
     await loadColumns(sourceConnId, stream, chosenNamespace || undefined, shown)
   }
   async function loadNamespaces(id: string) {
     const isCurrent = beginNamespacesRequest()
+    setErrorFor('namespaces', null)
     if (!id) return
     try {
       const { namespaces } = await api.listNamespaces(id, 'source')
       if (isCurrent()) setNamespaces(namespaces)
     } catch (e) {
-      if (isCurrent()) setError(String(e))
+      if (isCurrent()) setErrorFor('namespaces', errorMessage(e))
     }
   }
   // A source picked after this one supersedes it, and a stream picked under it is stale.
   async function loadStreams(id: string, ns?: string) {
     const isCurrent = beginStreamsRequest()
+    setErrorFor('streams', null)
     if (!id) return
     // Folders are asked for a level at a time, when their picker opens (loadFolders).
     const connector = connections.find((c) => c.id === id)?.connector
@@ -612,7 +662,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         setTaken(pipelines ?? {})
       }
     } catch (e) {
-      if (isCurrent()) setError(String(e))
+      if (isCurrent()) setErrorFor('streams', errorMessage(e))
     }
   }
   // The answer also names the folders pipelines already read, as a table list's does.
@@ -624,7 +674,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
   async function loadColumns(id: string, s: string, ns?: string, settings?: ReadOptions) {
     const isCurrent = beginSchemaRequest()
+    setErrorFor('schema', null)
     if (!id || !s) return
+    setSchemaState('loading')
     try {
       const { columns, primary_key, cursor_columns, read_options, sampled, cdc } = await api.streamSchema(
         id,
@@ -639,9 +691,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         setNoCdc(cdc === false)
         setReadOptionsRead(read_options ?? null)
         setColumnsSampled(sampled ?? false)
+        setSchemaState('loaded')
       }
     } catch (e) {
-      if (isCurrent()) setError(String(e))
+      if (isCurrent()) {
+        setSchemaState('failed')
+        setErrorFor('schema', errorMessage(e))
+      }
     }
   }
 
@@ -655,18 +711,18 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         if (draft.sourceConnId && !c.some((x) => x.id === draft.sourceConnId)) void selectSource('')
         if (draft.destConnId && !c.some((x) => x.id === draft.destConnId)) setDestConnId('')
       })
-      .catch((e) => setError(loadFailed('connections', e)))
+      .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
     api
       .catalogConnectors()
       .then((c) => {
         setConnectors(c)
         setConnectorsLoaded(true)
       })
-      .catch((e) => setError(loadFailed('connectors', e)))
+      .catch((e) => setErrorFor('connectors', loadFailed('connectors', e)))
     api
       .catalogOptions()
       .then(setOptions)
-      .catch((e) => setError(loadFailed('pipeline options', e)))
+      .catch((e) => setErrorFor('options', loadFailed('pipeline options', e)))
     // Mount only: the restore reads the draft as it was loaded, not later edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -724,12 +780,23 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       if (target) return target
       return null
     }
+    // Every step past the route works on the table's columns. A reload restores the key and the
+    // columns left out from the draft before they are read again: Create in that moment, or
+    // after the read failed, sent no column list, and the pipeline copied every column.
+    if (schemaState === 'loading') return "Reading the table's columns…"
+    if (schemaState !== 'loaded')
+      return step === 1
+        ? "The table's columns could not be read."
+        : "The table's columns could not be read: go back to Columns & key."
     if (step === 1) {
+      if (columnNames.length === 0) return 'There are no columns to copy.'
       if (primaryKey.length === 0) return 'Pick at least one primary-key column.'
       if (!primaryKey.every((c) => Object.hasOwn(columns, c)))
         return 'Pick primary-key columns from this table.'
       return null
     }
+    if (!primaryKey.every((c) => Object.hasOwn(columns, c)))
+      return "The primary key names a column this table doesn't have: go back to Columns & key."
     if (step === 2) {
       const read = readReason(readStrategy)
       if (read) return `Pick another read strategy: ${read}.`
@@ -738,6 +805,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         !(Object.hasOwn(columns, cursor) && cursorChoices.includes(cursor))
       )
         return 'Pick a cursor column for INCREMENTAL.'
+      if (readStrategy === 'INCREMENTAL' && rowCapInvalid)
+        return `Rows per run takes a whole number from 1 to ${MAX_ROWS_PER_RUN.toLocaleString('en-US')}, or nothing.`
       const write = writeReason(writeMode)
       if (write) return `Pick another write mode: ${write}.`
       const del = deleteReason(deleteStrategy)
@@ -748,8 +817,15 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
   const why = blocker()
 
+  // A second click while the first request is out made a second pipeline where nothing refused
+  // it, or set its refusal on a wizard already gone.
+  const [creating, setCreating] = useState(false)
+  const createStarted = useRef(false)
   const doCreate = async () => {
-    setError(null)
+    if (createStarted.current) return
+    createStarted.current = true
+    setCreating(true)
+    setErrorFor('create', null)
     try {
       await api.createPipeline({
         name: name.trim(),
@@ -777,7 +853,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       clearDraft()
       onDone()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to create pipeline')
+      setErrorFor('create', errorMessage(e, 'Failed to create pipeline'))
+      createStarted.current = false
+      setCreating(false)
     }
   }
 
@@ -810,7 +888,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           sourceConns={sourceConns}
           destConns={destConns}
           connectors={connectors}
-          sourcesReady={connectorsLoaded}
+          catalogReady={connectorsLoaded}
           sourceConnId={sourceConnId}
           destConnId={destConnId}
           namespaceLabel={namespaceInfo?.label}
@@ -819,7 +897,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           namespaces={namespaces}
           stream={stream}
           streams={streams}
-          streamsError={error}
+          streamsError={errors.streams ?? null}
           taken={taken}
           loadFolders={sourceConnector?.browsable_streams ? loadFolders : undefined}
           onSelectSource={(id) => void selectSource(id)}
@@ -861,6 +939,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       )}
       {step === 1 && (
         <KeyStep
+          state={schemaState}
+          onRetry={() =>
+            void loadColumns(sourceConnId, stream, chosenNamespace || undefined, readOptions ?? undefined)
+          }
           columns={columns}
           primaryKey={primaryKey}
           primaryKeyLocked={sourceKey.length > 0}
@@ -890,6 +972,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onCursor={setCursorColumn}
           maxRowsPerRun={maxRowsPerRun}
           onMaxRowsPerRun={setMaxRowsPerRun}
+          onRowCapInvalid={setRowCapInvalid}
           cdcPrerequisites={sourceConnector?.cdc_prerequisites}
         />
       )}
@@ -947,11 +1030,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         ) : (
           <button
             type="button"
-            disabled={Boolean(why)}
+            disabled={Boolean(why) || creating}
             aria-describedby={why ? 'wizard-why' : undefined}
             onClick={() => void doCreate()}
           >
-            Create pipeline
+            {creating ? 'Creating…' : 'Create pipeline'}
           </button>
         )}
         <button
