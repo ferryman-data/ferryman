@@ -73,7 +73,11 @@ function fits(kind: (typeof KINDS)[keyof WizardDraft], v: unknown): boolean {
   return typeof v === kind
 }
 
-export function loadDraft(): Partial<WizardDraft> {
+// A draft is its maker's: kept with their user id and given back only to them. The tab's
+// storage outlives a session, so the next person to sign in there was handed the last one's
+// pipeline name, schedule and table. A session that expires and is signed into again by the
+// same person keeps its draft.
+export function loadDraft(owner: string): Partial<WizardDraft> {
   let raw: unknown
   try {
     raw = JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '{}')
@@ -81,6 +85,7 @@ export function loadDraft(): Partial<WizardDraft> {
     return {}
   }
   if (!raw || typeof raw !== 'object') return {}
+  if ((raw as Record<string, unknown>).owner !== owner) return {}
   const out: Record<string, unknown> = {}
   for (const [key, kind] of Object.entries(KINDS)) {
     const v = (raw as Record<string, unknown>)[key]
@@ -89,9 +94,9 @@ export function loadDraft(): Partial<WizardDraft> {
   return out as Partial<WizardDraft>
 }
 
-export function saveDraft(draft: WizardDraft): void {
+export function saveDraft(draft: WizardDraft, owner: string): void {
   try {
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, owner }))
   } catch {
     // Private windows and blocked storage: the wizard still works, it just won't survive a reload.
   }

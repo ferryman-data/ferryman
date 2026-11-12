@@ -672,3 +672,13 @@ Issue #105, from the 2026-10-27 audit.
 - **Found in** the project review (#275): the wizard kept one `error` for every load and cleared it only when Create was pressed. Source A's failed table list stayed above the form on every step after source B was picked and worked, and while B's tables loaded the route step showed nothing, because a list with an error shows no "Loading…": the frozen look that line exists to prevent. The rule that each of a page's requests has its own error slot was already written; the wizard predated it.
 - **Now** `useErrorSlots`, a slot per request (connections, connectors, options, namespaces, streams, schema, destination, create). A request clears its own slot when it starts, and choosing a source, a namespace or a destination clears the slots of what hung off the old choice, including for requests that never start (a namespace still to choose). Only the streams slot reaches the route step's list.
 - **Wording:** these used `String(e)`, so the banner read "Error: Could not connect…". They use `errorMessage`, as the rest of the app does; so does the folder picker.
+
+## Create once, both ends wait for the catalog, and a draft is its maker's (2026-11-12)
+
+Three small faults of the wizard from the project review (#280), each by trace.
+
+- **Create had no busy state.** A double-click on a slow connection sent two `POST /pipelines`: the second was refused onto a wizard already gone, or made a second pipeline where the destination declares no target to collide on. The button is now disabled and reads "Creating…" while the request is out, and a ref refuses a second call before the first render.
+- **Only the source waited for the connector catalog.** With a restored draft that had a table and no destination, a destination picked before the catalog answered was loaded as a connector that declares nothing: no taken tables and no schemas were fetched, nothing asked again, and Next was allowed (the server still refused at create). The flag is `catalogReady` now and gates both pickers.
+- **A draft outlived the session that made it.** Only Create and Cancel cleared it, so after a sign-out or an expired session the next person to sign in in that tab was handed the last one's pipeline name, schedule and table. The draft is stored with its maker's user id and loaded only for them.
+- **Keyed, not cleared on sign-out:** the suggested fix was to clear it at logout and in the 401 handler. That also throws it away for the same person signing back in after a session expired mid-wizard, which is the case the draft is for.
+- **An unowned draft is dropped:** one written before this change is not restored.

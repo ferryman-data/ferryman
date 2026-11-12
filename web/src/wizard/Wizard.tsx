@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useCan } from '../auth/permissions'
+import { useAuth } from '../auth/AuthContext'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   api,
@@ -51,7 +52,9 @@ function configuredValue(conn: Connection | undefined, key: string): string {
 
 export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const can = useCan()
-  const [draft] = useState(loadDraft)
+  // The route only renders for someone signed in.
+  const owner = useAuth().user?.id ?? ''
+  const [draft] = useState(() => loadDraft(owner))
   const [params, setParams] = useSearchParams()
   const heading = useRef<HTMLHeadingElement>(null)
   const [connections, setConnections] = useState<Connection[]>([])
@@ -119,32 +122,35 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [nameTouched, setNameTouched] = useState(draft.nameTouched ?? false)
 
   useEffect(() => {
-    saveDraft({
-      sourceConnId,
-      namespace,
-      stream,
-      readOptions: readOptionsEdit,
-      destConnId,
-      destNamespace: destNsEdit,
-      destTable: destTableEdit,
-      readStrategy,
-      cursorColumn,
-      writeMode,
-      deleteStrategy,
-      typeChange,
-      primaryKey,
-      leftOut: leftOutEdit,
-      scheduleType,
-      intervalSeconds,
-      slaSeconds,
-      minIntervalSeconds,
-      runTimeoutSeconds,
-      maxRowsPerRun,
-      maxRetries,
-      retryDelaySeconds,
-      name: nameEdit,
-      nameTouched,
-    })
+    saveDraft(
+      {
+        sourceConnId,
+        namespace,
+        stream,
+        readOptions: readOptionsEdit,
+        destConnId,
+        destNamespace: destNsEdit,
+        destTable: destTableEdit,
+        readStrategy,
+        cursorColumn,
+        writeMode,
+        deleteStrategy,
+        typeChange,
+        primaryKey,
+        leftOut: leftOutEdit,
+        scheduleType,
+        intervalSeconds,
+        slaSeconds,
+        minIntervalSeconds,
+        runTimeoutSeconds,
+        maxRowsPerRun,
+        maxRetries,
+        retryDelaySeconds,
+        name: nameEdit,
+        nameTouched,
+      },
+      owner,
+    )
   }, [
     sourceConnId,
     namespace,
@@ -170,6 +176,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     retryDelaySeconds,
     nameEdit,
     nameTouched,
+    owner,
   ])
 
   // The step lives in the URL (?step=2) so a reload, Back/Forward and a trip out to add a
@@ -786,7 +793,14 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
   const why = blocker()
 
+  // A second click while the first request is out made a second pipeline where nothing refused
+  // it, or set its refusal on a wizard already gone.
+  const [creating, setCreating] = useState(false)
+  const createStarted = useRef(false)
   const doCreate = async () => {
+    if (createStarted.current) return
+    createStarted.current = true
+    setCreating(true)
     setErrorFor('create', null)
     try {
       await api.createPipeline({
@@ -816,6 +830,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       onDone()
     } catch (e) {
       setErrorFor('create', errorMessage(e, 'Failed to create pipeline'))
+      createStarted.current = false
+      setCreating(false)
     }
   }
 
@@ -848,7 +864,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           sourceConns={sourceConns}
           destConns={destConns}
           connectors={connectors}
-          sourcesReady={connectorsLoaded}
+          catalogReady={connectorsLoaded}
           sourceConnId={sourceConnId}
           destConnId={destConnId}
           namespaceLabel={namespaceInfo?.label}
@@ -989,11 +1005,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         ) : (
           <button
             type="button"
-            disabled={Boolean(why)}
+            disabled={Boolean(why) || creating}
             aria-describedby={why ? 'wizard-why' : undefined}
             onClick={() => void doCreate()}
           >
-            Create pipeline
+            {creating ? 'Creating…' : 'Create pipeline'}
           </button>
         )}
         <button
