@@ -568,3 +568,28 @@ def test_an_empty_schema_setting_is_the_default_schema(pg_config):
         assert set(src.discover("users").columns) == {"id", "name"}
     finally:
         src.close()
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        None,
+        {"cursor_column": "id", "cursor_value": None, "inclusive": True},
+        {"cursor_column": "id", "cursor_value": None, "inclusive": True, "row_limit": 2, "key_columns": ["id"]},
+    ],
+)
+def test_a_read_that_has_ended_holds_no_lock_on_the_source_table(pg_config, state):
+    # #259: the read's transaction stayed open until close(), after the destination's merge, so
+    # the session held ACCESS SHARE on the table all that time and an ALTER TABLE waited behind it.
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text); "
+                     "INSERT INTO users VALUES (1, 'a'), (2, 'b'), (3, 'c')")
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        assert len(list(src.extract("users", state))) == (2 if state and "row_limit" in state else 3)
+
+        assert src._conn.get_transaction_status() == psycopg2.extensions.TRANSACTION_STATUS_IDLE
+        _exec(pg_config, "SET lock_timeout = '2s'; ALTER TABLE users ADD COLUMN note text")
+    finally:
+        src.close()
+

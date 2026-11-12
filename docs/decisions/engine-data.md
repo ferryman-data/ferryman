@@ -743,3 +743,9 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Found** while fixing #257, by reading (#337); neither was triggered. Blob Storage's "The watermark … isn't a value of" quoted the watermark, which is the highest cursor value read so far, in a `PipelineConfigError`, whose message `alerts.headline` sends as written. SQL Server's "paging … made no progress past" quoted the last row's key in a `RuntimeError`.
 - **Checked:** `headline` sends any other exception's line too, as `RuntimeError: <message>`, so the second reached alert channels as the first did.
 - **Now** the first names the kind of value (`json_values._kind`) and the second the key's columns.
+
+## A Postgres read ends its transaction when its rows are read (2026-11-12)
+
+- **Found in** the project review (#259), by trace: `_yield_rows` closed its cursor and nothing more, and the executor closes the source only in the run's `finally`. Through a 20-minute merge the source session sat idle in transaction holding `ACCESS SHARE` on the table; an `ALTER TABLE` waits behind that, and every query on the table then queues behind the waiting DDL.
+- **Now** `_yield_rows` rolls back after closing its cursor, guarded for a connection already broken. Tested on PostgreSQL 16 for a full, an incremental and a capped read: the session is idle and an `ALTER TABLE` with a 2-second `lock_timeout` goes through. The test fails without the rollback.
+- **Not measured:** how long a real merge held it. The CDC snapshot reads through the same method, so it ends there too.

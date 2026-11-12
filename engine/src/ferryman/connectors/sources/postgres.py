@@ -305,6 +305,13 @@ class PostgresSource(BaseSource):
                 )
         finally:
             cur.close()
+            # Ended here, not at close(): left open, the read's transaction held ACCESS SHARE on
+            # the source table through the whole destination merge, and an ALTER TABLE waiting
+            # behind it queued every query on the table (#259).
+            try:
+                self._conn.rollback()
+            except psycopg2.Error:
+                pass
 
     def row_cap_problem(self, read_options: dict) -> str | None:
         return None
