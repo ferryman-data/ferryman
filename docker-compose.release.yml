@@ -1,0 +1,127 @@
+# Ferryman from its published images (ghcr.io/ferryman-data/ferryman-*), on one machine.
+# Nothing here is built from this repository: the file works on its own, in any directory,
+# beside an .env file. It has no default secrets, and refuses to start without them.
+# docker-compose.yml is the development stack; this is not it.
+#
+#   docker compose -f docker-compose.release.yml up -d
+#   docker compose -f docker-compose.release.yml --profile seed run --rm seed   # first users, once
+#
+# The guide's Deployment page says what goes in .env, how to upgrade, and what this leaves to
+# you: TLS in front of the web port, and backups of the `pgdata` volume.
+
+# Its own project, so it never shares containers or the `pgdata` volume with the development
+# stack started from the same directory.
+name: ferryman-release
+
+x-engine-env: &engine-env
+  # The password goes into a URL: generate one of letters and digits only.
+  FERRYMAN_DB_URL: postgresql://postgres:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/ferryman
+  # Read by the API, the workers and the scheduler alike, so it lives here.
+  FERRYMAN_SECRET_KEY: ${FERRYMAN_SECRET_KEY:?set FERRYMAN_SECRET_KEY in .env}
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ferryman
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  # Runs to completion before the API, the scheduler and the workers start, on every `up`:
+  # after FERRYMAN_VERSION changes, that is the upgrade's migration.
+  migrate:
+    image: ghcr.io/ferryman-data/ferryman-api:${FERRYMAN_VERSION:?set FERRYMAN_VERSION in .env, as X.Y.Z}
+    command: alembic upgrade head
+    environment:
+      <<: *engine-env
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # The first users: one organization, an admin and a member. Safe to run again. Only with
+  # `--profile seed`; the script exits unless all four variables are set.
+  seed:
+    image: ghcr.io/ferryman-data/ferryman-api:${FERRYMAN_VERSION:?set FERRYMAN_VERSION in .env, as X.Y.Z}
+    profiles: ["seed"]
+    command: python scripts/seed.py
+    environment:
+      <<: *engine-env
+      FERRYMAN_SEED_EMAIL: ${FERRYMAN_SEED_EMAIL:-}
+      FERRYMAN_SEED_PASSWORD: ${FERRYMAN_SEED_PASSWORD:-}
+      FERRYMAN_SEED_MEMBER_EMAIL: ${FERRYMAN_SEED_MEMBER_EMAIL:-}
+      FERRYMAN_SEED_MEMBER_PASSWORD: ${FERRYMAN_SEED_MEMBER_PASSWORD:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    image: ghcr.io/ferryman-data/ferryman-api:${FERRYMAN_VERSION:?set FERRYMAN_VERSION in .env, as X.Y.Z}
+    restart: unless-stopped
+    environment:
+      <<: *engine-env
+      FERRYMAN_API_SESSION_SECRET: ${FERRYMAN_API_SESSION_SECRET:?set FERRYMAN_API_SESSION_SECRET in .env}
+      # The session cookie is Secure: the web port needs TLS in front of it. `false` only to
+      # try the stack over plain http on this machine.
+      FERRYMAN_API_SESSION_HTTPS_ONLY: ${FERRYMAN_API_SESSION_HTTPS_ONLY:-true}
+      # The web container's fixed address (below), whose X-Forwarded-For the API believes. A
+      # TLS proxy on this machine reaches the web container from the network's gateway: add
+      # 10.211.89.1 for it, and only then.
+      FERRYMAN_TRUSTED_PROXIES: ${FERRYMAN_TRUSTED_PROXIES:-10.211.89.10}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    image: ghcr.io/ferryman-data/ferryman-worker:${FERRYMAN_VERSION:?set FERRYMAN_VERSION in .env, as X.Y.Z}
+    restart: unless-stopped
+    # SIGTERM hands an extracting run back to the queue at the next batch; a merge already
+    # under way can't be interrupted, so give it time to finish before SIGKILL.
+    stop_grace_period: 2m
+    environment:
+      <<: *engine-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  scheduler:
+    image: ghcr.io/ferryman-data/ferryman-scheduler:${FERRYMAN_VERSION:?set FERRYMAN_VERSION in .env, as X.Y.Z}
+    restart: unless-stopped
+    environment:
+      <<: *engine-env
+      # Where people open the web app, so alerts can link to their pipeline.
+      FERRYMAN_PUBLIC_URL: ${FERRYMAN_PUBLIC_URL:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    image: ghcr.io/ferryman-data/ferryman-web:${FERRYMAN_VERSION:?set FERRYMAN_VERSION in .env, as X.Y.Z}
+    restart: unless-stopped
+    environment:
+      API_UPSTREAM: http://api:8000
+    # This machine only: a TLS proxy in front of it is what the network reaches.
+    ports:
+      - "127.0.0.1:${FERRYMAN_HTTP_PORT:-8080}:8080"
+    networks:
+      default:
+        ipv4_address: 10.211.89.10
+    depends_on:
+      - api
+
+# A fixed range, so the web container has the fixed address the API trusts as its proxy. Not
+# the development stack's range, so both can run on one machine.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.211.89.0/24
+
+volumes:
+  pgdata:
