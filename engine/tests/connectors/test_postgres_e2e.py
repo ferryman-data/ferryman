@@ -858,6 +858,40 @@ def test_cdc_primary_key_change_under_replica_identity_full(cdc_pg_config, sessi
     assert _ids(cdc_pg_config, "dst") == _ids(cdc_pg_config, "src") == [(1, "a2"), (20, "b")]
 
 
+def test_cdc_key_change_follows_the_pipeline_s_key_not_the_table_s_end_to_end(cdc_pg_config, session, tenant):
+    # #260: a key change is decided on the pipeline's key, which the executor hands the source.
+    # Here that is email, not the table's primary key: a changed id is the same row, updated,
+    # and a changed email leaves its old key, whose row must go.
+    src = psycopg2.connect(**cdc_pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.users (id int PRIMARY KEY, email text UNIQUE NOT NULL, name text)")
+        cur.execute("ALTER TABLE src.users REPLICA IDENTITY FULL")
+        cur.execute("INSERT INTO src.users VALUES (1, 'a@x', 'a'), (2, 'b@x', 'b'), (3, 'c@x', 'c')")
+    run = _pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "cdc-own-key",
+                    stream="users", delete_strategy=DeleteStrategy.HARD_DELETE)
+    pipeline = session.scalars(sa.select(Pipeline).where(Pipeline.name == "cdc-own-key")).one()
+    pipeline.primary_key_columns = ["email"]
+    session.commit()
+    run()
+    with src.cursor() as cur:
+        cur.execute("UPDATE src.users SET id = 10 WHERE email = 'a@x'")
+        cur.execute("UPDATE src.users SET email = 'b2@x' WHERE id = 2")
+        cur.execute("UPDATE src.users SET name = 'c2' WHERE id = 3")
+    run()
+    src.close()
+
+    rows = {}
+    check = psycopg2.connect(**cdc_pg_config)
+    with check.cursor() as cur:
+        for schema in ("src", "dst"):
+            cur.execute(f"SELECT id, email, name FROM {schema}.users ORDER BY email")
+            rows[schema] = cur.fetchall()
+    check.close()
+    assert rows["dst"] == rows["src"] == [(10, "a@x", "a"), (2, "b2@x", "b"), (3, "c@x", "c2")]
+
+
 def test_cdc_rejects_a_primary_key_outside_the_replica_identity_end_to_end(
     cdc_pg_config, session, tenant
 ):
