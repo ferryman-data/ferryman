@@ -295,6 +295,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - A `PipelineConfigError`'s message is that headline, so it names the file, row and column and the kind of value (`json_values._kind`), never the value.
   - Every send passes `check_url` and `check_endpoint`.
 - Record totals (`api/runs.py:_stats`) count successful runs only, summed by the server.
+- `GET /runs/{run_id}` returns a run as the lists do (`api/runs._serialize_page`): change one shape, change both.
 - `scripts/seed.py` has no default credentials and passes `role` explicitly.
 
 ## API (why: `docs/decisions/api.md`)

@@ -192,6 +192,8 @@ curl -H "Authorization: Bearer drk_…" https://ferryman.example.com/api/pipelin
 curl -X POST -H "Authorization: Bearer drk_…" https://ferryman.example.com/api/pipelines/<pipeline id>/runs
 ```
 
+Starting a run answers with the run, `id` included; read it again at `/api/runs/<run id>` until its `status` is `SUCCEEDED`, `FAILED`, `CANCELED` or `CONFIG_ERROR`. The run lists (`/api/runs`, `/api/pipelines/<pipeline id>/runs`) take `queued_after` and `queued_before` (ISO 8601 times, UTC when no offset is given; from the first up to, not including, the second) and `status`, which may be repeated.
+
 Only `Authorization: Bearer drk_…` is read as a key. Such a request is judged by the key alone (a session cookie is ignored) and needs no `X-Requested-With` header, which every other state-changing request must carry. Any other `Authorization` header, such as one a login proxy adds, is ignored and the session decides. Keys start with `drk_`, so a secret scanner can be given that pattern.
 
 The API describes itself at `/openapi.json`, with interactive documentation at `/docs` (through the web app, `/api/openapi.json` and `/api/docs`). Its **Try it out** sends requests with your browser session, so it can read but not change anything: a state-changing request needs the `X-Requested-With` header, which the documentation page doesn't send, and there is no field to enter an API key.

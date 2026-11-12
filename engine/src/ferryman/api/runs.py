@@ -129,19 +129,32 @@ def _serialize_page(session, runs) -> list[dict]:
     ]
 
 
+def _utc(moment: datetime) -> datetime:
+    # A time sent without an offset is UTC, as every time the API returns is.
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
+
+
 def list_runs(
-    session, tenant_id, pipeline_id=None, status=None, limit=DEFAULT_LIMIT, offset=0
+    session, tenant_id, pipeline_id=None, status=None, limit=DEFAULT_LIMIT, offset=0,
+    queued_after: datetime | None = None, queued_before: datetime | None = None,
 ) -> dict:
     limit, offset = page(limit, offset)
 
     filters = [PipelineRun.tenant_id == tenant_id]
     if pipeline_id is not None:
         filters.append(PipelineRun.pipeline_id == pipeline_id)
-    if status is not None:
-        try:
-            filters.append(PipelineRun.status == RunStatus(status))
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"Invalid status: {status}")
+    if status:
+        known = {s.value for s in RunStatus}
+        invalid = [s for s in status if s not in known]
+        if invalid:
+            raise HTTPException(status_code=400, detail=f"Invalid status: {', '.join(invalid)}")
+        filters.append(PipelineRun.status.in_([RunStatus(s) for s in status]))
+    # From queued_after up to, not including, queued_before: windows laid end to end miss no run
+    # and count none twice.
+    if queued_after is not None:
+        filters.append(PipelineRun.queued_at >= _utc(queued_after))
+    if queued_before is not None:
+        filters.append(PipelineRun.queued_at < _utc(queued_before))
 
     # total is the size of the whole filtered set, so the pager can show "x-y of N".
     total = session.scalar(select(func.count()).select_from(PipelineRun).where(*filters))
@@ -156,14 +169,25 @@ def list_runs(
 
 
 def list_pipeline_runs(
-    session, tenant_id, pipeline_id, status=None, limit=DEFAULT_LIMIT, offset=0
+    session, tenant_id, pipeline_id, status=None, limit=DEFAULT_LIMIT, offset=0,
+    queued_after: datetime | None = None, queued_before: datetime | None = None,
 ) -> dict:
     pipeline = session.get(Pipeline, pipeline_id)
     if pipeline is None or pipeline.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
     return list_runs(
-        session, tenant_id, pipeline_id=pipeline_id, status=status, limit=limit, offset=offset
+        session, tenant_id, pipeline_id=pipeline_id, status=status, limit=limit, offset=offset,
+        queued_after=queued_after, queued_before=queued_before,
     )
+
+
+def get_run(session, tenant_id, run_id) -> dict:
+    # As a list shows it, retry state and checkpoint view included: a script that queued a run
+    # reads it by the id it was given, where it had to page a list and search (#272).
+    run = session.get(PipelineRun, run_id)
+    if run is None or run.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return _serialize_page(session, [run])[0]
 
 
 def _stats(session, *scope) -> dict:

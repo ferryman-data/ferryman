@@ -299,3 +299,9 @@ Notes:
 - **Query parameters:** `namespace` is at most 255 characters and the Catalog's `name` 1,024, as `under` and `search` beside them, since a Delta table's name is a folder path.
 - **A blank new namespace** is now a 422 from the model, before the connect; it was the connector's 400 after it.
 - **Not done:** `read_config.columns`, `target_config` and connection settings are dicts checked by their own validators and were not in the issue.
+
+## A run is read by its id, and run lists filter by time (2026-11-12)
+
+- **Found in** the project review (#272), from the route table. `POST /pipelines/{id}/runs` returns a run's id and `POST /runs/{id}/cancel` takes one, but the only reads were the two paged lists: a script that queued a run had to page a list and search for it.
+- **Now** `GET /runs/{run_id}` (`runs:view`) returns the run exactly as a list item (`_serialize_page`), so `retry` and the checkpoint view match. The run lists take `queued_after` (inclusive) and `queued_before` (exclusive), so windows laid end to end neither miss nor repeat a run, and `status` may be repeated. A time with no offset is UTC.
+- **Not added:** single reads of users, roles, API keys and alert channels, which the issue left as a question. Nobody has asked for them.
