@@ -3255,7 +3255,12 @@ td.empty .empty-action {
   background: color-mix(in srgb, var(--bg) 72%, transparent);
   backdrop-filter: blur(2px);
 }
+/* A dialog taller than the window scrolls inside itself: with neither rule its title and its
+   buttons were off screen, top and bottom, and nothing scrolled (a phone in landscape, a long
+   list of pipelines, 400% zoom). The backdrop's padding keeps a margin around it. */
 .modal {
+  max-height: 100%;
+  overflow-y: auto;
   width: min(460px, 100%);
   padding: var(--space-6);
   background: var(--surface);
@@ -3375,11 +3380,19 @@ td.empty .empty-action {
 .modal-error {
   margin-top: var(--space-3);
 }
+/* Pinned to the dialog's bottom edge while its content scrolls under them, so a dialog can
+   always be confirmed or canceled. The negative bottom and margin put them over the dialog's
+   own padding, which their padding stands in for. */
 .modal-actions {
+  position: sticky;
+  bottom: calc(var(--space-6) * -1);
   display: flex;
   justify-content: flex-end;
   gap: var(--gap-actions);
-  margin-top: var(--space-6);
+  margin-top: var(--space-2);
+  margin-bottom: calc(var(--space-6) * -1);
+  padding: var(--space-4) 0 var(--space-6);
+  background: var(--surface);
 }
 /* The .toggle-field rule is scoped to .form; the modal reuses the control. */
 .modal label.toggle-field {
