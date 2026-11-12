@@ -90,6 +90,17 @@ test('icon button tooltips show on keyboard focus and explain a disabled button'
   // A disabled button fails Playwright's hover checks; the real pointer still lands on it.
   await run.hover({ force: true })
   await expect(tip).toHaveText('Pipeline is disabled')
+
+  // #309: aria-disabled, not disabled, so the keyboard still reaches the button, and its reason.
+  await page.mouse.move(0, 0)
+  await page.keyboard.press('Escape')
+  await expect(tip).toHaveCount(0)
+  await page.getByText('Disabled', { exact: true }).first().click()
+  for (let i = 0; i < 8 && !(await run.evaluate((el) => el === document.activeElement)); i++) {
+    await page.keyboard.press('Tab')
+  }
+  await expect(run).toBeFocused()
+  await expect(tip).toHaveText('Pipeline is disabled')
 })
 
 // A tooltip sits 6px above its button, over about 20px of the button in the row above, and it
