@@ -198,6 +198,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Primary buttons are neutral (`--primary-bg`/`--primary-fg`).
 - **Contrast:**
   - Text tokens keep at least 4.5:1 on `--bg`, `--surface`, `--surface-2` and `--highlight` in both themes, and the `--night-*` text on the night's surfaces; controls at least 3:1. Measure a new or changed token against all of them.
+  - A fill that is a mix is measured too, composited over each surface it sits on: `--surface-3` (tooltips), a chosen option card's `--accent-soft` wash, a tag's wash. `--muted` fails on the first two in the dark theme: text there is `--text-2`. The accent tag's ink is `--accent-2`.
   - Each theme block sets `color-scheme`.
 - **Fonts:** IBM Plex Sans for the interface and IBM Plex Mono for identifiers and figures. Only the numbers in a table are mono.
 - **Motion:** no decorative motion (no table-row wipe), and honor `prefers-reduced-motion`.

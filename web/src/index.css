@@ -218,7 +218,7 @@
   --chart-6: #05a873;
   --chart-7: #6250d6;
 
-  --accent: #4b790f; /* ≥4.5:1 on --surface-2 and on the --accent-soft tag fill */
+  --accent: #4b790f; /* ≥4.5:1 on --surface-2; on the --accent-soft tag fill only over --surface, so the tag's ink is --accent-2 */
   --accent-2: #3f6212;
   --accent-contrast: #ffffff;
   --accent-soft: rgba(75, 121, 15, 0.1);
@@ -1916,6 +1916,10 @@ table.grid td.last-run {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
 }
+/* On the chosen card's wash --muted is 3.69:1 in the dark theme (4.04:1 in the picker). */
+.option-card.on .d {
+  color: var(--text-2);
+}
 .option-card .why {
   display: block;
   color: var(--danger);
@@ -2312,8 +2316,11 @@ table.grid td.last-run {
 .name-cell .restricted-tag {
   margin-left: 0;
 }
+/* The darker accent ink: --accent on this wash fell to 4.05:1 over --bg and 4.13:1 on a
+   highlighted row in the light theme. --accent-2 is at least 5.19:1 on the wash over every
+   surface there, --surface-3 included, and 10:1 in the dark theme. */
 .tag.accent {
-  color: var(--accent);
+  color: var(--accent-2);
   background: var(--accent-soft);
 }
 /* Behavior tags (lib/behaviorTags.ts): the tone's ink on a 14% wash of it, mixed with
@@ -2739,8 +2746,9 @@ td.empty .empty-action {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
 }
+/* --text-2: --muted on --surface-3 is 4.36:1 in the dark theme. */
 .chart-tooltip .when {
-  color: var(--muted);
+  color: var(--text-2);
   margin-bottom: var(--space-1);
 }
 .chart-tooltip .name {
