@@ -725,3 +725,10 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Found in** the second review pass (#320): `index.css` had no `scroll-padding` or `scroll-margin`. Below 1024px the top bar is sticky, and the browser aligns what it scrolls into view to the page's edge, under the bar: the Catalog's pane when a table is chosen (`scrollIntoView({ block: 'start' })`), a control focused while tabbing back up a page (WCAG 2.4.11), the skip link's target.
 - **Now** the bar has a height token, `--topbar-h` (48px; it was its padding and content, about 45px), and in the drawer layout `html` has `scroll-padding-top` of that plus `--space-2`.
 - **Measured** in Chromium at 800px wide: the bar is 0 to 48px, and a pane scrolled to with `block: 'start'` lands at 56px. At 1280px, where there is no top bar, it lands at 0.
+
+## A failed request's reason is announced and comes into view (2026-11-12)
+
+- **Found in** the project review (#276), by reading; nothing rendered. 36 of the 49 `className="error…"` paragraphs had no role. A wrong password was visible but silent. A failed save on the connection form showed its reason above the first field, off screen from the Save button at the bottom of a form taller than a laptop's window: the button flipped back from "Saving…" and nothing else happened.
+- **Now** one component, `components/ErrorText`, renders every such reason: `role="alert"`, and scrolled into view (`block: 'nearest'`, so not at all when already visible) when it appears and when its text changes. 35 paragraphs became it, the page-load error on every list page and `PageState` among them. With the top bar's `scroll-padding-top` it stops below the bar.
+- **Left as a paragraph:** the edit form's caution about changing a primary key (`error small`), which is a warning shown with the choice, not a request's outcome.
+- **Scrolled into view, not moved beside the actions** as `ConfirmDialog` has it: the forms differ in where their actions sit, and one behavior covers all of them. Not checked with a screen reader (#246 covers that).

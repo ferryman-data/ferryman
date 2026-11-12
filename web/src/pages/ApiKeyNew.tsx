@@ -9,6 +9,7 @@ import { DEFAULT_EXPIRY_DAYS, EXPIRY_PRESETS, MAX_EXPIRY_DAYS, parseAddresses } 
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { CANT_GRANT_NOTE, groupPermissions, withImplied, withoutDependents } from '../lib/roles'
+import ErrorText from '../components/ErrorText'
 
 const CUSTOM = 'custom'
 
@@ -90,7 +91,7 @@ export default function ApiKeyNew() {
       <div className="page-head">
         <Breadcrumb trail={[{ label: 'API keys', to: '/admin/api-keys' }, { label: 'New API key' }]} />
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
       {/* Not before the permission list: the grid showed no boxes, and stayed empty under an error. */}
       {errors.catalog ? null : !catalog ? (
         <div className="muted">Loading…</div>
@@ -103,7 +104,7 @@ export default function ApiKeyNew() {
             if (!busy && !why) void create()
           }}
         >
-          {formError && <p className="error">{formError}</p>}
+          {formError && <ErrorText>{formError}</ErrorText>}
           <label>
             Name
             <input

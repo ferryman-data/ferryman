@@ -32,6 +32,7 @@ import { errorMessage, loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { clearDraft, loadDraft, saveDraft } from './draft'
 import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
+import ErrorText from '../components/ErrorText'
 
 // No source picked yet: one array, so the effect that reads it doesn't run on every render.
 const NO_STRATEGIES: string[] = []
@@ -869,7 +870,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           {stream && `${routeEndText(fromEnd)} → ${routeEndText(toEnd)} · `}step {step + 1}/{STEPS.length}
         </span>
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
       {connectionsLoaded && (sourceConns.length === 0 || destConns.length === 0) && (
         <p className="muted">
           A pipeline needs a source and a destination connection.{' '}

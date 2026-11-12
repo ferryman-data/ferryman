@@ -48,7 +48,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - Every API call goes through `api/client.ts` under `/api`. API routes themselves stay unprefixed.
 - `request()` sends `X-Requested-With`, flattens a 422 `detail`, and reports any 401 except login's through `onUnauthorized`.
 - A fetch whose inputs can change while it is in flight is latest-wins (`lib/latest.ts:useLatestRequest`).
-- Each of a page's requests has its own error slot (`lib/errorSlots.ts:useErrorSlots`).
+- Each of a page's requests has its own error slot (`lib/errorSlots.ts:useErrorSlots`). A request's failure is shown through `components/ErrorText` (an alert, scrolled into view), never a bare `<p className="error">`.
 - A page keyed by a route param renders an inner component with `key={id}`.
 - **Lists:**
   - A list is `null` until it loads.

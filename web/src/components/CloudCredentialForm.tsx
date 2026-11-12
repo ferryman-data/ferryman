@@ -5,6 +5,7 @@ import { PROVIDER_NAMES } from '../lib/cloud'
 import { loadFailed } from '../lib/errors'
 import FieldTip from './FieldTip'
 import { useToast } from '../toast/ToastContext'
+import ErrorText from './ErrorText'
 
 interface Field {
   key: string
@@ -131,7 +132,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
         if (editable && complete && !busy) void save()
       }}
     >
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
       {!editable && <p className="muted small">You can see this credential but not change it.</p>}
       {editing ? (
         <div className="field">
@@ -240,7 +241,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
             as part of "Everyone who can create connections". */}
         {restricted && (
           <div className="access-roles" role="group" aria-label="Roles that can use it">
-            {roleOptionsError && <p className="error">{roleOptionsError}</p>}
+            {roleOptionsError && <ErrorText>{roleOptionsError}</ErrorText>}
             {roleOptions?.map((option) => (
               <label key={option.key} className="perm">
                 <input

@@ -22,6 +22,7 @@ import { groupPermissions } from '../lib/roles'
 import { relativeTime, shortWhen } from '../lib/runs'
 import { useToast } from '../toast/ToastContext'
 import EmptyRow from '../components/EmptyRow'
+import ErrorText from '../components/ErrorText'
 
 export default function ApiKeys() {
   const can = useCan()
@@ -143,7 +144,7 @@ export default function ApiKeys() {
         )}
       </div>
 
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
 
       {(keys?.length ?? 0) > 0 && (
         <div className="table-filters">
@@ -436,7 +437,7 @@ function KeyDetails({
       </dl>
       <h3 className="kv-heading">Permissions</h3>
       {catalogError ? (
-        <p className="error">{catalogError}</p>
+        <ErrorText>{catalogError}</ErrorText>
       ) : !catalog ? (
         <p className="muted">Loading…</p>
       ) : (

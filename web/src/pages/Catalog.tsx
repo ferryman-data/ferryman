@@ -25,6 +25,7 @@ import { errorMessage, loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { shortWhen, statusLabel } from '../lib/runs'
 import { placeText, writesToText } from '../lib/target'
+import ErrorText from '../components/ErrorText'
 
 // A request the tree made for a node: what came back, or why it didn't.
 interface Load<T> {
@@ -175,7 +176,7 @@ export default function Catalog() {
           </span>
         </div>
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
       {groups !== null && groups.length === 0 ? (
         <div className="card">
           <p className="empty-t">No destination connections yet</p>
@@ -485,11 +486,11 @@ function Pane({
         {!conn.usable && (
           <p className="muted">You don't have access to this connection, so its tables aren't read.</p>
         )}
-        {nsLoad?.error && <p className="error">{nsLoad.error}</p>}
+        {nsLoad?.error && <ErrorText>{nsLoad.error}</ErrorText>}
         {can('pipelines:view') && (
           <>
             <h2 className="label">Tables Ferryman writes here</h2>
-            {written?.error && <p className="error">{written.error}</p>}
+            {written?.error && <ErrorText>{written.error}</ErrorText>}
             <div className="table-scroll">
               <table className="grid">
                 <thead>
@@ -542,7 +543,7 @@ function Pane({
           {namespaceLabel(catalog, conn.connector) ?? 'Namespace'} on {conn.name}. Row counts are the
           database's own estimates.
         </p>
-        {tLoad?.error && <p className="error">{tLoad.error}</p>}
+        {tLoad?.error && <ErrorText>{tLoad.error}</ErrorText>}
         {tLoad?.data?.cut && (
           <p className="muted small" role="status">
             The container holds more files than are listed: only the tables among the first files found show.
@@ -614,7 +615,7 @@ function Pane({
   return (
     <>
       <h2 className="mono">{placeText(selected.namespace, selected.table, separator)}</h2>
-      {dLoad?.error && <p className="error">{dLoad.error}</p>}
+      {dLoad?.error && <ErrorText>{dLoad.error}</ErrorText>}
       {!info && !dLoad?.error && <p className="muted">Loading…</p>}
       {info && (
         <>
@@ -714,7 +715,7 @@ function PipelineFacts({ id }: { id: string }) {
       .then(setPipeline)
       .catch((e) => setError(loadFailed('the pipeline', e)))
   }, [id])
-  if (error) return <p className="error">{error}</p>
+  if (error) return <ErrorText>{error}</ErrorText>
   if (!pipeline) return null
   return (
     <dl className="kv">

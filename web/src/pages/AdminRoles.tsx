@@ -4,6 +4,7 @@ import { api, type Role } from '../api/client'
 import { useCan } from '../auth/permissions'
 import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
+import ErrorText from '../components/ErrorText'
 
 export default function AdminRoles() {
   const can = useCan()
@@ -33,7 +34,7 @@ export default function AdminRoles() {
           </Link>
         )}
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
 
       <div className="table-scroll">
         <table className="grid">

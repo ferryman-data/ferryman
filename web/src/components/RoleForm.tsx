@@ -6,6 +6,7 @@ import { useToast } from '../toast/ToastContext'
 import ConfirmDialog from './ConfirmDialog'
 import DeleteButton from './DeleteButton'
 import { CANT_GRANT_NOTE, canGrant, groupPermissions, withImplied, withoutDependents } from '../lib/roles'
+import ErrorText from './ErrorText'
 
 interface Props {
   catalog: PermissionInfo[]
@@ -94,7 +95,7 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
             {lockedReason}
           </p>
         )}
-        {formError && <p className="error">{formError}</p>}
+        {formError && <ErrorText>{formError}</ErrorText>}
         <div className="role-fields">
           <label>
             Name

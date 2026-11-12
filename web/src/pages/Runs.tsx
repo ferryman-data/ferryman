@@ -10,6 +10,7 @@ import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
 import { isActive } from '../lib/runs'
 import { usePolling } from '../lib/usePolling'
+import ErrorText from '../components/ErrorText'
 
 export default function Runs() {
   const can = useCan()
@@ -76,7 +77,7 @@ export default function Runs() {
           </span>
         </div>
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
       <RunFilters
         statuses={options?.run_statuses ?? []}
         status={status}

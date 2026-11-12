@@ -25,6 +25,7 @@ import { loadFailed } from '../lib/errors'
 import { useCan } from '../auth/permissions'
 import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
 import { fromBeginningText } from '../lib/restart'
+import ErrorText from './ErrorText'
 
 // No connector catalog yet: one array, as in Wizard.tsx.
 const NO_STRATEGIES: string[] = []
@@ -352,7 +353,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         />
       )}
 
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
 
       <label>
         Name

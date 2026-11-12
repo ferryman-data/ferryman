@@ -15,6 +15,7 @@ import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
 import { newPasswordNote, newPasswordReady } from '../lib/password'
 import EmptyRow from '../components/EmptyRow'
+import ErrorText from '../components/ErrorText'
 
 export default function AdminUsers() {
   const { user: me } = useAuth()
@@ -166,7 +167,7 @@ export default function AdminUsers() {
         {can('users:create') && <button onClick={openCreate}>New user</button>}
       </div>
 
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
 
       <div className="table-scroll">
         <table className="grid">

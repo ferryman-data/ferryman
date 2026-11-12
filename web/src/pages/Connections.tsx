@@ -13,6 +13,7 @@ import { listStatus } from '../lib/listState'
 import { connectorName, namespaceLabel } from '../lib/connectors'
 import { useErrorSlots } from '../lib/errorSlots'
 import EmptyRow from '../components/EmptyRow'
+import ErrorText from '../components/ErrorText'
 
 const ROLE_WORDS = { source: 'Source', destination: 'Destination' } as const
 
@@ -109,7 +110,7 @@ export default function Connections() {
           </Link>
         )}
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
 
       <div className="table-scroll">
         <table className="grid">
