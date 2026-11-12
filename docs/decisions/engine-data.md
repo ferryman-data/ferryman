@@ -756,3 +756,9 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Now** `_register_lossless_types` returns the server's text (`ServerText`) for the built-in ranges, for their arrays whole, and for a time that starts `24:`; every other time is still a `datetime.time`. Other range types and multiranges have no psycopg2 caster and already arrived as text.
 - **A guard:** `_copy_field` raises on a `Range`, so the rendering can't come back through another source. It does not look inside a list.
 - **Tested** end to end for a full load, the destination's `::text` equal to the source's. The CDC half was read, not run: wal2json hands both over as text.
+
+## A folder level leaves out a folder with an empty name, and decodes an encoded one (2026-11-12)
+
+- **Found in** the project review (#262), by trace; not run against Storage. `_BlobService.level` took a folder's name with `rstrip("/")`. A blob named `a//b.csv` (a doubled slash from a path join) gives the folder `a//` under `a/`, which became `a`: the picker listed `a` under `a`, opening onto the same level again. `/x.csv` gave a top-level folder with no name.
+- **Now** exactly one trailing delimiter comes off, and a folder whose last segment is empty is left out: no stream can name it, since the source strips a folder's slashes.
+- **Encoded names:** the List Blobs reference says that from version 2021-02-12 a `Blob` or `BlobPrefix` `Name` holding a character XML can't carry (U+FFFE, U+FFFF) is percent-encoded and marked `Encoded="true"`. `blob._name` decodes a marked name, in the level and in every blob listing. From the reference only: no such name was listed from Storage, the page shows no sample and doesn't say how to decode, and whether such a blob can then be fetched by its decoded name was not tried (#244 covers real accounts).

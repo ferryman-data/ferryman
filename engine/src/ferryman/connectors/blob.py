@@ -248,7 +248,14 @@ class _BlobService:
             left = str(min(limit - len(folders) - seen, 5000))
             body, _ = self._fetch(container, {**query, "maxresults": left, **({"marker": marker} if marker else {})})
             root = ET.fromstring(body)
-            folders.extend(e.findtext("Name").rstrip("/") for e in root.iter("BlobPrefix"))
+            for element in root.iter("BlobPrefix"):
+                # Exactly the one delimiter the listing added. A name with an empty segment
+                # (a//b.csv, from a doubled slash in a path join) gives the folder "a//" under
+                # "a/": stripped of every slash it was "a" again, its own child, opening onto
+                # the same level without end. No stream names such a folder, so it is left out.
+                folder = _name(element).removesuffix("/")
+                if folder and not folder.endswith("/"):
+                    folders.append(folder)
             seen += sum(1 for _ in root.iter("Blob"))
             marker = root.findtext("NextMarker")
             if not marker or len(folders) + seen >= limit:
@@ -314,10 +321,19 @@ class _BlobService:
         return {"If-Match": blob.etag if blob.etag.startswith('"') else f'"{blob.etag}"'} if blob.etag else {}
 
 
+def _name(element: ET.Element) -> str:
+    # From service version 2021-02-12, a name holding a character XML can't carry (U+FFFE,
+    # U+FFFF) comes back percent-encoded, marked Encoded="true" (List Blobs reference); read as
+    # sent, it named no blob.
+    name = element.find("Name")
+    text = name.text or ""
+    return urllib.parse.unquote(text) if name.get("Encoded") == "true" else text
+
+
 def _blob_of(element: ET.Element) -> _Blob:
     props = element.find("Properties")
     return _Blob(
-        name=element.findtext("Name"),
+        name=_name(element),
         modified=parsedate_to_datetime(props.findtext("Last-Modified")),
         size=int(props.findtext("Content-Length") or 0),
         etag=props.findtext("Etag") or "",
