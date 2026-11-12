@@ -265,7 +265,8 @@ class BaseSource(ABC):
         return {}
 
     def cancel(self) -> None:
-        # Called from another thread when the run is past its time limit, to abort the call
+        # Called from another thread when the run is past its time limit or no longer this
+        # worker's (canceled, reclaimed), to abort the call
         # the run's thread is blocked in (it then raises there). Must be safe to call
         # concurrently with that call, and while nothing is running. Default: nothing to stop.
         pass

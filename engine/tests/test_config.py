@@ -62,6 +62,29 @@ def test_settings_reject_a_heartbeat_slower_than_the_stale_threshold(monkeypatch
         Settings()
 
 
+def test_settings_reject_a_heartbeat_over_half_the_stale_threshold(monkeypatch):
+    # One second under the threshold was allowed, so a single late beat re-queued a live run (#253).
+    monkeypatch.setenv("FERRYMAN_WORKER_HEARTBEAT_SECONDS", "30")
+    monkeypatch.setenv("FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS", "59")
+    with pytest.raises(ValueError, match="at most half"):
+        Settings()
+    monkeypatch.setenv("FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS", "60")
+    assert Settings().stale_claim_threshold_seconds == 60
+
+
+@pytest.mark.parametrize("name", [
+    "BATCH_SIZE", "WORKER_POLL_INTERVAL_SECONDS", "SCHEDULER_INTERVAL_SECONDS",
+    "STALE_CLAIM_THRESHOLD_SECONDS", "WORKER_HEARTBEAT_SECONDS",
+])
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_settings_reject_an_interval_or_batch_that_is_not_positive(monkeypatch, name, value):
+    # A negative scheduler interval ended the scheduler after each tick; a poll interval of 0
+    # had an idle worker query without pause.
+    monkeypatch.setenv(f"FERRYMAN_{name}", value)
+    with pytest.raises(ValueError, match=name.lower()):
+        Settings()
+
+
 def test_the_ops_port_defaults_to_9110(monkeypatch):
     monkeypatch.delenv("FERRYMAN_OPS_PORT", raising=False)
     assert Settings().ops_port == 9110

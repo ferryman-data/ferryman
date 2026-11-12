@@ -29,12 +29,12 @@ Before the rename to Ferryman the prefix was `DATAROUTE_`. Those names are never
 | `FERRYMAN_RUN_TIMEOUT_SECONDS` | `86400` | How long one run may take (24 hours) unless its pipeline sets a limit. A run past it is stopped, recorded FAILED and retried like any failure. The API reads it too, to name the default in the UI, so set it on the API and the workers alike. |
 | `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION` | `false` | Lets *destination* connections use Ferryman's own database server. Sources are always refused, and so is the schema holding Ferryman's tables. Set it on the API and the workers alike. |
 | `FERRYMAN_WORKER_ID` | the hostname | Identifies a worker. Give each worker process its own. |
-| `FERRYMAN_BATCH_SIZE` | `1000` | Records per staging batch. |
+| `FERRYMAN_BATCH_SIZE` | `1000` | Records per staging batch. Must be positive. |
 | `FERRYMAN_BLOB_READ_CONCURRENCY` | `8` | How many of a Blob Storage folder's files a run fetches at once, from `1` (one after another) to `64`. Each file up to 8 MiB is fetched whole, ahead of the read, over a kept-open connection of its own; rows still arrive in the folder's order. Raise it for a folder of many small files far from the worker; lower it if Storage answers 503 (busy). Workers only. |
-| `FERRYMAN_WORKER_POLL_INTERVAL_SECONDS` | `5` | How often an idle worker looks for work. |
-| `FERRYMAN_WORKER_HEARTBEAT_SECONDS` | `30` | How often a running worker renews its claim. Must be positive and below the stale threshold, or the process refuses to start. |
-| `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS` | `600` | A run whose worker stops renewing its claim for this long is re-queued, which counts as an attempt. |
-| `FERRYMAN_SCHEDULER_INTERVAL_SECONDS` | `10` | How often the scheduler ticks. |
+| `FERRYMAN_WORKER_POLL_INTERVAL_SECONDS` | `5` | How often an idle worker looks for work. Must be positive. |
+| `FERRYMAN_WORKER_HEARTBEAT_SECONDS` | `30` | How often a running worker renews its claim. Must be positive and at most half the stale threshold, or the process refuses to start. The workers read this and the scheduler reads the threshold, and each checks only its own environment: set both, alike, on both. |
+| `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS` | `600` | A run whose worker stops renewing its claim for this long is re-queued, which counts as an attempt. Must be at least twice the heartbeat; set on the workers too (see the heartbeat). |
+| `FERRYMAN_SCHEDULER_INTERVAL_SECONDS` | `10` | How often the scheduler ticks. Must be positive; keep it well under the heartbeat, so the scheduler notices when the database was unreachable. |
 
 **Scheduler: history and alerts**
 

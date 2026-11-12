@@ -122,7 +122,7 @@ Ferryman moves tables between databases on a schedule, through a database-backed
   - a new connector, in `docs/site/connectors.md`;
   - a new metric, in the Metrics table in `docs/site/deployment.md`;
   - a new route, in `tests/api/test_route_permissions.py`.
-- **Deployment settings** read by both the API and the workers (`FERRYMAN_RUN_TIMEOUT_SECONDS`, `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION`) are set on both.
+- **Deployment settings** read by both the API and the workers (`FERRYMAN_RUN_TIMEOUT_SECONDS`, `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION`) are set on both; so are the workers' `FERRYMAN_WORKER_HEARTBEAT_SECONDS` and the scheduler's `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS`, on workers and scheduler.
 - **Review instructions:** `.github/copilot-instructions.md` points Copilot's reviews at the invariants and pairs above. Change it when they change.
 - **The guide:** `docs/site/` is the one place behavior is described for users and operators. Keep it accurate when behavior changes. `README.md` is the repository's front door: what Ferryman is, links into the guide, and how to contribute; never a second copy of a page.
 

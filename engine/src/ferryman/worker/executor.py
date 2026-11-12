@@ -235,6 +235,7 @@ class RunExecutor:
                     if limit else ""
                 ),
                 on_timeout=lambda: _cancel_calls(connectors),
+                on_lost=lambda: _cancel_calls(connectors),
             )
             heartbeat.start()
 
@@ -441,14 +442,19 @@ class RunExecutor:
                     refill=prepared.refill,
                 )
 
+            # A count a driver reports as negative is "unknown" (-1), which is None here: stored
+            # as it came, it was subtracted from the totals the API sums.
+            changed = {
+                kind: count if count is None or count >= 0 else None
+                for kind in ("inserted", "updated", "deleted")
+                for count in (getattr(result, f"records_{kind}"),)
+            }
             succeeded = {
                 "status": RunStatus.SUCCEEDED,
                 "completed_at": datetime.now(timezone.utc),
                 "records_written": result.records_written,
                 "records_skipped": result.records_skipped,
-                "records_inserted": result.records_inserted,
-                "records_updated": result.records_updated,
-                "records_deleted": result.records_deleted,
+                **{f"records_{kind}": changed[kind] for kind in changed},
             }
             if pipeline.read_strategy in CHANGE_READS:
                 cp = source.checkpoint()
@@ -481,11 +487,14 @@ class RunExecutor:
             self._set_run(run_id, token, **succeeded)
             finished = True
             outcome = "succeeded"
-            ROWS.labels("extracted").inc(records_extracted)
-            for kind in ("inserted", "updated", "deleted"):
-                count = getattr(result, f"records_{kind}")
-                if count is not None:
-                    ROWS.labels(kind).inc(count)
+            # The run is recorded: nothing from here on may fail it.
+            try:
+                ROWS.labels("extracted").inc(records_extracted)
+                for kind, count in changed.items():
+                    if count is not None:
+                        ROWS.labels(kind).inc(count)
+            except Exception:
+                log.warning("Run %s: could not count its rows", run_id, exc_info=True)
             # Nothing reads staging once the apply has committed (a retry re-extracts into a
             # new one). Left until another pipeline's run in the schema dropped it, a pipeline
             # alone in its schema kept a second copy of its last load there for good.
@@ -511,11 +520,21 @@ class RunExecutor:
             log.warning("Run stopped on a configuration error: %s", exc)
             finished = self._finish(run_id, token, RunStatus.CONFIG_ERROR, traceback.format_exc())
 
-        except Exception:
+        except (KeyboardInterrupt, SystemExit):
+            raise
+
+        # Not only Exception: a Rust panic inside a connector's library (delta-rs) arrives as a
+        # BaseException, and one that went by left the run active and ended the worker.
+        except BaseException:
             if heartbeat is not None and heartbeat.timed_out:
                 # The canceled call raising: the run is already recorded FAILED, and this
                 # finish only finds its claim revoked.
                 outcome = "timed_out"
+                self._session.rollback()
+            elif heartbeat is not None and heartbeat.lost:
+                # The same, for a run canceled or reclaimed while a call was blocked: whoever
+                # took the claim recorded what became of the run.
+                outcome = "claim_lost"
                 self._session.rollback()
             else:
                 outcome = "failed"
@@ -604,9 +623,15 @@ class RunExecutor:
             )
 
     def _set_run(self, run_id: uuid.UUID, token: uuid.UUID | None, **values) -> None:
+        # Fenced on the token, and on an active status as every other writer of a terminal
+        # status is: a run that ended, by this executor included, is never rewritten.
         result = self._session.execute(
             sa.update(PipelineRun)
-            .where(PipelineRun.id == run_id, PipelineRun.claim_token == token)
+            .where(
+                PipelineRun.id == run_id,
+                PipelineRun.claim_token == token,
+                PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
+            )
             .values(**values)
             .execution_options(synchronize_session=False)
         )

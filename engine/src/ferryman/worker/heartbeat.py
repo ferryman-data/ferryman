@@ -44,12 +44,14 @@ class ClaimHeartbeat:
         deadline: float | None = None,
         timeout_message: str = "",
         on_timeout: Callable[[], None] | None = None,
+        on_lost: Callable[[], None] | None = None,
     ) -> None:
         self._engine = engine
         self._on_beat = on_beat
         self._deadline = deadline
         self._timeout_message = timeout_message
         self._on_timeout = on_timeout
+        self._on_lost = on_lost
         self._timed_out = threading.Event()
         self._run_id = run_id
         self._claim_token = claim_token
@@ -162,5 +164,14 @@ class ClaimHeartbeat:
             if self._on_beat is not None:
                 self._on_beat()
             if self.lost:
-                log.warning("Run %s was claimed by another worker", self._run_id)
+                # Canceled, or reclaimed by the sweep. The executor reads this only between
+                # records: the call it is blocked in (a merge of hours) is interrupted here,
+                # as a run past its time limit is, or it would run to its end and commit for
+                # a run nobody owns, with the worker claiming nothing else meanwhile.
+                log.warning("Run %s is no longer this worker's; stopping its work", self._run_id)
+                if self._on_lost is not None:
+                    try:
+                        self._on_lost()
+                    except Exception:
+                        log.exception("Run %s: could not cancel its connectors' calls", self._run_id)
                 return

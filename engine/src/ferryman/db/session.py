@@ -1,3 +1,6 @@
+from datetime import datetime, timezone
+
+import sqlalchemy as sa
 from sqlalchemy import create_engine, Engine
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker, Session
@@ -24,3 +27,13 @@ def build_engine(db_url: str) -> Engine:
 
 def build_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(bind=engine, class_=Session)
+
+
+def database_now(session: Session) -> datetime:
+    # The control plane's own clock, for a stamp that orders rows written by different
+    # processes (a run's queued_at: the API and the scheduler both queue runs, and "the latest
+    # run" is read by that order). The wall clock, not the transaction's start. SQLite, in the
+    # tests, has one process and no clock finer than a second: there it is this process's.
+    if session.get_bind().dialect.name == "postgresql":
+        return session.scalar(sa.select(sa.func.clock_timestamp()))
+    return datetime.now(timezone.utc)

@@ -22,13 +22,17 @@ class Settings(BaseSettings):
     # Read when Settings is created, not when the module loads: a host renamed since the
     # process started would otherwise keep its old name as its worker id.
     worker_id: str = Field(default_factory=lambda: socket.gethostname())
-    batch_size: int = 1000
-    worker_poll_interval_seconds: int = 5
-    scheduler_interval_seconds: int = 10
-    stale_claim_threshold_seconds: int = 600  # 10 minutes
-    # How often a running worker refreshes its claim. Must stay well under the threshold
-    # above, or the scheduler re-queues live runs and a second worker picks them up.
-    worker_heartbeat_seconds: int = 30
+    # Positive, each of them: a negative scheduler interval ended the scheduler after one tick
+    # (time.sleep refuses it, outside the loop's handler), and a poll interval of 0 had an idle
+    # worker query the queue without pause.
+    batch_size: int = Field(default=1000, gt=0)
+    worker_poll_interval_seconds: int = Field(default=5, gt=0)
+    scheduler_interval_seconds: int = Field(default=10, gt=0)
+    stale_claim_threshold_seconds: int = Field(default=600, gt=0)  # 10 minutes
+    # How often a running worker refreshes its claim. At most half the threshold above, so one
+    # late beat never has the scheduler re-queue a live run for a second worker. The worker
+    # reads this and the scheduler the threshold: set both on both.
+    worker_heartbeat_seconds: int = Field(default=30, gt=0)
     # Fernet key for the encrypted `secrets` table (DbSecretResolver). env-var for v1;
     # swap to KMS later. None until the API/secret store is wired (Phase 2).
     secret_key: str | None = None
@@ -98,9 +102,9 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _heartbeat_inside_stale_threshold(self) -> "Settings":
-        if not 0 < self.worker_heartbeat_seconds < self.stale_claim_threshold_seconds:
+        if self.worker_heartbeat_seconds * 2 > self.stale_claim_threshold_seconds:
             raise ValueError(
-                "worker_heartbeat_seconds must be positive and below "
+                "worker_heartbeat_seconds must be at most half of "
                 "stale_claim_threshold_seconds"
             )
         return self

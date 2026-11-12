@@ -37,7 +37,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Every new model is imported in `db/models/__init__.py`, `alembic/env.py` and `tests/conftest.py`.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0035` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0036` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets, clears or reads it: the one-active-run index is the guard.
@@ -233,7 +233,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Extract into staging first; never touch the final table while extracting.
 - **Claim and fencing:**
   - A claim is a status-guarded `UPDATE` plus a `RunClaim` insert and a fresh `claim_token`.
-  - Every executor write to its run is `WHERE id AND claim_token` (`_set_run`). A mismatch means the claim was lost: write nothing more.
+  - Every executor write to its run is `WHERE id AND claim_token` and an active status (`_set_run`). A mismatch means the claim was lost: write nothing more. Nothing after the SUCCEEDED commit may raise into the run's handlers.
   - Never fence on `worker_id`, and never assign a run's status through the ORM.
 - The heartbeat beats from its own thread and connection for the whole of `execute()`. It also enforces the run time limit through `expire()`.
 - **Terminal status:**
@@ -243,12 +243,13 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Failure classification:**
   - `PipelineConfigError` means `CONFIG_ERROR`, terminal.
   - Config checks run before `connect()`. The exceptions are the live-source checks in `validation.validate_source_stream` and the destination's `prepare_staging_table`.
-  - Any other exception means FAILED, retried.
+  - Any other exception means FAILED, retried: a `BaseException` too (a Rust panic from a connector's library), only `KeyboardInterrupt` and `SystemExit` excepted.
 - A run reads one pipeline config: the detached copy made at the start of `execute()`. Never read pipeline config through the session inside it.
 - **Stopping and reclaiming:**
   - A reclaim (stale sweep, `startup_cleanup`) goes through `reclaim_run`, is fenced on the token it read, and counts as an attempt.
+  - The sweep runs only once the scheduler has reached the database for half the stale threshold without a failed tick (`sweep_grace_seconds`): after an outage every claim is old, and each live worker gets one beat in first.
   - A graceful stop hands the run back to QUEUED without spending an attempt.
-  - Cancel clears the token and deletes the claim.
+  - Cancel clears the token and deletes the claim. The heartbeat that finds its claim gone cancels the connectors' calls (`on_lost`), as a run past its limit does: the executor reads `lost` only between records.
 - **Staging lock:**
   - The staging table is guarded by a session advisory lock until `close()` (Delta: a local staging directory per run, under an `flock`).
   - Cleanups go through `_housekeep`, where a failure is logged and never fails the run.
@@ -261,11 +262,12 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Scheduler:**
   - Isolate each pipeline and each tick.
   - Derive a run's slot from state every scheduler sees, never from `now`.
+  - A run's `queued_at` and a pipeline's `moved_at`, which is compared with it, are the database's clock (`db.session.database_now`), never the process's: the API and the scheduler both queue runs, and "the latest run" is read in that order.
   - Treat only a unique violation as a lost race.
   - Retries own a failed pipeline until `attempt > max_retries`.
   - `evaluator.upcoming_run` is the one rule for what runs next. A SUCCEEDED run whose checkpoint has a `resume` is followed at once (`continue`), whatever the schedule, while the pipeline is ACTIVE, no restart is pending and the run was queued since the pipeline's `moved_at`.
 - **Database guards:** the database enforces one active run per pipeline (`uix_pipeline_runs_one_active`) and one run per slot. The API and scheduler checks only give the friendly answer.
-- **Per-tick cost:** keep it to one indexed latest-run query per pipeline. Never a scan of run history.
+- **Per-tick cost:** keep it to one indexed latest-run query per pipeline. Never a scan of run history: the SLA check's latest success has its own partial index (`ix_pipeline_runs_succeeded`).
 
 ## Operations (why: `docs/decisions/operations.md`)
 

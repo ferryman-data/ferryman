@@ -13,6 +13,7 @@ from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.session import database_now
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
 
 _DEFAULT_LIMIT = 50
@@ -246,7 +247,7 @@ def trigger_run(session, tenant_id, pipeline_id) -> dict:
         status=RunStatus.QUEUED,
         attempt=1,
         scheduled_for=None,
-        queued_at=datetime.now(timezone.utc),
+        queued_at=database_now(session),
     )
     session.add(run)
     try:

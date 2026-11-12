@@ -295,6 +295,127 @@ def _stale_claimed_run(session, tenant, status=RunStatus.RUNNING, name="stale"):
     return run
 
 
+def test_the_sweep_waits_out_its_grace_after_the_database_was_unreachable(session, tenant, monkeypatch):
+    # While the control plane was away the workers' heartbeats failed with the scheduler's
+    # ticks, so every claim looked stale when it came back, and the first tick reclaimed live
+    # runs before any worker's next beat (#249).
+    from ferryman.scheduler import service
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock["now"])
+    run = _stale_claimed_run(session, tenant)
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600, sweep_grace_seconds=300)
+
+    svc.tick()
+    clock["now"] += 299
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.RUNNING and session.get(RunClaim, run.id) is not None
+
+    # A failed tick starts the wait again.
+    monkeypatch.setattr(svc, "_enqueue_due_runs", lambda: (_ for _ in ()).throw(RuntimeError("database gone")))
+    with pytest.raises(RuntimeError):
+        svc.tick()
+    monkeypatch.undo()
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock["now"])
+    clock["now"] += 10
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.RUNNING
+
+    # Still stale once the grace has passed: its worker really is gone.
+    clock["now"] += 300
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.QUEUED and session.get(RunClaim, run.id) is None
+
+
+def test_a_long_gap_between_good_ticks_starts_the_wait_again(session, tenant, monkeypatch):
+    # A tick blocked on the database for longer than the grace has seen nothing in that time,
+    # though it raised nothing (review of #343).
+    from ferryman.scheduler import service
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock["now"])
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600, sweep_grace_seconds=300)
+    svc.tick()
+    clock["now"] += 400
+    run = _stale_claimed_run(session, tenant)
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.RUNNING
+    clock["now"] += 300
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.QUEUED
+
+
+def test_ticks_spaced_wider_than_the_grace_still_sweep(session, tenant, monkeypatch):
+    # A 60-second interval beside a 30-second grace: every healthy tick looked like a long gap,
+    # the wait began again each time, and a dead worker's run was never reclaimed (review of #343).
+    from ferryman.scheduler import service
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock["now"])
+    run = _stale_claimed_run(session, tenant)
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=60, sweep_grace_seconds=30)
+    svc._interval = 60
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.RUNNING
+    clock["now"] += 60
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.QUEUED
+
+
+def test_a_tick_that_sat_blocked_longer_than_the_grace_starts_the_wait_again(session, tenant, monkeypatch):
+    # It raised nothing, so the wait it had already served stood, and the next tick swept ten
+    # seconds after the database answered (review of #343).
+    from ferryman.scheduler import service
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock["now"])
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600, sweep_grace_seconds=300)
+    svc._interval = 10
+    svc.tick()
+    clock["now"] += 310
+    svc.tick()
+
+    clock["now"] += 10
+    real = svc._enqueue_due_runs
+    monkeypatch.setattr(svc, "_enqueue_due_runs", lambda: (clock.__setitem__("now", clock["now"] + 700), real())[1])
+    svc.tick()
+    monkeypatch.setattr(svc, "_enqueue_due_runs", real)
+
+    run = _stale_claimed_run(session, tenant)
+    clock["now"] += 10
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.RUNNING
+    clock["now"] += 300
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.QUEUED
+
+
+def test_a_claim_refreshed_during_the_grace_is_left_alone(session, tenant, monkeypatch):
+    from ferryman.scheduler import service
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock["now"])
+    run = _stale_claimed_run(session, tenant)
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600, sweep_grace_seconds=300)
+    svc.tick()
+    # The worker's heartbeat, back with the database.
+    session.execute(sa.update(RunClaim).where(RunClaim.run_id == run.id).values(claimed_at=datetime.now(timezone.utc)))
+    session.commit()
+    clock["now"] += 300
+    svc.tick()
+    session.refresh(run)
+    assert run.status == RunStatus.RUNNING and session.get(RunClaim, run.id) is not None
+
+
 def test_sweep_revokes_the_claim_token(session, tenant):
     run = _stale_claimed_run(session, tenant)
     SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
@@ -746,6 +867,32 @@ def test_a_slot_another_scheduler_already_took_is_not_counted(session, tenant):
     before = _metric("ferryman_runs_enqueued_total", kind="scheduled")
     svc.tick()
     assert _metric("ferryman_runs_enqueued_total", kind="scheduled") == before
+
+
+def test_a_slot_refused_tick_after_tick_is_said_once(session, tenant, mocker):
+    # A run stamped by a clock ahead of the scheduler's stays "the latest" after the retry the
+    # scheduler queued has succeeded, so the same retry slot is planned and refused on every
+    # tick and the pipeline is never scheduled again, without a line logged (#251).
+    pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="skewed")
+    ahead = datetime.now(timezone.utc) + timedelta(seconds=30)
+    session.add(PipelineRun(
+        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.FAILED,
+        attempt=1, queued_at=ahead, completed_at=ahead, error_message="boom",
+    ))
+    session.commit()
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    svc.tick()
+    retry = session.scalars(
+        sa.select(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id, PipelineRun.attempt == 2)
+    ).one()
+    retry.status = RunStatus.SUCCEEDED
+    session.commit()
+
+    log = mocker.patch("ferryman.scheduler.service.log")
+    for _ in range(5):
+        svc.tick()
+    warnings = [c for c in log.warning.call_args_list if "refused" in c.args[0]]
+    assert len(warnings) == 1 and warnings[0].args[1] == pipeline.id
 
 
 def test_a_failed_tick_is_counted_and_a_good_one_timestamped(session):

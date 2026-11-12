@@ -11,6 +11,7 @@ from ferryman.db.models.alert import AlertDelivery
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.session import database_now
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
 from ferryman.alerts import check_key_expiry, check_sla
 from ferryman.ops import Progress
@@ -68,6 +69,9 @@ OLDEST_QUEUED_SECONDS = Gauge(
 )
 
 
+_REFUSALS_BEFORE_WARNING = 3
+
+
 def _is_unique_violation(exc: IntegrityError) -> bool:
     return getattr(exc.orig, "pgcode", None) == "23505" or "UNIQUE constraint failed" in str(exc.orig)
 
@@ -79,9 +83,20 @@ class SchedulerService:
         stale_claim_threshold_seconds: int = 600,
         run_retention_days: int = 0,
         audit_retention_days: int = 0,
+        sweep_grace_seconds: float = 0,
     ) -> None:
         self._session = session
         self._stale_threshold = stale_claim_threshold_seconds
+        # How long this scheduler must have reached the database without a failed tick before
+        # it reclaims a stale claim. While the database was away the workers' heartbeats
+        # failed too: every claim is old when it comes back, and the first tick ran before
+        # any worker's next beat. Long enough for one beat from each.
+        self._sweep_grace = sweep_grace_seconds
+        self._reaching_since: float | None = None
+        self._last_good_start: float | None = None
+        # How far apart run() spaces the ticks: a gap is only abnormal beyond it.
+        self._interval: float = 0
+        self._refused: dict = {}
         # Alert deliveries are kept as long as the runs they report.
         self._retention = {
             "pipeline_runs": run_retention_days,
@@ -98,6 +113,7 @@ class SchedulerService:
         shutdown: ShutdownFlag | None = None,
         progress: Progress | None = None,
     ) -> None:
+        self._interval = interval_seconds
         while not (shutdown is not None and shutdown.is_set()):
             if progress is not None:
                 progress.beat()
@@ -125,8 +141,30 @@ class SchedulerService:
     def tick(self) -> None:
         # The sweep first, so the pass reads each latest run as the sweep left it: a reclaimed run
         # is QUEUED again, or FAILED with no retry left, and the schedule takes over in this tick.
-        self._sweep_stale_claims()
-        self._enqueue_due_runs()
+        now = time.monotonic()
+        waits = self._sweep_grace > 0
+        # The wait is counted from a tick that finished, never from one starting, and starts
+        # again whenever this scheduler may have been blind for as long as the grace: the
+        # time since the last good tick began is more than the interval and the grace
+        # together. From its beginning, so a tick that itself sat blocked on the database
+        # counts; past the interval, so ticks spaced wider than the grace still sweep.
+        if waits and (
+            self._last_good_start is None
+            or now - self._last_good_start > self._interval + self._sweep_grace
+        ):
+            self._reaching_since = None
+        try:
+            if not waits or (
+                self._reaching_since is not None and now - self._reaching_since >= self._sweep_grace
+            ):
+                self._sweep_stale_claims()
+            self._enqueue_due_runs()
+        except Exception:
+            self._reaching_since = self._last_good_start = None
+            raise
+        self._last_good_start = now
+        if self._reaching_since is None:
+            self._reaching_since = time.monotonic()
 
     def observe_queue(self) -> None:
         counts = dict(
@@ -235,6 +273,19 @@ class SchedulerService:
 
         if self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt):
             RUNS_ENQUEUED.labels(plan.kind).inc()
+            self._refused.pop(pipeline.id, None)
+            return
+        # Losing a slot to another scheduler happens once. The same slot refused tick after
+        # tick means the plan never moves on (the run that took it isn't the latest this
+        # scheduler reads), and the pipeline is not being scheduled: said once, loudly.
+        slot, times = self._refused.get(pipeline.id, (plan.at, 0))
+        times = times + 1 if slot == plan.at else 1
+        self._refused[pipeline.id] = (plan.at, times)
+        if times == _REFUSALS_BEFORE_WARNING:
+            log.warning(
+                "Pipeline %s: the run planned for %s was refused %d ticks in a row; it is not "
+                "being scheduled", pipeline.id, plan.at.isoformat(), times,
+            )
 
     def _sweep_stale_claims(self) -> None:
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=self._stale_threshold)
@@ -291,7 +342,7 @@ class SchedulerService:
                     status=RunStatus.QUEUED,
                     attempt=attempt,
                     scheduled_for=scheduled_for,
-                    queued_at=datetime.now(timezone.utc),
+                    queued_at=database_now(self._session),
                 )
                 self._session.add(run)
             self._session.commit()

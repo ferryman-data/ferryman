@@ -1776,6 +1776,32 @@ def test_a_succeeded_run_is_counted_with_the_rows_it_moved(session, tenant):
         assert _metric("ferryman_rows_total", kind=kind) == before[kind] + moved
 
 
+def test_a_count_the_metrics_refuse_does_not_fail_a_run_that_succeeded(session, tenant):
+    # A driver's "count unknown" (-1): the counter raised after SUCCEEDED was committed, and the
+    # handler rewrote the run as FAILED, to be retried and alerted on with its data current (#247).
+    failed = _metric("ferryman_runs_finished_total", outcome="failed")
+    updated = _metric("ferryman_rows_total", kind="updated")
+    run = _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(
+        records_written=1, records_skipped=0, bytes_written=0, records_inserted=-1, records_updated=10,
+    ))
+    assert run.status == RunStatus.SUCCEEDED and run.error_message is None
+    assert _metric("ferryman_runs_finished_total", outcome="failed") == failed
+    # The count that is known still counts, and the unknown one is stored as unknown: a -1 on
+    # the run was subtracted from the totals the API sums.
+    assert _metric("ferryman_rows_total", kind="updated") == updated + 10
+    assert (run.records_inserted, run.records_updated) == (None, 10)
+    assert session.get(RunClaim, run.id) is None
+
+
+def test_a_run_that_ended_is_never_rewritten_by_its_own_executor(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    executor = RunExecutor(session=session, registry=MagicMock(), worker_id="w", batch_size=100)
+    executor._set_run(run.id, run.claim_token, status=RunStatus.SUCCEEDED)
+    assert executor._finish(run.id, run.claim_token, RunStatus.FAILED, "late") is False
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED and run.error_message is None
+
+
 def test_counts_a_destination_cannot_tell_are_not_counted_as_zero_rows(session, tenant):
     before = _metric("ferryman_rows_total", kind="inserted")
     _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(1, 0, 0))
@@ -1793,6 +1819,45 @@ def test_a_failed_run_is_counted_as_failed_and_moves_no_rows(session, tenant):
     assert run.status == RunStatus.FAILED
     assert _metric("ferryman_runs_finished_total", outcome="failed") == failed + 1
     assert _metric("ferryman_rows_total", kind="extracted") == extracted
+
+
+class _Panic(BaseException):
+    # As pyo3_runtime.PanicException is: not an Exception.
+    pass
+
+
+def test_a_panic_in_a_connector_fails_the_run_and_spares_the_worker(session, tenant):
+    # It passed `except Exception`, so no status was written, the claim stayed for the sweep and
+    # the worker process ended: four crashes ten minutes apart for one run (#248).
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    dst = fake_destination()
+    dst.merge_to_final.side_effect = _Panic("called `Option::unwrap()` on a `None` value")
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = dst
+    failed = _metric("ferryman_runs_finished_total", outcome="failed")
+
+    RunExecutor(session=session, registry=registry, worker_id="w", batch_size=100).execute(run.id)
+
+    session.refresh(run)
+    assert run.status == RunStatus.FAILED
+    assert "Option::unwrap" in run.error_message
+    assert session.get(RunClaim, run.id) is None
+    assert _metric("ferryman_runs_finished_total", outcome="failed") == failed + 1
+
+
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, SystemExit])
+def test_a_request_to_stop_the_process_is_not_taken_for_a_failed_run(session, tenant, stop):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    dst = fake_destination()
+    dst.merge_to_final.side_effect = stop()
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = dst
+    with pytest.raises(stop):
+        RunExecutor(session=session, registry=registry, worker_id="w", batch_size=100).execute(run.id)
+    session.refresh(run)
+    assert run.status == RunStatus.MERGING
 
 
 def test_a_misconfigured_run_is_counted_as_a_config_error(session, tenant):
@@ -1897,6 +1962,54 @@ def test_a_run_past_its_pipelines_time_limit_is_failed_and_its_blocked_call_canc
     fake_dst.cancel.assert_called_once()
     assert _metric("ferryman_runs_finished_total", outcome="timed_out") == timed_out + 1
     # Not reported as a failure of its own: the canceled call's error is the stop, not a cause.
+    log.exception.assert_not_called()
+
+
+def test_canceling_a_run_interrupts_the_call_it_is_blocked_in(file_session, mocker):
+    # The claim's loss was read only between records, so a canceled run's merge ran to its end
+    # and committed, the worker claiming nothing else meanwhile (#250).
+    import threading
+
+    from sqlalchemy.orm import Session
+
+    session, tenant = file_session
+    log = mocker.patch("ferryman.worker.executor.log")
+    mocker.patch("ferryman.worker.heartbeat.log")
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    interrupted = threading.Event()
+
+    def merge(**kw):
+        # What cancel_run does, from another connection, while the merge is in flight.
+        with Session(session.get_bind()) as other:
+            other.execute(
+                sa.update(PipelineRun).where(PipelineRun.id == run.id)
+                .values(status=RunStatus.CANCELED, claim_token=None)
+            )
+            other.execute(sa.delete(RunClaim).where(RunClaim.run_id == run.id))
+            other.commit()
+        if not interrupted.wait(10):
+            raise AssertionError("never interrupted")
+        raise RuntimeError("canceling statement due to user request")
+
+    fake_dst = fake_destination()
+    fake_dst.merge_to_final.side_effect = merge
+    fake_dst.cancel.side_effect = interrupted.set
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = fake_dst
+    lost = _metric("ferryman_runs_finished_total", outcome="claim_lost")
+    failed = _metric("ferryman_runs_finished_total", outcome="failed")
+
+    RunExecutor(
+        session=session, registry=registry, worker_id="w", heartbeat_interval_seconds=0.1,
+    ).execute(run.id)
+
+    session.expire_all()
+    after = session.get(PipelineRun, run.id)
+    assert after.status == RunStatus.CANCELED and after.error_message is None
+    fake_dst.cancel.assert_called_once()
+    assert _metric("ferryman_runs_finished_total", outcome="claim_lost") == lost + 1
+    assert _metric("ferryman_runs_finished_total", outcome="failed") == failed
     log.exception.assert_not_called()
 
 
