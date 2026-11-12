@@ -348,6 +348,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - CSRF: `X-Requested-With` on every non-GET request.
 - **Responses and limits:**
   - 422s return only `loc`/`msg`/`type`.
+  - A list that can grow without bound (runs, audit events, alert deliveries) returns `{items, total}` with `limit` and `offset`; a small bounded one (pipelines, connections, users, roles, keys) a bare array. Never change one into the other: it breaks every client (#273).
   - A paged list clamps `limit` and `offset` through `api/paging.page`, never refuses them.
   - A user-set string in a request model takes a bounded type from `schemas.py`, never a bare `str`: `Name`/`ShortName` for names of ours (trimmed), `Stream`/`ColumnName`/`Namespace` for the source's and destination's (never trimmed), `Description`. A string query parameter takes a `max_length`.
   - Login and key limits are in-process (`api/throttle.py`). Each counts a request before it is checked (`take`), never after, and keeps a bounded number of keys.
