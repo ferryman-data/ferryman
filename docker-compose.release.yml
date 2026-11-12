@@ -112,8 +112,12 @@ services:
     networks:
       default:
         ipv4_address: 10.211.89.10
+    # nginx resolves the API's name once, when it starts: when Compose replaces the API
+    # container, which may get another address, it restarts this one too.
     depends_on:
-      - api
+      api:
+        condition: service_started
+        restart: true
 
 # A fixed range, so the web container has the fixed address the API trusts as its proxy. Not
 # the development stack's range, so both can run on one machine.

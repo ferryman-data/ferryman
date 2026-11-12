@@ -145,6 +145,7 @@ The reproduction was `DATAROUTE_WORKER_HEARTBEAT_SECONDS=9999 DATAROUTE_SECRET_K
 - **Its own project name and network range** (`ferryman-release`, `10.211.89.0/24`), so it shares no containers, no `pgdata` volume and no addresses with the development stack started from the same directory.
 - **The migration runs on every `up`,** before the API, the scheduler and the workers, as the guide's upgrade order asks. The seed is behind a profile: it needs credentials, and the migration must not.
 - **The API trusts only the web container** by default. A TLS proxy on the host reaches it from the network's gateway, which the operator adds; the gateway isn't trusted by default because, with nothing in front, it is where every client arrives from.
+- **The web container restarts with the API** (`depends_on` with `restart: true`; review of #347). nginx resolves `API_UPSTREAM` once, at start, so an API recreated alone, after a changed setting, could come back on another address with nginx still sending to the old one. An upgrade recreated both anyway. This is why the file needs Compose 2.17.
 - **Left to the operator:** TLS, backups, and any setting beyond the ones it passes. No demo database and no SQL Server sample.
 - **Not run.** No Docker where it was written, and CI can't start it meaningfully: it would run the last release, not the change under test. The `workflows` job checks that it parses and resolves (`docker compose config`). A first real start is the maintainer's.
 - **Later:** a Helm chart, asked for at the same time and put after this.
