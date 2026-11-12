@@ -1865,7 +1865,8 @@ def test_the_cursor_is_one_of_the_tables_own_columns_that_order(delta):
         validate_source_stream(pipeline, source, schema)
     with pytest.raises(PipelineConfigError, match="t has no column 'flag' to read incrementally by"):
         _rows(source, "t", state=_cursor("flag", True))
-    with pytest.raises(PipelineConfigError, match="The watermark 'soon' isn't a value of t's at"):
+    # #337: the watermark is a row's value, and a PipelineConfigError's message goes out in alerts.
+    with pytest.raises(PipelineConfigError, match="^The watermark, text, isn't a value of t's at$"):
         _rows(source, "t", state=_cursor("at", "soon"))
 
 

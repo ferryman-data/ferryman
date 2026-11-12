@@ -1367,3 +1367,28 @@ def test_change_tracking_soft_deletes_through_a_run(ct_config, pg_config, sessio
     _mssql_exec(ct_config, f"INSERT INTO dbo.{table} VALUES (1, N'a2')")
     _run()
     assert _dst_rows() == [(1, "a2", False), (2, "bb", False), (3, "c", False)]
+
+
+def test_a_page_that_makes_no_progress_names_the_key_columns_never_a_row_s_values():
+    # #337: the message quoted the last row's key, and a failed run's message goes out in alerts.
+    class _SamePage:
+        description = [("id",), ("email",), ("id",), ("email",)]
+
+        def execute(self, *args):
+            pass
+
+        def fetchall(self):
+            return [(7, "ann@example.com", 7, "ann@example.com")]
+
+        def close(self):
+            pass
+
+    src = AzureSqlSource()
+    src._cursor = _SamePage
+    src._page_size = 1
+    order = [("id", "int", None), ("email", "nvarchar", None)]
+
+    with pytest.raises(RuntimeError) as failed:
+        list(src._extract_pages("people", "dbo", "people", order, None, lambda last: (None, [])))
+
+    assert str(failed.value) == "paging dbo.people made no progress past the last row's id, email"

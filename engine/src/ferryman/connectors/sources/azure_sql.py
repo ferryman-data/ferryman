@@ -603,8 +603,11 @@ class AzureSqlSource(BaseSource):
                 return
             next_last = list(rows[-1][-len(order):])
             if next_last == last:
+                # Named by its columns: `last` is a row's key, and a failed run's message goes
+                # out in alerts.
                 raise RuntimeError(
-                    f"paging {schema_name}.{table} made no progress past {last!r}"
+                    f"paging {schema_name}.{table} made no progress past the last row's "
+                    f"{', '.join(name for name, _, _ in order)}"
                 )
             last = next_last
             for row in rows:
