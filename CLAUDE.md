@@ -123,7 +123,7 @@ Ferryman moves tables between databases on a schedule, through a database-backed
   - a new metric, in the Metrics table in `docs/site/deployment.md`;
   - a new route, in `tests/api/test_route_permissions.py`.
 - **Deployment settings** read by both the API and the workers (`FERRYMAN_RUN_TIMEOUT_SECONDS`, `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION`) are set on both; so are the workers' `FERRYMAN_WORKER_HEARTBEAT_SECONDS` and the scheduler's `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS`, on workers and scheduler.
-- **Compose files:** `docker-compose.yml` builds the working tree, for development and the `e2e` job; `docker-compose.release.yml` runs the published images and never has a `build:` or a default secret. A new service, or a setting every deployment needs, goes in both, and in `docs/site/deployment.md`; a variable the release file reads, in `.example.env` too, which never holds a value that is a secret.
+- **Compose files:** `docker-compose.yml` builds the working tree, for development and the `e2e` job; `docker-compose.release.yml` runs the published images and never has a `build:` or a default secret. A new service, or a setting every deployment needs, goes in both, and in `docs/site/deployment.md`; a variable the release file reads, in `.env.example` too, which never holds a value that is a secret.
 - **Review instructions:** `.github/copilot-instructions.md` points Copilot's reviews at the invariants and pairs above. Change it when they change.
 - **The guide:** `docs/site/` is the one place behavior is described for users and operators. Keep it accurate when behavior changes. `README.md` is the repository's front door: what Ferryman is, links into the guide, and how to contribute; never a second copy of a page.
 
