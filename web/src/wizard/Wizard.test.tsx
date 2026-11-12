@@ -1443,6 +1443,27 @@ describe('Wizard destination target', () => {
     await waitFor(() => expect(document.querySelector('input[placeholder="orders"]')).not.toBeNull())
   }
 
+  it('lets the table name be emptied and typed afresh', async () => {
+    // Empty meant "the default", so deleting the last character brought `orders` back under
+    // the caret and typing went on the end of it: `orderscustomers` (#307).
+    await toDestination()
+    await waitFor(() => expect(tableInput().value).toBe('orders'))
+    fireEvent.change(tableInput(), { target: { value: '' } })
+    expect(tableInput().value).toBe('')
+    expect(await screen.findByText('Give the destination table a name.')).toBeInTheDocument()
+    expect(nextButton().disabled).toBe(true)
+    fireEvent.change(tableInput(), { target: { value: 'customers' } })
+    expect(tableInput().value).toBe('customers')
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+  })
+
+  it('goes back to the default table name when the route changes', async () => {
+    await toDestination()
+    fireEvent.change(tableInput(), { target: { value: '' } })
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
+    await waitFor(() => expect(tableInput().value).toBe('orders'))
+  })
+
   it("prefills the target schema from the source's and the table from the stream", async () => {
     await toDestination()
 

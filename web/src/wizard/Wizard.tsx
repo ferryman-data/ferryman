@@ -81,7 +81,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [destConnId, setDestConnId] = useState(draft.destConnId ?? '')
   // What the user typed for where to write; empty means the default derived from the route.
   const [destNsEdit, setDestNsEdit] = useState(draft.destNamespace ?? '')
-  const [destTableEdit, setDestTableEdit] = useState(draft.destTable ?? '')
+  // The table's name is null until it is typed in: an emptied field is the user's, and stays
+  // empty. Read as "the default", the last character deleted brought the default back under the
+  // caret, and typing a new name went on the end of it.
+  const [destTableEdit, setDestTableEdit] = useState<string | null>(draft.destTable ?? null)
   const [destNamespaces, setDestNamespaces] = useState<string[] | null>(null)
   const [targets, setTargets] = useState<WrittenTarget[]>([])
   const [creatingNs, setCreatingNs] = useState(false)
@@ -235,13 +238,13 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     sameName(ns, sourceNamespace) &&
     sameName(table, stream)
   const occupied = (ns: string, table: string) => Boolean(writtenBy(ns, table)) || isSourceTable(ns, table)
-  const baseTable = destTableEdit || defaultOf('table') || stream
+  const baseTable = destTableEdit ?? (defaultOf('table') || stream)
   // A default that another pipeline already writes, or that is the source table itself, gets the
   // source's namespace in front of it, if that is free; a typed name is the user's call and is
   // only reported.
   const suggestion = sourceNamespace ? `${sourceNamespace}_${baseTable}` : ''
   const targetTable =
-    destTableEdit ||
+    destTableEdit ??
     (occupied(targetNamespace, baseTable) && suggestion && !occupied(targetNamespace, suggestion)
       ? suggestion
       : baseTable)
@@ -495,7 +498,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // The defaults come from the route, so what was typed against the old one no longer applies.
   const resetTargetEdits = () => {
     setDestNsEdit('')
-    setDestTableEdit('')
+    setDestTableEdit(null)
   }
   const selectDest = (id: string) => {
     setDestConnId(id)

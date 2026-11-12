@@ -682,3 +682,12 @@ Three small faults of the wizard from the project review (#280), each by trace.
 - **A draft outlived the session that made it.** Only Create and Cancel cleared it, so after a sign-out or an expired session the next person to sign in in that tab was handed the last one's pipeline name, schedule and table. The draft is stored with its maker's user id and loaded only for them.
 - **Keyed, not cleared on sign-out:** the suggested fix was to clear it at logout and in the 401 handler. That also throws it away for the same person signing back in after a session expired mid-wizard, which is the case the draft is for.
 - **An unowned draft is dropped:** one written before this change is not restored.
+
+## The destination fields: a create field that stays, and a table name that can be emptied (2026-11-12)
+
+Two faults in `TargetFields` from the project review (#307), by trace.
+
+- **The create field hid itself by comparing names.** "Create a schema…" showed its name field while `adding` was set and the typed name differed from the chosen schema. Typing `public_staging` with `public` chosen passes through `public`: the field and its button unmounted on the sixth character, focus was lost, and choosing "Create a schema…" again did nothing, since `adding` was already true. After one schema was created the same comparison kept the field from opening for a second. The only creatable destinations (Postgres, SQL Server) both have a default schema, so a name beginning with the chosen one is the ordinary case. The field now closes when the create succeeds, and clears its name.
+- **Empty meant "the default" for the table's name.** The record above weighs that for the route's defaults; it didn't weigh typing. Deleting the last character of `orders` brought `orders` back under the caret, so typing `customers` after it gave `orderscustomers`, the field's placeholder could never show, and "Give the destination table a name." was unreachable. What the user typed is now `null` until they type: an emptied field stays empty and blocks Next with that sentence. A change of route still resets it to the default.
+- **The schema field is unchanged:** it is a select, with nothing to empty.
+- **In the draft** the table is `string | null`, so a reload keeps an emptied field empty.

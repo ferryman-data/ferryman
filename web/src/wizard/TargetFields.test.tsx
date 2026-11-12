@@ -122,6 +122,33 @@ describe('TargetFields', () => {
     expect(props.onCreateNamespace).toHaveBeenCalledWith('warehouse')
   })
 
+  it('keeps the name field while the name typed passes through the chosen one', async () => {
+    // On the way from `sales` to `sales_staging` the typed name equals the chosen schema; the
+    // field and its button vanished there, and choosing "Create a schema…" again did nothing (#307).
+    setup()
+    fireEvent.click(trigger('Schema') as HTMLElement)
+    fireEvent.click(await screen.findByRole('option', { name: 'Create a schema…' }))
+    const input = screen.getByLabelText('New schema name') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'sales' } })
+    expect(screen.getByLabelText('New schema name')).toBe(input)
+    fireEvent.change(input, { target: { value: 'sales_staging' } })
+    expect(screen.getByRole('button', { name: 'Create schema' })).toBeEnabled()
+  })
+
+  it('closes the name field once the schema is created, and opens it empty for another', async () => {
+    const props = setup()
+    fireEvent.click(trigger('Schema') as HTMLElement)
+    fireEvent.click(await screen.findByRole('option', { name: 'Create a schema…' }))
+    fireEvent.change(screen.getByLabelText('New schema name'), { target: { value: 'staging' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create schema' }))
+    await waitFor(() => expect(props.onCreateNamespace).toHaveBeenCalledWith('staging'))
+    await waitFor(() => expect(screen.queryByLabelText('New schema name')).toBeNull())
+
+    fireEvent.click(trigger('Schema') as HTMLElement)
+    fireEvent.click(await screen.findByRole('option', { name: 'Create a schema…' }))
+    expect((screen.getByLabelText('New schema name') as HTMLInputElement).value).toBe('')
+  })
+
   it('does not allow creating while a create is in flight', async () => {
     setup({ creating: true })
     fireEvent.click(trigger('Schema') as HTMLElement)

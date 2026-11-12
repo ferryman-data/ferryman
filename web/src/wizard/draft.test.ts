@@ -60,6 +60,13 @@ describe('wizard draft', () => {
     expect(loadDraft('u1')).toEqual({})
   })
 
+  it('keeps a table name that was emptied apart from one never typed', () => {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ owner: 'u1', destTable: '' }))
+    expect(loadDraft('u1')).toEqual({ destTable: '' })
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ owner: 'u1', destTable: null }))
+    expect(loadDraft('u1')).toEqual({ destTable: null })
+  })
+
   it('is only given back to the user who made it', () => {
     // The tab's storage outlives a session: the next person to sign in there got the last
     // one's pipeline name, schedule and table (#280).

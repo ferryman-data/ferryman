@@ -40,6 +40,11 @@ export default function TargetFields(p: Props) {
   // The missing-namespace notice just disappears on success, which read as nothing happening.
   const create = async (name: string) => {
     if (await p.onCreateNamespace(name)) {
+      // Closed here, by what happened. Hidden instead whenever the typed name equaled the
+      // chosen one, the field vanished mid-word on the way from `public` to `public_staging`,
+      // and "Create a schema…" did nothing the second time.
+      setAdding(false)
+      setNewName('')
       toast.success(`${p.namespaceLabel} '${name}' created on ${p.destinationName || 'the destination'}`)
     }
   }
@@ -47,8 +52,7 @@ export default function TargetFields(p: Props) {
   // The destination's word for a table ("folder" for a Delta table).
   const tableNoun = (p.schema?.properties?.table?.title ?? 'table').toLowerCase()
   const props = p.schema?.properties ?? {}
-  // Hides itself once the namespace it was creating is the one chosen.
-  const showCreate = adding && p.namespace !== newName.trim()
+  const showCreate = adding
   const over = (text: string) => p.nameLimit !== null && p.nameLimit.size(text) > p.nameLimit.max
   const tooLong = (what: string, text: string) =>
     `${what} name is ${p.nameLimit?.size(text)} ${p.nameLimit?.unit}; this destination allows ${p.nameLimit?.max}.`

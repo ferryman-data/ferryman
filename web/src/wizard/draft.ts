@@ -3,9 +3,10 @@ export type WizardDraft = {
   namespace: string
   stream: string
   destConnId: string
-  // What the user typed for where to write; empty means the wizard's default.
+  // What the user typed for where to write; empty means the wizard's default. The table is null
+  // until it is typed in, so an emptied field is kept empty.
   destNamespace: string
-  destTable: string
+  destTable: string | null
   // The read settings the user changed (a folder's file format); the rest come from the server.
   readOptions: Record<string, string | boolean>
   readStrategy: string
@@ -32,33 +33,35 @@ export type WizardDraft = {
 
 export const DRAFT_KEY = 'dr-pipeline-draft'
 
-const KINDS: Record<keyof WizardDraft, 'string' | 'number' | 'number?' | 'boolean' | 'strings' | 'options'> =
-  {
-    sourceConnId: 'string',
-    namespace: 'string',
-    stream: 'string',
-    destConnId: 'string',
-    destNamespace: 'string',
-    destTable: 'string',
-    readOptions: 'options',
-    readStrategy: 'string',
-    cursorColumn: 'string',
-    writeMode: 'string',
-    deleteStrategy: 'string',
-    typeChange: 'string',
-    primaryKey: 'strings',
-    leftOut: 'strings',
-    scheduleType: 'string',
-    intervalSeconds: 'number',
-    slaSeconds: 'number',
-    minIntervalSeconds: 'number',
-    runTimeoutSeconds: 'number?',
-    maxRowsPerRun: 'number?',
-    maxRetries: 'number',
-    retryDelaySeconds: 'number',
-    name: 'string',
-    nameTouched: 'boolean',
-  }
+const KINDS: Record<
+  keyof WizardDraft,
+  'string' | 'string?' | 'number' | 'number?' | 'boolean' | 'strings' | 'options'
+> = {
+  sourceConnId: 'string',
+  namespace: 'string',
+  stream: 'string',
+  destConnId: 'string',
+  destNamespace: 'string',
+  destTable: 'string?',
+  readOptions: 'options',
+  readStrategy: 'string',
+  cursorColumn: 'string',
+  writeMode: 'string',
+  deleteStrategy: 'string',
+  typeChange: 'string',
+  primaryKey: 'strings',
+  leftOut: 'strings',
+  scheduleType: 'string',
+  intervalSeconds: 'number',
+  slaSeconds: 'number',
+  minIntervalSeconds: 'number',
+  runTimeoutSeconds: 'number?',
+  maxRowsPerRun: 'number?',
+  maxRetries: 'number',
+  retryDelaySeconds: 'number',
+  name: 'string',
+  nameTouched: 'boolean',
+}
 
 function fits(kind: (typeof KINDS)[keyof WizardDraft], v: unknown): boolean {
   if (kind === 'strings') return Array.isArray(v) && v.every((x) => typeof x === 'string')
@@ -70,6 +73,7 @@ function fits(kind: (typeof KINDS)[keyof WizardDraft], v: unknown): boolean {
       Object.values(v).every((x) => typeof x === 'string' || typeof x === 'boolean')
     )
   if (kind === 'number?') return v === null || typeof v === 'number'
+  if (kind === 'string?') return v === null || typeof v === 'string'
   return typeof v === kind
 }
 
