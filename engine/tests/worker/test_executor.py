@@ -1786,8 +1786,10 @@ def test_a_count_the_metrics_refuse_does_not_fail_a_run_that_succeeded(session, 
     ))
     assert run.status == RunStatus.SUCCEEDED and run.error_message is None
     assert _metric("ferryman_runs_finished_total", outcome="failed") == failed
-    # The count that is known still counts.
+    # The count that is known still counts, and the unknown one is stored as unknown: a -1 on
+    # the run was subtracted from the totals the API sums.
     assert _metric("ferryman_rows_total", kind="updated") == updated + 10
+    assert (run.records_inserted, run.records_updated) == (None, 10)
     assert session.get(RunClaim, run.id) is None
 
 

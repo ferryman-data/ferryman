@@ -442,14 +442,19 @@ class RunExecutor:
                     refill=prepared.refill,
                 )
 
+            # A count a driver reports as negative is "unknown" (-1), which is None here: stored
+            # as it came, it was subtracted from the totals the API sums.
+            changed = {
+                kind: count if count is None or count >= 0 else None
+                for kind in ("inserted", "updated", "deleted")
+                for count in (getattr(result, f"records_{kind}"),)
+            }
             succeeded = {
                 "status": RunStatus.SUCCEEDED,
                 "completed_at": datetime.now(timezone.utc),
                 "records_written": result.records_written,
                 "records_skipped": result.records_skipped,
-                "records_inserted": result.records_inserted,
-                "records_updated": result.records_updated,
-                "records_deleted": result.records_deleted,
+                **{f"records_{kind}": changed[kind] for kind in changed},
             }
             if pipeline.read_strategy in CHANGE_READS:
                 cp = source.checkpoint()
@@ -482,14 +487,11 @@ class RunExecutor:
             self._set_run(run_id, token, **succeeded)
             finished = True
             outcome = "succeeded"
-            # The run is recorded: nothing from here on may fail it. A counter refuses a
-            # negative amount, which a driver's "count unknown" (-1) is: left out like None,
-            # one by one, so the counts that are known still count.
+            # The run is recorded: nothing from here on may fail it.
             try:
                 ROWS.labels("extracted").inc(records_extracted)
-                for kind in ("inserted", "updated", "deleted"):
-                    count = getattr(result, f"records_{kind}")
-                    if count is not None and count >= 0:
+                for kind, count in changed.items():
+                    if count is not None:
                         ROWS.labels(kind).inc(count)
             except Exception:
                 log.warning("Run %s: could not count its rows", run_id, exc_info=True)
