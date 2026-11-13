@@ -64,6 +64,9 @@ describe('useTheme', () => {
       expect(getTheme()).toBe('dark')
       expect(() => applyTheme('light')).not.toThrow()
       expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+      // Review of #360: Layout remounts after a sign-in, and read dark again while the page
+      // was light, so the switch offered light and its first click changed nothing.
+      expect(renderHook(() => useTheme()).result.current.theme).toBe('light')
     } finally {
       vi.restoreAllMocks()
     }

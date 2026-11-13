@@ -5,12 +5,14 @@ export type Theme = 'dark' | 'light'
 
 // Storage can throw on every access: a private window, a browser set to block site data, a
 // sandboxed frame. main.tsx reads the theme before it renders anything, so an unguarded read
-// left the page blank. Without storage the theme is dark, and a change lasts until reload.
+// left the page blank. Without storage the theme is the one the page already shows, dark at
+// first, and a change lasts until reload: read as dark again when Layout remounts after a
+// sign-in, the switch offered the theme already on screen.
 export function getTheme(): Theme {
   try {
     return localStorage.getItem(KEY) === 'light' ? 'light' : 'dark'
   } catch {
-    return 'dark'
+    return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark'
   }
 }
 

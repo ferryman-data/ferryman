@@ -2185,6 +2185,12 @@ table.grid td.last-run {
 .form label.perm input:disabled + span {
   color: var(--muted);
 }
+.perm-moved {
+  margin: 0;
+}
+.perm-moved:not(:empty) {
+  margin-top: var(--space-3);
+}
 .roles-editor .actions {
   padding-top: var(--space-4);
   border-top: 1px solid var(--border);

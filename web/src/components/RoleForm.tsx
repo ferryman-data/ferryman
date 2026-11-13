@@ -141,31 +141,33 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
             {CANT_GRANT_NOTE}
           </span>
         )}
-        <div className="perm-groups">
-          {groupPermissions(catalog).map((group) => (
-            <fieldset key={group.label} className="perm-group">
-              <legend>{group.label}</legend>
-              {group.items.map((item) => (
-                <label key={item.permission} className="perm">
-                  <input
-                    type="checkbox"
-                    aria-label={item.description}
-                    checked={perms.has(item.permission)}
-                    disabled={!editable || !mine.includes(item.permission)}
-                    aria-describedby={editable && !mine.includes(item.permission) ? noteId : undefined}
-                    onChange={() => toggle(item.permission)}
-                  />
-                  <span>{item.description}</span>
-                </label>
-              ))}
-            </fieldset>
-          ))}
-        </div>
-        {moved && (
-          <p className="muted small" role="status">
+        <div>
+          <div className="perm-groups">
+            {groupPermissions(catalog).map((group) => (
+              <fieldset key={group.label} className="perm-group">
+                <legend>{group.label}</legend>
+                {group.items.map((item) => (
+                  <label key={item.permission} className="perm">
+                    <input
+                      type="checkbox"
+                      aria-label={item.description}
+                      checked={perms.has(item.permission)}
+                      disabled={!editable || !mine.includes(item.permission)}
+                      aria-describedby={editable && !mine.includes(item.permission) ? noteId : undefined}
+                      onChange={() => toggle(item.permission)}
+                    />
+                    <span>{item.description}</span>
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+          </div>
+          {/* Always here, empty until a tick moves other boxes: a status that arrives already
+              holding its text is not reliably announced. */}
+          <p className="muted small perm-moved" role="status">
             {moved}
           </p>
-        )}
+        </div>
         <div className="actions">
           {editable && (
             <button type="submit" disabled={busy || Boolean(why)} aria-describedby={why ? whyId : undefined}>

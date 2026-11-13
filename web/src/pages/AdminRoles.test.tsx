@@ -153,12 +153,17 @@ describe('Roles page', () => {
     renderPage()
     await newRole()
 
+    // Review of #360: the line is on the page, empty, before it has anything to say; a status
+    // that arrives with its text already in it may not be announced.
+    const said = document.querySelector('.perm-moved')!
+    expect(said).toHaveAttribute('role', 'status')
+    expect(said).toBeEmptyDOMElement()
+
     fireEvent.click(box('Edit pipelines'))
-    expect(
-      screen.getByText('Also ticked: See pipelines, See runs, which “Edit pipelines” needs.'),
-    ).toHaveAttribute('role', 'status')
+    expect(said).toHaveTextContent('Also ticked: See pipelines, See runs, which “Edit pipelines” needs.')
     fireEvent.click(box('Delete pipelines'))
-    expect(screen.queryByText(/^Also/)).toBeNull()
+    expect(said).toBeEmptyDOMElement()
+    expect(document.querySelector('.perm-moved')).toBe(said)
     fireEvent.click(box('See pipelines'))
     expect(
       screen.getByText('Also unticked: Edit pipelines, Delete pipelines, which need “See pipelines”.'),
