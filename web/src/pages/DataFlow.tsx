@@ -23,6 +23,7 @@ import { isActive, shortWhen } from '../lib/runs'
 import { routeEndText } from '../lib/target'
 import { useMatches } from '../lib/useMatches'
 import { usePolling } from '../lib/usePolling'
+import ErrorText from '../components/ErrorText'
 
 // Below this the diagram's columns of cards can't sit side by side; the table shows instead. The
 // same breakpoint as the list tables' cards.
@@ -115,7 +116,7 @@ export default function DataFlow() {
           </span>
         </div>
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
       <div className="table-filters">
         <div className="pager-filter">
           <span>Window</span>

@@ -15,6 +15,7 @@ import StageProgress from '../components/StageProgress'
 import { FullText } from '../components/Tooltip'
 import { SourceIcon } from '../components/ConnectorIcon'
 import EmptyRow from '../components/EmptyRow'
+import ErrorText from '../components/ErrorText'
 
 export default function Pipelines() {
   const can = useCan()
@@ -62,7 +63,7 @@ export default function Pipelines() {
           </Link>
         )}
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
       <div className="table-filters">
         {/* A visible name, like the other filters; the accessible name contains it. */}
         <label className="pager-filter">

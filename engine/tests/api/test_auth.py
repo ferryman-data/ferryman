@@ -107,6 +107,10 @@ def test_me_and_login_name_the_tenant(client, user):
     ok = client.post("/auth/login", json={"email": user.email, "password": user.password})
     assert ok.json()["tenant_name"] == "acme"
     assert client.get("/me").json()["tenant_name"] == "acme"
+    # The version the deployment runs, for the SPA's sidebar: the package's, never a literal.
+    from ferryman import VERSION
+
+    assert ok.json()["version"] == client.get("/me").json()["version"] == VERSION
 
 
 def test_logout_without_a_session_is_a_204_not_a_401(client):

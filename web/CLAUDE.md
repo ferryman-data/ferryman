@@ -48,7 +48,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - Every API call goes through `api/client.ts` under `/api`. API routes themselves stay unprefixed.
 - `request()` sends `X-Requested-With`, flattens a 422 `detail`, and reports any 401 except login's through `onUnauthorized`.
 - A fetch whose inputs can change while it is in flight is latest-wins (`lib/latest.ts:useLatestRequest`).
-- Each of a page's requests has its own error slot (`lib/errorSlots.ts:useErrorSlots`).
+- Each of a page's requests has its own error slot (`lib/errorSlots.ts:useErrorSlots`). A request's failure is shown through `components/ErrorText` (an alert, scrolled into view), never a bare `<p className="error">`.
 - A page keyed by a route param renders an inner component with `key={id}`.
 - **Lists:**
   - A list is `null` until it loads.
@@ -56,6 +56,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A filtered-to-nothing result offers to clear the filters.
   - Every list's empty or filtered-to-nothing row is `components/EmptyRow`.
 - Follow a run in flight with `lib/usePolling.ts`. Poll only while something on screen is active; stages and `isActive` are in `lib/runs.ts`.
+- The version shown at the foot of the sidebar is `/me`'s `version`, the API's own (`ferryman.VERSION`). Never build a version into the SPA or write one in it.
 - Whether a connection may be used is the server's `usable`. An unusable one stays listed, tagged Restricted, with nothing that would use it; the wizard shows it disabled with "No access".
 - Where a pipeline reads, writes and runs next is the server's answer (`reads_from`, `writes_to`, `next_run`, `retry`). Display it; never re-derive it. So is a related object's name (`source_connection_name`, `destination_connection_name`, a run's `pipeline_name`): never looked up by listing another resource. A place is shown joined with its own `separator` (`lib/target.ts:placeText`: `sales.orders`, `lake/sales/orders`), never a literal `.`.
 - A page fetches only what its route's permission implies; anything more is fetched, and shown, only after `can(...)`. A role valid under `IMPLIES` never sees a load error.
@@ -132,8 +133,9 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Focus:**
   - The only focus indicator is the global `:focus-visible` outline, `--focus-ring` wide at `--focus-offset`. No per-component ring, no accent halo (`box-shadow`) on hover or an open control, and never `outline: none` on a control: only on an element code focuses and the user can't (`tabindex="-1"`), with a Stylelint exception comment saying so.
   - The shell starts with a skip link to `main#main`.
+  - A change of route titles the page (`Layout`'s `pageTitle`: its menu section, then "Ferryman") and, when it came from the menu, focuses `main#main`. The focus waits for the link's own path to be the one shown, since the router renders it in a transition. Any change of path closes the drawer for good (state adjusted as the new path renders), and the title goes back to "Ferryman" when the shell unmounts.
 - **Icon buttons:**
-  - A repeated icon button names its object in its `aria-label` ("Delete orders"). Its short label, or the reason it is disabled, is a `components/Tooltip` around it, shown on hover and keyboard focus. Never `title`.
+  - A repeated icon button names its object in its `aria-label` ("Delete orders"). Its short label is a `components/Tooltip` around it, shown on hover and keyboard focus. Never `title`. Why it can't be used is that Tooltip's `reason`, which makes the button `aria-disabled` and keeps it focusable, so the keyboard and touch reach the reason; never native `disabled` for a button with a reason, only for one that is busy.
   - Its hover color is an `act-*` class: run, resume and enable `--ok`; pause `--warn`; disable `--tag-magenta`; restart and test `--info`; edit `--tag-blue`; delete (`.danger`) `--danger`; anything else `--accent`.
   - The Tooltip bubble never takes pointer events (it covers part of the button above); it stays open on hover by position (`useBubble`).
   - Row deletes use `components/DeleteButton`.
@@ -198,6 +200,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Primary buttons are neutral (`--primary-bg`/`--primary-fg`).
 - **Contrast:**
   - Text tokens keep at least 4.5:1 on `--bg`, `--surface`, `--surface-2` and `--highlight` in both themes, and the `--night-*` text on the night's surfaces; controls at least 3:1. Measure a new or changed token against all of them.
+  - A fill that is a mix is measured too, composited over each surface it sits on: `--surface-3` (tooltips), a chosen option card's `--accent-soft` wash, a tag's wash. `--muted` fails on the first two in the dark theme: text there is `--text-2`. The accent tag's ink is `--accent-2`.
   - Each theme block sets `color-scheme`.
 - **Fonts:** IBM Plex Sans for the interface and IBM Plex Mono for identifiers and figures. Only the numbers in a table are mono.
 - **Motion:** no decorative motion (no table-row wipe), and honor `prefers-reduced-motion`.

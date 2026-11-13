@@ -6,6 +6,7 @@ import { useToast } from '../toast/ToastContext'
 import ConfirmDialog from './ConfirmDialog'
 import DeleteButton from './DeleteButton'
 import { CANT_GRANT_NOTE, canGrant, groupPermissions, withImplied, withoutDependents } from '../lib/roles'
+import ErrorText from './ErrorText'
 
 interface Props {
   catalog: PermissionInfo[]
@@ -94,7 +95,9 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
             {lockedReason}
           </p>
         )}
-        {formError && <p className="error">{formError}</p>}
+        {/* While the delete confirmation is open, its refusal is the dialog's to show: here too,
+            it was a second alert behind the dialog, and scrolled the page under it. */}
+        {formError && !confirmingDelete && <ErrorText>{formError}</ErrorText>}
         <div className="role-fields">
           <label>
             Name
@@ -153,8 +156,9 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
             <>
               <DeleteButton
                 label={`Delete ${existing.name}`}
-                title={inUse ? usersText(existing.user_count) : 'Delete role'}
-                disabled={busy || inUse}
+                title="Delete role"
+                reason={inUse ? usersText(existing.user_count) : null}
+                disabled={busy}
                 onClick={() => setConfirmingDelete(true)}
               />
               {inUse && (

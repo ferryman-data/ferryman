@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter, useNavigate } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Layout, { navItemsFor, navSectionsFor } from './Layout'
 import * as auth from '../auth/AuthContext'
@@ -154,6 +154,18 @@ describe('Layout footer', () => {
   })
 })
 
+describe('Layout version', () => {
+  it('shows the version the deployment runs, as the API gave it', () => {
+    renderShell('ADMIN', { version: '0.23.0' })
+    expect(screen.getByText('Ferryman 0.23.0')).toHaveClass('version')
+  })
+
+  it('shows none when the API gave none', () => {
+    renderShell('ADMIN')
+    expect(document.querySelector('.sidebar-footer .version')).toBeNull()
+  })
+})
+
 describe('Layout skip link', () => {
   it('offers a skip link to the main content as the first stop', () => {
     // UX-04: seven tab stops (nav, theme toggle, sign out) came before the content on
@@ -221,6 +233,57 @@ describe('Layout mobile menu', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Pipelines' }))
 
     expect(sidebar().classList.contains('open')).toBe(false)
+  })
+
+  it('gives focus to the page a menu link opens, and titles it', () => {
+    // #308: the drawer closed and hid the focused link, so focus fell to the document, and every
+    // page was titled "Ferryman".
+    shell()
+    expect(document.title).toBe('Overview · Ferryman')
+    fireEvent.click(toggle())
+    fireEvent.click(screen.getByRole('link', { name: 'Pipelines' }))
+
+    expect(sidebar().classList.contains('open')).toBe(false)
+    expect(document.activeElement).toBe(screen.getByRole('main'))
+    expect(document.title).toBe('Pipelines · Ferryman')
+  })
+
+  it('stays closed when Back and Forward return to the path it was opened on', () => {
+    // Review of #357: kept as "open on this path", it opened again by itself on Forward, made
+    // the page inert and took focus into the menu.
+    signInAs('ADMIN')
+    let go: (delta: number) => void = () => {}
+    const Nav = () => {
+      const navigate = useNavigate()
+      go = (delta) => navigate(delta)
+      return null
+    }
+    render(
+      <MemoryRouter initialEntries={['/', '/pipelines']} initialIndex={1}>
+        <ToastProvider>
+          <Nav />
+          <Layout />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    fireEvent.click(toggle())
+    expect(sidebar().classList.contains('open')).toBe(true)
+
+    act(() => go(-1))
+    expect(sidebar().classList.contains('open')).toBe(false)
+    act(() => go(1))
+
+    expect(document.title).toBe('Pipelines · Ferryman')
+    expect(sidebar().classList.contains('open')).toBe(false)
+    expect(screen.getByRole('main').hasAttribute('inert')).toBe(false)
+  })
+
+  it('gives the title back when the shell goes, as on sign-out', () => {
+    // Review of #357: the sign-in form kept the title of the section last open.
+    const { unmount } = shell()
+    expect(document.title).toBe('Overview · Ferryman')
+    unmount()
+    expect(document.title).toBe('Ferryman')
   })
 
   it('does not answer Escape while closed', () => {

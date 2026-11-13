@@ -16,6 +16,7 @@ import ConfirmDialog from './ConfirmDialog'
 import ConnectorIcon from './ConnectorIcon'
 import FieldTip from './FieldTip'
 import Select from './Select'
+import ErrorText from './ErrorText'
 
 // The schema's title, else the key: "connection_string" -> "Connection string".
 const labelText = (key: string, prop?: JsonSchemaProp) => {
@@ -435,7 +436,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     // While choosing, the role and connector cards stand on the page like the cards elsewhere
     // (pipeline detail), at the wide-form width; once a connector is picked its settings are a card.
     <form className={picking ? 'form picker-page' : 'card form form-page'} onSubmit={submit} noValidate>
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
 
       {picking ? (
         <>
@@ -594,7 +595,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                   There is no cloud credential you can use. An admin adds them under Organization.
                 </p>
               )}
-              {credentialsError && <p className="error">{credentialsError}</p>}
+              {credentialsError && <ErrorText>{credentialsError}</ErrorText>}
             </fieldset>
           )}
           {credentialEntries.filter(([k]) => !hidden(k)).map(([k, p]) => renderField(k, p))}
@@ -655,7 +656,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
             </label>
             {restricted && (
               <div className="access-roles" role="group" aria-label="Roles that can use it">
-                {roleOptionsError && <p className="error">{roleOptionsError}</p>}
+                {roleOptionsError && <ErrorText>{roleOptionsError}</ErrorText>}
                 {roleOptions?.map((option) => (
                   <label key={option.key} className="perm">
                     <input

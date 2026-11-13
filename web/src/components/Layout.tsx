@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useTheme } from '../theme'
 import { useMatches } from '../lib/useMatches'
@@ -136,6 +136,18 @@ export function navItemsFor(permissions: readonly string[] | undefined) {
   )
 }
 
+// A page's title, for the tab, the history and a screen reader: the section the path is in, then
+// the product. Every page was titled "Ferryman" alone (WCAG 2.4.2). The longest link the path
+// starts with names it, so /pipelines/new is Pipelines.
+function pageTitle(pathname: string) {
+  const section = NAV.filter((n) =>
+    n.to === '/' ? pathname === '/' : (pathname + '/').startsWith(n.to + '/'),
+  )
+    .sort((a, b) => b.to.length - a.to.length)
+    .at(0)
+  return section ? `${section.label} · Ferryman` : 'Ferryman'
+}
+
 // The menu as it is shown: the links someone may see, grouped by section. A section none of whose
 // links they may see is left out, heading and all, so it never names pages they can't open.
 export function navSectionsFor(permissions: readonly string[] | undefined) {
@@ -161,8 +173,20 @@ export default function Layout() {
   const { user, logout } = useAuth()
   const { theme, toggle } = useTheme()
   const toast = useToast()
+  const { pathname } = useLocation()
   // The sidebar is a drawer only below DRAWER_QUERY (CSS); the state means nothing elsewhere.
   const [open, setOpen] = useState(false)
+  // Any change of page closes it, the browser's Back included: only a link's click did, and Back
+  // changed the page behind an open drawer, still inert. Closed as the new path renders (state
+  // adjusted during render, not in an effect), and for good: kept as "open on this path", it
+  // opened again by itself when Forward came back to the path.
+  const [shownPath, setShownPath] = useState(pathname)
+  if (shownPath !== pathname) {
+    setShownPath(pathname)
+    setOpen(false)
+  }
+  // Set by a menu link's click: where it leads, and from where. That page takes focus.
+  const fromMenu = useRef<{ to: string; from: string } | null>(null)
   const [changingPassword, setChangingPassword] = useState(false)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const firstLink = useRef<HTMLAnchorElement>(null)
@@ -175,6 +199,35 @@ export default function Layout() {
   useEffect(() => {
     if (open) firstLink.current?.focus()
   }, [open])
+
+  useEffect(() => {
+    document.title = pageTitle(pathname)
+  }, [pathname])
+  // Signed out, the shell is gone and the sign-in form shows on the same path: without this it
+  // kept the title of the section last open.
+  useEffect(
+    () => () => {
+      document.title = 'Ferryman'
+    },
+    [],
+  )
+
+  // A page chosen from the menu takes focus, on main: focus stayed on the link, which in the
+  // drawer is hidden once it closes, so it fell to the document and nothing said a page had
+  // opened. Only once that page is the one shown: the router renders it in a transition, after
+  // the drawer has closed, and focusing then would be on the page being left. And after the
+  // drawer has closed, since main is inert while it is open.
+  useEffect(() => {
+    const pending = fromMenu.current
+    if (!pending || open) return
+    if (pathname === pending.to) {
+      fromMenu.current = null
+      document.getElementById('main')?.focus()
+    } else if (pathname !== pending.from) {
+      // It led somewhere else (a redirect): nothing is owed to a later visit to that path.
+      fromMenu.current = null
+    }
+  }, [pathname, open])
 
   useEffect(() => {
     if (!open) return
@@ -282,7 +335,10 @@ export default function Layout() {
                         ref={si === 0 && i === 0 ? firstLink : undefined}
                         to={n.to}
                         end={n.end}
-                        onClick={() => setOpen(false)}
+                        onClick={() => {
+                          fromMenu.current = { to: n.to, from: pathname }
+                          setOpen(false)
+                        }}
                         className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}
                       >
                         <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -360,6 +416,9 @@ export default function Layout() {
               </button>
             </>
           )}
+          {/* Which build this is, for a bug report or after an upgrade: the API's own answer
+              (/me), so the SPA holds no copy of the version. */}
+          {user?.version && <span className="version">Ferryman {user.version}</span>}
         </div>
       </aside>
       <main className="content" id="main" tabIndex={-1} inert={open}>

@@ -4,6 +4,7 @@ import { api, type PermissionInfo } from '../api/client'
 import Breadcrumb from '../components/Breadcrumb'
 import RoleForm from '../components/RoleForm'
 import { loadFailed } from '../lib/errors'
+import ErrorText from '../components/ErrorText'
 
 export default function RoleNew() {
   const navigate = useNavigate()
@@ -24,7 +25,7 @@ export default function RoleNew() {
       </div>
       {/* Not before the permission list: the grid showed no boxes, and stayed empty under an error. */}
       {error ? (
-        <p className="error">{error}</p>
+        <ErrorText>{error}</ErrorText>
       ) : catalog ? (
         <RoleForm catalog={catalog} onDone={() => navigate('/admin/roles')} />
       ) : (

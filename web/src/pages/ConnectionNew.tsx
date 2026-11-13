@@ -4,6 +4,7 @@ import { api, type ConnectorCatalogEntry } from '../api/client'
 import ConnectionForm from '../components/ConnectionForm'
 import Breadcrumb from '../components/Breadcrumb'
 import { loadFailed } from '../lib/errors'
+import ErrorText from '../components/ErrorText'
 
 export default function ConnectionNew() {
   const navigate = useNavigate()
@@ -28,7 +29,7 @@ export default function ConnectionNew() {
       </div>
       {/* Not before the catalog: the connector picker showed none, and stayed empty under an error. */}
       {error ? (
-        <p className="error">{error}</p>
+        <ErrorText>{error}</ErrorText>
       ) : catalog ? (
         <ConnectionForm catalog={catalog} onCreated={() => navigate(back)} onCancel={() => navigate(back)} />
       ) : (

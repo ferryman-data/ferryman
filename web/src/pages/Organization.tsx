@@ -13,6 +13,7 @@ import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
 import { useToast } from '../toast/ToastContext'
 import EmptyRow from '../components/EmptyRow'
+import ErrorText from '../components/ErrorText'
 
 // A deployment is one organization: every user, connection, pipeline and key belongs to it. Its
 // settings are its name, shown in the sidebar, and its cloud credentials, which connections can
@@ -71,7 +72,7 @@ function OrganizationName() {
           if (!busy && name.trim() && !unchanged) void save()
         }}
       >
-        {error && <p className="error">{error}</p>}
+        {error && <ErrorText>{error}</ErrorText>}
         <label>
           Name
           <input value={name} maxLength={255} onChange={(e) => setNameEdit(e.target.value)} />
@@ -166,8 +167,8 @@ function CloudCredentials() {
         Sign-ins to Azure and AWS that connections can use instead of a database password. Their secrets are
         stored encrypted and never shown again.
       </p>
-      {errors.credentials && <p className="error">{errors.credentials}</p>}
-      {errors.roles && <p className="error">{errors.roles}</p>}
+      {errors.credentials && <ErrorText>{errors.credentials}</ErrorText>}
+      {errors.roles && <ErrorText>{errors.roles}</ErrorText>}
       <div className="table-scroll">
         <table className="grid">
           <thead>

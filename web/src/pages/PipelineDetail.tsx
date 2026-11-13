@@ -39,6 +39,7 @@ import { writesToText } from '../lib/target'
 import { useNow } from '../lib/useNow'
 import { usePolling } from '../lib/usePolling'
 import { behaviorTagClass } from '../lib/behaviorTags'
+import ErrorText from '../components/ErrorText'
 
 const RunCharts = lazy(() => import('../components/RunCharts'))
 
@@ -230,7 +231,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           <PipelineActions pipeline={pipeline} onChanged={refresh} onDeleted={() => navigate('/pipelines')} />
         </div>
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
 
       <div className="card detail-card">
         <RestartNotice pipeline={pipeline} onChanged={refresh} />

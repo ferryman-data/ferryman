@@ -81,6 +81,24 @@ describe('ConfirmDialog', () => {
     expect(onCancel).toHaveBeenCalledTimes(2)
   })
 
+  it('brings a refusal into view when it arrives', () => {
+    // Review of #357: in a dialog taller than the window the actions stay pinned while the
+    // content scrolls, so a refusal at the end of the content could be off screen.
+    const scrollIntoView = vi.fn()
+    HTMLElement.prototype.scrollIntoView = scrollIntoView
+    try {
+      const { rerender } = render(<ConfirmDialog title="T" onConfirm={noop} onCancel={noop} />)
+      expect(scrollIntoView).not.toHaveBeenCalled()
+      rerender(
+        <ConfirmDialog title="T" error="A user with this email exists" onConfirm={noop} onCancel={noop} />,
+      )
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+      expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole('alert'))
+    } finally {
+      delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView
+    }
+  })
+
   it('renders a server error and extra children', () => {
     render(
       <ConfirmDialog title="T" error="boom" onConfirm={noop} onCancel={noop}>

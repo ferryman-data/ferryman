@@ -91,6 +91,15 @@ describe('ScheduleFields', () => {
     expect(screen.getByText('15m').className).not.toContain('on')
   })
 
+  it('says which preset is chosen without relying on its color', () => {
+    // #318: the chosen preset differed by color alone, and a screen reader heard no difference.
+    setup({ intervalSeconds: 3600 })
+    const chosen = screen.getByRole('button', { name: '1h', pressed: true })
+    expect(chosen.querySelector('svg')).not.toBeNull()
+    const other = screen.getByRole('button', { name: '15m', pressed: false })
+    expect(other.querySelector('svg')).toBeNull()
+  })
+
   it('converts a custom value using the selected unit', async () => {
     const p = setup()
     fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '45' } })

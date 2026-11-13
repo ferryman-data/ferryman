@@ -37,6 +37,8 @@
   --h-sm: 28px;
   --h-md: 32px;
   --h-lg: 36px;
+  /* The sticky top bar of the drawer layout; scroll-padding-top is measured from it. */
+  --topbar-h: 48px;
   --row-h: 32px;
   /* Rows carrying 28px action buttons: 6px above and below, so buttons in neighboring rows
      don't touch (at --row-h they sat 4px apart). */
@@ -216,7 +218,7 @@
   --chart-6: #05a873;
   --chart-7: #6250d6;
 
-  --accent: #4b790f; /* ≥4.5:1 on --surface-2 and on the --accent-soft tag fill */
+  --accent: #4b790f; /* ≥4.5:1 on --surface-2; on the --accent-soft tag fill only over --surface, so the tag's ink is --accent-2 */
   --accent-2: #3f6212;
   --accent-contrast: #ffffff;
   --accent-soft: rgba(75, 121, 15, 0.1);
@@ -485,7 +487,9 @@ input:hover:not(:disabled),
 select:hover:not(:disabled) {
   border-color: var(--muted);
 }
-input::placeholder {
+/* A textarea's too: left to the browser it is about 2.35:1 on the light theme's field. */
+input::placeholder,
+textarea::placeholder {
   color: var(--muted);
 }
 /* A field that can't be changed (a read-only role) must not look like one that can: no fill,
@@ -497,7 +501,6 @@ textarea:disabled {
   color: var(--text-2);
   cursor: not-allowed;
 }
-
 /* ---------- Login ---------- */
 .login {
   min-height: 100vh;
@@ -756,6 +759,14 @@ textarea:disabled {
 .sidebar-footer .link {
   color: var(--text-2);
   font-weight: var(--fw-regular);
+}
+/* The build's version, last and quiet. */
+.sidebar-footer .version {
+  margin-top: var(--space-2);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
 }
 .content {
   flex: 1;
@@ -1912,6 +1923,10 @@ table.grid td.last-run {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
 }
+/* On the chosen card's wash --muted is 3.69:1 in the dark theme (4.04:1 in the picker). */
+.option-card.on .d {
+  color: var(--text-2);
+}
 .option-card .why {
   display: block;
   color: var(--danger);
@@ -1941,6 +1956,17 @@ table.grid td.last-run {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--text);
+}
+/* The chosen one carries a check too: never color alone. */
+.chip-presets .preset svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  margin-right: var(--space-1);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .summary {
   padding: var(--space-4);
@@ -2049,10 +2075,30 @@ table.grid td.last-run {
   right: 0;
   max-width: 280px;
 }
+/* It stays while the pointer is on it, and across the gap to it (WCAG 1.4.13): shown, it takes
+   the pointer, and its ::after covers the way down to the button. The tip sits above the whole
+   field and the button inside the field's label line, so the bridge is the gap and that line:
+   the gap alone stopped a pixel short of the button, and the tip closed on the way up. */
+.tip-text::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: calc(var(--space-2) + var(--lh-sm));
+}
 .tip:hover + .tip-text,
-.tip:focus + .tip-text {
+.tip:focus + .tip-text,
+.tip-text:hover {
   visibility: visible;
   opacity: 1;
+  pointer-events: auto;
+}
+/* Put away with Escape (FieldTip), until the pointer or focus leaves. */
+.tip-wrap.dismissed .tip-text {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* Enum (radio-group) fields */
@@ -2279,8 +2325,11 @@ table.grid td.last-run {
 .name-cell .restricted-tag {
   margin-left: 0;
 }
+/* The darker accent ink: --accent on this wash fell to 4.05:1 over --bg and 4.13:1 on a
+   highlighted row in the light theme. --accent-2 is at least 5.19:1 on the wash over every
+   surface there, --surface-3 included, and 10:1 in the dark theme. */
 .tag.accent {
-  color: var(--accent);
+  color: var(--accent-2);
   background: var(--accent-soft);
 }
 /* Behavior tags (lib/behaviorTags.ts): the tone's ink on a 14% wash of it, mixed with
@@ -2420,14 +2469,14 @@ table.grid td.actions-cell .row-actions {
 .btn-icon.danger {
   --act: var(--danger);
 }
-.btn-icon:hover:not(:disabled),
-.page-head .btn-icon:hover:not(:disabled) {
+.btn-icon:hover:not(:disabled):not([aria-disabled='true']),
+.page-head .btn-icon:hover:not(:disabled):not([aria-disabled='true']) {
   border-color: color-mix(in srgb, var(--act) 55%, var(--border));
   background: var(--surface-3);
   color: var(--act);
 }
-.btn-icon:active:not(:disabled),
-.page-head .btn-icon:active:not(:disabled) {
+.btn-icon:active:not(:disabled):not([aria-disabled='true']),
+.page-head .btn-icon:active:not(:disabled):not([aria-disabled='true']) {
   border-color: var(--act);
 }
 /* Busy overrides the disabled dimming: the button stays disabled to block a second
@@ -2444,6 +2493,18 @@ table.grid td.actions-cell .row-actions {
 }
 .has-tip > :disabled {
   pointer-events: none;
+}
+/* A button that can't be used, with its reason (Tooltip's `reason`): dimmed like a disabled one,
+   but focusable, so the reason opens on keyboard focus and on a tap. */
+.has-tip.blocked > [aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+/* Focused, it is drawn whole: the opacity dimmed its focus outline too, to 1.9:1 on the light
+   theme, and it is the only focus indicator. The cursor and the reason beside it still say it
+   can't be used. */
+.has-tip.blocked > [aria-disabled='true']:focus-visible {
+  opacity: 1;
 }
 .has-tip:has(> :disabled) {
   cursor: not-allowed;
@@ -2706,8 +2767,9 @@ td.empty .empty-action {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
 }
+/* --text-2: --muted on --surface-3 is 4.36:1 in the dark theme. */
 .chart-tooltip .when {
-  color: var(--muted);
+  color: var(--text-2);
   margin-bottom: var(--space-1);
 }
 .chart-tooltip .name {
@@ -2999,7 +3061,8 @@ td.empty .empty-action {
     padding: var(--space-4) 0 0;
     align-items: center;
   }
-  .sidebar-footer .who {
+  .sidebar-footer .who,
+  .sidebar-footer .version {
     display: none;
   }
 }
@@ -3029,6 +3092,11 @@ td.empty .empty-action {
   .app {
     flex-direction: column;
   }
+  /* Whatever the browser scrolls into view (a focused control, the Catalog's pane, the skip
+     link's target) stops below the sticky top bar, not under it (WCAG 2.4.11). */
+  html {
+    scroll-padding-top: calc(var(--topbar-h) + var(--space-2));
+  }
   .topbar {
     display: flex;
     align-items: center;
@@ -3036,6 +3104,8 @@ td.empty .empty-action {
     position: sticky;
     top: 0;
     z-index: 30;
+    box-sizing: border-box;
+    height: var(--topbar-h);
     padding: var(--space-2) var(--space-4);
     background: var(--surface);
     border-bottom: 1px solid var(--border);
@@ -3224,7 +3294,15 @@ td.empty .empty-action {
   background: color-mix(in srgb, var(--bg) 72%, transparent);
   backdrop-filter: blur(2px);
 }
+/* A dialog taller than the window scrolls inside itself: with neither rule its title and its
+   buttons were off screen, top and bottom, and nothing scrolled (a phone in landscape, a long
+   list of pipelines, 400% zoom). The backdrop's padding keeps a margin around it. */
 .modal {
+  max-height: 100%;
+  overflow-y: auto;
+  /* The height of the sticky actions below: a field the browser scrolls to on focus stops
+     above them, not behind them. */
+  scroll-padding-bottom: calc(var(--h-md) + var(--space-4) + var(--space-6));
   width: min(460px, 100%);
   padding: var(--space-6);
   background: var(--surface);
@@ -3344,11 +3422,19 @@ td.empty .empty-action {
 .modal-error {
   margin-top: var(--space-3);
 }
+/* Pinned to the dialog's bottom edge while its content scrolls under them, so a dialog can
+   always be confirmed or canceled. The negative bottom and margin put them over the dialog's
+   own padding, which their padding stands in for. */
 .modal-actions {
+  position: sticky;
+  bottom: calc(var(--space-6) * -1);
   display: flex;
   justify-content: flex-end;
   gap: var(--gap-actions);
-  margin-top: var(--space-6);
+  margin-top: var(--space-2);
+  margin-bottom: calc(var(--space-6) * -1);
+  padding: var(--space-4) 0 var(--space-6);
+  background: var(--surface);
 }
 /* The .toggle-field rule is scoped to .form; the modal reuses the control. */
 .modal label.toggle-field {

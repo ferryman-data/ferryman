@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type ReactElement,
   type Ref,
   type RefObject,
@@ -123,25 +124,39 @@ function useBubble(anchor: RefObject<HTMLElement | null>, text: string, side: 'a
   return { show, hideSoon, close, node }
 }
 
-// The short visible label of an icon button (and the reason a button is disabled), on hover and
-// on keyboard focus; `title` showed only on a slow mouse hover. The text is also the trigger's
-// description, from a hidden copy, so a screen reader hears it whether or not the bubble shows;
-// `names` drops that when the text is already the trigger's name (a rail link), so it isn't heard
-// twice.
+// The short visible label of an icon button, on hover and on keyboard focus; `title` showed only
+// on a slow mouse hover. The text is also the trigger's description, from a hidden copy, so a
+// screen reader hears it whether or not the bubble shows; `names` drops that when the text is
+// already the trigger's name (a rail link), so it isn't heard twice.
+//
+// `reason`: why the button can't be used now. The bubble shows it in place of the label, and the
+// button is aria-disabled, not disabled: a disabled button takes no focus, so its reason reached
+// only a mouse, never the keyboard or a touch. It keeps its place in the tab order, does nothing
+// when activated, and shows the reason on focus and on a tap. Keep native `disabled` for a
+// button that is only busy.
 export default function Tooltip({
   text,
+  reason,
   side,
   names = false,
   children,
 }: {
   text: string
+  reason?: string | null
   side?: 'above' | 'right'
   names?: boolean
-  children: ReactElement<{ 'aria-describedby'?: string }>
+  children: ReactElement<{
+    'aria-describedby'?: string
+    'aria-disabled'?: boolean
+    disabled?: boolean
+    onClick?: (e: ReactMouseEvent<HTMLElement>) => void
+  }>
 }) {
   const id = useId()
   const wrap = useRef<HTMLSpanElement>(null)
-  const { show, hideSoon, close, node } = useBubble(wrap, text, side)
+  const focused = useRef(false)
+  const shown = reason || text
+  const { show, hideSoon, close, node } = useBubble(wrap, shown, side)
 
   const focusVisible = (el: EventTarget) => {
     try {
@@ -151,22 +166,46 @@ export default function Tooltip({
     }
   }
 
+  const extra = {
+    ...(names ? {} : { 'aria-describedby': id }),
+    ...(reason
+      ? {
+          'aria-disabled': true,
+          disabled: undefined,
+          onClick: (e: ReactMouseEvent<HTMLElement>) => e.preventDefault(),
+        }
+      : {}),
+  }
+
   return (
     <span
-      className="has-tip"
+      className={reason ? 'has-tip blocked' : 'has-tip'}
       ref={wrap}
-      onMouseEnter={() => show()}
-      onMouseLeave={hideSoon}
+      // A bubble opened by focus stays the focus's: the pointer crossing the button doesn't take
+      // it over and close it on the way out.
+      onMouseEnter={() => show(focused.current ? 'focus' : 'pointer')}
+      onMouseLeave={() => {
+        if (!focused.current) hideSoon()
+      }}
       onFocus={(e) => {
         // A click focuses the button too; only keyboard focus opens it.
-        if (focusVisible(e.target)) show('focus')
+        if (!focusVisible(e.target)) return
+        focused.current = true
+        show('focus')
       }}
-      onBlur={close}
+      onBlur={() => {
+        focused.current = false
+        close()
+      }}
+      // A tap opens the bubble through the mouse events a touch browser makes up, and it then sat
+      // above the dialog the tap opened. Acting on the button puts it away; on one that can't be
+      // used, the tap is how touch reads the reason.
+      onClick={() => (reason ? show('focus') : close())}
     >
-      {names ? children : cloneElement(children, { 'aria-describedby': id })}
+      {cloneElement(children, extra)}
       {!names && (
         <span id={id} hidden>
-          {text}
+          {shown}
         </span>
       )}
       {node}

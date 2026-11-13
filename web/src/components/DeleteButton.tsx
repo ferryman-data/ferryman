@@ -6,13 +6,15 @@ interface Props {
   label: string
   title: string
   disabled?: boolean
+  // Why it can't be deleted now: shown in place of the title, on a button still in the tab order.
+  reason?: string | null
   onClick: () => void
 }
 
 // Every row delete is this button (it was a red text link on Users and an icon elsewhere).
-export default function DeleteButton({ label, title, disabled, onClick }: Props) {
+export default function DeleteButton({ label, title, disabled, reason, onClick }: Props) {
   return (
-    <Tooltip text={title}>
+    <Tooltip text={title} reason={reason}>
       <button
         type="button"
         className="btn-icon danger"

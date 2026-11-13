@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { BrandLogo } from '../components/BrandMark'
 import { useAuth } from './AuthContext'
+import ErrorText from '../components/ErrorText'
 
 export default function Login() {
   const { login, signedOutReason } = useAuth()
@@ -69,7 +70,7 @@ export default function Login() {
             onChange={(e) => setPassword(e.target.value)}
           />
         </label>
-        {error && <p className="error">{error}</p>}
+        {error && <ErrorText>{error}</ErrorText>}
         <button type="submit" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>

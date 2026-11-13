@@ -16,6 +16,7 @@ import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { shortWhen } from '../lib/runs'
 import { useToast } from '../toast/ToastContext'
 import EmptyRow from '../components/EmptyRow'
+import ErrorText from '../components/ErrorText'
 
 const FORMATS = [
   { value: 'slack', label: 'Slack', hint: 'A text line; Slack and Mattermost incoming webhooks take it.' },
@@ -185,7 +186,7 @@ export default function Alerts() {
         {can('alerts:create') && <button onClick={openCreate}>New channel</button>}
       </div>
 
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
 
       <div className="table-scroll">
         <table className="grid">
@@ -219,12 +220,13 @@ export default function Alerts() {
                       <>
                         {/* A turned-off channel sends nothing, a test included: the tooltip says so. */}
                         <Tooltip
-                          text={c.enabled ? 'Send a test alert' : 'Turn the channel on to send a test'}
+                          text="Send a test alert"
+                          reason={c.enabled ? null : 'Turn the channel on to send a test'}
                         >
                           <button
                             type="button"
                             className="btn-icon act-test"
-                            disabled={busy || !c.enabled}
+                            disabled={busy}
                             aria-label={`Send a test alert to ${c.name}`}
                             onClick={() => void sendTest(c)}
                           >

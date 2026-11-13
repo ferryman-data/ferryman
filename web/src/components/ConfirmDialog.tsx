@@ -95,6 +95,14 @@ export default function ConfirmDialog({
     }
   }, [])
 
+  // A refusal comes into view: in a dialog taller than the window the actions stay pinned at
+  // the bottom while the content scrolls, so pressing one from the top of the dialog left the
+  // reason, which sits at the end of the content, off screen. Absent under jsdom.
+  const errorRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [error])
+
   const satisfied = requireTyped === undefined || typed === requireTyped
   const enabled = !busy && satisfied && canConfirm
 
@@ -111,7 +119,7 @@ export default function ConfirmDialog({
       )}
       {/* An alert, so a screen reader hears a refusal as it would a toast's. */}
       {error && (
-        <p className="error modal-error" role="alert">
+        <p className="error modal-error" role="alert" ref={errorRef}>
           {error}
         </p>
       )}

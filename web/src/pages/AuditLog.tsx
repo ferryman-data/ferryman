@@ -10,6 +10,7 @@ import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
 import { exactWhen, shortWhen } from '../lib/runs'
 import { FullText } from '../components/Tooltip'
 import EmptyRow from '../components/EmptyRow'
+import ErrorText from '../components/ErrorText'
 
 export default function AuditLog() {
   const [events, setEvents] = useState<AuditEvent[] | null>(null)
@@ -48,7 +49,7 @@ export default function AuditLog() {
           <span className="subtitle">Who changed what, newest first. Reading is not recorded.</span>
         </div>
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
       <div className="table-filters">
         <div className="pager-filter">
           <span>Area</span>

@@ -274,7 +274,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 ## Operations (why: `docs/decisions/operations.md`)
 
 - **Images:** run as uid 10001 and exec the venv's entry points. uv is pinned (`ghcr.io/astral-sh/uv:0.11.29`), with the same version in CI.
-- **Version:** `ferryman.VERSION`, read from the installed package; never a literal. Connectors carry none of their own (`tests/test_version.py`).
+- **Version:** `ferryman.VERSION`, read from the installed package; never a literal. `/me` returns it for the SPA's sidebar. Connectors carry none of their own (`tests/test_version.py`).
 - **Probes:**
   - Every process serves `/livez` and `/readyz`. The worker and scheduler serve them from `OpsServer` on `ops_port`.
   - Liveness never touches the database; a failed iteration still beats.

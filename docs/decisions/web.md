@@ -706,3 +706,59 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 
 - **From the project review (#311).** Options that don't apply are hidden, not disabled, on purpose. The wizard builds a sentence for each ("this table has no change feed to read", "destination doesn't support REPLACE") and showed it only in the Next button's blocker when the selected value was invalid, which the auto-correct effects make rare. Someone who came for CDC saw it absent and nothing said whether that was the table, the connector or their other choices.
 - **Now** one muted line under each group lists what isn't offered and why: "Not offered here: CDC (this table has no change feed to read)." The options stay hidden, so the rule stands.
+
+## A field's tip can be put away and hovered, and a chosen preset says so (2026-11-12)
+
+- **Found in** the second review pass (#318), the first two by reading, the third from the browsers' default placeholder color; nothing was rendered then or now.
+- **The field tip** was shown by CSS alone on hover and focus of its button: it could not be dismissed without moving the pointer or focus, and moving the pointer onto it hid it (WCAG 1.4.13). Escape now puts it away until the pointer or focus leaves (`FieldTip`, a capture-phase listener that stops the key, so a dialog behind it stays open), and it stays while the pointer is on it or crossing the gap to it. Not rebuilt on `useBubble`: the tip's text must stay in the page as the field's `aria-describedby` target, where the bubble is a portal hidden from assistive tech.
+- **A chosen schedule preset** was marked by color only. It has `aria-pressed` and a check.
+- **A textarea's placeholder** takes `--muted`, as an input's does.
+- **Third review of #357 (Copilot), confirmed in Chromium:** the bridge covered only the gap above the field, and the tip's button sits inside the field's label line, a pixel below it: moving the pointer from the button up to the tip closed it. The tip is 78 to 112px, the old bridge reached 120px, the button starts at 121px. The bridge now spans the gap and the label line, and the same pointer path keeps the tip open at every step.
+
+## A dialog taller than the window scrolls inside itself (2026-11-12)
+
+- **Found in** the second review pass (#315), from the CSS; nothing was rendered. `.modal-backdrop` is fixed and centers the dialog, and neither it nor `.modal` had `overflow` or a `max-height`: a dialog taller than the window had its title above it and its buttons below, with nothing to scroll. A phone in landscape, a confirmation naming many pipelines, or 400% zoom reaches that.
+- **Now** `.modal` has `max-height: 100%` and scrolls, and `.modal-actions` is sticky at its bottom edge on the dialog's own fill, so the buttons stay in reach while the content scrolls under them.
+- **Measured** in Chromium, a dialog of 40 lines in an 800 by 360 window: the dialog spans 24 to 336px, its actions sit at 263 to 335px at every scroll position, and its last line ends above them. A dialog that fits is spaced as before.
+- **Third review of #357 (Copilot), confirmed in Chromium:** a field focused by Tab could stop behind the sticky actions, which the browser counts as inside the scrollport. In an 800 by 360 window three fields ended at 273, 305 and 335px behind actions that start at 263px. `.modal` now has `scroll-padding-bottom` of the actions' height, and the same three end at 263px or above.
+- **Fourth review of #357 (Copilot), confirmed in Chromium:** with the actions pinned, pressing one from the top of a tall dialog left a refusal, which sits at the end of the content, off screen: at 1,449px in an 800 by 360 window. `ConfirmDialog` scrolls its refusal into view when it arrives; there it lands at 247 to 263px, directly above the actions.
+
+## What scrolls into view stops below the top bar (2026-11-12)
+
+- **Found in** the second review pass (#320): `index.css` had no `scroll-padding` or `scroll-margin`. Below 1024px the top bar is sticky, and the browser aligns what it scrolls into view to the page's edge, under the bar: the Catalog's pane when a table is chosen (`scrollIntoView({ block: 'start' })`), a control focused while tabbing back up a page (WCAG 2.4.11), the skip link's target.
+- **Now** the bar has a height token, `--topbar-h` (48px; it was its padding and content, about 45px), and in the drawer layout `html` has `scroll-padding-top` of that plus `--space-2`.
+- **Measured** in Chromium at 800px wide: the bar is 0 to 48px, and a pane scrolled to with `block: 'start'` lands at 56px. At 1280px, where there is no top bar, it lands at 0.
+
+## A failed request's reason is announced and comes into view (2026-11-12)
+
+- **Found in** the project review (#276), by reading; nothing rendered. 36 of the 49 `className="error…"` paragraphs had no role. A wrong password was visible but silent. A failed save on the connection form showed its reason above the first field, off screen from the Save button at the bottom of a form taller than a laptop's window: the button flipped back from "Saving…" and nothing else happened.
+- **Now** one component, `components/ErrorText`, renders every such reason: `role="alert"`, and scrolled into view (`block: 'nearest'`, so not at all when already visible) when it appears and when its text changes. 35 paragraphs became it, the page-load error on every list page and `PageState` among them. With the top bar's `scroll-padding-top` it stops below the bar.
+- **Left as a paragraph:** the edit form's caution about changing a primary key (`error small`), which is a warning shown with the choice, not a request's outcome.
+- **Scrolled into view, not moved beside the actions** as `ConfirmDialog` has it: the forms differ in where their actions sit, and one behavior covers all of them. Not checked with a screen reader (#246 covers that).
+- **Second review of #357 (Copilot):** the role form passes its error to its delete confirmation as well as showing it, so a refused delete was a second alert behind the dialog and scrolled the page under it. The form's own is hidden while the confirmation is open. No other page shows one error in both places.
+
+## A button that can't be used keeps its place in the tab order (2026-11-12)
+
+- **Found in** the second review pass (#309), the first two by tracing, the third from how touch browsers make up mouse events; not run on a device, then or now.
+- **The reason a button is disabled** lived in its `Tooltip`, on a button with native `disabled`, which takes no focus: Run and Pause on a disabled pipeline, a test on a turned-off alert channel, Delete on a role users hold. A sighted keyboard user, or anyone on touch, never saw why. The same conclusion was reached for checkboxes earlier (`lib/roles.ts`).
+- **Now** `Tooltip` takes `reason`. With one, the button is `aria-disabled`, not `disabled`: it stays focusable, its click does nothing, the bubble and the description are the reason, and a tap shows it. Native `disabled` stays for a button that is only busy. `DeleteButton` passes its own `reason` through.
+- **A bubble opened by keyboard focus** closed when the pointer crossed its button and left. Focus is tracked apart from the pointer, and a pointer leaving does nothing while the button is focused.
+- **On touch,** the tap that opened a dialog also opened the bubble, above the dialog's backdrop. Acting on the button now puts its bubble away. Opening on hover only for a mouse pointer, the issue's other suggestion, was not done: it needs pointer events the tests don't fire.
+- **Second review of #357 (Copilot):** the 45% opacity that dims such a button dimmed its focus outline with it, to about 1.9:1 in the light theme, and now that the button takes focus that outline is its only indicator. Focused, the button is drawn at full opacity; Copilot's figure was not recomputed here.
+
+## A route change titles the page and moves focus to it (2026-11-12)
+
+- **Found in** the second review pass (#308): `document.title` appeared nowhere, so every tab, history entry and bookmark read "Ferryman" (WCAG 2.4.2), and nothing moved focus or was announced when a menu link replaced the page. In the drawer the chosen link was hidden as it closed, so focus fell to the document. And only a link's click closed the drawer: the browser's Back changed the page behind it, still inert.
+- **Now** `Layout` titles the page from the menu, "Runs · Ferryman", by the longest link its path starts with, so `/pipelines/new` is Pipelines. A page chosen from the menu takes focus on `main#main`, once the drawer has closed. The drawer is open on the path it was opened on (`openOn`), so any change of path closes it without an effect.
+- **Not per object:** a pipeline's own page is titled "Pipelines", not by its name. The name arrives with the page's data, after the route has changed; taking the title from the page's `h1` was the issue's other suggestion and would need each page to report it.
+- **Not checked** with a screen reader (#246), nor in a browser: the test asserts the title and `document.activeElement` under jsdom.
+
+## The sidebar shows the version the deployment runs (2026-11-12)
+
+- **Asked for** 2026-11-12: the build's version somewhere in the UI, the sidebar or the background.
+- **Where:** the foot of the sidebar, after the account actions, as "Ferryman 0.23.0" in the muted mono the email uses. Not the background: `web/CLAUDE.md` allows no background patterns but the sign-in page's water, and text behind content is neither readable nor selectable for a bug report. Hidden in the 56px rail, as the organization and email are; shown in the full sidebar and the drawer.
+- **From the API:** `/me` and the login answer carry `version`, which is `ferryman.VERSION`. The SPA holds no copy, since the version lives only in `engine/pyproject.toml`, and building one into the web image would be a second place for it. Only someone signed in is told it; the sign-in page shows none.
+- **It is the API's version.** During a rolling upgrade a new web image can show an older API's number until the API is replaced; the product has one version, so they agree once the deployment settles.
+- **Not retaken:** the guide's screenshots that show the sidebar. They come from `npm run screenshots` against a fresh stack, which wasn't available where this was written.
+- **Review of #357 (Copilot), three faults in the above.** Kept as "open on this path", the drawer opened again by itself when Forward returned to that path, made the page inert and took focus; it is a plain open state again, closed as a new path renders. The focus on `main` ran when the drawer closed, which is before the router's transition shows the new page, so it landed on the page being left and nothing followed; it now waits until the link's own path is the one shown, and is dropped if the link led elsewhere. And the sign-in form kept the last section's title after sign-out, since the shell unmounts on the same path; the title is reset when it does.
+- **Tested** under jsdom for Back and Forward and for the unmount. The transition's timing is not: `MemoryRouter` in the tests renders at once.

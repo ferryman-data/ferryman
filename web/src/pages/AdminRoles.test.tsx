@@ -301,13 +301,30 @@ describe('Roles page', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Roles' })).toBeInTheDocument()
   })
 
+  it('shows a refused delete once, in the dialog', async () => {
+    // Review of #357: the form showed it too, as a second alert behind the dialog, and scrolled
+    // the page under it.
+    signInAs(ALL, { role: 'ADMIN' })
+    stub([admin, member, role()])
+    vi.spyOn(api, 'deleteRole').mockRejectedValue(new Error('Restricted to this role: connection dw'))
+    renderPage()
+    await open('Operators')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Operators' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /delete/i }))
+
+    const alerts = await screen.findAllByRole('alert')
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].textContent).toBe('Restricted to this role: connection dw')
+    expect(screen.getByRole('dialog').contains(alerts[0])).toBe(true)
+  })
+
   it('explains why a role in use cannot be deleted', async () => {
     signInAs(ALL, { role: 'ADMIN' })
     stub([admin, member, role({ user_count: 3 })])
     renderPage()
     await open('Operators')
     const button = screen.getByRole('button', { name: 'Delete Operators' })
-    expect(button).toBeDisabled()
+    expect(button).toHaveAttribute('aria-disabled', 'true')
     expect(button).toHaveAccessibleDescription('3 users have this role')
     expect(screen.getByText('3 users have this role. Give them another role first.')).toBeInTheDocument()
   })
