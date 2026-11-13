@@ -800,3 +800,12 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Now** the first unmet requirement is written under the actions and linked to Save with `aria-describedby`, as the wizard's `blocker` does, and the root is a `<form noValidate>` with a submit button. A submit while something is unmet, or while a save is out, does nothing: Enter submits a form whatever its button's state.
 - **Not changed:** the wizard itself is still not a `<form>`; its Next and Create are steps, and Enter there is a separate decision.
 - **Tested** under jsdom: the reason for an empty name, a submit refused while it stands, and a submit that saves.
+
+## Role and cloud credential forms: separate errors, stated reasons, and boxes that say what moved (2026-11-13)
+
+- **Found in** the second review pass (#314), by reading.
+- **One error slot** in `RoleForm` served the save and the delete confirmation: the dialog opened already showing a failed save's reason, and a refused delete stayed on the form after Cancel as if the save had failed. The delete has its own, cleared each time the dialog opens, as `PipelineActions` has. This replaces the hiding of the form's error while the dialog is open, from the review of #357: the form's error is now only ever the save's.
+- **Read-only without a reason:** someone with `roles:view` but not `roles:update` got every field disabled and no sentence. "You can see this role but not change it.", the fourth locked reason, worded as the credential form's.
+- **Disabled submits** now say what is missing, under the actions and linked with `aria-describedby`, as the wizard and the pipeline edit form do: the role's name; the credential's name, then its first empty required field, then its secret. Required fields carry the mark `ConnectionForm` uses, inside the label and hidden from its accessible name, and `required`.
+- **Boxes that move by themselves:** ticking a permission ticks what it needs, and unticking one unticks what needs it, with nothing said. A `role="status"` line under the grid now names them ("Also unticked: Edit pipelines, Delete pipelines, which need “See pipelines”."), built by `lib/roles.ts:alsoMoved` from the same before and after sets. Re-ticking still doesn't bring the others back; the line is what tells the user they went.
+- **Tested** under jsdom. Not heard through a screen reader.

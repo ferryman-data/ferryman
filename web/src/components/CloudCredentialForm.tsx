@@ -93,10 +93,16 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
   const identityChanged =
     editing && spec.identity.some((k) => value(k).trim() !== (existing.settings[k] ?? ''))
   const needsSecret = !editing || identityChanged
-  const complete =
-    name.trim() !== '' &&
-    spec.fields.every((f) => f.optional || value(f.key).trim() !== '') &&
-    (!needsSecret || secret !== '')
+  // The first field still to fill, in form order, so a disabled button says why.
+  const blocker = (): string | null => {
+    if (name.trim() === '') return 'Give the credential a name.'
+    const empty = spec.fields.find((f) => !f.optional && value(f.key).trim() === '')
+    if (empty) return `Enter the ${empty.label}.`
+    return needsSecret && secret === '' ? `Enter the ${spec.secret}.` : null
+  }
+  const why = blocker()
+  // As ConnectionForm marks its own: inside the label, outside its accessible name.
+  const requiredMark = <span aria-hidden="true"> *</span>
 
   const save = async () => {
     setBusy(true)
@@ -129,7 +135,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
       noValidate
       onSubmit={(e) => {
         e.preventDefault()
-        if (editable && complete && !busy) void save()
+        if (editable && !why && !busy) void save()
       }}
     >
       {error && <ErrorText>{error}</ErrorText>}
@@ -168,8 +174,14 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
         </fieldset>
       )}
       <label>
-        Name
-        <input value={name} maxLength={100} disabled={!editable} onChange={(e) => setName(e.target.value)} />
+        Name{requiredMark}
+        <input
+          value={name}
+          maxLength={100}
+          disabled={!editable}
+          required
+          onChange={(e) => setName(e.target.value)}
+        />
       </label>
       <div className="form-section">Sign-in</div>
       {spec.fields.map((f) => (
@@ -177,6 +189,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
           <span className="field-name">
             <label htmlFor={`cc-${f.key}`} className="field-label">
               {f.label}
+              {!f.optional && requiredMark}
             </label>
             <FieldTip id={`cc-${f.key}-tip`} about={f.label} text={f.hint} />
           </span>
@@ -187,6 +200,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
             value={value(f.key)}
             placeholder={f.placeholder}
             disabled={!editable}
+            required={!f.optional}
             spellCheck={false}
             onChange={(e) => setSettings((s) => ({ ...s, [f.key]: e.target.value }))}
           />
@@ -196,6 +210,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
         <span className="field-name">
           <label htmlFor="cc-secret" className="field-label">
             {spec.secret}
+            {needsSecret && requiredMark}
           </label>
           <FieldTip
             id="cc-secret-tip"
@@ -211,6 +226,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
           autoComplete="new-password"
           placeholder={editing && !identityChanged ? '•••••••• unchanged' : undefined}
           disabled={!editable}
+          required={needsSecret}
           onChange={(e) => setSecret(e.target.value)}
         />
         {identityChanged && (
@@ -280,7 +296,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
       </fieldset>
       <div className="actions">
         {editable && (
-          <button type="submit" disabled={busy || !complete}>
+          <button type="submit" disabled={busy || Boolean(why)} aria-describedby={why ? 'cc-why' : undefined}>
             {busy ? 'Saving…' : editing ? 'Save changes' : 'Add credential'}
           </button>
         )}
@@ -288,6 +304,11 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
           {editable ? 'Cancel' : 'Back to organization'}
         </button>
       </div>
+      {editable && why && (
+        <p id="cc-why" className="muted small wizard-why">
+          {why}
+        </p>
+      )}
     </form>
   )
 }

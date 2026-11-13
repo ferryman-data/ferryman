@@ -32,8 +32,10 @@ const renderForm = (props: { existing?: CloudCredential; onDone?: () => void } =
     </ToastProvider>,
   )
 
-const type = (label: string | RegExp, value: string) =>
-  fireEvent.change(screen.getByLabelText(label), { target: { value } })
+// A required field's label ends with a mark that isn't part of its name.
+const field = (label: string) =>
+  screen.getByLabelText(new RegExp(`^${label.replace(/[()]/g, '\\$&')}( \\*)?$`))
+const type = (label: string, value: string) => fireEvent.change(field(label), { target: { value } })
 
 describe('CloudCredentialForm', () => {
   it('adds an Azure credential for admins only by default', async () => {
@@ -152,14 +154,32 @@ describe('CloudCredentialForm', () => {
     type('Client secret', 's3cret')
     fireEvent.click(screen.getByRole('button', { name: 'Add credential' }))
     expect(await screen.findByText(/must be the application \(client\) id/)).toBeInTheDocument()
-    expect(screen.getByLabelText('Application (client) ID')).toHaveValue('nope')
+    expect(field('Application (client) ID')).toHaveValue('nope')
+  })
+
+  it('marks what is required and says which field is still missing', () => {
+    // #314: Add credential stayed disabled until every field was filled, none marked or named.
+    signInAs('ADMIN')
+    renderForm()
+    const add = screen.getByRole('button', { name: 'Add credential' })
+    expect(add).toBeDisabled()
+    expect(add).toHaveAccessibleDescription('Give the credential a name.')
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeRequired()
+    type('Name', 'prod')
+    expect(add).toHaveAccessibleDescription('Enter the Directory (tenant) ID.')
+    type('Directory (tenant) ID', 'contoso.onmicrosoft.com')
+    type('Application (client) ID', 'app-1')
+    expect(add).toHaveAccessibleDescription('Enter the Client secret.')
+    type('Client secret', 's3cret')
+    expect(add).toBeEnabled()
+    expect(add).not.toHaveAccessibleDescription()
   })
 
   it('is read-only to someone who may only see credentials', () => {
     signInAs(['cloud_credentials:view'])
     renderForm({ existing: existing() })
     expect(screen.getByText('You can see this credential but not change it.')).toBeInTheDocument()
-    expect(screen.getByLabelText('Name')).toBeDisabled()
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Back to organization' })).toBeInTheDocument()
   })
