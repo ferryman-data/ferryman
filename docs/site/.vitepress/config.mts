@@ -12,7 +12,7 @@ if (!version) throw new Error('No version in engine/pyproject.toml')
 // (.github/workflows/docs.yml). Pages are the README's sections, moved here; the decision
 // records and specs stay in the repository.
 // GitHub Pages serves a project site under the repository's name.
-const base = '/ferryman/'
+const base = '/'
 
 export default defineConfig({
   title: 'Ferryman',
