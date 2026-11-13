@@ -72,6 +72,53 @@ describe('RestartButton', () => {
     await waitFor(() => expect(set).toHaveBeenCalledWith('p1', { from: 'run', run_id: 'r1' }))
   })
 
+  it('offers a past run only once its list is on screen, and forgets the last choice on reopening', async () => {
+    // #312: the run chosen the last time the dialog was open stayed, so on reopening Restart was
+    // enabled for a run that was nowhere on screen, before the list arrived or when it failed.
+    signInAs('ADMIN')
+    const p = pipeline()
+    const { dialog, set } = open(p)
+    await waitFor(() => expect(within(dialog).getByRole('radio', { name: /A past run/ })).toBeEnabled())
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    vi.spyOn(api, 'restartPoints').mockReturnValue(new Promise(() => {}))
+    fireEvent.click(screen.getByRole('button', { name: `Restart ${p.name} from…` }))
+    const again = screen.getByRole('dialog', { name: `Restart ${p.name}` })
+    const past = within(again).getByRole('radio', { name: /A past run/ })
+
+    expect(past).toBeDisabled()
+    expect(within(again).getByText('Loading past runs…')).toBeInTheDocument()
+    fireEvent.click(within(again).getByRole('button', { name: 'Restart' }))
+    await waitFor(() => expect(set).toHaveBeenCalledWith('p1', { from: 'start' }))
+    expect(set).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows a failed load of past runs under their choice, and loads them again on request', async () => {
+    // #312: the failure showed as the dialog's own error, the choice stayed selectable and led
+    // nowhere, and only closing and reopening tried again.
+    signInAs('ADMIN')
+    const p = pipeline()
+    const load = vi.spyOn(api, 'restartPoints').mockRejectedValueOnce(new Error('boom'))
+    render(
+      <ToastProvider>
+        <RestartButton pipeline={p} onChanged={() => {}} />
+      </ToastProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: `Restart ${p.name} from…` }))
+    const dialog = screen.getByRole('dialog', { name: `Restart ${p.name}` })
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('boom')
+    expect(within(dialog).getByRole('radio', { name: /A past run/ })).toBeDisabled()
+    expect(within(dialog).getByText('The past runs could not be loaded.')).toBeInTheDocument()
+    // The beginning is still on offer.
+    expect(within(dialog).getByRole('button', { name: 'Restart' })).toBeEnabled()
+
+    load.mockResolvedValue(POINTS)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(within(dialog).getByRole('radio', { name: /A past run/ })).toBeEnabled())
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+  })
+
   it('says when no run has a watermark to go back to', async () => {
     signInAs('ADMIN')
     const { dialog } = open(pipeline(), [])
