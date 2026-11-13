@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.24.1](https://github.com/ferryman-data/ferryman/compare/v0.24.0...v0.24.1) (2026-11-13)
+
+
+### Bug fixes
+
+* bring a dialog's refusal into view when the dialog scrolls ([562a23d](https://github.com/ferryman-data/ferryman/commit/562a23d69c6e815647a4c6272fb76a86bfc508d0))
+* keep a field's tip open on the way to it, and a focused field clear of a dialog's buttons ([8cc0962](https://github.com/ferryman-data/ferryman/commit/8cc0962e57b035308f2e4b2600fc06863b59de2b))
+* show a refused role delete once, and keep a blocked button's focus outline readable ([149c477](https://github.com/ferryman-data/ferryman/commit/149c47787524d9b0b7c1ce83e7cd101f309ab754))
+
 ## [0.24.0](https://github.com/ferryman-data/ferryman/compare/v0.23.0...v0.24.0) (2026-11-12)
 
 
