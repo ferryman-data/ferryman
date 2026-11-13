@@ -6,7 +6,7 @@ import { useMatches } from '../lib/useMatches'
 import { useToast } from '../toast/ToastContext'
 import BrandMark from './BrandMark'
 import ChangePasswordDialog from './ChangePasswordDialog'
-import Tooltip from './Tooltip'
+import Tooltip, { FullText } from './Tooltip'
 
 // The headings the menu groups its links under, in order. Overview stands above them, under none.
 const SECTIONS = ['Data', 'Monitoring', 'Access', 'Settings'] as const
@@ -158,10 +158,10 @@ export function navSectionsFor(permissions: readonly string[] | undefined) {
 }
 
 // The width at which the sidebar becomes a drawer; the same breakpoint as index.css.
-const DRAWER_QUERY = '(max-width: 1023px)'
+const DRAWER_QUERY = '(width < 1024px)'
 // Between the drawer and 1280px the sidebar is a rail of icons, so a table keeps the width it has
 // at 1280; the same breakpoint as index.css.
-const RAIL_QUERY = '(min-width: 1024px) and (max-width: 1279px)'
+const RAIL_QUERY = '(1024px <= width < 1280px)'
 
 const SIGN_OUT_ICON = 'M10 4.5H5.5v15H10M14 8l4 4-4 4M18 12H9'
 const PASSWORD_ICON = 'M8 11V8a4 4 0 1 1 8 0v3M5.5 11h13v9.5h-13zM12 15v2'
@@ -367,7 +367,9 @@ export default function Layout() {
         <div className="sidebar-footer">
           <div className="who">
             {user?.tenant_name && <span className="tenant">{user.tenant_name}</span>}
-            <span className="email">{user?.email}</span>
+            <FullText text={user?.email ?? ''}>
+              <span className="email">{user?.email}</span>
+            </FullText>
           </div>
           {rail ? (
             <>

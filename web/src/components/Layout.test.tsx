@@ -379,7 +379,7 @@ describe('Layout rail', () => {
   // jsdom has no layout, so the rail's width is stubbed: matchMedia answers the rail's query.
   function railShell() {
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query.includes('min-width: 1024px'),
+      matches: query.includes('1024px <= width'),
       media: query,
       addEventListener: () => {},
       removeEventListener: () => {},

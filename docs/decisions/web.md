@@ -780,3 +780,10 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Now** the hook returns a `maxHeight`: the room on the chosen side less a margin, at most 260px, at least one row.
 - **Not changed:** a `FolderPicker` still moves from below to above when its rows arrive, since the side is chosen from the row count.
 - **Tested** under jsdom with the control's place stubbed, not in a browser.
+
+## Three small layout faults (2026-11-13)
+
+- **Found in** the second review pass (#322), the first by arithmetic, the others unrendered.
+- **The permission tiles** needed a 280px column, wider than their card below about 346px, so the page scrolled sideways. `minmax(min(100%, 280px), 1fr)`, as the sibling grids have. Measured in Chromium at 320px: the grid is 41 to 279px inside a card of 16 to 304px, and the page doesn't overflow.
+- **A long email** in the sidebar's footer ran past its edge: the footer aligns to the start, so `.who` was as wide as its content and its `min-width: 0` had nothing to act on. It stretches to the footer now. Measured with an 80-character address: 20 to 203px inside a 224px sidebar, cut with an ellipsis, and shown whole on hover (`FullText`).
+- **A fractional width** such as 1023.5px matched neither `max-width: 1023px` nor `min-width: 1024px`, and got the wide sidebar at a drawer's width; the same at 1279/1280. The queries are ranges now, `(width < 1024px)` and `(1024px <= width < 1280px)`, in the CSS and in `DRAWER_QUERY`, `RAIL_QUERY` and the Catalog's `NARROW_QUERY`. Chromium parses and matches them; a fractional viewport itself could not be set in the harness, so that case is reasoned.

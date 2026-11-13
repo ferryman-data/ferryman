@@ -740,6 +740,9 @@ textarea:disabled {
   display: flex;
   flex-direction: column;
   gap: 0;
+  /* As wide as the footer and no wider: sized to its content (the footer aligns to the start),
+     a long email ran past the sidebar's edge with no ellipsis. */
+  align-self: stretch;
   min-width: 0;
   margin-bottom: var(--space-1);
 }
@@ -2132,7 +2135,7 @@ table.grid td.last-run {
 }
 .perm-groups {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: var(--space-4);
 }
 .form fieldset.perm-group {
@@ -3017,7 +3020,7 @@ td.empty .empty-action {
 /* Keep in step with RAIL_QUERY in components/Layout.tsx. Between the drawer and 1280px the
    sidebar is a 56px rail of icons: at 224px it left 752px at 1024, and the pipelines table needs
    863. Names are hidden, not removed, so a link keeps its accessible name. */
-@media (min-width: 1024px) and (max-width: 1279px) {
+@media (1024px <= width < 1280px) {
   .sidebar {
     width: 56px;
   }
@@ -3068,7 +3071,7 @@ td.empty .empty-action {
 }
 /* The rail and the drawer, up to RAIL_QUERY's end: the rail's table fit at 1024 (a 920px frame,
    docs/decisions/web.md) counts on this padding. */
-@media (max-width: 1279px) {
+@media (width < 1280px) {
   .content {
     padding: var(--space-6) var(--space-6) var(--space-10);
   }
@@ -3088,7 +3091,7 @@ td.empty .empty-action {
   stroke-linejoin: round;
 }
 /* Keep in step with DRAWER_QUERY in components/Layout.tsx. */
-@media (max-width: 1023px) {
+@media (width < 1024px) {
   .app {
     flex-direction: column;
   }
@@ -3554,7 +3557,7 @@ td.empty .empty-action {
 .catalog-pane h2 + .muted {
   margin-top: var(--space-1);
 }
-@media (max-width: 1023px) {
+@media (width < 1024px) {
   .catalog {
     grid-template-columns: minmax(0, 1fr);
   }
