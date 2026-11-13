@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import { applyTheme, getTheme, useTheme } from './theme'
 
@@ -50,5 +50,22 @@ describe('useTheme', () => {
     localStorage.setItem('dr-theme', 'light')
     const { result } = renderHook(() => useTheme())
     expect(result.current.theme).toBe('light')
+  })
+
+  it('falls back to dark, and still applies a theme, when storage throws', () => {
+    // #278: with site data blocked every storage access throws, and main.tsx reads the theme
+    // before it renders: the page stayed blank.
+    const blocked = () => {
+      throw new DOMException('The operation is insecure.', 'SecurityError')
+    }
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked)
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
+    try {
+      expect(getTheme()).toBe('dark')
+      expect(() => applyTheme('light')).not.toThrow()
+      expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
 })
