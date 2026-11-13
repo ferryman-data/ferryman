@@ -768,3 +768,8 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Found in** the project review (#278), from the code path; that the read throws depends on the browser (site data blocked, a sandboxed frame) and was not tried, then or now. `theme.ts` read and wrote `localStorage` unguarded, and `main.tsx` reads the theme before it renders: a throw there left nothing on the page. `wizard/draft.ts` already guards the same case.
 - **Now** both calls are guarded. Without storage the theme is dark, and a change lasts until the page reloads.
 - **Not decided here:** whether a first visit should follow `prefers-color-scheme`, which the issue raised. It is still always dark.
+
+## Overview shows no count it hasn't loaded (2026-11-13)
+
+- **Found in** the project review (#277), by reading. The page stood empty lists in for its runs and pipelines while their requests were out, and the metric strip counted those: on a slow API, or while `/runs` failed, it read Pipelines 0 "configured", Succeeded 0 and Failed 0 "no runs yet" beside the "could not load" banner. An operator read "0 failed" on a page that had not loaded. The lists rule already said: the empty state only after an empty answer.
+- **Now** each count is "—" until its list has answered, as `RecordTotals` shows a missing total, and its caption says "loading…" or, after its error, "not loaded".

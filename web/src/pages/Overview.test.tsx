@@ -106,6 +106,29 @@ describe('Overview metrics', () => {
     expect(cell('Succeeded').querySelector('.sub')).toHaveTextContent('of the last 3 runs')
   })
 
+  it('shows no count until its list has answered, and none after it failed', async () => {
+    // #277: the strip counted empty stand-ins, so a slow or failed load read "0 configured",
+    // "0 failed" and "no runs yet" beside the "could not load" banner.
+    let answerPipelines: (p: Pipeline[]) => void = () => {}
+    vi.spyOn(api, 'listRuns').mockRejectedValue(new Error('boom'))
+    vi.spyOn(api, 'listPipelines').mockReturnValue(new Promise((resolve) => (answerPipelines = resolve)))
+    render(<Overview />, { wrapper: MemoryRouter })
+    const cell = (k: string) => screen.getByText(k, { selector: '.k' }).closest('.cell') as HTMLElement
+
+    expect(cell('Pipelines').querySelector('.n')).toHaveTextContent('—')
+    expect(cell('Pipelines').querySelector('.sub')).toHaveTextContent('loading…')
+    await screen.findByRole('alert')
+    for (const k of ['Succeeded', 'Failed']) {
+      expect(cell(k).querySelector('.n')).toHaveTextContent('—')
+      expect(cell(k).querySelector('.sub')).toHaveTextContent('not loaded')
+    }
+    expect(screen.queryByText('no runs yet')).toBeNull()
+
+    answerPipelines([{ id: 'p1', name: 'Demo' } as Pipeline])
+    await waitFor(() => expect(cell('Pipelines').querySelector('.n')).toHaveTextContent('1'))
+    expect(cell('Pipelines').querySelector('.sub')).toHaveTextContent('configured')
+  })
+
   it('renders zeros rather than blanks when pipelines have no runs yet', async () => {
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([{ id: 'p1', name: 'Demo' } as Pipeline])
