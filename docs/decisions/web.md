@@ -721,6 +721,7 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Now** `.modal` has `max-height: 100%` and scrolls, and `.modal-actions` is sticky at its bottom edge on the dialog's own fill, so the buttons stay in reach while the content scrolls under them.
 - **Measured** in Chromium, a dialog of 40 lines in an 800 by 360 window: the dialog spans 24 to 336px, its actions sit at 263 to 335px at every scroll position, and its last line ends above them. A dialog that fits is spaced as before.
 - **Third review of #357 (Copilot), confirmed in Chromium:** a field focused by Tab could stop behind the sticky actions, which the browser counts as inside the scrollport. In an 800 by 360 window three fields ended at 273, 305 and 335px behind actions that start at 263px. `.modal` now has `scroll-padding-bottom` of the actions' height, and the same three end at 263px or above.
+- **Fourth review of #357 (Copilot), confirmed in Chromium:** with the actions pinned, pressing one from the top of a tall dialog left a refusal, which sits at the end of the content, off screen: at 1,449px in an 800 by 360 window. `ConfirmDialog` scrolls its refusal into view when it arrives; there it lands at 247 to 263px, directly above the actions.
 
 ## What scrolls into view stops below the top bar (2026-11-12)
 
