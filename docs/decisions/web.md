@@ -762,3 +762,63 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Not retaken:** the guide's screenshots that show the sidebar. They come from `npm run screenshots` against a fresh stack, which wasn't available where this was written.
 - **Review of #357 (Copilot), three faults in the above.** Kept as "open on this path", the drawer opened again by itself when Forward returned to that path, made the page inert and took focus; it is a plain open state again, closed as a new path renders. The focus on `main` ran when the drawer closed, which is before the router's transition shows the new page, so it landed on the page being left and nothing followed; it now waits until the link's own path is the one shown, and is dropped if the link led elsewhere. And the sign-in form kept the last section's title after sign-out, since the shell unmounts on the same path; the title is reset when it does.
 - **Tested** under jsdom for Back and Forward and for the unmount. The transition's timing is not: `MemoryRouter` in the tests renders at once.
+
+## Blocked storage no longer leaves the page blank (2026-11-13)
+
+- **Found in** the project review (#278), from the code path; that the read throws depends on the browser (site data blocked, a sandboxed frame) and was not tried, then or now. `theme.ts` read and wrote `localStorage` unguarded, and `main.tsx` reads the theme before it renders: a throw there left nothing on the page. `wizard/draft.ts` already guards the same case.
+- **Now** both calls are guarded. Without storage the theme is dark, and a change lasts until the page reloads.
+- **Not decided here:** whether a first visit should follow `prefers-color-scheme`, which the issue raised. It is still always dark.
+
+## Overview shows no count it hasn't loaded (2026-11-13)
+
+- **Found in** the project review (#277), by reading. The page stood empty lists in for its runs and pipelines while their requests were out, and the metric strip counted those: on a slow API, or while `/runs` failed, it read Pipelines 0 "configured", Succeeded 0 and Failed 0 "no runs yet" beside the "could not load" banner. An operator read "0 failed" on a page that had not loaded. The lists rule already said: the empty state only after an empty answer.
+- **Now** each count is "—" until its list has answered, as `RecordTotals` shows a missing total, and its caption says "loading…" or, after its error, "not loaded".
+
+## An open list is no taller than the room it has (2026-11-13)
+
+- **Found in** the project review (#281), by arithmetic against the CSS; nothing rendered, then or now. `useAnchoredList` chose only whether a `Select`'s or a `FolderPicker`'s list goes below or above its control, never how tall it may be: on a 500px window with the control 240px down, the list flipped above at its fixed 260px, its first 24px above the window where no scrolling reaches.
+- **Now** the hook returns a `maxHeight`: the room on the chosen side less a margin, at most 260px, at least one row.
+- **Not changed:** a `FolderPicker` still moves from below to above when its rows arrive, since the side is chosen from the row count.
+- **Tested** under jsdom with the control's place stubbed, not in a browser.
+
+## Three small layout faults (2026-11-13)
+
+- **Found in** the second review pass (#322), the first by arithmetic, the others unrendered.
+- **The permission tiles** needed a 280px column, wider than their card below about 346px, so the page scrolled sideways. `minmax(min(100%, 280px), 1fr)`, as the sibling grids have. Measured in Chromium at 320px: the grid is 41 to 279px inside a card of 16 to 304px, and the page doesn't overflow.
+- **A long email** in the sidebar's footer ran past its edge: the footer aligns to the start, so `.who` was as wide as its content and its `min-width: 0` had nothing to act on. It stretches to the footer now. Measured with an 80-character address: 20 to 203px inside a 224px sidebar, cut with an ellipsis, and shown whole on hover (`FullText`).
+- **A fractional width** such as 1023.5px matched neither `max-width: 1023px` nor `min-width: 1024px`, and got the wide sidebar at a drawer's width; the same at 1279/1280. The queries are ranges now, `(width < 1024px)` and `(1024px <= width < 1280px)`, in the CSS and in `DRAWER_QUERY`, `RAIL_QUERY` and the Catalog's `NARROW_QUERY`. Chromium parses and matches them; a fractional viewport itself could not be set in the harness, so that case is reasoned.
+
+## The restart dialog offers a past run only from a list on screen (2026-11-13)
+
+- **Found in** the second review pass (#312), by reading. The dialog kept the run chosen the last time it was open: on reopening, "A past run" could be chosen and Restart pressed for that run before this opening's list arrived, or after it failed, with no run named on screen. A failed load showed as the dialog's own error, where a restart's refusal goes, and only closing and reopening tried again.
+- **Now** opening clears the run with the list. "A past run" is disabled until a list with a run in it has arrived, and says "Loading past runs…" or that they could not be loaded; Restart needs that list too. The load's failure has its own line under the choice, with "Try again". Restarting from the beginning stays on offer throughout.
+- **Tested** under jsdom: reopening while the list is out, and a failed load followed by a retry.
+
+## The pipeline edit form says why Save is disabled, and is a form (2026-11-13)
+
+- **Found in** the project review (#279), by reading. Save went dim with no reason: an emptied name, a cursor the table lost or a retry wait past the limit each disabled it, and the form is long enough that the cause can be a screen away. Its root was a `div` and Save a plain button, so Enter in a field did nothing, against the rule every other form follows.
+- **Now** the first unmet requirement is written under the actions and linked to Save with `aria-describedby`, as the wizard's `blocker` does, and the root is a `<form noValidate>` with a submit button. A submit while something is unmet, or while a save is out, does nothing: Enter submits a form whatever its button's state.
+- **Not changed:** the wizard itself is still not a `<form>`; its Next and Create are steps, and Enter there is a separate decision.
+- **Tested** under jsdom: the reason for an empty name, a submit refused while it stands, and a submit that saves.
+
+## Role and cloud credential forms: separate errors, stated reasons, and boxes that say what moved (2026-11-13)
+
+- **Found in** the second review pass (#314), by reading.
+- **One error slot** in `RoleForm` served the save and the delete confirmation: the dialog opened already showing a failed save's reason, and a refused delete stayed on the form after Cancel as if the save had failed. The delete has its own, cleared each time the dialog opens, as `PipelineActions` has. This replaces the hiding of the form's error while the dialog is open, from the review of #357: the form's error is now only ever the save's.
+- **Read-only without a reason:** someone with `roles:view` but not `roles:update` got every field disabled and no sentence. "You can see this role but not change it.", the fourth locked reason, worded as the credential form's.
+- **Disabled submits** now say what is missing, under the actions and linked with `aria-describedby`, as the wizard and the pipeline edit form do: the role's name; the credential's name, then its first empty required field, then its secret. Required fields carry the mark `ConnectionForm` uses, inside the label and hidden from its accessible name, and `required`.
+- **Boxes that move by themselves:** ticking a permission ticks what it needs, and unticking one unticks what needs it, with nothing said. A `role="status"` line under the grid now names them ("Also unticked: Edit pipelines, Delete pipelines, which need “See pipelines”."), built by `lib/roles.ts:alsoMoved` from the same before and after sets. Re-ticking still doesn't bring the others back; the line is what tells the user they went.
+- **Tested** under jsdom. Not heard through a screen reader.
+
+## Data flow: a phone without the diagram's words, a table that stays open, and a note the keyboard can follow (2026-11-13)
+
+- **Found in** the second review pass (#313). The first and third by reading; that the table closed itself was not run then, and has not been run in a browser now.
+- **On a phone** the diagram is replaced by the table, but the legend still explained its lines and the note still said to point at or focus a card and to choose a connection. Both are left out there. A connection's view could be reached only by a link made on a wider screen: a phone now has a Connection list beside Window, setting the same `?connection=` the cards do. Only a phone has it; elsewhere the cards are the way in.
+- **"View as table"** was only ever forced open (a phone, loading, no pipelines) and otherwise left to the browser, so a table opened to read numbers lost its `open` when a change of window finished loading. The user's choice is state now, read from the `toggle` event, and the table is forced open only while there is no diagram. The event also fires for a change the page made, so only a state differing from what was rendered is taken as the user's.
+- **A table's card** takes no focus, yet the note said to focus a card. The note is reworded for a connection's view: "Point at a card, or focus a pipeline, to follow its lines." Making the card a button was the other fix; it stays text, as `LineageDiagram`'s test records, since pinning a path would be a new control for a highlight the table below already makes unnecessary.
+- **Tested** under jsdom, the toggle with a synthetic event. Not in a browser, and not on a phone.
+
+## Review of #360 (Copilot): a status line that is there before it speaks, and a theme read from the page (2026-11-13)
+
+- **The permission line** (#314) was rendered only once it had something to say. A `role="status"` that arrives already holding its text is not reliably announced, so the first cascade, and each one after a tick that moved nothing, could still pass in silence. The element is always on the page now, empty until a tick moves other boxes. Not heard through a screen reader.
+- **The theme without storage** (#278) was read as dark every time. `Layout` remounts after a sign-in, so with the page switched to light the sidebar offered "Light mode" and its first click changed nothing. Without storage the theme is now read from the document, which is dark only until it is changed.

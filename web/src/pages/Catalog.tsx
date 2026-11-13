@@ -54,7 +54,7 @@ const selectionKey = (s: Selection | null) =>
         : `t:${tableKey(s.conn.id, s.namespace, s.table)}`
 
 // Where the tree stacks above the details; the same breakpoint as .catalog in index.css.
-const NARROW_QUERY = '(max-width: 1023px)'
+const NARROW_QUERY = '(width < 1024px)'
 
 const MARK_CLASS: Record<Exclude<TableMark, null>, string> = {
   written: 'tag tone-blue',

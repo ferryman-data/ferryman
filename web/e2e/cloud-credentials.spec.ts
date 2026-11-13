@@ -15,7 +15,8 @@ test('an admin adds a cloud credential for admins only, renames it and deletes i
   await page
     .getByRole('textbox', { name: 'Application (client) ID' })
     .fill('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')
-  await page.getByLabel('Client secret', { exact: true }).fill('not-a-real-secret')
+  // A new credential's secret is required, and its label ends with the mark.
+  await page.getByLabel(/^Client secret/).fill('not-a-real-secret')
   await expect(page.getByRole('radio', { name: /Admins and the roles ticked/ })).toBeChecked()
   await page.getByRole('button', { name: 'Add credential' }).click()
 

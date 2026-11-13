@@ -76,6 +76,25 @@ export function withoutDependents(
   return next
 }
 
+// The other boxes a tick or an untick moved, as a sentence: they change without being touched,
+// and re-ticking the one that was unticked doesn't bring them back.
+export function alsoMoved(
+  before: Set<string>,
+  after: Set<string>,
+  permission: string,
+  catalog: PermissionInfo[],
+): string | null {
+  const said = (p: string) => catalog.find((c) => c.permission === p)?.description ?? p
+  const others = catalog
+    .map((c) => c.permission)
+    .filter((p) => p !== permission && before.has(p) !== after.has(p))
+    .map(said)
+  if (others.length === 0) return null
+  return after.has(permission)
+    ? `Also ticked: ${others.join(', ')}, which “${said(permission)}” needs.`
+    : `Also unticked: ${others.join(', ')}, which ${others.length === 1 ? 'needs' : 'need'} “${said(permission)}”.`
+}
+
 // Nobody hands out more than they hold (the server enforces it; this only decides what to offer).
 // Said once above the grid, not per box: a disabled checkbox can't take focus, so a tip on each
 // reached only the mouse.

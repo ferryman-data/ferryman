@@ -5,7 +5,14 @@ import { useCan } from '../auth/permissions'
 import { useToast } from '../toast/ToastContext'
 import ConfirmDialog from './ConfirmDialog'
 import DeleteButton from './DeleteButton'
-import { CANT_GRANT_NOTE, canGrant, groupPermissions, withImplied, withoutDependents } from '../lib/roles'
+import {
+  CANT_GRANT_NOTE,
+  alsoMoved,
+  canGrant,
+  groupPermissions,
+  withImplied,
+  withoutDependents,
+} from '../lib/roles'
 import ErrorText from './ErrorText'
 
 interface Props {
@@ -24,7 +31,12 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
   const [perms, setPerms] = useState<Set<string>>(new Set(existing?.permissions ?? []))
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  // The delete's refusal is the dialog's, and the save's the form's: one slot showed a failed
+  // save in a dialog that had asked nothing yet, and a refused delete as a failed save.
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  // Which other boxes the last tick moved, and why.
+  const [moved, setMoved] = useState<string | null>(null)
 
   const mine = me?.permissions ?? []
   let lockedReason: string | null = null
@@ -32,14 +44,21 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
   else if (existing && existing.id === me?.role) lockedReason = "You hold this role, so you can't change it."
   else if (existing && !canGrant(existing, mine))
     lockedReason = 'This role allows more than yours, so you can only read it.'
-  const editable = !existing || (lockedReason === null && can('roles:update'))
+  else if (existing && !can('roles:update')) lockedReason = 'You can see this role but not change it.'
+  const editable = lockedReason === null
   const noteId = useId()
+  const whyId = useId()
   const someUngrantable = editable && catalog.some((c) => !mine.includes(c.permission))
 
-  const toggle = (permission: string) =>
-    setPerms((p) =>
-      p.has(permission) ? withoutDependents(p, permission, catalog) : withImplied(p, permission, catalog),
-    )
+  const toggle = (permission: string) => {
+    const ticking = !perms.has(permission)
+    const next = ticking
+      ? withImplied(perms, permission, catalog)
+      : withoutDependents(perms, permission, catalog)
+    setPerms(next)
+    setMoved(alsoMoved(perms, next, permission, catalog))
+  }
+  const why = name.trim() ? null : 'Give the role a name.'
 
   const save = async () => {
     setBusy(true)
@@ -64,14 +83,14 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
   const remove = async () => {
     if (!existing) return
     setBusy(true)
-    setFormError(null)
+    setDeleteError(null)
     try {
       await api.deleteRole(existing.id)
       toast.success(`${existing.name}: role deleted`)
       setConfirmingDelete(false)
       onDone()
     } catch (e) {
-      setFormError(e instanceof Error ? e.message : 'Delete failed')
+      setDeleteError(e instanceof Error ? e.message : 'Delete failed')
     } finally {
       setBusy(false)
     }
@@ -95,17 +114,16 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
             {lockedReason}
           </p>
         )}
-        {/* While the delete confirmation is open, its refusal is the dialog's to show: here too,
-            it was a second alert behind the dialog, and scrolled the page under it. */}
-        {formError && !confirmingDelete && <ErrorText>{formError}</ErrorText>}
+        {formError && <ErrorText>{formError}</ErrorText>}
         <div className="role-fields">
           <label>
-            Name
+            Name<span aria-hidden="true"> *</span>
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
               disabled={!editable}
               maxLength={60}
+              required
             />
           </label>
           <label>
@@ -123,29 +141,36 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
             {CANT_GRANT_NOTE}
           </span>
         )}
-        <div className="perm-groups">
-          {groupPermissions(catalog).map((group) => (
-            <fieldset key={group.label} className="perm-group">
-              <legend>{group.label}</legend>
-              {group.items.map((item) => (
-                <label key={item.permission} className="perm">
-                  <input
-                    type="checkbox"
-                    aria-label={item.description}
-                    checked={perms.has(item.permission)}
-                    disabled={!editable || !mine.includes(item.permission)}
-                    aria-describedby={editable && !mine.includes(item.permission) ? noteId : undefined}
-                    onChange={() => toggle(item.permission)}
-                  />
-                  <span>{item.description}</span>
-                </label>
-              ))}
-            </fieldset>
-          ))}
+        <div>
+          <div className="perm-groups">
+            {groupPermissions(catalog).map((group) => (
+              <fieldset key={group.label} className="perm-group">
+                <legend>{group.label}</legend>
+                {group.items.map((item) => (
+                  <label key={item.permission} className="perm">
+                    <input
+                      type="checkbox"
+                      aria-label={item.description}
+                      checked={perms.has(item.permission)}
+                      disabled={!editable || !mine.includes(item.permission)}
+                      aria-describedby={editable && !mine.includes(item.permission) ? noteId : undefined}
+                      onChange={() => toggle(item.permission)}
+                    />
+                    <span>{item.description}</span>
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+          </div>
+          {/* Always here, empty until a tick moves other boxes: a status that arrives already
+              holding its text is not reliably announced. */}
+          <p className="muted small perm-moved" role="status">
+            {moved}
+          </p>
         </div>
         <div className="actions">
           {editable && (
-            <button type="submit" disabled={busy || !name.trim()}>
+            <button type="submit" disabled={busy || Boolean(why)} aria-describedby={why ? whyId : undefined}>
               {busy ? 'Saving…' : 'Save role'}
             </button>
           )}
@@ -159,7 +184,10 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
                 title="Delete role"
                 reason={inUse ? usersText(existing.user_count) : null}
                 disabled={busy}
-                onClick={() => setConfirmingDelete(true)}
+                onClick={() => {
+                  setDeleteError(null)
+                  setConfirmingDelete(true)
+                }}
               />
               {inUse && (
                 <span className="muted small">
@@ -169,6 +197,11 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
             </>
           )}
         </div>
+        {editable && why && (
+          <p id={whyId} className="muted small wizard-why">
+            {why}
+          </p>
+        )}
       </form>
 
       {confirmingDelete && existing && (
@@ -180,7 +213,7 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
             </>
           }
           confirmLabel="Delete role"
-          error={formError}
+          error={deleteError}
           busy={busy}
           onConfirm={() => void remove()}
           onCancel={() => setConfirmingDelete(false)}

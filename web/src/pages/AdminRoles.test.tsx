@@ -146,13 +146,37 @@ describe('Roles page', () => {
     expect(box('See runs').checked).toBe(true)
   })
 
+  it('says which other boxes a tick moved, and nothing when it moved none', async () => {
+    // #314: unticking See pipelines emptied the group without a word.
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    renderPage()
+    await newRole()
+
+    // Review of #360: the line is on the page, empty, before it has anything to say; a status
+    // that arrives with its text already in it may not be announced.
+    const said = document.querySelector('.perm-moved')!
+    expect(said).toHaveAttribute('role', 'status')
+    expect(said).toBeEmptyDOMElement()
+
+    fireEvent.click(box('Edit pipelines'))
+    expect(said).toHaveTextContent('Also ticked: See pipelines, See runs, which “Edit pipelines” needs.')
+    fireEvent.click(box('Delete pipelines'))
+    expect(said).toBeEmptyDOMElement()
+    expect(document.querySelector('.perm-moved')).toBe(said)
+    fireEvent.click(box('See pipelines'))
+    expect(
+      screen.getByText('Also unticked: Edit pipelines, Delete pipelines, which need “See pipelines”.'),
+    ).toBeInTheDocument()
+  })
+
   it('creates a role with the name, description and ticked permissions', async () => {
     signInAs(ALL, { role: 'ADMIN' })
     stub()
     const create = vi.spyOn(api, 'createRole').mockResolvedValue(role({ id: 'r2', name: 'Editors' }))
     renderPage()
     await newRole()
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: '  Editors ' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: '  Editors ' } })
     fireEvent.click(box('Edit pipelines'))
 
     fireEvent.click(screen.getByRole('button', { name: 'Save role' }))
@@ -174,7 +198,7 @@ describe('Roles page', () => {
     renderPage()
     const row = (await screen.findByRole('link', { name: 'Operators' })).closest('tr')!
     fireEvent.click(within(row).getByText('On call'))
-    expect(await screen.findByLabelText('Name')).toHaveValue('Operators')
+    expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Operators')
   })
 
   it('says so when the role in the address does not exist', async () => {
@@ -210,6 +234,10 @@ describe('Roles page', () => {
     renderPage()
     await newRole()
     expect(screen.getByRole('button', { name: 'Save role' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save role' })).toHaveAccessibleDescription(
+      'Give the role a name.',
+    )
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeRequired()
   })
 
   it('shows the server refusal and keeps the form', async () => {
@@ -218,10 +246,10 @@ describe('Roles page', () => {
     vi.spyOn(api, 'createRole').mockRejectedValue(new Error('A role named Editors already exists'))
     renderPage()
     await newRole()
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Editors' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Editors' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save role' }))
     expect(await screen.findByText('A role named Editors already exists')).toBeInTheDocument()
-    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Editors')
+    expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Editors')
   })
 
   it('edits a custom role and sends only what it now holds', async () => {
@@ -230,7 +258,7 @@ describe('Roles page', () => {
     const update = vi.spyOn(api, 'updateRole').mockResolvedValue(role())
     renderPage()
     await open('Operators')
-    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Operators')
+    expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Operators')
     fireEvent.click(box('Delete pipelines'))
     fireEvent.click(screen.getByRole('button', { name: 'Save role' }))
     await waitFor(() =>
@@ -287,6 +315,7 @@ describe('Roles page', () => {
     await open('Operators')
     expect(box('See pipelines').disabled).toBe(true)
     expect(screen.queryByRole('button', { name: 'Save role' })).toBeNull()
+    expect(screen.getByText('You can see this role but not change it.')).toBeInTheDocument()
   })
 
   it('deletes an unused role after confirming', async () => {
@@ -299,6 +328,31 @@ describe('Roles page', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Delete role' }))
     await waitFor(() => expect(del).toHaveBeenCalledWith('r1'))
     expect(await screen.findByRole('heading', { level: 1, name: 'Roles' })).toBeInTheDocument()
+  })
+
+  it('keeps a failed save out of the delete dialog, and a refused delete out of the form', async () => {
+    // #314: one error slot served both, so the confirmation opened already showing the save's
+    // refusal, and a refused delete stayed on the form as if the save had failed.
+    signInAs(ALL, { role: 'ADMIN' })
+    stub()
+    vi.spyOn(api, 'updateRole').mockRejectedValue(new Error('A role named Admin already exists'))
+    vi.spyOn(api, 'deleteRole').mockRejectedValue(new Error('Restricted to this role: connection dw'))
+    renderPage()
+    await open('Operators')
+    fireEvent.click(screen.getByRole('button', { name: 'Save role' }))
+    await screen.findByText('A role named Admin already exists')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Operators' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: /delete/i }))
+    expect(await within(dialog).findByText('Restricted to this role: connection dw')).toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByText('Restricted to this role: connection dw')).toBeNull()
+    // Asked again, the dialog starts clean.
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Operators' }))
+    expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull()
   })
 
   it('shows a refused delete once, in the dialog', async () => {

@@ -162,7 +162,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A row that opens to show more (runs, audit events) toggles from a `.row-toggle` button with `aria-expanded`/`aria-controls`, into a `td[colspan]` holding a `.row-detail` panel.
   - Low-value columns get a tier: `wide-col` hides below 1600px, `opt-col` up to 1023px.
   - Up to 640px a list table is cards: every cell but the first, the actions and `card-hide` cells carries a `data-label` equal to its header (`test/cards.ts:expectCardLabels`). The primary-key picker (`col-table`) stays a table.
-- **Drawer:** up to 1023px the sidebar is a drawer. `DRAWER_QUERY` in `Layout.tsx` and the CSS media query must agree.
+- **Drawer:** up to 1023px the sidebar is a drawer. `DRAWER_QUERY` in `Layout.tsx` and the CSS media query must agree. Breakpoints are range queries, `(width < 1024px)`, never a `max-width`/`min-width` pair a fractional width falls between.
 - **Rail:** from 1024 to 1279px the sidebar is a 56px rail of icons, each link named by a `Tooltip` beside it (`side="right"`, `names`); its labels are visually hidden, never removed. `RAIL_QUERY` and its media query must agree.
 - **Charts:** use Recharts, lazy-loaded, with `--chart-1…7`. Every chart has a text legend and a "View as table". Never color alone. A diagram of things and how they connect (Data flow) is HTML cards with SVG lines, not a chart, under the same legend, table and color rules.
 - Mockups render in the app's real fonts: start with the Google Fonts `<link>` from `index.html`, use token values, and check with CDP `CSS.getPlatformFontsForNode`.

@@ -103,6 +103,25 @@ export default function DataFlow() {
     [pipelines, focus],
   )
   const rows = useMemo(() => (pipelines ? pipelinesOf(pipelines, focus) : null), [pipelines, focus])
+  // A phone has no cards to choose a connection by: it picks one from a list beside Window.
+  const connectionOptions = useMemo(() => {
+    const byId = new Map<string, string>()
+    for (const p of pipelines ?? []) {
+      byId.set(p.source_connection_id, p.source_connection_name ?? 'Unknown connection')
+      byId.set(p.destination_connection_id, p.destination_connection_name ?? 'Unknown connection')
+    }
+    return [
+      { value: '', label: 'All connections' },
+      ...[...byId].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label)),
+    ]
+  }, [pipelines])
+  // Nothing to draw: on a phone, while loading, after a failed load or with no pipelines. The
+  // table is then all there is, and stays open.
+  const noDiagram = phone || listStatus(rows, error) !== null
+  // Whether the user opened the table themselves. It was only ever forced: opened to read
+  // numbers, it closed when a change of window loaded and the forcing ended.
+  const [tableOpen, setTableOpen] = useState(false)
+  const tableShown = noDiagram || tableOpen
   // "in the last 24 hours", for the legend and the note.
   const windowLabel = `in the ${WINDOWS.find((w) => w.value === flowWindow)!.label.toLowerCase()}`
 
@@ -127,22 +146,36 @@ export default function DataFlow() {
             onChange={(v) => set({ window: v === '24h' ? null : v })}
           />
         </div>
+        {phone && (
+          <div className="pager-filter">
+            <span>Connection</span>
+            <Select
+              ariaLabel="Connection"
+              value={focus ?? ''}
+              options={connectionOptions}
+              onChange={(v) => set({ connection: v || null })}
+            />
+          </div>
+        )}
       </div>
       <section className="card chart-card">
         <div className="chart-head">
           <h2 className="chart-title" ref={heading} tabIndex={-1}>
             {focus ? `${connectionName ?? 'Unknown connection'}: tables and pipelines` : 'Connections'}
           </h2>
-          <ul className="chart-legend">
-            <li>
-              <span className="line-swatch" aria-hidden="true" />
-              Feeds
-            </li>
-            <li>
-              <span className="line-swatch fail" aria-hidden="true" />
-              Last run failed
-            </li>
-          </ul>
+          {/* The lines it explains are the diagram's. */}
+          {!phone && (
+            <ul className="chart-legend">
+              <li>
+                <span className="line-swatch" aria-hidden="true" />
+                Feeds
+              </li>
+              <li>
+                <span className="line-swatch fail" aria-hidden="true" />
+                Last run failed
+              </li>
+            </ul>
+          )}
         </div>
         {focus && (
           <p className="flow-back">
@@ -163,8 +196,12 @@ export default function DataFlow() {
         )}
         <p className="chart-note">
           Rows are those successful runs read {windowLabel}. A full load reads its whole table on every run,
-          so its count stays high when nothing changed. Point at or focus a card to follow its lines.
-          {!focus && ' Choose a connection to see its tables and pipelines.'}
+          so its count stays high when nothing changed.
+          {/* A table's card takes no focus: from the keyboard, only a pipeline lights its lines. */}
+          {!phone &&
+            (focus
+              ? ' Point at a card, or focus a pipeline, to follow its lines.'
+              : ' Point at or focus a card to follow its lines. Choose a connection to see its tables and pipelines.')}
           {current?.history_from &&
             ` Run history starts ${shortWhen(current.history_from)}, besides each pipeline's latest run: rows moved before then may be missing.`}
         </p>
@@ -180,9 +217,18 @@ export default function DataFlow() {
               onOpenConnection={show}
             />
           ))}
-        {/* Open on a phone, where it replaces the diagram, and while there is nothing to draw:
-            loading, or no pipelines, said only in the table. */}
-        <details className="chart-table" open={phone || listStatus(rows, error) !== null || undefined}>
+        <details
+          className="chart-table"
+          open={tableShown}
+          onToggle={(e) => {
+            // Also fired for a change this page made: only one that differs from what was
+            // rendered is the user's.
+            const details = e.currentTarget
+            if (details.open === tableShown) return
+            if (noDiagram) details.open = true
+            else setTableOpen(details.open)
+          }}
+        >
           <summary>View as table</summary>
           <div className="table-scroll">
             <table className="grid">

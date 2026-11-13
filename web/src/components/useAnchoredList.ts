@@ -7,6 +7,7 @@ interface Rect {
   top: number
   width: number
   maxWidth: number
+  maxHeight: number
   flipped: boolean
 }
 
@@ -38,11 +39,16 @@ export function useAnchoredList(
     // Keep it on screen when that growth would overflow the right edge.
     const maxWidth = Math.min(window.innerWidth - 16, 460)
     const left = Math.max(8, Math.min(r.left, window.innerWidth - 8 - Math.max(r.width, 160)))
+    // No taller than the room on its side, less a margin: at its full height on a short window
+    // (a phone in landscape, a window beside devtools) its first rows were above the window, or
+    // its last below, where no scrolling reaches them.
+    const room = (flipped ? r.top : window.innerHeight - r.bottom) - 4 - 8
     setRect({
       left,
       top: flipped ? r.top : r.bottom + 4,
       width: r.width,
       maxWidth,
+      maxHeight: Math.max(34, Math.min(MAX_LIST_HEIGHT, room)),
       flipped,
     })
   }, [open, rows, anchorRef])
@@ -85,5 +91,6 @@ export function useAnchoredList(
     bottom: rect?.flipped ? window.innerHeight - (rect?.top ?? 0) + 4 : undefined,
     minWidth: rect?.width,
     maxWidth: rect?.maxWidth,
+    maxHeight: rect?.maxHeight,
   }
 }

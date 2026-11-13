@@ -180,6 +180,72 @@ describe('DataFlow', () => {
     expect(document.querySelector('details.chart-table')).toHaveAttribute('open')
     expect(document.querySelector('.lineage')).toBeNull()
   })
+
+  it('on a phone explains no lines or cards, and narrows the table to a connection from a list', async () => {
+    // #313: the legend and "focus a card" described a diagram that wasn't there, and nothing on
+    // a phone could reach a connection's view.
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 640px)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    open()
+    await screen.findByText(/The diagram needs a wider screen/)
+    expect(screen.queryByText('Last run failed')).toBeNull()
+    expect(screen.queryByText(/follow its lines/)).toBeNull()
+    expect(screen.queryByText(/Choose a connection/)).toBeNull()
+    expect(names()).toEqual(['orders', 'refunds', 'files'])
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Connection' }))
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'All connections',
+      'Lake',
+      'Sales DB',
+      'Warehouse',
+    ])
+    fireEvent.click(screen.getByRole('option', { name: 'Lake' }))
+    await waitFor(() => expect(names()).toEqual(['files']))
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Lake: tables and pipelines')
+  })
+
+  it('offers no list of connections where the diagram shows, and says what the keyboard can focus', async () => {
+    open('/flow?connection=src')
+    expect(
+      await screen.findByText(/Point at a card, or focus a pipeline, to follow its lines/),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Connection' })).toBeNull()
+    expect(screen.getByText('Last run failed')).toBeInTheDocument()
+  })
+
+  it('keeps the table the user opened open through a change of window', async () => {
+    // #313: open was only ever forced, so the table opened to read numbers closed again when a
+    // new window finished loading.
+    const call = open()
+    await screen.findByRole('list', { name: 'Read from' })
+    const details = document.querySelector<HTMLDetailsElement>('details.chart-table')!
+    expect(details.open).toBe(false)
+    details.open = true
+    fireEvent(details, new Event('toggle'))
+    expect(details).toHaveAttribute('open')
+
+    call.mockResolvedValue(flow({ window: '7d' }))
+    fireEvent.click(screen.getByRole('combobox', { name: 'Window' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Last 7 days' }))
+    await waitFor(() => expect(call).toHaveBeenLastCalledWith('7d'))
+    await screen.findByRole('list', { name: 'Read from' })
+    expect(details).toHaveAttribute('open')
+
+    // And closed by them, it stays closed.
+    details.open = false
+    fireEvent(details, new Event('toggle'))
+    call.mockResolvedValue(flow({ window: '24h' }))
+    fireEvent.click(screen.getByRole('combobox', { name: 'Window' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Last 24 hours' }))
+    await waitFor(() => expect(call).toHaveBeenLastCalledWith('24h'))
+    await screen.findByRole('list', { name: 'Read from' })
+    expect(details).not.toHaveAttribute('open')
+  })
 })
 
 describe('DataFlow follows a run in flight', () => {

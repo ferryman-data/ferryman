@@ -6,6 +6,7 @@ import { shortWhen } from '../lib/runs'
 import { useToast } from '../toast/ToastContext'
 import { RestartIcon } from './ActionIcons'
 import ConfirmDialog from './ConfirmDialog'
+import ErrorText from './ErrorText'
 import Select from './Select'
 import Tooltip from './Tooltip'
 
@@ -28,6 +29,9 @@ export function RestartButton({ pipeline, onChanged }: Props) {
   const [runNow, setRunNow] = useState(mayRun)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The past runs' own error: shown under their choice, and never mistaken for the restart's.
+  const [pointsError, setPointsError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (!open || !incremental) return
@@ -40,20 +44,32 @@ export function RestartButton({ pipeline, onChanged }: Props) {
         setRunId(p[0]?.run_id ?? '')
       })
       .catch((e) => {
-        if (live) setError(e instanceof Error ? e.message : 'Could not load past runs')
+        if (live) setPointsError(e instanceof Error ? e.message : 'Could not load past runs')
       })
     return () => {
       live = false
     }
-  }, [open, incremental, pipeline.id])
+  }, [open, incremental, pipeline.id, attempt])
 
   const show = () => {
     setFrom('start')
     setPoints(null)
+    // With the list: kept from the last time the dialog was open, it enabled Restart for a
+    // run that was nowhere on screen, before this opening's list had arrived or when it failed.
+    setRunId('')
     setRunNow(mayRun)
     setError(null)
+    setPointsError(null)
     setOpen(true)
   }
+
+  const retryPoints = () => {
+    setPointsError(null)
+    setAttempt((n) => n + 1)
+  }
+
+  // A past run can be chosen only from a list that is on screen.
+  const noPastRun = points === null || points.length === 0
 
   const confirm = async () => {
     setBusy(true)
@@ -103,7 +119,7 @@ export function RestartButton({ pipeline, onChanged }: Props) {
           danger={false}
           busy={busy}
           error={error}
-          canConfirm={from === 'start' || runId !== ''}
+          canConfirm={from === 'start' || (!noPastRun && runId !== '')}
           onConfirm={() => void confirm()}
           onCancel={() => setOpen(false)}
         >
@@ -129,18 +145,30 @@ export function RestartButton({ pipeline, onChanged }: Props) {
                   type="radio"
                   name="restart-from"
                   checked={from === 'run'}
-                  disabled={points !== null && points.length === 0}
+                  disabled={noPastRun}
                   onChange={() => setFrom('run')}
                 />
                 <span>
                   A past run
                   <span className="muted small">
-                    {points !== null && points.length === 0
-                      ? 'No successful run has left a watermark to go back to.'
-                      : "Reads the rows past that run's watermark again."}
+                    {points === null
+                      ? pointsError
+                        ? 'The past runs could not be loaded.'
+                        : 'Loading past runs…'
+                      : points.length === 0
+                        ? 'No successful run has left a watermark to go back to.'
+                        : "Reads the rows past that run's watermark again."}
                   </span>
                 </span>
               </label>
+            )}
+            {incremental && pointsError && (
+              <ErrorText>
+                {pointsError}{' '}
+                <button type="button" className="link" onClick={retryPoints}>
+                  Try again
+                </button>
+              </ErrorText>
             )}
             {incremental && from === 'run' && points && points.length > 0 && (
               <Select

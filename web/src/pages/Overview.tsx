@@ -81,8 +81,16 @@ export default function Overview() {
   const active = runs.filter((r) => isActive(r.status)).length
 
   // Succeeded and Failed count the recent runs listed below; the record totals are all time.
+  // Until the runs have answered there is no count to caption, and "no runs yet" beside a
+  // failed load read as a fact: an operator saw "0 failed" on a page that could not load.
   const recentWindow =
-    runs.length === 0 ? 'no runs yet' : `of the last ${runs.length} ${runs.length === 1 ? 'run' : 'runs'}`
+    fetchedRuns === null
+      ? errors.runs
+        ? 'not loaded'
+        : 'loading…'
+      : runs.length === 0
+        ? 'no runs yet'
+        : `of the last ${runs.length} ${runs.length === 1 ? 'run' : 'runs'}`
 
   // Nothing configured and nothing run: zeros and an empty table would say nothing, and nothing
   // on this page works until there is a connection, so point at the first step instead, as far
@@ -143,18 +151,20 @@ export default function Overview() {
             {canPipelines && (
               <div className="cell">
                 <div className="k">Pipelines</div>
-                <div className="n">{pipelines.length}</div>
-                <div className="sub">configured</div>
+                <div className="n">{fetchedPipelines ? pipelines.length : '—'}</div>
+                <div className="sub">
+                  {fetchedPipelines ? 'configured' : errors.pipelines ? 'not loaded' : 'loading…'}
+                </div>
               </div>
             )}
             <div className="cell">
               <div className="k">Succeeded</div>
-              <div className="n ok">{succeeded}</div>
+              <div className="n ok">{fetchedRuns ? succeeded : '—'}</div>
               <div className="sub">{recentWindow}</div>
             </div>
             <div className="cell">
               <div className="k">Failed</div>
-              <div className={failed ? 'n fail' : 'n'}>{failed}</div>
+              <div className={failed ? 'n fail' : 'n'}>{fetchedRuns ? failed : '—'}</div>
               <div className="sub">{recentWindow}</div>
             </div>
           </div>
