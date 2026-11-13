@@ -153,6 +153,33 @@ describe('PipelineEditForm', () => {
     expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(false)
   })
 
+  it('says under Save why it is disabled, and saves on Enter once nothing is', async () => {
+    // #279: Save went dim with no reason given, and the form was a div, so Enter did nothing.
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({
+      columns: { id: 'integer', updated_at: 'timestamp without time zone' },
+    } as never)
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue({} as never)
+    renderForm(pipeline())
+    await waitFor(() => expect(screen.getByText('Save changes')).toBeEnabled())
+    const name = screen.getByLabelText('Name')
+
+    fireEvent.change(name, { target: { value: ' ' } })
+    const save = screen.getByText('Save changes')
+    expect(save).toBeDisabled()
+    expect(save).toHaveAccessibleDescription('Give the pipeline a name.')
+    // Enter submits a form whatever its button's state.
+    fireEvent.submit(name.closest('form')!)
+    expect(update).not.toHaveBeenCalled()
+
+    fireEvent.change(name, { target: { value: 'renamed' } })
+    expect(save).not.toHaveAccessibleDescription()
+    fireEvent.submit(name.closest('form')!)
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith('p1', expect.objectContaining({ name: 'renamed' })),
+    )
+  })
+
   it('does not take an inherited property name for a column of the table', async () => {
     // `in` also matches inherited names, so a saved key named `constructor` was kept as if
     // the table had that column.

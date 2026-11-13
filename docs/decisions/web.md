@@ -793,3 +793,10 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Found in** the second review pass (#312), by reading. The dialog kept the run chosen the last time it was open: on reopening, "A past run" could be chosen and Restart pressed for that run before this opening's list arrived, or after it failed, with no run named on screen. A failed load showed as the dialog's own error, where a restart's refusal goes, and only closing and reopening tried again.
 - **Now** opening clears the run with the list. "A past run" is disabled until a list with a run in it has arrived, and says "Loading past runs…" or that they could not be loaded; Restart needs that list too. The load's failure has its own line under the choice, with "Try again". Restarting from the beginning stays on offer throughout.
 - **Tested** under jsdom: reopening while the list is out, and a failed load followed by a retry.
+
+## The pipeline edit form says why Save is disabled, and is a form (2026-11-13)
+
+- **Found in** the project review (#279), by reading. Save went dim with no reason: an emptied name, a cursor the table lost or a retry wait past the limit each disabled it, and the form is long enough that the cause can be a screen away. Its root was a `div` and Save a plain button, so Enter in a field did nothing, against the rule every other form follows.
+- **Now** the first unmet requirement is written under the actions and linked to Save with `aria-describedby`, as the wizard's `blocker` does, and the root is a `<form noValidate>` with a submit button. A submit while something is unmet, or while a save is out, does nothing: Enter submits a form whatever its button's state.
+- **Not changed:** the wizard itself is still not a `<form>`; its Next and Create are steps, and Enter there is a separate decision.
+- **Tested** under jsdom: the reason for an empty name, a submit refused while it stands, and a submit that saves.

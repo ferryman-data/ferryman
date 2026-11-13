@@ -263,14 +263,21 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const offerRefill = copiedAgain.length > 0 && readStrategy !== 'FULL_LOAD' && writeMode === 'MERGE'
   const unfilled = copiedAgain.length > 0 && writeMode === 'APPEND'
 
-  const canSave =
-    Boolean(name.trim()) &&
-    primaryKey.length > 0 &&
-    !readReason(readStrategy) &&
-    !writeReason(writeMode) &&
-    !deleteReason(deleteStrategy) &&
-    (readStrategy !== 'INCREMENTAL' || Boolean(cursor)) &&
-    !retryProblem(maxRetries, retryDelaySeconds)
+  // The first unmet requirement, in the order the form shows its fields, so a disabled Save says
+  // why (as `Wizard.tsx:blocker`).
+  const blocker = (): string | null => {
+    if (!name.trim()) return 'Give the pipeline a name.'
+    const read = readReason(readStrategy)
+    if (read) return `Pick another read strategy: ${read}.`
+    if (readStrategy === 'INCREMENTAL' && !cursor) return 'Pick a cursor column for INCREMENTAL.'
+    const write = writeReason(writeMode)
+    if (write) return `Pick another write mode: ${write}.`
+    const del = deleteReason(deleteStrategy)
+    if (del) return `Pick another delete handling: ${del}.`
+    if (primaryKey.length === 0) return 'Pick at least one primary-key column.'
+    return retryProblem(maxRetries, retryDelaySeconds)
+  }
+  const why = blocker()
 
   // The server keeps the fixed settings and the namespace; only what changed is sent.
   const readConfig = () => {
@@ -282,6 +289,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   }
 
   const save = async () => {
+    // Enter in a field submits the form whatever the button's state.
+    if (busy || why) return
     setError(null)
     setBusy(true)
     try {
@@ -328,7 +337,14 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   }
 
   return (
-    <div className="card form wizard full">
+    <form
+      className="card form wizard full"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault()
+        void save()
+      }}
+    >
       <div className="field">
         <span>Route · can't be changed</span>
         <RouteLabel
@@ -478,13 +494,18 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
       )}
 
       <div className="actions">
-        <button type="button" disabled={busy || !canSave} onClick={() => void save()}>
+        <button type="submit" disabled={busy || Boolean(why)} aria-describedby={why ? 'edit-why' : undefined}>
           {busy ? 'Saving…' : 'Save changes'}
         </button>
         <button type="button" className="link" onClick={onCancel}>
           Cancel
         </button>
       </div>
-    </div>
+      {why && (
+        <p id="edit-why" className="muted small wizard-why">
+          {why}
+        </p>
+      )}
+    </form>
   )
 }
