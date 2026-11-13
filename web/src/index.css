@@ -2076,14 +2076,16 @@ table.grid td.last-run {
   max-width: 280px;
 }
 /* It stays while the pointer is on it, and across the gap to it (WCAG 1.4.13): shown, it takes
-   the pointer, and its ::after covers the gap down to the button. */
+   the pointer, and its ::after covers the way down to the button. The tip sits above the whole
+   field and the button inside the field's label line, so the bridge is the gap and that line:
+   the gap alone stopped a pixel short of the button, and the tip closed on the way up. */
 .tip-text::after {
   content: '';
   position: absolute;
   left: 0;
   right: 0;
   top: 100%;
-  height: var(--space-2);
+  height: calc(var(--space-2) + var(--lh-sm));
 }
 .tip:hover + .tip-text,
 .tip:focus + .tip-text,
@@ -3298,6 +3300,9 @@ td.empty .empty-action {
 .modal {
   max-height: 100%;
   overflow-y: auto;
+  /* The height of the sticky actions below: a field the browser scrolls to on focus stops
+     above them, not behind them. */
+  scroll-padding-bottom: calc(var(--h-md) + var(--space-4) + var(--space-6));
   width: min(460px, 100%);
   padding: var(--space-6);
   background: var(--surface);

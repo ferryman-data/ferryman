@@ -713,12 +713,14 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **The field tip** was shown by CSS alone on hover and focus of its button: it could not be dismissed without moving the pointer or focus, and moving the pointer onto it hid it (WCAG 1.4.13). Escape now puts it away until the pointer or focus leaves (`FieldTip`, a capture-phase listener that stops the key, so a dialog behind it stays open), and it stays while the pointer is on it or crossing the gap to it. Not rebuilt on `useBubble`: the tip's text must stay in the page as the field's `aria-describedby` target, where the bubble is a portal hidden from assistive tech.
 - **A chosen schedule preset** was marked by color only. It has `aria-pressed` and a check.
 - **A textarea's placeholder** takes `--muted`, as an input's does.
+- **Third review of #357 (Copilot), confirmed in Chromium:** the bridge covered only the gap above the field, and the tip's button sits inside the field's label line, a pixel below it: moving the pointer from the button up to the tip closed it. The tip is 78 to 112px, the old bridge reached 120px, the button starts at 121px. The bridge now spans the gap and the label line, and the same pointer path keeps the tip open at every step.
 
 ## A dialog taller than the window scrolls inside itself (2026-11-12)
 
 - **Found in** the second review pass (#315), from the CSS; nothing was rendered. `.modal-backdrop` is fixed and centers the dialog, and neither it nor `.modal` had `overflow` or a `max-height`: a dialog taller than the window had its title above it and its buttons below, with nothing to scroll. A phone in landscape, a confirmation naming many pipelines, or 400% zoom reaches that.
 - **Now** `.modal` has `max-height: 100%` and scrolls, and `.modal-actions` is sticky at its bottom edge on the dialog's own fill, so the buttons stay in reach while the content scrolls under them.
 - **Measured** in Chromium, a dialog of 40 lines in an 800 by 360 window: the dialog spans 24 to 336px, its actions sit at 263 to 335px at every scroll position, and its last line ends above them. A dialog that fits is spaced as before.
+- **Third review of #357 (Copilot), confirmed in Chromium:** a field focused by Tab could stop behind the sticky actions, which the browser counts as inside the scrollport. In an 800 by 360 window three fields ended at 273, 305 and 335px behind actions that start at 263px. `.modal` now has `scroll-padding-bottom` of the actions' height, and the same three end at 263px or above.
 
 ## What scrolls into view stops below the top bar (2026-11-12)
 
