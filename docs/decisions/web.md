@@ -773,3 +773,10 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 
 - **Found in** the project review (#277), by reading. The page stood empty lists in for its runs and pipelines while their requests were out, and the metric strip counted those: on a slow API, or while `/runs` failed, it read Pipelines 0 "configured", Succeeded 0 and Failed 0 "no runs yet" beside the "could not load" banner. An operator read "0 failed" on a page that had not loaded. The lists rule already said: the empty state only after an empty answer.
 - **Now** each count is "—" until its list has answered, as `RecordTotals` shows a missing total, and its caption says "loading…" or, after its error, "not loaded".
+
+## An open list is no taller than the room it has (2026-11-13)
+
+- **Found in** the project review (#281), by arithmetic against the CSS; nothing rendered, then or now. `useAnchoredList` chose only whether a `Select`'s or a `FolderPicker`'s list goes below or above its control, never how tall it may be: on a 500px window with the control 240px down, the list flipped above at its fixed 260px, its first 24px above the window where no scrolling reaches.
+- **Now** the hook returns a `maxHeight`: the room on the chosen side less a margin, at most 260px, at least one row.
+- **Not changed:** a `FolderPicker` still moves from below to above when its rows arrive, since the side is chosen from the row count.
+- **Tested** under jsdom with the control's place stubbed, not in a browser.
