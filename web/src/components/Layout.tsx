@@ -175,14 +175,18 @@ export default function Layout() {
   const toast = useToast()
   const { pathname } = useLocation()
   // The sidebar is a drawer only below DRAWER_QUERY (CSS); the state means nothing elsewhere.
-  // It is open on the path it was opened on, so any change of page closes it, the browser's Back
-  // included: only a link's click did, and Back changed the page behind an open drawer, still inert.
-  const [openOn, setOpenOn] = useState<string | null>(null)
-  const open = openOn === pathname
-  const setOpen = (next: boolean | ((was: boolean) => boolean)) =>
-    setOpenOn((typeof next === 'function' ? next(open) : next) ? pathname : null)
-  // Set by a menu link's click: the page it leads to takes focus.
-  const fromMenu = useRef(false)
+  const [open, setOpen] = useState(false)
+  // Any change of page closes it, the browser's Back included: only a link's click did, and Back
+  // changed the page behind an open drawer, still inert. Closed as the new path renders (state
+  // adjusted during render, not in an effect), and for good: kept as "open on this path", it
+  // opened again by itself when Forward came back to the path.
+  const [shownPath, setShownPath] = useState(pathname)
+  if (shownPath !== pathname) {
+    setShownPath(pathname)
+    setOpen(false)
+  }
+  // Set by a menu link's click: where it leads, and from where. That page takes focus.
+  const fromMenu = useRef<{ to: string; from: string } | null>(null)
   const [changingPassword, setChangingPassword] = useState(false)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const firstLink = useRef<HTMLAnchorElement>(null)
@@ -199,21 +203,37 @@ export default function Layout() {
   useEffect(() => {
     document.title = pageTitle(pathname)
   }, [pathname])
+  // Signed out, the shell is gone and the sign-in form shows on the same path: without this it
+  // kept the title of the section last open.
+  useEffect(
+    () => () => {
+      document.title = 'Ferryman'
+    },
+    [],
+  )
 
   // A page chosen from the menu takes focus, on main: focus stayed on the link, which in the
   // drawer is hidden once it closes, so it fell to the document and nothing said a page had
-  // opened. After the drawer has closed, since main is inert while it is open.
+  // opened. Only once that page is the one shown: the router renders it in a transition, after
+  // the drawer has closed, and focusing then would be on the page being left. And after the
+  // drawer has closed, since main is inert while it is open.
   useEffect(() => {
-    if (!fromMenu.current || open) return
-    fromMenu.current = false
-    document.getElementById('main')?.focus()
+    const pending = fromMenu.current
+    if (!pending || open) return
+    if (pathname === pending.to) {
+      fromMenu.current = null
+      document.getElementById('main')?.focus()
+    } else if (pathname !== pending.from) {
+      // It led somewhere else (a redirect): nothing is owed to a later visit to that path.
+      fromMenu.current = null
+    }
   }, [pathname, open])
 
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setOpenOn(null)
+        setOpen(false)
         toggleRef.current?.focus()
         return
       }
@@ -248,7 +268,7 @@ export default function Layout() {
     if (typeof window.matchMedia !== 'function') return
     const query = window.matchMedia(DRAWER_QUERY)
     const onChange = (e: MediaQueryListEvent) => {
-      if (!e.matches) setOpenOn(null)
+      if (!e.matches) setOpen(false)
     }
     query.addEventListener('change', onChange)
     return () => query.removeEventListener('change', onChange)
@@ -316,7 +336,7 @@ export default function Layout() {
                         to={n.to}
                         end={n.end}
                         onClick={() => {
-                          fromMenu.current = true
+                          fromMenu.current = { to: n.to, from: pathname }
                           setOpen(false)
                         }}
                         className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}
