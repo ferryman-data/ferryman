@@ -2498,6 +2498,12 @@ table.grid td.actions-cell .row-actions {
   opacity: 0.45;
   cursor: not-allowed;
 }
+/* Focused, it is drawn whole: the opacity dimmed its focus outline too, to 1.9:1 on the light
+   theme, and it is the only focus indicator. The cursor and the reason beside it still say it
+   can't be used. */
+.has-tip.blocked > [aria-disabled='true']:focus-visible {
+  opacity: 1;
+}
 .has-tip:has(> :disabled) {
   cursor: not-allowed;
 }

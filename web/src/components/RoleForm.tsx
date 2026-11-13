@@ -95,7 +95,9 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
             {lockedReason}
           </p>
         )}
-        {formError && <ErrorText>{formError}</ErrorText>}
+        {/* While the delete confirmation is open, its refusal is the dialog's to show: here too,
+            it was a second alert behind the dialog, and scrolled the page under it. */}
+        {formError && !confirmingDelete && <ErrorText>{formError}</ErrorText>}
         <div className="role-fields">
           <label>
             Name
