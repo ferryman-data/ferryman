@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.25.0](https://github.com/ferryman-data/ferryman/compare/v0.24.2...v0.25.0) (2026-11-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* the web app and the API can no longer be shown in a frame on another page. A server of your own in front of the built files should send the headers in web/security-headers.conf; Strict-Transport-Security stays your TLS proxy's to send.
+
+### Features
+
+* **web:** ship the fonts with the app instead of loading them from Google ([d6dc768](https://github.com/ferryman-data/ferryman/commit/d6dc768aec0cc174f5cd6869f57da300cc94d90a)), closes [#316](https://github.com/ferryman-data/ferryman/issues/316)
+* **web:** show switch and selection states in forced colors, and print the page alone ([39190d9](https://github.com/ferryman-data/ferryman/commit/39190d9c4185ea5addb8b574d2c8abaa1cf450cf)), closes [#319](https://github.com/ferryman-data/ferryman/issues/319)
+
+
+### Bug fixes
+
+* send security headers from the web image and the API ([4cd6232](https://github.com/ferryman-data/ferryman/commit/4cd6232bd73e9f3c75a58c27bbbc44531529a257)), closes [#302](https://github.com/ferryman-data/ferryman/issues/302)
+* **web:** clear the SPA's drift from its own rules ([8b95da0](https://github.com/ferryman-data/ferryman/commit/8b95da002f5b4d4c39d2a2c3dc1ffc1cd679283a)), closes [#282](https://github.com/ferryman-data/ferryman/issues/282)
+* **web:** keep every table column in print, fitted to the page ([031a046](https://github.com/ferryman-data/ferryman/commit/031a04655e3fe32dad27daa40a232ffde78b855f))
+* **web:** refuse every unit and every zero in Stylelint, and keep row toggles in print ([a551114](https://github.com/ferryman-data/ferryman/commit/a5511145fbc6cbbba3790a72ed1655d735f032e7))
+
 ## [0.24.2](https://github.com/ferryman-data/ferryman/compare/v0.24.1...v0.24.2) (2026-11-13)
 
 
