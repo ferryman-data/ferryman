@@ -318,3 +318,8 @@ Notes:
 - **Found in** the project review (#270), reproduced against `list_stream_level` with a fake service and through the route. The folder picker's two rules, no hidden folder and no folders inside a Delta table, were checked on `under`, while the listing's prefix is `under + search`: `search=sales/` listed a Delta table's partition folders as streams and `search=_tmp/` a hidden folder's. Not a leak (the caller had passed `require_use`), and the SPA never sends a slash there.
 - **Now** `list_stream_level` refuses a `search` holding `/` (400, through the route's "Could not list folders").
 - **And** the route answers "This connection lists its tables whole" from the registry's connector, before resolving secrets or connecting: for an unreachable Postgres database it had answered the connect's error.
+
+## A refusal no longer says to repoint a pipeline (2026-11-14)
+
+- **Found** while clearing the same wording from the SPA (#282). Two refusals told the user to "delete or repoint" pipelines: deleting a connection pipelines use, and dropping a table other pipelines write. A pipeline's stream, connections and target can't change after it is made, so there is nothing to repoint.
+- **Now** both say to delete them.

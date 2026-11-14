@@ -566,7 +566,7 @@ def delete_connection(session, tenant_id, conn_id) -> None:
         raise HTTPException(
             status_code=409,
             detail=f"Used by pipelines: {', '.join(sorted(in_use))}. "
-            f"Delete or repoint them first.",
+            f"Delete them first.",
         )
     refs = _secret_refs(row.config)
     try:

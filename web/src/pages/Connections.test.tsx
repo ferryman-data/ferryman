@@ -269,7 +269,7 @@ describe('Connections page', () => {
   it('reports the server reason when the connection is in use', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
     vi.spyOn(api, 'deleteConnection').mockRejectedValue(
-      new ApiError(409, 'Used by pipelines: orders. Delete or repoint them first.'),
+      new ApiError(409, 'Used by pipelines: orders. Delete them first.'),
     )
     renderPage()
     await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())

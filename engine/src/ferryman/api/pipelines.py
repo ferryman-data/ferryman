@@ -822,7 +822,7 @@ def _assert_table_not_shared(session, row, dst, dst_row, namespace, table) -> No
             status_code=409,
             detail=(
                 f"Destination table {target_label(namespace, table)} is also used by: "
-                f"{', '.join(others)}. Delete or repoint them before dropping the table."
+                f"{', '.join(others)}. Delete them before dropping the table."
             ),
         )
 
