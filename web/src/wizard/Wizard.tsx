@@ -898,6 +898,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           namespace={configuredNamespace || namespace}
           namespaceLocked={Boolean(configuredNamespace)}
           namespaces={namespaces}
+          namespacesLoading={namespaces === null && !errors.namespaces}
           stream={stream}
           streams={streams}
           streamsError={errors.streams ?? null}
@@ -918,6 +919,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
                   namespace: targetNamespace,
                   namespaceLocked: Boolean(destFixedNs),
                   namespaces: destNamespaces,
+                  namespacesLoading: destNamespaces === null && !errors.destination,
                   creatable: Boolean(destNsInfo?.creatable),
                   nameLimit: limit,
                   table: targetTable,

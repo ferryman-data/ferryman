@@ -66,8 +66,32 @@ describe('RouteStep progressive disclosure', () => {
 
   it('says it is loading the tables until they arrive', () => {
     setup({ sourceConnId: 's1' })
-    expect(screen.getByText('Loading tables…')).toBeInTheDocument()
-    expect(labeled('Table / stream')).toBeFalsy()
+    // In the select itself, which can't be opened until the tables are there.
+    const select = screen.getByRole('combobox', { name: 'Table / stream' })
+    expect(select).toHaveTextContent('Loading tables…')
+    expect(select).toBeDisabled()
+    expect(select).toHaveAttribute('aria-busy', 'true')
+  })
+
+  it('says the connections are loading until the catalog has answered', () => {
+    setup({ catalogReady: false })
+    const select = screen.getByRole('combobox', { name: 'Source connection' })
+    expect(select).toHaveTextContent('Loading connections…')
+    expect(select).toBeDisabled()
+  })
+
+  it('says the schemas are loading while there is none to show', () => {
+    setup({ sourceConnId: 's1', namespaceLabel: 'Schema', namespacesLoading: true })
+    const select = screen.getByRole('combobox', { name: 'Schema' })
+    expect(select).toHaveTextContent('Loading schemas…')
+    expect(select).toBeDisabled()
+  })
+
+  it('keeps a schema already chosen readable while the others load', () => {
+    setup({ sourceConnId: 's1', namespaceLabel: 'Schema', namespace: 'public', namespacesLoading: true })
+    const select = screen.getByRole('combobox', { name: 'Schema' })
+    expect(select).toHaveTextContent('public')
+    expect(select).toBeEnabled()
   })
 
   it('says when there is nothing to read, rather than showing nothing', () => {

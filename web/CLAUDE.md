@@ -53,10 +53,12 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - A page keyed by a route param renders an inner component with `key={id}`.
 - **Lists:**
   - A list is `null` until it loads.
-  - Show "Loading…", then the empty state only after an empty response, and neither after an error (`lib/listState.ts:listStatus`).
+  - Before its first answer a list shows `components/Skeleton`'s `SkeletonRows`, with the table's column count, then the empty state only after an empty response, and neither after an error (`lib/listState.ts:listStatus`).
+  - A paged list asked again (another page or filter) keeps its rows and sets `aria-busy` on the table until that answer arrives, compared by what was asked (`answered !== asking`); a poll asks the same thing and marks nothing. Never blank a list that has rows.
   - A filtered-to-nothing result offers to clear the filters.
   - Every list's empty or filtered-to-nothing row is `components/EmptyRow`.
   - A paged list's filters and paging live in the address (`lib/listParams.ts:useListParams`: `page`, `size`, and the page's own filter keys), never in state: Back returns to the filtered page, and the view can be bookmarked. A default is never written, a change replaces the history entry, and a filter change goes back to the first page in the same `set`.
+- **Loading:** content that hasn't answered yet is a skeleton, never a line of "Loading…": `SkeletonRows` in a table, `SkeletonBlock` for a page (`PageState`), a pane, a tree's level or a chart. Each carries its words visually hidden. A control whose choices are being fetched says so in itself: `Select`'s `loading` text, with a spinner, disabled until they arrive, and only while it has no value to show.
 - Follow a run in flight with `lib/usePolling.ts`. Poll only while something on screen is active; stages and `isActive` are in `lib/runs.ts`.
 - The version shown at the foot of the sidebar is `/me`'s `version`, the API's own (`ferryman.VERSION`). Never build a version into the SPA or write one in it.
 - Which pipelines use a connection is the server's `pipelines`: a list, or null when it wasn't looked up (no `pipelines:view`). Never read null as "none", and never work it out by listing pipelines.
@@ -211,4 +213,4 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Forced colors and print** (the two blocks at the end of `index.css`):
   - A state shown by a fill alone (a switch, the active option, a chosen row or card) gets an outline or a system-color fill in the `forced-colors` block: add a new one there. `forced-color-adjust: none` only where the color is the data (a status dot) or the fill is a system color.
   - Print shows the page alone, in the light theme (`theme.ts:printInLight`), tables whole: every column, the `opt-col` and `wide-col` tiers included, fitted to the page. Look at a screenshot of a print change, not only its measurements. A control that does nothing on paper is hidden there, never one that holds data: a row's toggle carries the run's status or the event's time.
-- **Motion:** no decorative motion (no table-row wipe). `prefers-reduced-motion` is honored by the one `reduce` block that stops every animation and transition: write a transition plainly, never inside a `no-preference` query. Durations are `--dur-*` tokens.
+- **Motion:** no decorative motion (no table-row wipe, no skeleton shimmer or pulse). A skeleton and a refreshing table's dimming appear only after `--dur-wait`, held back by an animation that ends there, so a fast answer shows neither. `prefers-reduced-motion` is honored by the one `reduce` block that stops every animation and transition: write a transition plainly, never inside a `no-preference` query. Durations are `--dur-*` tokens.

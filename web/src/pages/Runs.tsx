@@ -19,6 +19,9 @@ export default function Runs() {
   const canPipelines = can('pipelines:view')
   const [runs, setRuns] = useState<Run[] | null>(null)
   const [total, setTotal] = useState(0)
+  // Which page and filters the rows on screen answer: until they answer what is asked now, the
+  // table keeps them and says it is being read again. A poll asks the same thing, and says nothing.
+  const [answered, setAnswered] = useState('')
   const url = useListParams()
   const { page, pageSize } = url
   const status = url.get('status')
@@ -29,6 +32,7 @@ export default function Runs() {
   const [refresh, setRefresh] = useState(0)
   const beginRequest = useLatestRequest()
 
+  const asking = [page, pageSize, status, pipelineId].join('|')
   useEffect(() => {
     const isCurrent = beginRequest()
     api
@@ -47,7 +51,10 @@ export default function Runs() {
       .catch((e) => {
         if (isCurrent()) setErrorFor('runs', loadFailed('runs', e))
       })
-  }, [page, pageSize, status, pipelineId, refresh, beginRequest, setErrorFor])
+      .finally(() => {
+        if (isCurrent()) setAnswered(asking)
+      })
+  }, [page, pageSize, status, pipelineId, asking, refresh, beginRequest, setErrorFor])
 
   useEffect(() => {
     if (canPipelines)
@@ -88,6 +95,7 @@ export default function Runs() {
       />
       <RunsTable
         runs={runs}
+        refreshing={runs !== null && answered !== asking}
         // Its own request's failure only: with the filter's pipelines failed, the table was
         // headers with no "Loading…" until its runs answered.
         error={errors.runs ?? null}

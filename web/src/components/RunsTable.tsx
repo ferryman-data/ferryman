@@ -20,11 +20,14 @@ import { schemaChangeText } from '../lib/schemaChanges'
 import StageProgress from './StageProgress'
 import { FullText } from './Tooltip'
 import EmptyRow from './EmptyRow'
+import { SkeletonRows } from './Skeleton'
 
 interface Props {
   // null until the first response; the page shows a load error itself.
   runs: Run[] | null
   error?: string | null
+  // The rows are kept while another page or filter of them is read.
+  refreshing?: boolean
   // Shows each run's pipeline (the server's pipeline_name), linked for someone who may open it.
   showPipeline?: boolean
   // Supplying it offers Cancel on active runs; called after a run is canceled.
@@ -41,6 +44,7 @@ function count(n: number | null | undefined): string | null {
 export default function RunsTable({
   runs,
   error = null,
+  refreshing = false,
   showPipeline = false,
   onCanceled,
   onClearFilters,
@@ -67,7 +71,7 @@ export default function RunsTable({
   return (
     <>
       <div className="table-scroll">
-        <table className="grid">
+        <table className="grid" aria-busy={refreshing || undefined}>
           <thead>
             <tr>
               {showPipeline && <th className="grow">Pipeline</th>}
@@ -92,13 +96,7 @@ export default function RunsTable({
                 onCancel={onCanceled && isActive(r.status) ? () => setCanceling(r) : undefined}
               />
             ))}
-            {listStatus(runs, error) === 'loading' && (
-              <tr>
-                <td colSpan={showPipeline ? 7 : 6} className="muted">
-                  Loading…
-                </td>
-              </tr>
-            )}
+            {listStatus(runs, error) === 'loading' && <SkeletonRows columns={showPipeline ? 7 : 6} />}
             {listStatus(runs, error) === 'empty' &&
               (onClearFilters ? (
                 <EmptyRow

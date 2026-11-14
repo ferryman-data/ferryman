@@ -23,6 +23,8 @@ interface Props {
   namespace: string
   namespaceLocked: boolean
   namespaces: string[] | null
+  // Asked for and not yet answered; false once the request failed.
+  namespacesLoading?: boolean
   stream: string
   // null until the list for the chosen source (and namespace) has loaded.
   streams: string[] | null
@@ -66,7 +68,7 @@ export default function RouteStep(p: Props) {
         Source connection
         <Select
           value={p.sourceConnId}
-          disabled={!p.catalogReady}
+          loading={p.catalogReady ? undefined : 'Loading connections…'}
           placeholder="Select a connection…"
           options={p.sourceConns.map(connectionOption(p.connectors))}
           onChange={p.onSelectSource}
@@ -78,6 +80,12 @@ export default function RouteStep(p: Props) {
           <Select
             value={p.namespace}
             disabled={p.namespaceLocked}
+            // Only while there is nothing to show: a default already chosen stays readable.
+            loading={
+              p.namespacesLoading && !p.namespaceLocked && !p.namespace
+                ? `Loading ${p.namespaceLabel.toLowerCase()}s…`
+                : undefined
+            }
             placeholder={`Select a ${p.namespaceLabel.toLowerCase()}…`}
             options={[...new Set([...(p.namespaces ?? []), p.namespace].filter(Boolean))].map((n) => ({
               value: n,
@@ -87,7 +95,12 @@ export default function RouteStep(p: Props) {
           />
         </label>
       )}
-      {streamsStatus === 'loading' && <p className="muted">Loading tables…</p>}
+      {streamsStatus === 'loading' && (
+        <label>
+          Table / stream
+          <Select value="" options={[]} loading="Loading tables…" onChange={p.onSelectStream} />
+        </label>
+      )}
       {streamsStatus === 'empty' && (
         <p className="muted">
           Nothing to read in this {where}.
@@ -139,7 +152,7 @@ export default function RouteStep(p: Props) {
             Destination connection
             <Select
               value={p.destConnId}
-              disabled={!p.catalogReady}
+              loading={p.catalogReady ? undefined : 'Loading connections…'}
               placeholder="Select a connection…"
               options={p.destConns.map(connectionOption(p.connectors))}
               onChange={p.onSelectDest}

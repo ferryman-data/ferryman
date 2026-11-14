@@ -16,6 +16,7 @@ import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import NameFilter from '../components/NameFilter'
 import { useListParams } from '../lib/listParams'
+import { SkeletonRows } from '../components/Skeleton'
 
 const ROLE_WORDS = { source: 'Source', destination: 'Destination' } as const
 
@@ -251,11 +252,7 @@ export default function Connections() {
               )
             })}
             {listStatus(connections, errors.connections ?? null) === 'loading' && (
-              <tr>
-                <td colSpan={columns} className="muted">
-                  Loading…
-                </td>
-              </tr>
+              <SkeletonRows columns={columns} />
             )}
             {connections && connections.length > 0 && shown.length === 0 && (
               <EmptyRow

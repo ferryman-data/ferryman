@@ -43,6 +43,7 @@ import { useNow } from '../lib/useNow'
 import { usePolling } from '../lib/usePolling'
 import { behaviorTagClass } from '../lib/behaviorTags'
 import ErrorText from '../components/ErrorText'
+import { SkeletonBlock } from '../components/Skeleton'
 
 const RunCharts = lazy(() => import('../components/RunCharts'))
 
@@ -500,7 +501,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           <h2 className="label">
             {chartRuns.length === 1 ? 'Last successful run' : `Last ${chartRuns.length} successful runs`}
           </h2>
-          <Suspense fallback={<p className="muted">Loading charts…</p>}>
+          <Suspense fallback={<SkeletonBlock lines={4} label="Loading charts…" />}>
             <RunCharts runs={chartRuns} />
           </Suspense>
         </>

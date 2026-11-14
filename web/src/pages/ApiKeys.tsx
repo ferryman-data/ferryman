@@ -23,6 +23,7 @@ import { relativeTime, shortWhen } from '../lib/runs'
 import { useToast } from '../toast/ToastContext'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
+import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
 
 export default function ApiKeys() {
   const can = useCan()
@@ -275,13 +276,7 @@ export default function ApiKeys() {
                 </tr>
               )
             })}
-            {status === 'loading' && (
-              <tr>
-                <td colSpan={8} className="muted">
-                  Loading…
-                </td>
-              </tr>
-            )}
+            {status === 'loading' && <SkeletonRows columns={8} />}
             {status === 'empty' && createdBy && (
               <EmptyRow
                 colSpan={8}
@@ -439,7 +434,7 @@ function KeyDetails({
       {catalogError ? (
         <ErrorText>{catalogError}</ErrorText>
       ) : !catalog ? (
-        <p className="muted">Loading…</p>
+        <SkeletonBlock />
       ) : (
         <dl className="kv">
           {groupPermissions(held).map((g) => (
