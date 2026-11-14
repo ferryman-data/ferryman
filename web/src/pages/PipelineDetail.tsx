@@ -5,11 +5,14 @@ import {
   api,
   type CatalogOptions,
   type Connection,
+  type ConnectorCatalogEntry,
   type Pipeline,
+  type ReadOptions,
   type RunStats,
   type Run,
 } from '../api/client'
 import RecordTotals from '../components/RecordTotals'
+import { describeReadOptions } from '../wizard/readOptions'
 import RunsTable from '../components/RunsTable'
 import { EditIcon } from '../components/ActionIcons'
 import Breadcrumb from '../components/Breadcrumb'
@@ -166,6 +169,19 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       .catch((e) => setErrorFor('options', loadFailed('filter options', e)))
   }, [canEditConnections, setErrorFor])
 
+  // How a folder's files are read is named by the source connector's read schema, which only a
+  // pipeline with such settings needs.
+  const readOptions = (pipeline?.read_config as { options?: ReadOptions } | null)?.options
+  const hasReadOptions = readOptions != null && Object.keys(readOptions).length > 0
+  const [connectors, setConnectors] = useState<ConnectorCatalogEntry[] | null>(null)
+  useEffect(() => {
+    if (!hasReadOptions) return
+    api
+      .catalogConnectors()
+      .then(setConnectors)
+      .catch((e) => setErrorFor('connectors', loadFailed('the file settings', e)))
+  }, [hasReadOptions, setErrorFor])
+
   const refresh = () => {
     loadPipeline()
     loadRuns()
@@ -199,6 +215,11 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
     pipeline.read_strategy === 'INCREMENTAL' && typeof pipeline.read_config?.cursor_column === 'string'
       ? pipeline.read_config.cursor_column
       : null
+  // The columns copied as saved (#210); null for every one, any the source adds later too.
+  const copiedColumns = (pipeline.read_config as { columns?: string[] } | null)?.columns ?? null
+  const readSchema = connectors?.find(
+    (c) => c.role === 'source' && c.name === pipeline.source_connector,
+  )?.read_schema
   // With one run, "0 of the last run failed" only repeats the last run's status beside it.
   const showTally = recent !== null && (recent.length > 1 || (!pipeline.last_run && recent.length > 0))
 
@@ -293,6 +314,12 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             </div>
           )}
           <div>
+            <dt>Columns</dt>
+            <dd>
+              {copiedColumns ? `${copiedColumns.length.toLocaleString('en-US')} chosen` : 'Every column'}
+            </dd>
+          </div>
+          <div>
             <dt>Schedule</dt>
             <dd>{scheduleText(pipeline.schedule_type, pipeline.schedule_config)}</dd>
           </div>
@@ -329,6 +356,18 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             </div>
           )}
         </dl>
+        {/* Why a column is missing from the destination, and which files are read (#286): both
+            were on the edit form alone, which needs pipelines:update. */}
+        {copiedColumns && (
+          <p className="muted small" role="note">
+            Copies only: {copiedColumns.join(', ')}. Any other column of the source is left out.
+          </p>
+        )}
+        {readSchema && readOptions && (
+          <p className="muted small" role="note">
+            {describeReadOptions(readSchema, readOptions, true)}
+          </p>
+        )}
         {pipeline.backfill && (
           <p className="muted small" role="status">
             Backfilling: {pipeline.backfill.rows.toLocaleString('en-US')}{' '}

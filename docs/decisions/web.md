@@ -847,3 +847,10 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Now** the expanded row has "Copy run id" and, for a run with an error, "Copy error", which copies the whole message, traceback included, whether or not Details is open. The outcome is said beside them in a `role="status"` that is there from the start, as the new key dialog says its own; a refused copy says to select and copy by hand.
 - **Text buttons, not icons:** they sit in the detail panel, not among a row's actions, and "Copy" alone would not say which.
 - **Not shared with the key dialog:** it has one button welded to its field and a status line of its own height; two uses did not make a component.
+
+## A pipeline's page says which columns it copies and how it reads its files (2026-11-14)
+
+- **Asked for in** the project review (#286). The copied columns (#210) and a folder's file settings were on the edit form alone, which needs `pipelines:update`: someone with `pipelines:view` could not answer "why is this column missing in the destination?" or "which files does this read?".
+- **Columns:** a tile says "Every column" or "12 chosen", and a line under the details names the chosen ones. The issue asked for "12 of 15" with the left-out ones listed. That needs the table's columns, which means connecting to the source with `connections:use`; the page has only what the pipeline carries, so it lists what is copied and says the rest is left out.
+- **File settings:** the line the edit form renders, with the editable settings too (how new files are found), since this page changes none of them. The words come from the source connector's `read_schema`, so the page asks for the connector catalog, and only for a pipeline that has such settings.
+- **No API change**, as the issue expected.

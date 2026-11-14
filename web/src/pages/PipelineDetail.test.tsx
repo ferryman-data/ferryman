@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
 import { MemoryRouter } from 'react-router-dom'
@@ -186,6 +186,7 @@ describe('PipelineDetail', () => {
       'Delete',
       'Primary key',
       'Cursor',
+      'Columns',
       'Schedule',
       'Time limit',
       'Retries',
@@ -235,6 +236,71 @@ describe('PipelineDetail', () => {
     stub({ pipeline: { ...pipeline, max_retries: 2, retry_delay_seconds: 300 } })
     renderPage()
     await waitFor(() => expect(value()).toBe('2 times, after 5m and 10m'))
+  })
+
+  it('says which columns it copies: every one, or the chosen ones by name', async () => {
+    // #286: only the edit form showed them, which needs pipelines:update.
+    const columns = () =>
+      [...document.querySelectorAll('.detail-card dl dt')].find((d) => d.textContent === 'Columns')
+        ?.nextElementSibling?.textContent
+    stub()
+    renderPage()
+    await waitFor(() => expect(columns()).toBe('Every column'))
+    expect(screen.queryByText(/^Copies only:/)).toBeNull()
+    cleanup()
+
+    stub({ pipeline: { ...pipeline, read_config: { columns: ['id', 'total', 'updated_at'] } } as Pipeline })
+    renderPage()
+    await waitFor(() => expect(columns()).toBe('3 chosen'))
+    expect(
+      screen.getByText('Copies only: id, total, updated_at. Any other column of the source is left out.'),
+    ).toBeInTheDocument()
+  })
+
+  it('says how a folder is read, every setting, in the words the connector gives them', async () => {
+    // #286: the file format and "File names containing" were on the edit form alone.
+    stub({
+      pipeline: {
+        ...pipeline,
+        source_connector: 'azureblob',
+        read_config: {
+          options: { file_format: 'csv', file_name_contains: 'orders', file_discovery: 'change_feed' },
+        },
+      } as Pipeline,
+    })
+    const catalog = vi.spyOn(api, 'catalogConnectors').mockResolvedValue([
+      {
+        role: 'source',
+        name: 'azureblob',
+        read_schema: {
+          properties: {
+            file_format: { title: 'File format', enum: ['csv', 'parquet'], 'x-enum-titles': { csv: 'CSV' } },
+            file_name_contains: { title: 'File names containing', type: 'string' },
+            file_discovery: {
+              title: 'New files are found by',
+              enum: ['listing', 'change_feed'],
+              'x-enum-titles': { change_feed: 'The change feed' },
+              'x-editable': true,
+            },
+          },
+        },
+      },
+    ] as never)
+    renderPage()
+    expect(
+      await screen.findByText(
+        'File format: CSV · File names containing: orders · New files are found by: The change feed',
+      ),
+    ).toBeInTheDocument()
+    expect(catalog).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks for no connector catalog for a pipeline with no file settings', async () => {
+    stub()
+    const catalog = vi.spyOn(api, 'catalogConnectors')
+    renderPage()
+    await screen.findByText('Every column')
+    expect(catalog).not.toHaveBeenCalled()
   })
 
   it('shows a capped read under way, its cap and its next part', async () => {
