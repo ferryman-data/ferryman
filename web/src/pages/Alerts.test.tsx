@@ -253,6 +253,19 @@ describe('Alerts', () => {
     expect(update).toHaveBeenLastCalledWith('c1', { url: 'https://hooks.example.com/new' })
   })
 
+  it('changes the webhook URL on Enter in its field', async () => {
+    // #282: the dialog was not a form, so Enter did nothing.
+    signInAs('ADMIN')
+    stub()
+    const update = vi.spyOn(api, 'updateAlertChannel').mockResolvedValue(channel())
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Change the webhook URL of data-oncall' }))
+    const field = screen.getByLabelText('New webhook URL')
+    fireEvent.change(field, { target: { value: 'https://hooks.example.com/new' } })
+    fireEvent.submit(field.closest('form')!)
+    await waitFor(() => expect(update).toHaveBeenCalledWith('c1', { url: 'https://hooks.example.com/new' }))
+  })
+
   // It closed before the request and toasted a refusal; it stays open now, as a pipeline delete's.
   it('deletes a channel from the dialog, which keeps a refusal', async () => {
     signInAs('ADMIN')
@@ -279,6 +292,16 @@ describe('Alerts', () => {
     expect(screen.queryByRole('button', { name: 'New channel' })).toBeNull()
     expect(screen.queryByRole('button', { name: /Send a test alert/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull()
+  })
+
+  it('keeps each table to its own request: a failed list of sent alerts leaves the channels loading', async () => {
+    // #282: both tables read the page's combined error.
+    signInAs('ADMIN')
+    vi.spyOn(api, 'listAlertChannels').mockReturnValue(new Promise<never>(() => {}))
+    vi.spyOn(api, 'listAlertDeliveries').mockRejectedValue(new Error('boom'))
+    renderPage()
+    expect(await screen.findByText(/boom/)).toBeInTheDocument()
+    expect(screen.getAllByText('Loading…')).toHaveLength(1)
   })
 
   it('says what an empty channel list means', async () => {

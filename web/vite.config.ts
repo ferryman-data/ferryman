@@ -28,6 +28,9 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
+    // Stylesheets are emptied for tests, except the app's own when a test reads it as text
+    // (breakpoints.test.ts): no component imports it, so nothing else is affected.
+    css: { include: /src\/index\.css/ },
     // Playwright's specs (npm run e2e), which need a running stack.
     exclude: [...configDefaults.exclude, 'e2e/**'],
   },

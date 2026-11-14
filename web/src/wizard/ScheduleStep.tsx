@@ -1,4 +1,5 @@
 import type { CatalogOptions, ValidateResult } from '../api/client'
+import { CheckIcon, CloseIcon } from '../components/ActionIcons'
 import RouteLabel from '../components/RouteLabel'
 import ScheduleFields, { RetryFields, RunTimeoutField } from '../components/ScheduleFields'
 import type { RouteEnd } from '../lib/target'
@@ -123,11 +124,20 @@ export default function ScheduleStep(p: Props) {
           </div>
         </dl>
       </div>
-      {p.validation && (
-        <p className={p.validation.valid ? 'ok' : 'error'}>
-          {p.validation.valid ? '✓ Pre-flight passed' : `✕ ${p.validation.errors.join('; ')}`}
-        </p>
-      )}
+      {/* Always here, empty until pre-flight answers: the answer arrives after the step opened,
+          and a status that mounts with its text in it may not be announced. */}
+      <p className={`preflight ${p.validation?.valid ? 'ok' : 'error'}`} role="status">
+        {p.validation && (
+          <>
+            {p.validation.valid ? <CheckIcon /> : <CloseIcon />}
+            <span>
+              {p.validation.valid
+                ? 'Pre-flight passed'
+                : `Pre-flight failed: ${p.validation.errors.join('; ')}`}
+            </span>
+          </>
+        )}
+      </p>
       {p.validationWarning && <p className="muted small">{p.validationWarning}</p>}
     </>
   )

@@ -110,7 +110,7 @@ export default function LineageDiagram({
     if (n.kind === 'pipeline')
       return (
         <div
-          className={`lineage-card pipeline clickable tone-${n.standing.tone}${on}`}
+          className={`lineage-card clickable tone-${n.standing.tone}${on}`}
           onClick={(e) => {
             if (!(e.target as HTMLElement).closest('a')) navigate(`/pipelines/${n.pipelineId}`)
           }}

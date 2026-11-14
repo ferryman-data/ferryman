@@ -47,9 +47,11 @@ type WrittenTarget = {
 
 type SchemaState = 'none' | 'loading' | 'loaded' | 'failed'
 
-function configuredValue(conn: Connection | undefined, key: string): string {
-  const v = conn?.config[key]
-  return typeof v === 'string' ? v : ''
+// The namespace a connection fixes, as the server says it (`namespace`): never read from its
+// `config`, which the API owes nobody who may use a connection but not edit it. A connector's
+// source and destination name the setting alike, so one answer serves both ends.
+function fixedNamespace(conn: Connection | undefined): string {
+  return conn?.namespace ?? ''
 }
 
 export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
@@ -194,7 +196,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const sourceConn = connections.find((c) => c.id === sourceConnId)
   const sourceConnector = connectors.find((c) => c.role === 'source' && c.name === sourceConn?.connector)
   const namespaceInfo = sourceConnector?.namespace
-  const configuredNamespace = namespaceInfo ? configuredValue(sourceConn, namespaceInfo.key) : ''
+  const configuredNamespace = namespaceInfo ? fixedNamespace(sourceConn) : ''
   const needsNamespace = Boolean(namespaceInfo) && !configuredNamespace
   // What the pipeline carries: only a choice the connection did not already make for it.
   const chosenNamespace = needsNamespace ? namespace : ''
@@ -218,7 +220,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // effect and a default can never be stale.
   const targetSchema = destConnector?.target_schema
   const destNsInfo = destConnector?.namespace
-  const destFixedNs = destNsInfo ? configuredValue(destConn, destNsInfo.key) : ''
+  const destFixedNs = destNsInfo ? fixedNamespace(destConn) : ''
   const hasTarget = Boolean(targetSchema)
   const sourceNamespace = configuredNamespace || namespace || namespaceInfo?.default || ''
   const defaultOf = (key: string) => {
@@ -507,7 +509,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     for (const slot of ['namespaces', 'streams', 'schema']) setErrorFor(slot, null)
     // A source with a level above its tables that the connection leaves open is asked for it
     // first: listing tables before it is chosen would show the wrong ones.
-    if (connector?.namespace && !configuredValue(conn, connector.namespace.key)) {
+    if (connector?.namespace && !fixedNamespace(conn)) {
       beginStreamsRequest()
       await loadNamespaces(id)
     } else {
@@ -549,7 +551,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       )
     // A namespace the connection fixes, on a destination that can't create one, is the only
     // choice: listing them would only be a request that can fail.
-    if (ns && (ns.creatable || !configuredValue(conn, ns.key)))
+    if (ns && (ns.creatable || !fixedNamespace(conn)))
       loads.push(
         api.listNamespaces(conn.id, 'destination').then(({ namespaces }) => {
           if (isCurrent()) setDestNamespaces(namespaces)
@@ -747,7 +749,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (!id || !conn) return
     const connector = connectors.find((c) => c.role === 'source' && c.name === conn.connector)
     const info = connector?.namespace
-    const open = Boolean(info) && !configuredValue(conn, info?.key ?? '')
+    const open = Boolean(info) && !fixedNamespace(conn)
     const ns = open ? draft.namespace || undefined : undefined
     if (open) void loadNamespaces(id)
     if (open && !ns) return

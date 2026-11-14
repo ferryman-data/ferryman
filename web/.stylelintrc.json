@@ -1,20 +1,41 @@
 {
+  "reportDescriptionlessDisables": true,
+  "reportNeedlessDisables": true,
   "rules": {
     "color-no-hex": true,
     "color-named": "never",
-    "function-disallowed-list": ["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch"],
-    "declaration-property-unit-disallowed-list": {
-      "/^(padding|margin)(-(top|right|bottom|left|inline|block)(-(start|end))?)?$/": ["px", "rem", "em"],
-      "/^(gap|row-gap|column-gap)$/": ["px", "rem", "em"],
-      "/^(font-size|line-height)$/": ["px", "rem", "em", "pt"],
-      "/^border(-(top|bottom)-(left|right))?-radius$/": ["px", "rem", "em"]
+    "function-disallowed-list": [
+      "rgb",
+      "rgba",
+      "hsl",
+      "hsla",
+      "hwb",
+      "lab",
+      "lch",
+      "oklab",
+      "oklch",
+      "color",
+      "light-dark"
+    ],
+    "declaration-property-unit-allowed-list": {
+      "/^(padding|margin)(-(top|right|bottom|left|inline|block)(-(start|end))?)?$/": [],
+      "/^(grid-)?(gap|row-gap|column-gap)$/": [],
+      "/^(font-size|line-height)$/": [],
+      "/^border(-(top|bottom|start|end)-(left|right|start|end))?-radius$/": ["%"]
     },
     "declaration-property-value-allowed-list": {
       "font-weight": ["/^var\\(--fw-/", "inherit"],
-      "font-family": ["/^var\\(--font-/", "inherit"]
+      "font-family": ["/^var\\(--font-/", "inherit"],
+      "font": ["inherit"]
     },
     "declaration-property-value-disallowed-list": {
-      "/^outline(-style)?$/": ["none", "0"]
+      "/^outline(-style)?$/": [
+        "/(^|\\s)none(\\s|$)/",
+        "/(^|\\s)[+-]?(0+\\.?0*|0*\\.0+)([a-z%]+)?(\\s|$)/",
+        "/(^|\\s)transparent(\\s|$)/"
+      ],
+      "outline-width": ["/(^|\\s)[+-]?(0+\\.?0*|0*\\.0+)([a-z%]+)?(\\s|$)/"],
+      "outline-color": ["transparent"]
     }
   }
 }

@@ -171,6 +171,17 @@ describe('Runs page', () => {
 })
 
 describe('Runs empty state', () => {
+  it("still says loading while the runs are out, though the filter's pipelines failed", async () => {
+    // #282: the table took the page's combined error, so another request's failure hid its
+    // "Loading…" and left bare headers.
+    vi.spyOn(api, 'listRuns').mockReturnValue(new Promise<never>(() => {}))
+    vi.spyOn(api, 'listPipelines').mockRejectedValue(new Error('boom'))
+    vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
+    render(<Runs />, { wrapper: MemoryRouter })
+    expect(await screen.findByText(/boom/)).toBeInTheDocument()
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+  })
+
   it('says loading, not empty, before the runs arrive', () => {
     vi.spyOn(api, 'listRuns').mockReturnValue(new Promise<never>(() => {}))
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])

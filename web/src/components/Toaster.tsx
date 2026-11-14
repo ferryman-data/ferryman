@@ -1,3 +1,5 @@
+import { CloseIcon } from './ActionIcons'
+
 export type ToastKind = 'success' | 'error'
 
 export interface Toast {
@@ -23,7 +25,7 @@ export default function Toaster({ toasts, onDismiss }: Props) {
         >
           <span className="msg">{t.message}</span>
           <button type="button" className="x" aria-label="Dismiss" onClick={() => onDismiss(t.id)}>
-            ×
+            <CloseIcon />
           </button>
         </div>
       ))}

@@ -71,7 +71,7 @@
   --border: #212934;
   --border-strong: #323c4a;
   /* The outline of a surface that stands on the page or floats over it (card, table, metric
-     strip, dialog, menu, toast): about 1.7:1 on --bg, where --border's 1.21:1 left a card on
+     strip, dialog, menu, toast): 1.86:1 on --bg and 1.68:1 on --surface, where --border's 1.31:1 left a card on
      the near-black page with no visible edge. --border stays for dividers inside them. */
   --border-container: #364152;
   /* A text field's or a Select's outline, which is what shows where the control is: at least
@@ -121,6 +121,15 @@
   --night-accent: #b6f53d;
   --night-accent-soft: rgba(182, 245, 61, 0.12);
   --night-accent-line: rgba(182, 245, 61, 0.28);
+  /* The status and tag inks on the night: the dark theme's own, since the night is dark in
+     both. On --night-bg each is at least 7:1; the light theme's are 2.9 to 3.6:1 there. */
+  --night-ok: #5fd6a0;
+  --night-warn: #fcc34a;
+  --night-danger: #ff6b6b;
+  --night-info: #54c7ec;
+  --night-tag-blue: #7eaef0;
+  --night-tag-violet: #b0a6f3;
+  --night-tag-magenta: #ec8db5;
   /* The sign-in page's water, back to front, each a step off the page. */
   --wave-1: #101720;
   --wave-2: #141d28;
@@ -133,7 +142,7 @@
   --brand-water: var(--text-2);
   /* The highlighted row or option (a table row under the pointer, the Select's active option):
      opaque, so a sticky cell matches its row, and light enough that every text token keeps
-     4.5:1 on it (--muted 4.52:1). --accent-soft (12%) left --muted at 3.95:1. */
+     4.5:1 on it (--muted 4.63:1). --accent-soft (12%) left --muted at 4.04:1. */
   --highlight: color-mix(in srgb, var(--accent) 7%, var(--surface));
   /* Primary actions are the highest-contrast neutral, not the accent: lime is reserved for
      signal — focus, the active nav item, selection, the brand mark. */
@@ -169,6 +178,9 @@
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
   --shadow-overlay: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 24px rgba(0, 0, 0, 0.45);
   --dur-fast: 100ms;
+  /* The two that run on: a status in flight, and a busy icon. */
+  --dur-pulse: 1.4s;
+  --dur-spin: 800ms;
   --dur: 160ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --t: var(--dur) var(--ease);
@@ -406,9 +418,6 @@ button {
 .modal-actions .btn-danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--danger) 82%, var(--text));
 }
-.modal-actions .btn-danger:focus-visible {
-  outline-color: var(--danger);
-}
 /* Secondary: outlined, same height as the primary it sits beside. */
 .modal-actions .btn-ghost,
 .form .actions button.link,
@@ -576,6 +585,7 @@ textarea:disabled {
   margin: 0;
   color: var(--muted);
   font-size: var(--fs-base);
+  line-height: var(--lh-base);
 }
 .login-field {
   display: flex;
@@ -635,6 +645,20 @@ textarea:disabled {
   --brand-ink: var(--night-text);
   --brand-arc: var(--night-accent);
   --brand-water: var(--night-text-2);
+  /* Set here again, though nothing in the night uses them yet: each is resolved on :root, so
+     inside the night a field was the light theme's white on its near-white outline (1.10:1), a
+     primary button dark on dark (1.08:1), and a status ink the light theme's. */
+  --field-bg: var(--night-raised);
+  --primary-bg: var(--night-text);
+  --primary-fg: var(--night-bg);
+  --primary-bg-hover: color-mix(in srgb, var(--night-text) 86%, var(--night-bg));
+  --ok: var(--night-ok);
+  --warn: var(--night-warn);
+  --danger: var(--night-danger);
+  --info: var(--night-info);
+  --tag-blue: var(--night-tag-blue);
+  --tag-violet: var(--night-tag-violet);
+  --tag-magenta: var(--night-tag-magenta);
   color: var(--text);
 }
 .brand {
@@ -643,6 +667,7 @@ textarea:disabled {
   gap: var(--space-2);
   font-weight: var(--fw-semibold);
   font-size: var(--fs-md);
+  line-height: var(--lh-md);
   color: var(--text);
   padding: 0 var(--space-5) var(--space-4);
   margin-bottom: var(--space-3);
@@ -688,6 +713,7 @@ textarea:disabled {
   text-decoration: none;
   border-radius: var(--radius-md);
   font-size: var(--fs-base);
+  line-height: var(--lh-base);
   font-weight: var(--fw-medium);
   transition: color var(--t);
 }
@@ -731,6 +757,7 @@ textarea:disabled {
   margin-right: var(--space-3);
   border-top: 1px solid var(--border);
   font-size: var(--fs-base);
+  line-height: var(--lh-base);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -756,6 +783,7 @@ textarea:disabled {
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -811,7 +839,6 @@ table.grid {
   background: var(--surface);
   border: 1px solid var(--border-container);
   border-radius: var(--radius-lg);
-  overflow: hidden;
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   box-shadow: var(--shadow-sm);
@@ -966,8 +993,7 @@ table.grid td.pipeline-cell {
 table.grid td.pipeline-cell .link {
   font-weight: inherit;
 }
-/* Times are data, not code: the UI face with tabular figures lines them up without the
-   width of a mono font. */
+/* Times are figures: mono, as every number in a table is, with tabular figures so they line up. */
 table.grid td.when {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -1079,6 +1105,7 @@ table.grid.col-table input[type='checkbox'] {
   padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
   font-size: var(--fs-base);
+  line-height: var(--lh-base);
   color: var(--text-2);
   cursor: pointer;
   white-space: nowrap;
@@ -1263,13 +1290,13 @@ table.grid td.last-run {
   gap: var(--space-4);
   max-width: var(--w-form);
 }
-/* .opt and .chip lay their own contents out in a row; without excluding them here
-   this rule's higher specificity forces them into a column, stacking each radio
-   above its label. A label that lays itself out (.radio-block too) must be listed. */
+/* A label that lays its own contents out in a row (.radio-inline, .perm, .radio-block …) must
+   be listed here: without it this rule's higher specificity forces it into a column, stacking
+   its radio above its text. */
 .form
-  label:not(.option-card):not(.toggle-field):not(.opt):not(.chip):not(.field-label):not(.radio-inline):not(
-    .perm
-  ):not(.radio-block),
+  label:not(.option-card):not(.toggle-field):not(.field-label):not(.radio-inline):not(.perm):not(
+    .radio-block
+  ),
 .form .field {
   display: flex;
   flex-direction: column;
@@ -1451,6 +1478,7 @@ table.grid td.last-run {
   align-items: baseline;
   gap: var(--space-2);
   font-size: inherit;
+  line-height: inherit;
   font-weight: var(--fw-regular);
   color: var(--text-2);
 }
@@ -1475,7 +1503,7 @@ table.grid td.last-run {
 }
 .pill.running::before {
   background: var(--info);
-  animation: pulse 1.4s ease-in-out infinite;
+  animation: pulse var(--dur-pulse) ease-in-out infinite;
 }
 .pill.canceled {
   color: var(--muted);
@@ -1503,7 +1531,7 @@ table.grid td.last-run {
 }
 .stage-seg.on {
   background: var(--info);
-  animation: pulse 1.4s ease-in-out infinite;
+  animation: pulse var(--dur-pulse) ease-in-out infinite;
 }
 /* Paused is a deliberate state, not an absent one — warn-colored like the other
    live statuses rather than muted gray. */
@@ -1552,6 +1580,7 @@ table.grid td.last-run {
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-overlay);
   font-size: var(--fs-base);
+  line-height: var(--lh-base);
   color: var(--text);
   animation: toast-in var(--dur) var(--ease);
 }
@@ -1560,7 +1589,7 @@ table.grid td.last-run {
   width: 6px;
   height: 6px;
   /* centered on the first line of text, derived from the line-height token */
-  /* stylelint-disable-next-line declaration-property-unit-disallowed-list -- 6px is the dot's own height */
+  /* stylelint-disable-next-line declaration-property-unit-allowed-list -- 6px is the dot's own height */
   margin-top: calc((var(--lh-base) - 6px) / 2);
   border-radius: var(--radius-full);
   flex-shrink: 0;
@@ -1579,13 +1608,40 @@ table.grid td.last-run {
   overflow-wrap: anywhere;
 }
 .toast .x {
+  display: inline-flex;
+  align-items: center;
+  height: var(--lh-base);
   background: none;
   border: 0;
   padding: 0;
   color: var(--muted);
-  font-size: var(--fs-md);
-  line-height: var(--lh-base);
   flex-shrink: 0;
+}
+.toast .x svg,
+.preflight svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* The wizard's pre-flight answer: an icon and the words. Empty until it answers. */
+.preflight {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+}
+.preflight svg {
+  margin-top: var(--space-1);
+}
+/* Out of the card's flow while empty, so it adds no gap, but still on the page: display: none
+   would take it out of the accessibility tree, and it would arrive with its text again. */
+.preflight:empty {
+  position: absolute;
 }
 .toast .x:hover {
   color: var(--text);
@@ -1629,6 +1685,8 @@ table.grid td.last-run {
 }
 .row-detail .phases .v {
   font-size: var(--fs-base);
+
+  line-height: var(--lh-base);
   font-variant-numeric: tabular-nums;
 }
 .row-detail .phases .d {
@@ -1906,11 +1964,6 @@ table.grid td.last-run {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
-.option-card.disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  background: transparent;
-}
 .option-card input {
   margin: var(--space-1) 0 0;
   accent-color: var(--accent);
@@ -1919,6 +1972,7 @@ table.grid td.last-run {
   display: block;
   font-weight: var(--fw-medium);
   font-size: var(--fs-base);
+  line-height: var(--lh-base);
 }
 .option-card .d {
   display: block;
@@ -1929,13 +1983,6 @@ table.grid td.last-run {
 /* On the chosen card's wash --muted is 3.69:1 in the dark theme (4.04:1 in the picker). */
 .option-card.on .d {
   color: var(--text-2);
-}
-.option-card .why {
-  display: block;
-  color: var(--danger);
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
-  margin-top: var(--space-1);
 }
 .chip-presets {
   display: flex;
@@ -2217,6 +2264,7 @@ table.grid td.last-run {
   white-space: nowrap;
   height: var(--h-sm);
   font-size: var(--fs-base);
+  line-height: var(--lh-base);
   font-weight: var(--fw-regular);
   color: var(--text);
   cursor: pointer;
@@ -2304,6 +2352,7 @@ table.grid td.last-run {
 .subtitle {
   color: var(--muted);
   font-size: var(--fs-base);
+  line-height: var(--lh-base);
 }
 
 /* Inline badge for enum-ish values (read strategy, write mode, role, connector) */
@@ -2539,7 +2588,7 @@ table.grid td.actions-cell .row-actions {
 }
 .btn-icon .spinner {
   transform-origin: 50% 50%;
-  animation: icon-spin 800ms linear infinite;
+  animation: icon-spin var(--dur-spin) linear infinite;
 }
 @keyframes icon-spin {
   to {
@@ -2560,12 +2609,6 @@ table.grid td.actions-cell .row-actions {
   gap: var(--gap-actions);
   align-items: center;
 }
-.test-result {
-  font-family: var(--font-mono);
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
-}
-
 /* Empty-state cell */
 table.grid td.empty {
   text-align: center;
@@ -2655,6 +2698,7 @@ td.empty .empty-action {
 .detail-card .kv dd {
   margin: 0;
   font-size: var(--fs-base);
+  line-height: var(--lh-base);
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
@@ -2669,6 +2713,7 @@ td.empty .empty-action {
   padding-top: var(--space-4);
   border-top: 1px solid var(--hairline);
   font-size: var(--fs-base);
+  line-height: var(--lh-base);
 }
 /* The homepage's metric strip, set inside the details card: the card is already the surface. */
 .detail-card .metric-strip.totals {
@@ -2808,6 +2853,7 @@ td.empty .empty-action {
 .lineage.cols-2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   /* Two columns as wide as three would be: the lines between them don't need half the card. */
+  /* stylelint-disable-next-line declaration-property-unit-allowed-list -- a share of the diagram's width, not a spacing */
   column-gap: 25%;
 }
 .lineage.cols-3 {
@@ -3182,7 +3228,7 @@ td.empty .empty-action {
   .metric-strip {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    /* stylelint-disable-next-line declaration-property-unit-disallowed-list -- a 1px divider, a border width */
+    /* stylelint-disable-next-line declaration-property-unit-allowed-list -- a 1px divider, a border width */
     gap: 1px;
     overflow: hidden;
     background: var(--border);
@@ -3322,6 +3368,7 @@ td.empty .empty-action {
      text-align: right and its font size. Reset both — the modal is not table content. */
   text-align: left;
   font-size: var(--fs-base);
+  line-height: var(--lh-base);
   white-space: normal;
 }
 .modal:focus {
@@ -3337,6 +3384,7 @@ td.empty .empty-action {
 .modal-body {
   margin-bottom: var(--space-4);
   font-size: var(--fs-base);
+  line-height: var(--lh-base);
   color: var(--text-2);
 }
 /* A choice inside a dialog, set off from the body above it like a typed confirmation. */
@@ -3568,10 +3616,8 @@ td.empty .empty-action {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .tree-toggle .chevron {
-    transition: transform var(--dur-fast);
-  }
+.tree-toggle .chevron {
+  transition: transform var(--dur-fast);
 }
 
 /* Read by assistive tech, not shown: a table cell whose meaning is an icon's absence (a column
@@ -3596,4 +3642,110 @@ td.empty .empty-action {
 table.grid th.center,
 table.grid td.center {
   text-align: center;
+}
+
+/* ---------- Forced colors (Windows high contrast) ---------- */
+/* The browser replaces every color with the system's and drops backgrounds and shadows, so a
+   state shown by a fill alone is gone: a switch looked the same on and off, and the active
+   option, the chosen row and the chosen card like every other. Each gets an outline or a fill
+   in the system's own colors. A status dot keeps its own color, which is the data; its status is
+   in words beside it. */
+@media (forced-colors: active) {
+  .switch .track {
+    border-color: ButtonText;
+  }
+  .switch .knob {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+  .switch input:checked + .track {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .switch input:checked + .track .knob {
+    background: HighlightText;
+  }
+  .select-option.active,
+  .tree-row.selected,
+  .lineage-card.on,
+  .option-card.on,
+  table.grid tbody tr:hover > td {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .pill::before {
+    forced-color-adjust: none;
+  }
+}
+
+/* ---------- Print ---------- */
+/* A run's detail or the audit log on paper: the page alone, in the light theme (theme.ts
+   switches to it for the print), with no menu, no controls that do nothing on paper, and every
+   table whole instead of the part its scroll frame showed. */
+@media print {
+  /* The light theme arrives as the print starts: with transitions on, colors were caught on
+     their way from the dark theme, light text on a half-dark page. */
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+  .sidebar,
+  .topbar,
+  .skip-link,
+  .sidebar-backdrop,
+  .toasts,
+  .pager,
+  .table-filters,
+  .page-head .actions,
+  table.grid .actions-cell {
+    display: none !important;
+  }
+  .app {
+    display: block;
+  }
+  .content {
+    padding: 0;
+    overflow: visible;
+  }
+  .table-scroll {
+    overflow: visible;
+    container-type: normal;
+    box-shadow: none;
+  }
+  .card,
+  table.grid {
+    box-shadow: none;
+    break-inside: auto;
+  }
+  table.grid tr {
+    break-inside: avoid;
+  }
+  /* The columns a narrow window drops come back: a page is about 720px wide, so the width
+     queries above hid a run's duration and a pipeline's route on paper. */
+  table.grid th.opt-col,
+  table.grid td.opt-col,
+  table.grid th.wide-col,
+  table.grid td.wide-col {
+    display: table-cell !important;
+  }
+  /* And the table is made to fit the page they no longer fit: smaller type, and values that
+     wrap where the screen cut them, since paper has no hover to show the rest. */
+  table.grid {
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+  }
+  table.grid th,
+  table.grid td {
+    width: auto;
+    white-space: normal;
+  }
+  table.grid .cap {
+    max-width: none;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
 }

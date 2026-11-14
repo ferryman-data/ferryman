@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest'
+import html from '../index.html?raw'
+import layout from './components/Layout.tsx?raw'
+import css from './index.css?raw'
+import catalog from './pages/Catalog.tsx?raw'
+import dataFlow from './pages/DataFlow.tsx?raw'
+
+// A media query a component asks `matchMedia` for must be one the stylesheet has, written the
+// same way: the two "must agree", and a comment on each side was the only thing saying so (#323).
+// The component tests mock `matchMedia`, so they can't see a mismatch.
+const queryOf = (source: string, name: string) => {
+  const found = new RegExp(`const ${name} = '([^']+)'`).exec(source)
+  if (!found) throw new Error(`${name} is not a string constant any more`)
+  return found[1]
+}
+
+describe('breakpoints agree between the components and the stylesheet', () => {
+  it.each([
+    ['DRAWER_QUERY', layout],
+    ['RAIL_QUERY', layout],
+    ['NARROW_QUERY', catalog],
+    ['PHONE_QUERY', dataFlow],
+  ])('%s is a media query of index.css', (name, source) => {
+    expect(css).toContain(`@media ${queryOf(source, name)} {`)
+  })
+
+  it('has its forced-colors and print blocks (#319)', () => {
+    expect(css).toContain('@media (forced-colors: active) {')
+    expect(css).toContain('@media print {')
+  })
+
+  it('colors the browser s own bar as the top bar, the night', () => {
+    const night = /--night-bg: (#[0-9a-f]{6});/.exec(css)![1]
+    expect(html).toContain(`<meta name="theme-color" content="${night}" />`)
+  })
+})

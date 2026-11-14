@@ -39,6 +39,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - An ESLint disable carries its reason, as the two auto-correct effects' `react-hooks/set-state-in-effect` disables do.
 - tsconfig has `erasableSyntaxOnly`, so no TypeScript parameter properties.
 - In `web/Dockerfile`, keep `dev` the last stage.
+- The web image sends the security headers in `web/security-headers.conf` on everything it serves itself, included in every `location` of `nginx.conf.template` that has an `add_header` (one there replaces the server's). Its content security policy names only `'self'`: never an inline `<script>` or `<style>`, a `style` attribute in markup (React's `style` prop goes through the DOM and is fine), or anything loaded from another host. The e2e fixture fails a spec on anything the policy refuses, and `check-image.sh` asserts the headers.
 - For the whole stack, run `docker compose up --build` from the repo root.
   - The SPA is at http://localhost:5180. Sign in as `admin@ferryman.dev` / `password123` or `member@ferryman.dev` / `member123`.
   - The demo source database is host `demo-db` (database, user and password `demo`/`postgres`/`demo`; schemas `src`/`dst`).
@@ -162,21 +163,21 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A row that opens to show more (runs, audit events) toggles from a `.row-toggle` button with `aria-expanded`/`aria-controls`, into a `td[colspan]` holding a `.row-detail` panel.
   - Low-value columns get a tier: `wide-col` hides below 1600px, `opt-col` up to 1023px.
   - Up to 640px a list table is cards: every cell but the first, the actions and `card-hide` cells carries a `data-label` equal to its header (`test/cards.ts:expectCardLabels`). The primary-key picker (`col-table`) stays a table.
-- **Drawer:** up to 1023px the sidebar is a drawer. `DRAWER_QUERY` in `Layout.tsx` and the CSS media query must agree. Breakpoints are range queries, `(width < 1024px)`, never a `max-width`/`min-width` pair a fractional width falls between.
+- **Drawer:** up to 1023px the sidebar is a drawer. `DRAWER_QUERY` in `Layout.tsx` and the CSS media query must agree; `src/breakpoints.test.ts` fails when a component's query (`DRAWER_QUERY`, `RAIL_QUERY`, `NARROW_QUERY`, `PHONE_QUERY`) is not one the stylesheet has. Breakpoints are range queries, `(width < 1024px)`, never a `max-width`/`min-width` pair a fractional width falls between.
 - **Rail:** from 1024 to 1279px the sidebar is a 56px rail of icons, each link named by a `Tooltip` beside it (`side="right"`, `names`); its labels are visually hidden, never removed. `RAIL_QUERY` and its media query must agree.
 - **Charts:** use Recharts, lazy-loaded, with `--chart-1…7`. Every chart has a text legend and a "View as table". Never color alone. A diagram of things and how they connect (Data flow) is HTML cards with SVG lines, not a chart, under the same legend, table and color rules.
-- Mockups render in the app's real fonts: start with the Google Fonts `<link>` from `index.html`, use token values, and check with CDP `CSS.getPlatformFontsForNode`.
+- Mockups render in the app's real fonts: load the `@fontsource/ibm-plex-*` stylesheets `main.tsx` imports (or build the app and use its CSS), use token values, and check with CDP `CSS.getPlatformFontsForNode`.
 
 ## Design system (`src/index.css`; why: `docs/decisions/design-system.md`)
 
 - **Tokens:** every value comes from the token scales in the `:root` and `:root[data-theme='light']` blocks at the top of `index.css`. A literal is a bug, and Stylelint (`.stylelintrc.json`) fails on these:
-  - a color literal (hex, named or a color function) outside the token blocks;
-  - a length on padding, margin or gap;
-  - a length on `font-size`, `line-height` or `border-radius`;
-  - a `font-weight` or `font-family` that isn't a token;
-  - `outline: none` (or `0`).
+  - a color literal (hex, named or a color function, `color()` and `light-dark()` included; `color-mix()` of tokens is fine) outside the token blocks;
+  - any unit at all on padding, margin or gap (`grid-gap` too): a token, `0` or `auto` only;
+  - the same on `font-size` or `line-height`, and on a radius, physical or logical, anything but a token or a percentage;
+  - a `font-weight` or `font-family` that isn't a token, and the `font` shorthand except `font: inherit`;
+  - an outline removed by any spelling: `none`, a zero width however it is written (`0`, `0rem`, `0.0px`) or `transparent`, in `outline`, `outline-style`, `outline-width` or `outline-color`.
 - **Allowed literals:** border and outline widths (`1px`, `2px`), component dimensions and breakpoints.
-- **Exceptions:** an exception needs a `stylelint-disable-next-line <rule> -- <reason>` comment saying why.
+- **Exceptions:** an exception needs a `stylelint-disable-next-line <rule> -- <reason>` comment saying why. Stylelint fails on one with no reason, and on one that no longer disables anything. `src/stylelint.test.ts` holds a case for each line above: add one with a rule.
 - **Scales:**
   - spacing `--space-1…12` on a 4px grid;
   - type pairs `--fs-sm/--lh-sm` 12/16, `--fs-base` 14/20, `--fs-md` 16/24, `--fs-lg` 18/24, `--fs-xl` 22/28, `--fs-2xl` 28/32. A rule that sets a size sets its line-height;
@@ -191,9 +192,9 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - `--border` is for dividers and nested panels;
   - inputs and Select triggers are outlined in `--border-control` and filled with `--field-bg` (white on the light theme, never grey on a white card); a disabled text field drops its fill and takes `--border`, so it never looks editable.
   - a card is told from the page by its fill, not only its outline: `--surface` on `--bg` is at least 1.1:1 in both themes. The page is never white.
-  - the sidebar and the top bar are the night in both themes: the `.sidebar, .topbar` rule sets every surface, text and accent token to the `--night-*` values inside them. Style what sits in them with the ordinary tokens, never a per-theme rule.
+  - the sidebar and the top bar are the night in both themes: the `.sidebar, .topbar` rule sets every surface, text, accent, field, primary-button, status and tag-ink token to the `--night-*` values inside them. Style what sits in them with the ordinary tokens, never a per-theme rule; a new color token gets a night value there. What is portaled to `<body>` (a rail link's tooltip, a dialog) is outside the night and takes the page's theme.
   - no background patterns. The one drawing behind content is the sign-in page's still water (`.login-waves`, the `--wave-*` tokens).
-- **Form labels:** `.form label` stacks a label above its control. A label that lays out its own contents (`.radio-block`, `.perm`, `.opt` …) must be in that rule's `:not()` list, or its radio lands above its text.
+- **Form labels:** `.form label` stacks a label above its control. A label that lays out its own contents (`.radio-block`, `.perm`, `.radio-inline` …) must be in that rule's `:not()` list, or its radio lands above its text.
 - **Color roles:**
   - Lime (`--accent`) is signal only: focus, active nav, selection, brand, the PK tag, switches, and the hover of an icon button with no `act-*` class.
   - A highlighted row, option or chart band is `--highlight`, never `--surface-2` or `--accent-soft`.
@@ -202,5 +203,8 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Text tokens keep at least 4.5:1 on `--bg`, `--surface`, `--surface-2` and `--highlight` in both themes, and the `--night-*` text on the night's surfaces; controls at least 3:1. Measure a new or changed token against all of them.
   - A fill that is a mix is measured too, composited over each surface it sits on: `--surface-3` (tooltips), a chosen option card's `--accent-soft` wash, a tag's wash. `--muted` fails on the first two in the dark theme: text there is `--text-2`. The accent tag's ink is `--accent-2`.
   - Each theme block sets `color-scheme`.
-- **Fonts:** IBM Plex Sans for the interface and IBM Plex Mono for identifiers and figures. Only the numbers in a table are mono.
-- **Motion:** no decorative motion (no table-row wipe), and honor `prefers-reduced-motion`.
+- **Fonts:** IBM Plex Sans for the interface and IBM Plex Mono for identifiers and figures. Only the numbers in a table are mono. They ship with the app (`@fontsource/ibm-plex-sans` and `-mono`, pinned exactly, imported in `main.tsx`: Sans 400/500/600, Mono 400/500), with their licenses in `public/licenses/`. The SPA loads nothing from another host: never a font, stylesheet or script by URL.
+- **Forced colors and print** (the two blocks at the end of `index.css`):
+  - A state shown by a fill alone (a switch, the active option, a chosen row or card) gets an outline or a system-color fill in the `forced-colors` block: add a new one there. `forced-color-adjust: none` only where the color is the data (a status dot) or the fill is a system color.
+  - Print shows the page alone, in the light theme (`theme.ts:printInLight`), tables whole: every column, the `opt-col` and `wide-col` tiers included, fitted to the page. Look at a screenshot of a print change, not only its measurements. A control that does nothing on paper is hidden there, never one that holds data: a row's toggle carries the run's status or the event's time.
+- **Motion:** no decorative motion (no table-row wipe). `prefers-reduced-motion` is honored by the one `reduce` block that stops every animation and transition: write a transition plainly, never inside a `no-preference` query. Durations are `--dur-*` tokens.

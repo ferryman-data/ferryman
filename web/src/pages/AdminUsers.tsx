@@ -23,7 +23,7 @@ export default function AdminUsers() {
   const toast = useToast()
   const [roles, setRoles] = useState<Role[]>([])
   const [users, setUsers] = useState<User[] | null>(null)
-  const [error, setErrorFor] = useErrorSlots()
+  const [error, setErrorFor, errors] = useErrorSlots()
   const [creating, setCreating] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -248,14 +248,14 @@ export default function AdminUsers() {
                 </tr>
               )
             })}
-            {listStatus(users, error) === 'loading' && (
+            {listStatus(users, errors.users ?? null) === 'loading' && (
               <tr>
                 <td colSpan={3} className="muted">
                   Loading…
                 </td>
               </tr>
             )}
-            {listStatus(users, error) === 'empty' && <EmptyRow colSpan={3} title="No users" />}
+            {listStatus(users, errors.users ?? null) === 'empty' && <EmptyRow colSpan={3} title="No users" />}
           </tbody>
         </table>
       </div>
@@ -314,6 +314,7 @@ export default function AdminUsers() {
           danger={false}
           busy={busy}
           canConfirm={newPasswordReady(newPassword, confirmPassword)}
+          asForm
           error={resetError}
           onConfirm={() => void resetPassword(resetting)}
           onCancel={() => setResetting(null)}

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
-import { applyTheme, getTheme, useTheme } from './theme'
+import { applyTheme, getTheme, printInLight, useTheme } from './theme'
 
 beforeEach(() => {
   localStorage.clear()
@@ -70,5 +70,21 @@ describe('useTheme', () => {
     } finally {
       vi.restoreAllMocks()
     }
+  })
+})
+
+describe('printInLight', () => {
+  it('shows the light theme for a print and the page s own after, storing nothing', () => {
+    // #319: the dark theme printed its light text on white paper.
+    applyTheme('dark')
+    printInLight()
+
+    window.dispatchEvent(new Event('beforeprint'))
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+    expect(localStorage.getItem('dr-theme')).toBe('dark')
+
+    window.dispatchEvent(new Event('afterprint'))
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+    expect(getTheme()).toBe('dark')
   })
 })

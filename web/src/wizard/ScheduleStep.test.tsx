@@ -145,19 +145,23 @@ describe('ScheduleStep summary', () => {
 })
 
 describe('ScheduleStep pre-flight feedback', () => {
-  it('says nothing until validation has run', () => {
+  it('says nothing until validation has run, in a status already on the page', () => {
+    // #282: the answer arrives after the step opened, and the line had no role at all.
     setup()
     expect(screen.queryByText(/Pre-flight/)).toBeNull()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
   })
 
-  it('confirms a passing pre-flight', () => {
+  it('confirms a passing pre-flight in words, with an icon and no glyph', () => {
     setup({ validation: { valid: true, errors: [] } })
-    expect(screen.getByText('✓ Pre-flight passed')).toBeInTheDocument()
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent(/^Pre-flight passed$/)
+    expect(status.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
   })
 
   it('lists every reason a pre-flight failed', () => {
     setup({ validation: { valid: false, errors: ['no primary key', 'bad mode'] } })
-    expect(screen.getByText('✕ no primary key; bad mode')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/^Pre-flight failed: no primary key; bad mode$/)
   })
 
   it('shows the warning when pre-flight could not run at all', () => {

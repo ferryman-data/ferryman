@@ -96,6 +96,16 @@ The image sends `X-Forwarded-For`, so set `FERRYMAN_TRUSTED_PROXIES` on the API 
 
 A login proxy in front (HTTP Basic auth, or an SSO proxy that forwards its own `Authorization` header) is fine: the API reads only `Bearer drk_…` as an API key and ignores any other `Authorization` header. Redact `Authorization` in any proxy or APM that logs request headers, since it carries API keys; Ferryman never logs it.
 
+The image marks every page and file it serves with security headers:
+
+- a content security policy that names only the app itself (its scripts, styles, fonts and requests all come from its own origin) and lets no page frame it;
+- `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+
+The API sends the last three on everything it answers, through this proxy or on its own port. It sends no content security policy, since its `/docs` and `/redoc` pages load their scripts from a CDN. Two things follow for a deployment:
+
+- **The web app can't be shown inside a frame** on another page, a portal or a dashboard included.
+- **`Strict-Transport-Security` is your TLS proxy's to send.** The image speaks plain http behind it and can't know the site is reached over https. If you serve the built files from your own server instead of this image, send the same headers; they are in `web/security-headers.conf`.
+
 `web/check-image.sh` builds the image and checks these behaviors against a stub API; CI runs it.
 
 ## Health probes
