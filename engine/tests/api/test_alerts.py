@@ -183,6 +183,29 @@ def test_deliveries_are_the_tenant_s_newest_first(client, user, api_engine):
 
 
 
+def test_deliveries_filter_by_status_and_count_only_what_matches(client, user, api_engine):
+    # #290: finding the alerts that weren't delivered meant paging through all of them.
+    when = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    with Session(api_engine) as s:
+        for text, status in (("a", "sent"), ("b", "failed"), ("c", "pending"), ("d", "failed")):
+            s.add(AlertDelivery(
+                tenant_id=user.tenant_id, channel_name="ops", event="run_failed", payload={"text": text},
+                status=status, attempts=1, next_attempt_at=when, created_at=when,
+            ))
+        s.commit()
+    login(client, user)
+
+    def got(**params):
+        page = client.get("/alerts/deliveries", params=params).json()
+        return sorted(d["text"] for d in page["items"]), page["total"]
+
+    assert got() == (["a", "b", "c", "d"], 4)
+    assert got(status="failed") == (["b", "d"], 2)
+    assert got(status="pending") == (["c"], 1)
+    assert got(status="sent") == (["a"], 1)
+    assert client.get("/alerts/deliveries", params={"status": "lost"}).status_code == 422
+
+
 def test_a_delivery_says_whether_its_pipeline_still_exists(client, user, api_engine):
     # #141: a deleted pipeline's delivery linked to a page that couldn't load it.
     from ferryman.db.models.connection import Connection

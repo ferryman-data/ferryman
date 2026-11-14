@@ -327,6 +327,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Regenerate the web contract after a change.
 - **Audit:**
   - The route records the event after the action succeeds (`audit.record`).
+  - `GET /audit` filters by `action` (a prefix), `who` (part of the actor's name), `since` (inclusive) and `until` (exclusive). Each event says whether its target still exists (`target_exists`), for the kinds with a page of their own (`audit._PAGED_TARGETS`), in one query per kind for the page.
   - Updates record field names only, never values. Watermarks and secrets are never recorded.
 - **API keys:**
   - Only `Authorization: Bearer drk_…` counts as a key (`api_keys.presented_key`), and the same function decides the CSRF exemption. Never widen it.
@@ -352,6 +353,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - 422s return only `loc`/`msg`/`type`.
   - A list that can grow without bound (runs, audit events, alert deliveries) returns `{items, total}` with `limit` and `offset`; a small bounded one (pipelines, connections, users, roles, keys) a bare array. Never change one into the other: it breaks every client (#273).
   - A paged list clamps `limit` and `offset` through `api/paging.page`, never refuses them.
+  - A filter on a list is a query parameter that narrows it and, on a paged list, its `total`; text a caller types is matched with `autoescape=True`, so a `%` or `_` is itself. `GET /pipelines` takes `status` and `name` and stays a bare array.
   - A user-set string in a request model takes a bounded type from `schemas.py`, never a bare `str`: `Name`/`ShortName` for names of ours (trimmed), `Stream`/`ColumnName`/`Namespace` for the source's and destination's (never trimmed), `Description`. A string query parameter takes a `max_length`.
   - Login and key limits are in-process (`api/throttle.py`). Each counts a request before it is checked (`take`), never after, and keeps a bounded number of keys.
   - `/docs` and `/redoc` use relative URLs.

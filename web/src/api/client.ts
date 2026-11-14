@@ -727,8 +727,13 @@ export const api = {
   rotateApiKey: (id: string, body: { expires_in_days: number }) =>
     request<ApiKeyCreated>('POST', `/api-keys/${id}/rotate`, body),
   revokeApiKey: (id: string) => request<void>('DELETE', `/api-keys/${id}`),
-  listAlertDeliveries: (params: { limit: number; offset: number }) =>
-    request<AlertDeliveryPage>('GET', `/alerts/deliveries?limit=${params.limit}&offset=${params.offset}`),
+  listAlertDeliveries: (params: { limit: number; offset: number; status?: AlertDelivery['status'] }) =>
+    request<AlertDeliveryPage>(
+      'GET',
+      `/alerts/deliveries?limit=${params.limit}&offset=${params.offset}${
+        params.status ? `&status=${params.status}` : ''
+      }`,
+    ),
   listUsers: () => request<User[]>('GET', '/users'),
   createUser: (body: { email: string; password: string; role: string }) =>
     request<User>('POST', '/users', body),

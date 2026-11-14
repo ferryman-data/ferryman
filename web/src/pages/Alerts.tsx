@@ -12,7 +12,9 @@ import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
 import { listStatus } from '../lib/listState'
-import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
+import { useListParams } from '../lib/listParams'
+import { usePolling } from '../lib/usePolling'
+import Select from '../components/Select'
 import { shortWhen } from '../lib/runs'
 import { useToast } from '../toast/ToastContext'
 import EmptyRow from '../components/EmptyRow'
@@ -39,14 +41,20 @@ const STATUS: Record<AlertDelivery['status'], [string, string]> = {
   failed: ['pill fail', 'Not delivered'],
 }
 
+const isDeliveryStatus = (v: string) => Object.hasOwn(STATUS, v)
+
 export default function Alerts() {
   const can = useCan()
   const toast = useToast()
   const [channels, setChannels] = useState<AlertChannel[] | null>(null)
   const [deliveries, setDeliveries] = useState<AlertDelivery[] | null>(null)
   const [total, setTotal] = useState(0)
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
+  // The sent alerts' paging and filter, in the address as every paged list's are.
+  const list = useListParams()
+  const { page, pageSize } = list
+  const sentStatus = isDeliveryStatus(list.get('status'))
+    ? (list.get('status') as AlertDelivery['status'])
+    : ''
   const [error, setErrorFor, errors] = useErrorSlots()
   const beginRequest = useLatestRequest()
   const [creating, setCreating] = useState(false)
@@ -75,7 +83,11 @@ export default function Alerts() {
   const loadDeliveries = useCallback(() => {
     const isCurrent = beginRequest()
     api
-      .listAlertDeliveries({ limit: pageSize, offset: (page - 1) * pageSize })
+      .listAlertDeliveries({
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+        status: sentStatus || undefined,
+      })
       .then((p) => {
         if (!isCurrent()) return
         setDeliveries(p.items)
@@ -85,8 +97,14 @@ export default function Alerts() {
       .catch((e) => {
         if (isCurrent()) setErrorFor('deliveries', loadFailed('sent alerts', e))
       })
-  }, [page, pageSize, beginRequest, setErrorFor])
+  }, [page, pageSize, sentStatus, beginRequest, setErrorFor])
   useEffect(loadDeliveries, [loadDeliveries])
+  // A delivery shown Pending is sent or retried within moments: follow it without a reload, as a
+  // run in flight is followed, and stop once none is pending.
+  usePolling(
+    loadDeliveries,
+    (deliveries ?? []).some((d) => d.status === 'pending'),
+  )
 
   const act = async (fn: () => Promise<unknown>, done: string) => {
     setBusy(true)
@@ -300,6 +318,23 @@ export default function Alerts() {
       </div>
 
       <h2 className="label">Sent alerts</h2>
+      <div className="table-filters">
+        <div className="pager-filter">
+          <span>Status</span>
+          <Select
+            ariaLabel="Filter sent alerts by status"
+            value={sentStatus}
+            placeholder="Any status"
+            options={[
+              { value: '', label: 'Any status' },
+              { value: 'failed', label: STATUS.failed[1] },
+              { value: 'pending', label: STATUS.pending[1] },
+              { value: 'sent', label: STATUS.sent[1] },
+            ]}
+            onChange={(v) => list.set({ status: v, page: null })}
+          />
+        </div>
+      </div>
       <div className="table-scroll">
         <table className="grid">
           <thead>
@@ -355,7 +390,16 @@ export default function Alerts() {
                 </td>
               </tr>
             )}
-            {deliveryStatus === 'empty' && <EmptyRow colSpan={6} title="No alerts yet" />}
+            {deliveryStatus === 'empty' &&
+              (sentStatus ? (
+                <EmptyRow
+                  colSpan={6}
+                  title="No alerts match this filter"
+                  clear={{ label: 'Clear filter', onClick: () => list.set({ status: null, page: null }) }}
+                />
+              ) : (
+                <EmptyRow colSpan={6} title="No alerts yet" />
+              ))}
           </tbody>
         </table>
       </div>
@@ -363,11 +407,9 @@ export default function Alerts() {
         page={page}
         pageSize={pageSize}
         total={total}
-        onPage={setPage}
-        onPageSize={(n) => {
-          setPageSize(n)
-          setPage(1)
-        }}
+        onPage={(n) => list.set({ page: n })}
+        // Back to the first page: a deep page can land past the end of the new paging.
+        onPageSize={(n) => list.set({ size: n, page: null })}
       />
 
       {creating && (

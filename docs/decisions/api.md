@@ -331,3 +331,13 @@ Notes:
 - **Only for someone who may see pipelines.** Without `pipelines:view` the field is null, as the Catalog's `pipelines_shown` is false: an empty list would say "no pipeline uses it", which they can't check and which may be untrue.
 - **One query for a list** (`connections.pipelines_using`), grouped in Python, never one per connection.
 - **In the SPA** the connections list has a Pipelines count, linked to the pipelines list filtered to that connection, and the delete dialog names the pipelines and offers no Delete while there are any. The server still decides: the refusal stands for a pipeline made in between.
+
+## Filters on the pipelines, audit and sent-alerts lists (2026-11-14)
+
+- **Asked for in** the project review (#290), with the pipelines filters carried over from #273.
+- **`GET /pipelines`** takes `status` (`ACTIVE`, `PAUSED`, `DISABLED`) and `name` (part of a name, any case). The answer stays a bare array, whole: #273 decided the list is bounded and its shape never changes. The filters are for a caller that wants part of it; the SPA has every pipeline already and filters them itself.
+- **`GET /audit`** takes `who` (part of the name of whoever acted, an email or an API key's name), `since` (inclusive) and `until` (exclusive), beside `action`. `who`, not `actor`: `actor` is the caller in every route.
+- **An audit event says whether its target is still there** (`target_exists`), for a pipeline, a connection and a role, the kinds with a page of their own; null for the rest. The SPA links a target only on true: it may never list another resource to find out, and a link to a deleted pipeline opens "not found". One query per kind for the page of events.
+- **`GET /alerts/deliveries`** takes `status` (`pending`, `sent`, `failed`), and `total` counts what matches.
+- **Typed text is matched literally** (`autoescape=True`): a `%` or `_` in a name is itself, never a pattern. An unknown status is a 422, as an unknown enum is everywhere.
+- **No export route.** The audit log's CSV is built in the browser from the paged list. A route that streams a file has no response model, which every route here declares, and the paged list already serves a script.

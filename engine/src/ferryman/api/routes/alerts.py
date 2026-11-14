@@ -1,4 +1,5 @@
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
 
@@ -62,6 +63,10 @@ def send_test(
 
 @router.get("/alerts/deliveries", response_model=AlertDeliveryPage)
 def list_deliveries(
-    limit: int = 50, offset: int = 0, actor=Depends(require("alerts:view")), db=Depends(get_session)
+    limit: int = 50,
+    offset: int = 0,
+    status: Literal["pending", "sent", "failed"] | None = None,
+    actor=Depends(require("alerts:view")),
+    db=Depends(get_session),
 ):
-    return svc.list_deliveries(db, actor.tenant_id, limit, offset)
+    return svc.list_deliveries(db, actor.tenant_id, limit, offset, status)
