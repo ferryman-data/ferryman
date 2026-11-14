@@ -2715,21 +2715,39 @@ td.empty .empty-action {
   flex-direction: column;
   gap: var(--space-5);
 }
-/* Sentence-case keys over their values, as tiles across the card: in one column of key/value
-   rows the short values left most of a wide card empty. auto-fit stretches the tiles over the
-   tracks they don't fill; the description is its own list below, since an item spanning
-   1 / -1 would keep every track and leave the right of the card empty again. */
+/* The settings in three groups side by side (how it copies, which columns, when it runs),
+   each a column of label and value, stacking where there is no room for three. A value takes
+   what is left of its column: a long column name is cut there and shown whole on hover
+   (FullText), never run over the group beside it. The description is a list of its own below. */
+.detail-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--space-5) var(--space-8);
+}
+.detail-groups > section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.detail-groups .label {
+  margin: 0;
+}
 .detail-card .kv {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
-  gap: var(--space-4) var(--space-6);
+  gap: var(--space-2);
   margin: 0;
 }
 .detail-card .kv > div {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: baseline;
   min-width: 0;
+}
+.detail-card .kv.description > div {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
 }
 .detail-card .kv dt {
   font-size: var(--fs-sm);
@@ -2739,12 +2757,23 @@ td.empty .empty-action {
 }
 .detail-card .kv dd {
   margin: 0;
+  min-width: 0;
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
+}
+/* A tag that gives way to its container: a name longer than its column breaks onto further
+   lines inside the tag, so all of it shows, to a keyboard, a touch screen and a printer alike.
+   Never cut: a reveal on hover reaches none of those. */
+.tag.fit {
+  max-width: 100%;
+  height: auto;
+  min-height: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .detail-card .health {
   display: flex;
@@ -3693,9 +3722,11 @@ td.empty .empty-action {
   white-space: nowrap;
 }
 /* ---------- Skeletons (components/Skeleton) ---------- */
-/* A bar where content will be. Still: the one animation is the wait before it shows, which
-   holds it invisible for --dur-wait and then ends, so a fast answer never flashes one. With
-   reduced motion it shows at once. The transparent border is what forced colors draws. */
+/* A bar where content will be. It pulses, in the rhythm of a status in flight, so a load reads
+   as working and not as stuck; that is the one motion a skeleton has. Before it, the wait: an
+   animation of no length that holds the bar invisible for --dur-wait and then ends, so a fast
+   answer never flashes one. With reduced motion the bar shows at once and stays still. The
+   transparent border is what forced colors draws. */
 .skeleton {
   display: block;
   width: 60%;
@@ -3704,7 +3735,9 @@ td.empty .empty-action {
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: var(--surface-3);
-  animation: wait-in 0s linear var(--dur-wait) backwards;
+  animation:
+    wait-in 0s linear var(--dur-wait) backwards,
+    pulse var(--dur-pulse) ease-in-out var(--dur-wait) infinite;
 }
 @keyframes wait-in {
   from {
@@ -3736,6 +3769,45 @@ td.empty .empty-action {
 .skeleton-block > .skeleton:nth-child(3n + 1) {
   width: 40%;
 }
+/* The pipeline page's skeleton (components/PipelineDetailSkeleton): bars the size of what
+   they stand for. */
+.skeleton.sk-word {
+  width: 72px;
+}
+.skeleton.sk-button {
+  width: var(--h-sm);
+  height: var(--h-sm);
+  border-radius: var(--radius-md);
+}
+.skeleton.sk-route {
+  width: min(100%, 420px);
+  height: var(--space-4);
+}
+.skeleton.sk-figure {
+  width: 96px;
+  height: var(--space-6);
+}
+.sk-pair {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: center;
+  height: var(--lh-base);
+}
+.sk-pair > .skeleton:first-child {
+  width: 64px;
+}
+.sk-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-4) var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--hairline);
+}
+.sk-totals > div {
+  display: grid;
+  gap: var(--space-2);
+}
 /* A paged list being asked again keeps its rows at full contrast; the pager says so
    (components/Pagination), once the wait is long enough to notice. */
 .pager-busy {
@@ -3751,6 +3823,28 @@ td.empty .empty-action {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
+}
+/* A Select whose choices are loading: a line runs along its bottom edge, seen from across the
+   form, beside the spinner. It rests out of sight, so with reduced motion there is no line. */
+.select-trigger.busy {
+  position: relative;
+  overflow: hidden;
+}
+.select-trigger.busy::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 40%;
+  height: 2px;
+  background: var(--accent);
+  transform: translateX(-100%);
+  animation: select-busy var(--dur-pulse) ease-in-out infinite;
+}
+@keyframes select-busy {
+  to {
+    transform: translateX(250%);
+  }
 }
 /* A Select whose choices are loading stays readable: dimmed like a disabled one, it reads as
    broken, not working. */

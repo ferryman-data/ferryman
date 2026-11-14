@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
@@ -17,6 +17,7 @@ import RunsTable from '../components/RunsTable'
 import { EditIcon } from '../components/ActionIcons'
 import Breadcrumb from '../components/Breadcrumb'
 import PageState from '../components/PageState'
+import PipelineDetailSkeleton from '../components/PipelineDetailSkeleton'
 import PipelineActions from '../components/PipelineActions'
 import { RestartButton, RestartNotice } from '../components/RestartPipeline'
 import Pagination from '../components/Pagination'
@@ -264,10 +265,16 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       due,
   )
 
+  const groupId = useId()
   const editable = useMemo(() => new Set(connections.filter((c) => c.usable).map((c) => c.id)), [connections])
 
-  // Without the error branch a failed fetch left this spinning on "Loading…" forever.
-  if (!pipeline) return <PageState section={{ label: 'Pipelines', to: '/pipelines' }} error={error} />
+  // Without the error branch a failed fetch left this loading forever.
+  if (!pipeline)
+    return error ? (
+      <PageState section={{ label: 'Pipelines', to: '/pipelines' }} error={error} />
+    ) : (
+      <PipelineDetailSkeleton />
+    )
 
   const src = pipeline.source_connection_name ?? '—'
   const dst = pipeline.destination_connection_name ?? '—'
@@ -331,94 +338,120 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             href: editHref(pipeline.destination_connection_id),
           }}
         />
-        <dl className="kv">
-          <div>
-            <dt>Read</dt>
-            <dd>
-              <span className={behaviorTagClass(pipeline.read_strategy)}>{pipeline.read_strategy}</span>
-            </dd>
-          </div>
-          <div>
-            <dt>Write</dt>
-            <dd>
-              <span className={behaviorTagClass(pipeline.write_mode)}>{pipeline.write_mode}</span>
-            </dd>
-          </div>
-          <div>
-            <dt>Delete</dt>
-            <dd>
-              <span className={behaviorTagClass(pipeline.delete_strategy)}>{pipeline.delete_strategy}</span>
-            </dd>
-          </div>
-          {pipeline.type_change && (
-            <div>
-              <dt>Type changes</dt>
-              <dd>
-                <span className={behaviorTagClass(pipeline.type_change)}>{pipeline.type_change}</span>
-              </dd>
-            </div>
-          )}
-          <div>
-            <dt>Primary key</dt>
-            <dd>
-              {pipeline.primary_key_columns.map((c) => (
-                <span key={c} className="tag accent">
-                  {c}
-                </span>
-              ))}
-            </dd>
-          </div>
-          {cursor && (
-            <div>
-              <dt>Cursor</dt>
-              <dd>
-                <span className="tag">{cursor}</span>
-              </dd>
-            </div>
-          )}
-          <div>
-            <dt>Columns</dt>
-            <dd>
-              {copiedColumns ? `${copiedColumns.length.toLocaleString('en-US')} chosen` : 'Every column'}
-            </dd>
-          </div>
-          <div>
-            <dt>Schedule</dt>
-            <dd>{scheduleText(pipeline.schedule_type, pipeline.schedule_config)}</dd>
-          </div>
-          {pipeline.read_strategy === 'INCREMENTAL' && pipeline.max_rows_per_run != null && (
-            <div>
-              <dt>Rows per run</dt>
-              <dd>{rowCapText(pipeline.max_rows_per_run)}</dd>
-            </div>
-          )}
-          {(pipeline.run_timeout_seconds || options) && (
-            <div>
-              <dt>Time limit</dt>
-              <dd>
-                {runTimeoutText(pipeline.run_timeout_seconds, options?.run_timeout_default_seconds ?? 0)}
-              </dd>
-            </div>
-          )}
-          <div>
-            <dt>Retries</dt>
-            <dd>
-              {retryText(
-                pipeline.max_retries ?? DEFAULT_MAX_RETRIES,
-                pipeline.retry_delay_seconds ?? DEFAULT_RETRY_DELAY_SECONDS,
+        {/* Three groups, each a column of label and value: how it copies, which columns, when it
+            runs. One grid of a dozen tiles had no order, and a long column name ran over the
+            tile beside it. */}
+        <div className="detail-groups">
+          <section aria-labelledby={`${groupId}-behavior`}>
+            <h2 id={`${groupId}-behavior`} className="label">
+              Behavior
+            </h2>
+            <dl className="kv">
+              <div>
+                <dt>Read</dt>
+                <dd>
+                  <span className={behaviorTagClass(pipeline.read_strategy)}>{pipeline.read_strategy}</span>
+                </dd>
+              </div>
+              <div>
+                <dt>Write</dt>
+                <dd>
+                  <span className={behaviorTagClass(pipeline.write_mode)}>{pipeline.write_mode}</span>
+                </dd>
+              </div>
+              <div>
+                <dt>Delete</dt>
+                <dd>
+                  <span className={behaviorTagClass(pipeline.delete_strategy)}>
+                    {pipeline.delete_strategy}
+                  </span>
+                </dd>
+              </div>
+              {pipeline.type_change && (
+                <div>
+                  <dt>Type changes</dt>
+                  <dd>
+                    <span className={behaviorTagClass(pipeline.type_change)}>{pipeline.type_change}</span>
+                  </dd>
+                </div>
               )}
-            </dd>
-          </div>
-          {nextRun && (
-            <div>
-              <dt>Next run</dt>
-              <dd>
-                {nextRunText(nextRun, now)}
-                <span className="muted">{shortWhen(nextRun.at)}</span>
-              </dd>
-            </div>
-          )}
-        </dl>
+              {pipeline.read_strategy === 'INCREMENTAL' && pipeline.max_rows_per_run != null && (
+                <div>
+                  <dt>Rows per run</dt>
+                  <dd>{rowCapText(pipeline.max_rows_per_run)}</dd>
+                </div>
+              )}
+            </dl>
+          </section>
+          <section aria-labelledby={`${groupId}-columns`}>
+            <h2 id={`${groupId}-columns`} className="label">
+              Columns
+            </h2>
+            <dl className="kv">
+              <div>
+                <dt>Primary key</dt>
+                <dd>
+                  {pipeline.primary_key_columns.map((c) => (
+                    <span key={c} className="tag accent fit">
+                      {c}
+                    </span>
+                  ))}
+                </dd>
+              </div>
+              {cursor && (
+                <div>
+                  <dt>Cursor</dt>
+                  <dd>
+                    <span className="tag fit">{cursor}</span>
+                  </dd>
+                </div>
+              )}
+              <div>
+                <dt>Copied</dt>
+                <dd>
+                  {copiedColumns ? `${copiedColumns.length.toLocaleString('en-US')} chosen` : 'Every column'}
+                </dd>
+              </div>
+            </dl>
+          </section>
+          <section aria-labelledby={`${groupId}-schedule`}>
+            <h2 id={`${groupId}-schedule`} className="label">
+              Schedule
+            </h2>
+            <dl className="kv">
+              <div>
+                <dt>Runs</dt>
+                <dd>{scheduleText(pipeline.schedule_type, pipeline.schedule_config)}</dd>
+              </div>
+              {nextRun && (
+                <div>
+                  <dt>Next run</dt>
+                  <dd>
+                    {nextRunText(nextRun, now)}
+                    <span className="muted">{shortWhen(nextRun.at)}</span>
+                  </dd>
+                </div>
+              )}
+              {(pipeline.run_timeout_seconds || options) && (
+                <div>
+                  <dt>Time limit</dt>
+                  <dd>
+                    {runTimeoutText(pipeline.run_timeout_seconds, options?.run_timeout_default_seconds ?? 0)}
+                  </dd>
+                </div>
+              )}
+              <div>
+                <dt>Retries</dt>
+                <dd>
+                  {retryText(
+                    pipeline.max_retries ?? DEFAULT_MAX_RETRIES,
+                    pipeline.retry_delay_seconds ?? DEFAULT_RETRY_DELAY_SECONDS,
+                  )}
+                </dd>
+              </div>
+            </dl>
+          </section>
+        </div>
         {/* Why a column is missing from the destination, and which files are read (#286): both
             were on the edit form alone, which needs pipelines:update. */}
         {copiedColumns && (
@@ -462,7 +495,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           </p>
         )}
         {pipeline.description && (
-          <dl className="kv">
+          <dl className="kv description">
             <div>
               <dt>Description</dt>
               <dd>{pipeline.description}</dd>
