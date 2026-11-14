@@ -1,4 +1,5 @@
 import type { Run } from '../api/client'
+import { VIEWER_CLOCK } from './clock'
 
 export interface Series<K extends string> {
   key: K
@@ -88,7 +89,7 @@ export function axisTime(points: { at: string }[]): (iso: string) => string {
     if (!iso) return ''
     const d = new Date(iso)
     return sameDay
-      ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+      ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', ...VIEWER_CLOCK })
       : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
   }
 }

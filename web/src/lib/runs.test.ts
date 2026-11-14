@@ -12,6 +12,7 @@ import {
   statusClass,
   statusLabel,
 } from './runs'
+import { VIEWER_CLOCK } from './clock'
 
 function run(over: Partial<Run>): Run {
   return {
@@ -205,6 +206,7 @@ describe('shortWhen', () => {
       day: 'numeric',
       hour: 'numeric',
       minute: '2-digit',
+      ...VIEWER_CLOCK,
     })
     expect(shortWhen(iso)).toBe(expected)
     expect(shortWhen(iso)).not.toMatch(/2026|:39/)

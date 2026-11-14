@@ -889,3 +889,9 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **A pipeline that never ran is last** in both directions of Last run: "oldest first" is about runs, and it has none.
 - **Not Route or Schedule:** a route is two places and a schedule a sentence; neither has one order a reader would expect.
 - **Not the Runs table.** It is paged by the server, so sorting it here would reorder the ten rows on screen and read as the whole history in order. Sorting it needs a parameter on the API.
+
+## Times follow the viewer's own clock (2026-11-14)
+
+- **Follows from** making dates US English in every browser, earlier the same day: that also gave every viewer a 12-hour clock, so someone on a 24-hour one read "9:46 PM" and converted each time.
+- **Now** the words and order stay US English ("Oct 12"), and the hour style is the viewer's own, read once from the browser's settings (`lib/clock.ts:VIEWER_CLOCK`): "Oct 12, 21:46" or "Oct 12, 9:46 PM". The interface has one language; which clock a person reads is not a matter of language.
+- **Tested** with the clock set each way, in a row's time, an exact time and a chart axis, and the suite passes under `LANG=de_DE.UTF-8` with `TZ=Asia/Kolkata`.
