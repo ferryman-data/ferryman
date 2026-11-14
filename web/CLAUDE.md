@@ -165,7 +165,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Drawer:** up to 1023px the sidebar is a drawer. `DRAWER_QUERY` in `Layout.tsx` and the CSS media query must agree. Breakpoints are range queries, `(width < 1024px)`, never a `max-width`/`min-width` pair a fractional width falls between.
 - **Rail:** from 1024 to 1279px the sidebar is a 56px rail of icons, each link named by a `Tooltip` beside it (`side="right"`, `names`); its labels are visually hidden, never removed. `RAIL_QUERY` and its media query must agree.
 - **Charts:** use Recharts, lazy-loaded, with `--chart-1…7`. Every chart has a text legend and a "View as table". Never color alone. A diagram of things and how they connect (Data flow) is HTML cards with SVG lines, not a chart, under the same legend, table and color rules.
-- Mockups render in the app's real fonts: start with the Google Fonts `<link>` from `index.html`, use token values, and check with CDP `CSS.getPlatformFontsForNode`.
+- Mockups render in the app's real fonts: load the `@fontsource/ibm-plex-*` stylesheets `main.tsx` imports (or build the app and use its CSS), use token values, and check with CDP `CSS.getPlatformFontsForNode`.
 
 ## Design system (`src/index.css`; why: `docs/decisions/design-system.md`)
 
@@ -202,5 +202,5 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Text tokens keep at least 4.5:1 on `--bg`, `--surface`, `--surface-2` and `--highlight` in both themes, and the `--night-*` text on the night's surfaces; controls at least 3:1. Measure a new or changed token against all of them.
   - A fill that is a mix is measured too, composited over each surface it sits on: `--surface-3` (tooltips), a chosen option card's `--accent-soft` wash, a tag's wash. `--muted` fails on the first two in the dark theme: text there is `--text-2`. The accent tag's ink is `--accent-2`.
   - Each theme block sets `color-scheme`.
-- **Fonts:** IBM Plex Sans for the interface and IBM Plex Mono for identifiers and figures. Only the numbers in a table are mono.
+- **Fonts:** IBM Plex Sans for the interface and IBM Plex Mono for identifiers and figures. Only the numbers in a table are mono. They ship with the app (`@fontsource/ibm-plex-sans` and `-mono`, pinned exactly, imported in `main.tsx`: Sans 400/500/600, Mono 400/500), with their licenses in `public/licenses/`. The SPA loads nothing from another host: never a font, stylesheet or script by URL.
 - **Motion:** no decorative motion (no table-row wipe), and honor `prefers-reduced-motion`.

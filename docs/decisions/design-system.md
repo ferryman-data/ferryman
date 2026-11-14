@@ -150,3 +150,12 @@ Issue #143, from the 2026-10-28 full-stack review.
 - **The chart tooltip's time, dark theme:** `--muted` on `--surface-3` was 4.36:1. `--text-2` is 6.45:1 (8.07:1 in the light theme).
 - **`.tag.accent`, light theme,** the one an earlier entry left "not fixed": `--accent` on its wash was 4.23:1 over `--surface-2`, 4.13:1 on a highlighted row and 4.05:1 over `--bg`. Its ink is `--accent-2`: 5.75, 5.62 and 5.51:1, and 5.19:1 over `--surface-3`; about 10:1 in the dark theme. The comment on `--accent` that claimed it passed on the tag fill is corrected.
 - **The rule** in `web/CLAUDE.md` now names mixed fills as surfaces to measure.
+
+## The fonts ship with the app (2026-11-14)
+
+- **Found in** the second review pass (#316). `index.html` loaded IBM Plex Sans and Mono from Google Fonts with a render-blocking stylesheet: every user's browser told Google its address and that it uses this console, and on a network with no outbound access, where Ferryman is often deployed, first paint waited on that request and the app then drew in fallback fonts, its table figures no longer mono.
+- **Now** the fonts are the `@fontsource/ibm-plex-sans` and `@fontsource/ibm-plex-mono` packages, pinned exactly and imported in `main.tsx`: the five weights the scales use (Sans 400, 500, 600; Mono 400, 500), no italics. Vite fingerprints the files into `/assets/`, which the web image already caches for a year. The three links are gone, and the SPA asks no other host for anything, which is what lets #302's content security policy name only the app itself.
+- **Every script the family has** is built, not Latin alone: a table or column name can be Greek or Cyrillic. Each `@font-face` carries a `unicode-range`, so a browser fetches a file only when a page shows a character from it.
+- **Both formats** are built (`woff2` and `woff`), as the packages' stylesheets name them. Only `woff2` is ever fetched by a browser that can run the app; dropping `woff` would mean writing the `@font-face` rules ourselves.
+- **The license** (SIL Open Font License 1.1) asks to travel with the fonts: each family's is served at `/licenses/`, and a test fails if a package upgrade changes its copy.
+- **Measured** in Chromium against the built app: the only host asked is the app's own; the sign-in page fetches four files (Sans 400, 500, 600 and Mono 400, Latin), about 24 kB each, and `document.fonts` reports them loaded.
