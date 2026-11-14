@@ -207,6 +207,42 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
+  scan:
+    # Each published image against the known vulnerabilities in what it holds (Grype). It fails
+    # on one rated high or critical that has a fix, and nothing waits for it: the images are
+    # already pushed, and a red job here says to release again on a newer base or dependency.
+    needs: [release, images]
+    if: ${{ !cancelled() && needs.images.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [api, worker, scheduler, web]
+    env:
+      OWNER: ${{ github.repository_owner }}
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: image
+        run: |
+          name="ghcr.io/${OWNER,,}/ferryman-${{ matrix.image }}:$VERSION"
+          docker pull --quiet "$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        with:
+          image: ${{ steps.image.outputs.name }}
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+
   promote:
     # `X.Y` and `latest` move to this release only once all four images are pushed, so they never
     # name three images of one version and one of the last. And only when it is the newest
