@@ -175,7 +175,8 @@ describe('retryLine', () => {
     const at = '2026-10-12T21:46:00Z'
     const line = retryLine(run({ status: 'FAILED', retry: 'retried', next_attempt_at: at }))
     expect(line).toBe(`Attempt 1 of 4 · next attempt ${shortWhen(at)}`)
-    expect(line).toMatch(/Oct 12/)
+    // The day too, in whatever zone and language the tests run in.
+    expect(line).toContain(new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' }))
   })
 
   it('names the attempt that already retried it', () => {
