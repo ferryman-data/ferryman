@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.27.1](https://github.com/ferryman-data/ferryman/compare/v0.27.0...v0.27.1) (2026-11-14)
+
+
+### Bug fixes
+
+* **web:** sort a pipeline's settings into three groups, so a long column name no longer overflows ([ba177d2](https://github.com/ferryman-data/ferryman/commit/ba177d2c1cacce296a52081c408c8e630a8f6bf1))
+* **web:** wrap a long key or cursor column on a pipeline's page, never cut it ([02d3958](https://github.com/ferryman-data/ferryman/commit/02d3958911f50c7f5ddd22dad46f3dbc2d4afd7b))
+
+
+### Design
+
+* **web:** a skeleton pulses, a loading select runs a line, and a pipeline's page loads in its own shape ([248b402](https://github.com/ferryman-data/ferryman/commit/248b402fbc10110dae9b6713312e9b41e518f203)), closes [#350](https://github.com/ferryman-data/ferryman/issues/350)
+
 ## [0.27.0](https://github.com/ferryman-data/ferryman/compare/v0.26.1...v0.27.0) (2026-11-14)
 
 
