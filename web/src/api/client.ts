@@ -40,6 +40,12 @@ export interface AuditEvent {
   target_name: string | null
   detail: Record<string, unknown> | null
   created_at: string
+  // Whether the target is still there, for the kinds that have a page (a pipeline, a
+  // connection, a role); null or absent for the rest. Link only on true.
+  target_exists?: boolean | null
+  // For a connection that still exists: whether the viewer may use it. One restricted to other
+  // roles is named, never linked. Null or absent for every other target.
+  target_usable?: boolean | null
 }
 
 export interface AuditPage {
@@ -188,6 +194,9 @@ export interface Connection {
   cloud_credential: ConnectionCredential | null
   // Whether the signed-in user (or key) may use it: test it, list its tables, build on it.
   usable: boolean
+  // The pipelines that read or write through it. null or absent when the server did not look
+  // them up (the viewer lacks pipelines:view): never read that as "none use it".
+  pipelines?: { id: string; name: string }[] | null
 }
 
 // An edit that moves where pipelines read or write restarts them from the beginning; what the
@@ -659,9 +668,20 @@ export const api = {
   renameOrganization: (name: string) =>
     request<{ id: string; name: string }>('PATCH', '/organization', { name }),
 
-  listAudit: (params?: { action?: string; limit?: number; offset?: number }) => {
+  // `who`: part of the name of whoever acted. `since` is inclusive, `until` exclusive (ISO times).
+  listAudit: (params?: {
+    action?: string
+    who?: string
+    since?: string
+    until?: string
+    limit?: number
+    offset?: number
+  }) => {
     const q = new URLSearchParams()
     if (params?.action) q.set('action', params.action)
+    if (params?.who) q.set('who', params.who)
+    if (params?.since) q.set('since', params.since)
+    if (params?.until) q.set('until', params.until)
     if (params?.limit) q.set('limit', String(params.limit))
     if (params?.offset) q.set('offset', String(params.offset))
     const qs = q.toString()
@@ -710,8 +730,13 @@ export const api = {
   rotateApiKey: (id: string, body: { expires_in_days: number }) =>
     request<ApiKeyCreated>('POST', `/api-keys/${id}/rotate`, body),
   revokeApiKey: (id: string) => request<void>('DELETE', `/api-keys/${id}`),
-  listAlertDeliveries: (params: { limit: number; offset: number }) =>
-    request<AlertDeliveryPage>('GET', `/alerts/deliveries?limit=${params.limit}&offset=${params.offset}`),
+  listAlertDeliveries: (params: { limit: number; offset: number; status?: AlertDelivery['status'] }) =>
+    request<AlertDeliveryPage>(
+      'GET',
+      `/alerts/deliveries?limit=${params.limit}&offset=${params.offset}${
+        params.status ? `&status=${params.status}` : ''
+      }`,
+    ),
   listUsers: () => request<User[]>('GET', '/users'),
   createUser: (body: { email: string; password: string; role: string }) =>
     request<User>('POST', '/users', body),
@@ -769,10 +794,14 @@ export const api = {
       `/connections/${connId}/namespaces?role=${encodeURIComponent(role)}`,
     ),
   // The Catalog: a destination namespace's tables, and one table, metadata only.
-  listDestinationTables: (connId: string, namespace: string) =>
+  // With a prefix: only the tables whose name (a Delta table's path) starts with it, which
+  // reaches past a listing that was cut short.
+  listDestinationTables: (connId: string, namespace: string, prefix?: string) =>
     request<DestinationTables>(
       'GET',
-      `/connections/${connId}/tables?namespace=${encodeURIComponent(namespace)}`,
+      `/connections/${connId}/tables?namespace=${encodeURIComponent(namespace)}${
+        prefix ? `&prefix=${encodeURIComponent(prefix)}` : ''
+      }`,
     ),
   describeDestinationTable: (connId: string, namespace: string, name: string) =>
     request<DestinationTableInfo>(

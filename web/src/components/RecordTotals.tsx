@@ -1,7 +1,7 @@
 import type { RunStats } from '../api/client'
 import { shortWhen } from '../lib/runs'
 
-const count = (n: number) => n.toLocaleString()
+const count = (n: number) => n.toLocaleString('en-US')
 
 // The four record totals, one rule wherever they show: sums over the successful runs still kept,
 // added up by the API (a pipeline's on its detail page, the tenant's on Overview). Cells of a metric strip;

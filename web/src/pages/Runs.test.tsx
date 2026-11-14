@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import Runs from './Runs'
 import { api, type CatalogOptions, type Pipeline, type Run } from '../api/client'
 
@@ -180,6 +180,42 @@ describe('Runs empty state', () => {
     render(<Runs />, { wrapper: MemoryRouter })
     expect(await screen.findByText(/boom/)).toBeInTheDocument()
     expect(screen.getByText('Loading…')).toBeInTheDocument()
+  })
+
+  it('takes its filters and page from the address, and writes a change back to it', async () => {
+    // #285: held in state, they were gone on Back and could not be bookmarked or sent.
+    const listRuns = stub(40)
+    let search = ''
+    const Where = () => {
+      search = useLocation().search
+      return null
+    }
+    render(
+      <MemoryRouter initialEntries={['/runs?status=FAILED&pipeline=p1&page=2&size=25']}>
+        <Runs />
+        <Where />
+      </MemoryRouter>,
+    )
+    await waitFor(() =>
+      expect(listRuns).toHaveBeenLastCalledWith({
+        limit: 25,
+        offset: 25,
+        status: 'FAILED',
+        pipeline_id: 'p1',
+      }),
+    )
+
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Filter by status' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'All statuses' }))
+    await waitFor(() =>
+      expect(listRuns).toHaveBeenLastCalledWith({
+        limit: 25,
+        offset: 0,
+        status: undefined,
+        pipeline_id: 'p1',
+      }),
+    )
+    expect(search).toBe('?pipeline=p1&size=25')
   })
 
   it('says loading, not empty, before the runs arrive', () => {

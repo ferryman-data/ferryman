@@ -122,7 +122,7 @@ export function retryProblem(retries: number, delaySeconds: number): string | nu
 }
 
 export function rowCapText(rows: number | null | undefined): string {
-  return rows ? rows.toLocaleString() : 'No cap'
+  return rows ? rows.toLocaleString('en-US') : 'No cap'
 }
 
 export function nextRunText(next: NextRun, now: Date): string {

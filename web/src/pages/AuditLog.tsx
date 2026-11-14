@@ -1,23 +1,60 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, type AuditEvent } from '../api/client'
 import Pagination from '../components/Pagination'
 import Select from '../components/Select'
-import { AUDIT_AREAS, actionLabel, actorText, detailText, targetText } from '../lib/audit'
+import { useCan } from '../auth/permissions'
+import NameFilter from '../components/NameFilter'
+import {
+  AUDIT_AREAS,
+  actionLabel,
+  actorText,
+  dayStart,
+  justAfter,
+  detailText,
+  targetPage,
+  targetText,
+} from '../lib/audit'
+import { saveText, toCsv } from '../lib/csv'
 import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 import { useLatestRequest } from '../lib/latest'
-import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
+import { useListParams } from '../lib/listParams'
 import { exactWhen, shortWhen } from '../lib/runs'
 import { FullText } from '../components/Tooltip'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 
+// A page of the download is the most the API gives at once; past the limit the file says it
+// holds the newest part, and the dates narrow the rest.
+const EXPORT_PAGE = 200
+const EXPORT_LIMIT = 10_000
+
 export default function AuditLog() {
   const [events, setEvents] = useState<AuditEvent[] | null>(null)
   const [total, setTotal] = useState(0)
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
-  const [area, setArea] = useState('')
+  const url = useListParams()
+  const { page, pageSize } = url
+  const area = url.get('area')
+  const who = url.get('who')
+  const from = url.get('from')
+  const to = url.get('to')
+  const can = useCan()
+  // What the filters ask of the server, the same for the page shown and for the download.
+  const asked = useMemo(
+    () => ({
+      action: area || undefined,
+      who: who.trim() || undefined,
+      since: from ? dayStart(from) : undefined,
+      until: to ? dayStart(to, 1) : undefined,
+    }),
+    [area, who, from, to],
+  )
+  const filtered = Boolean(area || who.trim() || from || to)
+  const [download, setDownload] = useState<{ busy: boolean; said: string; failed?: boolean }>({
+    busy: false,
+    said: '',
+  })
   const [error, setError] = useState<string | null>(null)
   // The one event opened to show what its row shortens: the exact time, the full target id, and
   // the whole detail.
@@ -27,7 +64,7 @@ export default function AuditLog() {
   useEffect(() => {
     const isCurrent = beginRequest()
     api
-      .listAudit({ limit: pageSize, offset: (page - 1) * pageSize, action: area || undefined })
+      .listAudit({ ...asked, limit: pageSize, offset: (page - 1) * pageSize })
       .then((p) => {
         if (!isCurrent()) return
         setEvents(p.items)
@@ -37,9 +74,59 @@ export default function AuditLog() {
       .catch((e) => {
         if (isCurrent()) setError(loadFailed('the audit log', e))
       })
-  }, [page, pageSize, area, beginRequest])
+  }, [page, pageSize, asked, beginRequest])
 
   const status = listStatus(events, error)
+
+  // Every event the filters match, not the page on screen: an auditor wants the week, not ten
+  // rows. Read a page at a time, the most the API gives, up to a limit said when it is reached.
+  const downloadCsv = async () => {
+    setDownload({ busy: true, said: 'Preparing the download…' })
+    try {
+      const rows: AuditEvent[] = []
+      let all = 0
+      // The newest event of the first page ends the range for the rest: the log only grows, so
+      // an event recorded while this runs would otherwise push every later page down by one,
+      // and a row would be saved twice.
+      let until = asked.until
+      do {
+        const part = await api.listAudit({ ...asked, until, limit: EXPORT_PAGE, offset: rows.length })
+        if (rows.length === 0) {
+          all = part.total
+          if (part.items.length > 0) until = justAfter(part.items[0].created_at)
+        }
+        rows.push(...part.items)
+        if (part.items.length === 0) break
+      } while (rows.length < all && rows.length < EXPORT_LIMIT)
+      const kept = rows.slice(0, EXPORT_LIMIT)
+      saveText(
+        'ferryman-audit-log.csv',
+        toCsv(
+          ['When (UTC)', 'Who', 'Kind', 'Action', 'Target type', 'Target', 'Target id', 'Details'],
+          kept.map((e) => [
+            e.created_at,
+            e.actor_name,
+            e.actor_kind,
+            e.action,
+            e.target_type,
+            e.target_name,
+            e.target_id,
+            e.detail ? JSON.stringify(e.detail) : null,
+          ]),
+        ),
+      )
+      const count = `${kept.length.toLocaleString('en-US')} ${kept.length === 1 ? 'event' : 'events'}`
+      setDownload({
+        busy: false,
+        said:
+          all > kept.length
+            ? `Downloaded the newest ${count} of ${all.toLocaleString('en-US')}. Narrow the dates for the rest.`
+            : `Downloaded ${count}.`,
+      })
+    } catch (e) {
+      setDownload({ busy: false, failed: true, said: loadFailed('the audit log', e) })
+    }
+  }
 
   return (
     <div>
@@ -48,6 +135,14 @@ export default function AuditLog() {
           <h1>Audit log</h1>
           <span className="subtitle">Who changed what, newest first. Reading is not recorded.</span>
         </div>
+        <button
+          type="button"
+          className="btn-ghost"
+          disabled={download.busy}
+          onClick={() => void downloadCsv()}
+        >
+          {download.busy ? 'Preparing…' : 'Download CSV'}
+        </button>
       </div>
       {error && <ErrorText>{error}</ErrorText>}
       <div className="table-filters">
@@ -57,13 +152,40 @@ export default function AuditLog() {
             ariaLabel="Filter by area"
             value={area}
             options={AUDIT_AREAS}
-            onChange={(v) => {
-              setArea(v)
-              setPage(1)
-            }}
+            onChange={(v) => url.set({ area: v, page: null })}
           />
         </div>
+        <NameFilter
+          word="Who"
+          ariaLabel="Filter by who made the change"
+          value={who}
+          onChange={(v) => url.set({ who: v, page: null })}
+        />
+        <label className="pager-filter">
+          <span>From</span>
+          <input
+            type="date"
+            aria-label="From this day"
+            value={from}
+            max={to || undefined}
+            onChange={(e) => url.set({ from: e.target.value, page: null })}
+          />
+        </label>
+        <label className="pager-filter">
+          <span>To</span>
+          <input
+            type="date"
+            aria-label="To this day"
+            value={to}
+            min={from || undefined}
+            onChange={(e) => url.set({ to: e.target.value, page: null })}
+          />
+        </label>
       </div>
+      {/* Beside nothing else it could be about, and there from the start so it is announced. */}
+      <p role="status" className={download.failed ? 'error small' : 'muted small'}>
+        {download.said}
+      </p>
       <div className="table-scroll">
         <table className="grid">
           <thead>
@@ -84,17 +206,21 @@ export default function AuditLog() {
               </tr>
             )}
             {status === 'empty' &&
-              (area ? (
+              (filtered ? (
                 <EmptyRow
                   colSpan={5}
-                  title="No events match this filter"
-                  clear={{ label: 'Clear filter', onClick: () => setArea('') }}
+                  title="No events match these filters"
+                  clear={{
+                    label: 'Clear filters',
+                    onClick: () => url.set({ area: null, who: null, from: null, to: null, page: null }),
+                  }}
                 />
               ) : (
                 <EmptyRow colSpan={5} title="No events yet" />
               ))}
             {(events ?? []).map((e) => {
               const detail = detailText(e)
+              const link = targetPage(e)
               const isOpen = open === e.id
               const toggle = () => setOpen(isOpen ? null : e.id)
               return (
@@ -118,7 +244,13 @@ export default function AuditLog() {
                     <td data-label="Action">{actionLabel(e.action)}</td>
                     <FullText text={targetText(e)}>
                       <td className="grow" data-label="Target">
-                        {targetText(e)}
+                        {link && can(link.needs) ? (
+                          <Link to={link.to} className="link" onClick={(ev) => ev.stopPropagation()}>
+                            {targetText(e)}
+                          </Link>
+                        ) : (
+                          targetText(e)
+                        )}
                       </td>
                     </FullText>
                     {/* A sign-in or a create has no details: its phone card showed the label over nothing. */}
@@ -167,11 +299,9 @@ export default function AuditLog() {
         page={page}
         pageSize={pageSize}
         total={total}
-        onPage={setPage}
-        onPageSize={(n) => {
-          setPageSize(n)
-          setPage(1)
-        }}
+        onPage={(n) => url.set({ page: n })}
+        // Back to the first page: a deep page can land past the end of the new paging.
+        onPageSize={(n) => url.set({ size: n, page: null })}
       />
     </div>
   )

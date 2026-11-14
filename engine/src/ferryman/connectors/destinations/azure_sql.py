@@ -425,7 +425,7 @@ class AzureSqlDestination(BaseDestination):
             )
         ]
 
-    def list_tables(self, namespace: str) -> tuple[list[CatalogTable], bool]:
+    def list_tables(self, namespace: str, prefix: str = "") -> tuple[list[CatalogTable], bool]:
         # sys.partitions' rows are SQL Server's count as of its last statistics, its own estimate.
         rows = self._rows(
             "SELECT t.name, "
@@ -438,7 +438,7 @@ class AzureSqlDestination(BaseDestination):
         self._conn.rollback()
         return [
             CatalogTable(name=name, ferryman=curated == 2, rows=None if count is None else int(count))
-            for name, curated, count in rows
+            for name, curated, count in rows if name.startswith(prefix)
         ], False
 
     def describe_table(self, namespace: str, table: str) -> TableDescription | None:

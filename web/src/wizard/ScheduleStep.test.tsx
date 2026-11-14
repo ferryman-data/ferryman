@@ -123,7 +123,7 @@ describe('ScheduleStep summary', () => {
     expect(cell()).toBe('No cap')
     cleanup()
     setup({ readStrategy: 'INCREMENTAL', maxRowsPerRun: 1000 })
-    expect(cell()).toBe((1000).toLocaleString())
+    expect(cell()).toBe((1000).toLocaleString('en-US'))
   })
 
   it('sums up the retries', () => {

@@ -35,7 +35,7 @@ interface Props {
 
 // A row count as every other count on screen shows one: 1,234,567.
 function count(n: number | null | undefined): string | null {
-  return n ? n.toLocaleString() : null
+  return n ? n.toLocaleString('en-US') : null
 }
 
 export default function RunsTable({
@@ -243,6 +243,7 @@ function RunRows({
               <div className="meta">
                 run {r.id} · worker {r.worker_id ?? '—'} · attempt {r.attempt}
               </div>
+              <RunCopies run={r} />
               {onCancel && (
                 <div>
                   <button type="button" className="danger" onClick={onCancel}>
@@ -277,6 +278,36 @@ function RunRows({
         </tr>
       )}
     </>
+  )
+}
+
+// Triage ends with the run's id in a log search or its error in a ticket (#291): both were
+// select-by-hand. The outcome is said beside the buttons, in a status that is there from the
+// start, as the new key dialog says its own.
+function RunCopies({ run }: { run: Run }) {
+  const [said, setSaid] = useState('')
+  const copy = async (what: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setSaid(`${what} copied to the clipboard.`)
+    } catch {
+      setSaid(`Could not copy the ${what.toLowerCase()}. Select it and copy it.`)
+    }
+  }
+  return (
+    <div className="run-copies">
+      <button type="button" className="link" onClick={() => void copy('Run id', run.id)}>
+        Copy run id
+      </button>
+      {run.error_message && (
+        <button type="button" className="link" onClick={() => void copy('Error', run.error_message ?? '')}>
+          Copy error
+        </button>
+      )}
+      <span role="status" className="muted small">
+        {said}
+      </span>
+    </div>
   )
 }
 

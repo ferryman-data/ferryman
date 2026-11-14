@@ -4,6 +4,7 @@ import layout from './components/Layout.tsx?raw'
 import css from './index.css?raw'
 import catalog from './pages/Catalog.tsx?raw'
 import dataFlow from './pages/DataFlow.tsx?raw'
+import pipelines from './pages/Pipelines.tsx?raw'
 
 // A media query a component asks `matchMedia` for must be one the stylesheet has, written the
 // same way: the two "must agree", and a comment on each side was the only thing saying so (#323).
@@ -20,6 +21,7 @@ describe('breakpoints agree between the components and the stylesheet', () => {
     ['RAIL_QUERY', layout],
     ['NARROW_QUERY', catalog],
     ['PHONE_QUERY', dataFlow],
+    ['HIDDEN_HEADINGS_QUERY', pipelines],
   ])('%s is a media query of index.css', (name, source) => {
     expect(css).toContain(`@media ${queryOf(source, name)} {`)
   })

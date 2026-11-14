@@ -1010,6 +1010,11 @@ def test_the_catalog_lists_a_schemas_tables_and_marks_the_ones_ferryman_made(cfg
     assert sorted(by_name) == ["notes", "users"]
     assert by_name["users"].ferryman is True and by_name["notes"].ferryman is False
     assert by_name["users"].rows == 2 and by_name["notes"].rows == 0
+    dest = _dest(cfg)
+    try:
+        assert [t.name for t in dest.list_tables(cfg["schema"], "no")[0]] == ["notes"]
+    finally:
+        dest.close()
 
 
 def test_the_catalog_describes_a_table_and_knows_one_it_lacks(cfg):

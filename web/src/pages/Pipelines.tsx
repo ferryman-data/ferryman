@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
@@ -16,13 +16,81 @@ import { FullText } from '../components/Tooltip'
 import { SourceIcon } from '../components/ConnectorIcon'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
+import NameFilter from '../components/NameFilter'
+import Select from '../components/Select'
+import SortHeader from '../components/SortHeader'
+import { nextSort, type SortDir } from '../lib/sort'
+import { standing } from '../lib/dataFlow'
+import { useListParams } from '../lib/listParams'
+import { useMatches } from '../lib/useMatches'
+
+// How a pipeline stands, as the Data flow page words it (`standing`): one rule for "failing" and
+// "running" on both.
+const STANDINGS: Record<string, (p: Pipeline) => boolean> = {
+  failing: (p) => standing({ status: p.status, last_run: p.last_run ?? null }).tone === 'fail',
+  running: (p) => standing({ status: p.status, last_run: p.last_run ?? null }).tone === 'running',
+  paused: (p) => p.status === 'PAUSED',
+  disabled: (p) => p.status === 'DISABLED',
+}
+
+// When a pipeline last ran, for sorting; none for one that never has.
+const lastRan = (p: Pipeline) => {
+  const at = p.last_run?.queued_at ?? p.last_run?.completed_at
+  return at ? new Date(at).getTime() : null
+}
+const byText = (text: (p: Pipeline) => string) => (dir: SortDir) => (a: Pipeline, b: Pipeline) =>
+  (dir === 'asc' ? 1 : -1) * text(a).localeCompare(text(b), 'en-US', { sensitivity: 'base' }) ||
+  a.name.localeCompare(b.name, 'en-US')
+
+// The columns that sort the list, each with the order its first press gives: names from A, the
+// last run from the newest. A pipeline that never ran comes last either way.
+const SORTS: Record<
+  string,
+  { first: SortDir; compare: (dir: SortDir) => (a: Pipeline, b: Pipeline) => number }
+> = {
+  name: { first: 'asc', compare: byText((p) => p.name) },
+  read: { first: 'asc', compare: byText((p) => p.read_strategy) },
+  write: { first: 'asc', compare: byText((p) => p.write_mode) },
+  last_run: {
+    first: 'desc',
+    compare: (dir) => (a, b) => {
+      const [x, y] = [lastRan(a), lastRan(b)]
+      if (x === null || y === null)
+        return x === y ? a.name.localeCompare(b.name, 'en-US') : x === null ? 1 : -1
+      return (dir === 'asc' ? x - y : y - x) || a.name.localeCompare(b.name, 'en-US')
+    },
+  },
+}
+
+// Where a heading that sorts is hidden: the Read and Write columns go below 1600px (`wide-col`),
+// and on a phone the whole head does. The same breakpoint as `.wide-col` in index.css.
+const HIDDEN_HEADINGS_QUERY = '(max-width: 1599px)'
+
+// Every order the headings can give, as a list, for where a heading isn't on screen: each
+// column in both directions, so a sort that came with the address always has a name here.
+const SORT_CHOICES = [
+  { value: '', label: 'As listed' },
+  { value: 'name:asc', label: 'Name, A to Z' },
+  { value: 'name:desc', label: 'Name, Z to A' },
+  { value: 'last_run:desc', label: 'Last run, newest first' },
+  { value: 'last_run:asc', label: 'Last run, oldest first' },
+  { value: 'read:asc', label: 'Read strategy, A to Z' },
+  { value: 'read:desc', label: 'Read strategy, Z to A' },
+  { value: 'write:asc', label: 'Write mode, A to Z' },
+  { value: 'write:desc', label: 'Write mode, Z to A' },
+]
 
 export default function Pipelines() {
   const can = useCan()
   const navigate = useNavigate()
   const [pipelines, setPipelines] = useState<Pipeline[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [filter, setFilter] = useState('')
+  // In the address, so the connections list can link here filtered to one connection, and Back
+  // from a pipeline returns to the filtered list (#285, #290).
+  const url = useListParams()
+  const filter = url.get('name')
+  const standingFilter = url.get('status')
+  const connectionId = url.get('connection')
 
   const beginRequest = useLatestRequest()
   const load = () => {
@@ -48,7 +116,48 @@ export default function Pipelines() {
   )
 
   const needle = filter.trim().toLowerCase()
-  const shown = (pipelines ?? []).filter((p) => p.name.toLowerCase().includes(needle))
+  // Only a filter this page offers: the address is anyone's to type, and `__proto__` is a key
+  // every object answers to.
+  const knownStanding = Object.hasOwn(STANDINGS, standingFilter)
+  const shown = (pipelines ?? []).filter(
+    (p) =>
+      p.name.toLowerCase().includes(needle) &&
+      (!knownStanding || STANDINGS[standingFilter](p)) &&
+      (!connectionId ||
+        p.source_connection_id === connectionId ||
+        p.destination_connection_id === connectionId),
+  )
+  // Sorted in the browser: the list is whole. Unsorted is the order the server gave.
+  const sortKey = url.get('sort')
+  const sort = Object.hasOwn(SORTS, sortKey)
+    ? { key: sortKey, dir: (url.get('dir') === 'desc' ? 'desc' : 'asc') as SortDir }
+    : null
+  const rows = sort ? [...shown].sort(SORTS[sort.key].compare(sort.dir)) : shown
+  const heading = (key: string, label: string, className?: string) => (
+    <SortHeader
+      label={label}
+      className={className}
+      dir={sort?.key === key ? sort.dir : null}
+      onSort={() => {
+        const next = nextSort(sort, key, SORTS[key].first)
+        url.set({ sort: next?.key ?? null, dir: next?.dir === 'desc' ? 'desc' : null })
+      }}
+    />
+  )
+  // The connections the listed pipelines use, by name: no second request, and nothing the viewer
+  // couldn't already read off the rows.
+  const connections = useMemo(() => {
+    const byId = new Map<string, string>()
+    for (const p of pipelines ?? []) {
+      byId.set(p.source_connection_id, p.source_connection_name ?? 'Unknown connection')
+      byId.set(p.destination_connection_id, p.destination_connection_name ?? 'Unknown connection')
+    }
+    return [...byId]
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label))
+  }, [pipelines])
+  const filtered = Boolean(needle || standingFilter || connectionId)
+  const headingsHidden = useMatches(HIDDEN_HEADINGS_QUERY)
 
   return (
     <div>
@@ -65,33 +174,69 @@ export default function Pipelines() {
       </div>
       {error && <ErrorText>{error}</ErrorText>}
       <div className="table-filters">
-        {/* A visible name, like the other filters; the accessible name contains it. */}
-        <label className="pager-filter">
-          <span>Name</span>
-          <input
-            type="search"
-            className="name-filter"
-            aria-label="Filter pipelines by name"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
+        <NameFilter
+          ariaLabel="Filter pipelines by name"
+          value={filter}
+          onChange={(v) => url.set({ name: v })}
+        />
+        <div className="pager-filter">
+          <span>Status</span>
+          <Select
+            ariaLabel="Filter by status"
+            value={standingFilter}
+            placeholder="Any status"
+            options={[
+              { value: '', label: 'Any status' },
+              { value: 'failing', label: 'Failing' },
+              { value: 'running', label: 'Running' },
+              { value: 'paused', label: 'Paused' },
+              { value: 'disabled', label: 'Disabled' },
+            ]}
+            onChange={(v) => url.set({ status: v })}
           />
-        </label>
+        </div>
+        <div className="pager-filter">
+          <span>Connection</span>
+          <Select
+            ariaLabel="Filter by connection"
+            value={connectionId}
+            placeholder="Any connection"
+            options={[{ value: '', label: 'Any connection' }, ...connections]}
+            onChange={(v) => url.set({ connection: v })}
+          />
+        </div>
+        {/* Wherever a heading that sorts is hidden (Read and Write below 1600px, every one on a
+            phone's cards): the same sort, from a list. */}
+        {headingsHidden && (
+          <div className="pager-filter">
+            <span>Sort</span>
+            <Select
+              ariaLabel="Sort pipelines"
+              value={sort ? `${sort.key}:${sort.dir}` : ''}
+              options={SORT_CHOICES}
+              onChange={(v) => {
+                const [key, dir] = v.split(':')
+                url.set({ sort: key || null, dir: dir === 'desc' ? 'desc' : null })
+              }}
+            />
+          </div>
+        )}
       </div>
       <div className="table-scroll">
         <table className="grid">
           <thead>
             <tr>
-              <th className="grow">Name</th>
+              {heading('name', 'Name', 'grow')}
               <th className="opt-col">Route</th>
-              <th className="wide-col">Read</th>
-              <th className="wide-col">Write</th>
+              {heading('read', 'Read', 'wide-col')}
+              {heading('write', 'Write', 'wide-col')}
               <th className="opt-col">Schedule</th>
-              <th>Last run</th>
+              {heading('last_run', 'Last run')}
               <th className="actions-cell" />
             </tr>
           </thead>
           <tbody>
-            {shown.map((p) => (
+            {rows.map((p) => (
               <tr
                 key={p.id}
                 className="clickable"
@@ -164,8 +309,15 @@ export default function Pipelines() {
             {pipelines && pipelines.length > 0 && shown.length === 0 && (
               <EmptyRow
                 colSpan={7}
-                title={`No pipelines match “${filter}”`}
-                clear={{ label: 'Clear filter', onClick: () => setFilter('') }}
+                title={
+                  needle && !standingFilter && !connectionId
+                    ? `No pipelines match “${filter}”`
+                    : 'No pipelines match these filters'
+                }
+                clear={{
+                  label: filtered && (standingFilter || connectionId) ? 'Clear filters' : 'Clear filter',
+                  onClick: () => url.set({ name: null, status: null, connection: null }),
+                }}
               />
             )}
             {listStatus(pipelines, error) === 'empty' && (

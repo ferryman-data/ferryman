@@ -166,6 +166,76 @@ def test_the_action_filter_matches_a_prefix(client, user):
     assert set(_actions(client, action="pipeline.create")) == {"pipeline.create"}
 
 
+def test_the_log_filters_by_who_acted_and_by_when(client, user, api_engine):
+    # #290: "what did this person change last week" could not be asked.
+    from datetime import datetime, timedelta, timezone
+
+    login(client, user)
+    s, d = _connections(client)
+    client.post("/pipelines", json=_payload(s, d))
+    now = datetime.now(timezone.utc)
+    with Session(api_engine) as db:
+        old = db.scalars(select(AuditEvent).where(AuditEvent.action == "pipeline.create")).one()
+        old.created_at = now - timedelta(days=10)
+        old.actor_name = "Robot_100%@ci.example"
+        db.commit()
+
+    assert _actions(client, who="ROBOT") == ["pipeline.create"]
+    assert "pipeline.create" not in _actions(client, who=user.email[:4])
+    # A wildcard typed is itself.
+    assert _actions(client, who="100%") == ["pipeline.create"]
+    assert _actions(client, who="R_bot") == []
+    week_ago = (now - timedelta(days=7)).isoformat()
+    assert _actions(client, until=week_ago) == ["pipeline.create"]
+    assert "pipeline.create" not in _actions(client, since=week_ago)
+    assert _actions(client, since=(now - timedelta(days=11)).isoformat(), until=week_ago) == ["pipeline.create"]
+    assert client.get("/audit", params={"since": "last week"}).status_code == 422
+    assert client.get("/audit", params={"who": "x" * 321}).status_code == 422
+
+
+def test_an_event_says_whether_its_target_is_still_there(client, user, mocker):
+    # #290: the target becomes a link, which must not open "not found" for a deleted pipeline.
+    login(client, user)
+    s, d = _connections(client)
+    kept = client.post("/pipelines", json=_payload(s, d, name="kept")).json()
+    gone = client.post("/pipelines", json=_payload(s, d, name="gone", stream="other")).json()
+    mocker.patch("ferryman.api.pipelines.get_registry", create=True)
+    assert client.delete(f"/pipelines/{gone['id']}").status_code in (200, 204)
+
+    exists = {(e["action"], e["target_name"]): e["target_exists"] for e in _events(client)}
+
+    assert exists[("pipeline.create", "kept")] is True
+    assert exists[("pipeline.create", "gone")] is False
+    assert exists[("pipeline.delete", "gone")] is False
+    assert exists[("connection.create", "s")] is True
+    # A kind of target with no page of its own says nothing either way.
+    assert [e["target_exists"] for e in _events(client, action="auth.")] == [None]
+
+
+def test_an_event_says_whether_the_caller_may_use_its_connection(client, user, new_client, api_engine):
+    # Review of #364: someone who may edit connections but not use a restricted one was given a
+    # link to its edit page.
+    from tests.api.test_connection_access import _user_with_role
+
+    login(client, user)
+    role = client.post("/roles", json={"name": "auditors", "permissions": ["audit:view", "connections:view"]})
+    assert role.status_code == 201, role.text
+    cfg = {"host": "h", "dbname": "d", "user": "u", "password": "p"}
+    body = {"roles": ["source"], "connector": "postgres", "config": cfg}
+    assert client.post("/connections", json={**body, "name": "open"}).status_code == 201
+    assert client.post("/connections", json={**body, "name": "locked", "access_roles": []}).status_code == 201
+    auditor = new_client()
+    login(auditor, _user_with_role(api_engine, user.tenant_id, role.json()["id"], "auditor@b.com"))
+
+    def usable(c):
+        return {e["target_name"]: e["target_usable"] for e in _events(c, action="connection.")}
+
+    assert usable(client) == {"open": True, "locked": True}
+    assert usable(auditor) == {"open": True, "locked": False}
+    # Only a connection says so.
+    assert {e["target_usable"] for e in _events(client, action="role.")} == {None}
+
+
 def test_the_page_says_how_many_events_there_are_in_all(client, user):
     login(client, user)
     for i in range(4):

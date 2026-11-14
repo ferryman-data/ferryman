@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import Alerts from './Alerts'
 import { api, ApiError, type AlertChannel, type AlertDelivery } from '../api/client'
@@ -304,6 +304,24 @@ describe('Alerts', () => {
     expect(screen.getAllByText('Loading…')).toHaveLength(1)
   })
 
+  it('filters the sent alerts by status, asked of the server, and offers to clear a filter matching nothing', async () => {
+    // #290: finding the alerts that weren't delivered meant paging through all of them.
+    signInAs('ADMIN')
+    stub()
+    const list = vi.mocked(api.listAlertDeliveries)
+    renderPage()
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 10, offset: 0, status: undefined }))
+
+    list.mockResolvedValue({ items: [], total: 0 })
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter sent alerts by status' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Not delivered' }))
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 10, offset: 0, status: 'failed' }))
+    expect(await screen.findByText('No alerts match this filter')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 10, offset: 0, status: undefined }))
+  })
+
   it('says what an empty channel list means', async () => {
     signInAs('ADMIN')
     stub([], [])
@@ -311,5 +329,43 @@ describe('Alerts', () => {
     expect(await screen.findByText('No alert channels')).toBeInTheDocument()
     expect(screen.getByText(/failures are only visible here/)).toBeInTheDocument()
     expect(screen.getByText('No alerts yet')).toBeInTheDocument()
+  })
+})
+
+describe('Alerts follows a delivery waiting to be sent', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('asks again while a listed delivery is pending, and stops once none is', async () => {
+    // #290: a delivery shown Pending never changed without a reload, unlike a run in flight.
+    signInAs('ADMIN')
+    vi.spyOn(api, 'listAlertChannels').mockResolvedValue([channel()])
+    const list = vi
+      .spyOn(api, 'listAlertDeliveries')
+      .mockResolvedValueOnce({ items: [delivery({ status: 'pending' })], total: 1 })
+      .mockResolvedValue({ items: [delivery({ status: 'sent' })], total: 1 })
+    renderPage()
+    await screen.findByText('Pending')
+    expect(list).toHaveBeenCalledTimes(1)
+
+    // Every 15 seconds, not a run's 3: a send waiting out a backoff changes nothing in between.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(14_000)
+    })
+    expect(list).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(await screen.findByText('Sent')).toBeInTheDocument()
+    expect(list).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(45_000)
+    })
+    expect(list).toHaveBeenCalledTimes(2)
   })
 })

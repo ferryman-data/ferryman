@@ -2307,6 +2307,11 @@ def test_the_catalog_lists_a_schemas_tables_and_marks_the_ones_ferryman_made(pg_
     finally:
         dest.close()
     assert cut is False
+    dest = _catalog(pg_config)
+    try:
+        assert [t.name for t in dest.list_tables("public", "no")[0]] == ["notes"]
+    finally:
+        dest.close()
     by_name = {t.name: t for t in tables}
     assert sorted(by_name) == ["events", "notes", "users"]
     assert by_name["users"].ferryman is True and by_name["notes"].ferryman is False

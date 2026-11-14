@@ -173,6 +173,11 @@ class ConnectionCredentialOut(BaseModel):
     provider: str
 
 
+class ConnectionPipelineOut(BaseModel):
+    id: str
+    name: str
+
+
 class ConnectionOut(BaseModel):
     id: str
     name: str
@@ -188,6 +193,9 @@ class ConnectionOut(BaseModel):
     access_roles: list[str] | None
     cloud_credential: ConnectionCredentialOut | None
     usable: bool  # whether the caller may use it (connection_access.can_use)
+    # The pipelines that read or write through it, by name. None when they were not looked up:
+    # the caller may not see pipelines (pipelines:view). Never read None as "none use it".
+    pipelines: list[ConnectionPipelineOut] | None = None
 
 
 class RestartedPipelineOut(BaseModel):
@@ -624,6 +632,12 @@ class AuditEventOut(BaseModel):
     target_name: str | None
     detail: dict | None
     created_at: datetime
+    # Whether what the event was about is still there, for the kinds of target that have a page
+    # (a pipeline, a connection, a role); None for the rest.
+    target_exists: bool | None = None
+    # For a connection that still exists: whether the caller may use it (connection_access).
+    # One restricted to other roles is named, never linked. None for every other target.
+    target_usable: bool | None = None
 
     model_config = {"from_attributes": True}
 

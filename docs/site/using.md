@@ -85,7 +85,8 @@ A capped read goes in cursor order, then primary key order. Add an index on the 
 - **What each table is to Ferryman:** the pipeline writing it is named, from Ferryman's own records. **No pipeline** marks a table with Ferryman's two columns (`_extracted_at`, `_deleted_at`) that no pipeline writes: usually one kept when its pipeline was deleted without dropping its table. Someone else's table could have the same columns, so it is a strong hint, not proof. Every other table is the database's own. **Only tables Ferryman writes or wrote** hides those.
 - **Row counts and sizes** are the database's own estimates (PostgreSQL's statistics, SQL Server's partition counts), never a count of the table, and a table never analyzed has none. SQL Server shows no size, which needs a permission a destination's login seldom has; a Delta table shows neither.
 - **Who sees it:** anyone who may use connections, for the connections they may use; a restricted one is listed, marked **Restricted**, and never read. The pipelines writing each table are named only to someone who may view pipelines; anyone else sees **Ferryman table** for a table with Ferryman's columns.
-- **Blob Storage:** a container's tables are its folders holding a Delta table. The Catalog looks through its first 50,000 files, and says so when a container has more. On the control-plane database the schema holding Ferryman's own tables is never shown.
+- **Refresh and filter:** **Refresh** on the chosen destination, schema or table reads it again, so a table a run just made shows without reloading the page. **Table name contains** narrows the tables already read.
+- **Blob Storage:** a container's tables are its folders holding a Delta table. The Catalog looks through its first 50,000 files, and says so when a container has more; type the start of a table's path in **Table name contains** and search the rest for it. On the control-plane database the schema holding Ferryman's own tables is never shown.
 
 ![The Catalog: a destination's schemas and tables, one table's columns and the pipeline writing it](./screenshots/catalog.png)
 
@@ -106,7 +107,7 @@ A capped read goes in cursor order, then primary key order. Add an index on the 
 
 ## Runs
 
-**Runs** lists every run, newest first, filterable by pipeline and status. A run in progress shows its stage and a live count of rows read. A failed run leads with its error and says whether another attempt is coming; the full traceback is one click away. A run's details list what it changed in the destination table: columns added, widened, converted or kept, and columns no longer in the source. A run can be canceled while it is queued or running. The database call it is in is interrupted within a heartbeat (`FERRYMAN_WORKER_HEARTBEAT_SECONDS`), which on PostgreSQL and SQL Server rolls back a merge under way; a Delta table's commit already under way still completes. A `CONFIG_ERROR` means the pipeline or a connection needs fixing; it is never retried.
+**Runs** lists every run, newest first, filterable by pipeline and status. The filters and the page are in the address, so a filtered view can be bookmarked or sent to someone, and Back returns to it. A run in progress shows its stage and a live count of rows read. A failed run leads with its error and says whether another attempt is coming; the full traceback is one click away. A run's details list what it changed in the destination table: columns added, widened, converted or kept, and columns no longer in the source. A run can be canceled while it is queued or running. The database call it is in is interrupted within a heartbeat (`FERRYMAN_WORKER_HEARTBEAT_SECONDS`), which on PostgreSQL and SQL Server rolls back a merge under way; a Delta table's commit already under way still completes. A `CONFIG_ERROR` means the pipeline or a connection needs fixing; it is never retried.
 
 ![The Runs page, with a failed run opened to show its error](./screenshots/runs.png)
 
@@ -155,7 +156,7 @@ Anyone signed in can change their own password with **Change password**, under t
 
 Resetting a user's password signs them out everywhere. Deleting a user, or resetting a password, leaves the API keys they created working; both dialogs name those keys and link to them.
 
-The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, alert channels, API keys, cloud credentials and the organization's name. Updates record which fields changed, never their values. Reads and failed sign-ins are not recorded.
+The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, alert channels, API keys, cloud credentials and the organization's name. Updates record which fields changed, never their values. Reads and failed sign-ins are not recorded. Filter it by area, by who acted and by a range of days; a pipeline, connection or role that still exists is linked to its page. **Download CSV** saves every event the filters match (the newest 10,000 at most; narrow the dates for more).
 
 Sign-in is by email and password. An email's case and surrounding spaces don't matter: `Ann@Example.com` and `ann@example.com` are one user. After 5 failed attempts for one email from one address, further attempts are refused for 15 minutes.
 

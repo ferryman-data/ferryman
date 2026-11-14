@@ -12,6 +12,7 @@ import {
   statusClass,
   statusLabel,
 } from './runs'
+import { VIEWER_CLOCK } from './clock'
 
 function run(over: Partial<Run>): Run {
   return {
@@ -176,7 +177,7 @@ describe('retryLine', () => {
     const line = retryLine(run({ status: 'FAILED', retry: 'retried', next_attempt_at: at }))
     expect(line).toBe(`Attempt 1 of 4 · next attempt ${shortWhen(at)}`)
     // The day too, in whatever zone and language the tests run in.
-    expect(line).toContain(new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' }))
+    expect(line).toContain(new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))
   })
 
   it('names the attempt that already retried it', () => {
@@ -200,11 +201,12 @@ describe('shortWhen', () => {
   // UX-09: the table showed "10/11/2026, 9:40:39 PM"; the approved design is "Oct 11, 9:40 PM".
   it('formats month, day and minute, without seconds or year', () => {
     const iso = '2026-10-11T21:40:39Z'
-    const expected = new Date(iso).toLocaleString([], {
+    const expected = new Date(iso).toLocaleString('en-US', {
       month: 'short',
       day: 'numeric',
       hour: 'numeric',
       minute: '2-digit',
+      ...VIEWER_CLOCK,
     })
     expect(shortWhen(iso)).toBe(expected)
     expect(shortWhen(iso)).not.toMatch(/2026|:39/)

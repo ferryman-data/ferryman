@@ -1,4 +1,5 @@
 import type { Run } from '../api/client'
+import { VIEWER_CLOCK } from './clock'
 
 // FAILED is retryable; CONFIG_ERROR is terminal — distinct colors aid triage.
 export function statusClass(status: string): string {
@@ -55,16 +56,17 @@ export function errorHeadline(message: string): string {
 // to match a log line. One form for every "exact time" (runs, the audit log).
 export function exactWhen(iso: string | null): string {
   if (!iso) return '—'
-  return new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'long' })
+  return new Date(iso).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'long', ...VIEWER_CLOCK })
 }
 
 export function shortWhen(iso: string | null): string {
   if (!iso) return '—'
-  return new Date(iso).toLocaleString([], {
+  return new Date(iso).toLocaleString('en-US', {
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
+    ...VIEWER_CLOCK,
   })
 }
 

@@ -324,7 +324,7 @@ class BaseDestination(ABC):
     # The catalog (#214), on an instance connected with connect_for_namespaces: what a namespace
     # holds, metadata only, never a row. list_tables returns the tables and whether the list was
     # cut short (a listing it bounds). describe_table returns None for a table it doesn't have.
-    def list_tables(self, namespace: str) -> tuple[list[CatalogTable], bool]:
+    def list_tables(self, namespace: str, prefix: str = "") -> tuple[list[CatalogTable], bool]:
         raise PipelineConfigError(f"{self.display_name or self.name} can't list its tables")
 
     def describe_table(self, namespace: str, table: str) -> TableDescription | None:

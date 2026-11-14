@@ -318,3 +318,36 @@ Notes:
 - **Found in** the project review (#270), reproduced against `list_stream_level` with a fake service and through the route. The folder picker's two rules, no hidden folder and no folders inside a Delta table, were checked on `under`, while the listing's prefix is `under + search`: `search=sales/` listed a Delta table's partition folders as streams and `search=_tmp/` a hidden folder's. Not a leak (the caller had passed `require_use`), and the SPA never sends a slash there.
 - **Now** `list_stream_level` refuses a `search` holding `/` (400, through the route's "Could not list folders").
 - **And** the route answers "This connection lists its tables whole" from the registry's connector, before resolving secrets or connecting: for an unreachable Postgres database it had answered the connect's error.
+
+## A refusal no longer says to repoint a pipeline (2026-11-14)
+
+- **Found** while clearing the same wording from the SPA (#282). Two refusals told the user to "delete or repoint" pipelines: deleting a connection pipelines use, and dropping a table other pipelines write. A pipeline's stream, connections and target can't change after it is made, so there is nothing to repoint.
+- **Now** both say to delete them.
+
+## A connection names the pipelines that use it (2026-11-14)
+
+- **Asked for in** the project review (#287). Deleting a connection in use is refused and editing one can restart pipelines, and which pipelines were involved was learned only from the refusal or the dry run.
+- **Now** every connection answer carries `pipelines`: the id and name of each pipeline reading or writing through it, in name order.
+- **Only for someone who may see pipelines.** Without `pipelines:view` the field is null, as the Catalog's `pipelines_shown` is false: an empty list would say "no pipeline uses it", which they can't check and which may be untrue.
+- **One query for a list** (`connections.pipelines_using`), grouped in Python, never one per connection.
+- **In the SPA** the connections list has a Pipelines count, linked to the pipelines list filtered to that connection, and the delete dialog names the pipelines and offers no Delete while there are any. The server still decides: the refusal stands for a pipeline made in between.
+
+## Filters on the pipelines, audit and sent-alerts lists (2026-11-14)
+
+- **Asked for in** the project review (#290), with the pipelines filters carried over from #273.
+- **`GET /pipelines`** takes `status` (`ACTIVE`, `PAUSED`, `DISABLED`) and `name` (part of a name, any case). The answer stays a bare array, whole: #273 decided the list is bounded and its shape never changes. The filters are for a caller that wants part of it; the SPA has every pipeline already and filters them itself.
+- **`GET /audit`** takes `who` (part of the name of whoever acted, an email or an API key's name), `since` (inclusive) and `until` (exclusive), beside `action`. `who`, not `actor`: `actor` is the caller in every route.
+- **An audit event says whether its target is still there** (`target_exists`), for a pipeline, a connection and a role, the kinds with a page of their own; null for the rest. The SPA links a target only on true: it may never list another resource to find out, and a link to a deleted pipeline opens "not found". One query per kind for the page of events.
+- **`GET /alerts/deliveries`** takes `status` (`pending`, `sent`, `failed`), and `total` counts what matches.
+- **Typed text is matched literally** (`autoescape=True`): a `%` or `_` in a name is itself, never a pattern. An unknown status is a 422, as an unknown enum is everywhere.
+- **No export route.** The audit log's CSV is built in the browser from the paged list. A route that streams a file has no response model, which every route here declares, and the paged list already serves a script.
+
+## Review of #364 (Copilot): a prefix matches table names, never their files (2026-11-14)
+
+- `list_tables(namespace, prefix)` on the Delta destination narrowed the blob listing and took every table found in it, so `raw/plain/_delta_log/` returned the table `raw/plain`, whose name doesn't start with that. The tables found are filtered by their own path too, as Postgres and SQL Server filter their names.
+
+## Review of #364 (Copilot), fourth pass: an audit event says whether the caller may use its connection (2026-11-14)
+
+- **Raised as** a mismatch between a link's visibility and connection-specific access: the audit log linked a connection to its edit page for anyone holding `connections:update`, but a connection restricted to other roles has no edit page for them.
+- **Decided** by the owner: links the viewer has no access to are shown as plain text; the event stays in the log. An audit log that hides rows is no longer the record of what happened.
+- **Now** a connection's event carries `target_usable`, the caller's own `connection_access.can_use` for it, in one query for the page; null for every other target. The SPA links a connection only when it exists, the viewer may edit connections, and it is not marked unusable. Pipelines and roles were already linked only on their own permission.

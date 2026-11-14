@@ -48,6 +48,35 @@ def test_create_list_get_pipeline(client, user):
     assert client.get(f"/pipelines/{body['id']}").json()["name"] == "p1"
 
 
+def test_the_list_filters_by_status_and_by_part_of_a_name(client, user):
+    # #273, #290: a caller wanting the paused pipelines, or the ones named for a team, took them all.
+    login(client, user)
+    s, d = _connections(client)
+    ids = {}
+    for name, stream in [("Orders EU", "orders"), ("orders_us", "orders_us"), ("refunds 100%", "refunds")]:
+        r = client.post("/pipelines", json=_payload(s, d, name=name, stream=stream))
+        assert r.status_code == 201, r.text
+        ids[name] = r.json()["id"]
+    assert client.post(f"/pipelines/{ids['orders_us']}/pause").status_code == 200
+
+    def names(**params):
+        r = client.get("/pipelines", params=params)
+        assert r.status_code == 200, r.text
+        return sorted(p["name"] for p in r.json())
+
+    assert names() == ["Orders EU", "orders_us", "refunds 100%"]
+    assert names(status="PAUSED") == ["orders_us"]
+    assert names(status="ACTIVE") == ["Orders EU", "refunds 100%"]
+    assert names(name="ORDERS") == ["Orders EU", "orders_us"]
+    assert names(name="orders", status="ACTIVE") == ["Orders EU"]
+    # A wildcard typed is itself, never a pattern.
+    assert names(name="100%") == ["refunds 100%"]
+    assert names(name="s_u") == ["orders_us"]
+    assert names(name="%") == ["refunds 100%"]
+    assert client.get("/pipelines", params={"status": "BROKEN"}).status_code == 422
+    assert client.get("/pipelines", params={"name": "x" * 256}).status_code == 422
+
+
 def test_create_pipeline_rejects_invalid_matrix(client, user):
     login(client, user)
     s, d = _connections(client)

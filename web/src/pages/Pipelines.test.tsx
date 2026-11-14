@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
 import { expectCardLabels } from '../test/cards'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import Pipelines from './Pipelines'
 import { api, type Pipeline } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
@@ -163,6 +163,193 @@ describe('Pipelines page', () => {
     Object.defineProperty(end, 'clientWidth', { configurable: true, value: 80 })
     fireEvent.mouseEnter(route)
     expect(document.body.querySelector('.tip-bubble')).toHaveTextContent('src.orders → dst.orders_copy')
+  })
+
+  it('filters by how a pipeline stands and by a connection it uses, from the address too', async () => {
+    // #290: "which are failing", "which are paused" and "which use this connection" could not
+    // be asked; #287's count on the connections list links here with ?connection=.
+    const run = (status: string) => ({ id: 'r', status, queued_at: null, completed_at: null })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline({ id: 'a', name: 'failing-one', last_run: run('FAILED') }),
+      pipeline({ id: 'b', name: 'running-one', last_run: run('RUNNING') }),
+      pipeline({ id: 'c', name: 'paused-one', status: 'PAUSED', last_run: run('FAILED') }),
+      pipeline({
+        id: 'd',
+        name: 'other-conn',
+        source_connection_id: 's2',
+        source_connection_name: 'Lake',
+        last_run: run('SUCCEEDED'),
+      }),
+    ])
+    const names = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.querySelector('a.link')?.textContent)
+    render(
+      <MemoryRouter initialEntries={['/pipelines?connection=s2']}>
+        <ToastProvider>
+          <Pipelines />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(names()).toEqual(['other-conn']))
+
+    const pick = async (filter: string, option: string) => {
+      fireEvent.click(screen.getByRole('combobox', { name: filter }))
+      fireEvent.click(await screen.findByRole('option', { name: option }))
+    }
+    await pick('Filter by connection', 'Any connection')
+    await pick('Filter by status', 'Failing')
+    // Paused says so before its last run: it is not "failing".
+    await waitFor(() => expect(names()).toEqual(['failing-one']))
+    await pick('Filter by status', 'Running')
+    await waitFor(() => expect(names()).toEqual(['running-one']))
+    await pick('Filter by status', 'Paused')
+    await waitFor(() => expect(names()).toEqual(['paused-one']))
+
+    await pick('Filter by connection', 'Lake')
+    expect(await screen.findByText('No pipelines match these filters')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(names()).toHaveLength(4))
+  })
+
+  it('sorts by a column from its heading, says the order, and keeps it in the address', async () => {
+    // #290: the list could not be sorted by last run, or at all.
+    const run = (queued_at: string) => ({ id: 'r', status: 'SUCCEEDED', queued_at, completed_at: null })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline({ id: 'b', name: 'beta', last_run: run('2026-11-10T10:00:00Z') }),
+      pipeline({ id: 'n', name: 'never' }),
+      pipeline({ id: 'a', name: 'Alpha', last_run: run('2026-11-12T10:00:00Z') }),
+    ])
+    let search = ''
+    const Where = () => {
+      search = useLocation().search
+      return null
+    }
+    render(
+      <MemoryRouter initialEntries={['/pipelines']}>
+        <ToastProvider>
+          <Pipelines />
+          <Where />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    const names = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.querySelector('a.link')?.textContent)
+    // Unsorted is the order the server gave.
+    await waitFor(() => expect(names()).toEqual(['beta', 'never', 'Alpha']))
+    const lastRun = screen.getByRole('columnheader', { name: 'Last run' })
+    expect(lastRun).not.toHaveAttribute('aria-sort')
+
+    // Newest first on the first press; a pipeline that never ran is last either way.
+    fireEvent.click(within(lastRun).getByRole('button', { name: 'Last run' }))
+    expect(names()).toEqual(['Alpha', 'beta', 'never'])
+    expect(lastRun).toHaveAttribute('aria-sort', 'descending')
+    expect(search).toBe('?sort=last_run&dir=desc')
+    fireEvent.click(within(lastRun).getByRole('button', { name: 'Last run' }))
+    expect(names()).toEqual(['beta', 'Alpha', 'never'])
+    expect(lastRun).toHaveAttribute('aria-sort', 'ascending')
+    // A third press puts the server's order back.
+    fireEvent.click(within(lastRun).getByRole('button', { name: 'Last run' }))
+    expect(names()).toEqual(['beta', 'never', 'Alpha'])
+    expect(search).toBe('')
+
+    // Names sort without regard to case, from A first.
+    fireEvent.click(screen.getByRole('button', { name: 'Name' }))
+    expect(names()).toEqual(['Alpha', 'beta', 'never'])
+    expect(screen.getByRole('columnheader', { name: 'Name' })).toHaveAttribute('aria-sort', 'ascending')
+    expect(lastRun).not.toHaveAttribute('aria-sort')
+  })
+
+  it.each(['__proto__', 'constructor', 'nonsense'])(
+    'ignores ?status=%s, which the page never offered',
+    async (status) => {
+      // Review of #364: a key every object answers to was called as a filter, and the page crashed.
+      vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
+      render(
+        <MemoryRouter initialEntries={[`/pipelines?status=${status}`]}>
+          <ToastProvider>
+            <Pipelines />
+          </ToastProvider>
+        </MemoryRouter>,
+      )
+      expect(await screen.findByRole('link', { name: 'Demo' })).toBeInTheDocument()
+    },
+  )
+
+  it('sorts from a list wherever a sorting heading is hidden', async () => {
+    // Review of #364: the headings were the only sort controls. A phone's cards hide them all,
+    // and below 1600px the Read and Write columns are gone.
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 1599px)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline({ id: 'b', name: 'beta' }),
+      pipeline({ id: 'a', name: 'alpha' }),
+    ])
+    render(
+      <MemoryRouter initialEntries={['/pipelines?sort=name']}>
+        <ToastProvider>
+          <Pipelines />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    const names = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.querySelector('a.link')?.textContent)
+    await waitFor(() => expect(names()).toEqual(['alpha', 'beta']))
+    // A sort that came with the address shows as the list's choice, and can be changed or cleared.
+    const sort = screen.getByRole('combobox', { name: 'Sort pipelines' })
+    expect(sort).toHaveTextContent('Name, A to Z')
+    fireEvent.click(sort)
+    fireEvent.click(await screen.findByRole('option', { name: 'Name, Z to A' }))
+    await waitFor(() => expect(names()).toEqual(['beta', 'alpha']))
+    fireEvent.click(sort)
+    fireEvent.click(await screen.findByRole('option', { name: 'As listed' }))
+    await waitFor(() => expect(names()).toEqual(['beta', 'alpha']))
+    vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ['read', 'desc', 'Read strategy, Z to A'],
+    ['write', 'desc', 'Write mode, Z to A'],
+    ['read', 'asc', 'Read strategy, A to Z'],
+    ['last_run', 'asc', 'Last run, oldest first'],
+  ])('names the order ?sort=%s&dir=%s in the list', async (key, dir, label) => {
+    // Review of #364: a descending Read or Write order, which the headings give, had no entry.
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 1599px)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
+    render(
+      <MemoryRouter initialEntries={[`/pipelines?sort=${key}${dir === 'desc' ? '&dir=desc' : ''}`]}>
+        <ToastProvider>
+          <Pipelines />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    await screen.findByRole('link', { name: 'Demo' })
+    expect(screen.getByRole('combobox', { name: 'Sort pipelines' })).toHaveTextContent(label)
+    vi.unstubAllGlobals()
+  })
+
+  it('offers no sort list where the headings show', async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
+    renderPage()
+    await screen.findByRole('link', { name: 'Demo' })
+    expect(screen.queryByRole('combobox', { name: 'Sort pipelines' })).toBeNull()
   })
 
   it('filters the list by name', async () => {

@@ -47,7 +47,7 @@ describe('RunsTable', () => {
   it('groups counts as every other count on screen does, and gives exact times in one form', () => {
     // #142: counts were raw integers, and the expanded row used the browser's default time form.
     render(<RunsTable runs={[run({ records_extracted: 1234567, records_written: 1234567 })]} />)
-    expect(screen.getAllByText((1234567).toLocaleString())).toHaveLength(2)
+    expect(screen.getAllByText((1234567).toLocaleString('en-US'))).toHaveLength(2)
     fireEvent.click(screen.getByText('Succeeded'))
     expect(screen.getByText(exactWhen('2026-08-08T10:00:30Z'))).toBeInTheDocument()
   })
@@ -184,6 +184,42 @@ describe('RunsTable', () => {
 
     fireEvent.click(screen.getByText('Succeeded'))
     expect(screen.queryByText(/worker w1/)).toBeNull()
+  })
+
+  it("copies a run's id and its whole error, and says so beside the buttons", async () => {
+    // #291: both were select-by-hand inside the expanded row.
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    render(<RunsTable runs={[run({ status: 'FAILED', error_message: 'boom\nTraceback: line 1' })]} />)
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    const status = screen.getByRole('status')
+    expect(status).toBeEmptyDOMElement()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy run id' }))
+    await waitFor(() => expect(status).toHaveTextContent('Run id copied to the clipboard.'))
+    expect(writeText).toHaveBeenLastCalledWith('r1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy error' }))
+    await waitFor(() => expect(status).toHaveTextContent('Error copied to the clipboard.'))
+    expect(writeText).toHaveBeenLastCalledWith('boom\nTraceback: line 1')
+    vi.unstubAllGlobals()
+  })
+
+  it('offers no error to copy for a run without one, and says when a copy is refused', async () => {
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+    })
+    render(<RunsTable runs={[run()]} />)
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    expect(screen.queryByRole('button', { name: 'Copy error' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy run id' }))
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Could not copy the run id. Select it and copy it.',
+      ),
+    )
+    vi.unstubAllGlobals()
   })
 
   it('shows only one expanded row at a time', () => {

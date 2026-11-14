@@ -5,11 +5,14 @@ import {
   api,
   type CatalogOptions,
   type Connection,
+  type ConnectorCatalogEntry,
   type Pipeline,
+  type ReadOptions,
   type RunStats,
   type Run,
 } from '../api/client'
 import RecordTotals from '../components/RecordTotals'
+import { describeReadOptions } from '../wizard/readOptions'
 import RunsTable from '../components/RunsTable'
 import { EditIcon } from '../components/ActionIcons'
 import Breadcrumb from '../components/Breadcrumb'
@@ -20,7 +23,7 @@ import Pagination from '../components/Pagination'
 import RouteLabel from '../components/RouteLabel'
 import Tooltip from '../components/Tooltip'
 import RunFilters from '../components/RunFilters'
-import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
+import { useListParams } from '../lib/listParams'
 import { isActive, pipelineStatusClass, relativeTime, shortWhen, statusClass, statusLabel } from '../lib/runs'
 import {
   DEFAULT_MAX_RETRIES,
@@ -62,9 +65,9 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [runs, setRuns] = useState<Run[] | null>(null)
   const [total, setTotal] = useState(0)
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
-  const [status, setStatus] = useState('')
+  const url = useListParams()
+  const { page, pageSize } = url
+  const status = url.get('status')
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connections, setConnections] = useState<Connection[]>([])
   // The health line's own window: the last runs, whatever the table below is filtered to.
@@ -166,6 +169,81 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       .catch((e) => setErrorFor('options', loadFailed('filter options', e)))
   }, [canEditConnections, setErrorFor])
 
+  // How a folder's files are read is named by the source connector's read schema, which only a
+  // pipeline with such settings needs.
+  const readOptions = (pipeline?.read_config as { options?: ReadOptions } | null)?.options
+  const hasReadOptions = readOptions != null && Object.keys(readOptions).length > 0
+  const [connectors, setConnectors] = useState<ConnectorCatalogEntry[] | null>(null)
+  useEffect(() => {
+    if (!hasReadOptions) return
+    api
+      .catalogConnectors()
+      .then(setConnectors)
+      .catch((e) => setErrorFor('connectors', loadFailed('the file settings', e)))
+  }, [hasReadOptions, setErrorFor])
+
+  // Which of the source's columns are left out (#286): the pipeline carries only the ones it
+  // copies, so the rest are read from the source, when someone who may use it asks.
+  const [compared, setCompared] = useState<{ busy: boolean; said: string; failed?: boolean }>({
+    busy: false,
+    said: '',
+  })
+  // Whether this viewer may use the source connection is the server's `usable`: a restricted
+  // one is refused to a role that holds connections:use, and a button that always fails is no
+  // offer. Asked only for a pipeline that names its columns.
+  const sourceId = pipeline?.source_connection_id
+  const namesColumns = (pipeline?.read_config as { columns?: string[] } | null)?.columns != null
+  const mayUse = can('connections:use')
+  const [sourceUsable, setSourceUsable] = useState(false)
+  useEffect(() => {
+    if (!sourceId || !namesColumns || !mayUse) return
+    let live = true
+    api
+      .getConnection(sourceId)
+      .then((c) => {
+        if (live) setSourceUsable(c.usable)
+      })
+      // No offer if it can't be told: the page has nothing else to say about it.
+      .catch(() => {
+        if (live) setSourceUsable(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [sourceId, namesColumns, mayUse])
+  const compareWithSource = async (p: Pipeline, copied: string[]) => {
+    setCompared({ busy: true, said: '' })
+    try {
+      const schema = await api.streamSchema(
+        p.source_connection_id,
+        p.stream,
+        (p.read_config as { namespace?: string } | null)?.namespace,
+        (p.read_config as { options?: ReadOptions } | null)?.options,
+        // Without the pipeline's id: with it a folder's columns are the ones its last run saved,
+        // and this asks what the source holds now.
+      )
+      const source = Object.keys(schema.columns)
+      const leftOut = source.filter((c) => !copied.includes(c))
+      const gone = copied.filter((c) => !Object.hasOwn(schema.columns, c))
+      // A folder's columns can come from a sample of its files: a column only other files have
+      // is then missing from the answer, not from the source.
+      const where = schema.sampled ? 'the files sampled' : 'the source'
+      const said = [
+        schema.sampled ? "Read from a sample of the folder's files, not all of them." : '',
+        `Copies ${(copied.length - gone.length).toLocaleString('en-US')} of the ${source.length.toLocaleString('en-US')} columns in ${where}.`,
+        leftOut.length > 0 ? `Left out: ${leftOut.join(', ')}.` : 'None is left out.',
+        gone.length > 0
+          ? schema.sampled
+            ? `Not in the files sampled: ${gone.join(', ')}.`
+            : `No longer in the source: ${gone.join(', ')}.`
+          : '',
+      ]
+      setCompared({ busy: false, said: said.filter(Boolean).join(' ') })
+    } catch (e) {
+      setCompared({ busy: false, failed: true, said: loadFailed("the source's columns", e) })
+    }
+  }
+
   const refresh = () => {
     loadPipeline()
     loadRuns()
@@ -199,6 +277,11 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
     pipeline.read_strategy === 'INCREMENTAL' && typeof pipeline.read_config?.cursor_column === 'string'
       ? pipeline.read_config.cursor_column
       : null
+  // The columns copied as saved (#210); null for every one, any the source adds later too.
+  const copiedColumns = (pipeline.read_config as { columns?: string[] } | null)?.columns ?? null
+  const readSchema = connectors?.find(
+    (c) => c.role === 'source' && c.name === pipeline.source_connector,
+  )?.read_schema
   // With one run, "0 of the last run failed" only repeats the last run's status beside it.
   const showTally = recent !== null && (recent.length > 1 || (!pipeline.last_run && recent.length > 0))
 
@@ -293,6 +376,12 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             </div>
           )}
           <div>
+            <dt>Columns</dt>
+            <dd>
+              {copiedColumns ? `${copiedColumns.length.toLocaleString('en-US')} chosen` : 'Every column'}
+            </dd>
+          </div>
+          <div>
             <dt>Schedule</dt>
             <dd>{scheduleText(pipeline.schedule_type, pipeline.schedule_config)}</dd>
           </div>
@@ -329,9 +418,37 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             </div>
           )}
         </dl>
+        {/* Why a column is missing from the destination, and which files are read (#286): both
+            were on the edit form alone, which needs pipelines:update. */}
+        {copiedColumns && (
+          <>
+            <p className="muted small" role="note">
+              Copies only: {copiedColumns.join(', ')}. Any other column of the source is left out.{' '}
+              {/* On request, never as the page opens: it connects to the source. */}
+              {sourceUsable && (
+                <button
+                  type="button"
+                  className="link"
+                  disabled={compared.busy}
+                  onClick={() => void compareWithSource(pipeline, copiedColumns)}
+                >
+                  {compared.busy ? 'Reading the source…' : 'Compare with the source'}
+                </button>
+              )}
+            </p>
+            <p role="status" className={compared.failed ? 'error small' : 'muted small'}>
+              {compared.said}
+            </p>
+          </>
+        )}
+        {readSchema && readOptions && (
+          <p className="muted small" role="note">
+            {describeReadOptions(readSchema, readOptions, true)}
+          </p>
+        )}
         {pipeline.backfill && (
           <p className="muted small" role="status">
-            Backfilling: {pipeline.backfill.rows.toLocaleString()}{' '}
+            Backfilling: {pipeline.backfill.rows.toLocaleString('en-US')}{' '}
             {pipeline.backfill.rows === 1 ? 'row' : 'rows'} so far
             {pipeline.backfill.since && <>, since {shortWhen(pipeline.backfill.since)}</>}. Each run merges
             its rows and the next starts where it stopped, until a run reaches the end.
@@ -393,33 +510,21 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       <RunFilters
         statuses={options?.run_statuses ?? []}
         status={status}
-        onStatus={(v) => {
-          setStatus(v)
-          setPage(1)
-        }}
+        onStatus={(v) => url.set({ status: v, page: null })}
       />
       <RunsTable
         runs={runs}
         error={errors.runs ?? null}
         onCanceled={can('pipelines:operate') ? refresh : undefined}
-        onClearFilters={
-          status
-            ? () => {
-                setStatus('')
-                setPage(1)
-              }
-            : undefined
-        }
+        onClearFilters={status ? () => url.set({ status: null, page: null }) : undefined}
       />
       <Pagination
         page={page}
         pageSize={pageSize}
         total={total}
-        onPage={setPage}
-        onPageSize={(n) => {
-          setPageSize(n)
-          setPage(1)
-        }}
+        onPage={(n) => url.set({ page: n })}
+        // Back to the first page: a deep page can land past the end of the new paging.
+        onPageSize={(n) => url.set({ size: n, page: null })}
       />
     </div>
   )

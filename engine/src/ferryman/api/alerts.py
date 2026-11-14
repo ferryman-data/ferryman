@@ -126,12 +126,14 @@ def send_test(db, fernet, tenant_id, channel_id) -> dict:
     return {"ok": error is None, "error": error}
 
 
-def list_deliveries(db, tenant_id, limit=DEFAULT_LIMIT, offset=0) -> dict:
+def list_deliveries(db, tenant_id, limit=DEFAULT_LIMIT, offset=0, status=None) -> dict:
     limit, offset = page(limit, offset)
-    scope = AlertDelivery.tenant_id == tenant_id
-    total = db.scalar(select(func.count()).select_from(AlertDelivery).where(scope))
+    scope = [AlertDelivery.tenant_id == tenant_id]
+    if status is not None:
+        scope.append(AlertDelivery.status == status)
+    total = db.scalar(select(func.count()).select_from(AlertDelivery).where(*scope))
     rows = db.scalars(
-        select(AlertDelivery).where(scope)
+        select(AlertDelivery).where(*scope)
         .order_by(AlertDelivery.created_at.desc(), AlertDelivery.id.desc())
         .limit(limit).offset(offset)
     ).all()

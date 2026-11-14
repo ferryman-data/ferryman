@@ -552,6 +552,21 @@ def _drop_old_slots(session, old) -> list[str]:
     ]
 
 
+def pipelines_using(session, tenant_id, conn_id=None) -> dict[str, list[dict]]:
+    # The pipelines that read or write through each connection, by connection id, in one query:
+    # never one per connection for a list.
+    query = select(
+        Pipeline.id, Pipeline.name, Pipeline.source_config_id, Pipeline.destination_config_id
+    ).where(Pipeline.tenant_id == tenant_id)
+    if conn_id is not None:
+        query = query.where(or_(Pipeline.source_config_id == conn_id, Pipeline.destination_config_id == conn_id))
+    using: dict[str, list[dict]] = {}
+    for pid, name, source_id, destination_id in session.execute(query.order_by(Pipeline.name, Pipeline.id)):
+        for end in {source_id, destination_id}:
+            using.setdefault(str(end), []).append({"id": str(pid), "name": name})
+    return using
+
+
 def _pipelines_using(session, role: str, conn_id) -> list[str]:
     column = Pipeline.source_config_id if role == "source" else Pipeline.destination_config_id
     return list(session.scalars(select(Pipeline.name).where(column == conn_id)))
@@ -566,7 +581,7 @@ def delete_connection(session, tenant_id, conn_id) -> None:
         raise HTTPException(
             status_code=409,
             detail=f"Used by pipelines: {', '.join(sorted(in_use))}. "
-            f"Delete or repoint them first.",
+            f"Delete them first.",
         )
     refs = _secret_refs(row.config)
     try:
@@ -768,9 +783,9 @@ def _destination_catalog(session, fernet, tenant_id, conn_id, read, with_pipelin
     return found, pipeline_of
 
 
-def list_destination_tables(session, fernet, tenant_id, conn_id, namespace, with_pipelines) -> dict:
+def list_destination_tables(session, fernet, tenant_id, conn_id, namespace, with_pipelines, prefix="") -> dict:
     (tables, cut), pipeline_of = _destination_catalog(
-        session, fernet, tenant_id, conn_id, lambda dst: dst.list_tables(namespace), with_pipelines
+        session, fernet, tenant_id, conn_id, lambda dst: dst.list_tables(namespace, prefix), with_pipelines
     )
     return {
         "tables": [

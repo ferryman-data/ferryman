@@ -16,6 +16,8 @@ import { listStatus } from '../lib/listState'
 import { newPasswordNote, newPasswordReady } from '../lib/password'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
+import NameFilter from '../components/NameFilter'
+import { useListParams } from '../lib/listParams'
 
 export default function AdminUsers() {
   const { user: me } = useAuth()
@@ -24,6 +26,8 @@ export default function AdminUsers() {
   const [roles, setRoles] = useState<Role[]>([])
   const [users, setUsers] = useState<User[] | null>(null)
   const [error, setErrorFor, errors] = useErrorSlots()
+  const url = useListParams()
+  const emailFilter = url.get('email')
   const [creating, setCreating] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -155,6 +159,7 @@ export default function AdminUsers() {
     }
   }
 
+  const shown = (users ?? []).filter((u) => u.email.toLowerCase().includes(emailFilter.trim().toLowerCase()))
   return (
     <div>
       <div className="page-head">
@@ -169,6 +174,14 @@ export default function AdminUsers() {
 
       {error && <ErrorText>{error}</ErrorText>}
 
+      <div className="table-filters">
+        <NameFilter
+          word="User"
+          ariaLabel="Filter users by email"
+          value={emailFilter}
+          onChange={(v) => url.set({ email: v })}
+        />
+      </div>
       <div className="table-scroll">
         <table className="grid">
           <thead>
@@ -179,7 +192,7 @@ export default function AdminUsers() {
             </tr>
           </thead>
           <tbody>
-            {(users ?? []).map((u) => {
+            {shown.map((u) => {
               const isSelf = u.id === me?.id
               const beyond = outranks(u)
               const roleText = u.role_name ?? u.role
@@ -254,6 +267,13 @@ export default function AdminUsers() {
                   Loading…
                 </td>
               </tr>
+            )}
+            {users && users.length > 0 && shown.length === 0 && (
+              <EmptyRow
+                colSpan={3}
+                title={`No users match “${emailFilter}”`}
+                clear={{ label: 'Clear filter', onClick: () => url.set({ email: null }) }}
+              />
             )}
             {listStatus(users, errors.users ?? null) === 'empty' && <EmptyRow colSpan={3} title="No users" />}
           </tbody>

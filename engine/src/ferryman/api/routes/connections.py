@@ -26,8 +26,13 @@ from ferryman.api.schemas import (
 router = APIRouter()
 
 
-def _out(actor, connection: dict) -> dict:
-    return {**connection, "usable": access.can_use(actor, connection["id"], connection["access_roles"])}
+def _out(actor, db, connection: dict, using: dict | None = None) -> dict:
+    usable = access.can_use(actor, connection["id"], connection["access_roles"])
+    if "pipelines:view" not in actor.permissions:
+        return {**connection, "usable": usable, "pipelines": None}
+    if using is None:
+        using = svc.pipelines_using(db, actor.tenant_id, uuid.UUID(connection["id"]))
+    return {**connection, "usable": usable, "pipelines": using.get(connection["id"], [])}
 
 
 @router.post("/connections", response_model=ConnectionOut, status_code=201)
@@ -39,12 +44,13 @@ def create(
 ):
     out = svc.create_connection(db, fernet, actor, body)
     audit.record(db, actor, "connection.create", "connection", out["id"], out["name"])
-    return _out(actor, out)
+    return _out(actor, db, out)
 
 
 @router.get("/connections", response_model=list[ConnectionOut])
 def list_connections(actor=Depends(require("connections:view")), db=Depends(get_session)):
-    return [_out(actor, c) for c in svc.list_connections(db, actor.tenant_id)]
+    using = svc.pipelines_using(db, actor.tenant_id) if "pipelines:view" in actor.permissions else None
+    return [_out(actor, db, c, using) for c in svc.list_connections(db, actor.tenant_id)]
 
 
 # Before /connections/{conn_id}, which would read "access-roles" as an id.
@@ -65,7 +71,7 @@ def usable_cloud_credentials(actor=Depends(require("connections:view")), db=Depe
 
 @router.get("/connections/{conn_id}", response_model=ConnectionOut)
 def get_connection(conn_id: uuid.UUID, actor=Depends(require("connections:view")), db=Depends(get_session)):
-    return _out(actor, svc.get_connection(db, actor.tenant_id, conn_id))
+    return _out(actor, db, svc.get_connection(db, actor.tenant_id, conn_id))
 
 
 @router.patch("/connections/{conn_id}", response_model=ConnectionUpdatedOut)
@@ -80,7 +86,7 @@ def update_connection(
     access.require_use(db, actor, conn_id)
     out = svc.update_connection(db, fernet, actor, conn_id, body, dry_run=dry_run)
     if dry_run:
-        return _out(actor, out)
+        return _out(actor, db, out)
     changed = audit.changed_fields(body)
     # The confirmation names pipelines, not a setting of the connection.
     changed["fields"] = [f for f in changed["fields"] if f != "confirmed_restarts"]
@@ -88,7 +94,7 @@ def update_connection(
     for p in out["restarted"]:
         detail = {"from": "start", "because": "connection.update", "connection_id": out["id"]}
         audit.record(db, actor, "pipeline.restart", "pipeline", p["id"], p["name"], detail)
-    return _out(actor, out)
+    return _out(actor, db, out)
 
 
 @router.delete("/connections/{conn_id}", status_code=204)
@@ -169,13 +175,14 @@ def targets(
 def destination_tables(
     conn_id: uuid.UUID,
     namespace: str = Query(max_length=255),
+    prefix: str = Query("", max_length=1024),
     actor=Depends(require("connections:use")),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
     access.require_use(db, actor, conn_id)
     return svc.list_destination_tables(
-        db, fernet, actor.tenant_id, conn_id, namespace, "pipelines:view" in actor.permissions
+        db, fernet, actor.tenant_id, conn_id, namespace, "pipelines:view" in actor.permissions, prefix
     )
 
 

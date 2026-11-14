@@ -70,6 +70,43 @@ export function targetText(event: AuditEvent): string {
   return '—'
 }
 
+// The page of what an event was about, when it has one and is still there (the server's
+// `target_exists`), and the permission that page needs. A deleted pipeline keeps its name as text.
+export function targetPage(event: AuditEvent): { to: string; needs: string } | null {
+  if (!event.target_id || event.target_exists !== true) return null
+  if (event.target_type === 'pipeline')
+    return { to: `/pipelines/${event.target_id}`, needs: 'pipelines:view' }
+  // A connection restricted to other roles has no edit page for this viewer, whatever their
+  // permissions: the server says so per connection (`target_usable`).
+  if (event.target_type === 'connection')
+    return event.target_usable === false
+      ? null
+      : { to: `/connections/${event.target_id}/edit`, needs: 'connections:update' }
+  if (event.target_type === 'role') return { to: `/admin/roles/${event.target_id}`, needs: 'roles:view' }
+  return null
+}
+
+// A day picked in the viewer's own zone as the instant it starts, for the log's date range:
+// "to" is sent as the start of the day after, since the range's end is exclusive.
+export function dayStart(day: string, plusDays = 0): string | undefined {
+  const [y, m, d] = day.split('-').map(Number)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined
+  const at = new Date(y, m - 1, d + plusDays)
+  return Number.isNaN(at.getTime()) ? undefined : at.toISOString()
+}
+
+// The instant just after an event's time, as the API wrote it (to the microsecond, which a
+// Date can't hold): the exclusive end that still includes that event. The download fixes its
+// range there, so an event recorded while it runs can't shift the pages still to be read.
+export function justAfter(iso: string): string {
+  const parts = /^(.*T\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?(Z|[+-]\d\d:\d\d)?$/.exec(iso)
+  if (!parts) return iso
+  const micros = Number((parts[2] ?? '').padEnd(6, '0')) + 1
+  // The last microsecond of a second: the next second, which a Date can hold.
+  if (micros > 999_999) return new Date(new Date(iso).getTime() + 1).toISOString()
+  return `${parts[1]}.${String(micros).padStart(6, '0')}${parts[3] ?? ''}`
+}
+
 export function detailText(event: AuditEvent): string {
   const detail = event.detail
   if (!detail) return ''

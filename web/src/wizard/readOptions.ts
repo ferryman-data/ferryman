@@ -44,11 +44,11 @@ export function editableReadSchema(schema: ReadSchema): ReadSchema {
   }
 }
 
-// A saved pipeline's fixed settings in words, for the edit form, which shows them but can't
-// change them.
-export function describeReadOptions(schema: ReadSchema, options: ReadOptions): string {
+// A saved pipeline's settings in words. The edit form shows the fixed ones this way, beside
+// fields for the ones it can change; the pipeline's page shows them all (`withEditable`).
+export function describeReadOptions(schema: ReadSchema, options: ReadOptions, withEditable = false): string {
   return readOptionFields(schema, options)
-    .filter(([key, prop]) => key in options && !prop['x-editable'])
+    .filter(([key, prop]) => key in options && (withEditable || !prop['x-editable']))
     .map(([key, prop]) => {
       const value = options[key]
       const text =

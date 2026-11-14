@@ -26,6 +26,8 @@ import { useErrorSlots } from '../lib/errorSlots'
 import { shortWhen, statusLabel } from '../lib/runs'
 import { placeText, writesToText } from '../lib/target'
 import ErrorText from '../components/ErrorText'
+import { RestartIcon } from '../components/ActionIcons'
+import Tooltip from '../components/Tooltip'
 
 // A request the tree made for a node: what came back, or why it didn't.
 interface Load<T> {
@@ -78,6 +80,10 @@ export default function Catalog() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [selected, setSelected] = useState<Selection | null>(null)
   const [onlyOurs, setOnlyOurs] = useState(false)
+  // Narrows the tables already read, by name (#289); what it finds past a cut listing is asked
+  // of the server, by the start of the name.
+  const [nameFilter, setNameFilter] = useState('')
+  const [searches, setSearches] = useState<Record<string, { busy: boolean; error: string | null }>>({})
   const paneRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -98,26 +104,34 @@ export default function Catalog() {
   // Each level is read when it opens, and read again after a failure. One already loading isn't
   // asked for twice (its chevron, then its name): an older failure could land on a newer answer.
   const inFlightOrLoaded = (load: Load<unknown> | undefined) => load !== undefined && load.error === null
-  const loadNamespaces = (conn: Connection) => {
-    if (inFlightOrLoaded(namespaces[conn.id])) return
+  // A level being read is never asked for again, by a refresh either: two answers for one level
+  // could land in either order, and the older one, or its failure, replace the newer.
+  const inFlight = (load: Load<unknown> | undefined) =>
+    load !== undefined && load.data === null && load.error === null
+  const skip = (load: Load<unknown> | undefined, again: boolean) =>
+    inFlight(load) || (!again && inFlightOrLoaded(load))
+  const loadNamespaces = (conn: Connection, again = false) => {
+    if (skip(namespaces[conn.id], again)) return
     setNamespaces((prev) => ({ ...prev, [conn.id]: { data: null, error: null } }))
     api
       .listNamespaces(conn.id, 'destination')
       .then((r) => setNamespaces((prev) => ({ ...prev, [conn.id]: { data: r.namespaces, error: null } })))
       .catch((e) => setNamespaces((prev) => ({ ...prev, [conn.id]: { data: null, error: errorMessage(e) } })))
   }
-  const loadTables = (conn: Connection, namespace: string) => {
+  const loadTables = (conn: Connection, namespace: string, again = false) => {
     const key = nsKey(conn.id, namespace)
-    if (inFlightOrLoaded(tables[key])) return
+    // Nor while a search of it is out: its answer is added to the listing it was asked about,
+    // and would be dropped by a reload under way, or put a table back into a newer listing.
+    if (skip(tables[key], again) || searches[key]?.busy) return
     setTables((prev) => ({ ...prev, [key]: { data: null, error: null } }))
     api
       .listDestinationTables(conn.id, namespace)
       .then((r) => setTables((prev) => ({ ...prev, [key]: { data: r, error: null } })))
       .catch((e) => setTables((prev) => ({ ...prev, [key]: { data: null, error: errorMessage(e) } })))
   }
-  const loadTable = (conn: Connection, namespace: string, table: string) => {
+  const loadTable = (conn: Connection, namespace: string, table: string, again = false) => {
     const key = tableKey(conn.id, namespace, table)
-    if (inFlightOrLoaded(described[key])) return
+    if (skip(described[key], again)) return
     setDescribed((prev) => ({ ...prev, [key]: { data: null, error: null } }))
     api
       .describeDestinationTable(conn.id, namespace, table)
@@ -125,14 +139,48 @@ export default function Catalog() {
       .catch((e) => setDescribed((prev) => ({ ...prev, [key]: { data: null, error: errorMessage(e) } })))
   }
   // What Ferryman writes on a connection's database, from the control plane.
-  const loadTargets = (conn: Connection) => {
-    if (!can('pipelines:view') || inFlightOrLoaded(targets[conn.id])) return
+  const loadTargets = (conn: Connection, again = false) => {
+    if (!can('pipelines:view') || skip(targets[conn.id], again)) return
     setTargets((prev) => ({ ...prev, [conn.id]: { data: null, error: null } }))
     api
       .listTargets(conn.id)
       .then((r) => setTargets((prev) => ({ ...prev, [conn.id]: { data: r.targets, error: null } })))
       .catch((e) => setTargets((prev) => ({ ...prev, [conn.id]: { data: null, error: errorMessage(e) } })))
   }
+
+  // Reads the chosen level again: a table a run just made showed only after a reload of the
+  // page, which also lost the open tree.
+  const refresh = (s: Selection) => {
+    if (s.kind === 'connection') {
+      if (s.conn.usable) loadNamespaces(s.conn, true)
+      loadTargets(s.conn, true)
+    } else if (s.kind === 'namespace') loadTables(s.conn, s.namespace, true)
+    else loadTable(s.conn, s.namespace, s.table, true)
+  }
+  // A listing cut short holds only the tables among the first files found. The ones whose name
+  // starts with what was typed are asked for and added to it.
+  const searchPast = (conn: Connection, namespace: string, prefix: string) => {
+    const key = nsKey(conn.id, namespace)
+    if (inFlight(tables[key]) || searches[key]?.busy) return
+    setSearches((prev) => ({ ...prev, [key]: { busy: true, error: null } }))
+    api
+      .listDestinationTables(conn.id, namespace, prefix)
+      .then((found) => {
+        setTables((prev) => {
+          const had = prev[key]?.data
+          if (!had) return prev
+          const names = new Set(had.tables.map((t) => t.name))
+          const added = found.tables.filter((t) => !names.has(t.name))
+          const merged = [...had.tables, ...added].sort((a, b) =>
+            a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+          )
+          return { ...prev, [key]: { data: { ...had, tables: merged }, error: null } }
+        })
+        setSearches((prev) => ({ ...prev, [key]: { busy: false, error: null } }))
+      })
+      .catch((e) => setSearches((prev) => ({ ...prev, [key]: { busy: false, error: errorMessage(e) } })))
+  }
+  const named = (t: { name: string }) => t.name.toLowerCase().includes(nameFilter.trim().toLowerCase())
 
   const setOpen = (key: string, open: boolean) =>
     setExpanded((prev) => {
@@ -203,6 +251,16 @@ export default function Catalog() {
                 </span>
               </span>
             </label>
+            <label className="catalog-search">
+              Table name contains
+              <input
+                type="search"
+                value={nameFilter}
+                maxLength={255}
+                spellCheck={false}
+                onChange={(e) => setNameFilter(e.target.value)}
+              />
+            </label>
             {groups === null ? (
               !error && <p className="muted">Loading…</p>
             ) : (
@@ -240,8 +298,9 @@ export default function Catalog() {
                                 const nsSel: Selection = { kind: 'namespace', conn, namespace }
                                 const tLoad = tables[nsKey(conn.id, namespace)]
                                 const shown = (tLoad?.data?.tables ?? []).filter(
-                                  (t) => !onlyOurs || isFerrymans(t),
+                                  (t) => (!onlyOurs || isFerrymans(t)) && named(t),
                                 )
+                                const search = searches[nsKey(conn.id, namespace)]
                                 return (
                                   <TreeNode
                                     key={namespace}
@@ -253,7 +312,13 @@ export default function Catalog() {
                                   >
                                     <Loaded
                                       load={tLoad && { data: tLoad.data && shown, error: tLoad.error }}
-                                      empty={onlyOurs ? 'No table Ferryman writes or wrote' : 'No tables'}
+                                      empty={
+                                        nameFilter.trim()
+                                          ? 'No table with that in its name'
+                                          : onlyOurs
+                                            ? 'No table Ferryman writes or wrote'
+                                            : 'No tables'
+                                      }
                                     >
                                       {shown.map((t) => {
                                         const tSel: Selection = {
@@ -280,7 +345,26 @@ export default function Catalog() {
                                         nothing in it shows (none found, or all filtered out). */}
                                     {tLoad?.data?.cut && (
                                       <li className="tree-note muted small">
-                                        Only the first tables found are listed
+                                        Only the first tables found are listed.{' '}
+                                        {nameFilter.trim() ? (
+                                          <button
+                                            type="button"
+                                            className="link"
+                                            disabled={search?.busy}
+                                            onClick={() => searchPast(conn, namespace, nameFilter.trim())}
+                                          >
+                                            {search?.busy
+                                              ? 'Searching…'
+                                              : `Search all of ${namespace} for names starting with “${nameFilter.trim()}”`}
+                                          </button>
+                                        ) : (
+                                          'Type the start of a name above to search the rest.'
+                                        )}
+                                      </li>
+                                    )}
+                                    {search?.error && (
+                                      <li className="tree-note error small" role="alert">
+                                        {search.error}
                                       </li>
                                     )}
                                   </TreeNode>
@@ -305,8 +389,13 @@ export default function Catalog() {
               described={described}
               targets={targets}
               onlyOurs={onlyOurs}
-              clearFilter={() => setOnlyOurs(false)}
+              nameFilter={nameFilter.trim().toLowerCase()}
+              clearFilter={() => {
+                setOnlyOurs(false)
+                setNameFilter('')
+              }}
               choose={choose}
+              refresh={refresh}
             />
           </section>
         </div>
@@ -421,6 +510,20 @@ function Loaded<T>({
   return <>{children}</>
 }
 
+// The chosen level's name, and a button that reads it again.
+function PaneHead({ title, mono, onRefresh }: { title: string; mono?: boolean; onRefresh: () => void }) {
+  return (
+    <div className="pane-head">
+      <h2 className={mono ? 'mono' : undefined}>{title}</h2>
+      <Tooltip text="Refresh">
+        <button type="button" className="btn-icon" aria-label={`Refresh ${title}`} onClick={onRefresh}>
+          <RestartIcon />
+        </button>
+      </Tooltip>
+    </div>
+  )
+}
+
 function MarkTag({ mark }: { mark: Exclude<TableMark, null> }) {
   return <span className={MARK_CLASS[mark]}>{MARK_TEXT[mark]}</span>
 }
@@ -433,8 +536,10 @@ function Pane({
   described,
   targets,
   onlyOurs,
+  nameFilter,
   clearFilter,
   choose,
+  refresh,
 }: {
   selected: Selection | null
   catalog: ConnectorCatalogEntry[]
@@ -443,8 +548,10 @@ function Pane({
   described: Record<string, Load<DestinationTableInfo>>
   targets: Record<string, Load<Targets>>
   onlyOurs: boolean
+  nameFilter: string
   clearFilter: () => void
   choose: (s: Selection) => void
+  refresh: (s: Selection) => void
 }) {
   const can = useCan()
   if (selected === null)
@@ -464,7 +571,7 @@ function Pane({
     const written = targets[conn.id]
     return (
       <>
-        <h2>{conn.name}</h2>
+        <PaneHead title={conn.name} onRefresh={() => refresh(selected)} />
         <dl className="kv">
           <div>
             <dt>Connector</dt>
@@ -534,11 +641,13 @@ function Pane({
   if (selected.kind === 'namespace') {
     const tLoad = tables[nsKey(conn.id, selected.namespace)]
     const all = tLoad?.data?.tables ?? []
-    const shown = all.filter((t) => !onlyOurs || isFerrymans(t))
+    const shown = all.filter(
+      (t) => (!onlyOurs || isFerrymans(t)) && t.name.toLowerCase().includes(nameFilter),
+    )
     const pipelinesShown = tLoad?.data?.pipelines_shown ?? false
     return (
       <>
-        <h2>{selected.namespace}</h2>
+        <PaneHead title={selected.namespace} onRefresh={() => refresh(selected)} />
         <p className="muted small">
           {namespaceLabel(catalog, conn.connector) ?? 'Namespace'} on {conn.name}. Row counts are the
           database's own estimates.
@@ -570,7 +679,13 @@ function Pane({
               {tLoad?.data && shown.length === 0 && (
                 <EmptyRow
                   colSpan={4}
-                  title={all.length === 0 ? 'No tables' : 'No table Ferryman writes or wrote'}
+                  title={
+                    all.length === 0
+                      ? 'No tables'
+                      : nameFilter
+                        ? 'No table with that in its name'
+                        : 'No table Ferryman writes or wrote'
+                  }
                   clear={all.length > 0 ? { label: 'Show every table', onClick: clearFilter } : undefined}
                 />
               )}
@@ -614,7 +729,11 @@ function Pane({
   const info = dLoad?.data
   return (
     <>
-      <h2 className="mono">{placeText(selected.namespace, selected.table, separator)}</h2>
+      <PaneHead
+        title={placeText(selected.namespace, selected.table, separator)}
+        mono
+        onRefresh={() => refresh(selected)}
+      />
       {dLoad?.error && <ErrorText>{dLoad.error}</ErrorText>}
       {!info && !dLoad?.error && <p className="muted">Loading…</p>}
       {info && (

@@ -833,3 +833,91 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Enter in a dialog's field:** Reset password and Change webhook URL took input without `asForm`. They have it, as New user and New channel do.
 - **Names:** the wizard's hint under the destination ("Target table = source table…") sat inside the `<label>`, so it was part of the select's accessible name; it sits beside it. The connector filter, shown past eight connectors, had a placeholder and no name; it has an `aria-label`.
 - **Seen and left, outside this issue:** the API's own refusal to drop a table other pipelines write says "Delete or repoint them" (`api/pipelines.py`), the same fault in the engine's wording.
+
+## Numbers and dates are US English in every browser (2026-11-14)
+
+- **Found** while answering a review of #362: under a non-English locale six tests of formatted numbers failed. The tests were right to expect English; the code was not consistent. Six places formatted numbers as `en-US` and five, with the compact axis format, followed the browser's language, so a German browser showed "1.234.567" in one column and "1,234,567" in the next. Dates followed the browser everywhere ("26. Juli, 9:00"), beside English words.
+- **Now** every number and date is formatted as `en-US`, the product's one language. A date still shows in the viewer's own time zone; only its words and order are fixed.
+- **Tests** build their expected values the same way, so the suite passes under `LANG=de_DE.UTF-8` and `TZ=Asia/Tokyo` as it does in CI.
+- **Not decided here:** a 24-hour clock for those who use one. The interface has one language, and this follows it.
+
+## A run's id and error can be copied (2026-11-14)
+
+- **Asked for in** the project review (#291): triage ends with the run's id in a log search or its error in a ticket, and both were select-by-hand in the expanded row.
+- **Now** the expanded row has "Copy run id" and, for a run with an error, "Copy error", which copies the whole message, traceback included, whether or not Details is open. The outcome is said beside them in a `role="status"` that is there from the start, as the new key dialog says its own; a refused copy says to select and copy by hand.
+- **Text buttons, not icons:** they sit in the detail panel, not among a row's actions, and "Copy" alone would not say which.
+- **Not shared with the key dialog:** it has one button welded to its field and a status line of its own height; two uses did not make a component.
+
+## A pipeline's page says which columns it copies and how it reads its files (2026-11-14)
+
+- **Asked for in** the project review (#286). The copied columns (#210) and a folder's file settings were on the edit form alone, which needs `pipelines:update`: someone with `pipelines:view` could not answer "why is this column missing in the destination?" or "which files does this read?".
+- **Columns:** a tile says "Every column" or "12 chosen", and a line under the details names the chosen ones. The issue asked for "12 of 15" with the left-out ones listed. That needs the table's columns, which means connecting to the source with `connections:use`; the page has only what the pipeline carries, so it lists what is copied and says the rest is left out.
+- **File settings:** the line the edit form renders, with the editable settings too (how new files are found), since this page changes none of them. The words come from the source connector's `read_schema`, so the page asks for the connector catalog, and only for a pipeline that has such settings.
+- **No API change**, as the issue expected.
+
+## Filters and the page live in the address (2026-11-14)
+
+- **Asked for in** the project review (#285). Runs, a pipeline's run history and the Audit log held their filters and page in state: filter Runs to Failed, open a run's pipeline, press Back, and the filter and page were gone; a filtered view could not be bookmarked or sent to a colleague.
+- **Now** they are search params, through one hook (`lib/listParams.ts:useListParams`): `page` and `size` for the paging, and each page's own keys (`status` and `pipeline` on Runs, `status` on a pipeline's page, `area` on the Audit log).
+- **A default is never written**, so the plain address is the plain list, and an address someone edits by hand is forgiving: only a whole number from 1 is a page, and only an offered size a size.
+- **A change replaces the history entry.** Pushing one made Back step through every filter tried before it left the list.
+- **One `set` per change.** A filter change and its return to the first page are one update: two calls in a row each start from the address as it was, and the second undid the first.
+- **Not moved:** Data flow and API keys keep their own search-param code, which predates the hook and has no paging.
+
+## The Catalog can be refreshed and searched (2026-11-14)
+
+- **Asked for in** the project review (#289). A level was read once and never again, so a table a run had just made showed only after a reload of the page, which also lost the open tree; finding a table by name meant opening every schema; and past a cut listing ("Only the first tables found are listed") a table could not be reached at all.
+- **Refresh:** the pane's heading has a Refresh button for the chosen level: a connection's namespaces and what Ferryman writes there, a namespace's tables, or a table's columns. The tree stays open.
+- **A name filter** ("Table name contains") narrows the tables already read, in the tree and in the namespace's table, without a request. It is not written to the address: it filters what happens to be loaded.
+- **Past a cut listing** the same field offers "Search all of <namespace> for names starting with …". That asks the server (`GET /connections/{id}/tables?prefix=`) and adds what it finds to the listing, which stays marked as cut. It is the start of the name, not any part of it: a Delta container is listed by prefix, which is what lets the search reach past the limit; a substring would mean listing everything.
+- **In the engine** `list_tables` takes a `prefix`. Only the Delta destination ever cuts a listing (50,000 files), and it narrows the listing itself. Postgres and SQL Server never cut; they filter their one query's rows, so the route answers alike for every connector.
+- **Tested** on Postgres and the Azurite emulator; the SQL Server assertion runs only in CI.
+
+## More list filters (2026-11-14)
+
+- **Asked for in** the project review (#290).
+- **Pipelines** filter by how a pipeline stands (Failing, Running, Paused, Disabled: the Data flow page's `standing`, so "failing" means one thing on both) and by a connection it uses, beside the name. All three are in the address, which is what the connections list's count links to (`?connection=`). Filtered in the browser: the list is whole already. Sorting by last run, which the issue mentions in passing, is not done.
+- **Connections and Users** filter by name and by email, through one `NameFilter` the pipelines list now uses too. The Users filter's visible word is "User": "Email" is the name of the field in the New user dialog.
+- **Audit log:** a Who filter and a From/To range of days, sent to the server. A day is the viewer's own: From is the instant it starts, To the instant the next day starts, since the server's end is exclusive. A target that still has a page is a link (the server's `target_exists`), for someone who may open that page.
+- **Download CSV** saves every event the filters match, not the page on screen, read 200 at a time, the newest 10,000 at most, and says how many it saved. A cell a spreadsheet would run as a formula is led by an apostrophe, and the file starts with a byte-order mark so a spreadsheet reads it as UTF-8. Checked in Chromium under the web image's content security policy: a download from a `blob:` URL is saved and refused by nothing.
+- **Alerts:** the sent alerts filter by status (Not delivered, Pending, Sent), asked of the server since the list is paged, with its paging in the address. A listed delivery that is pending is followed as a run in flight is (`usePolling`), and the polling stops once none is. It is asked about every 15 seconds, not a run's three: a send to a webhook that is down waits out a backoff of up to about an hour, and nothing on its row moves in between.
+
+## The pipelines list sorts from its column headings (2026-11-14)
+
+- **Asked for** after #290, which noted the list "can't be sorted by last run": column headings, not a separate sort control.
+- **Now** Name, Read, Write and Last run are buttons in their headings (`components/SortHeader`). The first press sorts names from A and the last run from the newest, the second reverses it, the third puts back the order the server gave. `aria-sort` on the heading says the order; an arrow shows it. The sort is in the address with the filters.
+- **A pipeline that never ran is last** in both directions of Last run: "oldest first" is about runs, and it has none.
+- **Not Route or Schedule:** a route is two places and a schedule a sentence; neither has one order a reader would expect.
+- **Not the Runs table.** It is paged by the server, so sorting it here would reorder the ten rows on screen and read as the whole history in order. Sorting it needs a parameter on the API.
+
+## Times follow the viewer's own clock (2026-11-14)
+
+- **Follows from** making dates US English in every browser, earlier the same day: that also gave every viewer a 12-hour clock, so someone on a 24-hour one read "9:46 PM" and converted each time.
+- **Now** the words and order stay US English ("Oct 12"), and the hour style is the viewer's own, read once from the browser's settings (`lib/clock.ts:VIEWER_CLOCK`): "Oct 12, 21:46" or "Oct 12, 9:46 PM". The interface has one language; which clock a person reads is not a matter of language.
+- **Tested** with the clock set each way, in a row's time, an exact time and a chart axis, and the suite passes under `LANG=de_DE.UTF-8` with `TZ=Asia/Kolkata`.
+
+## A pipeline's left-out columns, compared with the source on request (2026-11-14)
+
+- **Completes #286**, which asked for "12 of 15" with the left-out columns listed; the page listed only what is copied, since the pipeline carries nothing else.
+- **Now** the line naming the copied columns has "Compare with the source", for someone who may use connections. It reads the table's columns through the source connection and says how many of them are copied, which are left out, and which chosen columns the source no longer has.
+- **On request, never as the page opens:** it connects to the source database. A page many people open and that polls while a run is in flight would otherwise open a connection each time.
+- **The answer is a status line** that is on the page before it has anything to say; a failure to read the source shows there too, and the rest of the page is unaffected.
+
+## Review of #364 (Copilot): six faults in the bucket's own work (2026-11-14)
+
+- **The CSV could save a row twice.** It paged a newest-first list by offset, so an event recorded while it ran pushed every later page down by one. The range now ends just after the newest event of the first page (`lib/audit.ts:justAfter`, to the API's microsecond, which a `Date` can't hold) for every later page: the log only grows, so that set no longer moves. No route or parameter was added.
+- **`/pipelines?status=__proto__` crashed the page:** the address's value was looked up on an object and called. Only a filter the page offers is applied (`Object.hasOwn`), as the sort key already was.
+- **Refresh could put an older answer over a newer one.** It skipped the guard that a level being read is not asked for again. A refresh of a level in flight is ignored now, for namespaces, tables, a table and the targets.
+- **"Compare with the source" compared with saved columns.** Sent with the pipeline's id, a folder answers with the columns its last run saved, not what it holds now; the id is no longer sent. A folder's answer can also come from a sample of its files, and a chosen column only other files have was reported as "no longer in the source": a sampled answer says so, and says the column is "not in the files sampled".
+- **The comparison was offered through a connection the viewer may not use.** `connections:use` is not enough for a restricted one, so the button always failed. The page asks for the source connection and offers the comparison only on the server's `usable`, and only for a pipeline that names its columns.
+
+## Review of #364 (Copilot), second pass: a page too large to count, and sorting on a phone (2026-11-14)
+
+- **`?page=` with more digits than a number holds** passed the check for a whole number, and its offset was written "1e+22", which the API refuses: the list failed to load where a bad page is meant to be the first page. A page is taken only while its offset is still an exact integer.
+- **Sorting could not be reached on a phone.** The headings were the only sort controls, and a list's cards hide the table head at 640px and below, so a sort could not be chosen, reversed or cleared there, a bookmarked one included. A phone gets a Sort list beside the filters, the same choices over the same state, as Data flow gives a phone its Connection list. `SortHeader` stays the control wherever the head shows.
+
+## Review of #364 (Copilot), third pass: the sort list where any sorting heading is hidden, and a refresh that waits for a search (2026-11-14)
+
+- **The Read and Write headings are hidden below 1600px** (`wide-col`), not only on a phone, and the Sort list showed on a phone alone: on most laptops those two sorts could not be chosen, and one that came with the address had no control showing it. The list shows wherever a sorting heading is hidden, which is below 1600px; its query is `.wide-col`'s, and the breakpoint test holds the two together.
+- **The list lacked the descending Read and Write orders** the headings give, so such an address showed "—". It names every order of every sortable column.
+- **A Catalog refresh could overlap a search past a cut listing.** The search's answer was dropped by the reload, or added a table to the newer listing that the reload had just found gone. A namespace is not read again while a search of it is out, and a search is not started while its namespace is being read.

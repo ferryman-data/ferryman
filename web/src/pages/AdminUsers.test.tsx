@@ -252,15 +252,30 @@ describe('AdminUsers actions', () => {
     vi.spyOn(api, 'listRoles').mockResolvedValue([])
     vi.spyOn(api, 'listUsers').mockRejectedValue(new Error('403 Admin role required'))
     render(
-      <ToastProvider>
-        <AdminUsers />
-      </ToastProvider>,
+      <MemoryRouter>
+        <ToastProvider>
+          <AdminUsers />
+        </ToastProvider>
+      </MemoryRouter>,
     )
     await waitFor(() => expect(screen.getByText(/Admin role required/)).toBeInTheDocument())
   })
 })
 
 describe('AdminUsers empty state', () => {
+  it('filters the list by part of an email, and offers to clear a filter that matches nothing', async () => {
+    // #290: the list had no filter at all.
+    renderPage()
+    await screen.findByText('member@x.dev')
+    const filter = screen.getByRole('searchbox', { name: 'Filter users by email' })
+    fireEvent.change(filter, { target: { value: 'MEMBER' } })
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+    fireEvent.change(filter, { target: { value: 'nobody' } })
+    expect(screen.getByText('No users match “nobody”')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
+    expect(screen.getAllByRole('row')).toHaveLength(3)
+  })
+
   it('does not claim there are no users when the load failed', async () => {
     vi.spyOn(auth, 'useAuth').mockReturnValue({
       user: me,
@@ -271,9 +286,11 @@ describe('AdminUsers empty state', () => {
     vi.spyOn(api, 'listRoles').mockResolvedValue([])
     vi.spyOn(api, 'listUsers').mockRejectedValue(new Error('gateway timeout'))
     render(
-      <ToastProvider>
-        <AdminUsers />
-      </ToastProvider>,
+      <MemoryRouter>
+        <ToastProvider>
+          <AdminUsers />
+        </ToastProvider>
+      </MemoryRouter>,
     )
     await waitFor(() => expect(screen.getByText(/gateway timeout/)).toBeInTheDocument())
     expect(screen.queryByText('No users')).toBeNull()

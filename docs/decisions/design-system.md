@@ -204,3 +204,9 @@ Issue #143, from the 2026-10-28 full-stack review.
 - **A first attempt was wrong** and only a screenshot showed it: wrapping anywhere inside cells still set to shrink collapsed each column to one character. Measuring the table's width alone had passed.
 - **Transitions in print.** The same screenshot showed colors caught between the dark theme and the light one that `printInLight` switches to. The print block now stops transitions and animations, so the light theme is whole when the print is taken.
 - **Measured** in Chromium with print emulated at 718px: the Runs table shows all seven columns and the Pipelines table all six, each exactly the page's width, and read correctly in a screenshot. Not printed on paper, and not at a phone's width, where the card layout would still apply.
+
+## Print hides a page's header actions (2026-11-14)
+
+- **Found in** Copilot's fourth review of #362, read after it merged. The print block hid `.page-head .actions`, a class no page uses: a list page's "New pipeline" is a link directly in the head, and a detail page's actions sit in `.row-actions`. They printed.
+- **Now** print hides everything in a page's head but its title (`.titles`, or a bare `Breadcrumb`).
+- **Measured** in Chromium with print emulated, on four pages: the buttons shown on screen are gone and the title stays; a breadcrumb's link back stays with it.
