@@ -172,10 +172,10 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 
 - **Tokens:** every value comes from the token scales in the `:root` and `:root[data-theme='light']` blocks at the top of `index.css`. A literal is a bug, and Stylelint (`.stylelintrc.json`) fails on these:
   - a color literal (hex, named or a color function, `color()` and `light-dark()` included; `color-mix()` of tokens is fine) outside the token blocks;
-  - a length, a percentage or a viewport or character unit on padding, margin or gap (`grid-gap` too);
-  - the same on `font-size` or `line-height`, and a length on a radius, physical or logical;
+  - any unit at all on padding, margin or gap (`grid-gap` too): a token, `0` or `auto` only;
+  - the same on `font-size` or `line-height`, and on a radius, physical or logical, anything but a token or a percentage;
   - a `font-weight` or `font-family` that isn't a token, and the `font` shorthand except `font: inherit`;
-  - an outline removed by any spelling: `none`, a zero width or `transparent`, in `outline`, `outline-style`, `outline-width` or `outline-color`.
+  - an outline removed by any spelling: `none`, a zero width however it is written (`0`, `0rem`, `0.0px`) or `transparent`, in `outline`, `outline-style`, `outline-width` or `outline-color`.
 - **Allowed literals:** border and outline widths (`1px`, `2px`), component dimensions and breakpoints.
 - **Exceptions:** an exception needs a `stylelint-disable-next-line <rule> -- <reason>` comment saying why. Stylelint fails on one with no reason, and on one that no longer disables anything. `src/stylelint.test.ts` holds a case for each line above: add one with a rule.
 - **Scales:**
@@ -206,5 +206,5 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Fonts:** IBM Plex Sans for the interface and IBM Plex Mono for identifiers and figures. Only the numbers in a table are mono. They ship with the app (`@fontsource/ibm-plex-sans` and `-mono`, pinned exactly, imported in `main.tsx`: Sans 400/500/600, Mono 400/500), with their licenses in `public/licenses/`. The SPA loads nothing from another host: never a font, stylesheet or script by URL.
 - **Forced colors and print** (the two blocks at the end of `index.css`):
   - A state shown by a fill alone (a switch, the active option, a chosen row or card) gets an outline or a system-color fill in the `forced-colors` block: add a new one there. `forced-color-adjust: none` only where the color is the data (a status dot) or the fill is a system color.
-  - Print shows the page alone, in the light theme (`theme.ts:printInLight`), tables whole. A control that does nothing on paper is hidden there.
+  - Print shows the page alone, in the light theme (`theme.ts:printInLight`), tables whole. A control that does nothing on paper is hidden there, never one that holds data: a row's toggle carries the run's status or the event's time.
 - **Motion:** no decorative motion (no table-row wipe). `prefers-reduced-motion` is honored by the one `reduce` block that stops every animation and transition: write a transition plainly, never inside a `no-preference` query. Durations are `--dur-*` tokens.

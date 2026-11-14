@@ -1589,7 +1589,7 @@ table.grid td.last-run {
   width: 6px;
   height: 6px;
   /* centered on the first line of text, derived from the line-height token */
-  /* stylelint-disable-next-line declaration-property-unit-disallowed-list -- 6px is the dot's own height */
+  /* stylelint-disable-next-line declaration-property-unit-allowed-list -- 6px is the dot's own height */
   margin-top: calc((var(--lh-base) - 6px) / 2);
   border-radius: var(--radius-full);
   flex-shrink: 0;
@@ -2853,7 +2853,7 @@ td.empty .empty-action {
 .lineage.cols-2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   /* Two columns as wide as three would be: the lines between them don't need half the card. */
-  /* stylelint-disable-next-line declaration-property-unit-disallowed-list -- a share of the diagram's width, not a spacing */
+  /* stylelint-disable-next-line declaration-property-unit-allowed-list -- a share of the diagram's width, not a spacing */
   column-gap: 25%;
 }
 .lineage.cols-3 {
@@ -3228,7 +3228,7 @@ td.empty .empty-action {
   .metric-strip {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    /* stylelint-disable-next-line declaration-property-unit-disallowed-list -- a 1px divider, a border width */
+    /* stylelint-disable-next-line declaration-property-unit-allowed-list -- a 1px divider, a border width */
     gap: 1px;
     overflow: hidden;
     background: var(--border);
@@ -3692,8 +3692,7 @@ table.grid td.center {
   .pager,
   .table-filters,
   .page-head .actions,
-  table.grid .actions-cell,
-  .row-toggle {
+  table.grid .actions-cell {
     display: none !important;
   }
   .app {

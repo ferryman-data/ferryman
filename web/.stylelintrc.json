@@ -17,46 +17,11 @@
       "color",
       "light-dark"
     ],
-    "declaration-property-unit-disallowed-list": {
-      "/^(padding|margin)(-(top|right|bottom|left|inline|block)(-(start|end))?)?$/": [
-        "px",
-        "rem",
-        "em",
-        "pt",
-        "ch",
-        "ex",
-        "vw",
-        "vh",
-        "vmin",
-        "vmax",
-        "%"
-      ],
-      "/^(grid-)?(gap|row-gap|column-gap)$/": [
-        "px",
-        "rem",
-        "em",
-        "pt",
-        "ch",
-        "ex",
-        "vw",
-        "vh",
-        "vmin",
-        "vmax",
-        "%"
-      ],
-      "/^(font-size|line-height)$/": ["px", "rem", "em", "pt", "ch", "ex", "vw", "vh", "vmin", "vmax", "%"],
-      "/^border(-(top|bottom|start|end)-(left|right|start|end))?-radius$/": [
-        "px",
-        "rem",
-        "em",
-        "pt",
-        "ch",
-        "ex",
-        "vw",
-        "vh",
-        "vmin",
-        "vmax"
-      ]
+    "declaration-property-unit-allowed-list": {
+      "/^(padding|margin)(-(top|right|bottom|left|inline|block)(-(start|end))?)?$/": [],
+      "/^(grid-)?(gap|row-gap|column-gap)$/": [],
+      "/^(font-size|line-height)$/": [],
+      "/^border(-(top|bottom|start|end)-(left|right|start|end))?-radius$/": ["%"]
     },
     "declaration-property-value-allowed-list": {
       "font-weight": ["/^var\\(--fw-/", "inherit"],
@@ -66,10 +31,10 @@
     "declaration-property-value-disallowed-list": {
       "/^outline(-style)?$/": [
         "/(^|\\s)none(\\s|$)/",
-        "/(^|\\s)0(px)?(\\s|$)/",
+        "/(^|\\s)[+-]?(0+\\.?0*|0*\\.0+)([a-z%]+)?(\\s|$)/",
         "/(^|\\s)transparent(\\s|$)/"
       ],
-      "outline-width": ["/^0(px)?$/"],
+      "outline-width": ["/(^|\\s)[+-]?(0+\\.?0*|0*\\.0+)([a-z%]+)?(\\s|$)/"],
       "outline-color": ["transparent"]
     }
   }
