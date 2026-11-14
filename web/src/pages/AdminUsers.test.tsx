@@ -288,6 +288,17 @@ describe('AdminUsers password reset', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Reset password for member@x.dev' }))
   }
 
+  it('resets on Enter in a field, as the other dialogs that take input do', async () => {
+    // #282: the dialog was not a form, so Enter did nothing.
+    const update = vi.spyOn(api, 'updateUser').mockResolvedValue(other)
+    await open()
+    const first = screen.getByLabelText('New password')
+    fireEvent.change(first, { target: { value: 'new-password' } })
+    fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'new-password' } })
+    fireEvent.submit(first.closest('form')!)
+    await waitFor(() => expect(update).toHaveBeenCalledWith(other.id, { password: 'new-password' }))
+  })
+
   it('asks twice, masked, and only accepts a matching password the API would take', async () => {
     const prompt = vi.spyOn(window, 'prompt')
     const update = vi.spyOn(api, 'updateUser').mockResolvedValue(other)

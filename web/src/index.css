@@ -1608,13 +1608,40 @@ table.grid td.last-run {
   overflow-wrap: anywhere;
 }
 .toast .x {
+  display: inline-flex;
+  align-items: center;
+  height: var(--lh-base);
   background: none;
   border: 0;
   padding: 0;
   color: var(--muted);
-  font-size: var(--fs-md);
-  line-height: var(--lh-base);
   flex-shrink: 0;
+}
+.toast .x svg,
+.preflight svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* The wizard's pre-flight answer: an icon and the words. Empty until it answers. */
+.preflight {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+}
+.preflight svg {
+  margin-top: var(--space-1);
+}
+/* Out of the card's flow while empty, so it adds no gap, but still on the page: display: none
+   would take it out of the accessibility tree, and it would arrive with its text again. */
+.preflight:empty {
+  position: absolute;
 }
 .toast .x:hover {
   color: var(--text);

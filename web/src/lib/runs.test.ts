@@ -70,6 +70,9 @@ describe('formatBetween', () => {
   it('formats seconds and minutes', () => {
     expect(formatBetween('2026-01-01T00:00:00Z', '2026-01-01T00:00:04Z')).toBe('4s')
     expect(formatBetween('2026-01-01T00:00:00Z', '2026-01-01T00:01:05Z')).toBe('1m 5s')
+    expect(formatBetween('2026-01-01T00:00:00Z', '2026-01-01T00:59:59Z')).toBe('59m 59s')
+    // #282: there was no hours unit, so this read "183m 12s".
+    expect(formatBetween('2026-01-01T00:00:00Z', '2026-01-01T03:03:12Z')).toBe('3h 3m')
   })
   it('says a sub-second span is under a second, not 0s', () => {
     // UX-24: fast runs read "0s".
@@ -167,11 +170,12 @@ describe('retryLine', () => {
     )
   })
 
-  it('gives the time of a queued retry', () => {
+  it('gives the day and time of a queued retry', () => {
+    // #282: a time of day alone misread on a run from another day.
     const at = '2026-10-12T21:46:00Z'
     const line = retryLine(run({ status: 'FAILED', retry: 'retried', next_attempt_at: at }))
-    const time = new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    expect(line).toBe(`Attempt 1 of 4 · next attempt at ${time}`)
+    expect(line).toBe(`Attempt 1 of 4 · next attempt ${shortWhen(at)}`)
+    expect(line).toMatch(/Oct 12/)
   })
 
   it('names the attempt that already retried it', () => {

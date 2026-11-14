@@ -77,10 +77,6 @@ export function relativeTime(iso: string | null, now: Date = new Date()): string
   return `${Math.floor(s / 86400)}d ago`
 }
 
-function clock(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-}
-
 export function retryLine(run: Run): string | null {
   if (run.status === 'CONFIG_ERROR')
     return "Terminal — fix the pipeline configuration; this run won't be retried."
@@ -92,7 +88,7 @@ export function retryLine(run: Run): string | null {
       return `${count} · retries exhausted`
     case 'retried':
       return run.next_attempt_at
-        ? `${count} · next attempt at ${clock(run.next_attempt_at)}`
+        ? `${count} · next attempt ${shortWhen(run.next_attempt_at)}`
         : `${count} · retried as attempt ${run.attempt + 1}`
     case 'pending':
       return `${count} · will be retried shortly`
@@ -112,7 +108,9 @@ export function formatBetween(startIso: string | null, endIso: string | null): s
   if (ms < 1000) return '<1s'
   const s = Math.round(ms / 1000)
   if (s < 60) return `${s}s`
-  return `${Math.floor(s / 60)}m ${s % 60}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
+  // From an hour up the seconds say nothing: a three-hour run read "183m 12s".
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
 }
 
 export function formatDuration(run: Run): string {

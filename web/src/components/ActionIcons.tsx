@@ -38,3 +38,18 @@ export const KeyIcon = () => (
     <path d="M4 15a4 4 0 1 0 8 0 4 4 0 1 0-8 0M10.8 12.2 20 3M16.5 6.5 19 9M14 9l2 2" />
   </svg>
 )
+
+// A cross: close or dismiss what it sits on (a toast).
+export const CloseIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M6 6 18 18" />
+    <path d="M18 6 6 18" />
+  </svg>
+)
+
+// A check: it passed (the wizard's pre-flight).
+export const CheckIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="m5 12.5 4.5 4.5L19 7.5" />
+  </svg>
+)

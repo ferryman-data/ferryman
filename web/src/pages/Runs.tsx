@@ -25,7 +25,7 @@ export default function Runs() {
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [status, setStatus] = useState('')
   const [pipelineId, setPipelineId] = useState('')
-  const [error, setErrorFor] = useErrorSlots()
+  const [error, setErrorFor, errors] = useErrorSlots()
   const [refresh, setRefresh] = useState(0)
   const beginRequest = useLatestRequest()
 
@@ -94,7 +94,9 @@ export default function Runs() {
       />
       <RunsTable
         runs={runs}
-        error={error}
+        // Its own request's failure only: with the filter's pipelines failed, the table was
+        // headers with no "Loading…" until its runs answered.
+        error={errors.runs ?? null}
         showPipeline
         onCanceled={can('pipelines:operate') ? () => setRefresh((n) => n + 1) : undefined}
         onClearFilters={

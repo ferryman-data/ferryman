@@ -241,7 +241,7 @@ export default function Connections() {
           body={
             <>
               <strong>{pendingDelete.name}</strong> will be removed. A connection in use by a pipeline can't
-              be deleted; delete or repoint those pipelines first.
+              be deleted; delete those pipelines first.
             </>
           }
           busy={deleting}

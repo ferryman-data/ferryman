@@ -47,7 +47,7 @@ export default function Alerts() {
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
-  const [error, setErrorFor] = useErrorSlots()
+  const [error, setErrorFor, errors] = useErrorSlots()
   const beginRequest = useLatestRequest()
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
@@ -170,8 +170,10 @@ export default function Alerts() {
     }
   }
 
-  const channelStatus = listStatus(channels, error)
-  const deliveryStatus = listStatus(deliveries, error)
+  // Each table by its own request: a failed list of sent alerts left the channels table
+  // headers with no "Loading…", and the other way round.
+  const channelStatus = listStatus(channels, errors.channels ?? null)
+  const deliveryStatus = listStatus(deliveries, errors.deliveries ?? null)
 
   return (
     <div>
@@ -435,6 +437,7 @@ export default function Alerts() {
           danger={false}
           busy={busy}
           canConfirm={newUrl.trim() !== ''}
+          asForm
           error={urlError}
           onConfirm={() => void saveUrl(changingUrl)}
           onCancel={() => setChangingUrl(null)}

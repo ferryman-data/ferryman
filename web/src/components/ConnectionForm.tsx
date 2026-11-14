@@ -461,6 +461,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
             {forRole.length > 8 && (
               <input
                 className="picker-filter"
+                aria-label="Filter connectors"
                 placeholder="Filter connectors…"
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}

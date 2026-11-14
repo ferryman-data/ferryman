@@ -627,6 +627,7 @@ describe('Wizard file settings', () => {
     connector: 'azureblob',
     database_key: 's3',
     config: { container: 'data' },
+    namespace: 'data',
     access_roles: null,
     cloud_credential: null,
     usable: true,
@@ -1245,7 +1246,7 @@ describe('Wizard source namespace', () => {
 
   it('locks the schema a connection is set up with and lists its tables at once', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([
-      { ...connections[0], config: { schema: 'sales' } },
+      { ...connections[0], config: {}, namespace: 'sales' },
       ...connections.slice(1),
     ])
     await sourceChosen()
@@ -1383,7 +1384,7 @@ describe('Wizard source namespace', () => {
 
   it('does not send a schema the connection already fixes', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([
-      { ...connections[0], config: { schema: 'sales' } },
+      { ...connections[0], config: { schema: 'sales' }, namespace: 'sales' },
       ...connections.slice(1),
     ])
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
@@ -1550,7 +1551,7 @@ describe('Wizard destination target', () => {
 
   it('locks the schema a destination connection fixes', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue(
-      connections.map((c) => (c.id === 'd1' ? { ...c, config: { schema: 'dst' } } : c)),
+      connections.map((c) => (c.id === 'd1' ? { ...c, config: { schema: 'dst' }, namespace: 'dst' } : c)),
     )
     await toDestination()
 
@@ -1733,6 +1734,7 @@ describe('Wizard destination target', () => {
       name: 'lake',
       connector: 'azureblob',
       config: { container: 'lake' },
+      namespace: 'lake',
     }
     vi.mocked(api.listConnections).mockResolvedValue([...connections, lake])
     vi.mocked(api.catalogConnectors).mockResolvedValue([
@@ -2004,7 +2006,7 @@ describe('Wizard destination target', () => {
 
   it('sends only the table when the destination connection fixes the schema', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue(
-      connections.map((c) => (c.id === 'd1' ? { ...c, config: { schema: 'dst' } } : c)),
+      connections.map((c) => (c.id === 'd1' ? { ...c, config: { schema: 'dst' }, namespace: 'dst' } : c)),
     )
     destNamespaces = ['dst']
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)

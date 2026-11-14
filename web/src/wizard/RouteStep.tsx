@@ -133,21 +133,24 @@ export default function RouteStep(p: Props) {
         <ReadOptionFields schema={p.readSchema} values={p.readOptions} onChange={p.onReadOption} />
       )}
       {p.stream && (
-        <label>
-          Destination connection
-          <Select
-            value={p.destConnId}
-            disabled={!p.catalogReady}
-            placeholder="Select a connection…"
-            options={p.destConns.map(connectionOption(p.connectors))}
-            onChange={p.onSelectDest}
-          />
+        // The hint sits beside the label, not in it: inside, it was part of the select's name.
+        <div className="field">
+          <label>
+            Destination connection
+            <Select
+              value={p.destConnId}
+              disabled={!p.catalogReady}
+              placeholder="Select a connection…"
+              options={p.destConns.map(connectionOption(p.connectors))}
+              onChange={p.onSelectDest}
+            />
+          </label>
           {!p.target && (
             <span className="muted small">
               Target table = source table ({p.stream}) in the destination schema.
             </span>
           )}
-        </label>
+        </div>
       )}
       {p.stream && p.destConnId && p.target && <TargetFields {...p.target} />}
     </>
