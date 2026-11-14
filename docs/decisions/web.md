@@ -945,3 +945,7 @@ All five findings were real.
 - **Dimmed rows failed contrast.** At 0.55 opacity the light theme's text was 4.01:1 and its muted text 2.29:1, on rows that stay readable and clickable. The rows now keep full contrast: the table still sets `aria-busy`, and the pager says "Updating…" with a spinner after the wait.
 - **The wizard's connection pickers took their loading state from the connector catalog alone.** With the catalog answered and the connections still out, the picker opened onto nothing; with the catalog failed, it said "Loading connections…" for good. Loading is now either list not yet answered or failed, and the picker stays closed without the catalog, as before.
 - **Tried and dropped:** the pager's note as a `role="status"` region. Pages that already have one (the audit log's download, a pipeline's page) find theirs by role in tests and would announce two; the table's `aria-busy` is what assistive tech gets.
+
+## Review of #379 (Copilot), second pass: a column a phone card leaves out says so on its heading (2026-11-14)
+
+- **The runs skeleton showed two fields too many on a phone.** Duration and Skip are `card-hide` on their cells, so a run's card leaves them out, but their headings carried only `opt-col`; the skeleton, which takes its cells from the headings, drew a bar for each that went when the runs arrived. Both headings carry `card-hide` now. The head is not shown on a phone, so the class changes nothing else. No other table has a `card-hide` column: the audit log's Details cell is left out only when it is empty.

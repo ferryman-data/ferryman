@@ -79,10 +79,10 @@ export default function RunsTable({
                   .grow column had its columns spread evenly across it. */}
               <th className={showPipeline ? undefined : 'grow'}>Status</th>
               <th>Started</th>
-              <th className="opt-col">Duration</th>
+              <th className="opt-col card-hide">Duration</th>
               <th className="num">Extract</th>
               <th className="num">Write</th>
-              <th className="num opt-col">Skip</th>
+              <th className="num opt-col card-hide">Skip</th>
             </tr>
           </thead>
           <tbody>
