@@ -3699,7 +3699,8 @@ table.grid td.center {
   .toasts,
   .pager,
   .table-filters,
-  .page-head .actions,
+  /* Everything in a page's head but its title: "New pipeline", a detail page's row of actions. */
+  .page-head > :not(.titles, .crumbs),
   table.grid .actions-cell {
     display: none !important;
   }
