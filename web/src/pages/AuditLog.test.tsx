@@ -167,6 +167,27 @@ describe('Audit log', () => {
     await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 10, offset: 0, action: 'pipeline.' }))
   })
 
+  it('keeps the rows on screen, marked as being read again, while another filter is answered', async () => {
+    let answer: (page: { items: AuditEvent[]; total: number }) => void = () => {}
+    vi.spyOn(api, 'listAudit')
+      .mockResolvedValueOnce({ items: [event()], total: 1 })
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    renderPage()
+    await screen.findByText('orders-copy')
+    const table = screen.getByRole('table')
+    expect(table).not.toHaveAttribute('aria-busy')
+
+    await chooseArea('Pipelines')
+    await waitFor(() => expect(table).toHaveAttribute('aria-busy', 'true'))
+    expect(screen.getByText('orders-copy')).toBeInTheDocument()
+    expect(screen.getByText('Updating…')).toBeInTheDocument()
+
+    answer({ items: [event({ id: 'e2', target_name: 'customers-copy' })], total: 1 })
+    await screen.findByText('customers-copy')
+    expect(table).not.toHaveAttribute('aria-busy')
+    expect(screen.queryByText('Updating…')).not.toBeInTheDocument()
+  })
+
   it('filters by who acted and by a range of days, sent as the instants those days start and end', async () => {
     // #290: "what did this person change last week" could not be asked.
     const list = vi.spyOn(api, 'listAudit').mockResolvedValue({ items: [event()], total: 1 })

@@ -28,6 +28,7 @@ import { placeText, writesToText } from '../lib/target'
 import ErrorText from '../components/ErrorText'
 import { RestartIcon } from '../components/ActionIcons'
 import Tooltip from '../components/Tooltip'
+import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
 
 // A request the tree made for a node: what came back, or why it didn't.
 interface Load<T> {
@@ -262,7 +263,7 @@ export default function Catalog() {
               />
             </label>
             {groups === null ? (
-              !error && <p className="muted">Loading…</p>
+              !error && <SkeletonBlock lines={4} />
             ) : (
               <div onKeyDown={moveFocus}>
                 {groups.map((g) => (
@@ -488,7 +489,7 @@ function TreeNode({
   )
 }
 
-// What is under an open node: "Loading…" until it answers, its error, or its items.
+// What is under an open node: a skeleton until it answers, its error, or its items.
 function Loaded<T>({
   load,
   empty,
@@ -499,7 +500,11 @@ function Loaded<T>({
   children: ReactNode
 }) {
   if (!load || (load.data === null && load.error === null))
-    return <li className="tree-note muted small">Loading…</li>
+    return (
+      <li className="tree-note">
+        <SkeletonBlock lines={2} />
+      </li>
+    )
   if (load.error)
     return (
       <li className="tree-note error small" role="alert">
@@ -607,13 +612,7 @@ function Pane({
                   </tr>
                 </thead>
                 <tbody>
-                  {!written?.data && !written?.error && (
-                    <tr>
-                      <td colSpan={2} className="muted">
-                        Loading…
-                      </td>
-                    </tr>
-                  )}
+                  {!written?.data && !written?.error && <SkeletonRows />}
                   {written?.data?.length === 0 && (
                     <EmptyRow colSpan={2} title="No pipeline writes here">
                       A pipeline that writes to this database shows here.
@@ -669,13 +668,7 @@ function Pane({
               </tr>
             </thead>
             <tbody>
-              {!tLoad?.data && !tLoad?.error && (
-                <tr>
-                  <td colSpan={4} className="muted">
-                    Loading…
-                  </td>
-                </tr>
-              )}
+              {!tLoad?.data && !tLoad?.error && <SkeletonRows />}
               {tLoad?.data && shown.length === 0 && (
                 <EmptyRow
                   colSpan={4}
@@ -735,7 +728,7 @@ function Pane({
         onRefresh={() => refresh(selected)}
       />
       {dLoad?.error && <ErrorText>{dLoad.error}</ErrorText>}
-      {!info && !dLoad?.error && <p className="muted">Loading…</p>}
+      {!info && !dLoad?.error && <SkeletonBlock lines={6} />}
       {info && (
         <>
           <dl className="kv">

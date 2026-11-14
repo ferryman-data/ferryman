@@ -245,6 +245,9 @@ export default function FolderPicker({ value, onChange, load, taken, placeholder
           >
             {!level && !error && (
               <p className="folder-status" role="status">
+                <svg className="select-chevron spinner" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="8.5" strokeDasharray="40 18" />
+                </svg>
                 Loading folders…
               </p>
             )}

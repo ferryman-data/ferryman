@@ -1,4 +1,5 @@
 import ColumnTable from '../components/ColumnTable'
+import { SkeletonBlock } from '../components/Skeleton'
 
 interface Props {
   // Whether the columns have been read: an empty table of them is loading, a failure or a table
@@ -32,9 +33,9 @@ export default function KeyStep(p: Props) {
         Primary key — the dedup key <span className="req">Required</span>
       </div>
       {p.state === 'loading' && (
-        <p className="muted" role="status">
-          Loading columns…
-        </p>
+        <div role="status">
+          <SkeletonBlock lines={4} label="Loading columns…" />
+        </div>
       )}
       {p.state === 'failed' && (
         <p className="muted">

@@ -19,6 +19,7 @@ import { shortWhen } from '../lib/runs'
 import { useToast } from '../toast/ToastContext'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
+import { SkeletonRows } from '../components/Skeleton'
 
 const FORMATS = [
   { value: 'slack', label: 'Slack', hint: 'A text line; Slack and Mattermost incoming webhooks take it.' },
@@ -52,6 +53,9 @@ export default function Alerts() {
   const [channels, setChannels] = useState<AlertChannel[] | null>(null)
   const [deliveries, setDeliveries] = useState<AlertDelivery[] | null>(null)
   const [total, setTotal] = useState(0)
+  // Which page and filter the sent alerts on screen answer: until they answer what is asked
+  // now, the table keeps them and says it is being read again. A poll asks the same thing.
+  const [answered, setAnswered] = useState('')
   // The sent alerts' paging and filter, in the address as every paged list's are.
   const list = useListParams()
   const { page, pageSize } = list
@@ -83,6 +87,7 @@ export default function Alerts() {
   }, [setErrorFor])
   useEffect(loadChannels, [loadChannels])
 
+  const asking = [page, pageSize, sentStatus].join('|')
   const loadDeliveries = useCallback(() => {
     const isCurrent = beginRequest()
     api
@@ -100,7 +105,10 @@ export default function Alerts() {
       .catch((e) => {
         if (isCurrent()) setErrorFor('deliveries', loadFailed('sent alerts', e))
       })
-  }, [page, pageSize, sentStatus, beginRequest, setErrorFor])
+      .finally(() => {
+        if (isCurrent()) setAnswered(asking)
+      })
+  }, [page, pageSize, sentStatus, asking, beginRequest, setErrorFor])
   useEffect(loadDeliveries, [loadDeliveries])
   // A delivery shown Pending is followed without a reload, and the polling stops once none is.
   // More slowly than a run in flight: a send to a webhook that is down waits out a backoff of
@@ -306,13 +314,7 @@ export default function Alerts() {
                 </td>
               </tr>
             ))}
-            {channelStatus === 'loading' && (
-              <tr>
-                <td colSpan={5} className="muted">
-                  Loading…
-                </td>
-              </tr>
-            )}
+            {channelStatus === 'loading' && <SkeletonRows />}
             {channelStatus === 'empty' && (
               <EmptyRow colSpan={5} title="No alert channels">
                 Until one is added, failures are only visible here and on each pipeline.
@@ -341,7 +343,7 @@ export default function Alerts() {
         </div>
       </div>
       <div className="table-scroll">
-        <table className="grid">
+        <table className="grid" aria-busy={(deliveries !== null && answered !== asking) || undefined}>
           <thead>
             <tr>
               <th>When</th>
@@ -388,13 +390,7 @@ export default function Alerts() {
                 </tr>
               )
             })}
-            {deliveryStatus === 'loading' && (
-              <tr>
-                <td colSpan={6} className="muted">
-                  Loading…
-                </td>
-              </tr>
-            )}
+            {deliveryStatus === 'loading' && <SkeletonRows />}
             {deliveryStatus === 'empty' &&
               (sentStatus ? (
                 <EmptyRow
@@ -412,6 +408,7 @@ export default function Alerts() {
         page={page}
         pageSize={pageSize}
         total={total}
+        busy={deliveries !== null && answered !== asking}
         onPage={(n) => list.set({ page: n })}
         // Back to the first page: a deep page can land past the end of the new paging.
         onPageSize={(n) => list.set({ size: n, page: null })}

@@ -165,6 +165,8 @@ async function choose(labelText: string, optionText: string) {
     const label = [...document.querySelectorAll('label')].find((l) => l.textContent?.startsWith(labelText))
     trigger = label?.querySelector('button[role=combobox]') as HTMLElement | undefined
     expect(trigger).toBeTruthy()
+    // A Select whose choices are still loading is there, but can't be opened yet.
+    expect(trigger).toBeEnabled()
   })
   fireEvent.click(trigger as HTMLElement)
 

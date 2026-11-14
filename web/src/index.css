@@ -181,6 +181,8 @@
   /* The two that run on: a status in flight, and a busy icon. */
   --dur-pulse: 1.4s;
   --dur-spin: 800ms;
+  /* How long a load may take before anything says so: a faster answer shows no skeleton. */
+  --dur-wait: 150ms;
   --dur: 160ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --t: var(--dur) var(--ease);
@@ -2625,7 +2627,8 @@ table.grid td.actions-cell .row-actions {
   overflow-wrap: anywhere;
   text-align: left;
 }
-.btn-icon .spinner {
+/* On a busy icon button, and in a Select whose choices are loading. */
+.spinner {
   transform-origin: 50% 50%;
   animation: icon-spin var(--dur-spin) linear infinite;
 }
@@ -3688,6 +3691,75 @@ td.empty .empty-action {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+/* ---------- Skeletons (components/Skeleton) ---------- */
+/* A bar where content will be. Still: the one animation is the wait before it shows, which
+   holds it invisible for --dur-wait and then ends, so a fast answer never flashes one. With
+   reduced motion it shows at once. The transparent border is what forced colors draws. */
+.skeleton {
+  display: block;
+  width: 60%;
+  max-width: 100%;
+  height: var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  animation: wait-in 0s linear var(--dur-wait) backwards;
+}
+@keyframes wait-in {
+  from {
+    opacity: 0;
+  }
+}
+/* The row waits too: on a phone it is a card, whose own fill and outline would show at once. */
+.skeleton-row {
+  animation: wait-in 0s linear var(--dur-wait) backwards;
+}
+.skeleton-row > td.actions-cell > .skeleton {
+  display: none;
+}
+.skeleton-row > td:nth-child(3n + 1) > .skeleton {
+  width: 75%;
+}
+.skeleton-row > td:nth-child(3n + 2) > .skeleton {
+  width: 45%;
+}
+.skeleton-block {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-2) 0;
+  max-width: var(--w-form);
+}
+.skeleton-block > .skeleton:nth-child(3n) {
+  width: 90%;
+}
+.skeleton-block > .skeleton:nth-child(3n + 1) {
+  width: 40%;
+}
+/* A paged list being asked again keeps its rows at full contrast; the pager says so
+   (components/Pagination), once the wait is long enough to notice. */
+.pager-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-2);
+  animation: wait-in 0s linear var(--dur-wait) backwards;
+}
+.pager-busy .spinner {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+/* A Select whose choices are loading stays readable: dimmed like a disabled one, it reads as
+   broken, not working. */
+.select-trigger.busy:disabled {
+  opacity: 1;
+  cursor: progress;
+}
+.select-trigger.busy .select-value {
+  color: var(--muted);
 }
 /* A yes in a table column of yeses and blanks (the Catalog's Allow nulls). */
 .check-icon {

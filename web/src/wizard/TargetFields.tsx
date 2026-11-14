@@ -13,6 +13,8 @@ interface Props {
   namespace: string
   namespaceLocked: boolean
   namespaces: string[] | null
+  // Asked for and not yet answered; false once the request failed.
+  namespacesLoading?: boolean
   creatable: boolean
   // The longest a name may be, in UTF-8 bytes; null when the destination gives none.
   nameLimit: NameLimit | null
@@ -68,6 +70,9 @@ export default function TargetFields(p: Props) {
           <Select
             value={showCreate ? CREATE : p.namespace}
             disabled={p.namespaceLocked}
+            loading={
+              p.namespacesLoading && !p.namespaceLocked && !p.namespace ? `Loading ${noun}s…` : undefined
+            }
             placeholder={`Select a ${noun}…`}
             options={[
               ...choices.map((n) => ({ value: n, label: n })),

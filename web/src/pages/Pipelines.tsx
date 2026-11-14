@@ -23,6 +23,7 @@ import { nextSort, type SortDir } from '../lib/sort'
 import { standing } from '../lib/dataFlow'
 import { useListParams } from '../lib/listParams'
 import { useMatches } from '../lib/useMatches'
+import { SkeletonRows } from '../components/Skeleton'
 
 // How a pipeline stands, as the Data flow page words it (`standing`): one rule for "failing" and
 // "running" on both.
@@ -299,13 +300,7 @@ export default function Pipelines() {
                 </td>
               </tr>
             ))}
-            {listStatus(pipelines, error) === 'loading' && (
-              <tr>
-                <td colSpan={7} className="muted">
-                  Loading…
-                </td>
-              </tr>
-            )}
+            {listStatus(pipelines, error) === 'loading' && <SkeletonRows />}
             {pipelines && pipelines.length > 0 && shown.length === 0 && (
               <EmptyRow
                 colSpan={7}

@@ -24,6 +24,7 @@ import { exactWhen, shortWhen } from '../lib/runs'
 import { FullText } from '../components/Tooltip'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
+import { SkeletonRows } from '../components/Skeleton'
 
 // A page of the download is the most the API gives at once; past the limit the file says it
 // holds the newest part, and the dates narrow the rest.
@@ -33,6 +34,9 @@ const EXPORT_LIMIT = 10_000
 export default function AuditLog() {
   const [events, setEvents] = useState<AuditEvent[] | null>(null)
   const [total, setTotal] = useState(0)
+  // Which page and filters the rows on screen answer: until they answer what is asked now, the
+  // table keeps them and says it is being read again.
+  const [answered, setAnswered] = useState('')
   const url = useListParams()
   const { page, pageSize } = url
   const area = url.get('area')
@@ -61,6 +65,7 @@ export default function AuditLog() {
   const [open, setOpen] = useState<string | null>(null)
   const beginRequest = useLatestRequest()
 
+  const asking = JSON.stringify([asked, page, pageSize])
   useEffect(() => {
     const isCurrent = beginRequest()
     api
@@ -74,7 +79,10 @@ export default function AuditLog() {
       .catch((e) => {
         if (isCurrent()) setError(loadFailed('the audit log', e))
       })
-  }, [page, pageSize, asked, beginRequest])
+      .finally(() => {
+        if (isCurrent()) setAnswered(asking)
+      })
+  }, [page, pageSize, asked, asking, beginRequest])
 
   const status = listStatus(events, error)
 
@@ -187,7 +195,7 @@ export default function AuditLog() {
         {download.said}
       </p>
       <div className="table-scroll">
-        <table className="grid">
+        <table className="grid" aria-busy={(events !== null && answered !== asking) || undefined}>
           <thead>
             <tr>
               <th>When</th>
@@ -198,13 +206,7 @@ export default function AuditLog() {
             </tr>
           </thead>
           <tbody>
-            {status === 'loading' && (
-              <tr>
-                <td colSpan={5} className="muted">
-                  Loading…
-                </td>
-              </tr>
-            )}
+            {status === 'loading' && <SkeletonRows />}
             {status === 'empty' &&
               (filtered ? (
                 <EmptyRow
@@ -299,6 +301,7 @@ export default function AuditLog() {
         page={page}
         pageSize={pageSize}
         total={total}
+        busy={events !== null && answered !== asking}
         onPage={(n) => url.set({ page: n })}
         // Back to the first page: a deep page can land past the end of the new paging.
         onPageSize={(n) => url.set({ size: n, page: null })}

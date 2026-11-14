@@ -18,6 +18,7 @@ import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import NameFilter from '../components/NameFilter'
 import { useListParams } from '../lib/listParams'
+import { SkeletonRows } from '../components/Skeleton'
 
 export default function AdminUsers() {
   const { user: me } = useAuth()
@@ -261,13 +262,7 @@ export default function AdminUsers() {
                 </tr>
               )
             })}
-            {listStatus(users, errors.users ?? null) === 'loading' && (
-              <tr>
-                <td colSpan={3} className="muted">
-                  Loading…
-                </td>
-              </tr>
-            )}
+            {listStatus(users, errors.users ?? null) === 'loading' && <SkeletonRows />}
             {users && users.length > 0 && shown.length === 0 && (
               <EmptyRow
                 colSpan={3}

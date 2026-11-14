@@ -5,6 +5,7 @@ import Breadcrumb from '../components/Breadcrumb'
 import RoleForm from '../components/RoleForm'
 import { loadFailed } from '../lib/errors'
 import ErrorText from '../components/ErrorText'
+import { SkeletonBlock } from '../components/Skeleton'
 
 export default function RoleNew() {
   const navigate = useNavigate()
@@ -29,7 +30,7 @@ export default function RoleNew() {
       ) : catalog ? (
         <RoleForm catalog={catalog} onDone={() => navigate('/admin/roles')} />
       ) : (
-        <div className="muted">Loading…</div>
+        <SkeletonBlock lines={6} />
       )}
     </div>
   )

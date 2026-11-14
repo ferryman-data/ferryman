@@ -892,12 +892,17 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           destConns={destConns}
           connectors={connectors}
           catalogReady={connectorsLoaded}
+          // Both lists the pickers are made from, each until it answers or fails.
+          connectionsLoading={
+            !(connectionsLoaded || errors.connections) || !(connectorsLoaded || errors.connectors)
+          }
           sourceConnId={sourceConnId}
           destConnId={destConnId}
           namespaceLabel={namespaceInfo?.label}
           namespace={configuredNamespace || namespace}
           namespaceLocked={Boolean(configuredNamespace)}
           namespaces={namespaces}
+          namespacesLoading={namespaces === null && !errors.namespaces}
           stream={stream}
           streams={streams}
           streamsError={errors.streams ?? null}
@@ -918,6 +923,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
                   namespace: targetNamespace,
                   namespaceLocked: Boolean(destFixedNs),
                   namespaces: destNamespaces,
+                  namespacesLoading: destNamespaces === null && !errors.destination,
                   creatable: Boolean(destNsInfo?.creatable),
                   nameLimit: limit,
                   table: targetTable,

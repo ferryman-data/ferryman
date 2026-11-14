@@ -8,9 +8,11 @@ interface Props {
   total: number
   onPage: (page: number) => void
   onPageSize: (size: number) => void
+  // Another page or filter of the list is being read: the rows on screen are the last answer.
+  busy?: boolean
 }
 
-export default function Pagination({ page, pageSize, total, onPage, onPageSize }: Props) {
+export default function Pagination({ page, pageSize, total, onPage, onPageSize, busy = false }: Props) {
   const pages = pageCount(total, pageSize)
   const { from, to } = pageRange(page, pageSize, total)
   const atStart = page <= 1
@@ -35,6 +37,15 @@ export default function Pagination({ page, pageSize, total, onPage, onPageSize }
       </div>
 
       <span className="pager-range mono">{total > 0 ? `${from}–${to} of ${total}` : '0 of 0'}</span>
+      {/* For the eye; the table's own aria-busy says it to assistive tech. */}
+      {busy && (
+        <span className="pager-busy">
+          <svg className="spinner" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="8.5" strokeDasharray="40 18" />
+          </svg>
+          Updating…
+        </span>
+      )}
 
       <div className="pager-nav">
         <button type="button" className="btn-ghost" disabled={atStart} onClick={() => onPage(1)}>

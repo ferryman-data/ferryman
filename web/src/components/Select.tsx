@@ -20,6 +20,9 @@ interface Props {
   placeholder?: string
   id?: string
   disabled?: boolean
+  // Its choices are being fetched: it says so in place of a value, with a spinner, and can't be
+  // opened until they arrive.
+  loading?: string
   ariaLabel?: string
 }
 
@@ -31,9 +34,11 @@ export default function Select({
   onChange,
   placeholder = '—',
   id,
-  disabled,
+  disabled: disabledProp,
+  loading,
   ariaLabel,
 }: Props) {
+  const disabled = disabledProp || Boolean(loading)
   const listId = useId()
   const triggerRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
@@ -160,14 +165,23 @@ export default function Select({
         aria-controls={open ? listId : undefined}
         aria-activedescendant={open ? `${listId}-opt-${active}` : undefined}
         disabled={disabled}
-        className={selected ? 'select-trigger' : 'select-trigger placeholder'}
+        aria-busy={loading ? true : undefined}
+        className={
+          loading ? 'select-trigger busy' : selected ? 'select-trigger' : 'select-trigger placeholder'
+        }
         onClick={() => (open ? close(false) : openList())}
         onKeyDown={onKeyDown}
       >
-        <span className="select-value">{selected ? selected.label : placeholder}</span>
-        <svg className="select-chevron" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M6 9.5 12 15.5 18 9.5" />
-        </svg>
+        <span className="select-value">{loading ?? (selected ? selected.label : placeholder)}</span>
+        {loading ? (
+          <svg className="select-chevron spinner" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="8.5" strokeDasharray="40 18" />
+          </svg>
+        ) : (
+          <svg className="select-chevron" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 9.5 12 15.5 18 9.5" />
+          </svg>
+        )}
       </button>
 
       {open &&

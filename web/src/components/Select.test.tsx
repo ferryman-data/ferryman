@@ -290,4 +290,14 @@ describe('Select disabled options', () => {
     expect(option.querySelector('.select-desc')).toHaveTextContent('Failed; will be retried.')
     expect(option).toHaveClass('described')
   })
+
+  it('says its choices are loading in place of a value, and cannot be opened until they arrive', () => {
+    const { trigger } = setup({ options: [], value: '', loading: 'Loading tables…' })
+    expect(trigger).toHaveTextContent('Loading tables…')
+    expect(trigger).toBeDisabled()
+    expect(trigger).toHaveAttribute('aria-busy', 'true')
+    expect(trigger.querySelector('.spinner')).toBeInTheDocument()
+    open(trigger)
+    expect(document.querySelector('[role=option]')).toBeNull()
+  })
 })

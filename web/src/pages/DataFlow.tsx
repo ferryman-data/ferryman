@@ -24,6 +24,7 @@ import { routeEndText } from '../lib/target'
 import { useMatches } from '../lib/useMatches'
 import { usePolling } from '../lib/usePolling'
 import ErrorText from '../components/ErrorText'
+import { SkeletonRows } from '../components/Skeleton'
 
 // Below this the diagram's columns of cards can't sit side by side; the table shows instead. The
 // same breakpoint as the list tables' cards.
@@ -290,13 +291,7 @@ export default function DataFlow() {
                     </tr>
                   )
                 })}
-                {listStatus(rows, error) === 'loading' && (
-                  <tr>
-                    <td colSpan={6} className="muted">
-                      Loading…
-                    </td>
-                  </tr>
-                )}
+                {listStatus(rows, error) === 'loading' && <SkeletonRows />}
                 {listStatus(rows, error) === 'empty' && (
                   <EmptyRow colSpan={6} title="No pipelines yet">
                     Data flow shows what pipelines move once there are some.

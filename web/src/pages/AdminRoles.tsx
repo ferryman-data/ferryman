@@ -5,6 +5,7 @@ import { useCan } from '../auth/permissions'
 import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 import ErrorText from '../components/ErrorText'
+import { SkeletonRows } from '../components/Skeleton'
 
 export default function AdminRoles() {
   const can = useCan()
@@ -73,13 +74,7 @@ export default function AdminRoles() {
                 </td>
               </tr>
             ))}
-            {listStatus(roles, error) === 'loading' && (
-              <tr>
-                <td colSpan={4} className="muted">
-                  Loading…
-                </td>
-              </tr>
-            )}
+            {listStatus(roles, error) === 'loading' && <SkeletonRows />}
           </tbody>
         </table>
       </div>
