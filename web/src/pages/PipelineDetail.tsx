@@ -331,7 +331,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
         </dl>
         {pipeline.backfill && (
           <p className="muted small" role="status">
-            Backfilling: {pipeline.backfill.rows.toLocaleString()}{' '}
+            Backfilling: {pipeline.backfill.rows.toLocaleString('en-US')}{' '}
             {pipeline.backfill.rows === 1 ? 'row' : 'rows'} so far
             {pipeline.backfill.since && <>, since {shortWhen(pipeline.backfill.since)}</>}. Each run merges
             its rows and the next starts where it stopped, until a run reaches the end.

@@ -35,7 +35,7 @@ interface Props {
 
 // A row count as every other count on screen shows one: 1,234,567.
 function count(n: number | null | undefined): string | null {
-  return n ? n.toLocaleString() : null
+  return n ? n.toLocaleString('en-US') : null
 }
 
 export default function RunsTable({

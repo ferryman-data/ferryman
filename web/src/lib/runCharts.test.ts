@@ -96,14 +96,14 @@ describe('axisTime', () => {
   it('labels runs within one day by their time, not the same date over and over', () => {
     const tick = axisTime([{ at: '2026-10-23T09:00:00Z' }, { at: '2026-10-23T15:30:00Z' }])
     expect(tick('2026-10-23T15:30:00Z')).toBe(
-      new Date('2026-10-23T15:30:00Z').toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+      new Date('2026-10-23T15:30:00Z').toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
     )
   })
 
   it('labels runs spread over days by their date', () => {
     const tick = axisTime([{ at: '2026-10-01T09:00:00Z' }, { at: '2026-10-23T09:00:00Z' }])
     expect(tick('2026-10-23T09:00:00Z')).toBe(
-      new Date('2026-10-23T09:00:00Z').toLocaleDateString([], { month: 'short', day: 'numeric' }),
+      new Date('2026-10-23T09:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
     )
   })
 })

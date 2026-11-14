@@ -121,6 +121,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A connector with `cloud_sign_in` offers **Sign in with**: its own secret (named by the title of the secret in `cloud_replaces`: Password, SAS token), or a credential from `/connections/cloud-credentials`. With a credential its `cloud_replaces` are hidden and never sent; without, those that aren't secrets are required. What each cloud needs is the catalog's `cloud_needs`.
 - **No `title` attributes.** A button's short label is a `Tooltip`, a cut value `FullText`; anything a row has no room for (exact times, full ids, lists) goes in a details dialog or an expanded row, and a meaning in visible text.
 - **Tooltips:** a field's help is an ⓘ tip, `components/FieldTip` beside the `<label>`, a `button.tip` with a `role="tooltip"` `.tip-text` the field references by `aria-describedby`. Never put it, or any hint, inside the label: its text becomes part of the field's name.
+- **Numbers and dates** are US English whatever the browser's language, as every word on screen is: `toLocaleString('en-US')`, `Intl.NumberFormat('en-US', …)`, and `'en-US'` for a date, which still shows in the viewer's own time zone. Never the runtime's locale (`toLocaleString()`, `[]`, `undefined`), in code or in a test's expected value.
 - **Enums in words:**
   - Run statuses and roles are shown in words (`statusLabel`, `ROLES`), and so are a connection's roles (Source, Destination), in one neutral tag.
   - The tenant is "organization" on screen (`/me`'s `tenant_name`); never show the word "tenant".

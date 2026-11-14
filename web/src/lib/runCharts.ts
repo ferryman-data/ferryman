@@ -64,7 +64,7 @@ export function timingPoints(runs: Run[]): TimingPoint[] {
 // drawing them as zero.
 export const lacksChangeCounts = (points: RowPoint[]) => points.some((p) => p.inserted === null)
 
-const compactFormat = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+const compactFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 
 export const compact = (n: number) => compactFormat.format(n)
 
@@ -88,8 +88,8 @@ export function axisTime(points: { at: string }[]): (iso: string) => string {
     if (!iso) return ''
     const d = new Date(iso)
     return sameDay
-      ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-      : d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+      ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+      : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
   }
 }
 

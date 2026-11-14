@@ -833,3 +833,10 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Enter in a dialog's field:** Reset password and Change webhook URL took input without `asForm`. They have it, as New user and New channel do.
 - **Names:** the wizard's hint under the destination ("Target table = source table…") sat inside the `<label>`, so it was part of the select's accessible name; it sits beside it. The connector filter, shown past eight connectors, had a placeholder and no name; it has an `aria-label`.
 - **Seen and left, outside this issue:** the API's own refusal to drop a table other pipelines write says "Delete or repoint them" (`api/pipelines.py`), the same fault in the engine's wording.
+
+## Numbers and dates are US English in every browser (2026-11-14)
+
+- **Found** while answering a review of #362: under a non-English locale six tests of formatted numbers failed. The tests were right to expect English; the code was not consistent. Six places formatted numbers as `en-US` and five, with the compact axis format, followed the browser's language, so a German browser showed "1.234.567" in one column and "1,234,567" in the next. Dates followed the browser everywhere ("26. Juli, 9:00"), beside English words.
+- **Now** every number and date is formatted as `en-US`, the product's one language. A date still shows in the viewer's own time zone; only its words and order are fixed.
+- **Tests** build their expected values the same way, so the suite passes under `LANG=de_DE.UTF-8` and `TZ=Asia/Tokyo` as it does in CI.
+- **Not decided here:** a 24-hour clock for those who use one. The interface has one language, and this follows it.

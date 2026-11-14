@@ -146,7 +146,7 @@ function ChartCard<K extends string>({
   )
 }
 
-const countText = (v: number | null) => (v === null ? '—' : v.toLocaleString())
+const countText = (v: number | null) => (v === null ? '—' : v.toLocaleString('en-US'))
 
 type DotProps = { cx?: number; cy?: number; index?: number }
 

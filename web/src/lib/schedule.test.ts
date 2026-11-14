@@ -130,7 +130,7 @@ describe('rowCapText', () => {
   it('reads an unset cap as none and a cap as its count', () => {
     expect(rowCapText(null)).toBe('No cap')
     expect(rowCapText(undefined)).toBe('No cap')
-    expect(rowCapText(1_000_000)).toBe((1_000_000).toLocaleString())
+    expect(rowCapText(1_000_000)).toBe((1_000_000).toLocaleString('en-US'))
   })
 })
 

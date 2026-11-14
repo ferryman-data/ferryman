@@ -251,9 +251,11 @@ describe('PipelineDetail', () => {
       },
     })
     renderPage()
-    await waitFor(() => expect(value('Rows per run')).toBe((1000000).toLocaleString()))
+    await waitFor(() => expect(value('Rows per run')).toBe((1000000).toLocaleString('en-US')))
     expect(value('Next run')).toContain('Next part of the backfill, due now')
-    expect(screen.getByText(/^Backfilling:/)).toHaveTextContent(`${(37000000).toLocaleString()} rows so far`)
+    expect(screen.getByText(/^Backfilling:/)).toHaveTextContent(
+      `${(37000000).toLocaleString('en-US')} rows so far`,
+    )
   })
 
   it('says one row, not one rows', async () => {

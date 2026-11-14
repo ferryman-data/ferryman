@@ -47,7 +47,7 @@ describe('RunsTable', () => {
   it('groups counts as every other count on screen does, and gives exact times in one form', () => {
     // #142: counts were raw integers, and the expanded row used the browser's default time form.
     render(<RunsTable runs={[run({ records_extracted: 1234567, records_written: 1234567 })]} />)
-    expect(screen.getAllByText((1234567).toLocaleString())).toHaveLength(2)
+    expect(screen.getAllByText((1234567).toLocaleString('en-US'))).toHaveLength(2)
     fireEvent.click(screen.getByText('Succeeded'))
     expect(screen.getByText(exactWhen('2026-08-08T10:00:30Z'))).toBeInTheDocument()
   })
