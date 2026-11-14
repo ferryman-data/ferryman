@@ -321,6 +321,25 @@ describe('Catalog', () => {
     expect(api.listDestinationTables).toHaveBeenCalledTimes(2)
   })
 
+  it('reads a namespace again only once a search of it has answered', async () => {
+    // Review of #364: a refresh during a search dropped the search's answer, or let it put a
+    // table back into the newer listing.
+    setup()
+    vi.mocked(api.listDestinationTables).mockResolvedValue({ ...tables, cut: true })
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'analytics' }))
+    await within(tree()).findByRole('button', { name: 'orders' })
+    fireEvent.change(screen.getByLabelText('Table name contains'), { target: { value: 'or' } })
+    vi.mocked(api.listDestinationTables).mockReturnValue(new Promise(() => {}))
+    fireEvent.click(within(tree()).getByRole('button', { name: /^Search all of analytics/ }))
+    expect(api.listDestinationTables).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(within(pane()).getByRole('button', { name: 'Refresh analytics' }))
+    expect(api.listDestinationTables).toHaveBeenCalledTimes(2)
+    // The listing it had is still on screen.
+    expect(within(tree()).getByRole('button', { name: 'orders' })).toBeInTheDocument()
+  })
+
   it('asks the server for names past a cut listing, by the start typed, and adds what it finds', async () => {
     // #289: with a cut listing there was no way to reach a table past the cut.
     setup()

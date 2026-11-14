@@ -915,3 +915,9 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 
 - **`?page=` with more digits than a number holds** passed the check for a whole number, and its offset was written "1e+22", which the API refuses: the list failed to load where a bad page is meant to be the first page. A page is taken only while its offset is still an exact integer.
 - **Sorting could not be reached on a phone.** The headings were the only sort controls, and a list's cards hide the table head at 640px and below, so a sort could not be chosen, reversed or cleared there, a bookmarked one included. A phone gets a Sort list beside the filters, the same choices over the same state, as Data flow gives a phone its Connection list. `SortHeader` stays the control wherever the head shows.
+
+## Review of #364 (Copilot), third pass: the sort list where any sorting heading is hidden, and a refresh that waits for a search (2026-11-14)
+
+- **The Read and Write headings are hidden below 1600px** (`wide-col`), not only on a phone, and the Sort list showed on a phone alone: on most laptops those two sorts could not be chosen, and one that came with the address had no control showing it. The list shows wherever a sorting heading is hidden, which is below 1600px; its query is `.wide-col`'s, and the breakpoint test holds the two together.
+- **The list lacked the descending Read and Write orders** the headings give, so such an address showed "—". It names every order of every sortable column.
+- **A Catalog refresh could overlap a search past a cut listing.** The search's answer was dropped by the reload, or added a table to the newer listing that the reload had just found gone. A namespace is not read again while a search of it is out, and a search is not started while its namespace is being read.

@@ -62,18 +62,22 @@ const SORTS: Record<
   },
 }
 
-// Where list tables become cards and lose their head; the same breakpoint as index.css.
-const PHONE_QUERY = '(max-width: 640px)'
+// Where a heading that sorts is hidden: the Read and Write columns go below 1600px (`wide-col`),
+// and on a phone the whole head does. The same breakpoint as `.wide-col` in index.css.
+const HIDDEN_HEADINGS_QUERY = '(max-width: 1599px)'
 
-// The headings' sorts as a list, for where there are no headings.
+// Every order the headings can give, as a list, for where a heading isn't on screen: each
+// column in both directions, so a sort that came with the address always has a name here.
 const SORT_CHOICES = [
   { value: '', label: 'As listed' },
   { value: 'name:asc', label: 'Name, A to Z' },
   { value: 'name:desc', label: 'Name, Z to A' },
   { value: 'last_run:desc', label: 'Last run, newest first' },
   { value: 'last_run:asc', label: 'Last run, oldest first' },
-  { value: 'read:asc', label: 'Read strategy' },
-  { value: 'write:asc', label: 'Write mode' },
+  { value: 'read:asc', label: 'Read strategy, A to Z' },
+  { value: 'read:desc', label: 'Read strategy, Z to A' },
+  { value: 'write:asc', label: 'Write mode, A to Z' },
+  { value: 'write:desc', label: 'Write mode, Z to A' },
 ]
 
 export default function Pipelines() {
@@ -153,7 +157,7 @@ export default function Pipelines() {
       .sort((a, b) => a.label.localeCompare(b.label))
   }, [pipelines])
   const filtered = Boolean(needle || standingFilter || connectionId)
-  const phone = useMatches(PHONE_QUERY)
+  const headingsHidden = useMatches(HIDDEN_HEADINGS_QUERY)
 
   return (
     <div>
@@ -201,9 +205,9 @@ export default function Pipelines() {
             onChange={(v) => url.set({ connection: v })}
           />
         </div>
-        {/* A phone shows rows as cards and no table head, so the headings that sort are gone:
-            the same sort, from a list. */}
-        {phone && (
+        {/* Wherever a heading that sorts is hidden (Read and Write below 1600px, every one on a
+            phone's cards): the same sort, from a list. */}
+        {headingsHidden && (
           <div className="pager-filter">
             <span>Sort</span>
             <Select

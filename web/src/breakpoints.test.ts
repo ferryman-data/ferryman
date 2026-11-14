@@ -21,7 +21,7 @@ describe('breakpoints agree between the components and the stylesheet', () => {
     ['RAIL_QUERY', layout],
     ['NARROW_QUERY', catalog],
     ['PHONE_QUERY', dataFlow],
-    ['PHONE_QUERY', pipelines],
+    ['HIDDEN_HEADINGS_QUERY', pipelines],
   ])('%s is a media query of index.css', (name, source) => {
     expect(css).toContain(`@media ${queryOf(source, name)} {`)
   })

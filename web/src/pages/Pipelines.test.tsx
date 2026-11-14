@@ -281,10 +281,11 @@ describe('Pipelines page', () => {
     },
   )
 
-  it('sorts from a list on a phone, where the table has no head to press', async () => {
-    // Review of #364: the headings were the only sort controls, and a phone's cards hide them.
+  it('sorts from a list wherever a sorting heading is hidden', async () => {
+    // Review of #364: the headings were the only sort controls. A phone's cards hide them all,
+    // and below 1600px the Read and Write columns are gone.
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(max-width: 640px)',
+      matches: query === '(max-width: 1599px)',
       media: query,
       addEventListener: () => {},
       removeEventListener: () => {},
@@ -315,6 +316,32 @@ describe('Pipelines page', () => {
     fireEvent.click(sort)
     fireEvent.click(await screen.findByRole('option', { name: 'As listed' }))
     await waitFor(() => expect(names()).toEqual(['beta', 'alpha']))
+    vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ['read', 'desc', 'Read strategy, Z to A'],
+    ['write', 'desc', 'Write mode, Z to A'],
+    ['read', 'asc', 'Read strategy, A to Z'],
+    ['last_run', 'asc', 'Last run, oldest first'],
+  ])('names the order ?sort=%s&dir=%s in the list', async (key, dir, label) => {
+    // Review of #364: a descending Read or Write order, which the headings give, had no entry.
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 1599px)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
+    render(
+      <MemoryRouter initialEntries={[`/pipelines?sort=${key}${dir === 'desc' ? '&dir=desc' : ''}`]}>
+        <ToastProvider>
+          <Pipelines />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    await screen.findByRole('link', { name: 'Demo' })
+    expect(screen.getByRole('combobox', { name: 'Sort pipelines' })).toHaveTextContent(label)
     vi.unstubAllGlobals()
   })
 

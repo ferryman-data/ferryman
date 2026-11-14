@@ -120,7 +120,9 @@ export default function Catalog() {
   }
   const loadTables = (conn: Connection, namespace: string, again = false) => {
     const key = nsKey(conn.id, namespace)
-    if (skip(tables[key], again)) return
+    // Nor while a search of it is out: its answer is added to the listing it was asked about,
+    // and would be dropped by a reload under way, or put a table back into a newer listing.
+    if (skip(tables[key], again) || searches[key]?.busy) return
     setTables((prev) => ({ ...prev, [key]: { data: null, error: null } }))
     api
       .listDestinationTables(conn.id, namespace)
@@ -159,6 +161,7 @@ export default function Catalog() {
   // starts with what was typed are asked for and added to it.
   const searchPast = (conn: Connection, namespace: string, prefix: string) => {
     const key = nsKey(conn.id, namespace)
+    if (inFlight(tables[key]) || searches[key]?.busy) return
     setSearches((prev) => ({ ...prev, [key]: { busy: true, error: null } }))
     api
       .listDestinationTables(conn.id, namespace, prefix)
