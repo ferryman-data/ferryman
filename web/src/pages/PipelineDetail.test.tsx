@@ -257,6 +257,46 @@ describe('PipelineDetail', () => {
     ).toBeInTheDocument()
   })
 
+  it("compares the copied columns with the source's on request, and names the ones left out", async () => {
+    // #286: "12 of 15" needs the table's columns, which the pipeline doesn't carry.
+    stub({
+      pipeline: { ...pipeline, read_config: { columns: ['id', 'total', 'dropped_since'] } } as Pipeline,
+    })
+    const schema = vi.spyOn(api, 'streamSchema').mockResolvedValue({
+      columns: { id: 'integer', total: 'numeric', note: 'text', internal: 'text' },
+    } as never)
+    renderPage()
+    const button = await screen.findByRole('button', { name: 'Compare with the source' })
+    // Nothing is read from the source until it is asked for.
+    expect(schema).not.toHaveBeenCalled()
+    const said = button.closest('p')!.nextElementSibling!
+    expect(said).toHaveAttribute('role', 'status')
+    expect(said).toBeEmptyDOMElement()
+
+    fireEvent.click(button)
+    await waitFor(() =>
+      expect(said).toHaveTextContent(
+        "Copies 2 of the source's 4 columns. Left out: note, internal. No longer in the source: dropped_since.",
+      ),
+    )
+    expect(schema).toHaveBeenCalledWith('s1', 'orders', undefined, undefined, pipeline.id)
+  })
+
+  it('says why when the source could not be read, and offers no comparison without connections:use', async () => {
+    stub({ pipeline: { ...pipeline, read_config: { columns: ['id'] } } as Pipeline })
+    vi.spyOn(api, 'streamSchema').mockRejectedValue(new Error('connection refused'))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare with the source' }))
+    expect(await screen.findByText(/connection refused/)).toBeInTheDocument()
+    cleanup()
+
+    signInAs(['pipelines:view', 'runs:view'])
+    stub({ pipeline: { ...pipeline, read_config: { columns: ['id'] } } as Pipeline })
+    renderPage()
+    await screen.findByText(/^Copies only: id\./)
+    expect(screen.queryByRole('button', { name: 'Compare with the source' })).toBeNull()
+  })
+
   it('says how a folder is read, every setting, in the words the connector gives them', async () => {
     // #286: the file format and "File names containing" were on the edit form alone.
     stub({

@@ -895,3 +895,10 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Follows from** making dates US English in every browser, earlier the same day: that also gave every viewer a 12-hour clock, so someone on a 24-hour one read "9:46 PM" and converted each time.
 - **Now** the words and order stay US English ("Oct 12"), and the hour style is the viewer's own, read once from the browser's settings (`lib/clock.ts:VIEWER_CLOCK`): "Oct 12, 21:46" or "Oct 12, 9:46 PM". The interface has one language; which clock a person reads is not a matter of language.
 - **Tested** with the clock set each way, in a row's time, an exact time and a chart axis, and the suite passes under `LANG=de_DE.UTF-8` with `TZ=Asia/Kolkata`.
+
+## A pipeline's left-out columns, compared with the source on request (2026-11-14)
+
+- **Completes #286**, which asked for "12 of 15" with the left-out columns listed; the page listed only what is copied, since the pipeline carries nothing else.
+- **Now** the line naming the copied columns has "Compare with the source", for someone who may use connections. It reads the table's columns through the source connection and says how many of them are copied, which are left out, and which chosen columns the source no longer has.
+- **On request, never as the page opens:** it connects to the source database. A page many people open and that polls while a run is in flight would otherwise open a connection each time.
+- **The answer is a status line** that is on the page before it has anything to say; a failure to read the source shows there too, and the rest of the page is unaffected.

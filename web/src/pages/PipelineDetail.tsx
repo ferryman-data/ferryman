@@ -182,6 +182,36 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       .catch((e) => setErrorFor('connectors', loadFailed('the file settings', e)))
   }, [hasReadOptions, setErrorFor])
 
+  // Which of the source's columns are left out (#286): the pipeline carries only the ones it
+  // copies, so the rest are read from the source, when someone who may use it asks.
+  const [compared, setCompared] = useState<{ busy: boolean; said: string; failed?: boolean }>({
+    busy: false,
+    said: '',
+  })
+  const compareWithSource = async (p: Pipeline, copied: string[]) => {
+    setCompared({ busy: true, said: '' })
+    try {
+      const schema = await api.streamSchema(
+        p.source_connection_id,
+        p.stream,
+        (p.read_config as { namespace?: string } | null)?.namespace,
+        (p.read_config as { options?: ReadOptions } | null)?.options,
+        p.id,
+      )
+      const source = Object.keys(schema.columns)
+      const leftOut = source.filter((c) => !copied.includes(c))
+      const gone = copied.filter((c) => !Object.hasOwn(schema.columns, c))
+      const said = [
+        `Copies ${(copied.length - gone.length).toLocaleString('en-US')} of the source's ${source.length.toLocaleString('en-US')} columns.`,
+        leftOut.length > 0 ? `Left out: ${leftOut.join(', ')}.` : 'None is left out.',
+        gone.length > 0 ? `No longer in the source: ${gone.join(', ')}.` : '',
+      ]
+      setCompared({ busy: false, said: said.filter(Boolean).join(' ') })
+    } catch (e) {
+      setCompared({ busy: false, failed: true, said: loadFailed("the source's columns", e) })
+    }
+  }
+
   const refresh = () => {
     loadPipeline()
     loadRuns()
@@ -359,9 +389,25 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
         {/* Why a column is missing from the destination, and which files are read (#286): both
             were on the edit form alone, which needs pipelines:update. */}
         {copiedColumns && (
-          <p className="muted small" role="note">
-            Copies only: {copiedColumns.join(', ')}. Any other column of the source is left out.
-          </p>
+          <>
+            <p className="muted small" role="note">
+              Copies only: {copiedColumns.join(', ')}. Any other column of the source is left out.{' '}
+              {/* On request, never as the page opens: it connects to the source. */}
+              {can('connections:use') && (
+                <button
+                  type="button"
+                  className="link"
+                  disabled={compared.busy}
+                  onClick={() => void compareWithSource(pipeline, copiedColumns)}
+                >
+                  {compared.busy ? 'Reading the source…' : 'Compare with the source'}
+                </button>
+              )}
+            </p>
+            <p role="status" className={compared.failed ? 'error small' : 'muted small'}>
+              {compared.said}
+            </p>
+          </>
         )}
         {readSchema && readOptions && (
           <p className="muted small" role="note">
