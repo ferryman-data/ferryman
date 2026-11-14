@@ -40,6 +40,9 @@ export interface AuditEvent {
   target_name: string | null
   detail: Record<string, unknown> | null
   created_at: string
+  // Whether the target is still there, for the kinds that have a page (a pipeline, a
+  // connection, a role); null or absent for the rest. Link only on true.
+  target_exists?: boolean | null
 }
 
 export interface AuditPage {
@@ -662,9 +665,20 @@ export const api = {
   renameOrganization: (name: string) =>
     request<{ id: string; name: string }>('PATCH', '/organization', { name }),
 
-  listAudit: (params?: { action?: string; limit?: number; offset?: number }) => {
+  // `who`: part of the name of whoever acted. `since` is inclusive, `until` exclusive (ISO times).
+  listAudit: (params?: {
+    action?: string
+    who?: string
+    since?: string
+    until?: string
+    limit?: number
+    offset?: number
+  }) => {
     const q = new URLSearchParams()
     if (params?.action) q.set('action', params.action)
+    if (params?.who) q.set('who', params.who)
+    if (params?.since) q.set('since', params.since)
+    if (params?.until) q.set('until', params.until)
     if (params?.limit) q.set('limit', String(params.limit))
     if (params?.offset) q.set('offset', String(params.offset))
     const qs = q.toString()

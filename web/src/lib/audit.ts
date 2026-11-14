@@ -70,6 +70,27 @@ export function targetText(event: AuditEvent): string {
   return '—'
 }
 
+// The page of what an event was about, when it has one and is still there (the server's
+// `target_exists`), and the permission that page needs. A deleted pipeline keeps its name as text.
+export function targetPage(event: AuditEvent): { to: string; needs: string } | null {
+  if (!event.target_id || event.target_exists !== true) return null
+  if (event.target_type === 'pipeline')
+    return { to: `/pipelines/${event.target_id}`, needs: 'pipelines:view' }
+  if (event.target_type === 'connection')
+    return { to: `/connections/${event.target_id}/edit`, needs: 'connections:update' }
+  if (event.target_type === 'role') return { to: `/admin/roles/${event.target_id}`, needs: 'roles:view' }
+  return null
+}
+
+// A day picked in the viewer's own zone as the instant it starts, for the log's date range:
+// "to" is sent as the start of the day after, since the range's end is exclusive.
+export function dayStart(day: string, plusDays = 0): string | undefined {
+  const [y, m, d] = day.split('-').map(Number)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined
+  const at = new Date(y, m - 1, d + plusDays)
+  return Number.isNaN(at.getTime()) ? undefined : at.toISOString()
+}
+
 export function detailText(event: AuditEvent): string {
   const detail = event.detail
   if (!detail) return ''

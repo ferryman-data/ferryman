@@ -5,6 +5,9 @@ from sqlalchemy import func, select
 
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.db.models.audit import AuditEvent
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.role import Role
 
 log = logging.getLogger(__name__)
 
@@ -45,11 +48,45 @@ def changed_fields(body) -> dict:
 
 
 
-def list_events(db, tenant_id: uuid.UUID, limit=DEFAULT_LIMIT, offset=0, action: str | None = None) -> dict:
+_FIELDS = (
+    "id", "actor_kind", "actor_name", "action", "target_type", "target_id", "target_name", "detail", "created_at",
+)
+# The targets that have a page of their own, and where to ask whether one is still there.
+_PAGED_TARGETS = {"pipeline": Pipeline, "connection": Connection, "role": Role}
+
+
+def _existing(db, tenant_id, events) -> set[tuple[str, str]]:
+    # Which of a page's targets still exist, one query per kind of target: an event outlives
+    # what it was about, and a link to a deleted pipeline would open "not found".
+    found = set()
+    for kind, model in _PAGED_TARGETS.items():
+        ids = set()
+        for e in events:
+            if e.target_type == kind and e.target_id:
+                try:
+                    ids.add(uuid.UUID(e.target_id))
+                except ValueError:
+                    pass
+        if ids:
+            rows = db.scalars(select(model.id).where(model.tenant_id == tenant_id, model.id.in_(ids)))
+            found.update((kind, str(i)) for i in rows)
+    return found
+
+
+def list_events(
+    db, tenant_id: uuid.UUID, limit=DEFAULT_LIMIT, offset=0, action: str | None = None,
+    actor: str | None = None, since=None, until=None,
+) -> dict:
     limit, offset = page(limit, offset)
     filters = [AuditEvent.tenant_id == tenant_id]
     if action:
         filters.append(AuditEvent.action.startswith(action, autoescape=True))
+    if actor:
+        filters.append(AuditEvent.actor_name.icontains(actor, autoescape=True))
+    if since is not None:
+        filters.append(AuditEvent.created_at >= since)
+    if until is not None:
+        filters.append(AuditEvent.created_at < until)
     total = db.scalar(select(func.count()).select_from(AuditEvent).where(*filters))
     stmt = (
         select(AuditEvent)
@@ -58,4 +95,15 @@ def list_events(db, tenant_id: uuid.UUID, limit=DEFAULT_LIMIT, offset=0, action:
         .limit(limit)
         .offset(offset)
     )
-    return {"items": list(db.scalars(stmt)), "total": total or 0}
+    events = list(db.scalars(stmt))
+    existing = _existing(db, tenant_id, events)
+    items = [
+        {
+            **{f: getattr(e, f) for f in _FIELDS},
+            "target_exists": (
+                (e.target_type, e.target_id) in existing if e.target_type in _PAGED_TARGETS else None
+            ),
+        }
+        for e in events
+    ]
+    return {"items": items, "total": total or 0}

@@ -632,6 +632,9 @@ class AuditEventOut(BaseModel):
     target_name: str | None
     detail: dict | None
     created_at: datetime
+    # Whether what the event was about is still there, for the kinds of target that have a page
+    # (a pipeline, a connection, a role); None for the rest.
+    target_exists: bool | None = None
 
     model_config = {"from_attributes": True}
 

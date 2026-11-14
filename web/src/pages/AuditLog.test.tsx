@@ -1,11 +1,16 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import AuditLog from './AuditLog'
 import { api, type AuditEvent } from '../api/client'
 import { expectCardLabels } from '../test/cards'
+import { signInAs } from '../test/signIn'
+import * as csv from '../lib/csv'
 
 afterEach(() => vi.restoreAllMocks())
+beforeEach(() => {
+  signInAs('ADMIN')
+})
 
 const event = (over: Partial<AuditEvent> = {}): AuditEvent => ({
   id: 'e1',
@@ -162,6 +167,112 @@ describe('Audit log', () => {
     await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 10, offset: 0, action: 'pipeline.' }))
   })
 
+  it('filters by who acted and by a range of days, sent as the instants those days start and end', async () => {
+    // #290: "what did this person change last week" could not be asked.
+    const list = vi.spyOn(api, 'listAudit').mockResolvedValue({ items: [event()], total: 1 })
+    render(
+      <MemoryRouter initialEntries={['/audit?who=robot&from=2026-10-12&to=2026-10-18']}>
+        <AuditLog />
+      </MemoryRouter>,
+    )
+    await screen.findByText('orders-copy')
+    expect(list).toHaveBeenLastCalledWith({
+      limit: 10,
+      offset: 0,
+      action: undefined,
+      who: 'robot',
+      since: new Date(2026, 9, 12).toISOString(),
+      // The last day is included: the range ends where the next one starts.
+      until: new Date(2026, 9, 19).toISOString(),
+    })
+    expect(screen.getByRole('searchbox', { name: 'Filter by who made the change' })).toHaveValue('robot')
+    expect(screen.getByLabelText('From this day')).toHaveValue('2026-10-12')
+
+    fireEvent.change(screen.getByLabelText('To this day'), { target: { value: '' } })
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ until: undefined })))
+  })
+
+  it('links a target that still has a page, and names a deleted one as text', async () => {
+    // #290: targets were text; a link to a deleted pipeline would open "not found".
+    vi.spyOn(api, 'listAudit').mockResolvedValue({
+      items: [
+        event({ id: 'a', target_id: 'p1', target_name: 'kept', target_exists: true }),
+        event({ id: 'b', target_id: 'p2', target_name: 'gone', target_exists: false }),
+        event({
+          id: 'c',
+          target_type: 'user',
+          target_id: 'u9',
+          target_name: 'ann@x.dev',
+          target_exists: null,
+        }),
+      ],
+      total: 3,
+    })
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'kept' })).toHaveAttribute('href', '/pipelines/p1')
+    expect(screen.queryByRole('link', { name: 'gone' })).toBeNull()
+    expect(screen.getByText('gone')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'ann@x.dev' })).toBeNull()
+  })
+
+  it('gives no link to a page the viewer may not open', async () => {
+    signInAs(['audit:view'])
+    vi.spyOn(api, 'listAudit').mockResolvedValue({
+      items: [event({ target_exists: true })],
+      total: 1,
+    })
+    renderPage()
+    await screen.findByText('orders-copy')
+    expect(screen.queryByRole('link', { name: 'orders-copy' })).toBeNull()
+  })
+
+  it('downloads every event the filters match as CSV, a page at a time, and says how many', async () => {
+    // #290: there was no export for an auditor.
+    const first = Array.from({ length: 200 }, (_, i) => event({ id: `e${i}`, target_name: `t${i}` }))
+    const list = vi.spyOn(api, 'listAudit').mockImplementation(async (params) =>
+      params?.limit === 200
+        ? {
+            items: params.offset === 0 ? first : [event({ id: 'last', target_name: '=cmd()' })],
+            total: 201,
+          }
+        : { items: [event()], total: 201 },
+    )
+    const saved = vi.spyOn(csv, 'saveText').mockImplementation(() => {})
+    render(
+      <MemoryRouter initialEntries={['/audit?area=pipeline.']}>
+        <AuditLog />
+      </MemoryRouter>,
+    )
+    await screen.findByText('orders-copy')
+    fireEvent.click(screen.getByRole('button', { name: 'Download CSV' }))
+
+    await waitFor(() => expect(saved).toHaveBeenCalledTimes(1))
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ action: 'pipeline.', limit: 200, offset: 0 }))
+    expect(list).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'pipeline.', limit: 200, offset: 200 }),
+    )
+    const [name, text] = saved.mock.calls[0]
+    expect(name).toBe('ferryman-audit-log.csv')
+    expect(text.split('\r\n')).toHaveLength(203)
+    expect(text).toContain('"When (UTC)","Who","Kind","Action","Target type","Target","Target id","Details"')
+    // A name a spreadsheet would run is led by an apostrophe.
+    expect(text).toContain(`"'=cmd()"`)
+    expect(screen.getByRole('status')).toHaveTextContent('Downloaded 201 events.')
+  })
+
+  it('says so when the download fails, and saves nothing', async () => {
+    vi.spyOn(api, 'listAudit').mockImplementation(async (params) => {
+      if (params?.limit === 200) throw new Error('boom')
+      return { items: [event()], total: 1 }
+    })
+    const saved = vi.spyOn(csv, 'saveText').mockImplementation(() => {})
+    renderPage()
+    await screen.findByText('orders-copy')
+    fireEvent.click(screen.getByRole('button', { name: 'Download CSV' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/boom/))
+    expect(saved).not.toHaveBeenCalled()
+  })
+
   it('says a filter matched nothing and offers to clear it', async () => {
     vi.spyOn(api, 'listAudit').mockResolvedValue({ items: [], total: 0 })
     renderPage()
@@ -169,8 +280,8 @@ describe('Audit log', () => {
 
     await chooseArea('Runs')
 
-    expect(await screen.findByText(/No events match this filter/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
+    expect(await screen.findByText(/No events match these filters/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
     expect(await screen.findByText('No events yet')).toBeInTheDocument()
   })
 })
