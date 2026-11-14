@@ -22,7 +22,7 @@ import PipelineActions from '../components/PipelineActions'
 import { RestartButton, RestartNotice } from '../components/RestartPipeline'
 import Pagination from '../components/Pagination'
 import RouteLabel from '../components/RouteLabel'
-import Tooltip, { FullText } from '../components/Tooltip'
+import Tooltip from '../components/Tooltip'
 import RunFilters from '../components/RunFilters'
 import { useListParams } from '../lib/listParams'
 import { isActive, pipelineStatusClass, relativeTime, shortWhen, statusClass, statusLabel } from '../lib/runs'
@@ -392,9 +392,9 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
                 <dt>Primary key</dt>
                 <dd>
                   {pipeline.primary_key_columns.map((c) => (
-                    <FullText key={c} text={c}>
-                      <span className="tag accent fit">{c}</span>
-                    </FullText>
+                    <span key={c} className="tag accent fit">
+                      {c}
+                    </span>
                   ))}
                 </dd>
               </div>
@@ -402,9 +402,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
                 <div>
                   <dt>Cursor</dt>
                   <dd>
-                    <FullText text={cursor}>
-                      <span className="tag fit">{cursor}</span>
-                    </FullText>
+                    <span className="tag fit">{cursor}</span>
                   </dd>
                 </div>
               )}

@@ -244,7 +244,7 @@ describe('PipelineDetail', () => {
     expect([...lists[3].querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Description'])
   })
 
-  it('shows a key or cursor column in a tag that gives way to its group', async () => {
+  it('shows a key or cursor column whole, in a tag that wraps within its group', async () => {
     stub({
       pipeline: {
         ...pipeline,

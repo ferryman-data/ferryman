@@ -2765,13 +2765,15 @@ td.empty .empty-action {
   gap: var(--space-2);
   align-items: center;
 }
-/* A tag that gives way to its container: cut with an ellipsis where a plain one would overflow. */
+/* A tag that gives way to its container: a name longer than its column breaks onto further
+   lines inside the tag, so all of it shows, to a keyboard, a touch screen and a printer alike.
+   Never cut: a reveal on hover reaches none of those. */
 .tag.fit {
-  display: inline-block;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  line-height: var(--lh-base);
+  height: auto;
+  min-height: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .detail-card .health {
   display: flex;

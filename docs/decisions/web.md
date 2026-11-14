@@ -959,3 +959,9 @@ All five findings were real.
 - **The page loads in its own shape** (`components/PipelineDetailSkeleton`), chosen over the six generic bars every detail page shows, which here read as half finished: the header's buttons (as many as the viewer's permissions will give), the card's route, three groups and totals, and the run history's table. Its headings ("Pipelines", "Run history") are the loaded page's own, in the same place. A failed load still shows `PageState` with the error. The other detail and edit pages keep the generic block.
 - **Not done:** the guide's screenshot of this page (`docs/site/screenshots/pipeline-detail.png`) shows the old card; `npm run screenshots` needs a running stack. The skeleton shows no charts, since most pipelines' first paint has none yet.
 - **Checked here:** lint, format, type check, 1,281 tests, build; screenshots of the loaded page at 1440px and 390px, the skeleton, and the loading select.
+
+## Review of #381 (Copilot): a long column name wraps, it is never cut (2026-11-14)
+
+- **Both findings were real, and one cause.** A key or cursor column longer than its group was cut with an ellipsis and shown whole on hover (`FullText`). A keyboard has no hover, nor has a touch screen, and a printed page kept the cut: for someone who may not open the edit form, the end of the name was nowhere.
+- **Now the name breaks onto further lines inside its tag** (`.tag.fit`: `overflow-wrap: anywhere`, its height its content's), so all of it shows everywhere, with nothing to reveal. `FullText` is gone from the page. It stays right for a table cell, where a row can't grow and the whole value is a click away in the row's details; here there was room to grow and no other place to read the name.
+- **Checked here:** at 390px, `order_line_reference_number` shows on two lines inside its tag, and the page still has no sideways scroll; at 1440px each name is on one line.
