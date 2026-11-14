@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.26.0](https://github.com/ferryman-data/ferryman/compare/v0.25.0...v0.26.0) (2026-11-14)
+
+
+### Features
+
+* filter pipelines by status and connection, and GET /pipelines by status and name ([83d08a7](https://github.com/ferryman-data/ferryman/commit/83d08a7acc32880fbca4dbc9a33bdf164cae4fae)), closes [#290](https://github.com/ferryman-data/ferryman/issues/290)
+* filter sent alerts by status and follow a pending one ([7444b4d](https://github.com/ferryman-data/ferryman/commit/7444b4d4436ac1eb9b4d503b77b66296a2d3b0e1)), closes [#290](https://github.com/ferryman-data/ferryman/issues/290)
+* filter the audit log by person and date, link its targets and download it as CSV ([fc749fc](https://github.com/ferryman-data/ferryman/commit/fc749fc6383ce9940491c63f7cf1c3e78350e522)), closes [#290](https://github.com/ferryman-data/ferryman/issues/290)
+* refresh and search the Catalog ([39c15cf](https://github.com/ferryman-data/ferryman/commit/39c15cf58453cf44b33716b1f379633d41a4e464)), closes [#289](https://github.com/ferryman-data/ferryman/issues/289)
+* show which pipelines use a connection ([0d431da](https://github.com/ferryman-data/ferryman/commit/0d431da7c39d21fbf43ab0e45df8637c58927a7d)), closes [#287](https://github.com/ferryman-data/ferryman/issues/287)
+* **web:** compare a pipeline's copied columns with the source on request ([a2ef948](https://github.com/ferryman-data/ferryman/commit/a2ef948525b02aee43e1b57a347ad68d63022b36)), closes [#286](https://github.com/ferryman-data/ferryman/issues/286)
+* **web:** copy a run's id and error from its expanded row ([3063752](https://github.com/ferryman-data/ferryman/commit/3063752104b591f7824d3b44a2971a8894af7301)), closes [#291](https://github.com/ferryman-data/ferryman/issues/291)
+* **web:** filter the connections and users lists by name ([081e3ef](https://github.com/ferryman-data/ferryman/commit/081e3efeb710c83ea5273cb2bde2e70c829cb10d)), closes [#290](https://github.com/ferryman-data/ferryman/issues/290)
+* **web:** keep list filters and the page in the address ([cc40651](https://github.com/ferryman-data/ferryman/commit/cc40651d752280d241823519593924bb77f216c2)), closes [#285](https://github.com/ferryman-data/ferryman/issues/285)
+* **web:** show the columns a pipeline copies and how it reads its files on its page ([e9e7ec5](https://github.com/ferryman-data/ferryman/commit/e9e7ec5fd08acd36c05bc20c6448416fec0e1222)), closes [#286](https://github.com/ferryman-data/ferryman/issues/286)
+* **web:** sort the pipelines list from its column headings ([c2b5a94](https://github.com/ferryman-data/ferryman/commit/c2b5a94c20e188b7572c61d464b9faae4f12545c)), closes [#290](https://github.com/ferryman-data/ferryman/issues/290)
+
+
+### Bug fixes
+
+* answer the review of [#364](https://github.com/ferryman-data/ferryman/issues/364) ([0357b09](https://github.com/ferryman-data/ferryman/commit/0357b09dabeecd1c7cbc8a1ef7de4aa755d12995))
+* **api:** stop telling users to repoint a pipeline, which can't be done ([6ecad1e](https://github.com/ferryman-data/ferryman/commit/6ecad1ed495ce95937db9baae75fb3edf0ab232f))
+* name a connection the viewer may not use in the audit log without linking it ([6697182](https://github.com/ferryman-data/ferryman/commit/6697182032dd27e10ada5f8e6e1335a22df48666))
+* **web:** ask about a pending alert every 15 seconds, not every 3 ([3615571](https://github.com/ferryman-data/ferryman/commit/3615571a727caa537f3ad9078729738c45ee9b6d))
+* **web:** format numbers and dates as US English in every browser ([e764d69](https://github.com/ferryman-data/ferryman/commit/e764d69b6a79ce91dc5e8999b1fc2bb19203c718))
+* **web:** leave a page's header actions out of a print ([ad075ae](https://github.com/ferryman-data/ferryman/commit/ad075ae484e1ecd5b0c01aed1874dcae64c5a7a4))
+* **web:** show the sort list wherever a sorting heading is hidden, with every order ([baa9279](https://github.com/ferryman-data/ferryman/commit/baa92799a64ec4938c62ca650a9e31f30b9306b3))
+* **web:** show times on the viewer's own 12- or 24-hour clock ([38dbfb4](https://github.com/ferryman-data/ferryman/commit/38dbfb4ddc50a877d402b2bf7da0e820e082b6b0))
+* **web:** take only a page a number can hold, and sort pipelines from a list on a phone ([bd275e4](https://github.com/ferryman-data/ferryman/commit/bd275e41c3c15febe8fd8ec7befef952a2976443))
+
 ## [0.25.0](https://github.com/ferryman-data/ferryman/compare/v0.24.2...v0.25.0) (2026-11-14)
 
 
