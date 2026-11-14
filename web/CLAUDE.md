@@ -171,13 +171,13 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 ## Design system (`src/index.css`; why: `docs/decisions/design-system.md`)
 
 - **Tokens:** every value comes from the token scales in the `:root` and `:root[data-theme='light']` blocks at the top of `index.css`. A literal is a bug, and Stylelint (`.stylelintrc.json`) fails on these:
-  - a color literal (hex, named or a color function) outside the token blocks;
-  - a length on padding, margin or gap;
-  - a length on `font-size`, `line-height` or `border-radius`;
-  - a `font-weight` or `font-family` that isn't a token;
-  - `outline: none` (or `0`).
+  - a color literal (hex, named or a color function, `color()` and `light-dark()` included; `color-mix()` of tokens is fine) outside the token blocks;
+  - a length, a percentage or a viewport or character unit on padding, margin or gap (`grid-gap` too);
+  - the same on `font-size` or `line-height`, and a length on a radius, physical or logical;
+  - a `font-weight` or `font-family` that isn't a token, and the `font` shorthand except `font: inherit`;
+  - an outline removed by any spelling: `none`, a zero width or `transparent`, in `outline`, `outline-style`, `outline-width` or `outline-color`.
 - **Allowed literals:** border and outline widths (`1px`, `2px`), component dimensions and breakpoints.
-- **Exceptions:** an exception needs a `stylelint-disable-next-line <rule> -- <reason>` comment saying why.
+- **Exceptions:** an exception needs a `stylelint-disable-next-line <rule> -- <reason>` comment saying why. Stylelint fails on one with no reason, and on one that no longer disables anything. `src/stylelint.test.ts` holds a case for each line above: add one with a rule.
 - **Scales:**
   - spacing `--space-1…12` on a 4px grid;
   - type pairs `--fs-sm/--lh-sm` 12/16, `--fs-base` 14/20, `--fs-md` 16/24, `--fs-lg` 18/24, `--fs-xl` 22/28, `--fs-2xl` 28/32. A rule that sets a size sets its line-height;

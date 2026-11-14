@@ -2808,6 +2808,7 @@ td.empty .empty-action {
 .lineage.cols-2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   /* Two columns as wide as three would be: the lines between them don't need half the card. */
+  /* stylelint-disable-next-line declaration-property-unit-disallowed-list -- a share of the diagram's width, not a spacing */
   column-gap: 25%;
 }
 .lineage.cols-3 {

@@ -159,3 +159,11 @@ Issue #143, from the 2026-10-28 full-stack review.
 - **Both formats** are built (`woff2` and `woff`), as the packages' stylesheets name them. Only `woff2` is ever fetched by a browser that can run the app; dropping `woff` would mean writing the `@font-face` rules ourselves.
 - **The license** (SIL Open Font License 1.1) asks to travel with the fonts: each family's is served at `/licenses/`, and a test fails if a package upgrade changes its copy.
 - **Measured** in Chromium against the built app: the only host asked is the app's own; the sign-in page fetches four files (Sans 400, 500, 600 and Mono 400, Latin), about 24 kB each, and `document.fonts` reports them loaded.
+
+## Stylelint enforces what the rule says (2026-11-14)
+
+- **Found in** the second review pass (#321), by probing the config with a scratch file. The stylesheet passed, but the config let through what `web/CLAUDE.md` says it fails: the `font` shorthand (`font: 700 13px/1.2 Arial` sets four values, none a token), an outline removed as `outline: 0 none`, `outline-width: 0` or `outline-color: transparent`, a disable comment with no reason, the `color()` and `light-dark()` functions, `ch`, `vw` and `%` on spacing, `grid-gap` and the logical radii.
+- **Now** each is refused. The `font` shorthand is allowed only as `font: inherit`, the reset five controls use. `reportDescriptionlessDisables` and `reportNeedlessDisables` are on, so an exception says why and goes when it is no longer one.
+- **Percentages and viewport or character units on spacing are refused too.** Spacing is the 4px scale; a share of a width is a layout decision and takes a disable comment saying so. One declaration needed it: the Data flow diagram's 25% column gap.
+- **Component dimensions stay free:** `width`, `min-height` and the like take any unit, as the rule's "allowed literals" says.
+- **A test holds it** (`src/stylelint.test.ts`): one case per line of the rule, run through Stylelint with the repository's config, and a few that must pass. The issue's probes are its first cases.
