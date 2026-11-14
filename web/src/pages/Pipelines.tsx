@@ -16,6 +16,7 @@ import { FullText } from '../components/Tooltip'
 import { SourceIcon } from '../components/ConnectorIcon'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
+import NameFilter from '../components/NameFilter'
 import Select from '../components/Select'
 import { standing } from '../lib/dataFlow'
 import { useListParams } from '../lib/listParams'
@@ -102,17 +103,11 @@ export default function Pipelines() {
       </div>
       {error && <ErrorText>{error}</ErrorText>}
       <div className="table-filters">
-        {/* A visible name, like the other filters; the accessible name contains it. */}
-        <label className="pager-filter">
-          <span>Name</span>
-          <input
-            type="search"
-            className="name-filter"
-            aria-label="Filter pipelines by name"
-            value={filter}
-            onChange={(e) => url.set({ name: e.target.value })}
-          />
-        </label>
+        <NameFilter
+          ariaLabel="Filter pipelines by name"
+          value={filter}
+          onChange={(v) => url.set({ name: v })}
+        />
         <div className="pager-filter">
           <span>Status</span>
           <Select

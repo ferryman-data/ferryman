@@ -14,6 +14,8 @@ import { connectorName, namespaceLabel } from '../lib/connectors'
 import { useErrorSlots } from '../lib/errorSlots'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
+import NameFilter from '../components/NameFilter'
+import { useListParams } from '../lib/listParams'
 
 const ROLE_WORDS = { source: 'Source', destination: 'Destination' } as const
 
@@ -29,6 +31,8 @@ export default function Connections() {
   // Which pipelines use each connection is the server's answer, given only to someone who may
   // see pipelines (#287).
   const showPipelines = can('pipelines:view')
+  const url = useListParams()
+  const nameFilter = url.get('name')
   const columns = showPipelines ? 7 : 6
   const navigate = useNavigate()
   const [connections, setConnections] = useState<Connection[] | null>(null)
@@ -104,6 +108,9 @@ export default function Connections() {
   }
 
   const usedBy = pendingDelete?.pipelines ?? []
+  const shown = (connections ?? []).filter((c) =>
+    c.name.toLowerCase().includes(nameFilter.trim().toLowerCase()),
+  )
   return (
     <div>
       <div className="page-head">
@@ -119,6 +126,13 @@ export default function Connections() {
       </div>
       {error && <ErrorText>{error}</ErrorText>}
 
+      <div className="table-filters">
+        <NameFilter
+          ariaLabel="Filter connections by name"
+          value={nameFilter}
+          onChange={(v) => url.set({ name: v })}
+        />
+      </div>
       <div className="table-scroll">
         <table className="grid">
           <thead>
@@ -133,7 +147,7 @@ export default function Connections() {
             </tr>
           </thead>
           <tbody>
-            {(connections ?? []).map((c) => {
+            {shown.map((c) => {
               const isTesting = testing.has(c.id)
               // A restricted connection the user may not use is listed, but not editable or testable.
               const editable = canEdit && c.usable
@@ -242,6 +256,13 @@ export default function Connections() {
                   Loading…
                 </td>
               </tr>
+            )}
+            {connections && connections.length > 0 && shown.length === 0 && (
+              <EmptyRow
+                colSpan={columns}
+                title={`No connections match “${nameFilter}”`}
+                clear={{ label: 'Clear filter', onClick: () => url.set({ name: null }) }}
+              />
             )}
             {listStatus(connections, errors.connections ?? null) === 'empty' && (
               <EmptyRow colSpan={columns} title="No connections yet">

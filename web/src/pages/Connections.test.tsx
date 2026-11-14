@@ -310,6 +310,21 @@ describe('Connections page', () => {
     expect(within(dialog).getByRole('button', { name: 'Delete' })).toBeEnabled()
   })
 
+  it('filters the list by name, and offers to clear a filter that matches nothing', async () => {
+    // #290: the list had no filter at all.
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg, { ...pg, id: 'c2', name: 'warehouse' }])
+    renderPage()
+    await screen.findByText('warehouse')
+    const filter = screen.getByRole('searchbox', { name: 'Filter connections by name' })
+    fireEvent.change(filter, { target: { value: 'WARE' } })
+    expect(screen.queryByText('localhost')).toBeNull()
+    expect(screen.getByText('warehouse')).toBeInTheDocument()
+    fireEvent.change(filter, { target: { value: 'zzz' } })
+    expect(screen.getByText('No connections match “zzz”')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
+    expect(screen.getByText('localhost')).toBeInTheDocument()
+  })
+
   it('reports the server reason when the connection is in use', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
     vi.spyOn(api, 'deleteConnection').mockRejectedValue(
