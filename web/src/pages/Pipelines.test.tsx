@@ -165,6 +165,55 @@ describe('Pipelines page', () => {
     expect(document.body.querySelector('.tip-bubble')).toHaveTextContent('src.orders → dst.orders_copy')
   })
 
+  it('filters by how a pipeline stands and by a connection it uses, from the address too', async () => {
+    // #290: "which are failing", "which are paused" and "which use this connection" could not
+    // be asked; #287's count on the connections list links here with ?connection=.
+    const run = (status: string) => ({ id: 'r', status, queued_at: null, completed_at: null })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline({ id: 'a', name: 'failing-one', last_run: run('FAILED') }),
+      pipeline({ id: 'b', name: 'running-one', last_run: run('RUNNING') }),
+      pipeline({ id: 'c', name: 'paused-one', status: 'PAUSED', last_run: run('FAILED') }),
+      pipeline({
+        id: 'd',
+        name: 'other-conn',
+        source_connection_id: 's2',
+        source_connection_name: 'Lake',
+        last_run: run('SUCCEEDED'),
+      }),
+    ])
+    const names = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.querySelector('a.link')?.textContent)
+    render(
+      <MemoryRouter initialEntries={['/pipelines?connection=s2']}>
+        <ToastProvider>
+          <Pipelines />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(names()).toEqual(['other-conn']))
+
+    const pick = async (filter: string, option: string) => {
+      fireEvent.click(screen.getByRole('combobox', { name: filter }))
+      fireEvent.click(await screen.findByRole('option', { name: option }))
+    }
+    await pick('Filter by connection', 'Any connection')
+    await pick('Filter by status', 'Failing')
+    // Paused says so before its last run: it is not "failing".
+    await waitFor(() => expect(names()).toEqual(['failing-one']))
+    await pick('Filter by status', 'Running')
+    await waitFor(() => expect(names()).toEqual(['running-one']))
+    await pick('Filter by status', 'Paused')
+    await waitFor(() => expect(names()).toEqual(['paused-one']))
+
+    await pick('Filter by connection', 'Lake')
+    expect(await screen.findByText('No pipelines match these filters')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(names()).toHaveLength(4))
+  })
+
   it('filters the list by name', async () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([
       pipeline(),

@@ -1,10 +1,11 @@
 import uuid
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from fastapi.responses import JSONResponse
 
 from ferryman.api import audit, connection_access as access, pipelines as svc
 from ferryman.api.deps import get_fernet, get_session, require
+from ferryman.enums import PipelineStatus
 from ferryman.api.schemas import (
     PipelineCreate,
     PipelineOut,
@@ -39,8 +40,15 @@ def validate(
 
 
 @router.get("/pipelines", response_model=list[PipelineOut])
-def list_pipelines(actor=Depends(require("pipelines:view")), db=Depends(get_session)):
-    return svc.list_pipelines(db, actor.tenant_id)
+def list_pipelines(
+    status: PipelineStatus | None = None,
+    name: str | None = Query(None, max_length=255),
+    actor=Depends(require("pipelines:view")),
+    db=Depends(get_session),
+):
+    # Filters for a caller that wants part of the list (#273). The answer stays a bare array,
+    # whole: a deployment's pipelines are a bounded list.
+    return svc.list_pipelines(db, actor.tenant_id, status, name)
 
 
 @router.get("/pipelines/{pipeline_id}", response_model=PipelineOut)

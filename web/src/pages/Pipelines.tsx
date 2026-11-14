@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
@@ -16,13 +16,30 @@ import { FullText } from '../components/Tooltip'
 import { SourceIcon } from '../components/ConnectorIcon'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
+import Select from '../components/Select'
+import { standing } from '../lib/dataFlow'
+import { useListParams } from '../lib/listParams'
+
+// How a pipeline stands, as the Data flow page words it (`standing`): one rule for "failing" and
+// "running" on both.
+const STANDINGS: Record<string, (p: Pipeline) => boolean> = {
+  failing: (p) => standing({ status: p.status, last_run: p.last_run ?? null }).tone === 'fail',
+  running: (p) => standing({ status: p.status, last_run: p.last_run ?? null }).tone === 'running',
+  paused: (p) => p.status === 'PAUSED',
+  disabled: (p) => p.status === 'DISABLED',
+}
 
 export default function Pipelines() {
   const can = useCan()
   const navigate = useNavigate()
   const [pipelines, setPipelines] = useState<Pipeline[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [filter, setFilter] = useState('')
+  // In the address, so the connections list can link here filtered to one connection, and Back
+  // from a pipeline returns to the filtered list (#285, #290).
+  const url = useListParams()
+  const filter = url.get('name')
+  const standingFilter = url.get('status')
+  const connectionId = url.get('connection')
 
   const beginRequest = useLatestRequest()
   const load = () => {
@@ -48,7 +65,27 @@ export default function Pipelines() {
   )
 
   const needle = filter.trim().toLowerCase()
-  const shown = (pipelines ?? []).filter((p) => p.name.toLowerCase().includes(needle))
+  const shown = (pipelines ?? []).filter(
+    (p) =>
+      p.name.toLowerCase().includes(needle) &&
+      (!standingFilter || STANDINGS[standingFilter]?.(p) !== false) &&
+      (!connectionId ||
+        p.source_connection_id === connectionId ||
+        p.destination_connection_id === connectionId),
+  )
+  // The connections the listed pipelines use, by name: no second request, and nothing the viewer
+  // couldn't already read off the rows.
+  const connections = useMemo(() => {
+    const byId = new Map<string, string>()
+    for (const p of pipelines ?? []) {
+      byId.set(p.source_connection_id, p.source_connection_name ?? 'Unknown connection')
+      byId.set(p.destination_connection_id, p.destination_connection_name ?? 'Unknown connection')
+    }
+    return [...byId]
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label))
+  }, [pipelines])
+  const filtered = Boolean(needle || standingFilter || connectionId)
 
   return (
     <div>
@@ -73,9 +110,35 @@ export default function Pipelines() {
             className="name-filter"
             aria-label="Filter pipelines by name"
             value={filter}
-            onChange={(e) => setFilter(e.target.value)}
+            onChange={(e) => url.set({ name: e.target.value })}
           />
         </label>
+        <div className="pager-filter">
+          <span>Status</span>
+          <Select
+            ariaLabel="Filter by status"
+            value={standingFilter}
+            placeholder="Any status"
+            options={[
+              { value: '', label: 'Any status' },
+              { value: 'failing', label: 'Failing' },
+              { value: 'running', label: 'Running' },
+              { value: 'paused', label: 'Paused' },
+              { value: 'disabled', label: 'Disabled' },
+            ]}
+            onChange={(v) => url.set({ status: v })}
+          />
+        </div>
+        <div className="pager-filter">
+          <span>Connection</span>
+          <Select
+            ariaLabel="Filter by connection"
+            value={connectionId}
+            placeholder="Any connection"
+            options={[{ value: '', label: 'Any connection' }, ...connections]}
+            onChange={(v) => url.set({ connection: v })}
+          />
+        </div>
       </div>
       <div className="table-scroll">
         <table className="grid">
@@ -164,8 +227,15 @@ export default function Pipelines() {
             {pipelines && pipelines.length > 0 && shown.length === 0 && (
               <EmptyRow
                 colSpan={7}
-                title={`No pipelines match “${filter}”`}
-                clear={{ label: 'Clear filter', onClick: () => setFilter('') }}
+                title={
+                  needle && !standingFilter && !connectionId
+                    ? `No pipelines match “${filter}”`
+                    : 'No pipelines match these filters'
+                }
+                clear={{
+                  label: filtered && (standingFilter || connectionId) ? 'Clear filters' : 'Clear filter',
+                  onClick: () => url.set({ name: null, status: null, connection: null }),
+                }}
               />
             )}
             {listStatus(pipelines, error) === 'empty' && (

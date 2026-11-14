@@ -589,8 +589,13 @@ def create_pipeline(session, tenant_id, payload) -> dict:
     return _one(session, row)
 
 
-def list_pipelines(session, tenant_id) -> list[dict]:
-    rows = session.scalars(select(Pipeline).where(Pipeline.tenant_id == tenant_id)).all()
+def list_pipelines(session, tenant_id, status=None, name=None) -> list[dict]:
+    query = select(Pipeline).where(Pipeline.tenant_id == tenant_id)
+    if status is not None:
+        query = query.where(Pipeline.status == status)
+    if name:
+        query = query.where(Pipeline.name.icontains(name, autoescape=True))
+    rows = session.scalars(query).all()
     latest = _latest_runs(session, [p.id for p in rows])
     places = _places(session, rows)
     return [_serialize(p, latest.get(p.id), *places[p.id]) for p in rows]
