@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.24.2](https://github.com/ferryman-data/ferryman/compare/v0.24.1...v0.24.2) (2026-11-13)
+
+
+### Bug fixes
+
+* fit an open Select or folder list to the room beside its control ([9d05653](https://github.com/ferryman-data/ferryman/commit/9d05653361b21e12b0cc5e731c49bb2a1449e256)), closes [#281](https://github.com/ferryman-data/ferryman/issues/281)
+* keep the permission tiles, a long email and a fractional width inside the layout ([eed0a76](https://github.com/ferryman-data/ferryman/commit/eed0a768255dfea3d61b2039863e86ba1c93d67c)), closes [#322](https://github.com/ferryman-data/ferryman/issues/322)
+* show no count on Overview before its data loads, or after it failed to ([42fc851](https://github.com/ferryman-data/ferryman/commit/42fc85164b43cbe4a52e6e2a17c73f461b3a5e03)), closes [#277](https://github.com/ferryman-data/ferryman/issues/277)
+* start the app when the browser blocks storage ([9aa4f3a](https://github.com/ferryman-data/ferryman/commit/9aa4f3ab0d1c5edfb2b87ba8745bd281d1db691c)), closes [#278](https://github.com/ferryman-data/ferryman/issues/278)
+* **web:** Data flow suits a phone, keeps an opened table open, and words its note for the keyboard ([5f44ff0](https://github.com/ferryman-data/ferryman/commit/5f44ff0118074c55bdc2c95a12c438d453efafb7)), closes [#313](https://github.com/ferryman-data/ferryman/issues/313)
+* **web:** keep the permission status line mounted, and read the theme from the page without storage ([23764fa](https://github.com/ferryman-data/ferryman/commit/23764fa8a87d468affbecefb64561486d2a56e6f))
+* **web:** role and cloud credential forms say why they are blocked and what a tick moved ([fabf1f6](https://github.com/ferryman-data/ferryman/commit/fabf1f6a2a2d6f848b49ae926c97e2d6616d4387)), closes [#314](https://github.com/ferryman-data/ferryman/issues/314)
+* **web:** the pipeline edit form says why Save is disabled, and submits on Enter ([209f5a2](https://github.com/ferryman-data/ferryman/commit/209f5a22c8d0d45a54c96aecd0631a308a0b1439)), closes [#279](https://github.com/ferryman-data/ferryman/issues/279)
+* **web:** the restart dialog offers a past run only from a list on screen ([7e60858](https://github.com/ferryman-data/ferryman/commit/7e6085892817e9935489120625522cb043c396f2)), closes [#312](https://github.com/ferryman-data/ferryman/issues/312)
+
 ## [0.24.1](https://github.com/ferryman-data/ferryman/compare/v0.24.0...v0.24.1) (2026-11-13)
 
 
