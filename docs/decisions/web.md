@@ -881,3 +881,11 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Audit log:** a Who filter and a From/To range of days, sent to the server. A day is the viewer's own: From is the instant it starts, To the instant the next day starts, since the server's end is exclusive. A target that still has a page is a link (the server's `target_exists`), for someone who may open that page.
 - **Download CSV** saves every event the filters match, not the page on screen, read 200 at a time, the newest 10,000 at most, and says how many it saved. A cell a spreadsheet would run as a formula is led by an apostrophe, and the file starts with a byte-order mark so a spreadsheet reads it as UTF-8. Checked in Chromium under the web image's content security policy: a download from a `blob:` URL is saved and refused by nothing.
 - **Alerts:** the sent alerts filter by status (Not delivered, Pending, Sent), asked of the server since the list is paged, with its paging in the address. A listed delivery that is pending is followed as a run in flight is (`usePolling`), and the polling stops once none is. A delivery waiting out a long backoff keeps the page polling every three seconds until it is sent or given up on.
+
+## The pipelines list sorts from its column headings (2026-11-14)
+
+- **Asked for** after #290, which noted the list "can't be sorted by last run": column headings, not a separate sort control.
+- **Now** Name, Read, Write and Last run are buttons in their headings (`components/SortHeader`). The first press sorts names from A and the last run from the newest, the second reverses it, the third puts back the order the server gave. `aria-sort` on the heading says the order; an arrow shows it. The sort is in the address with the filters.
+- **A pipeline that never ran is last** in both directions of Last run: "oldest first" is about runs, and it has none.
+- **Not Route or Schedule:** a route is two places and a schedule a sentence; neither has one order a reader would expect.
+- **Not the Runs table.** It is paged by the server, so sorting it here would reorder the ten rows on screen and read as the whole history in order. Sorting it needs a parameter on the API.

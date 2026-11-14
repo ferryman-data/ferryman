@@ -18,6 +18,8 @@ import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import NameFilter from '../components/NameFilter'
 import Select from '../components/Select'
+import SortHeader from '../components/SortHeader'
+import { nextSort, type SortDir } from '../lib/sort'
 import { standing } from '../lib/dataFlow'
 import { useListParams } from '../lib/listParams'
 
@@ -28,6 +30,35 @@ const STANDINGS: Record<string, (p: Pipeline) => boolean> = {
   running: (p) => standing({ status: p.status, last_run: p.last_run ?? null }).tone === 'running',
   paused: (p) => p.status === 'PAUSED',
   disabled: (p) => p.status === 'DISABLED',
+}
+
+// When a pipeline last ran, for sorting; none for one that never has.
+const lastRan = (p: Pipeline) => {
+  const at = p.last_run?.queued_at ?? p.last_run?.completed_at
+  return at ? new Date(at).getTime() : null
+}
+const byText = (text: (p: Pipeline) => string) => (dir: SortDir) => (a: Pipeline, b: Pipeline) =>
+  (dir === 'asc' ? 1 : -1) * text(a).localeCompare(text(b), 'en-US', { sensitivity: 'base' }) ||
+  a.name.localeCompare(b.name, 'en-US')
+
+// The columns that sort the list, each with the order its first press gives: names from A, the
+// last run from the newest. A pipeline that never ran comes last either way.
+const SORTS: Record<
+  string,
+  { first: SortDir; compare: (dir: SortDir) => (a: Pipeline, b: Pipeline) => number }
+> = {
+  name: { first: 'asc', compare: byText((p) => p.name) },
+  read: { first: 'asc', compare: byText((p) => p.read_strategy) },
+  write: { first: 'asc', compare: byText((p) => p.write_mode) },
+  last_run: {
+    first: 'desc',
+    compare: (dir) => (a, b) => {
+      const [x, y] = [lastRan(a), lastRan(b)]
+      if (x === null || y === null)
+        return x === y ? a.name.localeCompare(b.name, 'en-US') : x === null ? 1 : -1
+      return (dir === 'asc' ? x - y : y - x) || a.name.localeCompare(b.name, 'en-US')
+    },
+  },
 }
 
 export default function Pipelines() {
@@ -73,6 +104,23 @@ export default function Pipelines() {
       (!connectionId ||
         p.source_connection_id === connectionId ||
         p.destination_connection_id === connectionId),
+  )
+  // Sorted in the browser: the list is whole. Unsorted is the order the server gave.
+  const sortKey = url.get('sort')
+  const sort = Object.hasOwn(SORTS, sortKey)
+    ? { key: sortKey, dir: (url.get('dir') === 'desc' ? 'desc' : 'asc') as SortDir }
+    : null
+  const rows = sort ? [...shown].sort(SORTS[sort.key].compare(sort.dir)) : shown
+  const heading = (key: string, label: string, className?: string) => (
+    <SortHeader
+      label={label}
+      className={className}
+      dir={sort?.key === key ? sort.dir : null}
+      onSort={() => {
+        const next = nextSort(sort, key, SORTS[key].first)
+        url.set({ sort: next?.key ?? null, dir: next?.dir === 'desc' ? 'desc' : null })
+      }}
+    />
   )
   // The connections the listed pipelines use, by name: no second request, and nothing the viewer
   // couldn't already read off the rows.
@@ -139,17 +187,17 @@ export default function Pipelines() {
         <table className="grid">
           <thead>
             <tr>
-              <th className="grow">Name</th>
+              {heading('name', 'Name', 'grow')}
               <th className="opt-col">Route</th>
-              <th className="wide-col">Read</th>
-              <th className="wide-col">Write</th>
+              {heading('read', 'Read', 'wide-col')}
+              {heading('write', 'Write', 'wide-col')}
               <th className="opt-col">Schedule</th>
-              <th>Last run</th>
+              {heading('last_run', 'Last run')}
               <th className="actions-cell" />
             </tr>
           </thead>
           <tbody>
-            {shown.map((p) => (
+            {rows.map((p) => (
               <tr
                 key={p.id}
                 className="clickable"

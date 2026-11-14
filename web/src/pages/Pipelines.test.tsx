@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
 import { expectCardLabels } from '../test/cards'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import Pipelines from './Pipelines'
 import { api, type Pipeline } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
@@ -212,6 +212,57 @@ describe('Pipelines page', () => {
     expect(await screen.findByText('No pipelines match these filters')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
     await waitFor(() => expect(names()).toHaveLength(4))
+  })
+
+  it('sorts by a column from its heading, says the order, and keeps it in the address', async () => {
+    // #290: the list could not be sorted by last run, or at all.
+    const run = (queued_at: string) => ({ id: 'r', status: 'SUCCEEDED', queued_at, completed_at: null })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline({ id: 'b', name: 'beta', last_run: run('2026-11-10T10:00:00Z') }),
+      pipeline({ id: 'n', name: 'never' }),
+      pipeline({ id: 'a', name: 'Alpha', last_run: run('2026-11-12T10:00:00Z') }),
+    ])
+    let search = ''
+    const Where = () => {
+      search = useLocation().search
+      return null
+    }
+    render(
+      <MemoryRouter initialEntries={['/pipelines']}>
+        <ToastProvider>
+          <Pipelines />
+          <Where />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    const names = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.querySelector('a.link')?.textContent)
+    // Unsorted is the order the server gave.
+    await waitFor(() => expect(names()).toEqual(['beta', 'never', 'Alpha']))
+    const lastRun = screen.getByRole('columnheader', { name: 'Last run' })
+    expect(lastRun).not.toHaveAttribute('aria-sort')
+
+    // Newest first on the first press; a pipeline that never ran is last either way.
+    fireEvent.click(within(lastRun).getByRole('button', { name: 'Last run' }))
+    expect(names()).toEqual(['Alpha', 'beta', 'never'])
+    expect(lastRun).toHaveAttribute('aria-sort', 'descending')
+    expect(search).toBe('?sort=last_run&dir=desc')
+    fireEvent.click(within(lastRun).getByRole('button', { name: 'Last run' }))
+    expect(names()).toEqual(['beta', 'Alpha', 'never'])
+    expect(lastRun).toHaveAttribute('aria-sort', 'ascending')
+    // A third press puts the server's order back.
+    fireEvent.click(within(lastRun).getByRole('button', { name: 'Last run' }))
+    expect(names()).toEqual(['beta', 'never', 'Alpha'])
+    expect(search).toBe('')
+
+    // Names sort without regard to case, from A first.
+    fireEvent.click(screen.getByRole('button', { name: 'Name' }))
+    expect(names()).toEqual(['Alpha', 'beta', 'never'])
+    expect(screen.getByRole('columnheader', { name: 'Name' })).toHaveAttribute('aria-sort', 'ascending')
+    expect(lastRun).not.toHaveAttribute('aria-sort')
   })
 
   it('filters the list by name', async () => {
