@@ -352,14 +352,19 @@ describe('Alerts follows a delivery waiting to be sent', () => {
     await screen.findByText('Pending')
     expect(list).toHaveBeenCalledTimes(1)
 
+    // Every 15 seconds, not a run's 3: a send waiting out a backoff changes nothing in between.
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(3000)
+      await vi.advanceTimersByTimeAsync(14_000)
+    })
+    expect(list).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
     })
     expect(await screen.findByText('Sent')).toBeInTheDocument()
     expect(list).toHaveBeenCalledTimes(2)
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(9000)
+      await vi.advanceTimersByTimeAsync(45_000)
     })
     expect(list).toHaveBeenCalledTimes(2)
   })

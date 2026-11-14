@@ -41,6 +41,9 @@ const STATUS: Record<AlertDelivery['status'], [string, string]> = {
   failed: ['pill fail', 'Not delivered'],
 }
 
+// How often a pending delivery is asked about.
+const PENDING_POLL_MS = 15_000
+
 const isDeliveryStatus = (v: string) => Object.hasOwn(STATUS, v)
 
 export default function Alerts() {
@@ -99,11 +102,13 @@ export default function Alerts() {
       })
   }, [page, pageSize, sentStatus, beginRequest, setErrorFor])
   useEffect(loadDeliveries, [loadDeliveries])
-  // A delivery shown Pending is sent or retried within moments: follow it without a reload, as a
-  // run in flight is followed, and stop once none is pending.
+  // A delivery shown Pending is followed without a reload, and the polling stops once none is.
+  // More slowly than a run in flight: a send to a webhook that is down waits out a backoff of
+  // up to about an hour, and nothing on the row moves in between.
   usePolling(
     loadDeliveries,
     (deliveries ?? []).some((d) => d.status === 'pending'),
+    PENDING_POLL_MS,
   )
 
   const act = async (fn: () => Promise<unknown>, done: string) => {
