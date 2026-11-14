@@ -997,6 +997,23 @@ def test_the_catalog_describes_a_table_through_a_connection_that_cannot_write(cl
     plain.assert_not_called()
 
 
+def test_the_catalog_lists_only_tables_starting_with_a_prefix(client, user, live_pg):
+    # #289: for a listing cut short, the tables under the start of a name, with their pipelines.
+    login(client, user)
+    _, dst, pipeline = _catalog_setup(client, live_pg)
+
+    got = client.get(f"/connections/{dst}/tables", params={"namespace": "wh", "prefix": "people"})
+
+    assert got.status_code == 200, got.text
+    assert [(t["name"], t["pipeline"]) for t in got.json()["tables"]] == [
+        ("people_copy", {"id": pipeline["id"], "name": "copy"}),
+    ]
+    none = client.get(f"/connections/{dst}/tables", params={"namespace": "wh", "prefix": "zzz"})
+    assert none.json()["tables"] == []
+    long = client.get(f"/connections/{dst}/tables", params={"namespace": "wh", "prefix": "x" * 1025})
+    assert long.status_code == 422
+
+
 def test_the_catalog_names_no_pipeline_to_someone_who_may_not_view_pipelines(
     client, user, live_pg, new_client, api_engine
 ):

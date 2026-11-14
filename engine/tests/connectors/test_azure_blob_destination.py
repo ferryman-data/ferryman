@@ -880,6 +880,21 @@ def test_the_catalog_lists_a_containers_delta_tables_and_marks_the_ones_ferryman
     assert [(t.name, t.ferryman, t.rows) for t in tables] == [("raw/plain", False, None), ("users", True, None)]
 
 
+def test_the_catalog_reaches_a_table_by_the_start_of_its_path(lake, mocker):
+    # #289: a container's listing stops at a limit, and a table past it could not be reached.
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    write_deltalake(lake.uri("raw/plain"), pa.table({"id": [1]}), storage_options=lake.options)
+    write_deltalake(lake.uri("raw/other"), pa.table({"id": [1]}), storage_options=lake.options)
+    dest = _dest(lake)
+    listed = mocker.spy(dest._service, "blobs")
+
+    assert [t.name for t in dest.list_tables("data", "raw/pl")[0]] == ["raw/plain"]
+    assert [t.name for t in dest.list_tables("data", "raw/")[0]] == ["raw/other", "raw/plain"]
+    assert dest.list_tables("data", "nothing")[0] == []
+    # The listing itself is narrowed, never a whole one filtered afterwards.
+    assert [call.args[1] for call in listed.call_args_list] == ["raw/pl", "raw/", "nothing"]
+
+
 def test_a_delta_table_the_catalog_cannot_read_never_hides_the_others(lake):
     _load(lake, [_rec({"id": 1, "name": "Ada"})])
     lake.container_client.upload_blob("broken/_delta_log/00000000000000000000.json", b"not a commit")

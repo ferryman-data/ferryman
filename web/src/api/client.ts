@@ -772,10 +772,14 @@ export const api = {
       `/connections/${connId}/namespaces?role=${encodeURIComponent(role)}`,
     ),
   // The Catalog: a destination namespace's tables, and one table, metadata only.
-  listDestinationTables: (connId: string, namespace: string) =>
+  // With a prefix: only the tables whose name (a Delta table's path) starts with it, which
+  // reaches past a listing that was cut short.
+  listDestinationTables: (connId: string, namespace: string, prefix?: string) =>
     request<DestinationTables>(
       'GET',
-      `/connections/${connId}/tables?namespace=${encodeURIComponent(namespace)}`,
+      `/connections/${connId}/tables?namespace=${encodeURIComponent(namespace)}${
+        prefix ? `&prefix=${encodeURIComponent(prefix)}` : ''
+      }`,
     ),
   describeDestinationTable: (connId: string, namespace: string, name: string) =>
     request<DestinationTableInfo>(

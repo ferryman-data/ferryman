@@ -175,13 +175,14 @@ def targets(
 def destination_tables(
     conn_id: uuid.UUID,
     namespace: str = Query(max_length=255),
+    prefix: str = Query("", max_length=1024),
     actor=Depends(require("connections:use")),
     db=Depends(get_session),
     fernet=Depends(get_fernet),
 ):
     access.require_use(db, actor, conn_id)
     return svc.list_destination_tables(
-        db, fernet, actor.tenant_id, conn_id, namespace, "pipelines:view" in actor.permissions
+        db, fernet, actor.tenant_id, conn_id, namespace, "pipelines:view" in actor.permissions, prefix
     )
 
 

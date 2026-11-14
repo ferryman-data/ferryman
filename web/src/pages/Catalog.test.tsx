@@ -267,7 +267,69 @@ describe('Catalog', () => {
     fireEvent.click(await within(tree()).findByRole('button', { name: 'Open warehouse' }))
     fireEvent.click(await within(tree()).findByRole('button', { name: 'Open analytics' }))
     expect(await within(tree()).findByText('No table Ferryman writes or wrote')).toBeInTheDocument()
-    expect(within(tree()).getByText('Only the first tables found are listed')).toBeInTheDocument()
+    expect(within(tree()).getByText(/Only the first tables found are listed\./)).toBeInTheDocument()
+  })
+
+  it('narrows the tables read by name, in the tree and in the pane', async () => {
+    // #289: finding a table by name meant opening every schema and reading down it.
+    setup()
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'analytics' }))
+    await within(pane()).findByRole('button', { name: 'orders' })
+    const all = within(pane()).getAllByRole('row').length
+    fireEvent.change(screen.getByLabelText('Table name contains'), { target: { value: 'ORD' } })
+    expect(within(tree()).getByRole('button', { name: 'orders' })).toBeInTheDocument()
+    expect(within(pane()).getAllByRole('row').length).toBeLessThan(all)
+    expect(within(pane()).getByRole('button', { name: 'orders' })).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Table name contains'), { target: { value: 'zzz' } })
+    expect(within(tree()).getByText('No table with that in its name')).toBeInTheDocument()
+    fireEvent.click(within(pane()).getByRole('button', { name: 'Show every table' }))
+    expect(screen.getByLabelText('Table name contains')).toHaveValue('')
+    expect(within(pane()).getAllByRole('row')).toHaveLength(all)
+  })
+
+  it('reads the chosen level again on Refresh, keeping the tree open', async () => {
+    // #289: a table a run just made showed only after a reload of the page.
+    const { namespaces } = setup()
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'analytics' }))
+    await within(tree()).findByRole('button', { name: 'orders' })
+    expect(api.listDestinationTables).toHaveBeenCalledTimes(1)
+
+    vi.mocked(api.listDestinationTables).mockResolvedValue({
+      ...tables,
+      tables: [...tables.tables, { name: 'new_today', ferryman: true, rows: 3, pipeline: null }],
+    })
+    fireEvent.click(within(pane()).getByRole('button', { name: 'Refresh analytics' }))
+    expect(await within(tree()).findByRole('button', { name: /^new_today/ })).toBeInTheDocument()
+    expect(api.listDestinationTables).toHaveBeenCalledTimes(2)
+    expect(namespaces).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks the server for names past a cut listing, by the start typed, and adds what it finds', async () => {
+    // #289: with a cut listing there was no way to reach a table past the cut.
+    setup()
+    vi.mocked(api.listDestinationTables).mockResolvedValue({ ...tables, cut: true })
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'analytics' }))
+    expect(
+      await within(tree()).findByText(/Type the start of a name above to search the rest\./),
+    ).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Table name contains'), { target: { value: 'late/' } })
+    vi.mocked(api.listDestinationTables).mockResolvedValue({
+      cut: false,
+      pipelines_shown: true,
+      tables: [{ name: 'late/arrivals', ferryman: true, rows: null, pipeline: null }],
+    })
+    fireEvent.click(
+      within(tree()).getByRole('button', { name: 'Search all of analytics for names starting with “late/”' }),
+    )
+    expect(await within(tree()).findByRole('button', { name: /^late\/arrivals/ })).toBeInTheDocument()
+    expect(api.listDestinationTables).toHaveBeenLastCalledWith('wh', 'analytics', 'late/')
+    // Still a cut listing: the search added to it, it did not make it whole.
+    expect(within(tree()).getByText(/Only the first tables found are listed\./)).toBeInTheDocument()
   })
 
   it('lists a connection the user may not use, and reads nothing from it', async () => {

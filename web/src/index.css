@@ -3533,6 +3533,26 @@ td.empty .empty-action {
 .catalog-tree {
   padding: var(--space-4);
 }
+/* The chosen level's name with its Refresh beside it. */
+.pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.pane-head h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.catalog-search {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--text-2);
+}
 .catalog-filter {
   display: flex;
   align-items: center;

@@ -476,7 +476,7 @@ class PostgresDestination(BaseDestination):
     def list_namespaces(self) -> list[str]:
         return list_schemas(self._conn)
 
-    def list_tables(self, namespace: str) -> tuple[list[CatalogTable], bool]:
+    def list_tables(self, namespace: str, prefix: str = "") -> tuple[list[CatalogTable], bool]:
         self._refuse_catalog_of_ferryman(namespace)
         try:
             with self._conn.cursor() as cur:
@@ -496,7 +496,10 @@ class PostgresDestination(BaseDestination):
                 rows = cur.fetchall()
         finally:
             self._conn.rollback()
-        return [CatalogTable(name=name, ferryman=ours, rows=rows) for name, ours, rows in rows], False
+        return [
+            CatalogTable(name=name, ferryman=ours, rows=rows)
+            for name, ours, rows in rows if name.startswith(prefix)
+        ], False
 
     def describe_table(self, namespace: str, table: str) -> TableDescription | None:
         self._refuse_catalog_of_ferryman(namespace)

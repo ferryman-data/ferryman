@@ -783,9 +783,9 @@ def _destination_catalog(session, fernet, tenant_id, conn_id, read, with_pipelin
     return found, pipeline_of
 
 
-def list_destination_tables(session, fernet, tenant_id, conn_id, namespace, with_pipelines) -> dict:
+def list_destination_tables(session, fernet, tenant_id, conn_id, namespace, with_pipelines, prefix="") -> dict:
     (tables, cut), pipeline_of = _destination_catalog(
-        session, fernet, tenant_id, conn_id, lambda dst: dst.list_tables(namespace), with_pipelines
+        session, fernet, tenant_id, conn_id, lambda dst: dst.list_tables(namespace, prefix), with_pipelines
     )
     return {
         "tables": [

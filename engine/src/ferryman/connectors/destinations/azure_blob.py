@@ -373,10 +373,12 @@ class AzureBlobDestination(BaseDestination):
                 raise _Refused(f"{exc}. This sign-in can't list the account's containers: set Container on the connection", 403) from exc
             raise
 
-    def list_tables(self, namespace: str) -> tuple[list[CatalogTable], bool]:
+    def list_tables(self, namespace: str, prefix: str = "") -> tuple[list[CatalogTable], bool]:
         # A container's tables are its folders holding a _delta_log. Whether Ferryman made one
         # takes its schema, read from the log alone (without_files); no row count is kept.
-        blobs, _ = self._service.blobs(namespace, "", limit=_CATALOG_LIST_LIMIT)
+        # A prefix narrows the listing itself, so a table past the limit of a whole container's
+        # listing can still be reached by the start of its path (#289).
+        blobs, _ = self._service.blobs(namespace, prefix, limit=_CATALOG_LIST_LIMIT)
         folders = sorted(t for t in _tables(blob.name for blob in blobs) if t)
         tables = []
         for folder in folders:

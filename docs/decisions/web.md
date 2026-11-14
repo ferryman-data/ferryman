@@ -863,3 +863,12 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **A change replaces the history entry.** Pushing one made Back step through every filter tried before it left the list.
 - **One `set` per change.** A filter change and its return to the first page are one update: two calls in a row each start from the address as it was, and the second undid the first.
 - **Not moved:** Data flow and API keys keep their own search-param code, which predates the hook and has no paging.
+
+## The Catalog can be refreshed and searched (2026-11-14)
+
+- **Asked for in** the project review (#289). A level was read once and never again, so a table a run had just made showed only after a reload of the page, which also lost the open tree; finding a table by name meant opening every schema; and past a cut listing ("Only the first tables found are listed") a table could not be reached at all.
+- **Refresh:** the pane's heading has a Refresh button for the chosen level: a connection's namespaces and what Ferryman writes there, a namespace's tables, or a table's columns. The tree stays open.
+- **A name filter** ("Table name contains") narrows the tables already read, in the tree and in the namespace's table, without a request. It is not written to the address: it filters what happens to be loaded.
+- **Past a cut listing** the same field offers "Search all of <namespace> for names starting with …". That asks the server (`GET /connections/{id}/tables?prefix=`) and adds what it finds to the listing, which stays marked as cut. It is the start of the name, not any part of it: a Delta container is listed by prefix, which is what lets the search reach past the limit; a substring would mean listing everything.
+- **In the engine** `list_tables` takes a `prefix`. Only the Delta destination ever cuts a listing (50,000 files), and it narrows the listing itself. Postgres and SQL Server never cut; they filter their one query's rows, so the route answers alike for every connector.
+- **Tested** on Postgres and the Azurite emulator; the SQL Server assertion runs only in CI.
