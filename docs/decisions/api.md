@@ -323,3 +323,11 @@ Notes:
 
 - **Found** while clearing the same wording from the SPA (#282). Two refusals told the user to "delete or repoint" pipelines: deleting a connection pipelines use, and dropping a table other pipelines write. A pipeline's stream, connections and target can't change after it is made, so there is nothing to repoint.
 - **Now** both say to delete them.
+
+## A connection names the pipelines that use it (2026-11-14)
+
+- **Asked for in** the project review (#287). Deleting a connection in use is refused and editing one can restart pipelines, and which pipelines were involved was learned only from the refusal or the dry run.
+- **Now** every connection answer carries `pipelines`: the id and name of each pipeline reading or writing through it, in name order.
+- **Only for someone who may see pipelines.** Without `pipelines:view` the field is null, as the Catalog's `pipelines_shown` is false: an empty list would say "no pipeline uses it", which they can't check and which may be untrue.
+- **One query for a list** (`connections.pipelines_using`), grouped in Python, never one per connection.
+- **In the SPA** the connections list has a Pipelines count, linked to the pipelines list filtered to that connection, and the delete dialog names the pipelines and offers no Delete while there are any. The server still decides: the refusal stands for a pipeline made in between.

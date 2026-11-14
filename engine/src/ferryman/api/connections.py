@@ -552,6 +552,21 @@ def _drop_old_slots(session, old) -> list[str]:
     ]
 
 
+def pipelines_using(session, tenant_id, conn_id=None) -> dict[str, list[dict]]:
+    # The pipelines that read or write through each connection, by connection id, in one query:
+    # never one per connection for a list.
+    query = select(
+        Pipeline.id, Pipeline.name, Pipeline.source_config_id, Pipeline.destination_config_id
+    ).where(Pipeline.tenant_id == tenant_id)
+    if conn_id is not None:
+        query = query.where(or_(Pipeline.source_config_id == conn_id, Pipeline.destination_config_id == conn_id))
+    using: dict[str, list[dict]] = {}
+    for pid, name, source_id, destination_id in session.execute(query.order_by(Pipeline.name, Pipeline.id)):
+        for end in {source_id, destination_id}:
+            using.setdefault(str(end), []).append({"id": str(pid), "name": name})
+    return using
+
+
 def _pipelines_using(session, role: str, conn_id) -> list[str]:
     column = Pipeline.source_config_id if role == "source" else Pipeline.destination_config_id
     return list(session.scalars(select(Pipeline.name).where(column == conn_id)))

@@ -52,6 +52,7 @@ const pg: Connection = {
   config: { host: 'db', schema: 'src' },
   server: 'db',
   namespace: 'src',
+  pipelines: [],
 }
 const azure: Connection = {
   id: 'c2',
@@ -263,7 +264,50 @@ describe('Connections page', () => {
     await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
     fireEvent.click(screen.getByLabelText('Delete localhost'))
     expect(screen.queryByText(/stop working/)).not.toBeInTheDocument()
-    expect(screen.getByText(/in use by a pipeline/)).toBeInTheDocument()
+    expect(screen.getByText(/No pipeline uses it/)).toBeInTheDocument()
+  })
+
+  it('counts the pipelines using each connection, linked to them, and names them before a delete', async () => {
+    // #287: which pipelines were involved was learned only from the refusal.
+    const used = {
+      ...pg,
+      pipelines: [
+        { id: 'p1', name: 'orders' },
+        { id: 'p2', name: 'refunds' },
+      ],
+    }
+    vi.spyOn(api, 'listConnections').mockResolvedValue([used, { ...pg, id: 'c2', name: 'idle' }])
+    const del = vi.spyOn(api, 'deleteConnection')
+    renderPage()
+    const count = await screen.findByRole('link', { name: '2 pipelines use localhost' })
+    expect(count).toHaveTextContent('2')
+    expect(count).toHaveAttribute('href', '/pipelines?connection=c1')
+
+    fireEvent.click(screen.getByLabelText('Delete localhost'))
+    const dialog = screen.getByRole('dialog', { name: 'Delete connection' })
+    expect(dialog).toHaveTextContent(
+      "localhost can't be deleted while 2 pipelines use it: orders, refunds. Delete them first.",
+    )
+    expect(within(dialog).getByRole('button', { name: 'Delete' })).toBeDisabled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    fireEvent.click(screen.getByLabelText('Delete idle'))
+    const free = screen.getByRole('dialog', { name: 'Delete connection' })
+    expect(free).toHaveTextContent('idle will be removed. No pipeline uses it.')
+    expect(within(free).getByRole('button', { name: 'Delete' })).toBeEnabled()
+    expect(del).not.toHaveBeenCalled()
+  })
+
+  it('shows no pipelines column, and claims nothing in the dialog, to someone who may not view pipelines', async () => {
+    signInAs(['connections:view', 'connections:delete'])
+    vi.spyOn(api, 'listConnections').mockResolvedValue([{ ...pg, pipelines: null }])
+    renderPage()
+    await screen.findByText('localhost')
+    expect(screen.queryByRole('columnheader', { name: 'Pipelines' })).toBeNull()
+    fireEvent.click(screen.getByLabelText('Delete localhost'))
+    const dialog = screen.getByRole('dialog', { name: 'Delete connection' })
+    expect(dialog).toHaveTextContent("A connection in use by a pipeline can't be deleted")
+    expect(within(dialog).getByRole('button', { name: 'Delete' })).toBeEnabled()
   })
 
   it('reports the server reason when the connection is in use', async () => {

@@ -173,6 +173,11 @@ class ConnectionCredentialOut(BaseModel):
     provider: str
 
 
+class ConnectionPipelineOut(BaseModel):
+    id: str
+    name: str
+
+
 class ConnectionOut(BaseModel):
     id: str
     name: str
@@ -188,6 +193,9 @@ class ConnectionOut(BaseModel):
     access_roles: list[str] | None
     cloud_credential: ConnectionCredentialOut | None
     usable: bool  # whether the caller may use it (connection_access.can_use)
+    # The pipelines that read or write through it, by name. None when they were not looked up:
+    # the caller may not see pipelines (pipelines:view). Never read None as "none use it".
+    pipelines: list[ConnectionPipelineOut] | None = None
 
 
 class RestartedPipelineOut(BaseModel):

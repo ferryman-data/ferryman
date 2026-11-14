@@ -188,6 +188,9 @@ export interface Connection {
   cloud_credential: ConnectionCredential | null
   // Whether the signed-in user (or key) may use it: test it, list its tables, build on it.
   usable: boolean
+  // The pipelines that read or write through it. null or absent when the server did not look
+  // them up (the viewer lacks pipelines:view): never read that as "none use it".
+  pipelines?: { id: string; name: string }[] | null
 }
 
 // An edit that moves where pipelines read or write restarts them from the beginning; what the

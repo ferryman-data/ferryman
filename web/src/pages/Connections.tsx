@@ -21,9 +21,15 @@ const ROLE_WORDS = { source: 'Source', destination: 'Destination' } as const
 // when they differ; a namespace left unset shows a dash, not the connector's default (#139).
 const NAMESPACE_FALLBACK = 'Namespace'
 
+const pipelineCount = (n: number) => (n === 1 ? '1 pipeline' : `${n.toLocaleString('en-US')} pipelines`)
+
 export default function Connections() {
   const can = useCan()
   const canEdit = can('connections:update')
+  // Which pipelines use each connection is the server's answer, given only to someone who may
+  // see pipelines (#287).
+  const showPipelines = can('pipelines:view')
+  const columns = showPipelines ? 7 : 6
   const navigate = useNavigate()
   const [connections, setConnections] = useState<Connection[] | null>(null)
   const [catalog, setCatalog] = useState<ConnectorCatalogEntry[]>([])
@@ -97,6 +103,7 @@ export default function Connections() {
     }
   }
 
+  const usedBy = pendingDelete?.pipelines ?? []
   return (
     <div>
       <div className="page-head">
@@ -121,6 +128,7 @@ export default function Connections() {
               <th>Connector</th>
               <th>Server</th>
               <th>{namespaceHeader}</th>
+              {showPipelines && <th className="num">Pipelines</th>}
               <th className="actions-cell" />
             </tr>
           </thead>
@@ -183,6 +191,21 @@ export default function Connections() {
                       <span className="cap">{c.namespace ?? '—'}</span>
                     </FullText>
                   </td>
+                  {showPipelines && (
+                    <td className="num" data-label="Pipelines">
+                      {c.pipelines && c.pipelines.length > 0 ? (
+                        <Link
+                          to={`/pipelines?connection=${c.id}`}
+                          className="link"
+                          aria-label={`${pipelineCount(c.pipelines.length)} use ${c.name}`}
+                        >
+                          {c.pipelines.length.toLocaleString('en-US')}
+                        </Link>
+                      ) : (
+                        (c.pipelines?.length ?? '—')
+                      )}
+                    </td>
+                  )}
                   <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                     <div className="row-actions">
                       {can('connections:test') && c.usable && (
@@ -215,13 +238,13 @@ export default function Connections() {
             })}
             {listStatus(connections, errors.connections ?? null) === 'loading' && (
               <tr>
-                <td colSpan={6} className="muted">
+                <td colSpan={columns} className="muted">
                   Loading…
                 </td>
               </tr>
             )}
             {listStatus(connections, errors.connections ?? null) === 'empty' && (
-              <EmptyRow colSpan={6} title="No connections yet">
+              <EmptyRow colSpan={columns} title="No connections yet">
                 Add a source or destination to get started.
               </EmptyRow>
             )}
@@ -239,11 +262,24 @@ export default function Connections() {
         <ConfirmDialog
           title="Delete connection"
           body={
-            <>
-              <strong>{pendingDelete.name}</strong> will be removed. A connection in use by a pipeline can't
-              be deleted; delete those pipelines first.
-            </>
+            usedBy.length > 0 ? (
+              <>
+                <strong>{pendingDelete.name}</strong> can't be deleted while {pipelineCount(usedBy.length)}{' '}
+                {usedBy.length === 1 ? 'uses' : 'use'} it: {usedBy.map((p) => p.name).join(', ')}. Delete{' '}
+                {usedBy.length === 1 ? 'it' : 'them'} first.
+              </>
+            ) : pendingDelete.pipelines ? (
+              <>
+                <strong>{pendingDelete.name}</strong> will be removed. No pipeline uses it.
+              </>
+            ) : (
+              <>
+                <strong>{pendingDelete.name}</strong> will be removed. A connection in use by a pipeline can't
+                be deleted; delete those pipelines first.
+              </>
+            )
           }
+          canConfirm={usedBy.length === 0}
           busy={deleting}
           error={deleteError}
           onConfirm={() => void remove(pendingDelete)}

@@ -618,6 +618,51 @@ def test_delete_refuses_a_connection_pipelines_use(client, user):
         assert client.get(f"/connections/{conn['id']}").status_code == 200
 
 
+def test_a_connection_names_the_pipelines_that_use_it(client, user):
+    # #287: which pipelines a delete or an edit involves was learned only from the refusal.
+    login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    dst = client.post("/connections", json=_WH).json()
+    idle = client.post("/connections", json={**_PG, "name": "idle"}).json()
+    assert src["pipelines"] == [] and idle["pipelines"] == []
+    _pipeline_using(client, src["id"], dst["id"], name="b-second")
+    _pipeline_using_stream(client, src["id"], dst["id"], "a-first", "customers")
+
+    listed = {c["name"]: [p["name"] for p in c["pipelines"]] for c in client.get("/connections").json()}
+    assert listed == {"prod-pg": ["a-first", "b-second"], "wh": ["a-first", "b-second"], "idle": []}
+    one = client.get(f"/connections/{src['id']}").json()
+    assert [p["name"] for p in one["pipelines"]] == ["a-first", "b-second"]
+    assert set(one["pipelines"][0]) == {"id", "name"}
+
+
+def test_a_connection_names_no_pipeline_to_someone_who_may_not_view_pipelines(
+    client, user, new_client, api_engine
+):
+    # None, never an empty list: "no pipeline uses it" would be a claim they can't check.
+    from tests.api.test_connection_access import _user_with_role
+
+    login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    dst = client.post("/connections", json=_WH).json()
+    _pipeline_using(client, src["id"], dst["id"])
+    role = client.post("/roles", json={"name": "browsers", "permissions": ["connections:view"]})
+    assert role.status_code == 201, role.text
+    browser = new_client()
+    login(browser, _user_with_role(api_engine, user.tenant_id, role.json()["id"], "browser@b.com"))
+
+    assert [c["pipelines"] for c in browser.get("/connections").json()] == [None, None]
+    assert browser.get(f"/connections/{src['id']}").json()["pipelines"] is None
+
+
+def _pipeline_using_stream(client, source_id, dest_id, name, stream):
+    r = client.post("/pipelines", json={
+        "name": name, "source_connection_id": source_id, "destination_connection_id": dest_id,
+        "stream": stream, "read_strategy": "FULL_LOAD", "write_mode": "MERGE",
+        "delete_strategy": "IGNORE", "primary_key_columns": ["id"], "schedule_type": "MANUAL",
+    })
+    assert r.status_code == 201, r.text
+
+
 def test_delete_maps_a_racing_reference_to_409(client, user, api_engine, mocker):
     # A pipeline created between the check and the delete hits the FK instead.
     from sqlalchemy import event
