@@ -25,6 +25,21 @@ export function applyTheme(theme: Theme): void {
   }
 }
 
+// Paper is light: a browser prints no backgrounds by default, so the dark theme's light text
+// came out on white. The page takes the light theme for the print and its own back after;
+// nothing is stored, and the switch in the sidebar never sees it.
+export function printInLight(): void {
+  let before: string | null = null
+  window.addEventListener('beforeprint', () => {
+    before = document.documentElement.getAttribute('data-theme')
+    document.documentElement.setAttribute('data-theme', 'light')
+  })
+  window.addEventListener('afterprint', () => {
+    if (before !== null) document.documentElement.setAttribute('data-theme', before)
+    before = null
+  })
+}
+
 export function useTheme() {
   const [theme, setThemeState] = useState<Theme>(getTheme())
   const toggle = () => {

@@ -204,4 +204,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A fill that is a mix is measured too, composited over each surface it sits on: `--surface-3` (tooltips), a chosen option card's `--accent-soft` wash, a tag's wash. `--muted` fails on the first two in the dark theme: text there is `--text-2`. The accent tag's ink is `--accent-2`.
   - Each theme block sets `color-scheme`.
 - **Fonts:** IBM Plex Sans for the interface and IBM Plex Mono for identifiers and figures. Only the numbers in a table are mono. They ship with the app (`@fontsource/ibm-plex-sans` and `-mono`, pinned exactly, imported in `main.tsx`: Sans 400/500/600, Mono 400/500), with their licenses in `public/licenses/`. The SPA loads nothing from another host: never a font, stylesheet or script by URL.
+- **Forced colors and print** (the two blocks at the end of `index.css`):
+  - A state shown by a fill alone (a switch, the active option, a chosen row or card) gets an outline or a system-color fill in the `forced-colors` block: add a new one there. `forced-color-adjust: none` only where the color is the data (a status dot) or the fill is a system color.
+  - Print shows the page alone, in the light theme (`theme.ts:printInLight`), tables whole. A control that does nothing on paper is hidden there.
 - **Motion:** no decorative motion (no table-row wipe). `prefers-reduced-motion` is honored by the one `reduce` block that stops every animation and transition: write a transition plainly, never inside a `no-preference` query. Durations are `--dur-*` tokens.

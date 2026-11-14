@@ -3616,3 +3616,77 @@ table.grid th.center,
 table.grid td.center {
   text-align: center;
 }
+
+/* ---------- Forced colors (Windows high contrast) ---------- */
+/* The browser replaces every color with the system's and drops backgrounds and shadows, so a
+   state shown by a fill alone is gone: a switch looked the same on and off, and the active
+   option, the chosen row and the chosen card like every other. Each gets an outline or a fill
+   in the system's own colors. A status dot keeps its own color, which is the data; its status is
+   in words beside it. */
+@media (forced-colors: active) {
+  .switch .track {
+    border-color: ButtonText;
+  }
+  .switch .knob {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+  .switch input:checked + .track {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .switch input:checked + .track .knob {
+    background: HighlightText;
+  }
+  .select-option.active,
+  .tree-row.selected,
+  .lineage-card.on,
+  .option-card.on,
+  table.grid tbody tr:hover > td {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .pill::before {
+    forced-color-adjust: none;
+  }
+}
+
+/* ---------- Print ---------- */
+/* A run's detail or the audit log on paper: the page alone, in the light theme (theme.ts
+   switches to it for the print), with no menu, no controls that do nothing on paper, and every
+   table whole instead of the part its scroll frame showed. */
+@media print {
+  .sidebar,
+  .topbar,
+  .skip-link,
+  .sidebar-backdrop,
+  .toasts,
+  .pager,
+  .table-filters,
+  .page-head .actions,
+  table.grid .actions-cell,
+  .row-toggle {
+    display: none !important;
+  }
+  .app {
+    display: block;
+  }
+  .content {
+    padding: 0;
+    overflow: visible;
+  }
+  .table-scroll {
+    overflow: visible;
+    container-type: normal;
+    box-shadow: none;
+  }
+  .card,
+  table.grid {
+    box-shadow: none;
+    break-inside: auto;
+  }
+  table.grid tr {
+    break-inside: avoid;
+  }
+}

@@ -24,6 +24,11 @@ describe('breakpoints agree between the components and the stylesheet', () => {
     expect(css).toContain(`@media ${queryOf(source, name)} {`)
   })
 
+  it('has its forced-colors and print blocks (#319)', () => {
+    expect(css).toContain('@media (forced-colors: active) {')
+    expect(css).toContain('@media print {')
+  })
+
   it('colors the browser s own bar as the top bar, the night', () => {
     const night = /--night-bg: (#[0-9a-f]{6});/.exec(css)![1]
     expect(html).toContain(`<meta name="theme-color" content="${night}" />`)
