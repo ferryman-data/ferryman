@@ -22,4 +22,4 @@ def list_audit(
 ):
     # `who` is part of the name of whoever acted (an email, or an API key's name), since `actor`
     # is the caller here; `since` is inclusive and `until` exclusive.
-    return svc.list_events(db, actor.tenant_id, limit, offset, action, who, since, until)
+    return svc.list_events(db, actor.tenant_id, limit, offset, action, who, since, until, viewer=actor)

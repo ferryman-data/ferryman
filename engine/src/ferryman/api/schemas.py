@@ -635,6 +635,9 @@ class AuditEventOut(BaseModel):
     # Whether what the event was about is still there, for the kinds of target that have a page
     # (a pipeline, a connection, a role); None for the rest.
     target_exists: bool | None = None
+    # For a connection that still exists: whether the caller may use it (connection_access).
+    # One restricted to other roles is named, never linked. None for every other target.
+    target_usable: bool | None = None
 
     model_config = {"from_attributes": True}
 

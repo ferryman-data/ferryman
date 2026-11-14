@@ -345,3 +345,9 @@ Notes:
 ## Review of #364 (Copilot): a prefix matches table names, never their files (2026-11-14)
 
 - `list_tables(namespace, prefix)` on the Delta destination narrowed the blob listing and took every table found in it, so `raw/plain/_delta_log/` returned the table `raw/plain`, whose name doesn't start with that. The tables found are filtered by their own path too, as Postgres and SQL Server filter their names.
+
+## Review of #364 (Copilot), fourth pass: an audit event says whether the caller may use its connection (2026-11-14)
+
+- **Raised as** a mismatch between a link's visibility and connection-specific access: the audit log linked a connection to its edit page for anyone holding `connections:update`, but a connection restricted to other roles has no edit page for them.
+- **Decided** by the owner: links the viewer has no access to are shown as plain text; the event stays in the log. An audit log that hides rows is no longer the record of what happened.
+- **Now** a connection's event carries `target_usable`, the caller's own `connection_access.can_use` for it, in one query for the page; null for every other target. The SPA links a connection only when it exists, the viewer may edit connections, and it is not marked unusable. Pipelines and roles were already linked only on their own permission.

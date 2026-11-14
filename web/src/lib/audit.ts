@@ -76,8 +76,12 @@ export function targetPage(event: AuditEvent): { to: string; needs: string } | n
   if (!event.target_id || event.target_exists !== true) return null
   if (event.target_type === 'pipeline')
     return { to: `/pipelines/${event.target_id}`, needs: 'pipelines:view' }
+  // A connection restricted to other roles has no edit page for this viewer, whatever their
+  // permissions: the server says so per connection (`target_usable`).
   if (event.target_type === 'connection')
-    return { to: `/connections/${event.target_id}/edit`, needs: 'connections:update' }
+    return event.target_usable === false
+      ? null
+      : { to: `/connections/${event.target_id}/edit`, needs: 'connections:update' }
   if (event.target_type === 'role') return { to: `/admin/roles/${event.target_id}`, needs: 'roles:view' }
   return null
 }

@@ -327,7 +327,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Regenerate the web contract after a change.
 - **Audit:**
   - The route records the event after the action succeeds (`audit.record`).
-  - `GET /audit` filters by `action` (a prefix), `who` (part of the actor's name), `since` (inclusive) and `until` (exclusive). Each event says whether its target still exists (`target_exists`), for the kinds with a page of their own (`audit._PAGED_TARGETS`), in one query per kind for the page.
+  - `GET /audit` filters by `action` (a prefix), `who` (part of the actor's name), `since` (inclusive) and `until` (exclusive). Each event says whether its target still exists (`target_exists`), for the kinds with a page of their own (`audit._PAGED_TARGETS`), in one query per kind for the page; a connection's event also says whether the caller may use it (`target_usable`, `connection_access.can_use`).
   - Updates record field names only, never values. Watermarks and secrets are never recorded.
 - **API keys:**
   - Only `Authorization: Bearer drk_…` counts as a key (`api_keys.presented_key`), and the same function decides the CSRF exemption. Never widen it.

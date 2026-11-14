@@ -215,6 +215,35 @@ describe('Audit log', () => {
     expect(screen.queryByRole('link', { name: 'ann@x.dev' })).toBeNull()
   })
 
+  it('names a connection the viewer may not use without linking it, and keeps its row', async () => {
+    // Review of #364: permission to edit connections is not access to a restricted one.
+    vi.spyOn(api, 'listAudit').mockResolvedValue({
+      items: [
+        event({
+          id: 'a',
+          target_type: 'connection',
+          target_id: 'c1',
+          target_name: 'open',
+          target_exists: true,
+          target_usable: true,
+        }),
+        event({
+          id: 'b',
+          target_type: 'connection',
+          target_id: 'c2',
+          target_name: 'locked',
+          target_exists: true,
+          target_usable: false,
+        }),
+      ],
+      total: 2,
+    })
+    renderPage()
+    expect(await screen.findByRole('link', { name: 'open' })).toHaveAttribute('href', '/connections/c1/edit')
+    expect(screen.getByText('locked')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'locked' })).toBeNull()
+  })
+
   it('gives no link to a page the viewer may not open', async () => {
     signInAs(['audit:view'])
     vi.spyOn(api, 'listAudit').mockResolvedValue({

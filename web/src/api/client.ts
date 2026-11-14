@@ -43,6 +43,9 @@ export interface AuditEvent {
   // Whether the target is still there, for the kinds that have a page (a pipeline, a
   // connection, a role); null or absent for the rest. Link only on true.
   target_exists?: boolean | null
+  // For a connection that still exists: whether the viewer may use it. One restricted to other
+  // roles is named, never linked. Null or absent for every other target.
+  target_usable?: boolean | null
 }
 
 export interface AuditPage {

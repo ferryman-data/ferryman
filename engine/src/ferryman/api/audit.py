@@ -3,6 +3,7 @@ import uuid
 
 from sqlalchemy import func, select
 
+from ferryman.api.connection_access import can_use
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.connection import Connection
@@ -73,9 +74,28 @@ def _existing(db, tenant_id, events) -> set[tuple[str, str]]:
     return found
 
 
+def _usable(db, viewer, events) -> dict[str, bool]:
+    # Whether the caller may use each connection a page of events names: one restricted to
+    # other roles opens no edit page for them, so its name must not be a link.
+    ids = set()
+    for e in events:
+        if e.target_type == "connection" and e.target_id:
+            try:
+                ids.add(uuid.UUID(e.target_id))
+            except ValueError:
+                pass
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(Connection.id, Connection.access_roles)
+        .where(Connection.tenant_id == viewer.tenant_id, Connection.id.in_(ids))
+    )
+    return {str(cid): can_use(viewer, cid, access_roles) for cid, access_roles in rows}
+
+
 def list_events(
     db, tenant_id: uuid.UUID, limit=DEFAULT_LIMIT, offset=0, action: str | None = None,
-    actor: str | None = None, since=None, until=None,
+    actor: str | None = None, since=None, until=None, viewer=None,
 ) -> dict:
     limit, offset = page(limit, offset)
     filters = [AuditEvent.tenant_id == tenant_id]
@@ -97,9 +117,11 @@ def list_events(
     )
     events = list(db.scalars(stmt))
     existing = _existing(db, tenant_id, events)
+    usable = _usable(db, viewer, events) if viewer is not None else {}
     items = [
         {
             **{f: getattr(e, f) for f in _FIELDS},
+            "target_usable": usable.get(e.target_id) if e.target_type == "connection" else None,
             "target_exists": (
                 (e.target_type, e.target_id) in existing if e.target_type in _PAGED_TARGETS else None
             ),
