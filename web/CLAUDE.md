@@ -39,6 +39,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - An ESLint disable carries its reason, as the two auto-correct effects' `react-hooks/set-state-in-effect` disables do.
 - tsconfig has `erasableSyntaxOnly`, so no TypeScript parameter properties.
 - In `web/Dockerfile`, keep `dev` the last stage.
+- The web image sends the security headers in `web/security-headers.conf` on everything it serves itself, included in every `location` of `nginx.conf.template` that has an `add_header` (one there replaces the server's). Its content security policy names only `'self'`: never an inline `<script>` or `<style>`, a `style` attribute in markup (React's `style` prop goes through the DOM and is fine), or anything loaded from another host. The e2e fixture fails a spec on anything the policy refuses, and `check-image.sh` asserts the headers.
 - For the whole stack, run `docker compose up --build` from the repo root.
   - The SPA is at http://localhost:5180. Sign in as `admin@ferryman.dev` / `password123` or `member@ferryman.dev` / `member123`.
   - The demo source database is host `demo-db` (database, user and password `demo`/`postgres`/`demo`; schemas `src`/`dst`).

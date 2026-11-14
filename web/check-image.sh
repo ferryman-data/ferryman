@@ -67,6 +67,18 @@ check "deep link serves the SPA" '<div id="root">' "$(curl -s "$base/pipelines/a
 check "bare API path is not proxied" '<div id="root">' "$(curl -s "$base/pipelines")"
 check "missing asset is a 404" "404" "$(curl -s -o /dev/null -w '%{http_code}' "$base/assets/nope.js")"
 check "index is not cached" "no-cache" "$(curl -sI "$base/" | tr -d '\r' | grep -i '^cache-control' || true)"
+# Every page and file the image serves itself carries the security headers (#302), a 404 too;
+# what the API answers is the API's to mark.
+for path in / /pipelines/abc /favicon.svg /assets/nope.js; do
+  headers=$(curl -sI "$base$path" | tr -d '\r')
+  check "$path names only the app in its policy" "content-security-policy: default-src 'self'; script-src 'self'; style-src 'self';" "$(grep -i '^content-security-policy' <<<"$headers" | tr '[:upper:]' '[:lower:]' || true)"
+  check "$path can't be framed" "frame-ancestors 'none'" "$(grep -i '^content-security-policy' <<<"$headers" || true)"
+  check "$path sends X-Frame-Options" "DENY" "$(grep -i '^x-frame-options' <<<"$headers" || true)"
+  check "$path sends nosniff" "nosniff" "$(grep -i '^x-content-type-options' <<<"$headers" || true)"
+  check "$path sends no referrer" "no-referrer" "$(grep -i '^referrer-policy' <<<"$headers" || true)"
+done
+check "index is still not cached" "no-cache" "$(curl -sI "$base/" | tr -d '\r' | grep -i '^cache-control' || true)"
+check "the API's answers get no policy from the proxy" "none" "$(curl -sI "$base/api/health" | tr -d '\r' | grep -ci '^content-security-policy' | sed 's/^0$/none/' || true)"
 uid=$(docker exec "$web" id -u)
 check "runs unprivileged" "ok" "$([[ "$uid" != 0 ]] && echo ok || echo "uid $uid")"
 

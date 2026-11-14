@@ -39,6 +39,11 @@ _PUBLISHED_SECRETS = frozenset({"dev-insecure-change-me"})
 # another (same-site) origin.
 CSRF_HEADER = "X-Requested-With"
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+}
 
 # Labelled by the route's template (/pipelines/{pipeline_id}), never the path, so the series
 # stay bounded however many pipelines and connections exist.
@@ -120,6 +125,15 @@ def create_app(
         max_age=settings.api_session_max_age_seconds,
         https_only=settings.api_session_https_only,
     )
+
+    # On every answer, a refusal included. No content security policy: the docs pages load
+    # their scripts from a CDN, and the SPA's policy is the web image's to send.
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        for name, value in _SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        return response
 
     # Added last, so it is outermost and also counts what the CSRF check refuses.
     @app.middleware("http")

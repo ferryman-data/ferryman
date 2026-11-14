@@ -92,12 +92,17 @@ export async function createPipeline(api: APIRequestContext) {
   return (await response.json()) as { id: string; name: string }
 }
 
-// Every spec fails on an uncaught page error or a 5xx from the API, whatever it asserts itself.
+// Every spec fails on an uncaught page error, a 5xx from the API, or anything the web image's
+// content security policy refused (#302: a refused style or script is only a console message,
+// and the page carries on without it), whatever it asserts itself.
 export const test = base.extend<{ failOnErrors: void }>({
   failOnErrors: [
     async ({ page }, use) => {
       const problems: string[] = []
       page.on('pageerror', (error) => problems.push(`page error: ${error.message}`))
+      page.on('console', (message) => {
+        if (/Content Security Policy/i.test(message.text())) problems.push(`policy: ${message.text()}`)
+      })
       page.on('response', (response) => {
         if (response.url().includes('/api/') && response.status() >= 500)
           problems.push(`${response.status()} from ${response.request().method()} ${response.url()}`)
