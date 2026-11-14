@@ -307,6 +307,20 @@ describe('Catalog', () => {
     expect(namespaces).toHaveBeenCalledTimes(1)
   })
 
+  it('asks once for a level refreshed twice while it is being read', async () => {
+    // Review of #364: Refresh skipped the in-flight guard, so two answers for one level could
+    // land in either order.
+    setup()
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'analytics' }))
+    await within(tree()).findByRole('button', { name: 'orders' })
+    vi.mocked(api.listDestinationTables).mockReturnValue(new Promise(() => {}))
+    const refresh = within(pane()).getByRole('button', { name: 'Refresh analytics' })
+    fireEvent.click(refresh)
+    fireEvent.click(refresh)
+    expect(api.listDestinationTables).toHaveBeenCalledTimes(2)
+  })
+
   it('asks the server for names past a cut listing, by the start typed, and adds what it finds', async () => {
     // #289: with a cut listing there was no way to reach a table past the cut.
     setup()

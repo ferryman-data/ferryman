@@ -97,10 +97,13 @@ export default function Pipelines() {
   )
 
   const needle = filter.trim().toLowerCase()
+  // Only a filter this page offers: the address is anyone's to type, and `__proto__` is a key
+  // every object answers to.
+  const knownStanding = Object.hasOwn(STANDINGS, standingFilter)
   const shown = (pipelines ?? []).filter(
     (p) =>
       p.name.toLowerCase().includes(needle) &&
-      (!standingFilter || STANDINGS[standingFilter]?.(p) !== false) &&
+      (!knownStanding || STANDINGS[standingFilter](p)) &&
       (!connectionId ||
         p.source_connection_id === connectionId ||
         p.destination_connection_id === connectionId),

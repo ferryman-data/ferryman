@@ -104,8 +104,14 @@ export default function Catalog() {
   // Each level is read when it opens, and read again after a failure. One already loading isn't
   // asked for twice (its chevron, then its name): an older failure could land on a newer answer.
   const inFlightOrLoaded = (load: Load<unknown> | undefined) => load !== undefined && load.error === null
+  // A level being read is never asked for again, by a refresh either: two answers for one level
+  // could land in either order, and the older one, or its failure, replace the newer.
+  const inFlight = (load: Load<unknown> | undefined) =>
+    load !== undefined && load.data === null && load.error === null
+  const skip = (load: Load<unknown> | undefined, again: boolean) =>
+    inFlight(load) || (!again && inFlightOrLoaded(load))
   const loadNamespaces = (conn: Connection, again = false) => {
-    if (!again && inFlightOrLoaded(namespaces[conn.id])) return
+    if (skip(namespaces[conn.id], again)) return
     setNamespaces((prev) => ({ ...prev, [conn.id]: { data: null, error: null } }))
     api
       .listNamespaces(conn.id, 'destination')
@@ -114,7 +120,7 @@ export default function Catalog() {
   }
   const loadTables = (conn: Connection, namespace: string, again = false) => {
     const key = nsKey(conn.id, namespace)
-    if (!again && inFlightOrLoaded(tables[key])) return
+    if (skip(tables[key], again)) return
     setTables((prev) => ({ ...prev, [key]: { data: null, error: null } }))
     api
       .listDestinationTables(conn.id, namespace)
@@ -123,7 +129,7 @@ export default function Catalog() {
   }
   const loadTable = (conn: Connection, namespace: string, table: string, again = false) => {
     const key = tableKey(conn.id, namespace, table)
-    if (!again && inFlightOrLoaded(described[key])) return
+    if (skip(described[key], again)) return
     setDescribed((prev) => ({ ...prev, [key]: { data: null, error: null } }))
     api
       .describeDestinationTable(conn.id, namespace, table)
@@ -132,7 +138,7 @@ export default function Catalog() {
   }
   // What Ferryman writes on a connection's database, from the control plane.
   const loadTargets = (conn: Connection, again = false) => {
-    if (!can('pipelines:view') || (!again && inFlightOrLoaded(targets[conn.id]))) return
+    if (!can('pipelines:view') || skip(targets[conn.id], again)) return
     setTargets((prev) => ({ ...prev, [conn.id]: { data: null, error: null } }))
     api
       .listTargets(conn.id)

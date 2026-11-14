@@ -341,3 +341,7 @@ Notes:
 - **`GET /alerts/deliveries`** takes `status` (`pending`, `sent`, `failed`), and `total` counts what matches.
 - **Typed text is matched literally** (`autoescape=True`): a `%` or `_` in a name is itself, never a pattern. An unknown status is a 422, as an unknown enum is everywhere.
 - **No export route.** The audit log's CSV is built in the browser from the paged list. A route that streams a file has no response model, which every route here declares, and the paged list already serves a script.
+
+## Review of #364 (Copilot): a prefix matches table names, never their files (2026-11-14)
+
+- `list_tables(namespace, prefix)` on the Delta destination narrowed the blob listing and took every table found in it, so `raw/plain/_delta_log/` returned the table `raw/plain`, whose name doesn't start with that. The tables found are filtered by their own path too, as Postgres and SQL Server filter their names.

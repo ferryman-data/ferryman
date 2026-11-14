@@ -248,9 +248,16 @@ describe('Audit log', () => {
 
     await waitFor(() => expect(saved).toHaveBeenCalledTimes(1))
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ action: 'pipeline.', limit: 200, offset: 0 }))
-    expect(list).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'pipeline.', limit: 200, offset: 200 }),
-    )
+    // Review of #364: the range ends just after the first page's newest event for every later
+    // page, so an event recorded meanwhile can't push the rest down and save a row twice.
+    expect(list).toHaveBeenCalledWith({
+      action: 'pipeline.',
+      who: undefined,
+      since: undefined,
+      until: '2026-10-18T10:00:00.000001Z',
+      limit: 200,
+      offset: 200,
+    })
     const [name, text] = saved.mock.calls[0]
     expect(name).toBe('ferryman-audit-log.csv')
     expect(text.split('\r\n')).toHaveLength(203)

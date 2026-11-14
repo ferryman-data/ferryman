@@ -902,3 +902,11 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Now** the line naming the copied columns has "Compare with the source", for someone who may use connections. It reads the table's columns through the source connection and says how many of them are copied, which are left out, and which chosen columns the source no longer has.
 - **On request, never as the page opens:** it connects to the source database. A page many people open and that polls while a run is in flight would otherwise open a connection each time.
 - **The answer is a status line** that is on the page before it has anything to say; a failure to read the source shows there too, and the rest of the page is unaffected.
+
+## Review of #364 (Copilot): six faults in the bucket's own work (2026-11-14)
+
+- **The CSV could save a row twice.** It paged a newest-first list by offset, so an event recorded while it ran pushed every later page down by one. The range now ends just after the newest event of the first page (`lib/audit.ts:justAfter`, to the API's microsecond, which a `Date` can't hold) for every later page: the log only grows, so that set no longer moves. No route or parameter was added.
+- **`/pipelines?status=__proto__` crashed the page:** the address's value was looked up on an object and called. Only a filter the page offers is applied (`Object.hasOwn`), as the sort key already was.
+- **Refresh could put an older answer over a newer one.** It skipped the guard that a level being read is not asked for again. A refresh of a level in flight is ignored now, for namespaces, tables, a table and the targets.
+- **"Compare with the source" compared with saved columns.** Sent with the pipeline's id, a folder answers with the columns its last run saved, not what it holds now; the id is no longer sent. A folder's answer can also come from a sample of its files, and a chosen column only other files have was reported as "no longer in the source": a sampled answer says so, and says the column is "not in the files sampled".
+- **The comparison was offered through a connection the viewer may not use.** `connections:use` is not enough for a restricted one, so the button always failed. The page asks for the source connection and offers the comparison only on the server's `usable`, and only for a pipeline that names its columns.

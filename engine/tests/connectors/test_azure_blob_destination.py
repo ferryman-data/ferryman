@@ -891,8 +891,12 @@ def test_the_catalog_reaches_a_table_by_the_start_of_its_path(lake, mocker):
     assert [t.name for t in dest.list_tables("data", "raw/pl")[0]] == ["raw/plain"]
     assert [t.name for t in dest.list_tables("data", "raw/")[0]] == ["raw/other", "raw/plain"]
     assert dest.list_tables("data", "nothing")[0] == []
+    # A prefix reaching into a table's own files matches blobs, but no table is named so.
+    assert dest.list_tables("data", "raw/plain/_delta_log/")[0] == []
     # The listing itself is narrowed, never a whole one filtered afterwards.
-    assert [call.args[1] for call in listed.call_args_list] == ["raw/pl", "raw/", "nothing"]
+    assert [call.args[1] for call in listed.call_args_list] == [
+        "raw/pl", "raw/", "nothing", "raw/plain/_delta_log/",
+    ]
 
 
 def test_a_delta_table_the_catalog_cannot_read_never_hides_the_others(lake):

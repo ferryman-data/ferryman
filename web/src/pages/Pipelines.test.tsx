@@ -265,6 +265,22 @@ describe('Pipelines page', () => {
     expect(lastRun).not.toHaveAttribute('aria-sort')
   })
 
+  it.each(['__proto__', 'constructor', 'nonsense'])(
+    'ignores ?status=%s, which the page never offered',
+    async (status) => {
+      // Review of #364: a key every object answers to was called as a filter, and the page crashed.
+      vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
+      render(
+        <MemoryRouter initialEntries={[`/pipelines?status=${status}`]}>
+          <ToastProvider>
+            <Pipelines />
+          </ToastProvider>
+        </MemoryRouter>,
+      )
+      expect(await screen.findByRole('link', { name: 'Demo' })).toBeInTheDocument()
+    },
+  )
+
   it('filters the list by name', async () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([
       pipeline(),

@@ -116,6 +116,7 @@ function stub(
     { id: 'd1', name: 'pg-dst', roles: ['destination'], connector: 'postgres', config: {}, usable: true },
   ] as Connection[])
   vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
+  vi.spyOn(api, 'getConnection').mockResolvedValue({ id: 's1', usable: true } as Connection)
   return pr
 }
 
@@ -276,10 +277,39 @@ describe('PipelineDetail', () => {
     fireEvent.click(button)
     await waitFor(() =>
       expect(said).toHaveTextContent(
-        "Copies 2 of the source's 4 columns. Left out: note, internal. No longer in the source: dropped_since.",
+        'Copies 2 of the 4 columns in the source. Left out: note, internal. No longer in the source: dropped_since.',
       ),
     )
-    expect(schema).toHaveBeenCalledWith('s1', 'orders', undefined, undefined, pipeline.id)
+    // What the source holds now: with the pipeline's id a folder answers with the columns its
+    // last run saved (review of #364).
+    expect(schema).toHaveBeenCalledWith('s1', 'orders', undefined, undefined)
+  })
+
+  it('says a comparison came from a sample of the files, and claims no column is gone', async () => {
+    // Review of #364: a column only unsampled files have was reported as no longer in the source.
+    stub({ pipeline: { ...pipeline, read_config: { columns: ['id', 'rare'] } } as Pipeline })
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({
+      columns: { id: 'integer', note: 'text' },
+      sampled: true,
+    } as never)
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare with the source' }))
+    expect(
+      await screen.findByText(
+        "Read from a sample of the folder's files, not all of them. Copies 1 of the 2 columns in the files sampled. Left out: note. Not in the files sampled: rare.",
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('offers no comparison through a connection the viewer may not use', async () => {
+    // Review of #364: connections:use is not enough for a restricted connection; the button
+    // always failed with 403.
+    stub({ pipeline: { ...pipeline, read_config: { columns: ['id'] } } as Pipeline })
+    const asked = vi.spyOn(api, 'getConnection').mockResolvedValue({ id: 's1', usable: false } as Connection)
+    renderPage()
+    await screen.findByText(/^Copies only: id\./)
+    await waitFor(() => expect(asked).toHaveBeenCalledWith('s1'))
+    expect(screen.queryByRole('button', { name: 'Compare with the source' })).toBeNull()
   })
 
   it('says why when the source could not be read, and offers no comparison without connections:use', async () => {

@@ -91,6 +91,18 @@ export function dayStart(day: string, plusDays = 0): string | undefined {
   return Number.isNaN(at.getTime()) ? undefined : at.toISOString()
 }
 
+// The instant just after an event's time, as the API wrote it (to the microsecond, which a
+// Date can't hold): the exclusive end that still includes that event. The download fixes its
+// range there, so an event recorded while it runs can't shift the pages still to be read.
+export function justAfter(iso: string): string {
+  const parts = /^(.*T\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?(Z|[+-]\d\d:\d\d)?$/.exec(iso)
+  if (!parts) return iso
+  const micros = Number((parts[2] ?? '').padEnd(6, '0')) + 1
+  // The last microsecond of a second: the next second, which a Date can hold.
+  if (micros > 999_999) return new Date(new Date(iso).getTime() + 1).toISOString()
+  return `${parts[1]}.${String(micros).padStart(6, '0')}${parts[3] ?? ''}`
+}
+
 export function detailText(event: AuditEvent): string {
   const detail = event.detail
   if (!detail) return ''

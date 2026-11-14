@@ -188,6 +188,29 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
     busy: false,
     said: '',
   })
+  // Whether this viewer may use the source connection is the server's `usable`: a restricted
+  // one is refused to a role that holds connections:use, and a button that always fails is no
+  // offer. Asked only for a pipeline that names its columns.
+  const sourceId = pipeline?.source_connection_id
+  const namesColumns = (pipeline?.read_config as { columns?: string[] } | null)?.columns != null
+  const mayUse = can('connections:use')
+  const [sourceUsable, setSourceUsable] = useState(false)
+  useEffect(() => {
+    if (!sourceId || !namesColumns || !mayUse) return
+    let live = true
+    api
+      .getConnection(sourceId)
+      .then((c) => {
+        if (live) setSourceUsable(c.usable)
+      })
+      // No offer if it can't be told: the page has nothing else to say about it.
+      .catch(() => {
+        if (live) setSourceUsable(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [sourceId, namesColumns, mayUse])
   const compareWithSource = async (p: Pipeline, copied: string[]) => {
     setCompared({ busy: true, said: '' })
     try {
@@ -196,15 +219,24 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
         p.stream,
         (p.read_config as { namespace?: string } | null)?.namespace,
         (p.read_config as { options?: ReadOptions } | null)?.options,
-        p.id,
+        // Without the pipeline's id: with it a folder's columns are the ones its last run saved,
+        // and this asks what the source holds now.
       )
       const source = Object.keys(schema.columns)
       const leftOut = source.filter((c) => !copied.includes(c))
       const gone = copied.filter((c) => !Object.hasOwn(schema.columns, c))
+      // A folder's columns can come from a sample of its files: a column only other files have
+      // is then missing from the answer, not from the source.
+      const where = schema.sampled ? 'the files sampled' : 'the source'
       const said = [
-        `Copies ${(copied.length - gone.length).toLocaleString('en-US')} of the source's ${source.length.toLocaleString('en-US')} columns.`,
+        schema.sampled ? "Read from a sample of the folder's files, not all of them." : '',
+        `Copies ${(copied.length - gone.length).toLocaleString('en-US')} of the ${source.length.toLocaleString('en-US')} columns in ${where}.`,
         leftOut.length > 0 ? `Left out: ${leftOut.join(', ')}.` : 'None is left out.',
-        gone.length > 0 ? `No longer in the source: ${gone.join(', ')}.` : '',
+        gone.length > 0
+          ? schema.sampled
+            ? `Not in the files sampled: ${gone.join(', ')}.`
+            : `No longer in the source: ${gone.join(', ')}.`
+          : '',
       ]
       setCompared({ busy: false, said: said.filter(Boolean).join(' ') })
     } catch (e) {
@@ -393,7 +425,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             <p className="muted small" role="note">
               Copies only: {copiedColumns.join(', ')}. Any other column of the source is left out.{' '}
               {/* On request, never as the page opens: it connects to the source. */}
-              {can('connections:use') && (
+              {sourceUsable && (
                 <button
                   type="button"
                   className="link"

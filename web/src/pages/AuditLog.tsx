@@ -10,6 +10,7 @@ import {
   actionLabel,
   actorText,
   dayStart,
+  justAfter,
   detailText,
   targetPage,
   targetText,
@@ -84,9 +85,16 @@ export default function AuditLog() {
     try {
       const rows: AuditEvent[] = []
       let all = 0
+      // The newest event of the first page ends the range for the rest: the log only grows, so
+      // an event recorded while this runs would otherwise push every later page down by one,
+      // and a row would be saved twice.
+      let until = asked.until
       do {
-        const part = await api.listAudit({ ...asked, limit: EXPORT_PAGE, offset: rows.length })
-        all = part.total
+        const part = await api.listAudit({ ...asked, until, limit: EXPORT_PAGE, offset: rows.length })
+        if (rows.length === 0) {
+          all = part.total
+          if (part.items.length > 0) until = justAfter(part.items[0].created_at)
+        }
         rows.push(...part.items)
         if (part.items.length === 0) break
       } while (rows.length < all && rows.length < EXPORT_LIMIT)
