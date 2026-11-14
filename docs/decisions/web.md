@@ -840,3 +840,10 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Now** every number and date is formatted as `en-US`, the product's one language. A date still shows in the viewer's own time zone; only its words and order are fixed.
 - **Tests** build their expected values the same way, so the suite passes under `LANG=de_DE.UTF-8` and `TZ=Asia/Tokyo` as it does in CI.
 - **Not decided here:** a 24-hour clock for those who use one. The interface has one language, and this follows it.
+
+## A run's id and error can be copied (2026-11-14)
+
+- **Asked for in** the project review (#291): triage ends with the run's id in a log search or its error in a ticket, and both were select-by-hand in the expanded row.
+- **Now** the expanded row has "Copy run id" and, for a run with an error, "Copy error", which copies the whole message, traceback included, whether or not Details is open. The outcome is said beside them in a `role="status"` that is there from the start, as the new key dialog says its own; a refused copy says to select and copy by hand.
+- **Text buttons, not icons:** they sit in the detail panel, not among a row's actions, and "Copy" alone would not say which.
+- **Not shared with the key dialog:** it has one button welded to its field and a status line of its own height; two uses did not make a component.

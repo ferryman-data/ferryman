@@ -186,6 +186,42 @@ describe('RunsTable', () => {
     expect(screen.queryByText(/worker w1/)).toBeNull()
   })
 
+  it("copies a run's id and its whole error, and says so beside the buttons", async () => {
+    // #291: both were select-by-hand inside the expanded row.
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    render(<RunsTable runs={[run({ status: 'FAILED', error_message: 'boom\nTraceback: line 1' })]} />)
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    const status = screen.getByRole('status')
+    expect(status).toBeEmptyDOMElement()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy run id' }))
+    await waitFor(() => expect(status).toHaveTextContent('Run id copied to the clipboard.'))
+    expect(writeText).toHaveBeenLastCalledWith('r1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy error' }))
+    await waitFor(() => expect(status).toHaveTextContent('Error copied to the clipboard.'))
+    expect(writeText).toHaveBeenLastCalledWith('boom\nTraceback: line 1')
+    vi.unstubAllGlobals()
+  })
+
+  it('offers no error to copy for a run without one, and says when a copy is refused', async () => {
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+    })
+    render(<RunsTable runs={[run()]} />)
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    expect(screen.queryByRole('button', { name: 'Copy error' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy run id' }))
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Could not copy the run id. Select it and copy it.',
+      ),
+    )
+    vi.unstubAllGlobals()
+  })
+
   it('shows only one expanded row at a time', () => {
     render(<RunsTable runs={[run(), run({ id: 'r2', worker_id: 'w2' })]} />)
     const rows = screen.getAllByText('Succeeded')

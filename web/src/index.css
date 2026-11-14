@@ -1701,6 +1701,12 @@ table.grid td.last-run {
   line-height: var(--lh-sm);
   color: var(--muted);
 }
+.row-detail .run-copies {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--gap-actions);
+}
 .row-detail .sect {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
