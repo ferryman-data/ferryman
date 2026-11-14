@@ -30,7 +30,7 @@ jobs:
       docs: ${{ steps.paths.outputs.docs }}
       e2e: ${{ steps.paths.outputs.e2e }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - id: paths
@@ -65,14 +65,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           version: "0.11.29"
       - run: >-
           uvx --from actionlint-py==1.7.12.25 actionlint
           -shellcheck "$(uvx --from shellcheck-py==0.11.0.1 which shellcheck)"
       - run: uvx --from shellcheck-py==0.11.0.1 shellcheck --severity=warning web/check-image.sh .githooks/pre-push
+      # Every action is named by a full commit, with its version in a comment for Dependabot to
+      # keep: a tag can be moved to other code, and the release job holds a write token.
+      - name: Every action is pinned to a commit
+        run: |
+          if grep -rnE '^[[:space:]-]*uses:[[:space:]]' .github/workflows | grep -vE 'uses: (\./|[^@ ]+@[0-9a-f]{40} # v[0-9])'; then
+            echo "::error::Pin the action to a full commit SHA, with its version in a comment"
+            exit 1
+          fi
       # The release compose file runs published images, so no job starts it: at least it parses,
       # and names nothing it can't resolve.
       - run: docker compose -f docker-compose.release.yml config --quiet
@@ -91,8 +99,8 @@ jobs:
       run:
         working-directory: engine
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           version: "0.11.29"
           enable-cache: true
@@ -113,7 +121,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build -f Dockerfile.worker -t ferryman-worker:ci .
         working-directory: engine
       - run: >-
@@ -138,7 +146,7 @@ jobs:
       run:
         working-directory: engine
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build -f Dockerfile.scheduler -t ferryman-scheduler:ci .
       - run: docker build -f Dockerfile.api -t ferryman-api:ci .
 
@@ -151,8 +159,8 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
@@ -174,8 +182,8 @@ jobs:
       run:
         working-directory: docs/site
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
@@ -194,8 +202,8 @@ jobs:
     env:
       COMPOSE: docker compose -f docker-compose.yml -f docker-compose.e2e.yml
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
@@ -230,7 +238,7 @@ jobs:
       - name: Stack logs
         if: failure()
         run: $COMPOSE logs --no-color > web/compose.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: e2e-failure

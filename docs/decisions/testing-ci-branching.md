@@ -384,3 +384,12 @@ Issue #106, from the 2026-10-27 audit.
 - **What this gives up:** on a runner image that lacks a library Chromium needs, with the archive unreachable at the same time, the job fails at the first spec's browser launch, not at install. The message names the missing library either way.
 - **Not changed:** no retries of specs, and no retry loop around apt: the wait was already ten minutes of apt's own.
 - **Checked here:** `npx playwright install-deps --help` and `--dry-run` (the command exists in the pinned version), actionlint and shellcheck. The fallback itself first runs in CI: on this push if the runners still can't resolve the archive, otherwise the next time they can't.
+
+## Actions are pinned to commits (2026-11-14)
+
+- **Found in** the project review (#296): ten of the eleven actions were named by a moving major tag (`actions/checkout@v7`), and `setup-uv` by a version tag. A tag is a name its owner, or whoever takes over the owner's account, can point at other code; the release workflow runs with `contents: write`, `packages: write` and `id-token: write`, so whatever a tag names can publish images and the guide as this project.
+- **Now** every `uses:` names a full commit, with the version it was in a trailing comment (`actions/checkout@3d3c42e… # v7.0.1`), which is the form Dependabot rewrites when it proposes a bump (#297). The reusable `./.github/workflows/docs.yml` is this repository's own file and has no pin.
+- **Each commit is what its tag named on 2026-11-14**, read with `git ls-remote --tags` from the action's own repository, the major tag and its newest version tag agreeing. `release-please-action`'s `v5` is an annotated tag; the pin is the commit it points to, which is also `v5.0.0`.
+- **The `workflows` job fails** on a `uses:` that is not a local path or `@<40 hex> # v…`, so a new action can't arrive by tag. Tried here with a line put back to `@v7`: reported.
+- **What a pin does not do:** it does not vet the pinned code, and an action that itself downloads a tool at run time (`setup-uv`, `setup-node`, `setup-buildx-action`) still fetches whatever that tool's release is.
+- **Checked here:** actionlint passes. The pinned commits first run on this pull request (`ci.yml`); `release.yml` and `docs.yml` first run with them at the next release.
