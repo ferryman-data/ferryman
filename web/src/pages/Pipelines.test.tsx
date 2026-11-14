@@ -281,6 +281,50 @@ describe('Pipelines page', () => {
     },
   )
 
+  it('sorts from a list on a phone, where the table has no head to press', async () => {
+    // Review of #364: the headings were the only sort controls, and a phone's cards hide them.
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 640px)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline({ id: 'b', name: 'beta' }),
+      pipeline({ id: 'a', name: 'alpha' }),
+    ])
+    render(
+      <MemoryRouter initialEntries={['/pipelines?sort=name']}>
+        <ToastProvider>
+          <Pipelines />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    const names = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.querySelector('a.link')?.textContent)
+    await waitFor(() => expect(names()).toEqual(['alpha', 'beta']))
+    // A sort that came with the address shows as the list's choice, and can be changed or cleared.
+    const sort = screen.getByRole('combobox', { name: 'Sort pipelines' })
+    expect(sort).toHaveTextContent('Name, A to Z')
+    fireEvent.click(sort)
+    fireEvent.click(await screen.findByRole('option', { name: 'Name, Z to A' }))
+    await waitFor(() => expect(names()).toEqual(['beta', 'alpha']))
+    fireEvent.click(sort)
+    fireEvent.click(await screen.findByRole('option', { name: 'As listed' }))
+    await waitFor(() => expect(names()).toEqual(['beta', 'alpha']))
+    vi.unstubAllGlobals()
+  })
+
+  it('offers no sort list where the headings show', async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
+    renderPage()
+    await screen.findByRole('link', { name: 'Demo' })
+    expect(screen.queryByRole('combobox', { name: 'Sort pipelines' })).toBeNull()
+  })
+
   it('filters the list by name', async () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([
       pipeline(),

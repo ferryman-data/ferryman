@@ -22,6 +22,7 @@ import SortHeader from '../components/SortHeader'
 import { nextSort, type SortDir } from '../lib/sort'
 import { standing } from '../lib/dataFlow'
 import { useListParams } from '../lib/listParams'
+import { useMatches } from '../lib/useMatches'
 
 // How a pipeline stands, as the Data flow page words it (`standing`): one rule for "failing" and
 // "running" on both.
@@ -60,6 +61,20 @@ const SORTS: Record<
     },
   },
 }
+
+// Where list tables become cards and lose their head; the same breakpoint as index.css.
+const PHONE_QUERY = '(max-width: 640px)'
+
+// The headings' sorts as a list, for where there are no headings.
+const SORT_CHOICES = [
+  { value: '', label: 'As listed' },
+  { value: 'name:asc', label: 'Name, A to Z' },
+  { value: 'name:desc', label: 'Name, Z to A' },
+  { value: 'last_run:desc', label: 'Last run, newest first' },
+  { value: 'last_run:asc', label: 'Last run, oldest first' },
+  { value: 'read:asc', label: 'Read strategy' },
+  { value: 'write:asc', label: 'Write mode' },
+]
 
 export default function Pipelines() {
   const can = useCan()
@@ -138,6 +153,7 @@ export default function Pipelines() {
       .sort((a, b) => a.label.localeCompare(b.label))
   }, [pipelines])
   const filtered = Boolean(needle || standingFilter || connectionId)
+  const phone = useMatches(PHONE_QUERY)
 
   return (
     <div>
@@ -185,6 +201,22 @@ export default function Pipelines() {
             onChange={(v) => url.set({ connection: v })}
           />
         </div>
+        {/* A phone shows rows as cards and no table head, so the headings that sort are gone:
+            the same sort, from a list. */}
+        {phone && (
+          <div className="pager-filter">
+            <span>Sort</span>
+            <Select
+              ariaLabel="Sort pipelines"
+              value={sort ? `${sort.key}:${sort.dir}` : ''}
+              options={SORT_CHOICES}
+              onChange={(v) => {
+                const [key, dir] = v.split(':')
+                url.set({ sort: key || null, dir: dir === 'desc' ? 'desc' : null })
+              }}
+            />
+          </div>
+        )}
       </div>
       <div className="table-scroll">
         <table className="grid">

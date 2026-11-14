@@ -24,6 +24,18 @@ describe('useListParams (#285)', () => {
     expect(at(`/runs?page=${page}`).result.current.url.page).toBe(1)
   })
 
+  it.each(['1000000000000000000000', '9'.repeat(400)])(
+    'takes a page too large to count to as the first page',
+    (page) => {
+      // Review of #364: all digits, but its offset was sent as "1e+22" and the list failed to load.
+      expect(at(`/runs?page=${page}`).result.current.url.page).toBe(1)
+    },
+  )
+
+  it('keeps a large page that is still a whole number', () => {
+    expect(at('/runs?page=123456789').result.current.url.page).toBe(123456789)
+  })
+
   it('takes a size that is not offered as the default', () => {
     expect(at('/runs?size=7').result.current.url.pageSize).toBe(10)
   })
