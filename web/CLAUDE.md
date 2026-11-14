@@ -56,6 +56,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Show "Loading…", then the empty state only after an empty response, and neither after an error (`lib/listState.ts:listStatus`).
   - A filtered-to-nothing result offers to clear the filters.
   - Every list's empty or filtered-to-nothing row is `components/EmptyRow`.
+  - A paged list's filters and paging live in the address (`lib/listParams.ts:useListParams`: `page`, `size`, and the page's own filter keys), never in state: Back returns to the filtered page, and the view can be bookmarked. A default is never written, a change replaces the history entry, and a filter change goes back to the first page in the same `set`.
 - Follow a run in flight with `lib/usePolling.ts`. Poll only while something on screen is active; stages and `isActive` are in `lib/runs.ts`.
 - The version shown at the foot of the sidebar is `/me`'s `version`, the API's own (`ferryman.VERSION`). Never build a version into the SPA or write one in it.
 - Whether a connection may be used is the server's `usable`. An unusable one stays listed, tagged Restricted, with nothing that would use it; the wizard shows it disabled with "No access".

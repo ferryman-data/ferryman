@@ -3,7 +3,7 @@ import { useCan } from '../auth/permissions'
 import { api, type CatalogOptions, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
 import Pagination from '../components/Pagination'
-import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
+import { useListParams } from '../lib/listParams'
 import RunFilters from '../components/RunFilters'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
@@ -19,12 +19,12 @@ export default function Runs() {
   const canPipelines = can('pipelines:view')
   const [runs, setRuns] = useState<Run[] | null>(null)
   const [total, setTotal] = useState(0)
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
+  const url = useListParams()
+  const { page, pageSize } = url
+  const status = url.get('status')
+  const pipelineId = url.get('pipeline')
   const [pipelines, setPipelines] = useState<Pipeline[]>([])
   const [options, setOptions] = useState<CatalogOptions | null>(null)
-  const [status, setStatus] = useState('')
-  const [pipelineId, setPipelineId] = useState('')
   const [error, setErrorFor, errors] = useErrorSlots()
   const [refresh, setRefresh] = useState(0)
   const beginRequest = useLatestRequest()
@@ -81,16 +81,10 @@ export default function Runs() {
       <RunFilters
         statuses={options?.run_statuses ?? []}
         status={status}
-        onStatus={(v) => {
-          setStatus(v)
-          setPage(1)
-        }}
+        onStatus={(v) => url.set({ status: v, page: null })}
         pipelines={canPipelines ? pipelines : undefined}
         pipelineId={pipelineId}
-        onPipeline={(v) => {
-          setPipelineId(v)
-          setPage(1)
-        }}
+        onPipeline={(v) => url.set({ pipeline: v, page: null })}
       />
       <RunsTable
         runs={runs}
@@ -100,24 +94,16 @@ export default function Runs() {
         showPipeline
         onCanceled={can('pipelines:operate') ? () => setRefresh((n) => n + 1) : undefined}
         onClearFilters={
-          status || pipelineId
-            ? () => {
-                setStatus('')
-                setPipelineId('')
-                setPage(1)
-              }
-            : undefined
+          status || pipelineId ? () => url.set({ status: null, pipeline: null, page: null }) : undefined
         }
       />
       <Pagination
         page={page}
         pageSize={pageSize}
         total={total}
-        onPage={setPage}
-        onPageSize={(n) => {
-          setPageSize(n)
-          setPage(1) // otherwise a deep page can land past the end of the new paging
-        }}
+        onPage={(n) => url.set({ page: n })}
+        // Back to the first page: a deep page can land past the end of the new paging.
+        onPageSize={(n) => url.set({ size: n, page: null })}
       />
     </div>
   )

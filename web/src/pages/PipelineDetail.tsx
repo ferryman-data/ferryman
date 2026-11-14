@@ -23,7 +23,7 @@ import Pagination from '../components/Pagination'
 import RouteLabel from '../components/RouteLabel'
 import Tooltip from '../components/Tooltip'
 import RunFilters from '../components/RunFilters'
-import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
+import { useListParams } from '../lib/listParams'
 import { isActive, pipelineStatusClass, relativeTime, shortWhen, statusClass, statusLabel } from '../lib/runs'
 import {
   DEFAULT_MAX_RETRIES,
@@ -65,9 +65,9 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [runs, setRuns] = useState<Run[] | null>(null)
   const [total, setTotal] = useState(0)
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
-  const [status, setStatus] = useState('')
+  const url = useListParams()
+  const { page, pageSize } = url
+  const status = url.get('status')
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connections, setConnections] = useState<Connection[]>([])
   // The health line's own window: the last runs, whatever the table below is filtered to.
@@ -432,33 +432,21 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       <RunFilters
         statuses={options?.run_statuses ?? []}
         status={status}
-        onStatus={(v) => {
-          setStatus(v)
-          setPage(1)
-        }}
+        onStatus={(v) => url.set({ status: v, page: null })}
       />
       <RunsTable
         runs={runs}
         error={errors.runs ?? null}
         onCanceled={can('pipelines:operate') ? refresh : undefined}
-        onClearFilters={
-          status
-            ? () => {
-                setStatus('')
-                setPage(1)
-              }
-            : undefined
-        }
+        onClearFilters={status ? () => url.set({ status: null, page: null }) : undefined}
       />
       <Pagination
         page={page}
         pageSize={pageSize}
         total={total}
-        onPage={setPage}
-        onPageSize={(n) => {
-          setPageSize(n)
-          setPage(1)
-        }}
+        onPage={(n) => url.set({ page: n })}
+        // Back to the first page: a deep page can land past the end of the new paging.
+        onPageSize={(n) => url.set({ size: n, page: null })}
       />
     </div>
   )

@@ -854,3 +854,12 @@ Two faults in `TargetFields` from the project review (#307), by trace.
 - **Columns:** a tile says "Every column" or "12 chosen", and a line under the details names the chosen ones. The issue asked for "12 of 15" with the left-out ones listed. That needs the table's columns, which means connecting to the source with `connections:use`; the page has only what the pipeline carries, so it lists what is copied and says the rest is left out.
 - **File settings:** the line the edit form renders, with the editable settings too (how new files are found), since this page changes none of them. The words come from the source connector's `read_schema`, so the page asks for the connector catalog, and only for a pipeline that has such settings.
 - **No API change**, as the issue expected.
+
+## Filters and the page live in the address (2026-11-14)
+
+- **Asked for in** the project review (#285). Runs, a pipeline's run history and the Audit log held their filters and page in state: filter Runs to Failed, open a run's pipeline, press Back, and the filter and page were gone; a filtered view could not be bookmarked or sent to a colleague.
+- **Now** they are search params, through one hook (`lib/listParams.ts:useListParams`): `page` and `size` for the paging, and each page's own keys (`status` and `pipeline` on Runs, `status` on a pipeline's page, `area` on the Audit log).
+- **A default is never written**, so the plain address is the plain list, and an address someone edits by hand is forgiving: only a whole number from 1 is a page, and only an offered size a size.
+- **A change replaces the history entry.** Pushing one made Back step through every filter tried before it left the list.
+- **One `set` per change.** A filter change and its return to the first page are one update: two calls in a row each start from the address as it was, and the second undid the first.
+- **Not moved:** Data flow and API keys keep their own search-param code, which predates the hook and has no paging.

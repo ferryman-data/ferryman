@@ -6,7 +6,7 @@ import { AUDIT_AREAS, actionLabel, actorText, detailText, targetText } from '../
 import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 import { useLatestRequest } from '../lib/latest'
-import { DEFAULT_PAGE_SIZE } from '../lib/pagination'
+import { useListParams } from '../lib/listParams'
 import { exactWhen, shortWhen } from '../lib/runs'
 import { FullText } from '../components/Tooltip'
 import EmptyRow from '../components/EmptyRow'
@@ -15,9 +15,9 @@ import ErrorText from '../components/ErrorText'
 export default function AuditLog() {
   const [events, setEvents] = useState<AuditEvent[] | null>(null)
   const [total, setTotal] = useState(0)
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
-  const [area, setArea] = useState('')
+  const url = useListParams()
+  const { page, pageSize } = url
+  const area = url.get('area')
   const [error, setError] = useState<string | null>(null)
   // The one event opened to show what its row shortens: the exact time, the full target id, and
   // the whole detail.
@@ -57,10 +57,7 @@ export default function AuditLog() {
             ariaLabel="Filter by area"
             value={area}
             options={AUDIT_AREAS}
-            onChange={(v) => {
-              setArea(v)
-              setPage(1)
-            }}
+            onChange={(v) => url.set({ area: v, page: null })}
           />
         </div>
       </div>
@@ -88,7 +85,7 @@ export default function AuditLog() {
                 <EmptyRow
                   colSpan={5}
                   title="No events match this filter"
-                  clear={{ label: 'Clear filter', onClick: () => setArea('') }}
+                  clear={{ label: 'Clear filter', onClick: () => url.set({ area: null, page: null }) }}
                 />
               ) : (
                 <EmptyRow colSpan={5} title="No events yet" />
@@ -167,11 +164,9 @@ export default function AuditLog() {
         page={page}
         pageSize={pageSize}
         total={total}
-        onPage={setPage}
-        onPageSize={(n) => {
-          setPageSize(n)
-          setPage(1)
-        }}
+        onPage={(n) => url.set({ page: n })}
+        // Back to the first page: a deep page can land past the end of the new paging.
+        onPageSize={(n) => url.set({ size: n, page: null })}
       />
     </div>
   )
