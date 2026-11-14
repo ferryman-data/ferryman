@@ -206,6 +206,9 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # The layers CI built for this commit on master, under the same names.
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }},ignore-error=true
 
   scan:
     # Each published image against the known vulnerabilities in what it holds (Grype). It fails
