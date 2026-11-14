@@ -1,0 +1,76 @@
+# Proposes dependency updates as pull requests, once a week, one per group below. Each is a
+# `chore` commit, so it stays out of the changelog, and goes through CI and Copilot's review
+# like any other pull request. A major version comes alone, outside its group.
+# Why it is shaped this way: docs/decisions/testing-ci-branching.md.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /engine
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      engine:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      web:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /docs/site
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      guide:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # The base images' digests, and the tags they follow. A tag that names a line the project
+  # chose (Python 3.12, Node 22, Postgres 16, nginx 1.28) moves only by hand.
+  - package-ecosystem: docker
+    directories:
+      - /engine
+      - /engine/tests/wal2json
+      - /web
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      images:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      - dependency-name: nginxinc/nginx-unprivileged
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # uv's version is also in the workflows (`setup-uv`'s `version:`): move both by hand.
+      - dependency-name: ghcr.io/astral-sh/uv
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: [minor, patch]

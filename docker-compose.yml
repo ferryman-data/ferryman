@@ -146,7 +146,7 @@ services:
       - api
 
   mssql:
-    image: mcr.microsoft.com/mssql/server:2022-latest
+    image: mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04
     platform: linux/amd64        # needed on Apple Silicon; enable Rosetta in Docker Desktop
     environment:
       ACCEPT_EULA: "Y"
@@ -174,7 +174,7 @@ services:
       https://github.com/Microsoft/sql-server-samples/releases/download/adventureworks/AdventureWorks2022.bak"
 
   adventureworks-restore:
-    image: mcr.microsoft.com/mssql/server:2022-latest
+    image: mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04
     platform: linux/amd64
     restart: "no"
     environment:
