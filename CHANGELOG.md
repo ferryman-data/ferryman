@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.1](https://github.com/ferryman-data/ferryman/compare/v0.26.0...v0.26.1) (2026-11-14)
+
+
+### Bug fixes
+
+* **web:** update react-router to 7.18.5 ([08a3c3f](https://github.com/ferryman-data/ferryman/commit/08a3c3f5fa6de4b8992a701f61cea818d5b17a6f)), closes [#297](https://github.com/ferryman-data/ferryman/issues/297)
+
 ## [0.26.0](https://github.com/ferryman-data/ferryman/compare/v0.25.0...v0.26.0) (2026-11-14)
 
 
