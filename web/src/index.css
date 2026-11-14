@@ -3684,6 +3684,14 @@ table.grid td.center {
    switches to it for the print), with no menu, no controls that do nothing on paper, and every
    table whole instead of the part its scroll frame showed. */
 @media print {
+  /* The light theme arrives as the print starts: with transitions on, colors were caught on
+     their way from the dark theme, light text on a half-dark page. */
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
   .sidebar,
   .topbar,
   .skip-link,
@@ -3714,5 +3722,30 @@ table.grid td.center {
   }
   table.grid tr {
     break-inside: avoid;
+  }
+  /* The columns a narrow window drops come back: a page is about 720px wide, so the width
+     queries above hid a run's duration and a pipeline's route on paper. */
+  table.grid th.opt-col,
+  table.grid td.opt-col,
+  table.grid th.wide-col,
+  table.grid td.wide-col {
+    display: table-cell !important;
+  }
+  /* And the table is made to fit the page they no longer fit: smaller type, and values that
+     wrap where the screen cut them, since paper has no hover to show the rest. */
+  table.grid {
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+  }
+  table.grid th,
+  table.grid td {
+    width: auto;
+    white-space: normal;
+  }
+  table.grid .cap {
+    max-width: none;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
   }
 }
