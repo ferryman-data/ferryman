@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.27.0](https://github.com/ferryman-data/ferryman/compare/v0.26.1...v0.27.0) (2026-11-14)
+
+
+### Features
+
+* **web:** show skeletons while content loads, and say so in a control whose choices are loading ([36dd83d](https://github.com/ferryman-data/ferryman/commit/36dd83df9e537ab73f93c4921fde8ad2ddccb202)), closes [#350](https://github.com/ferryman-data/ferryman/issues/350)
+
+
+### Bug fixes
+
+* **web:** leave Duration and Skip out of the runs skeleton on a phone ([7ef925d](https://github.com/ferryman-data/ferryman/commit/7ef925d0354ba98a168fd93954ef5c310b23c3e0)), closes [#350](https://github.com/ferryman-data/ferryman/issues/350)
+* **web:** put skeleton cells under their headings, keep refreshing rows at full contrast ([4c761da](https://github.com/ferryman-data/ferryman/commit/4c761daebd56fb2404749dd196813fba533b95e5)), closes [#350](https://github.com/ferryman-data/ferryman/issues/350)
+
 ## [0.26.1](https://github.com/ferryman-data/ferryman/compare/v0.26.0...v0.26.1) (2026-11-14)
 
 
