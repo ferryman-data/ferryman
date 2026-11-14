@@ -135,6 +135,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 
 - **Headings:** every page has exactly one `h1`, its title or `Breadcrumb`. Card and dialog titles are `h2`, and so are a page's section titles (`h2.label`).
 - Detail, edit and new pages head themselves with `components/Breadcrumb`, and related objects link to each other.
+- A pipeline's page sorts its settings into three groups, each an `h2.label` over a `dl.kv` of label and value: Behavior, Columns, Schedule. A new setting joins the group it belongs to, never a fourth list. A value that can be long (a column's name) is a `.tag.fit` inside `FullText`: cut within its group, whole on hover.
 - A page whose sections need different permissions (Organization) takes the list in its route guard and nav `needs`, and opens for any of them; each section shows only to whoever holds its own.
 - **Focus:**
   - The only focus indicator is the global `:focus-visible` outline, `--focus-ring` wide at `--focus-offset`. No per-component ring, no accent halo (`box-shadow`) on hover or an open control, and never `outline: none` on a control: only on an element code focuses and the user can't (`tabindex="-1"`), with a Stylelint exception comment saying so.

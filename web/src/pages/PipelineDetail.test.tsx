@@ -187,8 +187,8 @@ describe('PipelineDetail', () => {
       'Delete',
       'Primary key',
       'Cursor',
-      'Columns',
-      'Schedule',
+      'Copied',
+      'Runs',
       'Time limit',
       'Retries',
       'Description',
@@ -197,24 +197,53 @@ describe('PipelineDetail', () => {
       [...document.querySelectorAll('.detail-card dl dt')].find((d) => d.textContent === k)
         ?.nextElementSibling?.textContent
     expect(value('Cursor')).toBe('updated_at')
-    expect(value('Schedule')).toBe('every 15m')
+    expect(value('Runs')).toBe('every 15m')
     expect(value('Description')).toBe('Orders for the finance mart')
   })
 
-  it('lays the settings out as one tile per key, with the description in a list of its own', async () => {
-    // The tiles fill the card's width (auto-fit); a description spanning the whole grid would
-    // keep every column and leave the right of the card empty again.
-    stub({ pipeline: { ...pipeline, description: 'Orders for the finance mart' } })
+  it('sorts the settings into three named groups, with the description in a list of its own', async () => {
+    // How it copies, which columns, when it runs: one grid of a dozen tiles had no order, and a
+    // long column name ran over the tile beside it.
+    stub({
+      pipeline: {
+        ...pipeline,
+        description: 'Orders for the finance mart',
+        read_strategy: 'INCREMENTAL',
+        read_config: { cursor_column: 'updated_at' },
+      },
+    })
     renderPage()
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
+    const group = (name: string) =>
+      [...screen.getByRole('region', { name }).querySelectorAll('dt')].map((d) => d.textContent)
+    expect(group('Behavior')).toEqual(['Read', 'Write', 'Delete'])
+    expect(group('Columns')).toEqual(['Primary key', 'Cursor', 'Copied'])
+    expect(group('Schedule')).toEqual(['Runs', 'Time limit', 'Retries'])
+    for (const name of ['Behavior', 'Columns', 'Schedule'])
+      expect(screen.getByRole('heading', { level: 2, name })).toBeInTheDocument()
+
     const lists = [...document.querySelectorAll('.detail-card dl.kv')]
-    expect(lists).toHaveLength(2)
+    expect(lists).toHaveLength(4)
     for (const dl of lists)
       for (const child of dl.children) {
         expect(child.tagName).toBe('DIV')
         expect([...child.children].map((c) => c.tagName)).toEqual(['DT', 'DD'])
       }
-    expect([...lists[1].querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Description'])
+    expect([...lists[3].querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Description'])
+  })
+
+  it('shows a key or cursor column in a tag that gives way to its group', async () => {
+    stub({
+      pipeline: {
+        ...pipeline,
+        primary_key_columns: ['organization_identifier', 'order_line_reference_number'],
+        read_strategy: 'INCREMENTAL',
+        read_config: { cursor_column: 'last_modified_timestamp' },
+      },
+    })
+    renderPage()
+    for (const name of ['organization_identifier', 'order_line_reference_number', 'last_modified_timestamp'])
+      expect(await screen.findByText(name)).toHaveClass('tag', 'fit')
   })
 
   it("shows the pipeline's time limit, or the deployment default it follows", async () => {
@@ -242,7 +271,7 @@ describe('PipelineDetail', () => {
   it('says which columns it copies: every one, or the chosen ones by name', async () => {
     // #286: only the edit form showed them, which needs pipelines:update.
     const columns = () =>
-      [...document.querySelectorAll('.detail-card dl dt')].find((d) => d.textContent === 'Columns')
+      [...document.querySelectorAll('.detail-card dl dt')].find((d) => d.textContent === 'Copied')
         ?.nextElementSibling?.textContent
     stub()
     renderPage()

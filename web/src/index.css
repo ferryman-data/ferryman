@@ -2715,21 +2715,39 @@ td.empty .empty-action {
   flex-direction: column;
   gap: var(--space-5);
 }
-/* Sentence-case keys over their values, as tiles across the card: in one column of key/value
-   rows the short values left most of a wide card empty. auto-fit stretches the tiles over the
-   tracks they don't fill; the description is its own list below, since an item spanning
-   1 / -1 would keep every track and leave the right of the card empty again. */
+/* The settings in three groups side by side (how it copies, which columns, when it runs),
+   each a column of label and value, stacking where there is no room for three. A value takes
+   what is left of its column: a long column name is cut there and shown whole on hover
+   (FullText), never run over the group beside it. The description is a list of its own below. */
+.detail-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--space-5) var(--space-8);
+}
+.detail-groups > section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.detail-groups .label {
+  margin: 0;
+}
 .detail-card .kv {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
-  gap: var(--space-4) var(--space-6);
+  gap: var(--space-2);
   margin: 0;
 }
 .detail-card .kv > div {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: baseline;
   min-width: 0;
+}
+.detail-card .kv.description > div {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
 }
 .detail-card .kv dt {
   font-size: var(--fs-sm);
@@ -2739,12 +2757,21 @@ td.empty .empty-action {
 }
 .detail-card .kv dd {
   margin: 0;
+  min-width: 0;
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
+}
+/* A tag that gives way to its container: cut with an ellipsis where a plain one would overflow. */
+.tag.fit {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: var(--lh-base);
 }
 .detail-card .health {
   display: flex;
