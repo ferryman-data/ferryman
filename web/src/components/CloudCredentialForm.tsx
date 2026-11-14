@@ -236,7 +236,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
         )}
       </div>
       <div className="form-section">Access</div>
-      <fieldset className="enum-field access-field">
+      <fieldset className="enum-field">
         <legend>
           <span className="field-name">Who can give a connection this credential</span>
         </legend>

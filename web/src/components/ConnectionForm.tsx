@@ -558,7 +558,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           )}
           {credentialEntries.length > 0 && <div className="form-section">Credentials</div>}
           {offersCloud && (
-            <fieldset className="enum-field sign-in-field">
+            <fieldset className="enum-field">
               <legend>
                 <span className="field-name">Sign in with</span>
               </legend>
@@ -623,7 +623,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
             </div>
           )}
           <div className="form-section">Access</div>
-          <fieldset className="enum-field access-field">
+          <fieldset className="enum-field">
             <legend>
               <span className="field-name">Who can use it</span>
             </legend>

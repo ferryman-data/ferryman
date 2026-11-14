@@ -300,7 +300,7 @@ export default function Layout() {
         <button
           ref={toggleRef}
           type="button"
-          className="btn-icon menu-toggle"
+          className="btn-icon"
           aria-label={open ? 'Close menu' : 'Open menu'}
           aria-expanded={open}
           aria-controls="sidebar"

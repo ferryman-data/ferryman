@@ -163,7 +163,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A row that opens to show more (runs, audit events) toggles from a `.row-toggle` button with `aria-expanded`/`aria-controls`, into a `td[colspan]` holding a `.row-detail` panel.
   - Low-value columns get a tier: `wide-col` hides below 1600px, `opt-col` up to 1023px.
   - Up to 640px a list table is cards: every cell but the first, the actions and `card-hide` cells carries a `data-label` equal to its header (`test/cards.ts:expectCardLabels`). The primary-key picker (`col-table`) stays a table.
-- **Drawer:** up to 1023px the sidebar is a drawer. `DRAWER_QUERY` in `Layout.tsx` and the CSS media query must agree. Breakpoints are range queries, `(width < 1024px)`, never a `max-width`/`min-width` pair a fractional width falls between.
+- **Drawer:** up to 1023px the sidebar is a drawer. `DRAWER_QUERY` in `Layout.tsx` and the CSS media query must agree; `src/breakpoints.test.ts` fails when a component's query (`DRAWER_QUERY`, `RAIL_QUERY`, `NARROW_QUERY`, `PHONE_QUERY`) is not one the stylesheet has. Breakpoints are range queries, `(width < 1024px)`, never a `max-width`/`min-width` pair a fractional width falls between.
 - **Rail:** from 1024 to 1279px the sidebar is a 56px rail of icons, each link named by a `Tooltip` beside it (`side="right"`, `names`); its labels are visually hidden, never removed. `RAIL_QUERY` and its media query must agree.
 - **Charts:** use Recharts, lazy-loaded, with `--chart-1…7`. Every chart has a text legend and a "View as table". Never color alone. A diagram of things and how they connect (Data flow) is HTML cards with SVG lines, not a chart, under the same legend, table and color rules.
 - Mockups render in the app's real fonts: load the `@fontsource/ibm-plex-*` stylesheets `main.tsx` imports (or build the app and use its CSS), use token values, and check with CDP `CSS.getPlatformFontsForNode`.
@@ -192,9 +192,9 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - `--border` is for dividers and nested panels;
   - inputs and Select triggers are outlined in `--border-control` and filled with `--field-bg` (white on the light theme, never grey on a white card); a disabled text field drops its fill and takes `--border`, so it never looks editable.
   - a card is told from the page by its fill, not only its outline: `--surface` on `--bg` is at least 1.1:1 in both themes. The page is never white.
-  - the sidebar and the top bar are the night in both themes: the `.sidebar, .topbar` rule sets every surface, text and accent token to the `--night-*` values inside them. Style what sits in them with the ordinary tokens, never a per-theme rule.
+  - the sidebar and the top bar are the night in both themes: the `.sidebar, .topbar` rule sets every surface, text, accent, field, primary-button, status and tag-ink token to the `--night-*` values inside them. Style what sits in them with the ordinary tokens, never a per-theme rule; a new color token gets a night value there. What is portaled to `<body>` (a rail link's tooltip, a dialog) is outside the night and takes the page's theme.
   - no background patterns. The one drawing behind content is the sign-in page's still water (`.login-waves`, the `--wave-*` tokens).
-- **Form labels:** `.form label` stacks a label above its control. A label that lays out its own contents (`.radio-block`, `.perm`, `.opt` …) must be in that rule's `:not()` list, or its radio lands above its text.
+- **Form labels:** `.form label` stacks a label above its control. A label that lays out its own contents (`.radio-block`, `.perm`, `.radio-inline` …) must be in that rule's `:not()` list, or its radio lands above its text.
 - **Color roles:**
   - Lime (`--accent`) is signal only: focus, active nav, selection, brand, the PK tag, switches, and the hover of an icon button with no `act-*` class.
   - A highlighted row, option or chart band is `--highlight`, never `--surface-2` or `--accent-soft`.
@@ -204,4 +204,4 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A fill that is a mix is measured too, composited over each surface it sits on: `--surface-3` (tooltips), a chosen option card's `--accent-soft` wash, a tag's wash. `--muted` fails on the first two in the dark theme: text there is `--text-2`. The accent tag's ink is `--accent-2`.
   - Each theme block sets `color-scheme`.
 - **Fonts:** IBM Plex Sans for the interface and IBM Plex Mono for identifiers and figures. Only the numbers in a table are mono. They ship with the app (`@fontsource/ibm-plex-sans` and `-mono`, pinned exactly, imported in `main.tsx`: Sans 400/500/600, Mono 400/500), with their licenses in `public/licenses/`. The SPA loads nothing from another host: never a font, stylesheet or script by URL.
-- **Motion:** no decorative motion (no table-row wipe), and honor `prefers-reduced-motion`.
+- **Motion:** no decorative motion (no table-row wipe). `prefers-reduced-motion` is honored by the one `reduce` block that stops every animation and transition: write a transition plainly, never inside a `no-preference` query. Durations are `--dur-*` tokens.
