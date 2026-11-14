@@ -201,6 +201,18 @@ describe('PipelineDetail', () => {
     expect(value('Description')).toBe('Orders for the finance mart')
   })
 
+  it('holds the page in its own shape until the pipeline answers', async () => {
+    stub()
+    vi.spyOn(api, 'getPipeline').mockReturnValue(new Promise(() => {}))
+    renderPage()
+    // The page's one h1 and its sections are there from the first render; the rest is bars.
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Pipelines')
+    expect(screen.getByRole('heading', { level: 2, name: 'Run history' })).toBeInTheDocument()
+    expect(screen.getAllByText('Loading…').length).toBeGreaterThan(0)
+    expect(document.querySelectorAll('.detail-card .detail-groups > section')).toHaveLength(3)
+    expect(document.querySelector('.detail-card dl')).toBeNull()
+  })
+
   it('sorts the settings into three named groups, with the description in a list of its own', async () => {
     // How it copies, which columns, when it runs: one grid of a dozen tiles had no order, and a
     // long column name ran over the tile beside it.

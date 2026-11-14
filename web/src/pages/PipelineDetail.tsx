@@ -17,6 +17,7 @@ import RunsTable from '../components/RunsTable'
 import { EditIcon } from '../components/ActionIcons'
 import Breadcrumb from '../components/Breadcrumb'
 import PageState from '../components/PageState'
+import PipelineDetailSkeleton from '../components/PipelineDetailSkeleton'
 import PipelineActions from '../components/PipelineActions'
 import { RestartButton, RestartNotice } from '../components/RestartPipeline'
 import Pagination from '../components/Pagination'
@@ -267,8 +268,13 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   const groupId = useId()
   const editable = useMemo(() => new Set(connections.filter((c) => c.usable).map((c) => c.id)), [connections])
 
-  // Without the error branch a failed fetch left this spinning on "Loading…" forever.
-  if (!pipeline) return <PageState section={{ label: 'Pipelines', to: '/pipelines' }} error={error} />
+  // Without the error branch a failed fetch left this loading forever.
+  if (!pipeline)
+    return error ? (
+      <PageState section={{ label: 'Pipelines', to: '/pipelines' }} error={error} />
+    ) : (
+      <PipelineDetailSkeleton />
+    )
 
   const src = pipeline.source_connection_name ?? '—'
   const dst = pipeline.destination_connection_name ?? '—'

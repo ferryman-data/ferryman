@@ -210,3 +210,12 @@ Issue #143, from the 2026-10-28 full-stack review.
 - **Found in** Copilot's fourth review of #362, read after it merged. The print block hid `.page-head .actions`, a class no page uses: a list page's "New pipeline" is a link directly in the head, and a detail page's actions sit in `.row-actions`. They printed.
 - **Now** print hides everything in a page's head but its title (`.titles`, or a bare `Breadcrumb`).
 - **Measured** in Chromium with print emulated, on four pages: the buttons shown on screen are gone and the title stays; a breadcrumb's link back stays with it.
+
+## Loading may move (2026-11-14)
+
+- **The rule was "no decorative motion", and the first skeletons were still** (#379), on my recommendation. The maintainer, on seeing them: static and flat, they read as frozen; and the loading select's words needed motion beside them. Its spinner did turn, but at 16px in `--muted` it did not register.
+- **Chosen by the maintainer** from live examples of each option, drawn in the app's tokens: a pulse for skeletons (over still, a shimmer and a wave down the rows) and a line running along the bottom of a loading select, with the spinner kept (over a larger accent spinner, moving dots and a shimmering field).
+- **The rule now names what may move:** motion that says something is in flight, of which there are four (a running status's pulse, a busy button's spinner, a skeleton's pulse, a loading select's line). Decoration still may not: no shimmer, no row wipe. A fifth needs a decision.
+- **The skeleton's pulse is the status dot's:** the same keyframes and `--dur-pulse`, starting when the wait (`--dur-wait`) ends, so the two never disagree about what "working" looks like. A shimmer would have been the one sweeping light in the app, on every row of a table at once.
+- **The select's line** is `--accent`, 2px, along the bottom edge, and rests out of sight: with reduced motion (which stops every animation) there is no line at all, where a stopped one would sit under the first 40% of the field for no reason. The words and `aria-busy` remain.
+- **Checked here:** in Chromium, a skeleton's computed animations are `wait-in, pulse` and the select's line `select-busy`; screenshots of both. Not checked: reduced motion on a real device, and forced colors.
