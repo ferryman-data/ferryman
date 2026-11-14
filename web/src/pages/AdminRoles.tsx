@@ -74,7 +74,7 @@ export default function AdminRoles() {
                 </td>
               </tr>
             ))}
-            {listStatus(roles, error) === 'loading' && <SkeletonRows columns={4} />}
+            {listStatus(roles, error) === 'loading' && <SkeletonRows />}
           </tbody>
         </table>
       </div>

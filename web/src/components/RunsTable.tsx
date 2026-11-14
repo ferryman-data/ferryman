@@ -96,7 +96,7 @@ export default function RunsTable({
                 onCancel={onCanceled && isActive(r.status) ? () => setCanceling(r) : undefined}
               />
             ))}
-            {listStatus(runs, error) === 'loading' && <SkeletonRows columns={showPipeline ? 7 : 6} />}
+            {listStatus(runs, error) === 'loading' && <SkeletonRows />}
             {listStatus(runs, error) === 'empty' &&
               (onClearFilters ? (
                 <EmptyRow

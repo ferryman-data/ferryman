@@ -314,7 +314,7 @@ export default function Alerts() {
                 </td>
               </tr>
             ))}
-            {channelStatus === 'loading' && <SkeletonRows columns={5} />}
+            {channelStatus === 'loading' && <SkeletonRows />}
             {channelStatus === 'empty' && (
               <EmptyRow colSpan={5} title="No alert channels">
                 Until one is added, failures are only visible here and on each pipeline.
@@ -390,7 +390,7 @@ export default function Alerts() {
                 </tr>
               )
             })}
-            {deliveryStatus === 'loading' && <SkeletonRows columns={6} />}
+            {deliveryStatus === 'loading' && <SkeletonRows />}
             {deliveryStatus === 'empty' &&
               (sentStatus ? (
                 <EmptyRow
@@ -408,6 +408,7 @@ export default function Alerts() {
         page={page}
         pageSize={pageSize}
         total={total}
+        busy={deliveries !== null && answered !== asking}
         onPage={(n) => list.set({ page: n })}
         // Back to the first page: a deep page can land past the end of the new paging.
         onPageSize={(n) => list.set({ size: n, page: null })}

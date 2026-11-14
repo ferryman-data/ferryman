@@ -276,7 +276,7 @@ export default function ApiKeys() {
                 </tr>
               )
             })}
-            {status === 'loading' && <SkeletonRows columns={8} />}
+            {status === 'loading' && <SkeletonRows />}
             {status === 'empty' && createdBy && (
               <EmptyRow
                 colSpan={8}

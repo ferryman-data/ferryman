@@ -3711,6 +3711,13 @@ td.empty .empty-action {
     opacity: 0;
   }
 }
+/* The row waits too: on a phone it is a card, whose own fill and outline would show at once. */
+.skeleton-row {
+  animation: wait-in 0s linear var(--dur-wait) backwards;
+}
+.skeleton-row > td.actions-cell > .skeleton {
+  display: none;
+}
 .skeleton-row > td:nth-child(3n + 1) > .skeleton {
   width: 75%;
 }
@@ -3729,16 +3736,21 @@ td.empty .empty-action {
 .skeleton-block > .skeleton:nth-child(3n + 1) {
   width: 40%;
 }
-/* Rows kept on screen while the list is asked again (a filter, a page): dimmed once the wait
-   is long enough to notice. */
-table.grid[aria-busy='true'] > tbody {
-  opacity: 0.55;
-  animation: wait-in-dim 0s linear var(--dur-wait) backwards;
+/* A paged list being asked again keeps its rows at full contrast; the pager says so
+   (components/Pagination), once the wait is long enough to notice. */
+.pager-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-2);
+  animation: wait-in 0s linear var(--dur-wait) backwards;
 }
-@keyframes wait-in-dim {
-  from {
-    opacity: 1;
-  }
+.pager-busy .spinner {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
 }
 /* A Select whose choices are loading stays readable: dimmed like a disabled one, it reads as
    broken, not working. */

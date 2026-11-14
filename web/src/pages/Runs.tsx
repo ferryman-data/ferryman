@@ -109,6 +109,7 @@ export default function Runs() {
         page={page}
         pageSize={pageSize}
         total={total}
+        busy={runs !== null && answered !== asking}
         onPage={(n) => url.set({ page: n })}
         // Back to the first page: a deep page can land past the end of the new paging.
         onPageSize={(n) => url.set({ size: n, page: null })}

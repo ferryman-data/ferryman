@@ -300,7 +300,7 @@ export default function Pipelines() {
                 </td>
               </tr>
             ))}
-            {listStatus(pipelines, error) === 'loading' && <SkeletonRows columns={7} />}
+            {listStatus(pipelines, error) === 'loading' && <SkeletonRows />}
             {pipelines && pipelines.length > 0 && shown.length === 0 && (
               <EmptyRow
                 colSpan={7}

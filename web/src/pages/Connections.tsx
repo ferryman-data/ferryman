@@ -251,9 +251,7 @@ export default function Connections() {
                 </tr>
               )
             })}
-            {listStatus(connections, errors.connections ?? null) === 'loading' && (
-              <SkeletonRows columns={columns} />
-            )}
+            {listStatus(connections, errors.connections ?? null) === 'loading' && <SkeletonRows />}
             {connections && connections.length > 0 && shown.length === 0 && (
               <EmptyRow
                 colSpan={columns}

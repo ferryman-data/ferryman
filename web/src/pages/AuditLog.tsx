@@ -206,7 +206,7 @@ export default function AuditLog() {
             </tr>
           </thead>
           <tbody>
-            {status === 'loading' && <SkeletonRows columns={5} />}
+            {status === 'loading' && <SkeletonRows />}
             {status === 'empty' &&
               (filtered ? (
                 <EmptyRow
@@ -301,6 +301,7 @@ export default function AuditLog() {
         page={page}
         pageSize={pageSize}
         total={total}
+        busy={events !== null && answered !== asking}
         onPage={(n) => url.set({ page: n })}
         // Back to the first page: a deep page can land past the end of the new paging.
         onPageSize={(n) => url.set({ size: n, page: null })}

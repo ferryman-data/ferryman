@@ -180,10 +180,12 @@ describe('Audit log', () => {
     await chooseArea('Pipelines')
     await waitFor(() => expect(table).toHaveAttribute('aria-busy', 'true'))
     expect(screen.getByText('orders-copy')).toBeInTheDocument()
+    expect(screen.getByText('Updating…')).toBeInTheDocument()
 
     answer({ items: [event({ id: 'e2', target_name: 'customers-copy' })], total: 1 })
     await screen.findByText('customers-copy')
     expect(table).not.toHaveAttribute('aria-busy')
+    expect(screen.queryByText('Updating…')).not.toBeInTheDocument()
   })
 
   it('filters by who acted and by a range of days, sent as the instants those days start and end', async () => {

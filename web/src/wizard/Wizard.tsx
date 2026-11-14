@@ -892,6 +892,10 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           destConns={destConns}
           connectors={connectors}
           catalogReady={connectorsLoaded}
+          // Both lists the pickers are made from, each until it answers or fails.
+          connectionsLoading={
+            !(connectionsLoaded || errors.connections) || !(connectorsLoaded || errors.connectors)
+          }
           sourceConnId={sourceConnId}
           destConnId={destConnId}
           namespaceLabel={namespaceInfo?.label}

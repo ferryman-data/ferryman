@@ -73,11 +73,19 @@ describe('RouteStep progressive disclosure', () => {
     expect(select).toHaveAttribute('aria-busy', 'true')
   })
 
-  it('says the connections are loading until the catalog has answered', () => {
-    setup({ catalogReady: false })
+  it('says the connections are loading while either list behind the picker is', () => {
+    setup({ connectionsLoading: true })
     const select = screen.getByRole('combobox', { name: 'Source connection' })
     expect(select).toHaveTextContent('Loading connections…')
     expect(select).toBeDisabled()
+  })
+
+  it('stops saying so when the catalog failed, and stays closed', () => {
+    setup({ catalogReady: false, connectionsLoading: false })
+    const select = screen.getByRole('combobox', { name: 'Source connection' })
+    expect(select).toHaveTextContent('Select a connection…')
+    expect(select).toBeDisabled()
+    expect(select).not.toHaveAttribute('aria-busy')
   })
 
   it('says the schemas are loading while there is none to show', () => {

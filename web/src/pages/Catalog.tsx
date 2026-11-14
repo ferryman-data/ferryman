@@ -612,7 +612,7 @@ function Pane({
                   </tr>
                 </thead>
                 <tbody>
-                  {!written?.data && !written?.error && <SkeletonRows columns={2} />}
+                  {!written?.data && !written?.error && <SkeletonRows />}
                   {written?.data?.length === 0 && (
                     <EmptyRow colSpan={2} title="No pipeline writes here">
                       A pipeline that writes to this database shows here.
@@ -668,7 +668,7 @@ function Pane({
               </tr>
             </thead>
             <tbody>
-              {!tLoad?.data && !tLoad?.error && <SkeletonRows columns={4} />}
+              {!tLoad?.data && !tLoad?.error && <SkeletonRows />}
               {tLoad?.data && shown.length === 0 && (
                 <EmptyRow
                   colSpan={4}

@@ -291,7 +291,7 @@ export default function DataFlow() {
                     </tr>
                   )
                 })}
-                {listStatus(rows, error) === 'loading' && <SkeletonRows columns={6} />}
+                {listStatus(rows, error) === 'loading' && <SkeletonRows />}
                 {listStatus(rows, error) === 'empty' && (
                   <EmptyRow colSpan={6} title="No pipelines yet">
                     Data flow shows what pipelines move once there are some.

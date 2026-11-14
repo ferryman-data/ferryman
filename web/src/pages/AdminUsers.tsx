@@ -262,7 +262,7 @@ export default function AdminUsers() {
                 </tr>
               )
             })}
-            {listStatus(users, errors.users ?? null) === 'loading' && <SkeletonRows columns={3} />}
+            {listStatus(users, errors.users ?? null) === 'loading' && <SkeletonRows />}
             {users && users.length > 0 && shown.length === 0 && (
               <EmptyRow
                 colSpan={3}

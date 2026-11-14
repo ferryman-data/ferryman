@@ -238,7 +238,7 @@ function CloudCredentials() {
                 </tr>
               )
             })}
-            {status === 'loading' && <SkeletonRows columns={5} />}
+            {status === 'loading' && <SkeletonRows />}
             {status === 'empty' && (
               <EmptyRow colSpan={5} title="No cloud credentials">
                 Add an Azure service principal or an AWS access key for connections to sign in with.
