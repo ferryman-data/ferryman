@@ -137,6 +137,8 @@
   /* The fainter water behind the app's pages: text tokens keep 4.5:1 on both. */
   --wave-soft-1: #0e141b;
   --wave-soft-2: #111820;
+  /* Their crest line: the accent's green, as dark as the text tokens' 4.5:1 allows. */
+  --wave-soft-crest: #222e0b;
   /* The Ferryman mark (components/BrandMark), recolored from the delivered logo (docs/brand): the
      figure in the text color, the arc in the accent, the water in the muted text. Set from the
      theme's own tokens, so the light theme needs none of its own. */
@@ -230,6 +232,8 @@
      takes a text token under 4.5:1. */
   --wave-soft-1: #f2f4f7;
   --wave-soft-2: #f6f8fa;
+  /* Told from the page by its green, not its tone: it is as light as the page. */
+  --wave-soft-crest: #e1f7b7;
 
   /* Yellow, magenta and aqua are the reference palette's light steps darkened (same hue and
      chroma, lower OKLCH L) to reach 3:1 on white: #c68609 (was #eda100), #dc709a (was #e87ba4),
@@ -620,8 +624,8 @@ textarea:disabled {
   min-height: 100vh;
 }
 /* The water behind the app's pages (Layout): two faint waves, still, fixed to the foot of the
-   window while pages scroll over them. Fainter than the sign-in page's and with no crest line:
-   text sits straight on the page here. Behind everything, the page's own color showing above. */
+   window while pages scroll over them. Fainter than the sign-in page's, crest line included: text
+   sits straight on the page here. Behind everything, the page's own color showing above. */
 .app-waves {
   position: fixed;
   left: 0;
@@ -637,6 +641,12 @@ textarea:disabled {
 }
 .app-waves .wave-2 {
   fill: var(--wave-soft-2);
+}
+.app-waves .crest {
+  fill: none;
+  stroke: var(--wave-soft-crest);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
 }
 /* A panel of its own, rounded, a step in from the window's left, top and bottom. The drawer
    below 1024px is flush again: it slides over the page from the window's edge. */
