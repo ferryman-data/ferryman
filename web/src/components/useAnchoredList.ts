@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useSettled } from '../lib/settled'
 
 const MAX_LIST_HEIGHT = 260
 
@@ -25,6 +26,9 @@ export function useAnchoredList(
   const [rect, setRect] = useState<Rect | null>(null)
   // Where the anchor was when the list opened, to tell a scroll that moved it from a late one.
   const openedAt = useRef<{ top: number; left: number } | null>(null)
+  // Placed again when an arrival ends: the anchor may have been measured inside a dialog still
+  // settling into place.
+  const settled = useSettled(open)
 
   useLayoutEffect(() => {
     if (!open) return
@@ -51,7 +55,7 @@ export function useAnchoredList(
       maxHeight: Math.max(34, Math.min(MAX_LIST_HEIGHT, room)),
       flipped,
     })
-  }, [open, rows, anchorRef])
+  }, [open, rows, anchorRef, settled])
 
   // Close rather than follow: a list that drifts from its anchor is worse than one
   // that dismisses.

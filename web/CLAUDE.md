@@ -158,7 +158,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - An outcome of a control inside an open dialog (a key copied) is said beside it, as a `role="status"` line.
   - Toasts sit above every layer, the dialog backdrop, `Select` lists and tooltips included (`z-index` 300).
   - Escape on an open `Select` closes only its list; it never reaches the dialog behind it.
-  - A list opened from a control (`Select`, `FolderPicker`) is placed and dismissed by `components/useAnchoredList`, never by a copy of it.
+  - A list opened from a control (`Select`, `FolderPicker`) is placed and dismissed by `components/useAnchoredList`, never by a copy of it. Anything placed from another element's box (that list, a tooltip's bubble) takes `lib/settled.ts:useSettled` and measures again when it changes: an arrival that scales or moves its contents leaves a box measured mid-way a few pixels off.
   - An open `Select` closes on a page scroll only when its trigger moved: a click that scrolls the trigger into view fires its scroll event after the list opens.
   - `ConfirmDialog` renders itself at `document.body`, so it inherits nothing from where it is opened. Never add a second portal around one, and never style a dialog through an ancestor selector.
 - **Tables (`table.grid`):**

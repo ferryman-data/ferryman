@@ -11,6 +11,7 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { useSettled } from '../lib/settled'
 
 // One bubble at a time: a tooltip opened by keyboard focus closes when the pointer opens another.
 let closeShown: (() => void) | undefined
@@ -23,6 +24,9 @@ function useBubble(anchor: RefObject<HTMLElement | null>, text: string, side: 'a
   const hideTimer = useRef<number | undefined>(undefined)
   const byPointer = useRef(false)
   const [open, setOpen] = useState(false)
+  // Placed again when an arrival ends: its anchor may have been measured in a list still
+  // dropping in, or a dialog still settling.
+  const settled = useSettled(open)
   const [close] = useState(() => () => setOpen(false))
 
   // Stable, as close is, because the pointer effect below uses them.
@@ -109,7 +113,7 @@ function useBubble(anchor: RefObject<HTMLElement | null>, text: string, side: 'a
     }
     bubble.current.style.top = `${top}px`
     bubble.current.style.left = `${left}px`
-  }, [open, anchor, side])
+  }, [open, anchor, side, settled])
 
   const node =
     open &&

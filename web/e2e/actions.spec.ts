@@ -1,8 +1,14 @@
 import { type Locator } from '@playwright/test'
 import { apiAs, createPipeline, expect, signIn, test } from './fixtures'
 
-const heights = (dialog: Locator) =>
-  dialog.getByRole('button').evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().height))
+// Measured once the dialog has arrived: while it settles into place it is scaled, and so is
+// every box in it.
+const heights = async (dialog: Locator) => {
+  await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+  return dialog
+    .getByRole('button')
+    .evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().height))
+}
 
 test('pause and resume change the status shown under the title', async ({ page, baseURL }) => {
   const { id, name } = await createPipeline(await apiAs(baseURL!))
