@@ -5,7 +5,7 @@ The Ferryman logo, recolored from the file the designer delivered (`ferryman-vec
 | Part | Delivered | Here, light page | Here, dark page | The app's token |
 |---|---|---|---|---|
 | The figure, the boat and the word | navy `#0a203a` | `#14160f` | `#f3f4f6` | `--text` |
-| The arc | purple `#7139ff` | `#4b790f` | `#b6f53d` | `--accent` |
+| The arc | purple `#7139ff` | `#446d0e` | `#b6f53d` | `--accent` |
 | The water | blue `#0799f5` | `#43463c` | `#aab1bd` | `--text-2` |
 
 The delivered navy disappears on the app's dark page; the theme's text color can't.

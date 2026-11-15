@@ -137,6 +137,8 @@
   /* The fainter water behind the app's pages: text tokens keep 4.5:1 on both. */
   --wave-soft-1: #0e141b;
   --wave-soft-2: #111820;
+  /* Their crest line: the accent's green, as dark as the text tokens' 4.5:1 allows. */
+  --wave-soft-crest: #222e0b;
   /* The Ferryman mark (components/BrandMark), recolored from the delivered logo (docs/brand): the
      figure in the text color, the arc in the accent, the water in the muted text. Set from the
      theme's own tokens, so the light theme needs none of its own. */
@@ -222,14 +224,15 @@
 
   --text: #0f1722;
   --text-2: #3a4553;
-  --muted: #5c6878; /* ≥4.5:1 on --bg, the darkest surface text sits on */
+  --muted: #586373; /* ≥4.5:1 on --wave-soft-crest, the darkest thing text sits on */
   --wave-1: #e5eaf0;
   --wave-2: #dae1e9;
   --wave-3: #ced7e1;
-  /* Lighter than the page here, not darker: --accent has 4.59:1 on --bg, so any darker tone
-     takes a text token under 4.5:1. */
-  --wave-soft-1: #f2f4f7;
-  --wave-soft-2: #f6f8fa;
+  /* A step darker than the page, and the crest the darkest of the three: every text token above
+     and below keeps 4.5:1 on all of them, which is what sets how dark the six nearest it are. */
+  --wave-soft-1: #e8ecf1;
+  --wave-soft-2: #e3e8ee;
+  --wave-soft-crest: #cfe6ab;
 
   /* Yellow, magenta and aqua are the reference palette's light steps darkened (same hue and
      chroma, lower OKLCH L) to reach 3:1 on white: #c68609 (was #eda100), #dc709a (was #e87ba4),
@@ -242,11 +245,11 @@
   --chart-6: #05a873;
   --chart-7: #6250d6;
 
-  --accent: #4b790f; /* ≥4.5:1 on --surface-2; on the --accent-soft tag fill only over --surface, so the tag's ink is --accent-2 */
+  --accent: #446d0e; /* ≥4.5:1 on --surface-2; on the --accent-soft tag fill only over --surface, so the tag's ink is --accent-2 */
   --accent-2: #3f6212;
   --accent-contrast: #ffffff;
-  --accent-soft: rgba(75, 121, 15, 0.1);
-  --accent-line: rgba(75, 121, 15, 0.3);
+  --accent-soft: rgba(68, 109, 14, 0.1);
+  --accent-line: rgba(68, 109, 14, 0.3);
   /* Every text token keeps 4.5:1 on it; at --accent-soft's 10% --ok and --warn fell short. */
   --highlight: color-mix(in srgb, var(--accent) 8%, var(--surface));
 
@@ -254,11 +257,11 @@
   --tag-violet: #5240c0;
   --tag-magenta: #a8306a;
 
-  /* Each ≥4.5:1 on --bg, the grey page, where a status stands under a page's title. */
-  --ok: #137a3a;
-  --warn: #ab4f09;
-  --danger: #cf2020;
-  --info: #0369a1;
+  /* Each ≥4.5:1 on the page's waves and their crest, where a status stands under a page's title. */
+  --ok: #127136;
+  --warn: #9f4a08;
+  --danger: #c01e1e;
+  --info: #03679e;
   --code-bg: #f1f4f8;
   /* Below the white cards on it, as the page is. */
   --canvas: var(--bg);
@@ -620,8 +623,8 @@ textarea:disabled {
   min-height: 100vh;
 }
 /* The water behind the app's pages (Layout): two faint waves, still, fixed to the foot of the
-   window while pages scroll over them. Fainter than the sign-in page's and with no crest line:
-   text sits straight on the page here. Behind everything, the page's own color showing above. */
+   window while pages scroll over them. Fainter than the sign-in page's, crest line included: text
+   sits straight on the page here. Behind everything, the page's own color showing above. */
 .app-waves {
   position: fixed;
   left: 0;
@@ -637,6 +640,12 @@ textarea:disabled {
 }
 .app-waves .wave-2 {
   fill: var(--wave-soft-2);
+}
+.app-waves .crest {
+  fill: none;
+  stroke: var(--wave-soft-crest);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
 }
 /* A panel of its own, rounded, a step in from the window's left, top and bottom. The drawer
    below 1024px is flush again: it slides over the page from the window's edge. */

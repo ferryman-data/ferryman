@@ -299,6 +299,7 @@ export default function Layout() {
           className="wave-2"
           d="M0,200 C200,150 420,250 720,205 C1020,160 1240,255 1440,200 L1440,320 L0,320 Z"
         />
+        <path className="crest" d="M0,200 C200,150 420,250 720,205 C1020,160 1240,255 1440,200" />
       </svg>
       <a className="skip-link" href="#main" inert={open}>
         Skip to content
