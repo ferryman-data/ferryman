@@ -56,21 +56,37 @@ jobs:
   lock:
     # release-please bumps engine/pyproject.toml but not uv.lock, which records the project's
     # version too; tests/test_version.py fails the release PR until they agree.
+    # On every push that made no release, for whatever release PR is open, and not only when
+    # release-please wrote to it in this run: a push it has nothing to say about (a `ci` or
+    # `chore` commit) is also how a lock step that failed gets another go.
     needs: release-please
-    if: needs.release-please.outputs.prs_created == 'true' && needs.release-please.outputs.release_created != 'true'
+    if: needs.release-please.outputs.release_created != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+      pull-requests: read
+    env:
+      BRANCH: release-please--branches--master--components--ferryman
     steps:
+      - id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          open=$(gh pr list --state open --head "$BRANCH" --json number --jq length)
+          echo "open=$open" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.pr.outputs.open != '0'
         with:
-          ref: ${{ fromJSON(needs.release-please.outputs.pr).headBranchName }}
+          ref: ${{ env.BRANCH }}
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        if: steps.pr.outputs.open != '0'
         with:
           version: "0.11.29"
       - name: Lock the release's version
+        if: steps.pr.outputs.open != '0'
         working-directory: engine
         run: |
           uv lock
