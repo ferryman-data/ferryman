@@ -986,3 +986,9 @@ All five findings were real.
 
 - **A newer toast took the focus out of the toasts.** With the keyboard on a toast's Dismiss button, an action finishing put a new toast in front; the focused button went behind it, `inert` and unseen, and the focus was dropped. The toaster now knows which toast's Dismiss button has the focus, and while that toast is not the newest the stack shows open; it stacks again when the focus leaves. A click on the newest toast's own button changes nothing, so nothing moves under the pointer.
 - **A message longer than the window ran past it while stacked** (a save that names every pipeline it restarted): only the opened column scrolled. The front toast now scrolls inside itself at the window's height; the edges behind it are laid out from its box, so they stay unclipped.
+
+## Review of #388 (Copilot), third pass: the stack stays open while the focus is on any of its buttons (2026-11-15)
+
+- **The fix above had a fault of its own.** The stack opened over a focused Dismiss button and closed as soon as that button lost the focus, whatever took it. Pressing "Stack notifications" moves the focus to that button first: the stack closed and the button moved before the press landed, and the press, finding the stack closed, opened it again.
+- **Now** a stack that opened over a focused button stays open while the focus is anywhere in the toasts, and closes when the focus leaves them altogether or the button is pressed. A regression test moves the focus to the button before pressing it.
+- **Not tried in a browser:** the tests fire the focus and blur events by hand, and the order a real press delivers them in is the browser's.

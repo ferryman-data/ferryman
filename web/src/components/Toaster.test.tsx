@@ -109,6 +109,24 @@ describe('Toaster', () => {
     expect(document.querySelector('.toasts')).toHaveClass('stacked')
   })
 
+  it('closes from its button after opening over a focused Dismiss button', () => {
+    // Pressing the button moves the focus to it first. That must not close the stack before
+    // the press lands, or the press would open it again.
+    const first = toast()
+    const { rerender } = render(<Toaster toasts={[first]} onDismiss={() => {}} />)
+    const dismiss = screen.getByLabelText('Dismiss')
+    fireEvent.focus(dismiss)
+    rerender(<Toaster toasts={[first, toast({ id: 2, message: 'second' })]} onDismiss={() => {}} />)
+
+    const close = screen.getByRole('button', { name: 'Stack notifications' })
+    fireEvent.blur(dismiss, { relatedTarget: close })
+    expect(document.querySelector('.toasts')).not.toHaveClass('stacked')
+    expect(close).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.click(close)
+    expect(document.querySelector('.toasts')).toHaveClass('stacked')
+  })
+
   it('stays stacked when the newest toast holds the focus', () => {
     const toasts = [toast(), toast({ id: 2, message: 'second' })]
     render(<Toaster toasts={toasts} onDismiss={() => {}} />)

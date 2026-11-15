@@ -33,24 +33,39 @@ export default function Toaster({ toasts, onDismiss }: Props) {
   // stack shows open until the focus leaves: closing over it would put a focused button out of
   // sight and out of reach, and drop the keyboard out of the toasts.
   const [focused, setFocused] = useState<number | null>(null)
+  // Once the stack has opened over a focused button it stays open while the focus is anywhere
+  // in the toasts: moving it to "Stack notifications" must not close the stack, and move that
+  // button, before the press lands on it.
+  const [held, setHeld] = useState(false)
   const several = toasts.length > 1
   // Open only while there is a stack to open: once it is down to one toast, the next stack
   // starts closed (state adjusted as it renders).
   if (!several && opened) setOpened(false)
   const newest = toasts.at(-1)?.id
   const focusBehind = focused !== null && focused !== newest && toasts.some((t) => t.id === focused)
-  const expanded = several && (opened || focusBehind)
+  if (focusBehind && !held) setHeld(true)
+  if (!several && held) setHeld(false)
+  const expanded = several && (opened || held || focusBehind)
   // Newest first, in the page and to the keyboard as on screen.
   const newestFirst = [...toasts].reverse()
   if (toasts.length === 0) return null
   return (
-    <div className={several && !expanded ? 'toasts stacked' : 'toasts'}>
+    <div
+      className={several && !expanded ? 'toasts stacked' : 'toasts'}
+      // The focus has left the toasts altogether, not moved between their buttons.
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setHeld(false)
+      }}
+    >
       {several && (
         <button
           type="button"
           className="toasts-toggle"
           aria-expanded={expanded}
-          onClick={() => setOpened(!expanded)}
+          onClick={() => {
+            setOpened(!expanded)
+            setHeld(false)
+          }}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d={expanded ? 'M6 9.5 12 15.5 18 9.5' : 'M6 14.5 12 8.5 18 14.5'} />
