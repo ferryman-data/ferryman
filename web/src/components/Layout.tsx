@@ -424,7 +424,11 @@ export default function Layout() {
         </div>
       </aside>
       <main className="content" id="main" tabIndex={-1} inert={open}>
-        <Outlet />
+        {/* Keyed by the path, so each page fades in as it arrives (index.css, .page-enter). A
+            change of search parameters (a filter, a wizard step) is the same page and doesn't. */}
+        <div key={pathname} className="page-enter">
+          <Outlet />
+        </div>
       </main>
       {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
     </div>

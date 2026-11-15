@@ -268,25 +268,27 @@ export default function AuditLog() {
                   {isOpen && (
                     <tr id={`audit-${e.id}`}>
                       <td colSpan={5}>
-                        <div className="row-detail">
-                          <div className="phases">
-                            <div>
-                              <span className="k">Time</span>
-                              <span className="v">{exactWhen(e.created_at)}</span>
-                            </div>
-                            {e.target_id && (
+                        <div className="row-open">
+                          <div className="row-detail">
+                            <div className="phases">
                               <div>
-                                <span className="k">Target id</span>
-                                <span className="v mono">{e.target_id}</span>
+                                <span className="k">Time</span>
+                                <span className="v">{exactWhen(e.created_at)}</span>
+                              </div>
+                              {e.target_id && (
+                                <div>
+                                  <span className="k">Target id</span>
+                                  <span className="v mono">{e.target_id}</span>
+                                </div>
+                              )}
+                            </div>
+                            {e.detail && (
+                              <div>
+                                <div className="sect">Details</div>
+                                <pre className="err-detail">{JSON.stringify(e.detail, null, 2)}</pre>
                               </div>
                             )}
                           </div>
-                          {e.detail && (
-                            <div>
-                              <div className="sect">Details</div>
-                              <pre className="err-detail">{JSON.stringify(e.detail, null, 2)}</pre>
-                            </div>
-                          )}
                         </div>
                       </td>
                     </tr>
