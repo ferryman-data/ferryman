@@ -249,3 +249,9 @@ Issue #143, from the 2026-10-28 full-stack review.
 - **The rule** that the page has no drawing behind it outside sign-in now names both. The waves are hidden in print and under forced colors, where they are decoration in colors that are not the system's.
 - **The page is 8px narrower** beside the sidebar. At 1024px, where the rail's lists were fitted to a 920px frame, the pipelines and audit tables still fit in 912px with one row each (measured with stubbed rows); the API keys table was not measured, and the e2e spec that checks all three runs in CI.
 - **Checked here:** lint, format, type check, 1,286 tests, build; screenshots at 1440px in both themes, of the rail at 1100px and of the open drawer at 800px. Not checked: a real phone, print, forced colors.
+
+## Review of #388 (Copilot): the light theme's waves are lighter than the page (2026-11-15)
+
+- **The record above is wrong about the light theme.** It says every text token keeps 4.5:1 on the two soft tones; only `--muted` and `--text-2` were measured. Measured now, all of them: on `#e3e8ee`, `--accent` was 4.22:1, `--ok` 4.40, `--warn` 4.42 and `--danger` 4.39, and `--accent` was 4.38 on `#e8ecf1` as well. A page-level error message over the waves failed.
+- **No darker tone can pass:** `--accent` has 4.59:1 on `--bg` itself, so there is no room under the page's own color. The light theme's waves are therefore lighter than the page (`#f2f4f7`, `#f6f8fa`): every text token has more contrast on them than on `--bg`. What gives is the card, which is white: 1.10:1 and 1.07:1 against them, where it has 1.13:1 on `--bg`. A light-theme card has an outline and a shadow as well. The dark theme's tones are unchanged; every text token there was measured for the first record.
+- **The rule** now says to measure a change against all the text tokens and names the four that were missed.

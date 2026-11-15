@@ -27,7 +27,8 @@ describe('Toaster', () => {
   it('dismisses the toast that was clicked', () => {
     const onDismiss = vi.fn()
     render(<Toaster toasts={[toast(), toast({ id: 2, message: 'second' })]} onDismiss={onDismiss} />)
-    fireEvent.click(screen.getAllByLabelText('Dismiss')[1])
+    // Newest first: the one in front is the second raised.
+    fireEvent.click(screen.getAllByLabelText('Dismiss')[0])
     expect(onDismiss).toHaveBeenCalledWith(2)
   })
 
@@ -37,17 +38,29 @@ describe('Toaster', () => {
     expect(screen.getByRole('status')).not.toHaveAttribute('data-depth')
   })
 
-  it('stacks several: the newest in front, the ones before it behind and out of reach', () => {
+  it('stacks several: the newest in front, the ones before it behind with their buttons out of reach', () => {
     const toasts = [1, 2, 3, 4, 5].map((id) => toast({ id, message: `saved ${id}` }))
     render(<Toaster toasts={toasts} onDismiss={() => {}} />)
     const all = [...document.querySelectorAll<HTMLElement>('.toast')]
-    // Oldest first in the list; the newest is whole and takes the keyboard.
-    expect(all[4]).not.toHaveAttribute('data-depth')
-    expect(all[4]).not.toHaveAttribute('inert')
+    // Newest first in the page, as on screen; it is whole and its button takes the keyboard.
+    expect(all.map((t) => t.textContent)).toEqual(['saved 5', 'saved 4', 'saved 3', 'saved 2', 'saved 1'])
+    expect(all[0]).not.toHaveAttribute('data-depth')
+    expect(all[0].querySelector('button')).not.toHaveAttribute('inert')
     // Two show an edge behind it; the rest are there and out of sight.
-    expect(all.slice(0, 4).map((t) => t.dataset.depth)).toEqual(['3', '3', '2', '1'])
-    for (const behind of all.slice(0, 4)) expect(behind).toHaveAttribute('inert')
+    expect(all.slice(1).map((t) => t.dataset.depth)).toEqual(['1', '2', '3', '3'])
+    for (const behind of all.slice(1)) expect(behind.querySelector('button')).toHaveAttribute('inert')
     expect(document.querySelector('.toasts')).toHaveClass('stacked')
+  })
+
+  it('keeps a toast behind the newest announced: two raised together both keep their role and text', () => {
+    // A save that also warns raises a success and an error in one go; the first is behind the
+    // second from its first render, and must still be said.
+    render(
+      <Toaster toasts={[toast(), toast({ id: 2, kind: 'error', message: 'boom' })]} onDismiss={() => {}} />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('saved')
+    expect(screen.getByRole('status')).not.toHaveAttribute('inert')
+    expect(screen.getByRole('alert')).toHaveTextContent('boom')
   })
 
   it('opens the stack into the column from its button, and closes it again', () => {
@@ -59,7 +72,7 @@ describe('Toaster', () => {
     fireEvent.click(open)
     expect(document.querySelector('.toasts')).not.toHaveClass('stacked')
     for (const t of document.querySelectorAll('.toast')) {
-      expect(t).not.toHaveAttribute('inert')
+      expect(t.querySelector('button')).not.toHaveAttribute('inert')
       expect(t).not.toHaveAttribute('data-depth')
     }
     const close = screen.getByRole('button', { name: 'Stack notifications' })
