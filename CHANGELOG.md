@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.28.0](https://github.com/ferryman-data/ferryman/compare/v0.27.2...v0.28.0) (2026-11-15)
+
+
+### Features
+
+* **web:** stack toasts, with a button to open them ([797e84c](https://github.com/ferryman-data/ferryman/commit/797e84c7b9d49bc9e9686d9120bd3c86e1233f37))
+
+
+### Bug fixes
+
+* **web:** announce a toast raised behind another, scroll an opened stack, and keep text contrast over the light theme's waves ([abdf725](https://github.com/ferryman-data/ferryman/commit/abdf725ad8cfee8edde4c39572416011d687112e))
+* **web:** keep a focused Dismiss button in reach when a newer toast arrives, and scroll a long toast ([792f3e3](https://github.com/ferryman-data/ferryman/commit/792f3e3661c11fce00e5dfd9c600f4c6ad489994))
+* **web:** keep an opened toast stack open while the focus moves between its buttons ([e2dd483](https://github.com/ferryman-data/ferryman/commit/e2dd483680143cc980608e4bf6486d46c8038015))
+
+
+### Design
+
+* **web:** a rounded sidebar, a step in from the window's edge ([6f3d21f](https://github.com/ferryman-data/ferryman/commit/6f3d21f908e522bb5426a4116df1ecf4b62f85db))
+* **web:** still water behind the app's pages ([aff8829](https://github.com/ferryman-data/ferryman/commit/aff8829fcc3448d05d5e8a0ae2d46b9be34354bd))
+
 ## [0.27.2](https://github.com/ferryman-data/ferryman/compare/v0.27.1...v0.27.2) (2026-11-15)
 
 
