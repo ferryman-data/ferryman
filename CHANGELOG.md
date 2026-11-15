@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.2](https://github.com/ferryman-data/ferryman/compare/v0.28.1...v0.28.2) (2026-11-15)
+
+
+### Bug fixes
+
+* **web:** serve the app from nginx 1.30 ([01e3f05](https://github.com/ferryman-data/ferryman/commit/01e3f0556bd410cc8184c52b1158838d5887e5db))
+
 ## [0.28.1](https://github.com/ferryman-data/ferryman/compare/v0.28.0...v0.28.1) (2026-11-15)
 
 
