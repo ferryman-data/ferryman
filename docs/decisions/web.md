@@ -965,3 +965,30 @@ All five findings were real.
 - **Both findings were real, and one cause.** A key or cursor column longer than its group was cut with an ellipsis and shown whole on hover (`FullText`). A keyboard has no hover, nor has a touch screen, and a printed page kept the cut: for someone who may not open the edit form, the end of the name was nowhere.
 - **Now the name breaks onto further lines inside its tag** (`.tag.fit`: `overflow-wrap: anywhere`, its height its content's), so all of it shows everywhere, with nothing to reveal. `FullText` is gone from the page. It stays right for a table cell, where a row can't grow and the whole value is a click away in the row's details; here there was room to grow and no other place to read the name.
 - **Checked here:** at 390px, `order_line_reference_number` shows on two lines inside its tag, and the page still has no sideways scroll; at 1440px each name is on one line.
+
+## Toasts stack (2026-11-15)
+
+- **Asked for by the maintainer:** several toasts at once were a column up the corner of the window, over the page's own controls. They should stack, the newest on top of the ones before it, staggered so it shows there is more than one, with a button to open them.
+- **The newest toast is whole and in front.** Up to two before it lie behind it at its size, each showing an 8px edge above the one in front and a little narrower, with their text hidden; any older are in the stack and out of sight. However many there are, they cover one toast's worth of the page.
+- **A toast behind is `inert`:** its text was announced when it arrived (`role="status"` or `alert`), and its Dismiss button is not one to reach by Tab while it can't be seen.
+- **The button over the stack** says how many there are ("Show all 3 notifications", a chevron up) and opens them into the column they were before, newest on top; open, it says "Stack notifications" (a chevron down) and closes them. It has `aria-expanded`. One toast alone has no button.
+- **An opened stack that is down to one toast starts the next stack closed.** The first version kept it open: the test written for it failed, and it was fixed before anything was pushed.
+- **An error toast stays until dismissed,** as before, so it can be behind a newer one; it comes to the front when that one goes, or is reached by opening the stack.
+- **Checked here:** lint, type check, 1,286 tests, build; screenshots in Chromium of three toasts stacked and opened, from the component's markup placed in the built app. Not checked: a screen reader, a phone, and a real run of several toasts arriving one after another.
+
+## Review of #388 (Copilot): a toast behind is still announced, and an opened stack scrolls (2026-11-15)
+
+- **A toast raised behind another was never announced.** Two toasts raised in one go (a save that also warns: `PipelineActions`, `ConnectionEdit`) put the first behind the second from its first render, and a toast behind was `inert` with its text `visibility: hidden`: gone from assistive tech before it had been read, and then removed by its timer. A toast behind now keeps its role and its text, hidden to the eye by `opacity`; only its Dismiss button is `inert`. This is the announcement toasts had before stacking, no better and no worse.
+- **Tried first, and dropped:** announcing from two always-present live regions, with the roles taken off the toasts. It is the more reliable design (a region that arrives with its text is not always read), but each message is then on the page twice, and 23 tests that find a toast by its role or its text failed. Left for its own change if a screen reader shows toasts going unread (#246).
+- **An opened stack could run off the top of the window,** past its own button, where no scrolling reached it. The column is now never taller than the window and scrolls under its button. Toasts are newest first in the page as on screen, so the column opens at the newest and Tab reaches it first. Tried in Chromium with twelve toasts in a 520px window: the button at the top, the column scrolling, the newest in view.
+
+## Review of #388 (Copilot), second pass: a focused Dismiss button stays in reach, and a long toast scrolls (2026-11-15)
+
+- **A newer toast took the focus out of the toasts.** With the keyboard on a toast's Dismiss button, an action finishing put a new toast in front; the focused button went behind it, `inert` and unseen, and the focus was dropped. The toaster now knows which toast's Dismiss button has the focus, and while that toast is not the newest the stack shows open; it stacks again when the focus leaves. A click on the newest toast's own button changes nothing, so nothing moves under the pointer.
+- **A message longer than the window ran past it while stacked** (a save that names every pipeline it restarted): only the opened column scrolled. The front toast now scrolls inside itself at the window's height; the edges behind it are laid out from its box, so they stay unclipped.
+
+## Review of #388 (Copilot), third pass: the stack stays open while the focus is on any of its buttons (2026-11-15)
+
+- **The fix above had a fault of its own.** The stack opened over a focused Dismiss button and closed as soon as that button lost the focus, whatever took it. Pressing "Stack notifications" moves the focus to that button first: the stack closed and the button moved before the press landed, and the press, finding the stack closed, opened it again.
+- **Now** a stack that opened over a focused button stays open while the focus is anywhere in the toasts, and closes when the focus leaves them altogether or the button is pressed. A regression test moves the focus to the button before pressing it.
+- **Not tried in a browser:** the tests fire the focus and blur events by hand, and the order a real press delivers them in is the browser's.

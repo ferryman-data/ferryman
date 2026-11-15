@@ -134,6 +134,9 @@
   --wave-1: #101720;
   --wave-2: #141d28;
   --wave-3: #192431;
+  /* The fainter water behind the app's pages: text tokens keep 4.5:1 on both. */
+  --wave-soft-1: #0e141b;
+  --wave-soft-2: #111820;
   /* The Ferryman mark (components/BrandMark), recolored from the delivered logo (docs/brand): the
      figure in the text color, the arc in the accent, the water in the muted text. Set from the
      theme's own tokens, so the light theme needs none of its own. */
@@ -223,6 +226,10 @@
   --wave-1: #e5eaf0;
   --wave-2: #dae1e9;
   --wave-3: #ced7e1;
+  /* Lighter than the page here, not darker: --accent has 4.59:1 on --bg, so any darker tone
+     takes a text token under 4.5:1. */
+  --wave-soft-1: #f2f4f7;
+  --wave-soft-2: #f6f8fa;
 
   /* Yellow, magenta and aqua are the reference palette's light steps darkened (same hue and
      chroma, lower OKLCH L) to reach 3:1 on white: #c68609 (was #eda100), #dc709a (was #e87ba4),
@@ -612,17 +619,41 @@ textarea:disabled {
   display: flex;
   min-height: 100vh;
 }
+/* The water behind the app's pages (Layout): two faint waves, still, fixed to the foot of the
+   window while pages scroll over them. Fainter than the sign-in page's and with no crest line:
+   text sits straight on the page here. Behind everything, the page's own color showing above. */
+.app-waves {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: -1;
+  width: 100%;
+  height: 34vh;
+  pointer-events: none;
+}
+.app-waves .wave-1 {
+  fill: var(--wave-soft-1);
+}
+.app-waves .wave-2 {
+  fill: var(--wave-soft-2);
+}
+/* A panel of its own, rounded, a step in from the window's left, top and bottom. The drawer
+   below 1024px is flush again: it slides over the page from the window's edge. */
 .sidebar {
   width: 224px;
   flex-shrink: 0;
   background: var(--surface);
-  border-right: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
   display: flex;
   flex-direction: column;
+  margin: var(--space-2) 0 var(--space-2) var(--space-2);
   padding: var(--space-5) 0 var(--space-4);
   position: sticky;
-  top: 0;
-  height: 100vh;
+  top: var(--space-2);
+  height: calc(100vh - 2 * var(--space-2));
 }
 /* The night scope: inside the sidebar and the top bar every surface, text and accent token is
    the night's, whatever the theme, so their links, buttons, tooltips and the brand mark need no
@@ -1604,9 +1635,11 @@ table.grid td.last-run {
   bottom: var(--space-5);
   z-index: 300;
   display: flex;
-  flex-direction: column-reverse; /* newest nearest the corner, stack grows upward */
+  flex-direction: column; /* its button, then the stack nearest the corner */
   gap: var(--space-2);
   max-width: 360px;
+  /* Open, the column is never taller than the window: it scrolls, under its button. */
+  max-height: calc(100vh - 2 * var(--space-5));
 }
 .toast {
   display: flex;
@@ -1621,6 +1654,94 @@ table.grid td.last-run {
   line-height: var(--lh-base);
   color: var(--text);
   animation: toast-in var(--dur) var(--ease);
+}
+/* Several toasts are a stack (components/Toaster): the newest in front and in the flow, the
+   ones before it laid behind it at its size, each showing an 8px edge above the one in front
+   and a little narrower, their text out of sight. Open, they are the column again. */
+.toast-stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+}
+/* Open and taller than the window, the column scrolls on its own, newest at its top; its
+   button stays above it. Stacked, nothing is clipped: the edges show above the newest. */
+.toasts:not(.stacked) .toast-stack {
+  overflow-y: auto;
+}
+.toasts-toggle {
+  flex: none;
+}
+.toast {
+  transition:
+    transform var(--dur-enter) var(--ease),
+    opacity var(--dur-enter) var(--ease);
+}
+.toasts.stacked .toast {
+  position: relative;
+  z-index: 3;
+  /* A message longer than the window scrolls inside its toast; the edges behind it are laid
+     out from its box and stay unclipped. */
+  max-height: calc(100vh - 2 * var(--space-5) - var(--h-xs) - var(--space-6));
+  overflow-y: auto;
+}
+.toasts.stacked .toast[data-depth] {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 0;
+  animation: none;
+}
+/* Out of sight, not out of the page: its text is still there for assistive tech. */
+.toasts.stacked .toast[data-depth] > *,
+.toasts.stacked .toast[data-depth]::before {
+  opacity: 0;
+}
+.toasts.stacked .toast[data-depth='1'] {
+  z-index: 2;
+  transform: translateY(-8px) scale(0.95);
+}
+.toasts.stacked .toast[data-depth='2'] {
+  z-index: 1;
+  transform: translateY(-16px) scale(0.9);
+}
+.toasts.stacked .toast[data-depth='3'] {
+  z-index: 0;
+  transform: translateY(-16px) scale(0.9);
+  opacity: 0;
+}
+/* Over the stack, at its right: how many there are, and the way to open and close them. */
+.toasts-toggle {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--h-xs);
+  padding: 0 var(--space-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--fw-medium);
+  color: var(--text-2);
+  background: var(--surface-2);
+  border: 1px solid var(--border-container);
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-overlay);
+}
+.toasts-toggle:hover {
+  color: var(--text);
+}
+.toasts-toggle svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.toasts.stacked .toasts-toggle {
+  /* Clear of the edges showing above the newest toast. */
+  margin-bottom: var(--space-4);
 }
 .toast::before {
   content: '';
@@ -3254,6 +3375,9 @@ td.empty .empty-action {
     z-index: 50;
     width: min(280px, 85vw);
     height: auto;
+    margin: 0;
+    border-width: 0 1px 0 0;
+    border-radius: 0;
     padding-top: var(--space-4);
     box-shadow: var(--shadow-overlay);
     transform: translateX(-100%);
@@ -3940,6 +4064,10 @@ table.grid td.center {
    in the system's own colors. A status dot keeps its own color, which is the data; its status is
    in words beside it. */
 @media (forced-colors: active) {
+  /* Decoration only, and its fills are not system colors. */
+  .app-waves {
+    display: none;
+  }
   .switch .track {
     border-color: ButtonText;
   }
@@ -3981,6 +4109,7 @@ table.grid td.center {
     transition: none !important;
     animation: none !important;
   }
+  .app-waves,
   .sidebar,
   .topbar,
   .skip-link,
