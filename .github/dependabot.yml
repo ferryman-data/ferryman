@@ -14,6 +14,14 @@ updates:
       engine:
         patterns: ["*"]
         update-types: [minor, patch]
+    # Each needs code changed with it, so it moves by hand (docs/decisions/testing-ci-branching.md):
+    # SQLAlchemy 2.1 takes another Postgres driver for the same URL, and FastAPI after 0.136 no
+    # longer lists an included router's routes on the app.
+    ignore:
+      - dependency-name: sqlalchemy
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: fastapi
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: npm
     directory: /web
