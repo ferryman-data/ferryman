@@ -183,6 +183,9 @@
   --dur-spin: 800ms;
   /* How long a load may take before anything says so: a faster answer shows no skeleton. */
   --dur-wait: 150ms;
+  /* How long something takes to arrive: a dialog, a page, an opened row. A list or a tooltip,
+     opened many times a session, takes --dur-fast. Nothing animates away: leaving is instant. */
+  --dur-enter: 180ms;
   --dur: 160ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --t: var(--dur) var(--ease);
@@ -3721,6 +3724,67 @@ td.empty .empty-action {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* ---------- Arriving (docs/decisions/design-system.md) ---------- */
+/* What appears eases in, so the eye sees where it came from; none of it delays a click, and
+   none has a fill, so once it has arrived no transform or opacity is left on it. Reduced
+   motion stops every one. */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+/* A dialog fades in and grows its last 4% into place, over a backdrop that fades in. */
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+.modal-backdrop {
+  animation: fade-in var(--dur-enter) var(--ease);
+}
+.modal {
+  animation: dialog-in var(--dur-enter) var(--ease);
+}
+/* A list drops 6px from its control as it fades in. A tooltip only fades: it is placed from
+   its own measured box, on any side of its button. */
+@keyframes list-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.select-list {
+  animation: list-in var(--dur-fast) var(--ease);
+}
+.tip-bubble {
+  animation: fade-in var(--dur-fast) var(--ease);
+}
+/* A page fades in as its path is shown (Layout keys it by the path). */
+.page-enter {
+  animation: fade-in var(--dur-enter) var(--ease);
+}
+/* A row's details grow open and the rows below move down to make room. The panel is clipped
+   while it grows; its padding keeps a focus ring inside it clear of the clip. */
+@keyframes row-open {
+  from {
+    grid-template-rows: 0fr;
+  }
+}
+.row-open {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: row-open var(--dur-enter) var(--ease);
+}
+.row-open > .row-detail {
+  min-height: 0;
+  overflow: hidden;
+}
+/* The drawer's backdrop fades in as the drawer slides. */
+.sidebar-backdrop {
+  animation: fade-in var(--dur-enter) var(--ease);
+}
+
 /* ---------- Skeletons (components/Skeleton) ---------- */
 /* A bar where content will be. It pulses, in the rhythm of a status in flight, so a load reads
    as working and not as stuck; that is the one motion a skeleton has. Before it, the wait: an

@@ -210,67 +210,69 @@ function RunRows({
       {isOpen && (
         <tr id={`run-${r.id}`}>
           <td colSpan={cols}>
-            <div className="row-detail">
-              {(headline || verdict) && (
-                <div className="triage">
-                  {headline && <p className="err-headline">{headline}</p>}
-                  {verdict && <p className="muted small">{verdict}</p>}
+            <div className="row-open">
+              <div className="row-detail">
+                {(headline || verdict) && (
+                  <div className="triage">
+                    {headline && <p className="err-headline">{headline}</p>}
+                    {verdict && <p className="muted small">{verdict}</p>}
+                  </div>
+                )}
+                <div className="phases">
+                  <div>
+                    <span className="k">Queued</span>
+                    <span className="v">{exactWhen(r.queued_at)}</span>
+                  </div>
+                  <div>
+                    <span className="k">Started</span>
+                    <span className="v">{exactWhen(r.started_at)}</span>
+                    <Phase from={r.queued_at} to={r.started_at} label="queue wait" />
+                  </div>
+                  <div>
+                    <span className="k">Staged</span>
+                    <span className="v">{exactWhen(r.staged_at)}</span>
+                    <Phase from={r.started_at} to={r.staged_at} label="extract + stage" />
+                  </div>
+                  <div>
+                    <span className="k">Completed</span>
+                    <span className="v">{exactWhen(r.completed_at)}</span>
+                    <Phase from={r.staged_at} to={r.completed_at} label="merge" />
+                  </div>
                 </div>
-              )}
-              <div className="phases">
-                <div>
-                  <span className="k">Queued</span>
-                  <span className="v">{exactWhen(r.queued_at)}</span>
+                <div className="meta">
+                  run {r.id} · worker {r.worker_id ?? '—'} · attempt {r.attempt}
                 </div>
-                <div>
-                  <span className="k">Started</span>
-                  <span className="v">{exactWhen(r.started_at)}</span>
-                  <Phase from={r.queued_at} to={r.started_at} label="queue wait" />
-                </div>
-                <div>
-                  <span className="k">Staged</span>
-                  <span className="v">{exactWhen(r.staged_at)}</span>
-                  <Phase from={r.started_at} to={r.staged_at} label="extract + stage" />
-                </div>
-                <div>
-                  <span className="k">Completed</span>
-                  <span className="v">{exactWhen(r.completed_at)}</span>
-                  <Phase from={r.staged_at} to={r.completed_at} label="merge" />
-                </div>
+                <RunCopies run={r} />
+                {onCancel && (
+                  <div>
+                    <button type="button" className="danger" onClick={onCancel}>
+                      Cancel run
+                    </button>
+                  </div>
+                )}
+                {r.schema_changes && r.schema_changes.length > 0 && (
+                  <div>
+                    <div className="sect">Destination table changes</div>
+                    <ul className="schema-changes">
+                      {r.schema_changes.map((c) => (
+                        <li key={`${c.column}-${c.change}`}>{schemaChangeText(c)}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {r.checkpoint_data != null && (
+                  <div>
+                    <div className="sect">Checkpoint</div>
+                    <pre className="err-detail">{JSON.stringify(r.checkpoint_data, null, 2)}</pre>
+                  </div>
+                )}
+                {r.error_message && r.error_message.trim() !== headline && (
+                  <details className="err-more">
+                    <summary>Details</summary>
+                    <pre className="err-detail">{r.error_message}</pre>
+                  </details>
+                )}
               </div>
-              <div className="meta">
-                run {r.id} · worker {r.worker_id ?? '—'} · attempt {r.attempt}
-              </div>
-              <RunCopies run={r} />
-              {onCancel && (
-                <div>
-                  <button type="button" className="danger" onClick={onCancel}>
-                    Cancel run
-                  </button>
-                </div>
-              )}
-              {r.schema_changes && r.schema_changes.length > 0 && (
-                <div>
-                  <div className="sect">Destination table changes</div>
-                  <ul className="schema-changes">
-                    {r.schema_changes.map((c) => (
-                      <li key={`${c.column}-${c.change}`}>{schemaChangeText(c)}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {r.checkpoint_data != null && (
-                <div>
-                  <div className="sect">Checkpoint</div>
-                  <pre className="err-detail">{JSON.stringify(r.checkpoint_data, null, 2)}</pre>
-                </div>
-              )}
-              {r.error_message && r.error_message.trim() !== headline && (
-                <details className="err-more">
-                  <summary>Details</summary>
-                  <pre className="err-detail">{r.error_message}</pre>
-                </details>
-              )}
             </div>
           </td>
         </tr>
