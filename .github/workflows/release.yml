@@ -77,8 +77,13 @@ jobs:
           if git diff --quiet uv.lock; then exit 0; fi
           # Only the project's own version may differ: CI installs with --locked, so a lock that
           # no longer matched pyproject.toml would not have merged, and a dependency never
-          # changes here, in a commit no pull request showed.
-          if [ "$(git diff --numstat uv.lock | cut -f1,2 | tr '\t' ' ')" != "1 1" ]; then
+          # changes here, in a commit no pull request showed. The lock's own `revision` may
+          # differ too: it is the file format's, and Dependabot writes the lock with a newer uv
+          # than the one pinned here, which writes its own back.
+          changed=$(git diff -U0 uv.lock | grep -E '^[-+][^-+]' | grep -vE '^[-+]revision = [0-9]+$' || true)
+          if [ "$(grep -cE '^-version = "[^"]+"$' <<<"$changed")" != 1 ] ||
+            [ "$(grep -cE '^\+version = "[^"]+"$' <<<"$changed")" != 1 ] ||
+            [ "$(wc -l <<<"$changed")" != 2 ]; then
             echo "::error::uv lock changed more than the project's version"
             git diff uv.lock
             exit 1
