@@ -7,7 +7,7 @@ function Probe({ active }: { active: boolean }) {
 }
 
 describe('useSettled', () => {
-  it('changes when an animation ends anywhere on the page, only while active', () => {
+  it('changes when an animation ends or is canceled anywhere on the page, only while active', () => {
     const { rerender } = render(<Probe active={false} />)
     act(() => void document.body.dispatchEvent(new Event('animationend', { bubbles: true })))
     expect(screen.getByRole('status')).toHaveTextContent('0')
@@ -15,5 +15,8 @@ describe('useSettled', () => {
     rerender(<Probe active />)
     act(() => void document.body.dispatchEvent(new Event('animationend', { bubbles: true })))
     expect(screen.getByRole('status')).toHaveTextContent('1')
+    // Reduced motion switched on mid-way cancels the animation; the box has still moved.
+    act(() => void document.body.dispatchEvent(new Event('animationcancel', { bubbles: true })))
+    expect(screen.getByRole('status')).toHaveTextContent('2')
   })
 })
