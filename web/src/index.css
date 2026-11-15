@@ -1681,6 +1681,10 @@ table.grid td.last-run {
 .toasts.stacked .toast {
   position: relative;
   z-index: 3;
+  /* A message longer than the window scrolls inside its toast; the edges behind it are laid
+     out from its box and stay unclipped. */
+  max-height: calc(100vh - 2 * var(--space-5) - var(--h-xs) - var(--space-6));
+  overflow-y: auto;
 }
 .toasts.stacked .toast[data-depth] {
   position: absolute;

@@ -90,4 +90,29 @@ describe('Toaster', () => {
     rerender(<Toaster toasts={[two[1], toast({ id: 3, message: 'third' })]} onDismiss={() => {}} />)
     expect(document.querySelector('.toasts')).toHaveClass('stacked')
   })
+
+  it('keeps the stack open over a focused Dismiss button when a newer toast arrives', () => {
+    // An action finishing while the keyboard is on Dismiss must not put that button behind
+    // the new toast, out of sight and out of reach.
+    const first = toast()
+    const { rerender } = render(<Toaster toasts={[first]} onDismiss={() => {}} />)
+    const dismiss = screen.getByLabelText('Dismiss')
+    fireEvent.focus(dismiss)
+
+    rerender(<Toaster toasts={[first, toast({ id: 2, message: 'second' })]} onDismiss={() => {}} />)
+    expect(document.querySelector('.toasts')).not.toHaveClass('stacked')
+    expect(dismiss).not.toHaveAttribute('inert')
+    expect(screen.getByRole('button', { name: 'Stack notifications' })).toBeInTheDocument()
+
+    // Once the focus has left, it is a stack again.
+    fireEvent.blur(dismiss)
+    expect(document.querySelector('.toasts')).toHaveClass('stacked')
+  })
+
+  it('stays stacked when the newest toast holds the focus', () => {
+    const toasts = [toast(), toast({ id: 2, message: 'second' })]
+    render(<Toaster toasts={toasts} onDismiss={() => {}} />)
+    fireEvent.focus(screen.getAllByLabelText('Dismiss')[0])
+    expect(document.querySelector('.toasts')).toHaveClass('stacked')
+  })
 })

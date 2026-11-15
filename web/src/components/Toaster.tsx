@@ -29,11 +29,17 @@ const EDGES = 2
 // Dismiss button is out of reach, since it can't be seen.
 export default function Toaster({ toasts, onDismiss }: Props) {
   const [opened, setOpened] = useState(false)
+  // The toast whose Dismiss button has the focus. If a newer toast arrives while it does, the
+  // stack shows open until the focus leaves: closing over it would put a focused button out of
+  // sight and out of reach, and drop the keyboard out of the toasts.
+  const [focused, setFocused] = useState<number | null>(null)
   const several = toasts.length > 1
   // Open only while there is a stack to open: once it is down to one toast, the next stack
   // starts closed (state adjusted as it renders).
   if (!several && opened) setOpened(false)
-  const expanded = several && opened
+  const newest = toasts.at(-1)?.id
+  const focusBehind = focused !== null && focused !== newest && toasts.some((t) => t.id === focused)
+  const expanded = several && (opened || focusBehind)
   // Newest first, in the page and to the keyboard as on screen.
   const newestFirst = [...toasts].reverse()
   if (toasts.length === 0) return null
@@ -68,6 +74,8 @@ export default function Toaster({ toasts, onDismiss }: Props) {
                 className="x"
                 aria-label="Dismiss"
                 inert={behind}
+                onFocus={() => setFocused(t.id)}
+                onBlur={() => setFocused((id) => (id === t.id ? null : id))}
                 onClick={() => onDismiss(t.id)}
               >
                 <CloseIcon />
