@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.27.2](https://github.com/ferryman-data/ferryman/compare/v0.27.1...v0.27.2) (2026-11-15)
+
+
+### Bug fixes
+
+* update six dependencies the image scan flagged ([3d4a53e](https://github.com/ferryman-data/ferryman/commit/3d4a53edb77c639ec80892ec2e01ae005a62aa05))
+* **web:** bring the web image's system packages up to their fixes ([6ff350e](https://github.com/ferryman-data/ferryman/commit/6ff350e59a7b86f8edc2fce389d7abba25e2980e))
+* **web:** place a list or tooltip again once a dialog or list has finished arriving ([8ffb93c](https://github.com/ferryman-data/ferryman/commit/8ffb93c8c53ebd203f3a4eaf925b44d4ec61a979))
+* **web:** place a list or tooltip again when an arrival is canceled, too ([f523a54](https://github.com/ferryman-data/ferryman/commit/f523a546af7ae6ea5e5bc2446f0146ce76af56ae))
+
+
+### Design
+
+* **web:** dialogs, lists, pages and opened rows ease in ([52461b7](https://github.com/ferryman-data/ferryman/commit/52461b7bf1d95619930a52f08ef5ad3b48f5459a))
+
 ## [0.27.1](https://github.com/ferryman-data/ferryman/compare/v0.27.0...v0.27.1) (2026-11-14)
 
 
