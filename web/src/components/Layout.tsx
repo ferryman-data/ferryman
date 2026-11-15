@@ -289,6 +289,17 @@ export default function Layout() {
     logout().catch((e) => toast.error(`Sign out failed: ${e instanceof Error ? e.message : e}`))
   return (
     <div className="app">
+      {/* The water behind the pages (index.css, .app-waves): decoration, fixed to the window's foot. */}
+      <svg className="app-waves" viewBox="0 0 1440 320" preserveAspectRatio="none" aria-hidden="true">
+        <path
+          className="wave-1"
+          d="M0,120 C240,60 480,180 720,120 C960,60 1200,180 1440,110 L1440,320 L0,320 Z"
+        />
+        <path
+          className="wave-2"
+          d="M0,200 C200,150 420,250 720,205 C1020,160 1240,255 1440,200 L1440,320 L0,320 Z"
+        />
+      </svg>
       <a className="skip-link" href="#main" inert={open}>
         Skip to content
       </a>
