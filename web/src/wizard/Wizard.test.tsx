@@ -1039,7 +1039,9 @@ describe('Wizard URL and pre-flight edge cases', () => {
       columns: Record<string, string>
       not_null: string[]
     }) => void = () => {}
-    vi.spyOn(api, 'streamSchema').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    const schema = vi
+      .spyOn(api, 'streamSchema')
+      .mockImplementation(() => new Promise((resolve) => (answer = resolve)))
     const validate = vi.spyOn(api, 'validatePipeline')
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({ id: 'p1' } as never)
     renderWizard('/pipelines/new?step=4')
@@ -1049,6 +1051,10 @@ describe('Wizard URL and pre-flight edge cases', () => {
     expect(createButton().disabled).toBe(true)
     // Pre-flight waits too: it would have checked a pipeline with no column list.
     expect(validate).not.toHaveBeenCalled()
+    // The step says it is reading the columns from its first render, before the request is
+    // made (it waits for the connections and the catalog). Answering before then answers
+    // nothing: on a slow run the request went out afterwards and never came back.
+    await waitFor(() => expect(schema).toHaveBeenCalled())
 
     await act(async () =>
       answer({ stream: 'orders', columns: { id: 'integer', name: 'text' }, not_null: [] }),
