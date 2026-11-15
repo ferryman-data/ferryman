@@ -636,17 +636,22 @@ textarea:disabled {
 .app-waves .wave-2 {
   fill: var(--wave-soft-2);
 }
+/* A panel of its own, rounded, a step in from the window's left, top and bottom. The drawer
+   below 1024px is flush again: it slides over the page from the window's edge. */
 .sidebar {
   width: 224px;
   flex-shrink: 0;
   background: var(--surface);
-  border-right: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
   display: flex;
   flex-direction: column;
+  margin: var(--space-2) 0 var(--space-2) var(--space-2);
   padding: var(--space-5) 0 var(--space-4);
   position: sticky;
-  top: 0;
-  height: 100vh;
+  top: var(--space-2);
+  height: calc(100vh - 2 * var(--space-2));
 }
 /* The night scope: inside the sidebar and the top bar every surface, text and accent token is
    the night's, whatever the theme, so their links, buttons, tooltips and the brand mark need no
@@ -3352,6 +3357,9 @@ td.empty .empty-action {
     z-index: 50;
     width: min(280px, 85vw);
     height: auto;
+    margin: 0;
+    border-width: 0 1px 0 0;
+    border-radius: 0;
     padding-top: var(--space-4);
     box-shadow: var(--shadow-overlay);
     transform: translateX(-100%);
