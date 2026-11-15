@@ -13,6 +13,13 @@ RUN npm run build
 # Build it with `docker build --target web`.
 FROM nginxinc/nginx-unprivileged:1.28-alpine@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8 AS web
 
+# The base's own packages, brought up to their distribution's fixes: the pinned base is rebuilt
+# less often than Alpine fixes what is in it, and the release's scan fails on a fixable finding.
+# As root, then back to the base's unprivileged user (uid 101).
+USER root
+RUN apk upgrade --no-cache
+USER 101
+
 ENV API_UPSTREAM=http://api:8000
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY security-headers.conf /etc/nginx/snippets/security-headers.conf
