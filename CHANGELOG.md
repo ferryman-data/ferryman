@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.28.1](https://github.com/ferryman-data/ferryman/compare/v0.28.0...v0.28.1) (2026-11-15)
+
+
+### Design
+
+* **web:** a faint green crest line on the app's waves ([8b3e8da](https://github.com/ferryman-data/ferryman/commit/8b3e8daab0561c04c46d15811754503a114506e2))
+* **web:** darker waves on the light theme, and six text colors with them ([71f2385](https://github.com/ferryman-data/ferryman/commit/71f23850742ff73ac2644d4d11c9cc53198a2b4d))
+
 ## [0.28.0](https://github.com/ferryman-data/ferryman/compare/v0.27.2...v0.28.0) (2026-11-15)
 
 
