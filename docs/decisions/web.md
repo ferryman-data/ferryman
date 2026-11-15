@@ -965,3 +965,13 @@ All five findings were real.
 - **Both findings were real, and one cause.** A key or cursor column longer than its group was cut with an ellipsis and shown whole on hover (`FullText`). A keyboard has no hover, nor has a touch screen, and a printed page kept the cut: for someone who may not open the edit form, the end of the name was nowhere.
 - **Now the name breaks onto further lines inside its tag** (`.tag.fit`: `overflow-wrap: anywhere`, its height its content's), so all of it shows everywhere, with nothing to reveal. `FullText` is gone from the page. It stays right for a table cell, where a row can't grow and the whole value is a click away in the row's details; here there was room to grow and no other place to read the name.
 - **Checked here:** at 390px, `order_line_reference_number` shows on two lines inside its tag, and the page still has no sideways scroll; at 1440px each name is on one line.
+
+## Toasts stack (2026-11-15)
+
+- **Asked for by the maintainer:** several toasts at once were a column up the corner of the window, over the page's own controls. They should stack, the newest on top of the ones before it, staggered so it shows there is more than one, with a button to open them.
+- **The newest toast is whole and in front.** Up to two before it lie behind it at its size, each showing an 8px edge above the one in front and a little narrower, with their text hidden; any older are in the stack and out of sight. However many there are, they cover one toast's worth of the page.
+- **A toast behind is `inert`:** its text was announced when it arrived (`role="status"` or `alert`), and its Dismiss button is not one to reach by Tab while it can't be seen.
+- **The button over the stack** says how many there are ("Show all 3 notifications", a chevron up) and opens them into the column they were before, newest on top; open, it says "Stack notifications" (a chevron down) and closes them. It has `aria-expanded`. One toast alone has no button.
+- **An opened stack that is down to one toast starts the next stack closed.** The first version kept it open: the test written for it failed, and it was fixed before anything was pushed.
+- **An error toast stays until dismissed,** as before, so it can be behind a newer one; it comes to the front when that one goes, or is reached by opening the stack.
+- **Checked here:** lint, type check, 1,286 tests, build; screenshots in Chromium of three toasts stacked and opened, from the component's markup placed in the built app. Not checked: a screen reader, a phone, and a real run of several toasts arriving one after another.

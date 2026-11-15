@@ -1604,7 +1604,7 @@ table.grid td.last-run {
   bottom: var(--space-5);
   z-index: 300;
   display: flex;
-  flex-direction: column-reverse; /* newest nearest the corner, stack grows upward */
+  flex-direction: column-reverse; /* the stack nearest the corner, its button above it */
   gap: var(--space-2);
   max-width: 360px;
 }
@@ -1621,6 +1621,80 @@ table.grid td.last-run {
   line-height: var(--lh-base);
   color: var(--text);
   animation: toast-in var(--dur) var(--ease);
+}
+/* Several toasts are a stack (components/Toaster): the newest in front and in the flow, the
+   ones before it laid behind it at its size, each showing an 8px edge above the one in front
+   and a little narrower, their text out of sight. Open, they are the column again. */
+.toast-stack {
+  position: relative;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: var(--space-2);
+}
+.toast {
+  transition:
+    transform var(--dur-enter) var(--ease),
+    opacity var(--dur-enter) var(--ease);
+}
+.toasts.stacked .toast {
+  position: relative;
+  z-index: 3;
+}
+.toasts.stacked .toast[data-depth] {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 0;
+  animation: none;
+}
+.toasts.stacked .toast[data-depth] > *,
+.toasts.stacked .toast[data-depth]::before {
+  visibility: hidden;
+}
+.toasts.stacked .toast[data-depth='1'] {
+  z-index: 2;
+  transform: translateY(-8px) scale(0.95);
+}
+.toasts.stacked .toast[data-depth='2'] {
+  z-index: 1;
+  transform: translateY(-16px) scale(0.9);
+}
+.toasts.stacked .toast[data-depth='3'] {
+  z-index: 0;
+  transform: translateY(-16px) scale(0.9);
+  opacity: 0;
+}
+/* Over the stack, at its right: how many there are, and the way to open and close them. */
+.toasts-toggle {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--h-xs);
+  padding: 0 var(--space-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--fw-medium);
+  color: var(--text-2);
+  background: var(--surface-2);
+  border: 1px solid var(--border-container);
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-overlay);
+}
+.toasts-toggle:hover {
+  color: var(--text);
+}
+.toasts-toggle svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.toasts.stacked .toasts-toggle {
+  /* Clear of the edges showing above the newest toast. */
+  margin-bottom: var(--space-4);
 }
 .toast::before {
   content: '';

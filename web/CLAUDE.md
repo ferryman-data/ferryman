@@ -156,7 +156,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A dialog that shows a secret once is `dismissible={false}` (`components/NewKeyDialog`).
   - A dialog stays open until its request succeeds; a refusal shows in its own `error` (`role="alert"`), never a toast.
   - An outcome of a control inside an open dialog (a key copied) is said beside it, as a `role="status"` line.
-  - Toasts sit above every layer, the dialog backdrop, `Select` lists and tooltips included (`z-index` 300).
+  - Toasts sit above every layer, the dialog backdrop, `Select` lists and tooltips included (`z-index` 300). Several are a stack (`components/Toaster`): the newest whole and in front, up to two before it showing an edge behind it and `inert`, the rest out of sight; the button over the stack ("Show all N notifications") opens it into a column, newest on top, and a stack down to one toast starts closed again.
   - Escape on an open `Select` closes only its list; it never reaches the dialog behind it.
   - A list opened from a control (`Select`, `FolderPicker`) is placed and dismissed by `components/useAnchoredList`, never by a copy of it. Anything placed from another element's box (that list, a tooltip's bubble) takes `lib/settled.ts:useSettled` and measures again when it changes: an arrival that scales or moves its contents leaves a box measured mid-way a few pixels off.
   - An open `Select` closes on a page scroll only when its trigger moved: a click that scrolls the trigger into view fires its scroll event after the list opens.
