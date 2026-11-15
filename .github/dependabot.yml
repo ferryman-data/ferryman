@@ -46,7 +46,7 @@ updates:
         update-types: [minor, patch]
 
   # The base images' digests, and the tags they follow. A tag that names a line the project
-  # chose (Python 3.12, Node 22, Postgres 16, nginx 1.28) moves only by hand.
+  # chose (Python 3.12, Node 22, Postgres 16, nginx 1.30) moves only by hand.
   - package-ecosystem: docker
     directories:
       - /engine

@@ -11,10 +11,12 @@ RUN npm run build
 # Production: nginx serves dist/, forwards /api/* to $API_UPSTREAM with the /api prefix
 # stripped, and falls back to index.html for every other path (SPA routing).
 # Build it with `docker build --target web`.
-FROM nginxinc/nginx-unprivileged:1.28-alpine@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8 AS web
+FROM nginxinc/nginx-unprivileged:1.30-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03 AS web
 
 # The base's own packages, brought up to their distribution's fixes: the pinned base is rebuilt
 # less often than Alpine fixes what is in it, and the release's scan fails on a fixable finding.
+# Not nginx itself: it comes from nginx.org's packages, which the base does not keep as a
+# repository, so nginx moves only with the base's tag and digest.
 # As root, then back to the base's unprivileged user (uid 101).
 USER root
 RUN apk upgrade --no-cache
