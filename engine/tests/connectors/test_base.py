@@ -1,9 +1,10 @@
 from collections.abc import Iterator
 from datetime import datetime, timezone
+from unittest.mock import MagicMock
 
 import pytest
 
-from ferryman.connectors.base import BaseDestination, BaseSource, SourceSchema, WriteResult
+from ferryman.connectors.base import BaseDestination, BaseSource, SourceSchema, WriteResult, close_quietly
 from ferryman.enums import DeleteStrategy, ReadStrategy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -148,3 +149,11 @@ def test_destination_drop_methods_default_to_not_implemented():
         dest.drop_final_table("users")
     with pytest.raises(NotImplementedError):
         dest.drop_staging_table("_dr_staging_x")
+
+
+def test_close_quietly_swallows_a_failed_close_and_takes_none():
+    connector = MagicMock()
+    connector.close.side_effect = RuntimeError("gone")
+    close_quietly(connector)
+    connector.close.assert_called_once()
+    close_quietly(None)

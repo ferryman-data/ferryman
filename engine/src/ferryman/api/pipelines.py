@@ -14,6 +14,7 @@ from ferryman.api.connection_access import require_use
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.queued import cancel_queued
 from ferryman.api.schemas import COLUMN_NAME
+from ferryman.connectors.base import close_quietly
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
     apply_namespace,
@@ -49,7 +50,7 @@ from ferryman.enums import (
 )
 from ferryman.errors import PipelineConfigError
 from ferryman.scheduler.evaluator import upcoming_run
-from ferryman.secrets import db_then_env_resolver, resolve_connection
+from ferryman.secrets import resolve_stored
 from ferryman.slots import unused_slots
 from ferryman.worker.executor import staging_table_name
 
@@ -459,11 +460,7 @@ def _destination_problem(session, fernet, dst, dst_row, target_config, stream) -
     except Exception as exc:
         return f"Could not check the destination: {exc}"
     finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
+        close_quietly(conn)
     return None
 
 
@@ -488,11 +485,7 @@ def _source_stream_problem(session, fernet, tenant_id, payload, spec, dst) -> st
     except Exception as exc:
         return f"Could not check the source: {exc}"
     finally:
-        if src is not None:
-            try:
-                src.close()
-            except Exception:
-                pass
+        close_quietly(src)
     return None
 
 
@@ -768,13 +761,8 @@ def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
 
 def _connected_destination(session, fernet, dest_row, namespace=None):
     dest = get_registry().get_destination(dest_row.connector)
-    resolved = resolve_connection(
-        dest_row.config,
-        dest_row.cloud_credential_id,
-        db_then_env_resolver(session, fernet),
-        session,
-        connector=dest,
-        tenant_id=dest_row.tenant_id,
+    resolved = resolve_stored(
+        session, fernet, dest_row.config, dest_row.cloud_credential_id, connector=dest, tenant_id=dest_row.tenant_id
     )
     dest.connect(apply_namespace(dest, resolved, namespace))
     return dest
@@ -783,13 +771,8 @@ def _connected_destination(session, fernet, dest_row, namespace=None):
 def _connected_source(session, fernet, src_row, namespace=None, read_config=None):
     src = get_registry().get_source(src_row.connector)
     apply_read_options(src, read_config)
-    resolved = resolve_connection(
-        src_row.config,
-        src_row.cloud_credential_id,
-        db_then_env_resolver(session, fernet),
-        session,
-        connector=src,
-        tenant_id=src_row.tenant_id,
+    resolved = resolve_stored(
+        session, fernet, src_row.config, src_row.cloud_credential_id, connector=src, tenant_id=src_row.tenant_id
     )
     src.connect(apply_namespace(src, resolved, namespace))
     return src
@@ -848,11 +831,7 @@ def _cleanup_slots(session, fernet, row) -> list[str]:
     except Exception as exc:
         return [_slot_left(row.name, exc)]
     finally:
-        if src is not None:
-            try:
-                src.close()
-            except Exception:
-                pass
+        close_quietly(src)
 
 
 def _restore_status(session, pipeline_id, original_status) -> None:
@@ -948,11 +927,7 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
         _restore_status(session, pid, original_status)
         raise
     finally:
-        if dest is not None:
-            try:
-                dest.close()
-            except Exception:
-                pass
+        close_quietly(dest)
 
     try:
         _lock_and_recheck(session, pid)

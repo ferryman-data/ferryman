@@ -382,3 +382,13 @@ class BaseDestination(ABC):
 
     @abstractmethod
     def close(self) -> None: ...
+
+
+def close_quietly(connector) -> None:
+    # After a request's work is done or has failed: a close that fails changes neither.
+    if connector is None:
+        return
+    try:
+        connector.close()
+    except Exception:
+        pass
