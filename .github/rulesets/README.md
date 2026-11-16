@@ -28,8 +28,10 @@ gh api --method POST repos/ferryman-data/ferryman/rulesets --input .github/rules
 To update an existing ruleset instead of creating a second one, find its id with
 `gh api repos/ferryman-data/ferryman/rulesets` and `PUT` to `.../rulesets/{id}`.
 
-Set `"enforcement": "evaluate"` for a dry run — GitHub records what *would* have been
-blocked without blocking it — then switch to `"active"`.
+`"enforcement": "evaluate"` is a dry run (GitHub records what *would* have been blocked
+without blocking it), but GitHub's REST reference says it is only available with GitHub
+Enterprise. Without it, apply the ruleset as `"active"` and try it on a pull request; set
+`"disabled"` to back out.
 
 ## Why it is shaped this way
 

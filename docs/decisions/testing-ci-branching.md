@@ -492,4 +492,5 @@ Issue #106, from the 2026-10-27 audit.
 
 - **Found in** the codebase audit: `CLAUDE.md`, the pre-push hook and `.github/rulesets/README.md` still said branch protection needs a paid plan. The account has had one since the guide went on GitHub Pages (2026-10-28), and a read of the repository's rulesets now answers an empty list where it answered 403.
 - **Now** the three say the ruleset is ready and not applied, and that applying it is the owner's step.
-- **Not done, not verified:** nobody has applied `master.json`. Start with `"enforcement": "evaluate"`, which also answers the open question above: whether a job skipped by `if:` satisfies a required check.
+- **Not done:** nobody has applied `master.json`.
+- **Checked against GitHub's documentation the same day:** rulesets cover private repositories on Pro, Team and Enterprise Cloud; a job skipped by its `if:` "will report its status as Success" and doesn't block a required check, which answers the open question above (a workflow skipped by a path filter stays pending, which is not how `ci.yml` skips); and the REST reference says `evaluate` "is only available with GitHub Enterprise", so the dry run the rulesets README suggested is probably not open to this repository. Which plan the organization is on could not be read from the session.
