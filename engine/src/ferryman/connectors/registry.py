@@ -1,6 +1,7 @@
 import importlib
 import logging
 import pkgutil
+from typing import Any, cast
 
 from prometheus_client import Gauge
 
@@ -88,7 +89,7 @@ class ConnectorRegistry:
                         and hasattr(attr, "name")
                         and not getattr(attr, "__abstractmethods__", None)
                     ):
-                        register(attr)
+                        cast(Any, register)(attr)
         IMPORT_FAILURES.set(len(self.failed))
 
 

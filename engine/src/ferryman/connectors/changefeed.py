@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from typing import Any
 
 from ferryman.connectors.blob import _BlobService, _Refused
 from ferryman.errors import PipelineConfigError
@@ -110,6 +111,7 @@ def created(service: _BlobService, container: str, prefix: str, since: datetime,
             files, _ = service.blobs(FEED_CONTAINER, folder)
             for log in sorted(f.name for f in files if f.name.endswith(".avro")):
                 data, _ = service.read(FEED_CONTAINER, log)
+                record: Any
                 for record in fastavro.reader(io.BytesIO(data)):
                     if record.get("eventType") != "BlobCreated":
                         continue

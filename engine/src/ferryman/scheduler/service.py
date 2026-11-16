@@ -12,7 +12,7 @@ from ferryman.db.models.alert import AlertDelivery
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
-from ferryman.db.session import database_now
+from ferryman.db.session import database_now, rows_changed
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
 from ferryman.ops import Progress
 from ferryman.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_runs
@@ -164,13 +164,14 @@ class SchedulerService:
             self._reaching_since = time.monotonic()
 
     def observe_queue(self) -> None:
-        counts = dict(
-            self._session.execute(
+        counts: dict[RunStatus, int] = {
+            status: n
+            for status, n in self._session.execute(
                 sa.select(PipelineRun.status, sa.func.count())
                 .where(PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)))
                 .group_by(PipelineRun.status)
-            ).all()
-        )
+            )
+        }
         for status in ACTIVE_RUN_STATUSES:
             RUNS_ACTIVE.labels(status.value).set(counts.get(status, 0))
         now = datetime.now(timezone.utc)
@@ -310,7 +311,7 @@ class SchedulerService:
             .where(RunClaim.run_id == run_id, RunClaim.claimed_at < cutoff)
             .execution_options(synchronize_session=False)
         )
-        if won.rowcount != 1:
+        if rows_changed(won) != 1:
             return False
         run = self._session.get(PipelineRun, run_id)
         if run and run.status in ACTIVE_RUN_STATUSES:

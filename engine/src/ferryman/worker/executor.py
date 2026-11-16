@@ -6,6 +6,7 @@ import traceback
 import uuid
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
+from typing import Any, cast
 
 import sqlalchemy as sa
 from prometheus_client import Counter, Histogram
@@ -32,6 +33,7 @@ from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.session import rows_changed
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
     CHANGE_READS,
@@ -140,9 +142,10 @@ def _full_read(pipeline: Pipeline, state: dict | None) -> dict | None:
     # snapshot). A full load reads in full already. Uncapped: the refill it serves is cleared by
     # the merge, which must have every row.
     if pipeline.read_strategy in CHANGE_READS:
-        return {**state, "lsn": None, "checkpoint": None}
+        return {**cast(dict, state), "lsn": None, "checkpoint": None}
     if pipeline.read_strategy == ReadStrategy.INCREMENTAL:
-        return {k: v for k, v in state.items() if k not in _CAPPED and k != "discovery"} | {"cursor_value": None}
+        kept = {k: v for k, v in cast(dict, state).items() if k not in _CAPPED and k != "discovery"}
+        return kept | {"cursor_value": None}
     return state
 
 
@@ -227,7 +230,7 @@ class RunExecutor:
             # thread is what tells the liveness probe the worker is still going, and what
             # enforces the time limit.
             heartbeat = ClaimHeartbeat(
-                self._session.get_bind(),
+                cast(sa.Engine, self._session.get_bind()),
                 run_id,
                 token,
                 self._heartbeat_interval,
@@ -461,7 +464,7 @@ class RunExecutor:
                 for kind in ("inserted", "updated", "deleted")
                 for count in (getattr(result, f"records_{kind}"),)
             }
-            succeeded = {
+            succeeded: dict[str, Any] = {
                 "status": RunStatus.SUCCEEDED,
                 "completed_at": datetime.now(timezone.utc),
                 "records_written": result.records_written,
@@ -601,7 +604,7 @@ class RunExecutor:
                 .values(status=RunStatus.QUEUED, worker_id=None, claim_token=None)
                 .execution_options(synchronize_session=False)
             )
-            if requeued.rowcount == 1:
+            if rows_changed(requeued) == 1:
                 self._session.execute(sa.delete(RunClaim).where(RunClaim.run_id == run_id))
             self._session.commit()
             log.info("Run %s: worker stopping; returned the run to the queue", run_id)
@@ -646,7 +649,7 @@ class RunExecutor:
             .values(**values)
             .execution_options(synchronize_session=False)
         )
-        if result.rowcount != 1:
+        if rows_changed(result) != 1:
             self._session.rollback()
             raise _ClaimLost(run_id)
         if values.get("status") in TERMINAL_RUN_STATUSES:
@@ -743,7 +746,7 @@ class RunExecutor:
         # reads at the watermark again, whatever the write mode: APPEND's DO NOTHING absorbs the
         # rows read twice.
         if rewind:
-            partial = bool(restart.get("partial_watermark"))
+            partial = bool(cast(dict, restart).get("partial_watermark"))
         else:
             partial = bool(
                 checkpoint and checkpoint.get("resume") is not None and checkpoint.get("cursor_column") == cursor_column

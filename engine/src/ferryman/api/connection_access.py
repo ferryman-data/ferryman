@@ -1,4 +1,5 @@
 import uuid
+from typing import cast
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -6,6 +7,7 @@ from sqlalchemy import select
 from ferryman.api.principal import API_KEY, Principal
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.role import Role
+from ferryman.db.models.user import User
 from ferryman.enums import UserRole
 
 
@@ -17,7 +19,7 @@ def can_use(actor: Principal, conn_id, access_roles: list | None) -> bool:
         return True
     if actor.kind == API_KEY:
         return str(conn_id) in actor.connection_ids
-    role = actor.user.role
+    role = cast(User, actor.user).role
     return role == UserRole.ADMIN.value or role in access_roles
 
 

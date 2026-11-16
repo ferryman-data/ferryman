@@ -1,7 +1,8 @@
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 from functools import partial
+from typing import Any
 
 from ferryman import cloud
 from ferryman.connectors.base import BaseSource, SourceSchema
@@ -385,7 +386,7 @@ class AzureSqlSource(BaseSource):
     }
 
     def __init__(self) -> None:
-        self._conn = None
+        self._conn: Any = None
         self._last_cursor = None
         self._schema = "dbo"
         self._page_size = _DEFAULT_PAGE_SIZE
@@ -611,7 +612,7 @@ class AzureSqlSource(BaseSource):
         for index_id, kind, unique, column in cur.fetchall():
             indexes.setdefault(index_id, (kind, unique, []))[2].append(column)
         cur.close()
-        clustered = next((cols for kind, _, cols in indexes.values() if kind == 1), [])
+        clustered: list = next((cols for kind, _, cols in indexes.values() if kind == 1), [])
         for kind, unique, cols in indexes.values():
             keys = cols if kind == 1 or unique else cols + [c for c in clustered if c not in cols]
             if keys[: len(names)] == names:
@@ -855,6 +856,7 @@ class AzureSqlSource(BaseSource):
             where, where_params = page_filter(last)
             query = _build_page_query(schema_name, table, order, where, columns=select_columns)
             cur = self._cursor()
+            batches: Iterable[list]
             if paged:
                 # Fetched whole and closed before a row is yielded, as _extract_pages does.
                 try:

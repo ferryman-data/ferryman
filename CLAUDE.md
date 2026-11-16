@@ -130,7 +130,7 @@ Ferryman moves tables between databases on a schedule, through a database-backed
 ### Verify, commit, merge
 
 - **Before a commit:**
-  - in `engine/`: `uv run ruff check .`, `uv run ruff format --check .` and `uv run pytest tests/ -q` with Docker running;
+  - in `engine/`: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` and `uv run pytest tests/ -q` with Docker running;
   - in `web/`: `npm run lint` (ESLint and Stylelint), `npm run format:check`, `npm test` and `npm run build`;
   - for a change to a flow `web/e2e/` covers, `npm run e2e` against a running stack;
   - for a change to `docs/site/`, `npm run build` there: a dead link fails it.

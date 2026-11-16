@@ -87,7 +87,7 @@ def others_writing(session, dst, dst_row, namespace, table, exclude_id=None) -> 
     return [
         name if conn.id == dst_row.id else f"{name} (through {conn.name})"
         for pid, name, conn, *place in targets_on(session, dst, dst_row)
-        if pid != exclude_id and same_place(dst, place, (namespace, table))
+        if pid != exclude_id and same_place(dst, tuple(place), (namespace, table))
     ]
 
 

@@ -9,6 +9,7 @@ uv sync                                   # install; uv add <pkg> to add one. Ne
 uv run pytest tests/ -q                   # every test; Docker must be running
 uv run ruff check .                       # lint; --fix for what it can fix
 uv run ruff format .                      # format; --check in CI
+uv run mypy                               # type check src/ferryman
 uv run pytest tests/ -q --cov=ferryman    # coverage, by hand: CI does not measure it
 uv run ferryman-worker                    # entry points (need a DB): also ferryman-scheduler, ferryman-api
 uv run ferryman-rotate-secrets [--check]  # re-encrypt the secrets table under the first FERRYMAN_SECRET_KEY
@@ -29,6 +30,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Type hints: `X | None`, never `Optional[X]`.
 - SQLAlchemy 2.0: `session.scalars(sa.select(...))`, never `session.query(...)`.
 - No comments except to explain a non-obvious invariant. No docstrings.
+- mypy checks `src/ferryman` (`[tool.mypy]`, default strictness); CI fails on a finding. Where the code knows more than the types say, narrow with `cast`, never `assert` and never a bare `# type: ignore` (one with its code, only where no annotation can say it). An attribute `connect()` sets is `Any` when its driver has no types, else declared with its type and `cast(T, None)` until then. Read an UPDATE's row count through `db.session.rows_changed`.
 - ruff lints and formats everything under `engine/` (`[tool.ruff]` in `pyproject.toml`, 120 columns); CI fails on either. A `# noqa` names its rule. What ruff has no rule for (docstrings, `session.query`) is in `tests/test_code_conventions.py`.
 - Enums: all in `enums.py`, as `str, enum.Enum`. `TERMINAL_RUN_STATUSES` and `ACTIVE_RUN_STATUSES` live there too. A new `RunStatus` needs no migration.
 - Cross-cutting exceptions go in `errors.py` (`PipelineConfigError`), not in a connector module.

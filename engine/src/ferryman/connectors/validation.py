@@ -1,3 +1,5 @@
+from typing import cast
+
 import jsonschema
 
 from ferryman.connectors.base import BaseDestination, BaseSource, SourceSchema
@@ -79,7 +81,7 @@ def settings_for(connector, config: dict, registry) -> dict:
         ("destination", "source") if isinstance(connector, BaseDestination) else ("source", "destination")
     )
     try:
-        registered = role_connectors(registry, getattr(connector, "name", None), CONNECTION_ROLES)
+        registered = role_connectors(registry, cast(str, getattr(connector, "name", None)), CONNECTION_ROLES)
     except KeyError:
         return config
     if type(registered[own_role]) is not type(connector):
@@ -387,6 +389,7 @@ def validate_chosen_columns(read_config: dict | None, read_strategy, primary_key
         return
     if not isinstance(columns, list) or not columns or not all(isinstance(c, str) and c for c in columns):
         raise PipelineConfigError("read_config.columns must be a non-empty list of column names")
+    read_config = cast(dict, read_config)
     options = read_config.get("options")
     # Options that aren't an object are refused by the read-options check, not here.
     if isinstance(options, dict) and options.get("json_columns") == "payload":

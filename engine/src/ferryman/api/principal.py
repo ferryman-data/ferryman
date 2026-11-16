@@ -1,12 +1,12 @@
 import uuid
 from dataclasses import dataclass
-from typing import Literal
+from typing import Final, Literal
 
 from ferryman.api.roles import permissions_of
 from ferryman.db.models.user import User
 
-USER = "user"
-API_KEY = "api_key"
+USER: Final = "user"
+API_KEY: Final = "api_key"
 
 
 @dataclass(frozen=True)

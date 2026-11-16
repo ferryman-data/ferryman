@@ -1,5 +1,6 @@
 import uuid
 from dataclasses import dataclass
+from typing import cast
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -130,7 +131,7 @@ def _counts(db, tenant_id) -> dict[str, int]:
 def list_roles(db, tenant_id) -> list[dict]:
     counts = _counts(db, tenant_id)
     custom = db.scalars(select(Role).where(Role.tenant_id == tenant_id).order_by(Role.name))
-    infos = [_builtin(k) for k in _BUILTIN] + [_info(r) for r in custom]
+    infos = [cast(RoleInfo, _builtin(k)) for k in _BUILTIN] + [_info(r) for r in custom]
     return [_serialize(i, counts.get(i.key, 0)) for i in infos]
 
 

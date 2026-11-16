@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from ferryman.alerts import record_run_finished
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.session import rows_changed
 from ferryman.enums import ACTIVE_RUN_STATUSES, RunStatus
 
 _STOP_TIMEOUT_SECONDS = 10
@@ -99,7 +100,7 @@ class ClaimHeartbeat:
                 .execution_options(synchronize_session=False)
             )
             session.commit()
-        if result.rowcount == 0:
+        if rows_changed(result) == 0:
             self._lost.set()
 
     def expire(self) -> bool:
@@ -124,11 +125,11 @@ class ClaimHeartbeat:
                 )
                 .execution_options(synchronize_session=False)
             )
-            if result.rowcount == 1:
+            if rows_changed(result) == 1:
                 session.execute(sa.delete(RunClaim).where(RunClaim.run_id == self._run_id))
                 record_run_finished(session, self._run_id)
             session.commit()
-        return result.rowcount == 1
+        return rows_changed(result) == 1
 
     def _past_deadline(self) -> bool:
         if self._deadline is None or time.monotonic() < self._deadline:

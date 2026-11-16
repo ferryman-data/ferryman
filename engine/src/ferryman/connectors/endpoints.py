@@ -59,7 +59,7 @@ def _resolve(host: str, port: int) -> list:
         return []
     addresses = []
     for info in infos:
-        address = ipaddress.ip_address(info[4][0].split("%")[0])
+        address = ipaddress.ip_address(str(info[4][0]).split("%")[0])
         if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
             address = address.ipv4_mapped
         if (address, int(port)) not in addresses:
@@ -99,7 +99,7 @@ def _database_hosts(url) -> list[tuple[str, int]]:
     hosts += [""] * (len(addresses) - len(hosts))
     hosts = [a.strip() or h for h, a in zip(hosts, addresses + [""] * len(hosts))]
     ports = [int(p) if p.strip() else 5432 for p in str(args.get("port") or "").split(",")]
-    out = []
+    out: list[tuple[str, int]] = []
     for i, entry in enumerate(hosts):
         host = entry.strip()
         if not host or host.startswith("/"):

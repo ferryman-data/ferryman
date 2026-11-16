@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
+from typing import Any
 
 from ferryman import cloud
 from ferryman.connectors.base import (
@@ -244,7 +245,9 @@ def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
     # "<column>_before_<yyyymmdd>", the column cut to SQL Server's 128 characters, numbered if a
     # rebuild that day already took the name.
     suffix = f"_before_{(day or datetime.now(timezone.utc).date()).strftime('%Y%m%d')}"
-    for n in itertools.count(1):
+    n = 0
+    while True:
+        n += 1
         tail = suffix if n == 1 else f"{suffix}_{n}"
         name = column[: MAX_NAME_CHARS - len(tail)] + tail
         if name not in taken:
@@ -370,7 +373,7 @@ class AzureSqlDestination(BaseDestination):
     }
 
     def __init__(self) -> None:
-        self._conn = None
+        self._conn: Any = None
         self._last_cursor = None
         self._schema = "dbo"
         # The staging app locks this session holds, released on close.

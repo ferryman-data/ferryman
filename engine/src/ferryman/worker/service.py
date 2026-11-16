@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.session import rows_changed
 from ferryman.enums import RunStatus
 from ferryman.ops import Progress
 from ferryman.worker.executor import RunExecutor
@@ -101,7 +102,7 @@ class BatchWorker:
                 .where(PipelineRun.id == run_id, PipelineRun.status == RunStatus.QUEUED)
                 .values(status=RunStatus.CLAIMED, worker_id=self._worker_id, claim_token=uuid.uuid4())
             )
-            if result.rowcount != 1:
+            if rows_changed(result) != 1:
                 self._session.rollback()
                 return False
 

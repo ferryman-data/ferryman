@@ -30,7 +30,7 @@ To preview it: `cd docs/site && npm ci && npm run dev`.
 
 ```bash
 cd engine && uv run pytest tests/ -q     # needs Docker for the connector and migration tests
-cd engine && uv run ruff check . && uv run ruff format --check .
+cd engine && uv run ruff check . && uv run ruff format --check . && uv run mypy
 cd web && npm test                       # vitest
 cd web && npm run lint && npm run format:check && npm run build
 cd web && E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright, against a running stack

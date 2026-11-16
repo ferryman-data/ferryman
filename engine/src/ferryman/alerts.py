@@ -7,6 +7,7 @@ import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
+from typing import cast, overload
 from urllib.parse import urlsplit
 
 import sqlalchemy as sa
@@ -25,6 +26,7 @@ from ferryman.db.models.alert import AlertChannel, AlertDelivery
 from ferryman.db.models.api_key import ApiKey
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.session import rows_changed
 from ferryman.enums import PipelineStatus, RunStatus, ScheduleType
 from ferryman.errors import PipelineConfigError, SendError
 from ferryman.scheduler.evaluator import sla_seconds
@@ -57,6 +59,10 @@ _TRACEBACK = "Traceback (most recent call last):"
 _EXCEPTION_LINE = re.compile(r"^(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*): (.*)$")
 
 
+@overload
+def _utc(value: datetime) -> datetime: ...
+@overload
+def _utc(value: None) -> None: ...
 def _utc(value: datetime | None) -> datetime | None:
     if value is not None and value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
@@ -174,7 +180,7 @@ def on_run_finished(session: Session, run_id: uuid.UUID) -> None:
             .values(alert_failure_at=None)
             .execution_options(synchronize_session=False)
         )
-        if cleared.rowcount == 1:
+        if rows_changed(cleared) == 1:
             enqueue(
                 session,
                 tenant_id,
@@ -199,7 +205,7 @@ def on_run_finished(session: Session, run_id: uuid.UUID) -> None:
         .values(alert_failure_at=now)
         .execution_options(synchronize_session=False)
     )
-    if raised.rowcount != 1:
+    if rows_changed(raised) != 1:
         return
     reason = headline(error)
     if status == RunStatus.CONFIG_ERROR:
@@ -279,7 +285,8 @@ def check_key_expiry(session: Session, now: datetime | None = None) -> None:
     ).all()
     for key in keys:
         # Compared here: SQLite can't subtract an interval from a column.
-        if _utc(key.expires_at) - _utc(key.created_at) <= KEY_EXPIRY_WARNING:
+        expires = cast(datetime, _utc(key.expires_at))
+        if expires - _utc(key.created_at) <= KEY_EXPIRY_WARNING:
             continue
         try:
             changed = session.execute(
@@ -288,8 +295,7 @@ def check_key_expiry(session: Session, now: datetime | None = None) -> None:
                 .values(expiry_alerted_at=now)
                 .execution_options(synchronize_session=False)
             )
-            if changed.rowcount == 1:
-                expires = _utc(key.expires_at)
+            if rows_changed(changed) == 1:
                 days = -(-(expires - now) // timedelta(days=1))
                 left = "1 day" if days == 1 else f"{days} days"
                 enqueue(
@@ -328,7 +334,7 @@ def _check_one_sla(session: Session, p, now: datetime) -> None:
             .values(alert_sla_at=now)
             .execution_options(synchronize_session=False)
         )
-        if changed.rowcount == 1:
+        if rows_changed(changed) == 1:
             since = (
                 f"its last successful run read the source {_duration(age)} ago"
                 if as_of
@@ -350,7 +356,7 @@ def _check_one_sla(session: Session, p, now: datetime) -> None:
             .values(alert_sla_at=None)
             .execution_options(synchronize_session=False)
         )
-        if changed.rowcount == 1:
+        if rows_changed(changed) == 1:
             enqueue(
                 session,
                 p.tenant_id,
@@ -371,7 +377,7 @@ def check_url(url: str) -> str:
         return _check(url)[0]
     except SendError as exc:
         if isinstance(exc.__cause__, UnresolvedHost):
-            return urlsplit(url).hostname
+            return cast(str, urlsplit(url).hostname)
         raise
 
 
@@ -398,7 +404,7 @@ def _check(url: str) -> tuple[str, Endpoint]:
 
 def _retry_after(exc: urllib.error.HTTPError) -> int | None:
     # Seconds only; the HTTP-date form is rare for webhooks and falls back to the backoff.
-    value = (exc.headers or {}).get("Retry-After")
+    value = exc.headers.get("Retry-After") if exc.headers else None
     try:
         return max(0, int(value)) if value is not None else None
     except ValueError:
@@ -496,7 +502,7 @@ def deliver_due(session: Session, resolver, public_url: str | None, send=post, l
             .execution_options(synchronize_session=False)
         )
         session.commit()
-        if leased.rowcount != 1:
+        if rows_changed(leased) != 1:
             continue
         _deliver(session, delivery_id, resolver, public_url, send)
         done += 1
@@ -520,6 +526,7 @@ def _deliver(session: Session, delivery_id, resolver, public_url, send) -> None:
     d = session.get(AlertDelivery, delivery_id)
     if d is None:
         return
+    error: SendError | None
     try:
         _attempt(session, d, resolver, public_url, send)
     except SendError as exc:
@@ -531,6 +538,8 @@ def _deliver(session: Session, delivery_id, resolver, public_url, send) -> None:
         log.exception("Alert %s to %s: unexpected error", delivery_id, d.channel_name)
         session.rollback()
         d = session.get(AlertDelivery, delivery_id)
+        if d is None:
+            return
         error = SendError(f"Unexpected error: {type(exc).__name__}: {exc}", retry=True)
     else:
         error = None
