@@ -1494,9 +1494,24 @@ class AzureSqlDestination(BaseDestination):
             raise
 
     def drop_final_table(self, stream: str) -> None:
+        # Bounded as drop_staging_table is: behind a session with the table open, the drop waited
+        # without limit, and every new reader of the table queued behind the drop.
         schema, table = self._locate(stream)
-        self._run(f"DROP TABLE IF EXISTS {self._ident(schema, table)}")
-        self._conn.commit()
+        try:
+            self._run("SET LOCK_TIMEOUT 5000")
+            try:
+                self._run(f"DROP TABLE IF EXISTS {self._ident(schema, table)}")
+            finally:
+                self._run("SET LOCK_TIMEOUT -1")
+            self._conn.commit()
+        except self._pyodbc().Error as exc:
+            self._conn.rollback()
+            if "(1222)" in str(exc.args[-1]):
+                raise RuntimeError("another session is using the table; try again when it has finished") from None
+            raise
+        except BaseException:
+            self._conn.rollback()
+            raise
 
     def drop_staging_table(self, staging_table: str) -> None:
         # Bounded, as on Postgres: a session reading the table fails the drop instead of hanging
