@@ -38,10 +38,7 @@ jobs:
       pull-requests: write
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
-      version: ${{ steps.release.outputs.version }}
       tag_name: ${{ steps.release.outputs.tag_name }}
-      prs_created: ${{ steps.release.outputs.prs_created }}
-      pr: ${{ steps.release.outputs.pr }}
     steps:
       - id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
@@ -180,7 +177,7 @@ jobs:
               echo "::error::CI did not pass on $SHA ($conclusion). Run it again, then run this workflow's failed jobs again."
               exit 1
             fi
-            sleep "${POLL_SECONDS:-30}"
+            sleep 30
           done
           echo "::error::CI did not finish on $SHA in time"
           exit 1
