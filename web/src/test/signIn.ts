@@ -15,6 +15,9 @@ export function signInAs(who: Role | string[], over: Partial<User> = {}): User {
     email: 'a@b.com',
     tenant_id: 't1',
     role: isRole ? who : 'CUSTOM',
+    role_name: isRole ? who : 'Custom',
+    tenant_name: 'Acme',
+    version: '0.0.0',
     permissions: isRole ? [...contract.roles[who]] : who,
     ...over,
   }

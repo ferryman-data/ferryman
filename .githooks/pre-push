@@ -1,8 +1,8 @@
 #!/bin/sh
 # Refuse direct pushes to protected branches, so changes arrive via pull request.
 #
-# This stands in for GitHub branch protection, which is unavailable on a free private
-# repository. It is a guardrail, not a guarantee: it is bypassable with --no-verify, it
+# This stands in for GitHub branch protection until the ruleset in .github/rulesets is
+# applied, and backs it up afterwards. It is a guardrail, not a guarantee: it is bypassable with --no-verify, it
 # only applies to clones that have run `git config core.hooksPath .githooks`, and it
 # cannot see anything done through the GitHub web UI. It does catch the realistic failure
 # on a solo repo, which is pushing to master out of habit.

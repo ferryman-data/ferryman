@@ -5,15 +5,17 @@ CI green, no force-push, no deletion.
 
 ## It is not applied yet
 
-GitHub restricts both classic branch protection and rulesets to Pro on private
-repositories, so applying it currently fails:
+On the free plan GitHub refused it: both classic branch protection and rulesets need a paid
+plan on a private repository, and the API answered 403. The account has had a paid plan since
+2026-10-28, and on 2026-11-16 the same read answered an empty list:
 
 ```
 GET /repos/ferryman-data/ferryman/rulesets
-403 Upgrade to GitHub Pro or make this repository public to enable this feature.
+[]
 ```
 
-Until then, `.githooks/pre-push` stands in — see "Verify, commit, merge" in `CLAUDE.md`. That
+So it can probably be applied now, which is the owner's step: it needs the owner's token, and
+nobody has tried. Until then, `.githooks/pre-push` stands in — see "Verify, commit, merge" in `CLAUDE.md`. That
 hook is a guardrail, not protection: `--no-verify` bypasses it, it only applies to clones
 that opt in, and it cannot see the GitHub web UI.
 
@@ -26,8 +28,10 @@ gh api --method POST repos/ferryman-data/ferryman/rulesets --input .github/rules
 To update an existing ruleset instead of creating a second one, find its id with
 `gh api repos/ferryman-data/ferryman/rulesets` and `PUT` to `.../rulesets/{id}`.
 
-Set `"enforcement": "evaluate"` for a dry run — GitHub records what *would* have been
-blocked without blocking it — then switch to `"active"`.
+`"enforcement": "evaluate"` is a dry run (GitHub records what *would* have been blocked
+without blocking it), but GitHub's REST reference says it is only available with GitHub
+Enterprise. Without it, apply the ruleset as `"active"` and try it on a pull request; set
+`"disabled"` to back out.
 
 ## Why it is shaped this way
 

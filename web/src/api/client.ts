@@ -1,17 +1,22 @@
-export interface User {
+// A user as the Users page lists them (UserOut).
+export interface UserRow {
   id: string
   email: string
   tenant_id: string
   role: string
-  // /me and login only (MeOut): the tenant the user works in.
-  tenant_name?: string
+  // The role's display name: ADMIN and MEMBER, or a custom role's name.
+  role_name: string
+}
+
+// The signed-in user, from /me and login (MeOut).
+export interface User extends UserRow {
+  // The tenant the user works in.
+  tenant_name: string
   // What the user may do (engine/src/ferryman/permissions.py). Hides what they can't use; the
   // API refuses it regardless.
   permissions: string[]
-  // The role's display name: ADMIN and MEMBER, or a custom role's name.
-  role_name?: string
-  // /me and login only: the version the deployment runs, shown in the sidebar.
-  version?: string
+  // The version the deployment runs, shown in the sidebar.
+  version: string
 }
 
 export interface Role {
@@ -273,18 +278,18 @@ export interface StreamSchema {
   stream: string
   columns: Record<string, string>
   not_null: string[]
-  // The source's own PRIMARY KEY, in key order; absent or empty when it has none.
-  primary_key?: string[]
+  // The source's own PRIMARY KEY, in key order; empty when it has none.
+  primary_key: string[]
   // The only columns an INCREMENTAL read can follow; absent or null: any column.
   cursor_columns?: string[] | null
   // The read settings the columns were read with, defaults and what the source worked out
   // filled in; absent or null for a source that takes none.
   read_options?: ReadOptions | null
   // The columns came from a sample of the stream (setting a pipeline up): a run may find more.
-  sampled?: boolean
+  sampled: boolean
   // false when the table can't be read by CDC though its source can: a folder of files that
   // isn't a Delta table, which has no change feed.
-  cdc?: boolean
+  cdc: boolean
 }
 
 export interface RunPage {
@@ -643,7 +648,7 @@ export interface StreamFolders {
   whole: string | null
   // There were more folders than are listed.
   cut: boolean
-  pipelines?: Record<string, { id: string; name: string }>
+  pipelines: Record<string, { id: string; name: string }>
 }
 
 const namespaceQuery = (namespace?: string) =>
@@ -736,11 +741,11 @@ export const api = {
         params.status ? `&status=${params.status}` : ''
       }`,
     ),
-  listUsers: () => request<User[]>('GET', '/users'),
+  listUsers: () => request<UserRow[]>('GET', '/users'),
   createUser: (body: { email: string; password: string; role: string }) =>
-    request<User>('POST', '/users', body),
-  updateUser: (id: string, body: { password: string }) => request<User>('PATCH', `/users/${id}`, body),
-  setUserRole: (id: string, role: string) => request<User>('PUT', `/users/${id}/role`, { role }),
+    request<UserRow>('POST', '/users', body),
+  updateUser: (id: string, body: { password: string }) => request<UserRow>('PATCH', `/users/${id}`, body),
+  setUserRole: (id: string, role: string) => request<UserRow>('PUT', `/users/${id}/role`, { role }),
   deleteUser: (id: string) => request<void>('DELETE', `/users/${id}`),
 
   listRoles: () => request<Role[]>('GET', '/roles'),
@@ -809,7 +814,7 @@ export const api = {
     ),
   // `pipelines` names the streams that already have a pipeline in this namespace.
   listStreams: (connId: string, namespace?: string) =>
-    request<{ streams: string[]; pipelines?: Record<string, { id: string; name: string }> }>(
+    request<{ streams: string[]; pipelines: Record<string, { id: string; name: string }> }>(
       'GET',
       `/connections/${connId}/streams${namespaceQuery(namespace)}`,
     ),

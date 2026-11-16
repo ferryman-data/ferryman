@@ -14,6 +14,7 @@ const level = (under: string, search: string, over: Partial<StreamFolders> = {})
   table: false,
   whole: under ? null : '*',
   cut: false,
+  pipelines: {},
   ...over,
 })
 

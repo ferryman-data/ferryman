@@ -15,7 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # pyodbc needs a system ODBC driver (msodbcsql18 + unixODBC); installed in the worker
-# image, not the base/dev env. The azure_sql connector imports pyodbc lazily so the
+# and API images, not the base/dev env. The azure_sql connector imports pyodbc lazily so the
 # module (and registry autodiscovery) loads fine without it.
 azuresql = ["pyodbc>=5.0"]
 api = [

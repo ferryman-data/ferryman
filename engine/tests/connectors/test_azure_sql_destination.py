@@ -525,6 +525,30 @@ def test_drops(cfg):
 # CDC --------------------------------------------------------------------------------------
 
 
+def test_drop_final_table_gives_up_on_a_lock_instead_of_hanging(cfg):
+    # As on Postgres (#331): deleting a pipeline with its table waited without limit behind a
+    # session with the table open in a transaction.
+    import time
+
+    _load(cfg, [_rec({"id": 1, "name": "Ada"})])
+    dest = _dest(cfg)
+    writer = _connect(cfg)
+    writer.autocommit = False
+    try:
+        writer.cursor().execute(f"SELECT COUNT(*) FROM {cfg['schema']}.users WITH (TABLOCKX, HOLDLOCK)")
+        started = time.monotonic()
+        with pytest.raises(RuntimeError, match="another session is using the table"):
+            dest.drop_final_table("users")
+        assert time.monotonic() - started < 15
+        writer.rollback()
+        assert _users(cfg) == [(1, "Ada")]
+        dest.drop_final_table("users")
+        assert _sql(cfg, "SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID('{s}') AND name = 'users'") == []
+    finally:
+        writer.close()
+        dest.close()
+
+
 def _apply(cfg, records, delete=DeleteStrategy.HARD_DELETE, full_snapshot=False, schema=SCHEMA):
     dest = _dest(cfg)
     try:

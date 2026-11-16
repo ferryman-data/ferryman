@@ -224,7 +224,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # The layers CI built for this commit on master, under the same names.
+          # The layers CI built for this commit on master, under the same names (the engine's
+          # three; CI builds the web image without this cache).
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }},ignore-error=true
 

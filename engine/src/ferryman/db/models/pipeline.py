@@ -102,7 +102,7 @@ class Pipeline(Base):
         nullable=False,
     )
     # No FK constraint — circular dependency with pipeline_runs.
-    # Nothing sets this in v1. One active run per pipeline is enforced by the partial
+    # Nothing sets, clears or reads this. One active run per pipeline is enforced by the partial
     # unique index uix_pipeline_runs_one_active on pipeline_runs.
     active_run_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

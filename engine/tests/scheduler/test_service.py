@@ -1193,3 +1193,18 @@ def test_a_run_that_stopped_at_its_cap_is_carried_on_at_once_manual_included(ses
     assert len(queued) == 1 and queued[0].attempt == 1
     assert queued[0].scheduled_for.replace(tzinfo=timezone.utc) == done
     assert _metric("ferryman_runs_enqueued_total", kind="continue") - before == 1
+
+
+def test_an_idle_scheduler_leaves_its_sleep_promptly_after_a_stop_request(session):
+    # As the worker's: one time.sleep(interval) resumes after the signal handler returns, so
+    # SIGTERM between ticks left the process lingering for the whole interval.
+    import threading
+    import time
+
+    from ferryman.worker.signals import ShutdownFlag
+
+    flag = ShutdownFlag()
+    threading.Timer(0.2, flag.set).start()
+    started = time.monotonic()
+    SchedulerService(session=session).run(interval_seconds=5, shutdown=flag)
+    assert time.monotonic() - started < 2.5

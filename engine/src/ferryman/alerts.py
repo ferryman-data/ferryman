@@ -146,8 +146,8 @@ def enqueue(
 
 
 def on_run_finished(session: Session, run_id: uuid.UUID) -> None:
-    # Called by every writer of a terminal status (executor._set_run, the heartbeat's time
-    # limit, reclaim_run) after its fenced update and before its commit. One alert per
+    # Called by every writer of a terminal status (through record_run_finished; the writers are
+    # listed in engine/CLAUDE.md) after its fenced update and before its commit. One alert per
     # incident: alert_failure_at is set with a guarded update, so a pipeline that keeps failing
     # is quiet until it succeeds, which sends one recovery and clears it.
     row = session.execute(

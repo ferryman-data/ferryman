@@ -731,6 +731,7 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 
 - **Found in** the project review (#331), reproduced on Postgres: `DELETE /pipelines/{id}?drop_destination_table=true` while another session had the table open in a transaction blocked in `DROP TABLE` until that session ended (twelve seconds and counting in the reproduction). Meanwhile the pipeline sat committed as DISABLED, and the waiting drop blocked every new reader of the table.
 - **Now** `_drop` sets `lock_timeout` to five seconds and rolls back, as `drop_staging_table` has done for the same reason. The API already answers a failed drop with a 502 naming the table and restores the pipeline's status; the message says another session is using the table.
+- **SQL Server too (2026-11-16):** found in the codebase audit. `AzureSqlDestination.drop_final_table` had no limit, though its `drop_staging_table` did. It now sets `LOCK_TIMEOUT` to five seconds and answers error 1222 with the same message. Not run here: the session had no ODBC driver, so its test (a second session holding the table under `TABLOCKX`) first ran in CI's `azure-sql` job.
 
 ## The Catalog shows the key a pipeline dedups on (2026-11-11)
 

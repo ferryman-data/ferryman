@@ -104,6 +104,7 @@ The catalog, `DESCRIPTIONS` (the role editor's text), `IMPLIES` and the two buil
   registry and FKs resolve; missing this 500s with `NoReferencedTableError`), and to
   `alembic/env.py` + `tests/conftest.py` (for `create_all`). Migrations are hand-written,
   sequential (`0003`, `0004`).
+  **2026-11-16:** the two extra lists are gone (codebase audit). Importing any model module runs the package, which imports them all, so `alembic/env.py` imports `ferryman.db.models` and `tests/conftest.py` only the models it uses. `tests/test_models_registry.py` now fails on a module in `db/models/` the package doesn't import.
 - **Secret resolution is end-to-end:** the API connection-create write path encrypts
   `x-secret` fields into the `secrets` table (`kv:<uuid-hex>` ref); the **worker** builds a
   `ChainedSecretResolver(DbSecretResolver, EnvSecretResolver)` when `Settings.secret_key` is

@@ -4,21 +4,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-import ferryman.db.models.alert  # noqa: F401
-import ferryman.db.models.api_key  # noqa: F401
-import ferryman.db.models.audit  # noqa: F401
-import ferryman.db.models.cloud_credential  # noqa: F401
-import ferryman.db.models.connection  # noqa: F401
-import ferryman.db.models.pipeline  # noqa: F401
-import ferryman.db.models.pipeline_run  # noqa: F401
-import ferryman.db.models.pipeline_slot  # noqa: F401
-import ferryman.db.models.role  # noqa: F401
-import ferryman.db.models.run_claim  # noqa: F401
-import ferryman.db.models.secret  # noqa: F401
-
-# Import all models so Alembic sees them
-import ferryman.db.models.tenant  # noqa: F401
-import ferryman.db.models.user  # noqa: F401
+import ferryman.db.models  # noqa: F401
 from ferryman.config import refuse_old_names
 from ferryman.db.base import Base
 

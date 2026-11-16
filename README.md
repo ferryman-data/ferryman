@@ -11,7 +11,7 @@ What it does, from its three ways to read a table to its access control, is on t
 
 ## Documentation
 
-The guide is published at **https://ferryman-data.github.io/ferryman/** with each release, from the pages in [`docs/site/`](docs/site/):
+The guide is published at **https://docs.ferrymandata.dev/** with each release, from the pages in [`docs/site/`](docs/site/):
 
 - [How it works](docs/site/index.md#how-it-works)
 - [Connectors](docs/site/connectors.md): what each source and destination reads and writes, and the CDC prerequisites

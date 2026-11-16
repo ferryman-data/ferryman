@@ -59,9 +59,12 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [runs, setRuns] = useState<Run[] | null>(null)
   const [total, setTotal] = useState(0)
+  // As on the Runs page: which page and filter the rows on screen answer.
+  const [answered, setAnswered] = useState('')
   const url = useListParams()
   const { page, pageSize } = url
   const status = url.get('status')
+  const asking = [page, pageSize, status].join('|')
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connections, setConnections] = useState<Connection[]>([])
   // The health line's own window: the last runs, whatever the table below is filtered to.
@@ -143,7 +146,10 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       .catch((e) => {
         if (isCurrent()) setErrorFor('runs', loadFailed('runs', e))
       })
-  }, [id, page, pageSize, status, beginRequest, setErrorFor])
+      .finally(() => {
+        if (isCurrent()) setAnswered(asking)
+      })
+  }, [id, page, pageSize, status, asking, beginRequest, setErrorFor])
 
   // Separate effects: paging or filtering refetches only the runs.
   useEffect(loadPipeline, [loadPipeline])
@@ -533,6 +539,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       />
       <RunsTable
         runs={runs}
+        refreshing={runs !== null && answered !== asking}
         error={errors.runs ?? null}
         onCanceled={can('pipelines:operate') ? refresh : undefined}
         onClearFilters={status ? () => url.set({ status: null, page: null }) : undefined}
@@ -541,6 +548,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
         page={page}
         pageSize={pageSize}
         total={total}
+        busy={runs !== null && answered !== asking}
         onPage={(n) => url.set({ page: n })}
         // Back to the first page: a deep page can land past the end of the new paging.
         onPageSize={(n) => url.set({ size: n, page: null })}

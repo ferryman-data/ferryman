@@ -11,7 +11,7 @@ if (!version) throw new Error('No version in engine/pyproject.toml')
 // The user and operator guide, published to GitHub Pages from each release's tag
 // (.github/workflows/docs.yml). Pages are the README's sections, moved here; the decision
 // records and specs stay in the repository.
-// GitHub Pages serves a project site under the repository's name.
+// Served at the root of its own domain, https://docs.ferrymandata.dev/.
 const base = '/'
 
 export default defineConfig({

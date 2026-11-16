@@ -5,14 +5,8 @@ import { useCan } from '../auth/permissions'
 import { useToast } from '../toast/ToastContext'
 import ConfirmDialog from './ConfirmDialog'
 import DeleteButton from './DeleteButton'
-import {
-  CANT_GRANT_NOTE,
-  alsoMoved,
-  canGrant,
-  groupPermissions,
-  withImplied,
-  withoutDependents,
-} from '../lib/roles'
+import { CANT_GRANT_NOTE, canGrant } from '../lib/roles'
+import PermissionGrid from './PermissionGrid'
 import ErrorText from './ErrorText'
 
 interface Props {
@@ -35,8 +29,6 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
   // save in a dialog that had asked nothing yet, and a refused delete as a failed save.
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
-  // Which other boxes the last tick moved, and why.
-  const [moved, setMoved] = useState<string | null>(null)
 
   const mine = me?.permissions ?? []
   let lockedReason: string | null = null
@@ -50,14 +42,6 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
   const whyId = useId()
   const someUngrantable = editable && catalog.some((c) => !mine.includes(c.permission))
 
-  const toggle = (permission: string) => {
-    const ticking = !perms.has(permission)
-    const next = ticking
-      ? withImplied(perms, permission, catalog)
-      : withoutDependents(perms, permission, catalog)
-    setPerms(next)
-    setMoved(alsoMoved(perms, next, permission, catalog))
-  }
   const why = name.trim() ? null : 'Give the role a name.'
 
   const save = async () => {
@@ -141,33 +125,14 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
             {CANT_GRANT_NOTE}
           </span>
         )}
-        <div>
-          <div className="perm-groups">
-            {groupPermissions(catalog).map((group) => (
-              <fieldset key={group.label} className="perm-group">
-                <legend>{group.label}</legend>
-                {group.items.map((item) => (
-                  <label key={item.permission} className="perm">
-                    <input
-                      type="checkbox"
-                      aria-label={item.description}
-                      checked={perms.has(item.permission)}
-                      disabled={!editable || !mine.includes(item.permission)}
-                      aria-describedby={editable && !mine.includes(item.permission) ? noteId : undefined}
-                      onChange={() => toggle(item.permission)}
-                    />
-                    <span>{item.description}</span>
-                  </label>
-                ))}
-              </fieldset>
-            ))}
-          </div>
-          {/* Always here, empty until a tick moves other boxes: a status that arrives already
-              holding its text is not reliably announced. */}
-          <p className="muted small perm-moved" role="status">
-            {moved}
-          </p>
-        </div>
+        <PermissionGrid
+          catalog={catalog}
+          perms={perms}
+          onChange={setPerms}
+          mine={mine}
+          noteId={noteId}
+          locked={!editable}
+        />
         <div className="actions">
           {editable && (
             <button type="submit" disabled={busy || Boolean(why)} aria-describedby={why ? whyId : undefined}>

@@ -1,5 +1,4 @@
 import logging
-import time
 import uuid
 from datetime import datetime, timezone
 
@@ -14,11 +13,10 @@ from ferryman.db.session import rows_changed
 from ferryman.enums import RunStatus
 from ferryman.ops import Progress
 from ferryman.worker.executor import RunExecutor
-from ferryman.worker.signals import ShutdownFlag
+from ferryman.worker.signals import ShutdownFlag, sleep_unless_stopping
 
 log = logging.getLogger(__name__)
 
-_SHUTDOWN_POLL_SECONDS = 1.0
 
 BUSY = Gauge("ferryman_worker_busy", "1 while this worker is executing a run, else 0.")
 LOOP_ERRORS = Counter(
@@ -55,18 +53,7 @@ class BatchWorker:
                 log.exception("Worker iteration failed")
                 self._session.rollback()
             self._session.expire_all()
-            self._sleep_unless_stopping()
-
-    def _sleep_unless_stopping(self) -> None:
-        # One time.sleep(poll_interval) resumes after the signal handler returns (PEP 475), so
-        # SIGTERM during an idle poll left the process lingering for the whole interval.
-        # Short slices re-read the flag; unlike Event.set() from a handler this can't deadlock.
-        deadline = time.monotonic() + self._poll_interval
-        while not self._shutdown.is_set():
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return
-            time.sleep(min(remaining, _SHUTDOWN_POLL_SECONDS))
+            sleep_unless_stopping(self._shutdown, self._poll_interval)
 
     def run_once(self) -> None:
         run_id = self._try_claim_next_run()
