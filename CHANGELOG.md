@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.3](https://github.com/ferryman-data/ferryman/compare/v0.28.2...v0.28.3) (2026-11-16)
+
+
+### Bug fixes
+
+* **engine:** an alert whose delivery was deleted mid-send no longer breaks the dispatcher's pass ([ab19fac](https://github.com/ferryman-data/ferryman/commit/ab19facc3b7043da0e84214993d89c3cd4e5eea5)), closes [#299](https://github.com/ferryman-data/ferryman/issues/299)
+
 ## [0.28.2](https://github.com/ferryman-data/ferryman/compare/v0.28.1...v0.28.2) (2026-11-15)
 
 
