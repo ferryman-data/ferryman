@@ -9,6 +9,7 @@ uv sync                                   # install; uv add <pkg> to add one. Ne
 uv run pytest tests/ -q                   # every test; Docker must be running
 uv run ruff check .                       # lint; --fix for what it can fix
 uv run ruff format .                      # format; --check in CI
+uv run pytest tests/ -q --cov=ferryman    # coverage, by hand: CI does not measure it
 uv run ferryman-worker                    # entry points (need a DB): also ferryman-scheduler, ferryman-api
 uv run ferryman-rotate-secrets [--check]  # re-encrypt the secrets table under the first FERRYMAN_SECRET_KEY
 uv run alembic upgrade head --sql         # migration SQL without a DB
