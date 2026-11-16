@@ -315,7 +315,7 @@ def test_a_run_that_loses_its_claim_leaves_the_last_place_whole(session, tenant)
     def reclaimed(*_, **__):
         session.execute(sa.update(PipelineRun).where(PipelineRun.id == run.id).values(claim_token=uuid.uuid4()))
         session.commit()
-        return WriteResult(records_written=0, records_skipped=0, bytes_written=0)
+        return WriteResult(records_written=0, records_skipped=0)
 
     dst = fake_destination()
     dst.merge_to_final.side_effect = reclaimed

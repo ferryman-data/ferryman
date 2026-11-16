@@ -3,7 +3,6 @@ import itertools
 import json
 import logging
 import re
-import uuid
 from collections.abc import Iterator
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
@@ -314,8 +313,6 @@ def _copy_field(value, kind: str) -> str:
         return _escape(_array_literal(value))
     if isinstance(value, (datetime, date, time)):
         return _escape(value.isoformat())
-    if isinstance(value, uuid.UUID):
-        return _escape(str(value))
     if isinstance(value, (dict, list)):
         return _escape(json.dumps(_without_nul(value), default=str))
     if isinstance(value, Range):
@@ -1412,7 +1409,6 @@ class PostgresDestination(BaseDestination):
         return WriteResult(
             records_written=written,
             records_skipped=staged - written,
-            bytes_written=0,
             records_inserted=inserted,
             records_updated=updated,
             records_deleted=deleted,
@@ -1620,7 +1616,6 @@ class PostgresDestination(BaseDestination):
         return WriteResult(
             records_written=inserted + updated,
             records_skipped=max(0, staged - inserted - updated - removed),
-            bytes_written=0,
             records_inserted=inserted,
             records_updated=updated,
             records_deleted=deleted,

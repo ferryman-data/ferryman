@@ -697,7 +697,7 @@ def list_namespaces_for(session, fernet, tenant_id, conn_id, role=None) -> list[
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not list {_noun(src, info)}: {exc}")
+        raise HTTPException(status_code=400, detail=f"Could not list {_noun(src)}: {exc}")
     finally:
         if src is not None:
             try:
@@ -722,7 +722,7 @@ def create_namespace_for(session, fernet, tenant_id, conn_id, name) -> list[str]
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not create {_noun(dst, info)[:-1]} '{name}': {exc}")
+        raise HTTPException(status_code=400, detail=f"Could not create {_noun(dst)[:-1]} '{name}': {exc}")
     finally:
         if dst is not None:
             try:
@@ -820,7 +820,7 @@ def describe_destination_table(session, fernet, tenant_id, conn_id, namespace, t
     }
 
 
-def _noun(src, info) -> str:
+def _noun(src) -> str:
     label = getattr(src, "namespace_label", "") if src is not None else ""
     return f"{label.lower()}s" if label else "namespaces"
 

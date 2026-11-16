@@ -155,7 +155,7 @@ def _inc_registry(records, write_result=None):
         fake_src.extract.side_effect = records
     else:
         fake_src.extract.return_value = iter(records)
-    fake_dst = fake_destination(written=write_result or WriteResult(0, 0, 0))
+    fake_dst = fake_destination(written=write_result or WriteResult(0, 0))
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -188,7 +188,7 @@ def _run_to_success(session, tenant, mocker, fake_src=None, fake_dst=None):
     registry = MagicMock()
     registry.get_source.return_value = fake_src or _make_fake_source()
     registry.get_destination.return_value = fake_dst or fake_destination(
-        written=WriteResult(records_written=1, records_skipped=0, bytes_written=0)
+        written=WriteResult(records_written=1, records_skipped=0)
     )
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
     session.refresh(run)
@@ -200,7 +200,7 @@ def test_connector_close_failures_after_a_run_are_logged(session, tenant, mocker
     # lock left no trace, so the next run's "could not get the lock" couldn't be traced.
     src = _make_fake_source()
     src.close.side_effect = RuntimeError("source close failed")
-    dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0, bytes_written=0))
+    dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0))
     dst.close.side_effect = RuntimeError("destination close failed")
     run, warnings = _run_to_success(session, tenant, mocker, src, dst)
     assert run.status == RunStatus.SUCCEEDED
@@ -211,7 +211,7 @@ def test_connector_close_failures_after_a_run_are_logged(session, tenant, mocker
 def test_a_successful_run_drops_its_staging_table(session, tenant, mocker):
     # Nothing dropped it after the merge: a pipeline alone in its schema kept a second copy
     # of its last load (1.4 GB beside a 1.5 GB table at 5M rows) until something else ran.
-    dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0, bytes_written=0))
+    dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0))
     run, _ = _run_to_success(session, tenant, mocker, fake_dst=dst)
     assert run.status == RunStatus.SUCCEEDED
     dst.drop_staging_table.assert_called_once_with(staging_table_name(run.pipeline_id))
@@ -226,7 +226,7 @@ def test_a_failed_run_keeps_its_staging_table(session, tenant, mocker):
 
 
 def test_a_staging_table_that_cannot_be_dropped_leaves_the_run_succeeded(session, tenant, mocker):
-    dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0, bytes_written=0))
+    dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0))
     dst.drop_staging_table.side_effect = RuntimeError("canceling statement due to lock timeout")
     run, warnings = _run_to_success(session, tenant, mocker, fake_dst=dst)
     assert run.status == RunStatus.SUCCEEDED
@@ -268,9 +268,7 @@ def test_a_run_for_a_paused_pipeline_still_executes(session, tenant):
     session.commit()
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()
-    registry.get_destination.return_value = fake_destination(
-        written=WriteResult(records_written=1, records_skipped=0, bytes_written=0)
-    )
+    registry.get_destination.return_value = fake_destination(written=WriteResult(records_written=1, records_skipped=0))
 
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
 
@@ -335,7 +333,6 @@ def test_a_succeeded_run_records_what_the_merge_inserted_updated_and_deleted(ses
         written=WriteResult(
             records_written=5,
             records_skipped=0,
-            bytes_written=0,
             records_inserted=3,
             records_updated=2,
             records_deleted=4,
@@ -353,9 +350,7 @@ def test_a_destination_that_cannot_split_its_writes_leaves_the_counts_unknown(se
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()
-    registry.get_destination.return_value = fake_destination(
-        written=WriteResult(records_written=1, records_skipped=0, bytes_written=0)
-    )
+    registry.get_destination.return_value = fake_destination(written=WriteResult(records_written=1, records_skipped=0))
 
     RunExecutor(session=session, registry=registry, worker_id="w", batch_size=100).execute(run.id)
 
@@ -368,7 +363,7 @@ def test_executor_succeeds(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
 
     fake_src = _make_fake_source()
-    fake_dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0, bytes_written=100))
+    fake_dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0))
 
     registry = MagicMock()
     registry.get_source.return_value = fake_src
@@ -453,7 +448,7 @@ def _take_over(session, run_id, worker_id="worker-B"):
 def test_executor_writes_nothing_once_its_claim_is_taken_over(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     fake_dst = fake_destination()
-    fake_dst.merge_to_final.side_effect = lambda **kw: (_take_over(session, run.id), WriteResult(1, 0, 0))[1]
+    fake_dst.merge_to_final.side_effect = lambda **kw: (_take_over(session, run.id), WriteResult(1, 0))[1]
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()
     registry.get_destination.return_value = fake_dst
@@ -492,7 +487,7 @@ def test_executor_failure_after_takeover_writes_nothing(session, tenant):
 
 def test_executor_stops_before_merge_when_claim_lost_during_extraction(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
-    fake_dst = fake_destination(written=WriteResult(1, 0, 0))
+    fake_dst = fake_destination(written=WriteResult(1, 0))
     fake_dst.write_staging.side_effect = lambda *a: _take_over(session, run.id)
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()
@@ -519,7 +514,7 @@ def test_executor_stops_without_writing_when_its_run_is_canceled(session, tenant
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     run.claim_token = uuid.uuid4()  # as the worker's claim sets it
     session.commit()
-    fake_dst = fake_destination(written=WriteResult(1, 0, 0))
+    fake_dst = fake_destination(written=WriteResult(1, 0))
     fake_dst.write_staging.side_effect = lambda *a: cancel_run(
         session, tenant.id, run.id, SimpleNamespace(label="ops@x.com")
     )
@@ -538,7 +533,7 @@ def test_a_failing_cleanup_does_not_fail_the_run(session, tenant):
     # Staging/slot cleanup is housekeeping for other pipelines; a DROP that fails (another
     # owner) or a slot listing that errors must not fail this run.
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
-    fake_dst = fake_destination(written=WriteResult(1, 0, 0))
+    fake_dst = fake_destination(written=WriteResult(1, 0))
     fake_dst.cleanup_stale_staging_tables.side_effect = RuntimeError("must be owner of table")
     fake_src = _make_fake_source()
     fake_src.drop_slots.side_effect = RuntimeError("permission denied")
@@ -570,7 +565,7 @@ def test_an_edit_landing_mid_run_does_not_change_how_the_run_applies(session, te
         )
         session.commit()
 
-    fake_dst = fake_destination(written=WriteResult(1, 0, 0))
+    fake_dst = fake_destination(written=WriteResult(1, 0))
     fake_dst.write_staging.side_effect = edit
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()
@@ -606,7 +601,7 @@ def test_shutdown_during_extraction_hands_the_run_back(session, tenant):
     session.commit()
     flag = ShutdownFlag()
     records = [Record(stream="users", data={"id": i}, extracted_at=datetime.now(timezone.utc)) for i in (1, 2)]
-    fake_dst = fake_destination(written=WriteResult(2, 0, 0))
+    fake_dst = fake_destination(written=WriteResult(2, 0))
     fake_dst.write_staging.side_effect = _stopping(flag)
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source(records=records)
@@ -686,7 +681,7 @@ def test_shutdown_during_the_merge_lets_it_finish(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     flag = ShutdownFlag()
     fake_dst = fake_destination()
-    fake_dst.merge_to_final.side_effect = lambda **kw: (flag.set(), WriteResult(1, 0, 0))[1]
+    fake_dst.merge_to_final.side_effect = lambda **kw: (flag.set(), WriteResult(1, 0))[1]
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()
     registry.get_destination.return_value = fake_dst
@@ -741,7 +736,7 @@ def test_live_run_survives_the_stale_claim_sweep_during_a_long_merge(file_sessio
         with Session(session.get_bind()) as sched_session:
             SchedulerService(sched_session, stale_claim_threshold_seconds=1).tick()
             swept["status"] = sched_session.scalar(sa.select(PipelineRun.status).where(PipelineRun.id == run.id))
-        return WriteResult(1, 0, 0)
+        return WriteResult(1, 0)
 
     fake_dst = fake_destination()
     fake_dst.merge_to_final.side_effect = long_merge
@@ -775,7 +770,7 @@ def test_the_heartbeat_keeps_the_worker_live_through_a_long_merge(file_session):
 
     def long_merge(**kw):
         time.sleep(0.5)
-        return WriteResult(1, 0, 0)
+        return WriteResult(1, 0)
 
     fake_dst = fake_destination()
     fake_dst.merge_to_final.side_effect = long_merge
@@ -798,7 +793,7 @@ def test_incremental_first_run_no_cursor_then_writes_checkpoint(session, tenant)
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
     t1 = datetime(2026, 1, 1, tzinfo=timezone.utc)
     t2 = datetime(2026, 1, 2, tzinfo=timezone.utc)
-    registry, fake_src, _ = _inc_registry([_ts_rec(1, "Alice", t1), _ts_rec(2, "Bob", t2)], WriteResult(2, 0, 0))
+    registry, fake_src, _ = _inc_registry([_ts_rec(1, "Alice", t1), _ts_rec(2, "Bob", t2)], WriteResult(2, 0))
     executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
     executor.execute(run.id)
 
@@ -826,7 +821,7 @@ def test_incremental_checkpoints_every_cursor_type(session, tenant, low, high, s
     # SUCCEEDED commit, after the merge had already been written, so every run reloaded
     # the table and failed again.
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
-    registry, _, _ = _inc_registry([_ts_rec(1, "a", low), _ts_rec(2, "b", high)], WriteResult(2, 0, 0))
+    registry, _, _ = _inc_registry([_ts_rec(1, "a", low), _ts_rec(2, "b", high)], WriteResult(2, 0))
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
     session.refresh(run)
     assert run.status == RunStatus.SUCCEEDED, run.error_message
@@ -846,7 +841,7 @@ def test_incremental_server_text_never_becomes_the_watermark(session, tenant, or
         "infinite_last": [_ts_rec(2, "b", finite), _ts_rec(1, "a", ServerText("infinity"))],
         "only_infinite": [_ts_rec(1, "a", ServerText("infinity"))],
     }[order]
-    registry, _, _ = _inc_registry(recs, WriteResult(len(recs), 0, 0))
+    registry, _, _ = _inc_registry(recs, WriteResult(len(recs), 0))
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
     session.refresh(run)
     assert run.status == RunStatus.SUCCEEDED, run.error_message
@@ -857,7 +852,7 @@ def test_incremental_server_text_never_becomes_the_watermark(session, tenant, or
 def test_incremental_unserializable_cursor_is_a_config_error_before_merge(session, tenant):
     # psycopg2 returns bytea as memoryview, which can't be stored as a watermark.
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
-    registry, _, fake_dst = _inc_registry([_ts_rec(1, "a", memoryview(b"\x00\x01"))], WriteResult(1, 0, 0))
+    registry, _, fake_dst = _inc_registry([_ts_rec(1, "a", memoryview(b"\x00\x01"))], WriteResult(1, 0))
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
     session.refresh(run)
     assert run.status == RunStatus.CONFIG_ERROR
@@ -870,7 +865,7 @@ def test_incremental_binary_cursor_is_stored_as_hex(session, tenant):
     # ended CONFIG_ERROR. Stored as a \x-prefixed hex string, which the source binds back.
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
     records = [_ts_rec(1, "a", b"\x00\x00\x07\xd1"), _ts_rec(2, "b", b"\x00\x00\x07\xd3")]
-    registry, _, _ = _inc_registry(records, WriteResult(2, 0, 0))
+    registry, _, _ = _inc_registry(records, WriteResult(2, 0))
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
     session.refresh(run)
     assert run.status == RunStatus.SUCCEEDED, run.error_message
@@ -891,7 +886,7 @@ def test_incremental_second_run_loads_prior_checkpoint(session, tenant):
     session.add(prior)
     session.commit()
 
-    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0, 0))
+    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0))
     executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
     executor.execute(run.id)
 
@@ -901,7 +896,7 @@ def test_incremental_second_run_loads_prior_checkpoint(session, tenant):
 
 def test_incremental_append_uses_exclusive_boundary(session, tenant):
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant, write_mode=WriteMode.APPEND)
-    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0, 0))
+    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0))
     executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
     executor.execute(run.id)
     assert fake_src.extract.call_args.args[1]["inclusive"] is False
@@ -921,7 +916,7 @@ def test_incremental_zero_rows_carries_watermark_forward(session, tenant):
     session.add(prior)
     session.commit()
 
-    registry, _, _ = _inc_registry([], WriteResult(0, 0, 0))
+    registry, _, _ = _inc_registry([], WriteResult(0, 0))
     executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
     executor.execute(run.id)
 
@@ -956,7 +951,7 @@ def test_incremental_cursor_column_missing_from_the_source_is_a_config_error(ses
 
 def test_incremental_missing_cursor_column_fails(session, tenant):
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant, read_config={})
-    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0, 0))
+    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0))
     executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
     executor.execute(run.id)
 
@@ -997,7 +992,7 @@ def test_executor_cdc_calls_apply_changes(session, tenant):
     )
     fake_src.checkpoint.return_value = None
     fake_dst = fake_destination()
-    fake_dst.apply_changes.return_value = WriteResult(1, 0, 0)
+    fake_dst.apply_changes.return_value = WriteResult(1, 0)
 
     registry = MagicMock()
     registry.get_source.return_value = fake_src
@@ -1048,7 +1043,7 @@ def test_executor_cdc_loads_and_persists_lsn_checkpoint(session, tenant):
     )
     fake_src.checkpoint.return_value = {"lsn": 200}
     fake_dst = fake_destination()
-    fake_dst.apply_changes.return_value = WriteResult(1, 0, 0)
+    fake_dst.apply_changes.return_value = WriteResult(1, 0)
 
     registry = MagicMock()
     registry.get_source.return_value = fake_src
@@ -1105,7 +1100,7 @@ def test_executor_applies_change_tracking_and_saves_its_version(session, tenant)
     fake_src.extracted_full_snapshot.return_value = True
     fake_src.checkpoint.return_value = {"version": 9}
     fake_dst = fake_destination()
-    fake_dst.apply_changes.return_value = WriteResult(0, 0, 0)
+    fake_dst.apply_changes.return_value = WriteResult(0, 0)
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -1133,7 +1128,7 @@ def test_executor_handles_binary_column_values(session, tenant):
             Record(stream="users", data={"id": 1, "blob": b"\x00\x01\x02"}, extracted_at=datetime.now(timezone.utc)),
         ]
     )
-    fake_dst = fake_destination(written=WriteResult(1, 0, 0))
+    fake_dst = fake_destination(written=WriteResult(1, 0))
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -1188,7 +1183,7 @@ def test_executor_resolves_secret_references(session, tenant, monkeypatch):
 
     fake_src = _make_fake_source()
     fake_src.config_schema = _SECRET_SCHEMA
-    fake_dst = fake_destination(written=WriteResult(1, 0, 100))
+    fake_dst = fake_destination(written=WriteResult(1, 0))
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -1207,7 +1202,7 @@ def test_executor_missing_secret_is_config_error(session, tenant, monkeypatch):
 
     fake_src = _make_fake_source()
     fake_src.config_schema = _SECRET_SCHEMA
-    fake_dst = fake_destination(written=WriteResult(1, 0, 100))
+    fake_dst = fake_destination(written=WriteResult(1, 0))
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -1231,7 +1226,7 @@ def test_executor_does_not_resolve_refs_in_non_secret_fields(session, tenant, mo
 
     fake_src = _make_fake_source()
     fake_src.config_schema = _SECRET_SCHEMA
-    fake_dst = fake_destination(written=WriteResult(1, 0, 100))
+    fake_dst = fake_destination(written=WriteResult(1, 0))
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -1261,7 +1256,7 @@ def test_executor_refuses_another_tenants_secret(session, tenant):
 
     fake_src = _make_fake_source()
     fake_src.config_schema = _SECRET_SCHEMA
-    fake_dst = fake_destination(written=WriteResult(1, 0, 100))
+    fake_dst = fake_destination(written=WriteResult(1, 0))
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -1328,7 +1323,7 @@ def test_a_run_signs_in_with_a_token_from_the_connection_s_cloud_credential(sess
     fake_src.cloud_token = None
     registry = MagicMock()
     registry.get_source.return_value = fake_src
-    registry.get_destination.return_value = fake_destination(written=WriteResult(1, 0, 100))
+    registry.get_destination.return_value = fake_destination(written=WriteResult(1, 0))
     RunExecutor(
         session=session,
         registry=registry,
@@ -1421,7 +1416,7 @@ def test_executor_batches_large_extraction(session, tenant):
         for i in range(1, 4)
     ]
     fake_src = _make_fake_source(records=records)
-    fake_dst = fake_destination(written=WriteResult(3, 0, 300))
+    fake_dst = fake_destination(written=WriteResult(3, 0))
 
     registry = MagicMock()
     registry.get_source.return_value = fake_src
@@ -1469,7 +1464,7 @@ def _run_with_staging_probe(session, tenant, count, *, preset=0, fail_on_call=No
         if fail_on_call is not None and len(seen) == fail_on_call:
             raise RuntimeError("staging failed")
 
-    fake_dst = fake_destination(written=WriteResult(count, 0, 0))
+    fake_dst = fake_destination(written=WriteResult(count, 0))
     fake_dst.write_staging.side_effect = probe
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source(records=_users(count))
@@ -1517,7 +1512,7 @@ def _run_with_namespace(session, tenant, *, connection_schema=None, namespace="s
     fake_src.namespace_key = "schema"
     registry = MagicMock()
     registry.get_source.return_value = fake_src
-    registry.get_destination.return_value = fake_destination(written=WriteResult(1, 0, 0))
+    registry.get_destination.return_value = fake_destination(written=WriteResult(1, 0))
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
     session.expire_all()
     return session.get(PipelineRun, run.id), fake_src
@@ -1555,7 +1550,7 @@ def test_a_pipeline_without_a_namespace_connects_with_the_connection_as_it_is(se
 def _namespaced_dst(existing=("public", "archive"), creatable=True):
     from ferryman.connectors.destinations.postgres import PostgresDestination
 
-    dst = fake_destination(written=WriteResult(1, 0, 0))
+    dst = fake_destination(written=WriteResult(1, 0))
     dst.namespace_key = "schema"
     dst.default_namespace = "public"
     dst.namespace_creatable = creatable
@@ -1644,7 +1639,7 @@ def test_executor_config_error_when_source_pk_not_unique(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     fake_src = _make_fake_source()
     fake_src.has_unique_key.return_value = False
-    fake_dst = fake_destination(written=WriteResult(1, 0, 100))
+    fake_dst = fake_destination(written=WriteResult(1, 0))
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -1663,7 +1658,7 @@ def test_executor_config_error_when_pk_column_absent(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     fake_src = _make_fake_source()
     fake_src.discover.return_value = SourceSchema(stream="users", columns={"name": "varchar"})
-    fake_dst = fake_destination(written=WriteResult(1, 0, 100))
+    fake_dst = fake_destination(written=WriteResult(1, 0))
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -1686,7 +1681,7 @@ def test_executor_config_error_on_invalid_connector_config(session, tenant):
         "properties": {"host": {"type": "string"}, "dbname": {"type": "string"}},
         "required": ["host", "dbname"],
     }
-    fake_dst = fake_destination(written=WriteResult(1, 0, 100))
+    fake_dst = fake_destination(written=WriteResult(1, 0))
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -1705,7 +1700,7 @@ def test_executor_config_error_when_source_table_missing(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     fake_src = _make_fake_source()
     fake_src.discover.return_value = SourceSchema(stream="users", columns={})
-    fake_dst = fake_destination(written=WriteResult(1, 0, 100))
+    fake_dst = fake_destination(written=WriteResult(1, 0))
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -1725,7 +1720,7 @@ def test_executor_drops_the_slots_this_deployment_no_longer_reads(session, tenan
     session.add(PipelineSlot(pipeline_id=gone))
     session.commit()
     fake_src = _make_fake_source()
-    fake_dst = fake_destination(written=WriteResult(1, 0, 100))
+    fake_dst = fake_destination(written=WriteResult(1, 0))
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -1756,7 +1751,7 @@ def test_incremental_ignores_checkpoint_from_a_different_cursor_column(session, 
     pipeline.read_config = {"cursor_column": "created_at"}
     session.commit()
 
-    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0, 0))
+    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0))
     executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
     executor.execute(run.id)
 
@@ -1782,7 +1777,7 @@ def test_incremental_reads_no_watermark_from_before_its_connection_moved(session
     pipeline.moved_at = datetime.now(timezone.utc) - timedelta(hours=1)
     session.commit()
 
-    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0, 0))
+    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0))
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
 
     state = fake_src.extract.call_args.args[1]
@@ -1898,7 +1893,6 @@ def test_a_succeeded_run_is_counted_with_the_rows_it_moved(session, tenant):
         WriteResult(
             records_written=5,
             records_skipped=0,
-            bytes_written=0,
             records_inserted=3,
             records_updated=2,
             records_deleted=4,
@@ -1923,7 +1917,6 @@ def test_a_count_the_metrics_refuse_does_not_fail_a_run_that_succeeded(session, 
         WriteResult(
             records_written=1,
             records_skipped=0,
-            bytes_written=0,
             records_inserted=-1,
             records_updated=10,
         ),
@@ -1948,7 +1941,7 @@ def test_a_run_that_ended_is_never_rewritten_by_its_own_executor(session, tenant
 
 def test_counts_a_destination_cannot_tell_are_not_counted_as_zero_rows(session, tenant):
     before = _metric("ferryman_rows_total", kind="inserted")
-    _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(1, 0, 0))
+    _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(1, 0))
     assert _metric("ferryman_rows_total", kind="inserted") == before
 
 
@@ -2034,7 +2027,7 @@ def test_a_run_logs_with_its_run_and_pipeline_ids_and_drops_them_after(session, 
 
 def test_a_run_logs_its_start_and_how_it_finished(session, tenant, mocker):
     log = mocker.patch("ferryman.worker.executor.log")
-    _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(1, 0, 0))
+    _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(1, 0))
     log.info.assert_any_call("Run started (attempt %d)", 1)
     finished = [c for c in log.info.call_args_list if c.args[0].startswith("Run finished")]
     assert [c.args[1] for c in finished] == ["succeeded"]
@@ -2174,7 +2167,7 @@ def test_the_deployment_limit_applies_to_a_pipeline_without_its_own(file_session
 def test_a_run_inside_its_limit_is_not_touched(file_session):
     session, tenant = file_session
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
-    fake_dst = fake_destination(written=WriteResult(1, 0, 0))
+    fake_dst = fake_destination(written=WriteResult(1, 0))
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()
     registry.get_destination.return_value = fake_dst
@@ -2237,7 +2230,7 @@ def test_a_restart_from_the_beginning_reads_past_no_watermark_and_is_then_cleare
     _with_prior_watermark(session, tenant, pipeline, "2026-01-05T00:00:00+00:00")
     _restart(session, pipeline, {"from": "start"})
     t = datetime(2026, 1, 9, tzinfo=timezone.utc)
-    registry, fake_src, _ = _inc_registry([_ts_rec(1, "a", t)], WriteResult(1, 0, 0))
+    registry, fake_src, _ = _inc_registry([_ts_rec(1, "a", t)], WriteResult(1, 0))
 
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
 
@@ -2262,7 +2255,7 @@ def test_a_rewind_reads_past_the_chosen_run_s_watermark(session, tenant):
             "completed_at": "2026-01-01T00:05:00+00:00",
         },
     )
-    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0, 0))
+    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0))
 
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
 
@@ -2288,7 +2281,7 @@ def test_a_failed_run_leaves_the_restart_for_its_retry(session, tenant):
 def test_a_restart_set_again_during_the_run_is_not_cleared_by_it(session, tenant):
     pipeline, run, _, _ = _make_incremental_pipeline(session, tenant)
     _restart(session, pipeline, {"from": "start"})
-    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0, 0))
+    registry, fake_src, _ = _inc_registry([], WriteResult(0, 0))
     newer = uuid.uuid4()
 
     def set_again(*_):
@@ -2353,7 +2346,7 @@ def _cdc_run(session, tenant):
     fake_src.extract.return_value = iter([])
     fake_src.checkpoint.return_value = {"lsn": 300}
     fake_dst = fake_destination()
-    fake_dst.apply_changes.return_value = WriteResult(0, 0, 0)
+    fake_dst.apply_changes.return_value = WriteResult(0, 0)
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -2414,7 +2407,7 @@ def test_a_rebuild_still_owed_makes_the_run_read_in_full_and_merge_the_refill(se
     )
     pipeline.type_change = TypeChangePolicy.REBUILD
     session.commit()
-    registry, fake_src, fake_dst = _inc_registry([], WriteResult(0, 0, 0))
+    registry, fake_src, fake_dst = _inc_registry([], WriteResult(0, 0))
     fake_dst.prepare_staging_table.return_value = SchemaChanges(
         changes=[
             {"column": "name", "change": "kept_as", "from": "text", "to": "integer", "kept_as": "name_before_20261028"}
@@ -2436,7 +2429,7 @@ def test_a_rebuild_still_owed_makes_the_run_read_in_full_and_merge_the_refill(se
 
 def test_a_column_leaving_the_source_is_recorded_once_and_kept_on_the_pipeline(session, tenant, mocker):
     pipeline, first, sc, dc = _make_full_pipeline(session, tenant)
-    fake_dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0, bytes_written=0))
+    fake_dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0))
     fake_dst.prepare_staging_table.return_value = SchemaChanges(not_in_source=["legacy"])
     registry = MagicMock()
     registry.get_destination.return_value = fake_dst
@@ -2481,7 +2474,7 @@ def test_a_column_leaving_the_source_is_recorded_once_and_kept_on_the_pipeline(s
 @pytest.mark.parametrize("failing", ["cleanup_stale_staging_tables", "drop_slots"])
 def test_a_failing_cleanup_keeps_the_columns_no_longer_in_the_source(session, tenant, failing):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
-    fake_dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0, bytes_written=0))
+    fake_dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0))
     fake_dst.prepare_staging_table.return_value = SchemaChanges(not_in_source=["legacy"])
     fake_src = _make_fake_source()
     getattr(fake_dst if failing == "cleanup_stale_staging_tables" else fake_src, failing).side_effect = RuntimeError(
@@ -2517,7 +2510,7 @@ def test_a_connection_that_lost_its_role_is_a_config_error(session, tenant):
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
     sc.is_source, sc.is_destination = False, True
     session.commit()
-    registry, fake_src, fake_dst = _inc_registry([], WriteResult(0, 0, 0))
+    registry, fake_src, fake_dst = _inc_registry([], WriteResult(0, 0))
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
 
     session.refresh(run)

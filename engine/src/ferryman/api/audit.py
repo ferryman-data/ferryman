@@ -110,7 +110,8 @@ def list_events(
     actor: str | None = None,
     since=None,
     until=None,
-    viewer=None,
+    *,
+    viewer,
 ) -> dict:
     limit, offset = page(limit, offset)
     filters = [AuditEvent.tenant_id == tenant_id]
@@ -132,7 +133,7 @@ def list_events(
     )
     events = list(db.scalars(stmt))
     existing = _existing(db, tenant_id, events)
-    usable = _usable(db, viewer, events) if viewer is not None else {}
+    usable = _usable(db, viewer, events)
     items = [
         {
             **{f: getattr(e, f) for f in _FIELDS},

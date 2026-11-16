@@ -50,7 +50,6 @@ API_KEY_EXPIRING = "api_key_expiring"
 # change the other.
 KEY_EXPIRY_WARNING = timedelta(days=14)
 
-FORMATS = ("slack", "json")
 SEND_TIMEOUT_SECONDS = 10
 MAX_ATTEMPTS = 8
 LEASE_SECONDS = 120

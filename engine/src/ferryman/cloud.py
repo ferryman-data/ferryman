@@ -11,7 +11,6 @@ from ferryman.errors import CloudError
 
 AZURE = "azure"
 AWS = "aws"
-PROVIDERS = (AZURE, AWS)
 
 # Public cloud only; a sovereign cloud (Azure Government, China) has its own sign-in host.
 AZURE_AUTHORITY = "https://login.microsoftonline.com"

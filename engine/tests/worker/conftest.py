@@ -16,5 +16,5 @@ def fake_destination(changes: SchemaChanges | None = None, written: WriteResult 
     dst.max_name_bytes = None
     dst.max_name_chars = None
     dst.prepare_staging_table.return_value = changes or SchemaChanges()
-    dst.merge_to_final.return_value = written or WriteResult(records_written=0, records_skipped=0, bytes_written=0)
+    dst.merge_to_final.return_value = written or WriteResult(records_written=0, records_skipped=0)
     return dst

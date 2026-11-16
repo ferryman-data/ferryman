@@ -713,7 +713,13 @@ class RunExecutor:
 
         checkpoint = self._load_checkpoint(pipeline, run_id) if restart is None else None
         if restart is None:
-            prior_value = self._load_cursor_value(pipeline, run_id, cursor_column)
+            # A watermark only means something for the column it was measured on. If the
+            # cursor column changed, start fresh: re-reading dedups on the PK, but carrying
+            # the old column's high-water mark would skip rows permanently.
+            if checkpoint is not None and checkpoint.get("cursor_column") == cursor_column:
+                prior_value = checkpoint.get("cursor_value")
+            else:
+                prior_value = None
         elif not rewind:
             prior_value = None
         elif restart.get("cursor_column") != cursor_column:
@@ -805,17 +811,6 @@ class RunExecutor:
             .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
             .limit(1)
         )
-
-    def _load_cursor_value(self, pipeline: Pipeline, run_id: uuid.UUID, cursor_column: str):
-        checkpoint = self._load_checkpoint(pipeline, run_id)
-        if checkpoint is None:
-            return None
-        # A watermark only means something for the column it was measured on. If the
-        # cursor column changed, start fresh: re-reading dedups on the PK, but carrying
-        # the old column's high-water mark would skip rows permanently.
-        if checkpoint.get("cursor_column") != cursor_column:
-            return None
-        return checkpoint.get("cursor_value")
 
     def _delete_claim(self, run_id: uuid.UUID, token: uuid.UUID | None) -> None:
         self._session.execute(

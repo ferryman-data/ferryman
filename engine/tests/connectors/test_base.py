@@ -49,10 +49,10 @@ class ConcreteDestination(BaseDestination):
         pass
 
     def merge_to_final(self, staging_table, stream, primary_key_columns, write_mode, delete_strategy) -> WriteResult:
-        return WriteResult(records_written=1, records_skipped=0, bytes_written=100)
+        return WriteResult(records_written=1, records_skipped=0)
 
     def apply_changes(self, staging_table, stream, primary_key_columns, delete_strategy) -> WriteResult:
-        return WriteResult(records_written=1, records_skipped=0, bytes_written=0)
+        return WriteResult(records_written=1, records_skipped=0)
 
     def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int:
         return 0
@@ -124,7 +124,7 @@ def test_source_schema_fields():
 
 
 def test_write_result_fields():
-    wr = WriteResult(records_written=10, records_skipped=2, bytes_written=500)
+    wr = WriteResult(records_written=10, records_skipped=2)
     assert wr.records_written == 10
     assert wr.records_skipped == 2
 

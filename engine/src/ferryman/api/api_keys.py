@@ -19,8 +19,6 @@ from ferryman.permissions import KEY_GRANTABLE, check_permission_set
 # Recognisable to secret scanners (GitHub custom patterns, gitleaks) wherever a key leaks.
 TOKEN_PREFIX = "drk_"
 PREFIX_LENGTH = len(TOKEN_PREFIX) + 8
-DEFAULT_DAYS = 90
-MAX_DAYS = 365
 # A busy key writes last_used_at at most this often.
 LAST_USED_RESOLUTION = timedelta(minutes=1)
 

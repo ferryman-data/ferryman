@@ -76,7 +76,6 @@ class SchemaChanges:
 class WriteResult:
     records_written: int
     records_skipped: int
-    bytes_written: int
     # None when a destination can't tell them apart; records_written stays inserted + updated.
     records_inserted: int | None = None
     records_updated: int | None = None
@@ -118,8 +117,6 @@ class BaseSource(ABC):
     # The product name people pick a connector by ("PostgreSQL"); `name` is the stable key
     # stored on a connection. Empty falls back to the key in the catalog.
     display_name: str = ""
-    supports_batch: bool = True
-    supports_streaming: bool = False  # reserved for future
     supported_strategies: list
     config_schema: dict
     # What the source database must provide before its change read (CDC, or SQL Server's

@@ -182,8 +182,6 @@ def _value(value, t):
     if value is None:
         return None
     if pa.types.is_string(t) or pa.types.is_large_string(t):
-        if isinstance(value, str):
-            return str(value)
         if isinstance(value, bool):
             return "true" if value else "false"
         if isinstance(value, Decimal):
@@ -851,7 +849,7 @@ class AzureBlobDestination(BaseDestination):
                         folder,
                         soft=write_mode != WriteMode.REPLACE and delete_strategy == DeleteStrategy.SOFT_DELETE,
                     )
-                return WriteResult(0, 0, 0, 0, 0, 0)
+                return WriteResult(0, 0, 0, 0, 0)
 
             soft = write_mode == WriteMode.MERGE and delete_strategy == DeleteStrategy.SOFT_DELETE
             marked = (
@@ -907,7 +905,6 @@ class AzureBlobDestination(BaseDestination):
         return WriteResult(
             records_written=written,
             records_skipped=staged - written,
-            bytes_written=0,
             records_inserted=inserted,
             records_updated=updated,
             records_deleted=deleted,
@@ -1115,7 +1112,6 @@ class AzureBlobDestination(BaseDestination):
         return WriteResult(
             records_written=inserted + updated,
             records_skipped=max(0, staged - inserted - updated - removed),
-            bytes_written=0,
             records_inserted=inserted,
             records_updated=updated,
             records_deleted=deleted,

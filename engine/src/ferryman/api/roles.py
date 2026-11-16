@@ -158,7 +158,7 @@ def _clean_permissions(permissions) -> list[str]:
     return sorted(set(permissions))
 
 
-def create_role(db, actor: User, payload) -> tuple[dict, Role]:
+def create_role(db, actor: User, payload) -> dict:
     name = _clean_name(db, actor.tenant_id, payload.name)
     permissions = _clean_permissions(payload.permissions)
     _only_what_you_hold(db, actor, permissions)
@@ -175,7 +175,7 @@ def create_role(db, actor: User, payload) -> tuple[dict, Role]:
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=409, detail=f"A role named {name} already exists")
-    return _serialize(_info(row), 0), row
+    return _serialize(_info(row), 0)
 
 
 def _editable(db, actor: User, key: str) -> Role:
