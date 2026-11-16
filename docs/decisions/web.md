@@ -992,3 +992,12 @@ All five findings were real.
 - **The fix above had a fault of its own.** The stack opened over a focused Dismiss button and closed as soon as that button lost the focus, whatever took it. Pressing "Stack notifications" moves the focus to that button first: the stack closed and the button moved before the press landed, and the press, finding the stack closed, opened it again.
 - **Now** a stack that opened over a focused button stays open while the focus is anywhere in the toasts, and closes when the focus leaves them altogether or the button is pressed. A regression test moves the focus to the button before pressing it.
 - **Not tried in a browser:** the tests fire the focus and blur events by hand, and the order a real press delivers them in is the browser's.
+
+## Audit follow-ups: a pipeline's runs say they are being read again, API keys say what moved, and types match the API (2026-11-16)
+
+- **Found in** the codebase audit, by reading.
+- **A pipeline's run history** was the one paged list that kept its rows on another page or filter without saying so: no `aria-busy` on the table, no "Updating…" in its pager. It now works it out as the Runs page does (`answered !== asking`); a poll asks the same thing and marks nothing.
+- **The API key form** ticked and unticked boxes by themselves with nothing said, which the role form stopped doing on 2026-11-13. Both now render `components/PermissionGrid`, which owns the ticking rule and the `role="status"` line, so there is one grid.
+- **Types:** `User` claimed list rows carry `permissions` and that `/me` might omit `tenant_name` and `version`; `StreamSchema`'s `primary_key`, `sampled` and `cdc` and the stream lists' `pipelines` were optional though the API always sends them. `UserRow` is `UserOut` and `User` is `MeOut`; the rest are required, and their `??` fallbacks are gone. Test fixtures carry the fields as the server sends them (`schemaOf` in the edit form's tests).
+- **Removed:** the Layout test "shows none when the API gave none". `/me` always carries the version.
+- **Tested** under jsdom. Not heard through a screen reader.

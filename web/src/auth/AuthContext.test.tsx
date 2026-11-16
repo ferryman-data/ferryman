@@ -11,7 +11,10 @@ const admin: User = {
   email: 'a@b.com',
   tenant_id: 't1',
   role: 'ADMIN',
+  role_name: 'ADMIN',
+  tenant_name: 'Acme',
   permissions: contract.roles.ADMIN,
+  version: '0.0.0',
 }
 
 let ctx: ReturnType<typeof useAuth>

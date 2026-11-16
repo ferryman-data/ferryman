@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PipelineEditForm from './PipelineEditForm'
-import { api, ApiError, type CatalogOptions, type Pipeline } from '../api/client'
+import { api, ApiError, type CatalogOptions, type Pipeline, type StreamSchema } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 import { BLOB_READ_SCHEMA } from '../test/readSchema'
 import { signInAs } from '../test/signIn'
@@ -70,12 +70,25 @@ function pipeline(over: Partial<Pipeline> = {}): Pipeline {
   }
 }
 
+// A schema answer as the server sends one: every field, its defaults filled in.
+const schemaOf = (over: Partial<StreamSchema>): StreamSchema => ({
+  stream: 'orders',
+  columns: {},
+  not_null: [],
+  primary_key: [],
+  sampled: false,
+  cdc: true,
+  ...over,
+})
+
 function stubCatalog() {
   vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
   vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
-  vi.spyOn(api, 'streamSchema').mockResolvedValue({
-    columns: { id: 'integer', updated_at: 'timestamp without time zone' },
-  } as never)
+  vi.spyOn(api, 'streamSchema').mockResolvedValue(
+    schemaOf({
+      columns: { id: 'integer', updated_at: 'timestamp without time zone' },
+    }),
+  )
 }
 
 const renderForm = (p: Pipeline, onSaved = () => {}) =>
@@ -138,9 +151,11 @@ describe('PipelineEditForm', () => {
     // The form only checked that a key was non-empty, so a key naming a dropped or renamed
     // column saved fine and every later run ended CONFIG_ERROR.
     stubCatalog()
-    vi.spyOn(api, 'streamSchema').mockResolvedValue({
-      columns: { order_id: 'integer', updated_at: 'timestamp without time zone' },
-    } as never)
+    vi.spyOn(api, 'streamSchema').mockResolvedValue(
+      schemaOf({
+        columns: { order_id: 'integer', updated_at: 'timestamp without time zone' },
+      }),
+    )
     const { container } = renderForm(pipeline())
     await waitFor(() => expect(screen.getByText(/no longer exist/i)).toBeTruthy())
     expect(screen.getByText(/no longer exist/i).textContent).toContain('id')
@@ -160,9 +175,11 @@ describe('PipelineEditForm', () => {
   it('says under Save why it is disabled, and saves on Enter once nothing is', async () => {
     // #279: Save went dim with no reason given, and the form was a div, so Enter did nothing.
     stubCatalog()
-    vi.spyOn(api, 'streamSchema').mockResolvedValue({
-      columns: { id: 'integer', updated_at: 'timestamp without time zone' },
-    } as never)
+    vi.spyOn(api, 'streamSchema').mockResolvedValue(
+      schemaOf({
+        columns: { id: 'integer', updated_at: 'timestamp without time zone' },
+      }),
+    )
     const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue({} as never)
     renderForm(pipeline())
     await waitFor(() => expect(screen.getByText('Save changes')).toBeEnabled())
@@ -195,9 +212,11 @@ describe('PipelineEditForm', () => {
 
   it('clears a saved cursor column the table no longer has and blocks Save', async () => {
     stubCatalog()
-    vi.spyOn(api, 'streamSchema').mockResolvedValue({
-      columns: { id: 'integer', modified_at: 'timestamp without time zone' },
-    } as never)
+    vi.spyOn(api, 'streamSchema').mockResolvedValue(
+      schemaOf({
+        columns: { id: 'integer', modified_at: 'timestamp without time zone' },
+      }),
+    )
     renderForm(pipeline())
     await waitFor(() => expect(screen.getByText(/cursor column .*no longer exists/i)).toBeTruthy())
     expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true)
@@ -205,10 +224,12 @@ describe('PipelineEditForm', () => {
 
   it('moves a cursor the source cannot follow to the one it can', async () => {
     stubCatalog()
-    vi.spyOn(api, 'streamSchema').mockResolvedValue({
-      columns: { id: 'text', updated_at: 'text', _file_modified_at: 'timestamp with time zone' },
-      cursor_columns: ['_file_modified_at'],
-    } as never)
+    vi.spyOn(api, 'streamSchema').mockResolvedValue(
+      schemaOf({
+        columns: { id: 'text', updated_at: 'text', _file_modified_at: 'timestamp with time zone' },
+        cursor_columns: ['_file_modified_at'],
+      }),
+    )
     const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
     renderForm(pipeline())
     await waitFor(() =>
@@ -223,10 +244,12 @@ describe('PipelineEditForm', () => {
 
   it('clears the cursor of a table that can no longer be read incrementally and blocks Save', async () => {
     stubCatalog()
-    vi.spyOn(api, 'streamSchema').mockResolvedValue({
-      columns: { id: 'text', updated_at: 'text', _delta_version: 'bigint' },
-      cursor_columns: [],
-    } as never)
+    vi.spyOn(api, 'streamSchema').mockResolvedValue(
+      schemaOf({
+        columns: { id: 'text', updated_at: 'text', _delta_version: 'bigint' },
+        cursor_columns: [],
+      }),
+    )
     renderForm(pipeline())
     await waitFor(() =>
       expect(
@@ -242,13 +265,13 @@ describe('PipelineEditForm', () => {
       ...options,
       read_strategies: [...options.read_strategies, { value: 'CDC', description: 'the change feed' }],
     })
-    const schema = vi.spyOn(api, 'streamSchema').mockResolvedValue({ columns: { id: 'integer' } } as never)
+    const schema = vi.spyOn(api, 'streamSchema').mockResolvedValue(schemaOf({ columns: { id: 'integer' } }))
     const { unmount } = renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
     // Offered while the server says nothing against it, so the check below isn't vacuous.
     expect(await screen.findByRole('radio', { name: /^CDC/ })).toBeTruthy()
     unmount()
 
-    schema.mockResolvedValue({ columns: { id: 'integer' }, cdc: false } as never)
+    schema.mockResolvedValue(schemaOf({ columns: { id: 'integer' }, cdc: false }))
     renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
     await waitFor(() => expect(screen.getByRole('radio', { name: /^FULL_LOAD/ })).toBeTruthy())
     await waitFor(() => expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull())
@@ -268,7 +291,7 @@ describe('PipelineEditForm', () => {
     expect(await screen.findByRole('radio', { name: /^FULL_LOAD/ })).toBeChecked()
     expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull()
 
-    await act(async () => answer({ columns: { id: 'integer' } }))
+    await act(async () => answer(schemaOf({ columns: { id: 'integer' } })))
     expect(await screen.findByRole('radio', { name: /^CDC/ })).toBeTruthy()
     unmount()
 
@@ -281,7 +304,7 @@ describe('PipelineEditForm', () => {
   it('says why a pipeline saved with CDC on a table without a change feed must change strategy', async () => {
     // The edit form used to offer CDC there; such a pipeline's strategy is now hidden and blocks Save.
     stubCatalog()
-    vi.spyOn(api, 'streamSchema').mockResolvedValue({ columns: { id: 'integer' }, cdc: false } as never)
+    vi.spyOn(api, 'streamSchema').mockResolvedValue(schemaOf({ columns: { id: 'integer' }, cdc: false }))
     renderForm(pipeline({ read_strategy: 'CDC', read_config: null }))
     expect(await screen.findByText(/orders has no change feed .* Pick another read strategy/)).toBeTruthy()
     expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true)
@@ -577,11 +600,13 @@ describe('PipelineEditForm', () => {
   })
 
   describe('source primary key', () => {
-    const schemaWith = (primary_key?: string[]) =>
-      vi.spyOn(api, 'streamSchema').mockResolvedValue({
-        columns: { id: 'integer', region: 'text', updated_at: 'timestamp without time zone' },
-        primary_key,
-      } as never)
+    const schemaWith = (primary_key: string[] = []) =>
+      vi.spyOn(api, 'streamSchema').mockResolvedValue(
+        schemaOf({
+          columns: { id: 'integer', region: 'text', updated_at: 'timestamp without time zone' },
+          primary_key,
+        }),
+      )
     const boxes = (container: HTMLElement) => [
       ...container.querySelectorAll<HTMLInputElement>('table input[aria-label$="in primary key"]'),
     ]
@@ -679,7 +704,7 @@ describe('PipelineEditForm column choice (#210)', () => {
   const columns = { id: 'integer', name: 'text', secret: 'text', updated_at: 'timestamp' }
   async function saveAfter(p: Pipeline, act?: () => void) {
     stubCatalog()
-    vi.spyOn(api, 'streamSchema').mockResolvedValue({ columns } as never)
+    vi.spyOn(api, 'streamSchema').mockResolvedValue(schemaOf({ columns }))
     const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(p)
     const restart = vi.spyOn(api, 'setRestart').mockResolvedValue(p)
     renderForm(p)
@@ -704,9 +729,11 @@ describe('PipelineEditForm column choice (#210)', () => {
   it('keeps the saved list though the source no longer has the column left out', async () => {
     // Rebuilt from the table's columns it would be every column, a column added later included.
     stubCatalog()
-    vi.spyOn(api, 'streamSchema').mockResolvedValue({
-      columns: { id: 'integer', updated_at: 'timestamp' },
-    } as never)
+    vi.spyOn(api, 'streamSchema').mockResolvedValue(
+      schemaOf({
+        columns: { id: 'integer', updated_at: 'timestamp' },
+      }),
+    )
     const p = chosen(['id', 'updated_at'])
     const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(p)
     renderForm(p)
@@ -749,7 +776,7 @@ describe('PipelineEditForm column choice (#210)', () => {
 
   it('says the column is saved but the restart is not when a run started in between', async () => {
     stubCatalog()
-    vi.spyOn(api, 'streamSchema').mockResolvedValue({ columns } as never)
+    vi.spyOn(api, 'streamSchema').mockResolvedValue(schemaOf({ columns }))
     const p = chosen(['id', 'name', 'updated_at'])
     vi.spyOn(api, 'updatePipeline').mockResolvedValue(p)
     vi.spyOn(api, 'setRestart').mockRejectedValue(new ApiError(409, 'Pipeline has a run in progress'))
@@ -799,7 +826,7 @@ describe('PipelineEditForm column choice (#210)', () => {
 
   it('keeps the key and the cursor copied', async () => {
     stubCatalog()
-    vi.spyOn(api, 'streamSchema').mockResolvedValue({ columns } as never)
+    vi.spyOn(api, 'streamSchema').mockResolvedValue(schemaOf({ columns }))
     renderForm(pipeline())
     for (const c of ['id', 'updated_at']) {
       const box = (await screen.findByRole('checkbox', { name: `copy ${c}` })) as HTMLInputElement

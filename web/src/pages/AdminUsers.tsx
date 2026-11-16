@@ -1,6 +1,6 @@
 import { KeyIcon } from '../components/ActionIcons'
 import { useCallback, useEffect, useState } from 'react'
-import { api, type Role, type User } from '../api/client'
+import { api, type Role, type UserRow } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { useCan } from '../auth/permissions'
 import { canGrant } from '../lib/roles'
@@ -25,7 +25,7 @@ export default function AdminUsers() {
   const can = useCan()
   const toast = useToast()
   const [roles, setRoles] = useState<Role[]>([])
-  const [users, setUsers] = useState<User[] | null>(null)
+  const [users, setUsers] = useState<UserRow[] | null>(null)
   const [error, setErrorFor, errors] = useErrorSlots()
   const url = useListParams()
   const emailFilter = url.get('email')
@@ -36,9 +36,9 @@ export default function AdminUsers() {
   const [role, setRole] = useState('MEMBER')
   const [createError, setCreateError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [pendingDelete, setPendingDelete] = useState<User | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<UserRow | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
-  const [resetting, setResetting] = useState<User | null>(null)
+  const [resetting, setResetting] = useState<UserRow | null>(null)
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [resetError, setResetError] = useState<string | null>(null)
@@ -75,7 +75,7 @@ export default function AdminUsers() {
       note: grantable ? undefined : 'allows more than yours',
     }
   })
-  const outranks = (u: User) => {
+  const outranks = (u: UserRow) => {
     const theirs = roles.find((r) => r.id === u.role)
     return theirs !== undefined && !canGrant(theirs, mine)
   }
@@ -122,14 +122,14 @@ export default function AdminUsers() {
     }
   }
 
-  const openReset = (u: User) => {
+  const openReset = (u: UserRow) => {
     setResetting(u)
     setNewPassword('')
     setConfirmPassword('')
     setResetError(null)
   }
 
-  const resetPassword = async (u: User) => {
+  const resetPassword = async (u: UserRow) => {
     setBusy(true)
     setResetError(null)
     try {
@@ -145,7 +145,7 @@ export default function AdminUsers() {
 
   // Open until it's done, and a refusal (someone more powerful) stays in it, as a pipeline
   // delete's does.
-  const remove = async (u: User) => {
+  const remove = async (u: UserRow) => {
     setBusy(true)
     setDeleteError(null)
     try {
@@ -196,7 +196,7 @@ export default function AdminUsers() {
             {shown.map((u) => {
               const isSelf = u.id === me?.id
               const beyond = outranks(u)
-              const roleText = u.role_name ?? u.role
+              const roleText = u.role_name
               const options = roleOptions.some((o) => o.value === u.role)
                 ? roleOptions
                 : [...roleOptions, { value: u.role, label: roleText, disabled: true, note: undefined }]

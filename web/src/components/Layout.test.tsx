@@ -159,11 +159,6 @@ describe('Layout version', () => {
     renderShell('ADMIN', { version: '0.23.0' })
     expect(screen.getByText('Ferryman 0.23.0')).toHaveClass('version')
   })
-
-  it('shows none when the API gave none', () => {
-    renderShell('ADMIN')
-    expect(document.querySelector('.sidebar-footer .version')).toBeNull()
-  })
 })
 
 describe('Layout skip link', () => {

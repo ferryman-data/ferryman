@@ -146,11 +146,14 @@ beforeEach(() => {
   vi.spyOn(api, 'listConnections').mockResolvedValue(connections)
   vi.spyOn(api, 'catalogConnectors').mockResolvedValue(connectors)
   vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
-  vi.spyOn(api, 'listStreams').mockResolvedValue({ streams: ['orders'] })
+  vi.spyOn(api, 'listStreams').mockResolvedValue({ streams: ['orders'], pipelines: {} })
   vi.spyOn(api, 'streamSchema').mockResolvedValue({
     stream: 'orders',
     columns: { id: 'integer', name: 'text' },
     not_null: [],
+    primary_key: [],
+    sampled: false,
+    cdc: true,
   })
   vi.spyOn(api, 'validatePipeline').mockResolvedValue({ valid: true, errors: [] })
 })
@@ -369,11 +372,12 @@ describe('Wizard going Back to change the route', () => {
   beforeEach(() => {
     vi.spyOn(api, 'listStreams').mockImplementation(async (id: string) => ({
       streams: id === 's1' ? ['orders'] : ['customers'],
+      pipelines: {},
     }))
     vi.spyOn(api, 'streamSchema').mockImplementation(async (_id: string, s: string) => {
       const columns: Record<string, string> =
         s === 'orders' ? { id: 'integer', name: 'text' } : { cust_id: 'integer', email: 'text' }
-      return { stream: s, columns, not_null: [] }
+      return { stream: s, columns, not_null: [], primary_key: [], sampled: false, cdc: true }
     })
   })
 
@@ -406,10 +410,17 @@ describe('Wizard going Back to change the route', () => {
     // Picking another table cleared the primary key and cursor but kept the old columns, so
     // when the new schema failed (or hadn't arrived) a key from the old table could be picked
     // and passed the "exists in this table" check; the server then ended every run CONFIG_ERROR.
-    vi.spyOn(api, 'listStreams').mockResolvedValue({ streams: ['orders', 'customers'] })
+    vi.spyOn(api, 'listStreams').mockResolvedValue({ streams: ['orders', 'customers'], pipelines: {} })
     vi.spyOn(api, 'streamSchema').mockImplementation(async (_id: string, s: string) => {
       if (s === 'customers') throw new Error('schema unavailable')
-      return { stream: s, columns: { id: 'integer', name: 'text' }, not_null: [] }
+      return {
+        stream: s,
+        columns: { id: 'integer', name: 'text' },
+        not_null: [],
+        primary_key: [],
+        sampled: false,
+        cdc: true,
+      }
     })
     await toKeyStep()
     await waitFor(() =>
@@ -543,6 +554,9 @@ describe('Wizard cursor column', () => {
       stream: 'orders',
       columns: { id: 'text', _file_modified_at: 'timestamp with time zone' },
       not_null: [],
+      primary_key: [],
+      sampled: false,
+      cdc: true,
       cursor_columns: ['_file_modified_at'],
     })
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
@@ -564,6 +578,9 @@ describe('Wizard cursor column', () => {
       stream: 'orders',
       columns: { id: 'text', updated_at: 'timestamp with time zone' },
       not_null: [],
+      primary_key: [],
+      sampled: false,
+      cdc: true,
       cursor_columns: ['updated_at'],
     })
     const validate = vi.spyOn(api, 'validatePipeline').mockResolvedValue({ valid: true, errors: [] })
@@ -597,6 +614,9 @@ describe('Wizard cursor column', () => {
       stream: 'orders',
       columns: { id: 'text', _delta_version: 'bigint' },
       not_null: [],
+      primary_key: [],
+      sampled: false,
+      cdc: true,
       cursor_columns: [],
     })
     await toBehaviorStep('sql-src')
@@ -611,6 +631,8 @@ describe('Wizard cursor column', () => {
       stream: 'orders',
       columns: { id: 'text' },
       not_null: [],
+      primary_key: [],
+      sampled: false,
       cdc: false,
     })
     await toBehaviorStep('pg-src')
@@ -655,6 +677,9 @@ describe('Wizard file settings', () => {
       stream,
       columns: { id: 'text' },
       not_null: [],
+      primary_key: [],
+      sampled: false,
+      cdc: true,
       cursor_columns: ['_file_modified_at'],
       read_options: options ?? { file_format: 'csv', csv_delimiter: 'comma', csv_header: true },
     }))
@@ -822,18 +847,18 @@ describe('Wizard request races', () => {
   it('ignores a slow table list for a source the user has already switched away from', async () => {
     // M-22: the first source's streams arrived after the second's and replaced them, so
     // picking a table then queried the wrong connection.
-    let releaseFirst: (v: { streams: string[] }) => void = () => {}
+    let releaseFirst: (v: Awaited<ReturnType<typeof api.listStreams>>) => void = () => {}
     vi.spyOn(api, 'listStreams').mockImplementation((id: string) =>
       id === 's1'
         ? new Promise((resolve) => (releaseFirst = resolve))
-        : Promise.resolve({ streams: ['customers'] }),
+        : Promise.resolve({ streams: ['customers'], pipelines: {} }),
     )
     renderWizard()
     await screen.findByText('Route')
     await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Source connection', 'sql-src (SQL Server / Azure SQL)')
     await screen.findByText('Table / stream')
-    await act(async () => releaseFirst({ streams: ['orders_from_pg'] }))
+    await act(async () => releaseFirst({ streams: ['orders_from_pg'], pipelines: {} }))
     await choose('Table / stream', 'customers')
     expect(screen.queryByText('orders_from_pg')).toBeNull()
   })
@@ -843,7 +868,7 @@ describe('Wizard initial load', () => {
   it("drops one source's failure when another is picked, and shows the new one loading", async () => {
     // Every request shared one error: source A's failed table list stayed above every step
     // after B was picked, and hid "Loading tables…" while B's list was on its way (#275).
-    let answer: (v: { streams: string[] }) => void = () => {}
+    let answer: (v: Awaited<ReturnType<typeof api.listStreams>>) => void = () => {}
     vi.spyOn(api, 'listStreams').mockImplementation((id: string) =>
       id === 's1'
         ? Promise.reject(new Error('Could not connect to pg-src'))
@@ -858,7 +883,7 @@ describe('Wizard initial load', () => {
     await choose('Source connection', 'sql-src (SQL Server / Azure SQL)')
     await screen.findByText('Loading tables…')
     expect(screen.queryByText(/Could not connect to pg-src/)).toBeNull()
-    await act(async () => answer({ streams: ['orders'] }))
+    await act(async () => answer({ streams: ['orders'], pipelines: {} }))
     await choose('Table / stream', 'orders')
   })
 
@@ -1034,11 +1059,7 @@ describe('Wizard URL and pre-flight edge cases', () => {
     // again. Until they were, the column list sent was empty, so Create made a pipeline that
     // copied every column, the one left out included (#274).
     seedDraft({ ...fullDraft, leftOut: ['name'], name: 'p', nameTouched: true })
-    let answer: (v: {
-      stream: string
-      columns: Record<string, string>
-      not_null: string[]
-    }) => void = () => {}
+    let answer: (v: Awaited<ReturnType<typeof api.streamSchema>>) => void = () => {}
     const schema = vi
       .spyOn(api, 'streamSchema')
       .mockImplementation(() => new Promise((resolve) => (answer = resolve)))
@@ -1057,7 +1078,14 @@ describe('Wizard URL and pre-flight edge cases', () => {
     await waitFor(() => expect(schema).toHaveBeenCalled())
 
     await act(async () =>
-      answer({ stream: 'orders', columns: { id: 'integer', name: 'text' }, not_null: [] }),
+      answer({
+        stream: 'orders',
+        columns: { id: 'integer', name: 'text' },
+        not_null: [],
+        primary_key: [],
+        sampled: false,
+        cdc: true,
+      }),
     )
     await waitFor(() => expect(createButton().disabled).toBe(false))
     expect(validate.mock.calls[0][0].read_config).toEqual({ columns: ['id'] })
@@ -1121,7 +1149,14 @@ describe('Wizard URL and pre-flight edge cases', () => {
 
   it('says so when the table has nothing to read', async () => {
     seedDraft({ ...fullDraft, primaryKey: [] })
-    vi.spyOn(api, 'streamSchema').mockResolvedValue({ stream: 'orders', columns: {}, not_null: [] })
+    vi.spyOn(api, 'streamSchema').mockResolvedValue({
+      stream: 'orders',
+      columns: {},
+      not_null: [],
+      primary_key: [],
+      sampled: false,
+      cdc: true,
+    })
     renderWizard('/pipelines/new?step=2')
     await screen.findByText(/Nothing to read here: no columns were found\./)
     await screen.findByText('There are no columns to copy.')
@@ -1297,7 +1332,7 @@ describe('Wizard source namespace', () => {
     await choose('Table / stream', 'orders')
     await waitFor(() => expect(api.streamSchema).toHaveBeenCalledWith('s1', 'orders', 'sales', undefined))
 
-    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['old_orders'] })
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['old_orders'], pipelines: {} })
     await choose('Schema', 'archive')
 
     await waitFor(() => expect(api.listStreams).toHaveBeenLastCalledWith('s1', 'archive'))
@@ -1832,7 +1867,7 @@ describe('Wizard destination target', () => {
   }
 
   it('updates the suggested name when the source table changes before saving', async () => {
-    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'] })
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'], pipelines: {} })
     await toReview()
     expect(nameInput().value).toBe('sales.orders → pg-dst')
 
@@ -1869,7 +1904,7 @@ describe('Wizard destination target', () => {
   })
 
   it('keeps a name the user typed when the route changes', async () => {
-    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'] })
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'], pipelines: {} })
     await toReview()
     fireEvent.change(nameInput(), { target: { value: 'my pipeline' } })
 
@@ -1906,7 +1941,7 @@ describe('Wizard destination target', () => {
 
   it('blocks Next when the source table name is longer than the destination allows', async () => {
     const long = 'l'.repeat(70)
-    vi.mocked(api.listStreams).mockResolvedValue({ streams: [long] })
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: [long], pipelines: {} })
     renderWizard()
     await screen.findByText('Route')
     await choose('Source connection', 'pg-src (PostgreSQL)')
@@ -1954,7 +1989,7 @@ describe('Wizard destination target', () => {
       catalog().map((c) => (c.role === 'destination' ? { ...c, max_name_bytes: undefined } : c)),
     )
     const long = 'l'.repeat(70)
-    vi.mocked(api.listStreams).mockResolvedValue({ streams: [long] })
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: [long], pipelines: {} })
     renderWizard()
     await screen.findByText('Route')
     await choose('Source connection', 'pg-src (PostgreSQL)')
@@ -1980,7 +2015,7 @@ describe('Wizard destination target', () => {
     fireEvent.change(tableInput(), { target: { value: 'custom' } })
     expect(tableInput().value).toBe('custom')
 
-    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'] })
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'], pipelines: {} })
     await choose('Schema', 'archive')
     await choose('Table / stream', 'items')
     await choose('Destination connection', 'pg-dst (PostgreSQL)')
@@ -2100,10 +2135,12 @@ describe('Wizard destination target', () => {
 })
 
 describe('Wizard source primary key', () => {
-  const sch = (primary_key?: string[]) => ({
+  const sch = (primary_key: string[] = []) => ({
     stream: 'orders',
     columns: { id: 'integer', region: 'text', name: 'text' },
     not_null: [],
+    sampled: false,
+    cdc: true,
     primary_key,
   })
 
@@ -2168,7 +2205,7 @@ describe('Wizard source primary key', () => {
   })
 
   it("replaces a key the user ticked earlier with the new table's own key", async () => {
-    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'] })
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'], pipelines: {} })
     vi.mocked(api.streamSchema).mockResolvedValueOnce(sch([]))
     await toKey()
     await waitFor(() => expect(boxes().length).toBe(3))
@@ -2186,7 +2223,7 @@ describe('Wizard source primary key', () => {
   })
 
   it('does not keep a source key for the next table when that one has none', async () => {
-    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'] })
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: ['orders', 'items'], pipelines: {} })
     vi.mocked(api.streamSchema).mockResolvedValueOnce(sch(['id']))
     await toKey()
     await waitFor(() => expect(boxes().every((b) => b.disabled)).toBe(true))

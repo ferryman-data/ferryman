@@ -107,7 +107,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
       )
       .then((s) => {
         setColumns(s.columns)
-        setSourceKey(s.primary_key ?? [])
+        setSourceKey(s.primary_key)
         setCursorColumns(s.cursor_columns ?? null)
         setNoCdc(s.cdc === false)
         setSchemaKnown(true)

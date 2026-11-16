@@ -662,7 +662,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       const { streams, pipelines } = await api.listStreams(id, ns)
       if (isCurrent()) {
         setStreams(streams)
-        setTaken(pipelines ?? {})
+        setTaken(pipelines)
       }
     } catch (e) {
       if (isCurrent()) setErrorFor('streams', errorMessage(e))
@@ -672,7 +672,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const loadFolders = async (under: string, search: string) => {
     const isCurrent = beginStreamsRequest()
     const found = await api.listStreamFolders(sourceConnId, chosenNamespace || undefined, under, search)
-    if (isCurrent()) setTaken(found.pipelines ?? {})
+    if (isCurrent()) setTaken(found.pipelines)
     return found
   }
   async function loadColumns(id: string, s: string, ns?: string, settings?: ReadOptions) {
@@ -689,7 +689,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       )
       if (isCurrent()) {
         setColumns(columns)
-        setSourceKey(primary_key ?? [])
+        setSourceKey(primary_key)
         setCursorColumns(cursor_columns ?? null)
         setNoCdc(cdc === false)
         setReadOptionsRead(read_options ?? null)

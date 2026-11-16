@@ -17,6 +17,8 @@ const me: User = {
   role: 'ADMIN',
   role_name: 'Admin',
   permissions: contract.roles.ADMIN,
+  tenant_name: 'Acme',
+  version: '0.0.0',
 }
 const other: User = {
   id: 'u2',
@@ -25,6 +27,8 @@ const other: User = {
   role: 'MEMBER',
   role_name: 'Member',
   permissions: contract.roles.MEMBER,
+  tenant_name: 'Acme',
+  version: '0.0.0',
 }
 
 const roleRow = (id: string, name: string, permissions: string[], builtin = true): Role => ({
