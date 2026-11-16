@@ -1,7 +1,7 @@
 # Web (React SPA)
 
 Rules for `web/`. The reasons behind them, and the history of each page, are in `docs/decisions/web.md` and `docs/decisions/design-system.md`; read them before changing or dropping a rule.
-The product design is `docs/superpowers/specs/2026-06-01-dataroute-api-and-ux-design.md`.
+The original product design is `docs/superpowers/specs/2026-06-01-dataroute-api-and-ux-design.md`: history, superseded wherever these rules or the decision records differ.
 
 ## Commands
 

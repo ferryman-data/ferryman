@@ -967,9 +967,7 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
     return warnings
 
 
-# Children are removed explicitly rather than by ON DELETE CASCADE: SQLite does not enforce
-# foreign keys without PRAGMA foreign_keys=ON, so a DB-level cascade would go unexercised by
-# the control-plane tests.
+# Children are removed explicitly: no foreign key here has an ON DELETE CASCADE.
 def _delete_rows(session, row) -> None:
     # A subquery, not a list of ids: one bound parameter per run is slow for a long history
     # and fails past the driver's parameter limit.

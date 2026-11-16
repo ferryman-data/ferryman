@@ -774,9 +774,8 @@ class RunExecutor:
         # last _LOOKBACK, and kept on every run it grew the runs table by the folder's file rate
         # (#205). So this run's checkpoint, once the latest, takes it from the one before it, any move
         # aside; and one that isn't the latest keeps none. Latest in the readers' (queued_at, id)
-        # order, not the order runs finish: the API and the scheduler stamp queued_at by their own
-        # clocks, so a run can finish after one queued later. Committed with SUCCEEDED by _set_run,
-        # so a lost claim leaves every copy as it was.
+        # order, not the order runs finish. Committed with SUCCEEDED by _set_run, so a lost claim
+        # leaves every copy as it was.
         mine = (PipelineRun.pipeline_id == pipeline_id, PipelineRun.checkpoint_data.is_not(None))
         later = sa.or_(
             PipelineRun.queued_at > queued_at,
