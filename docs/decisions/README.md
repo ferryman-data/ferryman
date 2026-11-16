@@ -1,6 +1,6 @@
 # Decision records
 
-These files record why DataRoute's rules are the way they are: the measurement behind a limit, the incident behind a guard, the review finding (`review M-14`, `UX review UX-08`) behind a check, and what was tried before.
+These files record why Ferryman's rules are the way they are: the measurement behind a limit, the incident behind a guard, the review finding (`review M-14`, `UX review UX-08`) behind a check, and what was tried before.
 The rules themselves are short imperative lines in `CLAUDE.md` (everywhere), `engine/CLAUDE.md` (engine, worker, scheduler, API) and `web/CLAUDE.md` (SPA, design system). The code has the final word.
 
 Read the file for an area before changing or removing one of its rules.

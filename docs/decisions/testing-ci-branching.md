@@ -488,3 +488,8 @@ Issue #106, from the 2026-10-27 audit.
 - **Changes that are not annotations, each the same at runtime:** `scheduler.service.observe_queue` builds its counts with a comprehension instead of `dict(rows)`; `places.others_writing` passes a tuple where it passed a list to a function that only measures and zips it; `cloud.sign_in_problem` names its `None` case instead of looking `None` up in a dict; `alerts._retry_after` reads the header without building an empty dict first.
 - **Not checked by mypy:** the tests, the migrations and `scripts/`; and function bodies with no annotations at all, which default strictness skips (it says so for five). Tightening either is its own change.
 
+## The ruleset is no longer blocked by the plan (2026-11-16)
+
+- **Found in** the codebase audit: `CLAUDE.md`, the pre-push hook and `.github/rulesets/README.md` still said branch protection needs a paid plan. The account has had one since the guide went on GitHub Pages (2026-10-28), and a read of the repository's rulesets now answers an empty list where it answered 403.
+- **Now** the three say the ruleset is ready and not applied, and that applying it is the owner's step.
+- **Not done, not verified:** nobody has applied `master.json`. Start with `"enforcement": "evaluate"`, which also answers the open question above: whether a job skipped by `if:` satisfies a required check.
