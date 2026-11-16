@@ -8,6 +8,7 @@ from sqlalchemy.orm import aliased
 
 from ferryman.alerts import record_run_finished
 from ferryman.api.paging import DEFAULT_LIMIT, page
+from ferryman.api.pipelines import _pipeline
 from ferryman.api.queued import cancel_queued
 from ferryman.connectors.registry import get_registry
 from ferryman.db.models.connection import Connection
@@ -182,9 +183,7 @@ def list_pipeline_runs(
     queued_after: datetime | None = None,
     queued_before: datetime | None = None,
 ) -> dict:
-    pipeline = session.get(Pipeline, pipeline_id)
-    if pipeline is None or pipeline.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
+    _pipeline(session, tenant_id, pipeline_id)
     return list_runs(
         session,
         tenant_id,
@@ -237,9 +236,7 @@ def _stats(session, *scope) -> dict:
 
 
 def pipeline_stats(session, tenant_id, pipeline_id) -> dict:
-    pipeline = session.get(Pipeline, pipeline_id)
-    if pipeline is None or pipeline.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
+    _pipeline(session, tenant_id, pipeline_id)
     return _stats(session, PipelineRun.pipeline_id == pipeline_id)
 
 
@@ -251,9 +248,7 @@ def trigger_run(session, tenant_id, pipeline_id) -> dict:
     # Row-lock the pipeline so two simultaneous triggers serialize: without it both
     # requests read "no active run" before either commits and both queue a run.
     # (No-op on SQLite, which the API tests use; real on Postgres.)
-    pipeline = session.get(Pipeline, pipeline_id, with_for_update=True)
-    if pipeline is None or pipeline.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
+    pipeline = _pipeline(session, tenant_id, pipeline_id, lock=True)
 
     # Disabled is a hard stop: no schedule (the scheduler skips non-ACTIVE) and no
     # manual runs either. Paused deliberately still allows manual runs.

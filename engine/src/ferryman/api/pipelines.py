@@ -590,10 +590,15 @@ def list_pipelines(session, tenant_id, status=None, name=None) -> list[dict]:
     return [_serialize(p, latest.get(p.id), *places[p.id]) for p in rows]
 
 
-def get_pipeline(session, tenant_id, pipeline_id) -> dict:
-    row = session.get(Pipeline, pipeline_id)
+def _pipeline(session, tenant_id, pipeline_id, lock=False) -> Pipeline:
+    row = session.get(Pipeline, pipeline_id, with_for_update=lock)
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
+    return row
+
+
+def get_pipeline(session, tenant_id, pipeline_id) -> dict:
+    row = _pipeline(session, tenant_id, pipeline_id)
     return _one(session, row)
 
 
@@ -611,9 +616,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     tenant_id = actor.tenant_id
     # Locked, like a restart request: a connection edit moving this pipeline locks it to decide
     # whether it restarts, so a strategy edit can't change that between its read and its commit.
-    row = session.get(Pipeline, pipeline_id, with_for_update=True)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
+    row = _pipeline(session, tenant_id, pipeline_id, lock=True)
 
     patch = payload.model_dump(exclude_unset=True)
     merged = {f: patch.get(f, getattr(row, f)) for f in _BEHAVIOR_FIELDS}
@@ -749,9 +752,7 @@ _TRANSITIONS = {
 def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
     # Locked like trigger_run: a delete holds the row from its last check to its commit, so
     # a status change made in that window waits and then finds the pipeline gone.
-    row = session.get(Pipeline, pipeline_id, with_for_update=True)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
+    row = _pipeline(session, tenant_id, pipeline_id, lock=True)
     allowed_from, status = _TRANSITIONS[action]
     if row.status not in allowed_from:
         raise HTTPException(status_code=409, detail=f"Cannot {action} a {row.status.value.lower()} pipeline")
@@ -887,9 +888,7 @@ def _lock_and_recheck(session, pipeline_id) -> None:
 
 
 def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_table=False):
-    row = session.get(Pipeline, pipeline_id)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
+    row = _pipeline(session, tenant_id, pipeline_id)
 
     # Disable first, committed: the scheduler, retries and Run now all refuse a non-ACTIVE
     # pipeline, so no run can be queued while the destination is cleaned up. A run that
