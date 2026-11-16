@@ -257,8 +257,7 @@ def test_a_run_without_the_place_drops_the_last_one_too(session, tenant):
 
 
 def test_a_run_queued_before_the_latest_checkpoint_keeps_no_place_and_leaves_that_one_s(session, tenant):
-    # The API and the scheduler stamp queued_at by their own clocks: a run can finish after one
-    # queued later by the other clock, whose checkpoint the readers still take as the latest.
+    # The readers take the latest checkpoint in (queued_at, id) order, not the order runs finish.
     pipeline = _pipeline(session, tenant)
     source = _FindingSource([PLACE_1, PLACE_2, PLACE_1, PLACE_2])
     now = datetime.now(timezone.utc)
@@ -315,7 +314,7 @@ def test_a_run_that_loses_its_claim_leaves_the_last_place_whole(session, tenant)
     def reclaimed(*_, **__):
         session.execute(sa.update(PipelineRun).where(PipelineRun.id == run.id).values(claim_token=uuid.uuid4()))
         session.commit()
-        return WriteResult(records_written=0, records_skipped=0, bytes_written=0)
+        return WriteResult(records_written=0, records_skipped=0)
 
     dst = fake_destination()
     dst.merge_to_final.side_effect = reclaimed

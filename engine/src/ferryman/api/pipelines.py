@@ -14,6 +14,7 @@ from ferryman.api.connection_access import require_use
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.queued import cancel_queued
 from ferryman.api.schemas import COLUMN_NAME
+from ferryman.connectors.base import close_quietly
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
     apply_namespace,
@@ -49,7 +50,7 @@ from ferryman.enums import (
 )
 from ferryman.errors import PipelineConfigError
 from ferryman.scheduler.evaluator import upcoming_run
-from ferryman.secrets import db_then_env_resolver, resolve_connection
+from ferryman.secrets import resolve_stored
 from ferryman.slots import unused_slots
 from ferryman.worker.executor import staging_table_name
 
@@ -459,11 +460,7 @@ def _destination_problem(session, fernet, dst, dst_row, target_config, stream) -
     except Exception as exc:
         return f"Could not check the destination: {exc}"
     finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
+        close_quietly(conn)
     return None
 
 
@@ -488,11 +485,7 @@ def _source_stream_problem(session, fernet, tenant_id, payload, spec, dst) -> st
     except Exception as exc:
         return f"Could not check the source: {exc}"
     finally:
-        if src is not None:
-            try:
-                src.close()
-            except Exception:
-                pass
+        close_quietly(src)
     return None
 
 
@@ -590,10 +583,15 @@ def list_pipelines(session, tenant_id, status=None, name=None) -> list[dict]:
     return [_serialize(p, latest.get(p.id), *places[p.id]) for p in rows]
 
 
-def get_pipeline(session, tenant_id, pipeline_id) -> dict:
-    row = session.get(Pipeline, pipeline_id)
+def _pipeline(session, tenant_id, pipeline_id, lock=False) -> Pipeline:
+    row = session.get(Pipeline, pipeline_id, with_for_update=lock)
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
+    return row
+
+
+def get_pipeline(session, tenant_id, pipeline_id) -> dict:
+    row = _pipeline(session, tenant_id, pipeline_id)
     return _one(session, row)
 
 
@@ -611,9 +609,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     tenant_id = actor.tenant_id
     # Locked, like a restart request: a connection edit moving this pipeline locks it to decide
     # whether it restarts, so a strategy edit can't change that between its read and its commit.
-    row = session.get(Pipeline, pipeline_id, with_for_update=True)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
+    row = _pipeline(session, tenant_id, pipeline_id, lock=True)
 
     patch = payload.model_dump(exclude_unset=True)
     merged = {f: patch.get(f, getattr(row, f)) for f in _BEHAVIOR_FIELDS}
@@ -749,9 +745,7 @@ _TRANSITIONS = {
 def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
     # Locked like trigger_run: a delete holds the row from its last check to its commit, so
     # a status change made in that window waits and then finds the pipeline gone.
-    row = session.get(Pipeline, pipeline_id, with_for_update=True)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
+    row = _pipeline(session, tenant_id, pipeline_id, lock=True)
     allowed_from, status = _TRANSITIONS[action]
     if row.status not in allowed_from:
         raise HTTPException(status_code=409, detail=f"Cannot {action} a {row.status.value.lower()} pipeline")
@@ -767,13 +761,8 @@ def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
 
 def _connected_destination(session, fernet, dest_row, namespace=None):
     dest = get_registry().get_destination(dest_row.connector)
-    resolved = resolve_connection(
-        dest_row.config,
-        dest_row.cloud_credential_id,
-        db_then_env_resolver(session, fernet),
-        session,
-        connector=dest,
-        tenant_id=dest_row.tenant_id,
+    resolved = resolve_stored(
+        session, fernet, dest_row.config, dest_row.cloud_credential_id, connector=dest, tenant_id=dest_row.tenant_id
     )
     dest.connect(apply_namespace(dest, resolved, namespace))
     return dest
@@ -782,13 +771,8 @@ def _connected_destination(session, fernet, dest_row, namespace=None):
 def _connected_source(session, fernet, src_row, namespace=None, read_config=None):
     src = get_registry().get_source(src_row.connector)
     apply_read_options(src, read_config)
-    resolved = resolve_connection(
-        src_row.config,
-        src_row.cloud_credential_id,
-        db_then_env_resolver(session, fernet),
-        session,
-        connector=src,
-        tenant_id=src_row.tenant_id,
+    resolved = resolve_stored(
+        session, fernet, src_row.config, src_row.cloud_credential_id, connector=src, tenant_id=src_row.tenant_id
     )
     src.connect(apply_namespace(src, resolved, namespace))
     return src
@@ -847,11 +831,7 @@ def _cleanup_slots(session, fernet, row) -> list[str]:
     except Exception as exc:
         return [_slot_left(row.name, exc)]
     finally:
-        if src is not None:
-            try:
-                src.close()
-            except Exception:
-                pass
+        close_quietly(src)
 
 
 def _restore_status(session, pipeline_id, original_status) -> None:
@@ -887,9 +867,7 @@ def _lock_and_recheck(session, pipeline_id) -> None:
 
 
 def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_table=False):
-    row = session.get(Pipeline, pipeline_id)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
+    row = _pipeline(session, tenant_id, pipeline_id)
 
     # Disable first, committed: the scheduler, retries and Run now all refuse a non-ACTIVE
     # pipeline, so no run can be queued while the destination is cleaned up. A run that
@@ -949,11 +927,7 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
         _restore_status(session, pid, original_status)
         raise
     finally:
-        if dest is not None:
-            try:
-                dest.close()
-            except Exception:
-                pass
+        close_quietly(dest)
 
     try:
         _lock_and_recheck(session, pid)
@@ -967,9 +941,7 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
     return warnings
 
 
-# Children are removed explicitly rather than by ON DELETE CASCADE: SQLite does not enforce
-# foreign keys without PRAGMA foreign_keys=ON, so a DB-level cascade would go unexercised by
-# the control-plane tests.
+# Children are removed explicitly: no foreign key here has an ON DELETE CASCADE.
 def _delete_rows(session, row) -> None:
     # A subquery, not a list of ids: one bound parameter per run is slow for a long history
     # and fails past the driver's parameter limit.

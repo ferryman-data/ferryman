@@ -1,9 +1,10 @@
 from collections.abc import Iterator
 from datetime import datetime, timezone
+from unittest.mock import MagicMock
 
 import pytest
 
-from ferryman.connectors.base import BaseDestination, BaseSource, SourceSchema, WriteResult
+from ferryman.connectors.base import BaseDestination, BaseSource, SourceSchema, WriteResult, close_quietly
 from ferryman.enums import DeleteStrategy, ReadStrategy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -49,10 +50,10 @@ class ConcreteDestination(BaseDestination):
         pass
 
     def merge_to_final(self, staging_table, stream, primary_key_columns, write_mode, delete_strategy) -> WriteResult:
-        return WriteResult(records_written=1, records_skipped=0, bytes_written=100)
+        return WriteResult(records_written=1, records_skipped=0)
 
     def apply_changes(self, staging_table, stream, primary_key_columns, delete_strategy) -> WriteResult:
-        return WriteResult(records_written=1, records_skipped=0, bytes_written=0)
+        return WriteResult(records_written=1, records_skipped=0)
 
     def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int:
         return 0
@@ -124,7 +125,7 @@ def test_source_schema_fields():
 
 
 def test_write_result_fields():
-    wr = WriteResult(records_written=10, records_skipped=2, bytes_written=500)
+    wr = WriteResult(records_written=10, records_skipped=2)
     assert wr.records_written == 10
     assert wr.records_skipped == 2
 
@@ -148,3 +149,11 @@ def test_destination_drop_methods_default_to_not_implemented():
         dest.drop_final_table("users")
     with pytest.raises(NotImplementedError):
         dest.drop_staging_table("_dr_staging_x")
+
+
+def test_close_quietly_swallows_a_failed_close_and_takes_none():
+    connector = MagicMock()
+    connector.close.side_effect = RuntimeError("gone")
+    close_quietly(connector)
+    connector.close.assert_called_once()
+    close_quietly(None)

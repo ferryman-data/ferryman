@@ -1,8 +1,8 @@
 from ferryman.enums import UserRole
 
 # What a user may do, as "resource:action". A route asks for the permission it needs
-# (deps.require); it never asks for a role. Roles are only the named sets below, so a custom
-# role later is a table of the same strings.
+# (deps.require); it never asks for a role. The built-in roles are only the named sets below, and
+# a custom role is a row of the same strings.
 PIPELINES_VIEW = "pipelines:view"
 PIPELINES_CREATE = "pipelines:create"
 PIPELINES_UPDATE = "pipelines:update"

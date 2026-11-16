@@ -3,9 +3,8 @@ import itertools
 import json
 import logging
 import re
-import uuid
 from collections.abc import Iterator
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -232,12 +231,8 @@ def _text(value) -> str | None:
         return value.isoformat()
     if isinstance(value, (bytes, bytearray, memoryview)):
         return "0x" + bytes(value).hex()
-    if isinstance(value, uuid.UUID):
-        return str(value)
     if isinstance(value, (list, dict)):
         return json.dumps(value, default=str)
-    if isinstance(value, timedelta):
-        return str(value)
     return str(value)
 
 
@@ -1273,7 +1268,6 @@ class AzureSqlDestination(BaseDestination):
         return WriteResult(
             records_written=written,
             records_skipped=staged - written,
-            bytes_written=0,
             records_inserted=inserted,
             records_updated=updated,
             records_deleted=deleted,
@@ -1444,7 +1438,6 @@ class AzureSqlDestination(BaseDestination):
         return WriteResult(
             records_written=inserted + updated,
             records_skipped=max(0, int(staged) - inserted - updated - removed),
-            bytes_written=0,
             records_inserted=inserted,
             records_updated=updated,
             records_deleted=deleted,

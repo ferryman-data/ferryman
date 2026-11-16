@@ -24,7 +24,7 @@ from ferryman.api.places import (
 from ferryman.api.principal import Principal
 from ferryman.api.queued import cancel_queued
 from ferryman.checkpoints import since_move
-from ferryman.connectors.base import BaseSource
+from ferryman.connectors.base import BaseSource, close_quietly
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
     CONNECTION_ROLES,
@@ -46,7 +46,7 @@ from ferryman.db.models.secret import Secret
 from ferryman.db.session import database_now
 from ferryman.enums import ACTIVE_RUN_STATUSES, CHANGE_READS, DeleteStrategy, DiscoveryMode, ReadStrategy
 from ferryman.errors import PipelineConfigError
-from ferryman.secrets import check_sign_in, db_then_env_resolver, resolve_connection, secret_fields
+from ferryman.secrets import check_sign_in, resolve_stored, secret_fields
 from ferryman.slots import unused_slots
 
 
@@ -512,13 +512,8 @@ def _old_slots(session, fernet, row, slots_left, restarted):
     cdc = [uuid.UUID(p["id"]).hex for p in restarted if p["drops_slot"]]
     src = _connector_for("source", row.connector)
     try:
-        resolved = resolve_connection(
-            row.config,
-            row.cloud_credential_id,
-            db_then_env_resolver(session, fernet),
-            session,
-            connector=src,
-            tenant_id=row.tenant_id,
+        resolved = resolve_stored(
+            session, fernet, row.config, row.cloud_credential_id, connector=src, tenant_id=row.tenant_id
         )
     except Exception as exc:
         return src, None, hexes, cdc, exc
@@ -539,10 +534,7 @@ def _drop_old_slots(session, old) -> list[str]:
         except Exception as exc:
             failure = exc
         finally:
-            try:
-                src.close()
-            except Exception:
-                pass
+            close_quietly(src)
     if failure is not None:
         left = dict.fromkeys(cdc, str(failure))
     # A pipeline no longer CDC may have no slot left to drop: only the CDC ones are reported.
@@ -604,13 +596,8 @@ def test_connection(session, fernet, tenant_id, conn_id) -> dict:
     for role in info["roles"]:
         connector = _connector_for(role, info["connector"])
         try:
-            resolved = resolve_connection(
-                info["config"],
-                _credential_id(info),
-                db_then_env_resolver(session, fernet),
-                session,
-                connector=connector,
-                tenant_id=tenant_id,
+            resolved = resolve_stored(
+                session, fernet, info["config"], _credential_id(info), connector=connector, tenant_id=tenant_id
             )
             connector.connect(resolved)
             connector.close()
@@ -631,13 +618,8 @@ def _connect(session, fernet, tenant_id, info, role, namespace=None, namespaces_
             apply_read_options(connector, {"options": read_options})
         except PipelineConfigError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-    resolved = resolve_connection(
-        info["config"],
-        _credential_id(info),
-        db_then_env_resolver(session, fernet),
-        session,
-        connector=connector,
-        tenant_id=tenant_id,
+    resolved = resolve_stored(
+        session, fernet, info["config"], _credential_id(info), connector=connector, tenant_id=tenant_id
     )
     try:
         resolved = apply_namespace(connector, resolved, namespace)
@@ -697,13 +679,9 @@ def list_namespaces_for(session, fernet, tenant_id, conn_id, role=None) -> list[
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not list {_noun(src, info)}: {exc}")
+        raise HTTPException(status_code=400, detail=f"Could not list {_noun(src)}: {exc}")
     finally:
-        if src is not None:
-            try:
-                src.close()
-            except Exception:
-                pass
+        close_quietly(src)
 
 
 def create_namespace_for(session, fernet, tenant_id, conn_id, name) -> list[str]:
@@ -722,13 +700,9 @@ def create_namespace_for(session, fernet, tenant_id, conn_id, name) -> list[str]
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not create {_noun(dst, info)[:-1]} '{name}': {exc}")
+        raise HTTPException(status_code=400, detail=f"Could not create {_noun(dst)[:-1]} '{name}': {exc}")
     finally:
-        if dst is not None:
-            try:
-                dst.close()
-            except Exception:
-                pass
+        close_quietly(dst)
 
 
 def list_targets_for(session, tenant_id, conn_id) -> list[dict]:
@@ -763,11 +737,7 @@ def _destination_catalog(session, fernet, tenant_id, conn_id, read, with_pipelin
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not read the destination: {exc}")
     finally:
-        if dst is not None:
-            try:
-                dst.close()
-            except Exception:
-                pass
+        close_quietly(dst)
     written = targets_on(session, dst, row) if with_pipelines else []
 
     # Narrowed to the namespace once: a schema's listing checks each table against its own
@@ -820,7 +790,7 @@ def describe_destination_table(session, fernet, tenant_id, conn_id, namespace, t
     }
 
 
-def _noun(src, info) -> str:
+def _noun(src) -> str:
     label = getattr(src, "namespace_label", "") if src is not None else ""
     return f"{label.lower()}s" if label else "namespaces"
 
@@ -839,11 +809,7 @@ def list_streams_for(session, fernet, tenant_id, conn_id, namespace=None) -> dic
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not list streams: {exc}")
     finally:
-        if src is not None:
-            try:
-                src.close()
-            except Exception:
-                pass
+        close_quietly(src)
 
 
 def list_stream_folders_for(session, fernet, tenant_id, conn_id, namespace=None, under="", search="") -> dict:
@@ -865,11 +831,7 @@ def list_stream_folders_for(session, fernet, tenant_id, conn_id, namespace=None,
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not list folders: {exc}")
     finally:
-        if src is not None:
-            try:
-                src.close()
-            except Exception:
-                pass
+        close_quietly(src)
 
 
 def get_stream_schema(
@@ -905,11 +867,7 @@ def get_stream_schema(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not read schema: {exc}")
     finally:
-        if src is not None:
-            try:
-                src.close()
-            except Exception:
-                pass
+        close_quietly(src)
     return {
         "stream": schema.stream,
         "columns": schema.columns,

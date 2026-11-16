@@ -365,6 +365,6 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - `/docs` and `/redoc` use relative URLs.
   - Every answer carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer` (`app._SECURITY_HEADERS`), a refusal included. The API sends no content security policy: the docs pages load from a CDN, and the SPA's is the web image's.
 - A field pipeline create checks goes in `schemas._PipelineSpec`, which `PipelineCreate` and `PipelineValidateRequest` share, and its check in both `create_pipeline` and `validate_pipeline`: pre-flight never passes a body create refuses.
-- `/test`, `/streams`, `/schema` and pipeline delete resolve secrets through `secrets.db_then_env_resolver`, inside their `try`.
+- `/test`, `/streams`, `/schema` and pipeline delete resolve secrets through `secrets.resolve_stored` (the `db_then_env_resolver` policy), inside their `try`, and close their connector with `connectors/base.close_quietly`.
 - The API image carries the connector drivers, because it connects for `/test`, `/streams` and `/schema`.
 - `fastapi`, `uvicorn[standard]`, `argon2-cffi` and `itsdangerous` are both the `[api]` extra and dev dependencies.

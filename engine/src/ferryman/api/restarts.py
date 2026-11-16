@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from ferryman.api.pipelines import _assert_no_active_run, _one
+from ferryman.api.pipelines import _assert_no_active_run, _one, _pipeline
 from ferryman.api.queued import cancel_queued
 from ferryman.checkpoints import since_move
 from ferryman.db.models.pipeline import Pipeline
@@ -13,13 +13,6 @@ from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.enums import ReadStrategy, RunStatus
 
 _POINTS = 20
-
-
-def _pipeline(db, tenant_id, pipeline_id, lock=False) -> Pipeline:
-    row = db.get(Pipeline, pipeline_id, with_for_update=lock)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
-    return row
 
 
 def _cursor_column(row: Pipeline) -> str | None:

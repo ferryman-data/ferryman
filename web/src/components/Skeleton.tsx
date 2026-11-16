@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
 // What stands in for content before its first answer: grey bars in the content's shape, so the
-// page keeps its layout when the data arrives. Still, never animated, and shown only once the
+// page keeps its layout when the data arrives. It pulses, and is shown only once the
 // wait is long enough to notice (--dur-wait, in index.css). The words are for assistive tech
 // and for a reader who meets the bars with styles off.
 

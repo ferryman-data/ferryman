@@ -26,15 +26,7 @@ import Tooltip from '../components/Tooltip'
 import RunFilters from '../components/RunFilters'
 import { useListParams } from '../lib/listParams'
 import { isActive, pipelineStatusClass, relativeTime, shortWhen, statusClass, statusLabel } from '../lib/runs'
-import {
-  DEFAULT_MAX_RETRIES,
-  DEFAULT_RETRY_DELAY_SECONDS,
-  nextRunText,
-  retryText,
-  rowCapText,
-  runTimeoutText,
-  scheduleText,
-} from '../lib/schedule'
+import { nextRunText, retryText, rowCapText, runTimeoutText, scheduleText } from '../lib/schedule'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
@@ -367,14 +359,12 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
                   </span>
                 </dd>
               </div>
-              {pipeline.type_change && (
-                <div>
-                  <dt>Type changes</dt>
-                  <dd>
-                    <span className={behaviorTagClass(pipeline.type_change)}>{pipeline.type_change}</span>
-                  </dd>
-                </div>
-              )}
+              <div>
+                <dt>Type changes</dt>
+                <dd>
+                  <span className={behaviorTagClass(pipeline.type_change)}>{pipeline.type_change}</span>
+                </dd>
+              </div>
               {pipeline.read_strategy === 'INCREMENTAL' && pipeline.max_rows_per_run != null && (
                 <div>
                   <dt>Rows per run</dt>
@@ -442,12 +432,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
               )}
               <div>
                 <dt>Retries</dt>
-                <dd>
-                  {retryText(
-                    pipeline.max_retries ?? DEFAULT_MAX_RETRIES,
-                    pipeline.retry_delay_seconds ?? DEFAULT_RETRY_DELAY_SECONDS,
-                  )}
-                </dd>
+                <dd>{retryText(pipeline.max_retries, pipeline.retry_delay_seconds)}</dd>
               </div>
             </dl>
           </section>
@@ -488,7 +473,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             its rows and the next starts where it stopped, until a run reaches the end.
           </p>
         )}
-        {pipeline.columns_not_in_source && pipeline.columns_not_in_source.length > 0 && (
+        {pipeline.columns_not_in_source.length > 0 && (
           <p className="muted small" role="note">
             No longer in the source: {pipeline.columns_not_in_source.join(', ')}. Kept in the destination,
             empty in new rows.

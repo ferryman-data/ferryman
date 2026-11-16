@@ -192,3 +192,9 @@ def resolve_connection(
     connector.cloud_token = sign_in()
     connector.renew_cloud_token = sign_in
     return out
+
+
+def resolve_stored(session, fernet, config: dict, cloud_credential_id, *, connector, tenant_id: uuid.UUID) -> dict:
+    # resolve_connection under the API's one policy (db_then_env_resolver).
+    resolver = db_then_env_resolver(session, fernet)
+    return resolve_connection(config, cloud_credential_id, resolver, session, connector=connector, tenant_id=tenant_id)

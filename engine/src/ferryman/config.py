@@ -33,8 +33,8 @@ class Settings(BaseSettings):
     # late beat never has the scheduler re-queue a live run for a second worker. The worker
     # reads this and the scheduler the threshold: set both on both.
     worker_heartbeat_seconds: int = Field(default=30, gt=0)
-    # Fernet key for the encrypted `secrets` table (DbSecretResolver). env-var for v1;
-    # swap to KMS later. None until the API/secret store is wired (Phase 2).
+    # Fernet keys for the encrypted `secrets` table (secrets.build_fernet). None: no stored
+    # secret can be read or written.
     secret_key: str | None = None
     # Signing key for API session cookies (FERRYMAN_API_SESSION_SECRET). No default: the
     # API refuses to start without one, since a known key lets anyone forge any session.

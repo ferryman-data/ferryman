@@ -20,7 +20,7 @@ def permission_catalog(actor=Depends(require("roles:view"))):
 
 @router.post("/roles", response_model=RoleOut, status_code=201)
 def create_role(body: RoleCreate, actor=Depends(require("roles:create")), db=Depends(get_session)):
-    out, _ = svc.create_role(db, actor.user, body)
+    out = svc.create_role(db, actor.user, body)
     audit.record(db, actor, "role.create", "role", out["id"], out["name"], {"permissions": out["permissions"]})
     return out
 

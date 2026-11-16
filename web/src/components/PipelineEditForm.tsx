@@ -14,12 +14,7 @@ import { describeReadOptions, editableReadSchema, shownReadOptions } from '../wi
 import RouteLabel from './RouteLabel'
 import { writesToText } from '../lib/target'
 import ScheduleFields, { RetryFields, RunTimeoutField } from './ScheduleFields'
-import {
-  DEFAULT_MAX_RETRIES,
-  DEFAULT_RETRY_DELAY_SECONDS,
-  buildScheduleConfig,
-  retryProblem,
-} from '../lib/schedule'
+import { buildScheduleConfig, retryProblem } from '../lib/schedule'
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
 import { useCan } from '../auth/permissions'
@@ -63,7 +58,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   )
   const [writeMode, setWriteMode] = useState(pipeline.write_mode)
   const [deleteStrategy, setDeleteStrategy] = useState(pipeline.delete_strategy)
-  const [typeChange, setTypeChange] = useState(pipeline.type_change ?? 'STOP')
+  const [typeChange, setTypeChange] = useState(pipeline.type_change)
   const [primaryKey, setPrimaryKey] = useState<string[]>(pipeline.primary_key_columns)
   const [scheduleType, setScheduleType] = useState(pipeline.schedule_type)
   const cfg = pipeline.schedule_config as {
@@ -76,10 +71,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [minIntervalSeconds, setMinIntervalSeconds] = useState(cfg?.min_interval_seconds ?? 60)
   const [runTimeoutSeconds, setRunTimeoutSeconds] = useState(pipeline.run_timeout_seconds ?? null)
   const [maxRowsPerRun, setMaxRowsPerRun] = useState(pipeline.max_rows_per_run ?? null)
-  const [maxRetries, setMaxRetries] = useState(pipeline.max_retries ?? DEFAULT_MAX_RETRIES)
-  const [retryDelaySeconds, setRetryDelaySeconds] = useState(
-    pipeline.retry_delay_seconds ?? DEFAULT_RETRY_DELAY_SECONDS,
-  )
+  const [maxRetries, setMaxRetries] = useState(pipeline.max_retries)
+  const [retryDelaySeconds, setRetryDelaySeconds] = useState(pipeline.retry_delay_seconds)
   // The read settings the user changed, of those an existing pipeline may change (x-editable).
   const [readOptionsEdit, setReadOptionsEdit] = useState<ReadOptions>({})
   const [busy, setBusy] = useState(false)
