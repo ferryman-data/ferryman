@@ -28,7 +28,8 @@ Moved verbatim from CLAUDE.md on 2026-10-24. This is the record of why things ar
   A merge already under way is left to finish — compose gives the worker `stop_grace_period: 2m` for that (Docker's default is 10s).
   Verified `uv run` (the image's PID 1) forwards SIGTERM.
   A source that blocks without yielding (e.g. a CDC drain waiting on its marker) is not interrupted until it yields.
-  An idle worker's poll sleep is sliced (`BatchWorker._sleep_unless_stopping`, 1 s) so SIGTERM ends it promptly: one `time.sleep(poll_interval)` resumes after the handler returns (PEP 475).
+  An idle worker's poll sleep is sliced (`worker/signals.sleep_unless_stopping`, 1 s) so SIGTERM ends it promptly: one `time.sleep(poll_interval)` resumes after the handler returns (PEP 475).
+  The scheduler's wait between ticks was still one `time.sleep` until 2026-11-16 (found in the codebase audit); both loops now share that function.
 - **A run uses one pipeline config** (review L-04): `execute()` replaces the loaded `Pipeline` with a column-for-column copy that is **not in the session**, so the commits of `_set_run` can't expire it and reload a newer config.
   The API's "no behaviour edit while a run is active" 409 is an unlocked check-then-commit, so an edit can still commit mid-run; before this the run re-read `read_strategy`/`delete_strategy` after each commit and could stage under FULL_LOAD and apply as CDC.
   Don't read pipeline config through the session inside `execute()`.

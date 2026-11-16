@@ -18,7 +18,7 @@ from ferryman.ops import Progress
 from ferryman.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_runs
 from ferryman.scheduler.evaluator import upcoming_run
 from ferryman.worker.cleanup import reclaim_run
-from ferryman.worker.signals import ShutdownFlag
+from ferryman.worker.signals import ShutdownFlag, sleep_unless_stopping
 
 log = logging.getLogger(__name__)
 
@@ -135,8 +135,10 @@ class SchedulerService:
             self.check_key_expiry()
             self.purge_history()
             self._session.expire_all()
-            if not (shutdown is not None and shutdown.is_set()):
+            if shutdown is None:
                 time.sleep(interval_seconds)
+            else:
+                sleep_unless_stopping(shutdown, interval_seconds)
 
     def tick(self) -> None:
         # The sweep first, so the pass reads each latest run as the sweep left it: a reclaimed run
