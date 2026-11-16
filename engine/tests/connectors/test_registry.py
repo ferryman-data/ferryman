@@ -1,11 +1,9 @@
-from typing import Iterator
 
 import pytest
 
 from ferryman.connectors.registry import ConnectorRegistry
 from ferryman.connectors.base import BaseSource, BaseDestination, SourceSchema, WriteResult
-from ferryman.enums import ReadStrategy, WriteMode, DeleteStrategy
-from ferryman.records import Record
+from ferryman.enums import ReadStrategy, WriteMode
 
 
 class FakeSource(BaseSource):

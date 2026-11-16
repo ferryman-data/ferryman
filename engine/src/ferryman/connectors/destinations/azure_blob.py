@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timezone
 from decimal import ROUND_HALF_UP, Context, Decimal
 from pathlib import Path
-from typing import Iterator
+from collections.abc import Iterator
 
 from ferryman import cloud
 from ferryman.connectors.base import (

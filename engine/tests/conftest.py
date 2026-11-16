@@ -12,10 +12,10 @@ import ferryman.api.security as security
 from ferryman.db.base import Base
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.connection import Connection
-from ferryman.db.models.pipeline import Pipeline
-from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.pipeline import Pipeline  # noqa: F401
+from ferryman.db.models.pipeline_run import PipelineRun  # noqa: F401
 from ferryman.db.models.pipeline_slot import PipelineSlot  # noqa: F401
-from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.models.run_claim import RunClaim  # noqa: F401
 from ferryman.db.models.secret import Secret  # noqa: F401
 from ferryman.db.models.audit import AuditEvent  # noqa: F401
 from ferryman.db.models.alert import AlertChannel, AlertDelivery  # noqa: F401

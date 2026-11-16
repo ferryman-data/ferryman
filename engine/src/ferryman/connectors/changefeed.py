@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import Iterator
+from collections.abc import Iterator
 
 from ferryman.connectors.blob import _BlobService, _Refused
 from ferryman.errors import PipelineConfigError

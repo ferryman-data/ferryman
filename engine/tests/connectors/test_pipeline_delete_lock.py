@@ -1,8 +1,6 @@
 import threading
 import uuid
-from datetime import datetime, timezone
 
-import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.orm import Session

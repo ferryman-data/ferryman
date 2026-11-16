@@ -1300,9 +1300,9 @@ def test_a_move_marks_every_pipeline_it_moves_and_a_dry_run_marks_none(client, u
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     other_wh = client.post("/connections", json={**_WH, "name": "other-wh"}).json()
-    inc = _pipeline_on(client, src["id"], wh["id"], "inc")
-    full = _pipeline_on(client, src["id"], wh["id"], "full", stream="people", strategy="FULL_LOAD")
-    stays = _pipeline_on(client, src["id"], other_wh["id"], "stays", stream="items")
+    _pipeline_on(client, src["id"], wh["id"], "inc")
+    _pipeline_on(client, src["id"], wh["id"], "full", stream="people", strategy="FULL_LOAD")
+    _pipeline_on(client, src["id"], other_wh["id"], "stays", stream="items")
 
     def moved_at():
         with Session(api_engine) as s:

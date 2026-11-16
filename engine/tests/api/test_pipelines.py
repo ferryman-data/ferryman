@@ -1,5 +1,9 @@
 import uuid
 
+import pytest
+
+from tests.api.conftest import login
+
 
 def _connections(client):
     cfg = {"host": "h", "dbname": "d", "user": "u", "password": "p"}
@@ -740,8 +744,6 @@ def test_slot_cleanup_failure_is_only_a_warning(client, user, mocker):
 
 # --- schedule_config validation (H-07) ---
 
-import pytest  # noqa: E402
-from tests.api.conftest import login
 
 
 @pytest.mark.parametrize("schedule_type, config", [
@@ -1110,7 +1112,7 @@ def test_pipelines_carry_their_latest_run(client, user, api_engine):
     login(client, user)
     s, d = _connections(client)
     busy = client.post("/pipelines", json=_payload(s, d, name="busy", stream="busy_t")).json()
-    idle = client.post("/pipelines", json=_payload(s, d, name="idle", stream="idle_t")).json()
+    client.post("/pipelines", json=_payload(s, d, name="idle", stream="idle_t")).json()
     now = datetime.now(timezone.utc)
     with Session(api_engine) as session:
         for minutes, status in ((30, RunStatus.SUCCEEDED), (5, RunStatus.FAILED)):
@@ -1197,7 +1199,7 @@ def test_there_is_no_next_run_for_a_paused_manual_or_running_pipeline(client, us
     s, d = _connections(client)
     paused = client.post("/pipelines", json=_payload(s, d, name="paused", stream="paused_t")).json()
     _set_status(api_engine, paused["id"], "PAUSED")
-    manual = client.post("/pipelines", json=_payload(
+    client.post("/pipelines", json=_payload(
         s, d, name="manual", stream="manual_t", schedule_type="MANUAL", schedule_config={})).json()
     busy = client.post("/pipelines", json=_payload(s, d, name="busy", stream="busy_t")).json()
     _add_run(api_engine, user, busy["id"], "RUNNING", datetime(2030, 1, 1, tzinfo=timezone.utc))

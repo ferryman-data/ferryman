@@ -2,7 +2,7 @@ import json
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Iterator
+from collections.abc import Iterator
 
 from ferryman import cloud
 from ferryman.connectors.base import BaseSource, JsonText, SourceSchema

@@ -334,7 +334,7 @@ def test_sla_allows_a_grace_before_alerting(session, tenant):
 
 
 def test_sla_of_a_pipeline_that_never_succeeded_counts_from_its_creation(session, tenant):
-    p = _sla_pipeline(session, tenant, sla=3600, created_at=NOW - timedelta(hours=3))
+    _sla_pipeline(session, tenant, sla=3600, created_at=NOW - timedelta(hours=3))
     _channel(session, tenant)
     check_sla(session)
     assert _deliveries(session, SLA_MISSED)[0].payload["text"].endswith(
@@ -629,7 +629,9 @@ def test_retry_after_paces_the_whole_channel_without_spending_attempts(session, 
     deliver_due(session, channel_url_resolver(session, build_fernet(KEY)), None, send=send, limit=1)
 
     session.expire_all()
-    wait = lambda i: (alerts._utc(session.get(AlertDelivery, i).next_attempt_at) - datetime.now(timezone.utc)).total_seconds()
+    def wait(i):
+        return (alerts._utc(session.get(AlertDelivery, i).next_attempt_at) - datetime.now(timezone.utc)).total_seconds()
+
     assert session.get(AlertDelivery, first).attempts == 1 and 590 < wait(first) <= 600
     assert session.get(AlertDelivery, queued).attempts == 0 and 590 < wait(queued) <= 600
     assert wait(unaffected) < 0

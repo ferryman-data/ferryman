@@ -383,13 +383,8 @@ def test_postgres_destination_declares_soft_delete():
 
 # --- config_schema strictness (M-21) ---
 
-from ferryman.connectors.destinations.azure_blob import (
-    AzureBlobDestination,  # noqa: E402
-)
-from ferryman.connectors.destinations.azure_sql import (
-    AzureSqlDestination,  # noqa: E402
-)
-from ferryman.connectors.destinations.postgres import PostgresDestination  # noqa: E402
+from ferryman.connectors.destinations.azure_blob import AzureBlobDestination  # noqa: E402
+from ferryman.connectors.destinations.azure_sql import AzureSqlDestination  # noqa: E402
 from ferryman.connectors.sources.azure_blob import AzureBlobSource  # noqa: E402
 from ferryman.connectors.sources.azure_cosmos import AzureCosmosSource  # noqa: E402
 from ferryman.connectors.sources.azure_sql import AzureSqlSource  # noqa: E402

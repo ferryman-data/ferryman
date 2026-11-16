@@ -1081,7 +1081,7 @@ def _read_changes(config, table, checkpoint):
 
 
 def _changes(records):
-    return sorted(((r.operation.value, sorted(r.data.items())) for r in records))
+    return sorted((r.operation.value, sorted(r.data.items())) for r in records)
 
 
 def test_change_tracking_reads_every_row_first_then_each_change(ct_config):

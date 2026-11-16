@@ -4,7 +4,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Iterator
+from collections.abc import Iterator
 
 import psycopg2
 from psycopg2 import extensions, sql

@@ -1,6 +1,7 @@
 import logging
 from datetime import datetime, timezone
-from typing import Iterator
+from functools import partial
+from collections.abc import Iterator
 
 from ferryman import cloud
 from ferryman.connectors.base import BaseSource, SourceSchema
@@ -834,7 +835,7 @@ class AzureSqlSource(BaseSource):
             else:
                 cur.execute(query, size, *where_params)
                 col_names = [d[0] for d in cur.description][: -len(order)]
-                batches = iter(lambda: cur.fetchmany(_FETCH_SIZE), [])
+                batches = iter(partial(cur.fetchmany, _FETCH_SIZE), [])
             read = 0
             try:
                 for rows in batches:

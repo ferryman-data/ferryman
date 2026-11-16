@@ -1,6 +1,5 @@
 from ferryman.enums import (
-    ReadStrategy, WriteMode, DeleteStrategy,
-    ScheduleType, PipelineStatus, RunStatus, Operation,
+    ReadStrategy, WriteMode, ScheduleType, RunStatus, Operation,
     TERMINAL_RUN_STATUSES, ACTIVE_RUN_STATUSES,
 )
 

@@ -10,11 +10,13 @@ from ferryman.enums import RunStatus
 
 router = APIRouter()
 
+_STATUSES = len(RunStatus)
+
 
 @router.get("/runs", response_model=RunPage)
 def list_runs(
     pipeline_id: uuid.UUID | None = None,
-    status: list[str] | None = Query(default=None, max_length=len(RunStatus)),
+    status: list[str] | None = Query(default=None, max_length=_STATUSES),
     limit: int = 50,
     offset: int = 0,
     queued_after: datetime | None = None,
@@ -39,7 +41,7 @@ def get_run(run_id: uuid.UUID, actor=Depends(require("runs:view")), db=Depends(g
 @router.get("/pipelines/{pipeline_id}/runs", response_model=RunPage)
 def list_pipeline_runs(
     pipeline_id: uuid.UUID,
-    status: list[str] | None = Query(default=None, max_length=len(RunStatus)),
+    status: list[str] | None = Query(default=None, max_length=_STATUSES),
     limit: int = 50,
     offset: int = 0,
     queued_after: datetime | None = None,

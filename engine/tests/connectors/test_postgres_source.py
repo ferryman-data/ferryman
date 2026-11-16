@@ -290,7 +290,7 @@ def test_list_namespaces_leaves_out_a_schema_the_user_cannot_use(pg_config):
     _exec(pg_config, "CREATE SCHEMA hidden")
     _exec(pg_config, "CREATE ROLE reader LOGIN PASSWORD 'r'")
     _exec(pg_config, "GRANT USAGE ON SCHEMA sales TO reader")
-    _exec(pg_config, "GRANT CONNECT ON DATABASE %s TO reader" % pg_config["dbname"])
+    _exec(pg_config, f"GRANT CONNECT ON DATABASE {pg_config['dbname']} TO reader")
     src = PostgresSource()
     src.connect({**pg_config, "user": "reader", "password": "r"})
     try:

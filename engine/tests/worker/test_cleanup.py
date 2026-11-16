@@ -2,7 +2,6 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import sqlalchemy as sa
-import pytest
 
 from ferryman.worker.cleanup import startup_cleanup
 from ferryman.db.models.run_claim import RunClaim

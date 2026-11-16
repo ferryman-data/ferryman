@@ -3,7 +3,6 @@ import hashlib
 import json
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import delete as sa_delete

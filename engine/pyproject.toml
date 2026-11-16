@@ -69,9 +69,33 @@ dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "pytest-mock>=3.12",
+    "ruff>=0.17.5",
     "testcontainers>=4.14.2",
     "uvicorn[standard]>=0.48.0",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "B", "UP", "I"]
+ignore = [
+    "E501",  # the formatter sets line length; a long string or comment it can't break stays
+    "UP017", # `timezone.utc` is the form engine/CLAUDE.md names for timestamps
+    "UP042", # enums are `str, enum.Enum` (engine/CLAUDE.md)
+    "B904",  # an HTTPException raised in an `except` is the answer, not a chained error
+    "B905",  # `zip(strict=True)` raises where today's code truncates: a behavior change
+]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Body", "fastapi.Path", "fastapi.Header", "ferryman.api.deps.require"]
+
+[tool.ruff.lint.per-file-ignores]
+# A fixture imported from another test module is "redefined" by every test that asks for it.
+"tests/api/test_organization.py" = ["F811"]
+"tests/connectors/test_changefeed.py" = ["F811"]

@@ -1,6 +1,5 @@
 import uuid
 
-import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -197,7 +196,7 @@ def test_an_event_says_whether_its_target_is_still_there(client, user, mocker):
     # #290: the target becomes a link, which must not open "not found" for a deleted pipeline.
     login(client, user)
     s, d = _connections(client)
-    kept = client.post("/pipelines", json=_payload(s, d, name="kept")).json()
+    client.post("/pipelines", json=_payload(s, d, name="kept")).json()
     gone = client.post("/pipelines", json=_payload(s, d, name="gone", stream="other")).json()
     mocker.patch("ferryman.api.pipelines.get_registry", create=True)
     assert client.delete(f"/pipelines/{gone['id']}").status_code in (200, 204)
