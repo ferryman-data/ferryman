@@ -586,6 +586,29 @@ describe('PipelineDetail', () => {
     expect(screen.getByText('300')).toBeInTheDocument()
     expect(screen.queryByText('200')).toBeNull()
   })
+
+  it('keeps the runs on screen, marked as being read again, while another page is answered', async () => {
+    stub({ total: 100 })
+    let releasePage2: (v: { items: Run[]; total: number }) => void = () => {}
+    vi.spyOn(api, 'pipelineRuns').mockImplementation((_id, p) => {
+      if (isChartRequest(p)) return Promise.resolve({ items: [], total: 0 })
+      if (p?.offset === 10) return new Promise((resolve) => (releasePage2 = resolve))
+      return Promise.resolve({ items: [{ ...run, records_extracted: 100 }], total: 100 })
+    })
+    renderPage()
+    const table = (await screen.findByText('100')).closest('table')!
+    expect(table).not.toHaveAttribute('aria-busy')
+
+    fireEvent.click(screen.getByText('Next'))
+    await waitFor(() => expect(table).toHaveAttribute('aria-busy', 'true'))
+    expect(screen.getByText('100')).toBeInTheDocument()
+    expect(screen.getByText('Updating…')).toBeInTheDocument()
+
+    await act(async () => releasePage2({ items: [{ ...run, id: 'r2', records_extracted: 200 }], total: 100 }))
+    await screen.findByText('200')
+    expect(table).not.toHaveAttribute('aria-busy')
+    expect(screen.queryByText('Updating…')).not.toBeInTheDocument()
+  })
 })
 
 describe('PipelineDetail loading', () => {
